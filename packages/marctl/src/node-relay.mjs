@@ -3,12 +3,18 @@ import { openNodeRelayPath } from '@myagentroam/protocol/node-relay-path';
 import { MAX_NODE_STREAM_FRAME_BYTES } from '@myagentroam/protocol/node-stream-wire';
 
 /** Adapts an authenticated CLI WebSocket to the shared Relay stream path. */
-export function connectCliNodeRelay({ serverUrl, key, nodeId }, signal, timeoutMs = 15_000) {
+export function connectCliNodeRelay(
+  { serverUrl, key, nodeId, terminalTicket },
+  signal,
+  timeoutMs = 15_000
+) {
   signal.throwIfAborted();
   const url = new URL(`/api/relay/${encodeURIComponent(nodeId)}`, serverUrl);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const socket = new WebSocket(url, {
-    headers: { Authorization: `Bearer ${key}` },
+    headers: {
+      Authorization: terminalTicket ? `PersonalTerminal ${terminalTicket}` : `Bearer ${key}`
+    },
     maxPayload: MAX_NODE_STREAM_FRAME_BYTES
   });
   const carrier = {

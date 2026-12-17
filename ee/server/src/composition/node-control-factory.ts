@@ -42,6 +42,8 @@ export function createNodeControl(
           transport.socketFor,
           {
             allows: transport.allows,
+            supportsNotificationWake: (nodeId) =>
+              transport.capabilities(nodeId)?.personalNotificationWake === 1,
             supportsWorkSignals: (nodeId) => transport.capabilities(nodeId)?.workSignals === 1,
             supportsDurableExecutionInput: (nodeId) =>
               transport.capabilities(nodeId)?.durableExecutionInput === true

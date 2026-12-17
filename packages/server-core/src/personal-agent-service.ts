@@ -16,10 +16,21 @@ import type { UserNodeAuthorization } from './node-access-contracts.js';
 
 import { watchReceipt } from './personal-agent-wake.js';
 import { personalAgentWork, type WorkInputs } from './personal-agent-work.js';
+import { readPersonalOverview, type OverviewSources } from './personal-agent-overview.js';
+import { listPersonalAgentSessions } from './personal-agent-directory.js';
+import { personalAgentQuestions } from './personal-agent-questions.js';
+import { assertNotificationAction } from './personal-agent-notification.js';
 interface Directory {
+  overview?: OverviewSources;
+  openTerminal(
+    user: UserNodeAuthorization,
+    target: Extract<PersonalAgentRequest['command'], { action: 'terminal' }>['target']
+  ): Promise<{ terminalId: string; ticket: string }>;
   inputs: WorkInputs;
   wake: () => import('./personal-agent-wake.js').PersonalAgentWake;
-  nodes(userId: number): Promise<{ id: string; name: string; connected: boolean }[]>;
+  nodes(
+    userId: number
+  ): Promise<{ id: string; name: string; connected: boolean; canUseNode: boolean }[]>;
   workspaces(
     userId: number,
     nodeId: string
@@ -57,10 +68,10 @@ export class PersonalAgentService {
   }
   async invoke(
     sourceNode: string,
-    { userId, revision, conversationId, command, source, messageId }: PersonalAgentRequest
+    { userId, revision, conversationId, command, source, messageId, wake }: PersonalAgentRequest
   ) {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT d.template_id FROM personal_agents p JOIN users u ON u.id=p.user_id AND u.enabled=TRUE
+      `SELECT d.template_id,p.auto_handle,p.auto_revision FROM personal_agents p JOIN users u ON u.id=p.user_id AND u.enabled=TRUE
   JOIN conversation_directory d ON d.user_id=p.user_id AND d.node_id=p.node_id AND d.conversation_id=p.conversation_id
   WHERE p.user_id=? AND p.node_id=? AND p.conversation_id=? AND p.revision=?`,
       [userId, sourceNode, conversationId, revision]
@@ -72,10 +83,32 @@ export class PersonalAgentService {
       throw new Error('RESOURCE_ACCESS_DENIED');
     if (source === 'SCHEDULED' && !personalAgentReadOnly(command))
       throw new Error('RESOURCE_ACCESS_DENIED');
+    if (wake?.kind === 'notification') {
+      if (!rows[0].auto_handle || Number(rows[0].auto_revision) !== wake.autoRevision)
+        throw new Error('RESOURCE_ACCESS_DENIED');
+      assertNotificationAction(wake, command);
+    }
+    if (
+      command.action === 'overview' ||
+      command.action === 'runs' ||
+      command.action === 'notifications'
+    ) {
+      if (!this.directory.overview) throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
+      return readPersonalOverview(this.directory.overview, userId, command);
+    }
     const origin = { sourceNode, conversationId, userId, revision, messageId: messageId ?? '' };
     const sessionHash = createHash('sha256')
       .update(JSON.stringify(['personal-agent', userId, sourceNode, conversationId, revision]))
       .digest('base64url');
+    if (command.action === 'terminal') {
+      return this.directory
+        .openTerminal({ userId, sessionHash }, command.target)
+        .catch((error: unknown) => {
+          if (error instanceof NodeRequestError)
+            throw error.unconfirmedWrite('REMOTE_OPERATION_OUTCOME_UNKNOWN');
+          throw error;
+        });
+    }
     const workCall =
       (nodeId: string, workspaceId: string) => (operation: string, data: Record<string, unknown>) =>
         this.directory.requestNode(
@@ -89,6 +122,8 @@ export class PersonalAgentService {
             preparedExecution: { dispatchHints: { personalAgentRevision: revision } }
           }
         );
+    if (command.action === 'recent')
+      return listPersonalAgentSessions(userId, command, this.directory, workCall);
     if (command.action === 'subscriptions')
       return this.directory.wake().list(origin, (node) => this.directory.workspaces(userId, node));
     if (command.action === 'unsubscribe')
@@ -103,8 +138,13 @@ export class PersonalAgentService {
         );
     if (command.action === 'nodes' || command.action === 'workspaces') {
       const nodes = await this.directory.nodes(userId);
-      if (command.action === 'nodes')
-        return { nodes: nodes.slice(0, 100), truncated: nodes.length > 100 };
+      if (command.action === 'nodes') {
+        const { query } = command;
+        const exact = query === undefined ? undefined : nodes.find((node) => node.id === query);
+        if (exact) return { nodes: [exact], truncated: false };
+        const matches = query === undefined ? nodes : nodes.filter((node) => node.name === query);
+        return { nodes: matches.slice(0, 100), truncated: matches.length > 100 };
+      }
       const workspaces = [];
       for (const node of nodes) {
         if (command.nodeId !== undefined && node.id !== command.nodeId) continue;
@@ -148,65 +188,13 @@ export class PersonalAgentService {
     const view = async (sessionId: string) =>
       sessionView(await call('session.get', { view: 'marctl', sessionId }), sessionId);
     switch (command.action) {
-      case 'exec':
-      case 'upload':
-      case 'download': {
-        const writing = command.action !== 'download';
-        const unknownOutcome = 'REMOTE_OPERATION_OUTCOME_UNKNOWN';
-        const output = await this.directory
-          .requestNode(
-            nodeId,
-            command.action === 'exec' ? 'terminal.command.run' : 'workspace.files.transfer',
-            command,
-            { userId, workspaceId, sessionHash }
-          )
-          .catch((error: unknown) => {
-            if (writing && error instanceof NodeRequestError)
-              throw error.unconfirmedWrite(unknownOutcome);
-            throw error;
-          });
-        if (command.action === 'exec')
-          return readProjection(
-            z.object({
-              exitCode: z.number().int(),
-              stdout: z.string().max(65536),
-              stderr: z.string().max(65536),
-              truncated: z.boolean()
-            }),
-            output,
-            unknownOutcome
-          );
-        if (command.action === 'download')
-          return readProjection(
-            z.object({
-              bytes: z.string().max(180000).base64(),
-              revision:
-                command.part.revision === undefined
-                  ? z.string().min(1).max(256)
-                  : z.literal(command.part.revision),
-              next: z.number().int().positive().nullable()
-            }),
-            output
-          );
-        const part = command.part;
-        const expectedBytes =
-          part.kind === 'create'
-            ? 0
-            : part.kind === 'write'
-              ? part.offset + Buffer.byteLength(part.bytes, 'base64')
-              : undefined;
-        return readProjection(
-          z.object({
-            uploadId: part.kind === 'create' ? z.string().uuid() : z.literal(part.uploadId),
-            receivedBytes:
-              expectedBytes === undefined
-                ? z.number().int().nonnegative()
-                : z.literal(expectedBytes)
-          }),
-          output,
-          unknownOutcome
+      case 'questions':
+      case 'question.answer':
+        return personalAgentQuestions(
+          command,
+          call,
+          wake?.kind === 'notification' ? wake.attention : undefined
         );
-      }
       case 'start':
       case 'send':
       case 'stop':

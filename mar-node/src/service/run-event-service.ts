@@ -556,7 +556,8 @@ export class RunEventService {
         ...base,
         notificationId: `approval:${run.workspaceId}:${runId}:${approvalId}`,
         kind: 'APPROVAL_REQUIRED',
-        attentionId: approvalId
+        attentionId: approvalId,
+        attentionExpiresAt: this.options.runtime.getApproval(approvalId)?.expiresAt
       };
     }
     if (eventType !== 'conversation.item' || !isPlainRecord(payload)) return undefined;

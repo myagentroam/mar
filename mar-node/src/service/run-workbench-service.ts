@@ -17,6 +17,10 @@ import {
   requireOwnedApproval
 } from './run-ownership-policy.js';
 import { imagePreviews } from './image-preview-service.js';
+import {
+  projectPendingUserInputRequests,
+  validateUserInputAnswers
+} from './user-input-questions.js';
 
 export interface RunWorkbenchServiceOptions {
   readonly conversationApprovalPending?: (
@@ -177,6 +181,47 @@ export class RunWorkbenchService {
     )
       throw new Error('USER_INPUT_INVALID');
     const run = this.requireOwnedRun(input.runId, input.__requestUserId);
+    const scoped =
+      input.workspaceId !== undefined ||
+      input.sessionId !== undefined ||
+      input.expectedItemId !== undefined;
+    if (scoped) {
+      if (
+        typeof input.workspaceId !== 'string' ||
+        typeof input.sessionId !== 'string' ||
+        (input.expectedItemId !== undefined &&
+          (typeof input.expectedItemId !== 'string' ||
+            input.expectedItemId.length === 0 ||
+            input.expectedItemId.length > 128)) ||
+        !Number.isSafeInteger(input.__requestUserId) ||
+        run.workspaceId !== input.workspaceId ||
+        run.sessionId !== input.sessionId ||
+        run.status !== 'RUNNING' ||
+        this.options.runtime.activeSessionRun(run.sessionId)?.id !== run.id
+      )
+        throw new Error('USER_INPUT_NOT_FOUND');
+      const executionId = this.options.runtime.currentExecutionId(run.id);
+      const execution =
+        executionId === undefined ? undefined : this.options.runtime.executionSnapshot(executionId);
+      if (
+        execution === undefined ||
+        execution.status !== 'RUNNING' ||
+        execution.runId !== run.id ||
+        execution.sessionId !== input.sessionId
+      )
+        throw new Error('USER_INPUT_NOT_FOUND');
+      const turn = this.options.runtime.conversationTurnForExecution(execution.executionId);
+      const request = projectPendingUserInputRequests(run.id, turn?.items ?? []).find(
+        (entry) =>
+          entry.requestId === input.requestId &&
+          (input.expectedItemId === undefined || entry.itemId === input.expectedItemId)
+      );
+      if (request === undefined) throw new Error('USER_INPUT_NOT_FOUND');
+      const answers = input.answers;
+      validateUserInputAnswers(request.questions, answers);
+      this.options.respondUserInput(execution.executionId, input.requestId, answers);
+      return { accepted: true };
+    }
     // Direct control-envelope runs use the public Run ID as their Runner
     // handle. Continuous Workbench runs resolve to their current Execution.
     const executionId = this.options.runtime.currentExecutionId(run.id) ?? run.id;

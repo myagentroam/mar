@@ -1,3 +1,5 @@
+import { dispatchPersonalNotification, type WakeMessage } from './personal-agent-notification.js';
+import type { NotificationDeliveryContext } from './workbench-notification-service.js';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'mysql2/promise';
 import { z } from 'zod';
@@ -6,7 +8,8 @@ import type {
   PersonalAgentRequest,
   WorkApprovalRegistration,
   WorkOrigin,
-  WorkWake
+  WorkWake,
+  ServerNotification
 } from '@myagentroam/protocol';
 import { safeErrorCode } from './http-errors.js';
 import { WorkSubscriptions, type Subscription } from './work-subscriptions.js';
@@ -198,26 +201,6 @@ export class PersonalAgentWake {
                 approvalId: wake.approvalId
               }
       });
-      const user = {
-        userId: origin.userId,
-        sessionHash: createHash('sha256')
-          .update('work-wake:' + row.id)
-          .digest('base64url')
-      };
-      const prepared = await prepareConversationMessageContext(
-        this.runtime,
-        user,
-        { nodeId: origin.sourceNode, conversationId: origin.conversationId },
-        undefined
-      );
-      const hints = prepared.preparedExecution.dispatchHints;
-      if (
-        !prepared.available ||
-        hints?.personalAgentRevision !== origin.revision ||
-        Date.now() >= Number(row.expires_at)
-      )
-        return;
-      hints.workWake = wake;
       // Use the same provenance tag as Workspace messages. Keep markup in receipts inert.
       const tag = serializeComposerTag('mar_session_origin', {
         sessionId,
@@ -238,20 +221,18 @@ export class PersonalAgentWake {
         receipt: value
       }).replaceAll('<', '\\u003c');
       const prompt = tag + '\n' + receipt;
-      const result = await requestConversationNode(
-        this.runtime.nodeControl,
-        { ...user, preparedExecution: prepared.preparedExecution },
-        origin.sourceNode,
-        'conversation.runtime.message',
+      await this.deliver(
         {
+          userId: origin.userId,
+          nodeId: origin.sourceNode,
           conversationId: origin.conversationId,
-          clientMessageId: row.id,
-          prompt,
-          attachmentIds: [],
-          __sourceTemplateId: prepared.templateId
-        }
+          revision: origin.revision
+        },
+        row.id,
+        wake,
+        prompt,
+        Number(row.expires_at)
       );
-      z.object({ run: z.object({ id: z.string().min(1) }) }).parse(result);
     } catch (error) {
       const code = safeErrorCode(error, 'WORK_WAKE_FAILED');
       if (code === 'CONVERSATION_RUN_ACTIVE') return 'deferred' as const;
@@ -269,5 +250,66 @@ export class PersonalAgentWake {
       )
         throw error;
     }
+  }
+
+  /** Notification wakes share hosted admission, not the subscription lifecycle. */
+  async notify(
+    userId: number,
+    notification: ServerNotification,
+    context: NotificationDeliveryContext,
+    binding: (id: number) => Promise<WakeMessage['target'] | undefined>
+  ) {
+    return dispatchPersonalNotification(
+      userId,
+      notification,
+      context,
+      binding,
+      ({ target, wake, prompt, expiresAt }) =>
+        this.deliver({ userId, ...target }, wake.messageId, wake, prompt, expiresAt)
+    );
+  }
+  private async deliver(
+    {
+      userId,
+      nodeId,
+      conversationId,
+      revision
+    }: { userId: number; nodeId: string; conversationId: string; revision: number },
+    id: string,
+    wake: WorkWake,
+    prompt: string,
+    expiresAt: number
+  ) {
+    const user = {
+      userId: userId,
+      sessionHash: createHash('sha256')
+        .update('work-wake:' + id)
+        .digest('base64url')
+    };
+    const prepared = await prepareConversationMessageContext(
+      this.runtime,
+      user,
+      { nodeId: nodeId, conversationId: conversationId },
+      undefined
+    );
+    const hints = prepared.preparedExecution.dispatchHints;
+    if (!prepared.available || hints?.personalAgentRevision !== revision || Date.now() >= expiresAt)
+      return false;
+    hints.workWake = wake;
+    const result = await requestConversationNode(
+      this.runtime.nodeControl,
+      { ...user, preparedExecution: prepared.preparedExecution },
+      nodeId,
+      'conversation.runtime.message',
+      {
+        conversationId: conversationId,
+        clientMessageId: id,
+        prompt,
+        attachmentIds: [],
+        __sourceTemplateId: prepared.templateId
+      }
+    );
+    z.object({ run: z.object({ id: z.string().min(1) }) }).parse(result);
+    return true;
   }
 }

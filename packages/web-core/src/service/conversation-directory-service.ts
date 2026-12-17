@@ -33,6 +33,8 @@ export interface ConversationDirectoryRange {
   generation: number;
 }
 
+type PersonalAgentBindingState = PersonalAgentBinding & { autoPreferenceSupported: boolean };
+
 export function conversationDirectoryScopeKey(scope: ConversationDirectoryScope): string {
   return scope.kind === 'project' ? `project:${scope.projectId}` : scope.kind;
 }
@@ -55,7 +57,7 @@ export function createConversationDirectoryService(options: {
   const pendingActivity = new Map<string, ConversationActivity>();
   const rangeRevision = ref(0);
   let session = 0;
-  const binding = ref<PersonalAgentBinding>();
+  const binding = ref<PersonalAgentBindingState>();
   let bindingRequest = 0,
     appliedBindingRequest = 0;
   const personalAgent = computed(() => {
@@ -74,13 +76,31 @@ export function createConversationDirectoryService(options: {
     if (epoch !== session) return;
     const parsed = personalAgentBindingSchema.safeParse(value);
     if (!parsed.success) throw responseInvalid();
-    const next = parsed.data;
+    const raw =
+      typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+    const next: PersonalAgentBindingState = {
+      ...parsed.data,
+      autoPreferenceSupported:
+        raw !== undefined &&
+        Object.prototype.hasOwnProperty.call(raw, 'autoHandle') &&
+        typeof raw.autoHandle === 'boolean' &&
+        Object.prototype.hasOwnProperty.call(raw, 'autoRevision') &&
+        typeof raw.autoRevision === 'number'
+    };
     const previous = binding.value;
     // Access can change without a binding revision. On ties, prefer the newer request.
+    const preferencesComparable =
+      previous?.autoPreferenceSupported === true && next.autoPreferenceSupported;
+    const stalePreference =
+      previous !== undefined &&
+      (preferencesComparable
+        ? next.autoRevision < previous.autoRevision ||
+          (next.autoRevision === previous.autoRevision && request < appliedBindingRequest)
+        : request < appliedBindingRequest);
     if (
       previous &&
       (next.revision < previous.revision ||
-        (next.revision === previous.revision && request < appliedBindingRequest))
+        (next.revision === previous.revision && stalePreference))
     )
       return;
     appliedBindingRequest = request;

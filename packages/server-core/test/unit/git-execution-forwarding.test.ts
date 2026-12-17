@@ -54,6 +54,17 @@ describe('Authenticated Git forwarding', () => {
     }
     expect(getRuntime).not.toHaveBeenCalled();
   });
+  it('uses the same account for SSH commands and interactive terminals, never copy workers', async () => {
+    const getRuntime = vi.fn(async () => configuration);
+    const forwarding = new GitExecutionForwarding({ getRuntime });
+    for (const operation of ['terminal.open', 'terminal.command.open', 'terminal.copy.open']) {
+      const data = await forwarding.prepare('node', operation, { gitConfiguration: 'forged' }, 7);
+      expect(data).toEqual(
+        operation === 'terminal.copy.open' ? {} : { gitConfiguration: configuration }
+      );
+    }
+    expect(getRuntime.mock.calls).toEqual([[7], [7]]);
+  });
   it('reads only the actor configuration on supported execution operations', async () => {
     const getRuntime = vi.fn(async () => configuration);
     const forwarding = new GitExecutionForwarding({ getRuntime });

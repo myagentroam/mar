@@ -114,13 +114,26 @@ export class ConversationDirectoryService {
   }
 
   async personalAgent({ userId }: ConversationActor): Promise<PersonalAgentBinding> {
-    const { target, revision } = await readBinding(this.pool, userId);
+    const { target, revision, autoHandle, autoRevision } = await readBinding(this.pool, userId);
     const item = target ? await this.readItem(userId, target.nodeId, target.conversationId) : null;
     return {
       revision,
+      autoHandle,
+      autoRevision,
       bound: !!target,
       item: item && (await this.isAuthorized(userId, item.nodeId, item.templateId)) ? item : null
     };
+  }
+
+  /** Snapshot the separately versioned preference for notification authorization checks. */
+  async autoTarget(
+    userId: number
+  ): Promise<
+    { nodeId: string; conversationId: string; revision: number; autoRevision: number } | undefined
+  > {
+    const { target, revision, autoHandle, autoRevision } = await readBinding(this.pool, userId);
+    if (!autoHandle || !target) return undefined;
+    return { ...target, revision, autoRevision };
   }
 
   async setPersonalAgent(actor: ConversationActor, change: PersonalAgentChange) {

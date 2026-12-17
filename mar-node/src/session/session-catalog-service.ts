@@ -14,6 +14,7 @@ import {
   type SessionGroup
 } from '@myagentroam/protocol';
 import { latestSessionActivityAt, sessionGroup } from './session-presentation-service.js';
+import { personalAgentSessionDirectory } from './personal-agent-directory.js';
 import {
   collectSessionCollaborationScope,
   runningCollaborators
@@ -164,8 +165,26 @@ export class SessionCatalogService {
 
   private async list(input: Record<string, unknown>): Promise<unknown> {
     if (input.view === 'quick-open') return this.quickOpen(input);
+    if (input.view === 'personal-agent-directory') return this.personalAgentDirectory(input);
     const page = await this.queryPage(input);
     return input.view === 'marctl' ? { view: 'marctl', ...this.summarizePage(page) } : page;
+  }
+
+  private async personalAgentDirectory(input: Record<string, unknown>) {
+    if (
+      typeof input.workspaceId !== 'string' ||
+      input.registeredOnly !== true ||
+      (input.query !== undefined && typeof input.query !== 'string') ||
+      (input.limit !== undefined && typeof input.limit !== 'number')
+    )
+      throw new Error('SESSION_INVALID');
+    const { workspaceId, query, limit } = input;
+    const sessions = await this.collect({ workspaceId, registeredOnly: true });
+    return personalAgentSessionDirectory(sessions, {
+      workspaceId,
+      ...(typeof query === 'string' ? { query } : {}),
+      ...(typeof limit === 'number' ? { limit } : {})
+    });
   }
 
   /** Rank the entire merged directory, never the visible page. Reuse search discovery;

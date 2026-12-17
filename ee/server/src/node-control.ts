@@ -616,6 +616,7 @@ export class NodeControl extends NodeIdentityControl {
     readonly readonly?: unknown;
     readonly computer?: boolean;
     readonly cli?: boolean;
+    readonly delegated?: boolean;
   }): {
     readonly ticket: string;
     readonly nodeId: string;
@@ -623,6 +624,19 @@ export class NodeControl extends NodeIdentityControl {
     readonly expiresAt: number;
   } {
     return this.terminalRelay.createTicket(input);
+  }
+
+  attachPersonalTerminal(socket: WebSocket, nodeId: string, ticket: string) {
+    const attach = this.terminalRelay.delegatedAttachment(ticket, nodeId);
+    if (!attach) return socket.close(1008, 'TERMINAL_TICKET_INVALID');
+    const deadline = setTimeout(() => socket.terminate(), 15000);
+    socket.once('close', () => clearTimeout(deadline));
+    this.dataRelay.attachClient(socket, nodeId, async ({ kind, grant }, signal) => {
+      if (kind !== 'terminal' || grant !== ticket) return undefined;
+      const result = await attach(signal);
+      if (result && 'grant' in result) clearTimeout(deadline);
+      return result;
+    });
   }
 
   attachClientRelay(

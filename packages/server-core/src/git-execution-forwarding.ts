@@ -13,6 +13,7 @@ const EXECUTION_OPERATIONS = new Set([
   'session.message',
   'session.command.execute',
   'terminal.open',
+  'terminal.command.open',
   'workspace.diff',
   'workspace.changes.current',
   'workspace.change.diff',

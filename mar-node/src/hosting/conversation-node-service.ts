@@ -100,6 +100,7 @@ const RECENT_HISTORY_TURN_LIMIT = 6;
 interface ConversationNodeServiceOptions {
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
+  readonly relayServerUrl?: string;
   readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay;
   readonly automationTool?: import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool;
   readonly scheduling?: import('./conversation-runs.js').ConversationScheduling;
@@ -217,6 +218,7 @@ export class ConversationNodeService {
     this.runs = new ConversationRuns({
       notify: options.notify,
       scheduling: options.scheduling,
+      relayServerUrl: options.relayServerUrl,
       personalAgentTool: options.personalAgentTool,
       automationTool: options.automationTool,
       onHistoryPruned: (id) => this.advanceHistoryVersion(id),

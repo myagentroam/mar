@@ -104,6 +104,7 @@ export type ConversationScheduling = Pick<
 interface ConversationRunsOptions {
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
+  readonly relayServerUrl?: string | undefined;
   readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay | undefined;
   readonly automationTool?:
     | import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool
@@ -397,24 +398,29 @@ export class ConversationRuns {
       const { personalAgentRevision: revision } = payload;
       const { personalAgentTool, automationTool, notify, scheduling } = this.options;
       if (revision && personalAgentTool) {
-        marpa = await acquireSandboxMarpa(paths.temporaryRootDirectory, (command, signal) => {
-          if (payload.automation && !personalAgentReadOnly(command))
-            throw new AgentError(
-              'RESOURCE_ACCESS_DENIED',
-              'Scheduled runs can only read work data.'
+        marpa = await acquireSandboxMarpa(
+          paths.temporaryRootDirectory,
+          (command, signal) => {
+            if (payload.automation && !personalAgentReadOnly(command))
+              throw new AgentError(
+                'RESOURCE_ACCESS_DENIED',
+                'Scheduled runs can only read work data.'
+              );
+            return personalAgentTool(
+              {
+                userId: payload.userId,
+                conversationId: conversation.id,
+                source: payload.automation ? 'SCHEDULED' : 'MANUAL',
+                ...(payload.workWake?.kind === 'notification' ? { wake: payload.workWake } : {}),
+                messageId: payload.workWake?.messageId ?? input.clientMessageId,
+                revision,
+                command
+              },
+              signal
             );
-          return personalAgentTool(
-            {
-              userId: payload.userId,
-              conversationId: conversation.id,
-              source: payload.automation ? 'SCHEDULED' : 'MANUAL',
-              messageId: payload.workWake?.messageId ?? input.clientMessageId,
-              revision,
-              command
-            },
-            signal
-          );
-        });
+          },
+          this.options.relayServerUrl
+        );
       }
       // Preparation can yield to deletion; check once after all resources are ready.
       if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');

@@ -708,6 +708,48 @@ async function changeAssistant(item?: Conversation) {
     mutatingConversationKey.value = undefined;
   }
 }
+async function toggleAssistantAutoHandle(conversation: Conversation): Promise<void> {
+  const binding = assistantBinding.value;
+  if (
+    !binding?.bound ||
+    !binding.autoPreferenceSupported ||
+    !isAssistant(conversation) ||
+    mutatingConversationKey.value !== undefined
+  )
+    return;
+  const enabled = !binding.autoHandle;
+  const action = translate(
+    enabled ? 'conversations.enableAutoHandle' : 'conversations.disableAutoHandle'
+  );
+  if (enabled) {
+    try {
+      await MarMessageBox.confirm(
+        translate('conversations.autoHandleConfirm'),
+        translate('conversations.assistant'),
+        {
+          type: 'warning',
+          confirmButtonText: action,
+          cancelButtonText: translate('conversations.cancel')
+        }
+      );
+    } catch {
+      return;
+    }
+  }
+  mutatingConversationKey.value = 'personal-agent-auto-handle';
+  try {
+    await props.workspace.setPersonalAgent({
+      revision: binding.revision,
+      target: { nodeId: conversation.nodeId, conversationId: conversation.id },
+      autoHandle: enabled,
+      autoRevision: binding.autoRevision
+    });
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    mutatingConversationKey.value = undefined;
+  }
+}
 async function loadDirectory(): Promise<void> {
   props.workspace.refreshPersonalAgent();
   const sequence = ++directorySequence;
@@ -1989,6 +2031,25 @@ onBeforeUnmount(() => {
                                 )
                               }}</MarDropdownItem
                             >
+                            <MarDropdownItem
+                              v-if="
+                                isAssistant(conversation) &&
+                                assistantBinding?.bound &&
+                                assistantBinding.autoPreferenceSupported
+                              "
+                              :icon="
+                                assistantBinding.autoHandle ? 'agent-session-off' : 'agent-session'
+                              "
+                              @click="toggleAssistantAutoHandle(conversation)"
+                            >
+                              {{
+                                translate(
+                                  assistantBinding.autoHandle
+                                    ? 'conversations.disableAutoHandle'
+                                    : 'conversations.enableAutoHandle'
+                                )
+                              }}
+                            </MarDropdownItem>
                             <MarDropdownItem
                               v-if="!isAssistant(conversation)"
                               @click="

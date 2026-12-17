@@ -84,7 +84,7 @@ import { SessionInputService } from '@myagentroam/server-core/session-input-serv
 import { SessionChannelService } from '@myagentroam/server-core/session-channel-service';
 import { registerSessionShareRoutes } from '@myagentroam/server-core/session-share-routes';
 import { MarctlUserCredentials } from '@myagentroam/server-core/marctl-user-credentials';
-import { registerMarctlRoutes } from '@myagentroam/server-core/marctl-routes';
+import { registerMarctlRoutes, openCliTerminal } from '@myagentroam/server-core/marctl-routes';
 import { registerMcpRoutes } from '../route/mcp-routes.js';
 import { registerQuickPromptRoutes } from '../route/quick-prompt-routes.js';
 import { QuickPromptService } from '../service/quick-prompt-service.js';
@@ -624,6 +624,10 @@ export async function composeServerApplication(
       dispatcher: webPushDispatcher,
       delivery: notificationDelivery
     } = (constructedNotifications = composeServerNotifications({
+      autoHandle: (userId, notification, context) =>
+        workWake.notify(userId, notification, context, (id) =>
+          conversationDirectory.autoTarget(id)
+        ),
       app,
       database,
       nodeControl,
@@ -858,6 +862,31 @@ export async function composeServerApplication(
       databaseError
     });
     const personalAgent: PersonalAgentService = new PersonalAgentService(mysqlPool, {
+      openTerminal: async (user, target) => {
+        const { nodeId } = target;
+        const terminalId = await openCliTerminal(
+          {
+            nodeControl,
+            secrets: environmentSecrets,
+            userCredentials,
+            // A PA terminal inherits target secrets and Git identity, not a standalone CLI login.
+            publicOrigin: undefined
+          },
+          user,
+          target
+        );
+        return nodeControl.createTerminalTicket({
+          nodeId,
+          terminalId,
+          user,
+          cli: true,
+          delegated: true
+        });
+      },
+      overview: {
+        runs: (userId) => recentRuns.list(userId),
+        notifications: (userId) => notifications.list(userId)
+      },
       wake: () => workWake,
       inputs,
       authorizeConversation,
@@ -865,11 +894,14 @@ export async function composeServerApplication(
       nodes: async (userId) => {
         const nodes = [];
         for (const node of await nodeControl.listNodes()) {
-          if (!node.disabled && (await resources.canAccessNodeContainer(userId, node.id)))
+          if (node.disabled) continue;
+          const access = await resources.nodeAccess(userId, node.id);
+          if (access)
             nodes.push({
               id: node.id,
               name: node.displayName ?? node.id,
-              connected: node.connected
+              connected: node.connected,
+              canUseNode: access === 'node'
             });
         }
         return nodes;

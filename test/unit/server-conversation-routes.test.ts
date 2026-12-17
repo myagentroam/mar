@@ -44,6 +44,8 @@ describe('Server conversation routes', () => {
     const payload = { revision: 0, target: { nodeId: 'node', conversationId: 'chat' } };
     expect((await app.inject({ method: 'GET', url, headers })).json()).toEqual({
       bound: false,
+      autoHandle: false,
+      autoRevision: 0,
       item: null,
       revision: 0
     });

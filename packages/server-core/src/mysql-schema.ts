@@ -1,5 +1,9 @@
 import { workSubscriptionTable, workSubscriptionMigration } from './work-subscription-migration.js';
-import { personalAgentTable, personalAgentMigration } from './personal-agent-migration.js';
+import {
+  personalAgentTable,
+  personalAgentMigration,
+  personalAgentPreferenceMigration
+} from './personal-agent-migration.js';
 import {
   memoryPreferenceMigration,
   personalMemoryTable,
@@ -1232,5 +1236,6 @@ export const CORE_MYSQL_MIGRATIONS = [
   memoryMigration,
   memoryPreferenceMigration,
   personalAgentMigration,
-  workSubscriptionMigration
+  workSubscriptionMigration,
+  personalAgentPreferenceMigration
 ] as const;

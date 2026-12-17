@@ -486,6 +486,7 @@ export const nodeCapabilitiesSchema = z
     browser: browserCapabilitySchema.optional(),
     browserSettings: z.literal(true).optional(),
     workSignals: z.literal(1).optional(),
+    personalNotificationWake: z.literal(1).optional(),
     durableExecutionInput: z.literal(true).optional(),
     remoteDesktop: remoteDesktopCapabilitySchema.optional(),
     sessionAside: sessionAsideCapabilitySchema.optional(),
@@ -3504,15 +3505,24 @@ export type ConversationLocation = z.infer<typeof conversationLocationSchema>;
 export const personalAgentTargetSchema = z
   .object({ nodeId: protocolIdSchema, conversationId: protocolIdSchema })
   .strict();
+const personalAgentRevisionSchema = z.number().int().nonnegative().safe();
 export const personalAgentChangeSchema = z
   .object({
-    revision: z.number().int().nonnegative().safe(),
-    target: personalAgentTargetSchema.nullable()
+    revision: personalAgentRevisionSchema,
+    target: personalAgentTargetSchema.nullable(),
+    autoHandle: z.boolean().optional(),
+    autoRevision: z.number().int().nonnegative().safe().optional()
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ autoHandle, autoRevision }) => (autoHandle === undefined) === (autoRevision === undefined),
+    { path: ['autoRevision'] }
+  );
 export const personalAgentBindingSchema = z
   .object({
-    revision: personalAgentChangeSchema.shape.revision,
+    revision: personalAgentRevisionSchema,
+    autoHandle: z.boolean().default(false),
+    autoRevision: z.number().int().nonnegative().safe().default(0),
     bound: z.boolean(),
     item: conversationSchema.nullable()
   })

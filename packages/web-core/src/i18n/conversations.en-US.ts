@@ -2,6 +2,10 @@ export const conversationsEnUS = {
   errors: {
     PERSONAL_AGENT_REVISION_CONFLICT:
       'Your Personal Agent changed elsewhere. Refresh and try again.',
+    PERSONAL_AGENT_AUTO_REVISION_CONFLICT:
+      'The automatic handling setting changed elsewhere. Refresh and try again.',
+    PERSONAL_AGENT_AUTO_TARGET_REQUIRED:
+      'Bind a conversation to your Personal Agent before enabling automatic handling.',
     CONVERSATION_HOSTING_STORAGE_FULL:
       'The hosting Node filesystem is at least 95% full. Delete or move data before creating another conversation.',
     CONVERSATION_HOSTING_STORAGE_UNAVAILABLE:
@@ -15,6 +19,10 @@ export const conversationsEnUS = {
     assistantUnavailable: 'Unavailable',
     setAssistant: 'Set as Personal Agent',
     unsetAssistant: 'Remove Personal Agent',
+    enableAutoHandle: 'Enable automatic handling',
+    disableAutoHandle: 'Disable automatic handling',
+    autoHandleConfirm:
+      'Work approvals, questions, urgent alerts, and review requests may wake your Personal Agent and use model credits. It acts only under your explicit rules; this switch does not grant approval, response, or other permissions.',
     setAssistantConfirm:
       'Within your permissions, the assistant can view, assign and follow tasks, approve actions, run commands and transfer files. Work content may be sent to the current model.',
     replaceAssistantConfirm:

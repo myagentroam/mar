@@ -173,12 +173,10 @@ export class RunAuthorizationControl {
   ) {
     const { command } = input;
     const writing = command.action === 'approval.decide';
-    const remoteWrite = command.action === 'exec' || command.action === 'upload';
+    const remoteWrite = command.action === 'terminal' || command.action === 'question.answer';
     const missing = writing
       ? unconfirmedDecision
-      : personalAgentReadOnly(command) ||
-          command.action === 'approval.show' ||
-          command.action === 'download'
+      : personalAgentReadOnly(command) || command.action === 'approval.show'
         ? undefined
         : (requestId: string) =>
             new AgentError(

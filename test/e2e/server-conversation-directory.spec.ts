@@ -45,6 +45,48 @@ function created(
   };
 }
 
+test('Core v61 upgrades existing Personal Agent bindings with disabled defaults', async () => {
+  await withIsolatedDatabase(async (pool) => {
+    const bindingMigration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 59);
+    const preferenceMigration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 61);
+    expect(bindingMigration).toBeDefined();
+    expect(preferenceMigration).toBeDefined();
+    const connection = await pool.getConnection();
+    try {
+      await bindingMigration!.up(connection);
+      await connection.execute(
+        'INSERT INTO personal_agents(user_id,revision,node_id,conversation_id) VALUES (71,2,?,?)',
+        ['Node-A', 'Conversation-A']
+      );
+      await preferenceMigration!.up(connection);
+      const [migrated] = await connection.execute(
+        'SELECT revision,node_id,conversation_id,auto_handle,auto_revision FROM personal_agents WHERE user_id=71'
+      );
+      expect((migrated as Record<string, unknown>[])[0]).toMatchObject({
+        revision: 2,
+        node_id: 'Node-A',
+        conversation_id: 'Conversation-A',
+        auto_handle: 0,
+        auto_revision: 0
+      });
+
+      await connection.execute(
+        'UPDATE personal_agents SET auto_handle=1,auto_revision=7 WHERE user_id=71'
+      );
+      await preferenceMigration!.up(connection);
+      const [preserved] = await connection.execute(
+        'SELECT auto_handle,auto_revision FROM personal_agents WHERE user_id=71'
+      );
+      expect((preserved as Record<string, unknown>[])[0]).toMatchObject({
+        auto_handle: 1,
+        auto_revision: 7
+      });
+    } finally {
+      connection.release();
+    }
+  });
+});
+
 test('Core v56 persists scoped conversation projects and applies ordered directory changes', async () => {
   await withIsolatedDatabase(async (pool) => {
     const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 56);
@@ -54,6 +96,7 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
       // Directory deletion also pauses tasks bound to the removed chat.
       await connection.execute(AUTOMATION_SCHEMA.workspace_automations);
       await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 59)!.up(connection);
+      await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 61)!.up(connection);
       await migration!.up(connection);
       await migration!.up(connection);
     } finally {

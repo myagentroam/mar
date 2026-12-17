@@ -71,7 +71,7 @@ describe('Workspace Git fetch', () => {
     const execution = new GitExecutionService({ directory: join(directory, 'git-runtime') });
     const operations = new GitOperationService({
       git: () => execution,
-      workspace: async () => workspace,
+      workspace: async (input) => (input.workspaceId ? workspace : undefined),
       runActive: () => false
     });
     try {
@@ -81,11 +81,11 @@ describe('Workspace Git fetch', () => {
       });
       await git(workspace.path, 'remote', 'set-url', 'origin', remote);
       const head = await git(workspace.path, 'rev-parse', 'HEAD');
-      const fetchAs = (userId: number, username: string, secret: string) =>
+      const fetchAs = (userId: number, username: string, secret: string, ssh = false) =>
         operations.execute(
-          'workspace.git.fetch',
+          ssh ? 'terminal.command.open' : 'workspace.git.fetch',
           {
-            workspaceId: workspace.id,
+            ...(ssh ? {} : { workspaceId: workspace.id }),
             __requestUserId: userId,
             secretEnvironment: environment,
             gitConfiguration: {
@@ -105,8 +105,20 @@ describe('Workspace Git fetch', () => {
               ]
             }
           },
-          () => service.fetch(workspace)
+          async (data) =>
+            ssh
+              ? (
+                  await execFile('git', ['ls-remote', remote, 'HEAD'], {
+                    cwd: workspace.path,
+                    env: {
+                      ...process.env,
+                      ...(data as { secretEnvironment: NodeJS.ProcessEnv }).secretEnvironment
+                    }
+                  })
+                ).stdout
+              : service.fetch(workspace)
         );
+      expect(await fetchAs(101, 'user-a', secretA, true)).toContain('HEAD');
       expect(await fetchAs(101, 'user-a', secretA)).toEqual({ fetchFailed: false, updated: true });
       expect(await git(workspace.path, 'rev-parse', 'origin/main')).toBe(
         await git(join(server.root, 'repositories', 'team', 'fetch.git'), 'rev-parse', 'HEAD')

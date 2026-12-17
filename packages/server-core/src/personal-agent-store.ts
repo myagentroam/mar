@@ -4,23 +4,36 @@ import { lockDirectory } from './conversation-directory-store-common.js';
 import { removeMemorySource } from './memory/memory-store.js';
 import { withMysqlTransaction, lockMysqlUsers } from './mysql-reference-store.js';
 
+export interface PersonalAgentStoredBinding {
+  readonly revision: number;
+  readonly target: PersonalAgentChange['target'];
+  readonly autoHandle: boolean;
+  readonly autoRevision: number;
+}
+
 export async function readBinding(
   db: Pick<Pool, 'execute'>,
   userId: number,
   lock = false
-): Promise<PersonalAgentChange> {
+): Promise<PersonalAgentStoredBinding> {
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT revision,node_id,conversation_id FROM personal_agents WHERE user_id=?${lock ? ' FOR UPDATE' : ''}`,
+    `SELECT revision,node_id,conversation_id,auto_handle,auto_revision
+     FROM personal_agents WHERE user_id=?${lock ? ' FOR UPDATE' : ''}`,
     [userId]
   );
   const row = rows[0];
   return {
     revision: Number(row?.revision ?? 0),
-    target: row?.node_id ? { nodeId: row.node_id, conversationId: row.conversation_id } : null
+    target:
+      row?.node_id && row.conversation_id
+        ? { nodeId: row.node_id, conversationId: row.conversation_id }
+        : null,
+    autoHandle: Number(row?.auto_handle ?? 0) === 1,
+    autoRevision: Number(row?.auto_revision ?? 0)
   };
 }
 
-/** One owner revision fences both stale browser writes and previous execution scopes. */
+/** Binding and auto-handle revisions fence their own writes; rebinding disables auto handling. */
 export async function changeBinding(
   pool: Pool,
   userId: number,
@@ -36,19 +49,37 @@ export async function changeBinding(
     }
     const before = await readBinding(db, userId, true);
     if (before.revision !== change.revision) throw new Error('PERSONAL_AGENT_REVISION_CONFLICT');
-    if (
+    if (change.autoHandle !== undefined && before.autoRevision !== change.autoRevision)
+      throw new Error('PERSONAL_AGENT_AUTO_REVISION_CONFLICT');
+    const targetUnchanged =
       before.target?.nodeId === target?.nodeId &&
-      before.target?.conversationId === target?.conversationId
-    )
-      return false;
+      before.target?.conversationId === target?.conversationId;
+    const targetChanged = !targetUnchanged;
+    const autoHandle = targetChanged ? false : (change.autoHandle ?? before.autoHandle);
+    const autoChanged = autoHandle !== before.autoHandle;
+    if (autoHandle && !before.target) throw new Error('PERSONAL_AGENT_AUTO_TARGET_REQUIRED');
+    if (!targetChanged && !autoChanged) return false;
     await db.execute(
-      `INSERT INTO personal_agents(user_id,revision,node_id,conversation_id) VALUES (?,1,?,?)
-   ON DUPLICATE KEY UPDATE revision=revision+1,node_id=VALUES(node_id),conversation_id=VALUES(conversation_id)`,
-      [userId, target?.nodeId ?? null, target?.conversationId ?? null]
+      `INSERT INTO personal_agents
+       (user_id,revision,node_id,conversation_id,auto_handle,auto_revision)
+       VALUES (?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE revision=VALUES(revision),node_id=VALUES(node_id),
+         conversation_id=VALUES(conversation_id),auto_handle=VALUES(auto_handle),
+         auto_revision=VALUES(auto_revision)`,
+      [
+        userId,
+        before.revision + Number(targetChanged),
+        target?.nodeId ?? null,
+        target?.conversationId ?? null,
+        Number(autoHandle),
+        before.autoRevision + Number(autoChanged)
+      ]
     );
-    // Rotate both progress IDs: late settlements and already claimed batches must not cross the switch.
-    for (const address of [before.target, target])
-      if (address) await removeMemorySource(db, { userId, ...address });
+    if (targetChanged) {
+      // Late settlements and claimed batches must not cross a binding change.
+      for (const address of [before.target, target])
+        if (address) await removeMemorySource(db, { userId, ...address });
+    }
     return true;
   });
 }

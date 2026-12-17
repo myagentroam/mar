@@ -177,7 +177,13 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       async () => false,
       () => {}
     );
-    expect(await revoked.personalAgent(actor)).toEqual({ bound: true, revision: 1, item: null });
+    expect(await revoked.personalAgent(actor)).toEqual({
+      bound: true,
+      revision: 1,
+      autoHandle: false,
+      autoRevision: 0,
+      item: null
+    });
     await expect(
       directory.setPersonalAgent({ userId: 2 }, { revision: 0, target: targetAddress })
     ).rejects.toThrow('CONVERSATION_NOT_FOUND');
@@ -369,7 +375,13 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     });
     await directory.setPersonalAgent(actor, { revision: 2, target: targetAddress });
     await entries.removeConversation(1, 'a', 'origin');
-    expect(await directory.personalAgent(actor)).toEqual({ bound: false, revision: 4, item: null });
+    expect(await directory.personalAgent(actor)).toEqual({
+      bound: false,
+      revision: 4,
+      autoHandle: false,
+      autoRevision: 0,
+      item: null
+    });
     const before = reads;
     await expect(runtime.recall('b', query)).resolves.toEqual({
       results: [{ cue: 'Revised cue', occurredAt: 1 }]
@@ -409,6 +421,56 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await expect(memory.revise(1, 2, 'unavailable')).rejects.toThrow('MEMORY_DISABLED');
     expect(await memory.store.index(1)).toHaveLength(1);
     expect((await memory.store.read(1)).summary).toBe('Updated summary');
+
+    await pool.execute(
+      `INSERT INTO conversation_directory
+       (user_id,node_id,conversation_id,template_id,template_name,title,title_source,
+        created_at,last_activity_at,updated_at,source_version,directory_version)
+       VALUES (1,'c','future','third','C','future','AUTO',3,3,3,1,1)`
+    );
+    const firstTarget = { nodeId: 'c', conversationId: 'future' };
+    const firstBinding = await directory.setPersonalAgent(actor, {
+      revision: 4,
+      target: firstTarget
+    });
+    expect(firstBinding).toMatchObject({
+      revision: 5,
+      bound: true,
+      autoHandle: false,
+      autoRevision: 0
+    });
+    const enabled = await directory.setPersonalAgent(actor, {
+      revision: 5,
+      target: firstTarget,
+      autoHandle: true,
+      autoRevision: 0
+    });
+    expect(enabled).toMatchObject({ revision: 5, autoHandle: true, autoRevision: 1 });
+    await expect(directory.autoTarget(1)).resolves.toEqual({
+      ...firstTarget,
+      revision: 5,
+      autoRevision: 1
+    });
+    const legacyWrite = await directory.setPersonalAgent(actor, {
+      revision: 5,
+      target: firstTarget
+    });
+    expect(legacyWrite).toMatchObject({ revision: 5, autoHandle: true, autoRevision: 1 });
+    await expect(
+      directory.setPersonalAgent(actor, {
+        revision: 5,
+        target: firstTarget,
+        autoHandle: false,
+        autoRevision: 0
+      })
+    ).rejects.toThrow('PERSONAL_AGENT_AUTO_REVISION_CONFLICT');
+
+    const rebound = await directory.setPersonalAgent(actor, {
+      revision: 5,
+      target: { nodeId: 'b', conversationId: 'new' }
+    });
+    expect(rebound).toMatchObject({ revision: 6, bound: true, autoHandle: false, autoRevision: 2 });
+    await expect(directory.autoTarget(1)).resolves.toBeUndefined();
     await runtime.close();
   } finally {
     upstream.closeAllConnections();

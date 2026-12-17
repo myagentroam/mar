@@ -356,6 +356,172 @@ it('does not expose or decide a pending approval once cancellation starts', asyn
   expect(control).not.toHaveBeenCalled();
   expect(emitRun).not.toHaveBeenCalled();
 });
+
+it('projects only the active owner’s pending questions with their exact conversation item IDs', async () => {
+  const { runtime, sessions, queries } = await fixture(['user-input.respond']);
+  const session = sessions[0]!;
+  const run = runtime.createMessageRun({
+    sessionId: session.id,
+    clientMessageId: 'question-view',
+    content: 'work',
+    initiatedByUserId: 7
+  }).run;
+  const execution = runtime.createExecution(run.id);
+  const question = {
+    id: 'platform',
+    prompt: 'Choose a platform',
+    input: 'SINGLE_SELECT',
+    options: [{ value: 'linux', label: 'Linux', description: null }],
+    allowOther: false
+  };
+  runtime.appendRunEvent({
+    runId: execution.id,
+    sequence: 1,
+    eventType: 'conversation.item',
+    payload: {
+      itemId: 'notify-item',
+      kind: 'user_input_request',
+      status: 'PENDING',
+      payload: { requestId: 'answer-request', questions: [question], runnerPrivate: 'hidden' }
+    }
+  });
+  const query = queries.operations()['session.get']!;
+  const request = {
+    workspaceId: session.workspaceId,
+    sessionId: session.id,
+    registeredOnly: true,
+    view: 'questions',
+    __personalAgentRevision: 2,
+    __requestUserId: 7
+  };
+
+  expect(await query(request)).toEqual({
+    view: 'questions',
+    workspaceId: session.workspaceId,
+    sessionId: session.id,
+    runId: run.id,
+    requests: [
+      {
+        requestId: 'answer-request',
+        itemId: 'notify-item',
+        questions: [question]
+      }
+    ]
+  });
+  await expect(query({ ...request, __requestUserId: 8 })).rejects.toThrow(
+    'RUN_OWNED_BY_ANOTHER_USER'
+  );
+  await expect(query({ ...request, __personalAgentRevision: undefined })).rejects.toThrow(
+    'RESOURCE_ACCESS_DENIED'
+  );
+  expect(
+    await query({
+      ...request,
+      workspaceId: sessions[1]!.workspaceId,
+      sessionId: sessions[1]!.id
+    })
+  ).toEqual({
+    view: 'questions',
+    workspaceId: sessions[1]!.workspaceId,
+    sessionId: sessions[1]!.id,
+    runId: null,
+    requests: []
+  });
+});
+
+it('validates scoped question answers against the live request before calling the Runner', async () => {
+  const { runtime, sessions } = await fixture(['user-input.respond']);
+  const session = sessions[0]!;
+  const run = runtime.createMessageRun({
+    sessionId: session.id,
+    clientMessageId: 'question-answer',
+    content: 'work',
+    initiatedByUserId: 7
+  }).run;
+  const execution = runtime.createExecution(run.id);
+  runtime.appendRunEvent({
+    runId: execution.id,
+    sequence: 1,
+    eventType: 'conversation.item',
+    payload: {
+      itemId: 'notify-item',
+      kind: 'user_input_request',
+      status: 'PENDING',
+      payload: {
+        requestId: 'answer-request',
+        questions: [
+          {
+            id: 'platform',
+            prompt: 'Choose a platform',
+            input: 'SINGLE_SELECT',
+            options: [{ value: 'linux', label: 'Linux', description: null }],
+            allowOther: false
+          },
+          {
+            id: 'notes',
+            prompt: 'Additional details',
+            input: 'SHORT_TEXT',
+            options: [],
+            allowOther: true
+          }
+        ]
+      }
+    }
+  });
+  const respondUserInput = vi.fn();
+  const service = new RunWorkbenchService({
+    runtime,
+    readImage: vi.fn(),
+    respondUserInput,
+    pauseQueue: vi.fn(),
+    runInterrupted: vi.fn(),
+    emitRun: vi.fn(),
+    control: vi.fn(),
+    markInterrupted: vi.fn()
+  });
+  const respond = service.operations()['run.user-input.respond']!;
+  const target = {
+    workspaceId: session.workspaceId,
+    sessionId: session.id,
+    runId: run.id,
+    requestId: 'answer-request',
+    __requestUserId: 7
+  };
+
+  expect(() =>
+    respond({ ...target, requestId: 'stale', answers: { platform: ['linux'], notes: [''] } })
+  ).toThrow('USER_INPUT_NOT_FOUND');
+  expect(() =>
+    respond({
+      ...target,
+      expectedItemId: 'other-item',
+      answers: { platform: ['linux'], notes: ['ok'] }
+    })
+  ).toThrow('USER_INPUT_NOT_FOUND');
+  expect(() =>
+    respond({ ...target, workspaceId: 'foreign', answers: { platform: ['linux'], notes: ['ok'] } })
+  ).toThrow('USER_INPUT_NOT_FOUND');
+  expect(() => respond({ ...target, answers: { platform: ['windows'], notes: ['ok'] } })).toThrow(
+    'USER_INPUT_INVALID'
+  );
+  expect(() =>
+    respond({ ...target, answers: { platform: ['linux'], notes: ['ok'], extra: ['x'] } })
+  ).toThrow('USER_INPUT_INVALID');
+  expect(
+    respond({
+      ...target,
+      expectedItemId: 'notify-item',
+      answers: { platform: ['linux'], notes: ['use the tested image'] }
+    })
+  ).toEqual({
+    accepted: true
+  });
+  expect(respondUserInput).toHaveBeenCalledTimes(1);
+  expect(respondUserInput).toHaveBeenCalledWith(execution.id, 'answer-request', {
+    platform: ['linux'],
+    notes: ['use the tested image']
+  });
+});
 it('rejects foreign Run cancellation before changing its state or pausing its queue', async () => {
   const { runtime, sessions } = await fixture();
   const run = runtime.createMessageRun({

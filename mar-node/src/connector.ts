@@ -632,6 +632,7 @@ export class NodeConnector {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
       },
       workSignals: 1,
+      personalNotificationWake: 1,
       durableExecutionInput: true
     };
     this.conversationHostingProbe = options.conversationHostingProbe ?? probeBubblewrap;
@@ -783,6 +784,7 @@ export class NodeConnector {
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
             },
             workSignals: 1,
+            personalNotificationWake: 1,
             durableExecutionInput: true,
             metadata: projectUpgradeMetadata(capabilities.metadata)
           })

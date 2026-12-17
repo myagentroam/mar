@@ -3939,7 +3939,14 @@ describe('Workbench controller composition behavior', () => {
     async (resumed) => {
       const { page } = controller();
       const chats = page.conversation.conversationWorkspace;
-      chats.personalAgentBinding.value = { revision: 1, bound: true, item: null };
+      chats.personalAgentBinding.value = {
+        revision: 1,
+        autoHandle: false,
+        autoRevision: 0,
+        autoPreferenceSupported: true,
+        bound: true,
+        item: null
+      };
       const refreshBinding = vi
         .spyOn(chats, 'refreshPersonalAgent')
         .mockImplementation(() => undefined);

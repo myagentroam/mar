@@ -886,9 +886,11 @@ describe('Node Run notification attachment events', () => {
   );
 
   it('creates notification events consistently for approvals, Plan, and pending answers', () => {
-    const { service, createRun, startExecution, notifications, events } = fixture();
+    const { runtime, service, createRun, startExecution, notifications, events } = fixture();
     const run = createRun('message-1');
     const execution = startExecution(run.id);
+    const expiresAt = Date.now() + 60000;
+    runtime.createApproval({ runId: run.id, approvalId: 'approval-1', payload: {}, expiresAt });
     service.emit(execution.id, 'approval.request', { approvalId: 'approval-1' });
     service.emit(execution.id, 'conversation.item', { itemId: 'plan-1', kind: 'plan' });
     service.emit(execution.id, 'conversation.item', {
@@ -908,6 +910,7 @@ describe('Node Run notification attachment events', () => {
     expect(notifications().map((event) => event?.payload)).toEqual([
       expect.objectContaining({
         kind: 'APPROVAL_REQUIRED',
+        attentionExpiresAt: expiresAt,
         notificationId: `approval:workspace-1:${run.id}:approval-1`
       }),
       expect.objectContaining({

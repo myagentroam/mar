@@ -25,6 +25,35 @@ const agent: ServerNotification = {
 };
 const runId = 'run-1';
 const userId = 7;
+const attention = (kind: 'approval' | 'user-input'): NotificationAttentionRequest => ({
+  kind,
+  id: 'request-1',
+  runId,
+  userId,
+  workspaceId: 'workspace-1',
+  sessionId: 'session-1'
+});
+const attentionNotification = (
+  kind: 'approval' | 'user-input',
+  sessionGroup: 'MAIN' | 'CHILD' = 'MAIN'
+): ServerNotification => ({
+  id: agent.id,
+  kind,
+  title: agent.title,
+  message: agent.message,
+  read: agent.read,
+  createdAt: agent.createdAt,
+  updatedAt: agent.updatedAt,
+  expiresAt: agent.expiresAt,
+  target: {
+    targetType: 'WORKSPACE_SESSION',
+    nodeId: 'node-1',
+    workspaceId: 'workspace-1',
+    sessionId: 'session-1',
+    sessionName: 'Session',
+    sessionGroup
+  }
+});
 function fixture() {
   const state = {
     online: false,
@@ -60,10 +89,14 @@ function fixture() {
   };
   const report = vi.fn();
   const audit = vi.fn();
+  const autoHandle = vi.fn(async () => false);
+  const preview = vi.fn();
   const service = new NotificationDeliveryService({
     online: () => state.online,
     preferences,
     pending,
+    autoHandle,
+    preview,
     mail,
     push,
     report,
@@ -76,12 +109,29 @@ function fixture() {
       )
     }
   });
-  const announce = (notice = agent, attention?: NotificationAttentionRequest) =>
+  const announce = (
+    notice = agent,
+    attentionRequest?: NotificationAttentionRequest,
+    defer = false
+  ) =>
     service.created(userId, notice, async () => state.authorized, {
       runId,
-      ...(attention && { attention })
+      ...(attentionRequest && { attention: attentionRequest }),
+      ...(defer && { sessionGroup: 'MAIN' as const, previewDeadline: Date.now() + 15_000 })
     });
-  return { state, preferences, pending, push, mail, report, audit, service, announce };
+  return {
+    state,
+    preferences,
+    pending,
+    push,
+    mail,
+    report,
+    audit,
+    autoHandle,
+    preview,
+    service,
+    announce
+  };
 }
 
 describe('account delivery policy', () => {
@@ -100,6 +150,124 @@ describe('account delivery policy', () => {
     expect(f.mail.send).not.toHaveBeenCalled();
     expect(f.push.enqueue).not.toHaveBeenCalled();
   });
+
+  it('releases the original delivery immediately when auto-handle declines or fails', async () => {
+    const declined = fixture();
+    declined.state.email = true;
+    declined.autoHandle.mockResolvedValueOnce(false);
+    declined.announce(attentionNotification('approval'), attention('approval'), true);
+    await vi.waitFor(() =>
+      expect(declined.preview).toHaveBeenCalledWith(userId, {
+        type: 'notification.preview',
+        notificationId: 'notice',
+        disposition: 'show'
+      })
+    );
+    await vi.waitFor(() => expect(declined.mail.send).toHaveBeenCalledOnce());
+    await declined.service.close();
+
+    const failed = fixture();
+    failed.state.email = true;
+    failed.autoHandle.mockRejectedValueOnce(new Error('private callback detail'));
+    failed.announce(attentionNotification('user-input'), attention('user-input'), true);
+    await vi.waitFor(() =>
+      expect(failed.preview).toHaveBeenCalledWith(userId, {
+        type: 'notification.preview',
+        notificationId: 'notice',
+        disposition: 'show'
+      })
+    );
+    await vi.waitFor(() => expect(failed.mail.send).toHaveBeenCalledOnce());
+    expect(failed.report).toHaveBeenCalledWith('policy', 'PERSONAL_AGENT_AUTO_HANDLE_FAILED');
+    await failed.service.close();
+  });
+
+  it('includes auto-handle acceptance time in the 15-second delay and suppresses a resolved request', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_800_000_000_000);
+    const f = fixture();
+    f.state.email = true;
+    f.pending.mockResolvedValueOnce(true);
+    const acceptance = Promise.withResolvers<boolean>();
+    f.autoHandle.mockReturnValueOnce(acceptance.promise);
+    f.announce(attentionNotification('approval'), attention('approval'), true);
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(12_000);
+    acceptance.resolve(true);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(f.pending).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.pending).toHaveBeenCalledOnce();
+    expect(f.preview).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(f.preview).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.preview).toHaveBeenCalledWith(userId, {
+      type: 'notification.preview',
+      notificationId: 'notice',
+      disposition: 'show'
+    });
+    expect(f.mail.send).toHaveBeenCalledOnce();
+    await f.service.close();
+
+    const resolved = fixture();
+    resolved.state.email = true;
+    resolved.autoHandle.mockResolvedValueOnce(true);
+    resolved.pending.mockResolvedValueOnce(false);
+    resolved.announce(attentionNotification('approval'), attention('approval'), true);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(resolved.preview).toHaveBeenCalledWith(userId, {
+      type: 'notification.preview',
+      notificationId: 'notice',
+      disposition: 'suppress'
+    });
+    expect(resolved.pending).toHaveBeenCalledOnce();
+    expect(resolved.mail.send).not.toHaveBeenCalled();
+    await resolved.service.close();
+  });
+
+  it('falls back to the original notification path when auto-handle reaches its deadline', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_800_000_000_000);
+    const f = fixture();
+    f.state.email = true;
+    f.autoHandle.mockReturnValueOnce(new Promise<boolean>(() => undefined));
+    f.announce(attentionNotification('user-input'), attention('user-input'), true);
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(f.preview).toHaveBeenCalledWith(userId, {
+      type: 'notification.preview',
+      notificationId: 'notice',
+      disposition: 'show'
+    });
+    expect(f.mail.send).toHaveBeenCalledOnce();
+    await f.service.close();
+  });
+
+  it.each(['urgent', 'review_requested'] as const)(
+    'runs %s auto-handle without waiting and never waits for child sessions',
+    async (label) => {
+      const f = fixture();
+      f.state.email = true;
+      const unresolved = Promise.withResolvers<boolean>();
+      f.autoHandle.mockReturnValue(unresolved.promise);
+      f.announce({ ...agent, label });
+      await Promise.resolve();
+      expect(f.autoHandle).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(f.mail.send).toHaveBeenCalledOnce());
+
+      const child = fixture();
+      child.state.email = true;
+      child.announce(attentionNotification('approval', 'CHILD'), attention('approval'));
+      await vi.waitFor(() => expect(child.mail.send).toHaveBeenCalledOnce());
+      expect(child.autoHandle).not.toHaveBeenCalled();
+      expect(child.pending).not.toHaveBeenCalled();
+      expect(child.preview).not.toHaveBeenCalled();
+      await f.service.close();
+      await child.service.close();
+    }
+  );
 
   it('preserves configured Push for existing non-interactive kinds without expanding email', async () => {
     const f = fixture();

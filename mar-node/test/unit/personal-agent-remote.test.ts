@@ -1,147 +1,121 @@
-import { AgentError } from '@myagentroam/agent';
 import { it, expect } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, readFile, writeFile, rename, utimes } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { WebSocketServer } from 'ws';
+import { NodeStreamMux } from '@myagentroam/protocol/node-stream-mux';
+import { encodeNodeRelayHandshake } from '@myagentroam/protocol/node-stream-wire';
 import { acquireSandboxMarpa } from '../../src/service/sandbox-marpa.js';
 import { TerminalManager } from '../../src/terminal.js';
-import { runTerminalCommand } from '../../src/service/terminal-command.js';
-import { workspaceTransfer } from '../../src/workspace/workspace-transfer.js';
-import { WorkspaceUploadService } from '../../src/workspace/workspace-upload-service.js';
+import { TerminalService } from '../../src/service/terminal-service.js';
 
 it.runIf(process.platform === 'linux')(
-  'preserves binary data over multiple chunks, refuses overwrite and separates exit codes',
+  'streams SSH pipes and SCP workers through a run-owned Unix endpoint',
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'pa-remote-'));
     const manager = new TerminalManager();
-    const uploads = new WorkspaceUploadService(
-      () => {},
-      () => root
-    );
-    const workspace = { path: root, id: 'w' } as never;
-    const attempts: string[] = [];
-    const cli = await acquireSandboxMarpa(root, async (command, signal) => {
-      if (command.action === 'upload' && ['lost', 'rejected'].includes(command.path)) {
-        attempts.push(command.part.kind);
-        if (command.part.kind === 'complete') {
-          if (command.path === 'rejected')
-            throw new AgentError('UPLOAD_TARGET_EXISTS', 'Target exists.');
-          throw new AgentError('REMOTE_OPERATION_OUTCOME_UNKNOWN', 'No receipt.');
-        }
-      }
-      if (command.action === 'upload' && command.path === 'short-receipt') {
-        attempts.push(command.part.kind);
-        const receipt = await workspaceTransfer(workspace, uploads, command, signal);
-        return command.part.kind === 'complete' ? { ...receipt, receivedBytes: 0 } : receipt;
-      }
-      if (command.action === 'workspaces') return { query: command.query };
-      if (command.action === 'exec')
-        return runTerminalCommand(manager, workspace, command.content, signal);
-      if (command.action === 'upload' || command.action === 'download')
-        return workspaceTransfer(workspace, uploads, command, signal);
-      throw new Error('unexpected command');
-    });
-    const execute = (command: string, input?: Buffer) => {
-      const request = promisify(execFile)('/bin/bash', ['-c', `marpa ${command}`], {
-        cwd: root,
-        env: {
-          TMPDIR: root,
-          PATH: cli.profile.mount.source + ':' + process.env.PATH,
-          MARPA_SOCKET: join(cli.profile.mount.source, 'relay.sock')
+    const service = new TerminalService(() => {
+      throw new Error('No workspace required');
+    }, manager);
+    const relay = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await once(relay, 'listening');
+    const address = relay.address();
+    if (typeof address === 'string' || !address) throw new Error('Missing relay');
+    relay.on('connection', (ws, req) => {
+      const mux = new NodeStreamMux({
+        maxStreams: 1,
+        send: async (bytes) => {
+          ws.send(bytes);
         },
-        encoding: 'buffer'
+        accept: async ({ kind, grant }) =>
+          kind === 'terminal' && req.headers.authorization === 'PersonalTerminal ' + grant
+            ? service.streams.consume(grant)
+            : undefined
       });
-      request.child.stdin!.end(input);
-      return request;
+      ws.on('message', (bytes) => mux.receive(bytes));
+      ws.on('close', () => mux.disconnect());
+      ws.send(encodeNodeRelayHandshake({ type: 'RELAY_READY' }));
+    });
+    const cli = await acquireSandboxMarpa(
+      root,
+      async (command) => {
+        if (command.action === 'nodes')
+          return {
+            nodes: [
+              { id: 'first', name: 'Dev', canUseNode: true },
+              { id: 'second', name: 'Other', canUseNode: true },
+              { id: 'hidden', name: 'Hidden', canUseNode: false },
+              { id: 'collision', name: 'hidden', canUseNode: true }
+            ]
+          };
+        if (command.action === 'workspaces') return { query: command.query };
+        if (command.action !== 'terminal') throw new Error('Unexpected command');
+        const { copy, command: script } = command.target;
+        const actor = { __requestUserId: 7 };
+        const { terminal } = (await service.operations()[
+          copy ? 'terminal.copy.open' : 'terminal.command.open'
+        ]!({
+          ...actor,
+          ...(copy ? { copy } : { command: script, secretEnvironment: { PA_TEST: 'ok' } })
+        })) as { terminal: { id: string } };
+        const { grant } = (await service.operations()['terminal.attach.authorize']!({
+          ...actor,
+          terminalId: terminal.id,
+          closeOnDisconnect: true
+        })) as { grant: string };
+        return { terminalId: terminal.id, ticket: grant };
+      },
+      'http://127.0.0.1:' + address.port
+    );
+    const run = (args: string[], input?: Buffer) => {
+      const job = promisify(execFile)(cli.profile.command.source, args, {
+        cwd: root,
+        env: { PATH: process.env.PATH, MARPA_SOCKET: join(cli.profile.mount.source, 'relay.sock') },
+        encoding: 'buffer',
+        timeout: 25000
+      });
+      job.child.stdin!.end(input);
+      return job;
     };
-    const run = (args: string, input?: Buffer) => execute(args + ' --node n --workspace w', input);
     try {
       const bytes = randomBytes(320000);
-      const failed = run('upload --path short-receipt', Buffer.from('x'));
-      await expect(failed).rejects.toMatchObject({ code: 1, stdout: Buffer.alloc(0) });
-      await expect(
-        failed.catch((error: { stderr: Buffer }) => JSON.parse(error.stderr.toString()))
-      ).resolves.toMatchObject({ error: 'REMOTE_OPERATION_OUTCOME_UNKNOWN' });
-      expect(attempts).toEqual(['create', 'write', 'complete']);
-      for (const path of ['rejected', 'lost']) {
-        attempts.length = 0;
-        const request = run('upload --path ' + path, Buffer.from('x'));
-        await expect(request).rejects.toMatchObject({ code: 1, stdout: Buffer.alloc(0) });
-        expect(attempts).toEqual([
-          'create',
-          'write',
-          'complete',
-          ...(path === 'rejected' ? ['cancel'] : [])
-        ]);
-      }
-      const empty = await run('upload --path empty', Buffer.alloc(0));
-      expect(JSON.parse(empty.stdout.toString())).toMatchObject({ receivedBytes: 0 });
-      for (const action of ['upload', 'download'])
-        expect((await execute(action + ' --help')).stdout.toString()).toContain(
-          'marpa ' + action + ' --node'
-        );
-      expect(JSON.parse((await execute('workspaces --query --stdin')).stdout.toString())).toEqual({
-        query: '--stdin'
+      expect(
+        JSON.parse((await run(['workspaces', '--query', '--stdin'])).stdout.toString())
+      ).toEqual({ query: '--stdin' });
+      for (const name of ['ssh', 'scp'])
+        expect((await run([name, '--help'])).stdout.toString()).toContain('marpa ' + name);
+      await expect(run(['ssh', 'Hidden', 'pwd'])).rejects.toMatchObject({ code: 1 });
+      await expect(run(['ssh', 'hidden', 'pwd'])).rejects.toMatchObject({ code: 1 });
+      const output = await run(['ssh', 'Dev', 'cat; printf "$PA_TEST" >&2'], bytes);
+      expect(output.stdout.equals(bytes)).toBe(true);
+      expect(output.stderr.toString()).toBe('ok');
+      await expect(run(['ssh', 'first', 'exit 7'])).rejects.toMatchObject({ code: 7 });
+      await writeFile(join(root, 'local'), bytes);
+      await run(['scp', '-p', 'local', 'first:' + join(root, 'remote')]);
+      await run(['scp', 'first:' + join(root, 'remote'), 'Other:' + join(root, 'next')]);
+      await run(['scp', 'second:' + join(root, 'next'), 'download']);
+      expect((await readFile(join(root, 'download'))).equals(bytes)).toBe(true);
+      await symlink(join(root, 'local'), join(root, 'link'));
+      await expect(run(['scp', 'local', 'first:' + join(root, 'link')])).rejects.toMatchObject({
+        code: 1
       });
-      const literalPath = '--node ID --workspace ID --path --help';
-      await execute('upload ' + literalPath, bytes);
-      expect((await execute('download ' + literalPath)).stdout.equals(bytes)).toBe(true);
-      await run('upload --path payload', bytes);
-      expect((await readFile(join(root, 'payload'))).equals(bytes)).toBe(true);
-      await expect(run('upload --path payload', Buffer.from('wrong'))).rejects.toThrow();
-      await expect(
-        run('upload --path --overwrite payload', Buffer.from('wrong'))
-      ).rejects.toThrow();
-      await expect(
-        run('upload --overwrite --path payload --overwrite', Buffer.from('wrong'))
-      ).rejects.toThrow();
-      expect((await run('download --path payload')).stdout.equals(bytes)).toBe(true);
-      await expect(run('download --path ../missing')).rejects.toThrow();
-      const download = {
-        action: 'download' as const,
-        nodeId: 'n',
-        workspaceId: 'w',
-        path: 'payload'
-      };
-      const first = await workspaceTransfer(workspace, uploads, {
-        ...download,
-        part: { offset: 0 }
-      });
-      if (!('bytes' in first) || !first.next) throw new Error('Expected another chunk');
-      const replacement = join(root, 'new-payload');
-      await writeFile(replacement, Buffer.alloc(bytes.length));
-      await utimes(replacement, 1000, 1000);
-      await rename(replacement, join(root, 'payload'));
-      await expect(
-        workspaceTransfer(workspace, uploads, {
-          ...download,
-          part: { offset: first.next, revision: first.revision }
-        })
-      ).rejects.toThrow('FILE_CHANGED');
-      await run('upload --path payload --overwrite', Buffer.from('replacement'));
-      expect((await run('download --path payload')).stdout.toString()).toBe('replacement');
-      const controller = new AbortController();
-      const pending = runTerminalCommand(manager, workspace, 'sleep 20', controller.signal);
-      controller.abort();
-      await expect(pending).rejects.toThrow('REQUEST_CANCELLED');
-      expect(manager.hasActiveTerminals()).toBe(false);
-      const result = await run(
-        'exec --stdin',
-        Buffer.from('printf hello; printf problem >&2; exit 7')
-      );
-      expect(JSON.parse(result.stdout.toString())).toMatchObject({
-        exitCode: 7,
-        stdout: 'hello',
-        stderr: 'problem'
-      });
+      expect((await readFile(join(root, 'local'))).equals(bytes)).toBe(true);
+      const long = run(['ssh', 'Dev', 'printf started; sleep 16; printf done']);
+      const [first] = await once(long.child.stdout!, 'data');
+      expect(first.toString()).toBe('started');
+      expect((await long).stdout.toString()).toBe('starteddone');
     } finally {
       await cli.close();
+      for (const ws of relay.clients) ws.terminate();
+      relay.close();
+      service.streams.clear();
       await manager.shutdown();
-      await uploads.shutdown();
       await rm(root, { recursive: true, force: true });
     }
-  }
+  },
+  45000
 );

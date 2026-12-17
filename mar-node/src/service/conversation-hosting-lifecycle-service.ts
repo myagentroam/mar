@@ -191,6 +191,7 @@ export class ConversationHostingLifecycleService {
           });
           conversationService = new ConversationNodeService({
             ...this.options.host,
+            relayServerUrl: config.serverUrl,
             database: database,
             store,
             runtime,

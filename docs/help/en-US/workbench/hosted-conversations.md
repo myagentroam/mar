@@ -75,6 +75,12 @@ Switching doesn't move your conversation or change the environment preference fo
 2. Ask, for example, “Which sessions in the development workspace are waiting for approval?” If the assistant asks you to confirm, review the operation first. If the outcome is unclear, check the work session before asking again. Scheduled runs can query work but cannot decide approvals.
 3. Select **… → Remove Personal Agent** to return to a regular chat, even if the assistant is listed as **Unavailable**. This does not undo completed actions. After a role change, wait for the current reply to finish before sending another message.
 
+Try “What needs my attention?”, “Which task just failed?” or “What did the last alert say?” The assistant can find recent main sessions across workspaces. If names overlap or a Node is offline, confirm the target. Reading an alert does not mark it as read or resolve it.
+
+**Automatic handling uses model credits and may approve operations or answer questions on your behalf.** It is off by default. Set clear limits in your instructions first, then choose **… → Enable automatic handling** in the assistant chat and confirm. New approvals and questions from main work sessions, urgent alerts and review requests can wake the assistant. A review request is not an approval. The switch does not authorize an action or replay earlier alerts.
+
+The inbox updates immediately. If the assistant takes a request, its alert may wait up to 15 seconds. Urgent alerts and review requests do not wait. Open the work session to take over. If the outcome is unclear, check the original request before acting. Choose **Disable automatic handling** to stop new automatic actions. Switching assistants turns it off. Neither action undoes work or cancels separate follow-ups.
+
 **Set the scope before delegating.** Your assistant can start or reuse a session in an authorized workspace, change its goal, stop the current task and decide approvals for delegated work based on your original request. It may approve an operation without asking you first. You can take over in the work session. Stopping a task does not undo changes. Scheduled runs can only query work.
 
 For example, ask “Start a session in the development workspace to review recent changes and tell me when it finishes.” Messages to existing sessions queue by default. Ask explicitly to steer an active task. If the task cannot accept the update or you ask for a separate report on it, the assistant queues the update without interrupting the task. Acceptance does not mean completion.
@@ -83,7 +89,7 @@ For example, ask “Start a session in the development workspace to review recen
 
 You can also ask to follow a running task once or cancel the follow-up without stopping the task. Each follow-up lasts up to 24 hours. Alerts use the chat’s notification settings. If you switch assistants, lose access or the follow-up expires, check the work session for the result.
 
-**Remote commands and file transfers require permission to use the target Node.** Specify the Node, workspace, transfer direction and relative path. Uploads copy files from the chat environment to the workspace; downloads do the reverse. Explicitly authorize any overwrite. Commands start in the workspace directory but can affect resources outside it. If the connection drops or the outcome is unclear, check the work session and destination files before trying again.
+**Remote commands and copies require permission to use each target Node.** Specify the Node, command or source and destination, and absolute remote paths. No workspace is required. Commands run as the Node service account with your applicable environment variables and personal Git credentials. Files can move between the chat environment and a Node or between Nodes. Copies can overwrite existing files. Confirm the destination first. If disconnected, check the result before trying again.
 
 The assistant can read existing personal memory according to your settings. Messages sent while it is your assistant do not contribute to personal memory. Removing the role resumes learning from new messages only.
 

@@ -1,8 +1,89 @@
+import { openCliTerminal } from '../../src/cli-terminal.js';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeRequestError } from '../../src/node-request-error.js';
 import { TerminalRelayService } from '../../src/terminal-relay-service.js';
 
 describe('public Terminal relay', () => {
+  it('resolves the target environment for both shell modes but not a copy worker', async () => {
+    const user = { userId: 7, sessionHash: 'run' };
+    const requestNode = vi.fn().mockResolvedValue({ terminal: { id: 't' } });
+    const resolve = vi.fn().mockResolvedValue({ PROJECT: 'example' });
+    const environment = vi.fn().mockResolvedValue({ MAR_USERNAME: 'example' });
+    const deps = {
+      nodeControl: { requestNode },
+      secrets: { resolve },
+      userCredentials: { environment },
+      publicOrigin: undefined
+    };
+    for (const command of [undefined, 'pwd']) {
+      expect(
+        await openCliTerminal(deps, user, { nodeId: 'target', rows: 24, cols: 80, command })
+      ).toBe('t');
+      expect(requestNode).toHaveBeenLastCalledWith(
+        'target',
+        command ? 'terminal.command.open' : 'terminal.open',
+        expect.objectContaining({
+          secretEnvironment: { PROJECT: 'example', MAR_USERNAME: 'example' }
+        }),
+        user
+      );
+    }
+    const copy = { mode: 'read' as const, path: '/tmp/file' };
+    await openCliTerminal(deps, user, { nodeId: 'target', copy });
+    expect(requestNode).toHaveBeenLastCalledWith('target', 'terminal.copy.open', { copy }, user);
+    expect(resolve.mock.calls).toEqual([
+      [7, 'target'],
+      [7, 'target']
+    ]);
+    expect(environment.mock.calls).toEqual([
+      [user, undefined],
+      [user, undefined]
+    ]);
+  });
+  it('limits a delegated carrier to one ticket and retires abandoned terminals', async () => {
+    vi.useFakeTimers();
+    const requestNode = vi.fn(async () => ({ grant: 'node-grant' }));
+    const relay = new TerminalRelayService({ authorizeNodeRequest: async () => true, requestNode });
+    const user = { userId: 7, sessionHash: 'run' };
+    const target = { nodeId: 'n', terminalId: 't', user, cli: true };
+    try {
+      const normal = relay.createTicket(target);
+      expect(relay.delegatedAttachment(normal.ticket, 'n')).toBeUndefined();
+      const { ticket } = relay.createTicket({ ...target, delegated: true });
+      expect(relay.delegatedAttachment(ticket, 'other')).toBeUndefined();
+      const open = relay.delegatedAttachment(ticket, 'n')!;
+      const owner = new AbortController();
+      expect(await open(owner.signal)).toMatchObject({ grant: 'node-grant' });
+      expect(await open(owner.signal)).toBeUndefined();
+      expect(requestNode).toHaveBeenCalledWith(
+        'n',
+        'terminal.attach.authorize',
+        expect.objectContaining({ terminalId: 't', closeOnDisconnect: true }),
+        user,
+        undefined,
+        expect.any(AbortSignal)
+      );
+      owner.abort();
+      expect(requestNode).toHaveBeenLastCalledWith(
+        'n',
+        'terminal.close',
+        { terminalId: 't' },
+        user
+      );
+      relay.createTicket({ ...target, terminalId: 'unused', delegated: true });
+      await vi.advanceTimersByTimeAsync(30001);
+      expect(requestNode).toHaveBeenLastCalledWith(
+        'n',
+        'terminal.close',
+        { terminalId: 'unused' },
+        user
+      );
+      expect(requestNode).toHaveBeenCalledTimes(3);
+    } finally {
+      relay.close();
+      vi.useRealTimers();
+    }
+  });
   it.each([undefined, 'workspace-1'])(
     'forwards the ticket scope %s to Node stream preparation',
     async (workspaceId) => {

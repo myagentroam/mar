@@ -448,6 +448,61 @@ describe('Session Catalog collection', () => {
     }
   });
 
+  it('serves the Personal Agent directory from registered main sessions in activity order', async () => {
+    const f = fixture();
+    try {
+      const pinnedOld = f.create('workspace-a', 'pinned-old');
+      Object.assign(pinnedOld, {
+        customTitle: 'Project old',
+        lastActivityAt: 10,
+        pinOrder: 0
+      });
+      const recent = f.create('workspace-a', 'recent');
+      Object.assign(recent, { customTitle: 'Project recent', lastActivityAt: 20 });
+      const child = f.create('workspace-a', 'child');
+      Object.assign(child, {
+        customTitle: 'Project child',
+        lastActivityAt: 100,
+        parentSessionId: recent.id
+      });
+
+      const result = (await f.catalog.operations()['session.list']!({
+        workspaceId: 'workspace-a',
+        registeredOnly: true,
+        view: 'personal-agent-directory',
+        sessionGroup: 'MAIN',
+        query: 'PROJECT',
+        limit: 1
+      })) as {
+        view: string;
+        sort: string;
+        workspaceId: string;
+        sessions: { sessionId: string; title: string; lastActivityAt: number }[];
+        truncated: boolean;
+      };
+
+      expect(result).toEqual({
+        view: 'personal-agent-directory',
+        sort: 'activity',
+        workspaceId: 'workspace-a',
+        sessions: [
+          {
+            sessionId: recent.id,
+            title: 'Project recent',
+            runner: 'claude-code',
+            lastActivityAt: 20
+          }
+        ],
+        truncated: true
+      });
+      expect(f.discover).not.toHaveBeenCalled();
+      expect(f.cachedWorkspace).not.toHaveBeenCalled();
+      expect(child.id).not.toBe(result.sessions[0]?.sessionId);
+    } finally {
+      f.database.close();
+    }
+  });
+
   it.each([20, 80])(
     'builds one request-local lookup instead of scanning for each of %s candidates',
     (size) => {

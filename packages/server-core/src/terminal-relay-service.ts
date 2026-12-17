@@ -36,6 +36,7 @@ interface TerminalTicketRecord {
   readonly readonly: boolean;
   readonly computer: boolean;
   readonly cli: boolean;
+  readonly delegated: boolean;
   readonly expiresAt: number;
   readonly timer: NodeJS.Timeout;
 }
@@ -70,6 +71,7 @@ export class TerminalRelayService {
     readonly readonly?: unknown;
     readonly computer?: boolean;
     readonly cli?: boolean;
+    readonly delegated?: boolean;
   }): {
     readonly ticket: string;
     readonly nodeId: string;
@@ -102,12 +104,41 @@ export class TerminalRelayService {
       readonly: input.readonly === true,
       computer: input.computer === true,
       cli: input.cli === true,
+      delegated: input.delegated === true,
       expiresAt,
-      timer: setTimeout(() => this.tickets.delete(ticket), TERMINAL_TICKET_TTL_MS)
+      timer: setTimeout(() => {
+        if (this.tickets.delete(ticket)) this.closeDelegated(record);
+      }, TERMINAL_TICKET_TTL_MS)
     };
     record.timer.unref();
     this.tickets.set(ticket, record);
     return { ticket, nodeId: record.nodeId, terminalId: record.terminalId, expiresAt };
+  }
+
+  // A run-owned socket has no browser login. Only the exact, single-use delegated ticket can admit it.
+  delegatedAttachment(ticket: string, nodeId: string) {
+    const record = this.tickets.get(ticket);
+    if (!record?.delegated || record.nodeId !== nodeId || record.expiresAt <= Date.now()) return;
+    return (signal: AbortSignal) =>
+      this.authorizeStream(
+        ticket,
+        nodeId,
+        { userId: record.userId, sessionHash: record.userSessionHash },
+        true,
+        signal
+      );
+  }
+
+  private closeDelegated(record: TerminalTicketRecord) {
+    if (record.delegated)
+      void this.options
+        .requestNode(
+          record.nodeId,
+          'terminal.close',
+          { terminalId: record.terminalId },
+          { userId: record.userId, sessionHash: record.userSessionHash }
+        )
+        .catch(() => {});
   }
 
   async authorizeStream(
@@ -139,7 +170,7 @@ export class TerminalRelayService {
     const scope = new AbortController();
     this.streams.set(ticket, scope);
     const finish = () => {
-      this.streams.delete(ticket);
+      if (this.streams.delete(ticket)) this.closeDelegated(ticket);
       signal.removeEventListener('abort', finish);
       scope.abort();
     };
@@ -255,6 +286,7 @@ export class TerminalRelayService {
       if (!matches(record)) continue;
       this.tickets.delete(ticket);
       clearTimeout(record.timer);
+      this.closeDelegated(record);
     }
   }
 }

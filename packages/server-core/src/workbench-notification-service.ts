@@ -17,6 +17,7 @@ import {
   scheduledTaskNotificationPayloadSchema,
   serverNotificationSchema,
   type NotificationAttentionRequest,
+  type SessionGroup,
   type NotificationTarget as StoredWorkbenchNotificationTarget,
   type ServerNotification as StoredWorkbenchNotification
 } from '@myagentroam/protocol';
@@ -29,10 +30,13 @@ export type {
 
 const TTL_MS = 24 * 60 * 60_000;
 const CLEANUP_INTERVAL_MS = 5 * 60_000;
+const NOTIFICATION_AUTO_HANDLE_DELAY_MS = 15_000;
 
 export interface NotificationDeliveryContext {
   readonly runId: string;
   readonly attention?: NotificationAttentionRequest;
+  readonly sessionGroup?: SessionGroup;
+  readonly previewDeadline?: number;
 }
 
 /** Persists authorized Workbench notifications and dispatches new ones after commit. */
@@ -213,7 +217,6 @@ export class WorkbenchNotificationService {
       notification !== undefined &&
       (payload.targetType !== 'SCHEDULED_TASK' || (await authorize()))
     ) {
-      this.push(payload.userId, { type: 'notification.created', notification });
       const attention =
         payload.targetType === 'SCHEDULED_TASK' ||
         payload.attentionId === undefined ||
@@ -235,9 +238,37 @@ export class WorkbenchNotificationService {
                 sessionId: payload.sessionId,
                 userId: payload.userId
               };
+      // Inbox retention is not the approval timeout. Leave time for manual intervention.
+      const deadline = this.now() + NOTIFICATION_AUTO_HANDLE_DELAY_MS;
+      const previewDeadline =
+        this.onCreated !== undefined &&
+        (notification.kind === 'approval' || notification.kind === 'user-input') &&
+        notification.target.targetType === 'WORKSPACE_SESSION' &&
+        payload.targetType === 'WORKSPACE_SESSION' &&
+        (notification.kind !== 'approval' ||
+          (payload.attentionExpiresAt !== undefined && payload.attentionExpiresAt > deadline)) &&
+        payload.sessionGroupKnown &&
+        payload.sessionGroup === 'MAIN' &&
+        attention !== undefined &&
+        !('conversationId' in attention)
+          ? Math.min(deadline, notification.expiresAt)
+          : undefined;
+      if (previewDeadline !== undefined)
+        this.push(payload.userId, {
+          type: 'notification.preview',
+          notificationId: notification.id,
+          disposition: 'deferred',
+          deadline: previewDeadline,
+          expiresAt: notification.expiresAt
+        });
+      this.push(payload.userId, { type: 'notification.created', notification });
       this.onCreated?.(payload.userId, notification, authorize, {
         runId: payload.runId,
-        ...(attention === undefined ? {} : { attention })
+        ...(attention === undefined ? {} : { attention }),
+        ...(payload.targetType === 'WORKSPACE_SESSION' && payload.sessionGroupKnown
+          ? { sessionGroup: payload.sessionGroup }
+          : {}),
+        ...(previewDeadline === undefined ? {} : { previewDeadline })
       });
     }
     return true;
@@ -625,6 +656,11 @@ function parsePayload(value: unknown, automation: boolean) {
     ...base,
     targetType: 'WORKSPACE_SESSION' as const,
     attentionId: bounded(value.attentionId, 256) ? value.attentionId : undefined,
+    attentionExpiresAt:
+      typeof value.attentionExpiresAt === 'number' && Number.isSafeInteger(value.attentionExpiresAt)
+        ? value.attentionExpiresAt
+        : undefined,
+    sessionGroupKnown: value.sessionGroup === 'MAIN' || value.sessionGroup === 'CHILD',
     workspaceId: value.workspaceId,
     sessionGroup: value.sessionGroup === 'CHILD' ? ('CHILD' as const) : ('MAIN' as const),
     sessionId: value.sessionId,
