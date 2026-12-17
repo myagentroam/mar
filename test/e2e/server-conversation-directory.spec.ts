@@ -552,6 +552,8 @@ test('Fork titles are numbered once across retries, nested copies and automatic 
   await withIsolatedDatabase(async (pool) => {
     const db = await pool.getConnection();
     try {
+      await db.query('CREATE TABLE users (id BIGINT PRIMARY KEY)');
+      await db.query('INSERT INTO users (id) VALUES (71)');
       await CORE_MYSQL_MIGRATIONS.find((m) => m.version === 56)!.up(db);
     } finally {
       db.release();
@@ -572,7 +574,20 @@ test('Fork titles are numbered once across retries, nested copies and automatic 
     }
     await create('original');
     await directory.updateConversation(actor, node, 'original', { title: 'Research' });
-    expect((await create('one', 'original'))?.title).toBe('Research (Copy 1)');
+    await directory.prepareCreate(actor, node, {
+      clientRequestId: 'one',
+      templateId: 'template-a'
+    });
+    const fork = { ...created('one', 'one', 'template-a', 1), forkSourceId: 'original' };
+    // Warm both connections so the HTTP confirmation and outbox delivery race on first insert.
+    const connections = await Promise.all([pool.getConnection(), pool.getConnection()]);
+    for (const connection of connections) connection.release();
+    const confirmations = await Promise.all([
+      directory.applyNodeChange(node, fork),
+      directory.applyNodeChange(node, fork)
+    ]);
+    expect(confirmations[0]).toMatchObject({ id: 'one', title: 'Research (Copy 1)' });
+    expect(confirmations[1]).toEqual(confirmations[0]);
     expect((await create('one', 'original'))?.title).toBe('Research (Copy 1)');
     expect((await create('two', 'one'))?.title).toBe('Research (Copy 2)');
     expect(
@@ -588,6 +603,25 @@ test('Fork titles are numbered once across retries, nested copies and automatic 
         })
       )?.title
     ).toBe('Research (Copy 2)');
+
+    // Distinct requests can also land in the same directory index gap.
+    const siblings = ['original', 'original', 'one'].map((forkSourceId, index) => {
+      const id = `sibling-${index}`;
+      return {
+        ...created(id, id, 'template-a', 2),
+        forkSourceId
+      };
+    });
+    for (const { clientRequestId, templateId } of siblings)
+      await directory.prepareCreate(actor, node, { clientRequestId, templateId });
+    const copies = await Promise.all(
+      siblings.map((change) => directory.applyNodeChange(node, change))
+    );
+    expect(copies.map((item) => item?.title).sort()).toEqual([
+      'Research (Copy 3)',
+      'Research (Copy 4)',
+      'Research (Copy 5)'
+    ]);
   });
 });
 

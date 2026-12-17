@@ -3108,6 +3108,7 @@ test('Running hosted chats synchronize automatic titles before interruption and 
         ...retainedTurn,
         sessionId: 'session-branch',
         userItemId: 'retained-user',
+        completedAt: 20003,
         items: [
           {
             ...targetTurn.items[0],
@@ -3150,6 +3151,10 @@ test('Running hosted chats synchronize automatic titles before interruption and 
     .getByRole('button', { name: '创建分支', exact: true })
     .click();
   await expect(page.getByText('已从原对话创建分支', { exact: true })).toBeVisible();
+  await expect(page.locator('.conversation-run-duration, .conversation-fork-marker')).toHaveText([
+    /20s/u,
+    '已从原对话创建分支'
+  ]);
   await expect(breadcrumb).toContainText(branch.conversation.title);
   expect(body).toMatchObject({
     templateId: 'template-1',

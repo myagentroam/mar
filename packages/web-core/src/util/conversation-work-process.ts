@@ -142,21 +142,15 @@ export function conversationWorkProcessProjection(
     }
   >();
   for (const turn of turns) {
+    let forkMarkerId: string | undefined;
     for (const item of turn.items) {
       const compaction = item.kind === 'context_compaction';
       if (compaction && !showsContextCompaction(conversationPayload(item.payload), item.status))
         continue;
       const mounted = visibleItems.has(item);
       if (item.kind === 'fork_boundary') {
-        if (mounted)
-          blocks.push({
-            id: turn.sessionId + ':' + item.id,
-            forkMarker: true,
-            entries: [],
-            partial: false,
-            sealed: true,
-            active: false
-          });
+        // The boundary follows the entire inherited turn, including its duration.
+        if (mounted) forkMarkerId = turn.sessionId + ':' + item.id;
         continue;
       }
       const itemFacts = conversationProcessItemFacts(item, mounted);
@@ -252,6 +246,15 @@ export function conversationWorkProcessProjection(
       blocks.push({
         id: `duration:${turn.id}`,
         footerTurnId: turn.id,
+        entries: [],
+        partial: false,
+        sealed: true,
+        active: false
+      });
+    if (forkMarkerId !== undefined)
+      blocks.push({
+        id: forkMarkerId,
+        forkMarker: true,
         entries: [],
         partial: false,
         sealed: true,
