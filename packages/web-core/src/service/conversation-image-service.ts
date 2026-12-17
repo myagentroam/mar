@@ -23,6 +23,7 @@ export interface ConversationImagePreview {
   readonly url?: string;
   readonly direct?: boolean | undefined;
   readonly failure?: ConversationImagePreviewFailure;
+  readonly download?: () => Promise<void>;
 }
 
 export interface ConversationImageSourceInput {
@@ -35,6 +36,7 @@ interface ConversationImageServiceOptions {
   readonly sourceUrl?: (input: ConversationImageSourceInput) => string | undefined;
   readonly fileAttachments?: {
     readonly target: Readonly<Ref<string | undefined>>;
+    readonly downloadFor?: (source: string) => (() => Promise<void>) | undefined;
     readonly revalidate: (file: ComposerAttachmentFile) => Promise<unknown>;
     readonly sourceUrl: (file: ComposerAttachmentFile, revision: number) => string;
   };
@@ -128,7 +130,12 @@ export function createConversationImageService(
       await files.revalidate(file);
       if (!currentFilePreview(generation, target)) return;
       const url = files.sourceUrl(file, generation);
-      preview.value = { name: file.name, url, direct: file.mime === 'image/gif' };
+      preview.value = {
+        name: file.name,
+        url,
+        direct: file.mime === 'image/gif',
+        ...downloadAction(url)
+      };
       filePreview = { file, target, url };
     } catch (error) {
       failFilePreview(file, generation, target, error);
@@ -235,6 +242,17 @@ export function createConversationImageService(
     unavailable.value = { ...unavailable.value, [source]: true };
   }
 
+  // Capture the authorized resource at open time; a late action cannot target a different pane.
+  function downloadAction(url: string) {
+    const download = options.fileAttachments?.downloadFor?.(url);
+    if (!download) return {};
+    return {
+      download: async () => {
+        if (previewOpen.value && preview.value?.url === url) await download();
+      }
+    };
+  }
+
   function open(attachment: ConversationImageAttachment): void {
     if (attachment.previewUrl === undefined) return;
     previewGeneration += 1;
@@ -242,6 +260,7 @@ export function createConversationImageService(
     preview.value = {
       name: attachment.name,
       url: attachment.previewUrl,
+      ...downloadAction(attachment.previewUrl),
       ...(attachment.direct ? { direct: true } : {})
     };
     previewOpen.value = true;

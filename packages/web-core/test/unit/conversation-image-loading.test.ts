@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive, ref } from 'vue';
-import DecodedPreviewImage from '../../src/view/conversation/DecodedPreviewImage.vue?unit-render';
+import DecodedPreviewImage from '../../src/view/workspace/DecodedPreviewImage.vue?unit-render';
 import ConversationImageThumbnail from '../../src/view/conversation/ConversationImageThumbnail.vue?unit-render';
 import { conversationThumbnailUrl } from '../../src/util/conversation-image-url.js';
 import { createConversationImageService } from '../../src/service/conversation-image-service.js';
@@ -73,11 +73,10 @@ describe('Conversation image loading', () => {
       name: attachment.name,
       direct: attachment.direct
     });
-    const onReady = vi.fn();
     const dialog = renderComponent(DecodedPreviewImage, {
       ...preview,
-      source: preview.url,
-      onReady
+      mode: preview.direct ? 'gif' : 'resource',
+      source: preview.url
     });
     try {
       await vi.waitFor(async () => {
@@ -93,7 +92,10 @@ describe('Conversation image loading', () => {
       ]);
       Object.assign(image, { decode: async () => {}, naturalWidth: 32, naturalHeight: 32 });
       await trigger(image, 'onLoad', { currentTarget: image });
-      expect(onReady).toHaveBeenCalledExactlyOnceWith(false);
+      expect(image.style.display).not.toBe('none');
+      expect(dialog.findAll('MarButton').some((button) => button.props.icon === 'image')).toBe(
+        false
+      );
     } finally {
       thumbnail.unmount();
       dialog.unmount();
@@ -225,6 +227,23 @@ describe('Conversation image loading', () => {
     }
   });
 
+  it('batches a new file URL with its mode before deciding whether to request a preview', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    const props = reactive({ source: 'blob:old', name: 'Picture', mode: 'file' });
+    const state = renderComponent(DecodedPreviewImage, props);
+    try {
+      await flushComponent();
+      props.source = '/api/workspaces/ws/files/content?path=vector.svg';
+      props.mode = 'native';
+      await flushComponent();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(state.findAll('img')[0]!.props.src).toBe(props.source);
+    } finally {
+      state.unmount();
+    }
+  });
+
   it('ignores decode completion after changing the source or closing the preview', async () => {
     let finish!: () => void;
     const props = reactive({ source: 'blob:old', name: 'Picture' });
@@ -270,7 +289,7 @@ describe('Conversation image loading', () => {
       await flushComponent();
       expect(onError).toHaveBeenCalledExactlyOnceWith(source);
       expect(state.findAll('img')).toHaveLength(0);
-      expect(state.findAll('div').some((node) => node.props.role === 'alert')).toBe(true);
+      expect(state.findAll('section').some((node) => node.props.role === 'alert')).toBe(true);
       await trigger(state.findAll('MarButton')[0]!, 'onClick');
       expect(state.findAll('img')[0]).not.toBe(image);
       expect(state.findAll('img')[0]!.style.display).toBe('none');

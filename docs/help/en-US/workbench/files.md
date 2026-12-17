@@ -1,6 +1,6 @@
 ---
 title: Browse, Search, and Manage Files
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # Browse, Search, and Manage Files
@@ -48,7 +48,9 @@ Legacy text previews recognize BOM-marked UTF-16 and automatically try GB18030 f
 
 In ordinary Work mode, chat file and image links can use absolute paths readable by the Node service account, including session image directories outside the Workspace. Relative paths still resolve within the current Workspace. Absolute paths allow read-only preview and download only; they do not expand file browsing, search, or write access, and do not apply to conversations. **Workspace users may read other host files available to the Node service account by absolute path. A Workspace or allowed root is not a confidentiality boundary.** When sharing a Node, isolate sensitive files with service-account and operating-system permissions.
 
-Image files open fitted to the window without changing their aspect ratio. On desktop, use the wheel to zoom over the image area and hold the primary mouse button to drag after zooming in. On mobile, pinch with two fingers to zoom and drag with one finger. The file toolbar (in the desktop header or at the bottom right on mobile) also lets you zoom in, zoom out, fit the image, or use the four-way arrow to choose a pan direction.
+Images open fitted to the window. Large images may open as a smaller preview first. Select **View original** in the top toolbar on desktop or the bottom shortcut bar on mobile to see the full resolution. The preview stays visible until the original is ready. If loading fails, select **Retry**. **Download** always saves the original; on mobile, look under **More file actions**.
+
+Use the wheel to zoom and drag to pan on desktop. On mobile, pinch to zoom and drag with one finger. The toolbar also lets you zoom, fit the image, or choose a pan direction.
 
 **Success:** The preview title matches the selected tree path, and refreshing the tree shows the real file-system state.
 

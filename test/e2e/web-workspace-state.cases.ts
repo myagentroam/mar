@@ -1175,22 +1175,22 @@ test('sent image attachments in Aside use the shared preview dialog and their ow
   const asideImage = page.locator('.workspace-aside .conversation-file-attachment');
   await expect(asideImage).toBeVisible();
   await asideImage.click();
-  const dialog = page.locator('.attachment-preview-dialog').filter({ has: page.locator('img') });
+  const dialog = page.locator('.file-preview-surface').filter({ has: page.locator('img') });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('img')).toHaveAttribute('alt', name);
   await expect
     .poll(() => dialog.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBe(320);
   expect(reads).toBe(1);
-  await dialog.locator('.mar-ui-dialog__close').click();
+  await dialog.locator('[data-file-close]:visible').click();
   await expect(dialog).not.toBeVisible();
   await page.locator('.workspace-grid > .conversation-panel .conversation-file-attachment').click();
   await expect(dialog).toBeVisible();
-  await dialog.locator('.mar-ui-dialog__close').click();
+  await dialog.locator('[data-file-close]:visible').click();
   await expect(dialog).not.toBeVisible();
   expired = true;
   await asideImage.click();
-  await expect(page.locator('.attachment-preview-dialog').getByText('文件已过期')).toBeVisible();
+  await expect(page.locator('.file-preview-surface').getByText('文件已过期')).toBeVisible();
   await expect(dialog).not.toBeVisible();
   expect(reads).toBe(3);
 });

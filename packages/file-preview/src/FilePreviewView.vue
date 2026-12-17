@@ -38,8 +38,7 @@ const nativeMedia = computed(() => kind.value === 'video' || kind.value === 'aud
 const showLoading = computed(
   () =>
     state.value.status === 'loading' &&
-    (state.value.renderer === undefined ||
-      !(kind.value === 'image' || nativeMedia.value || kind.value === 'markdown'))
+    (state.value.renderer === undefined || !(nativeMedia.value || kind.value === 'markdown'))
 );
 
 // Capture the session identity in handlers. Disposed providers cannot update a replacement.

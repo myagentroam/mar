@@ -1215,7 +1215,7 @@ for (const kind of ['file', 'image'] as const) {
       name: kind === 'file' ? 'File preview' : 'Image preview'
     });
     await preview
-      .getByRole('button', { name: kind === 'file' ? 'Close file' : 'Close this dialog' })
+      .getByRole('button', { name: kind === 'file' ? 'Close file' : 'Close preview' })
       .click();
     await expect(preview).toHaveAttribute('data-closing', 'true');
     const backdrop = await preview.evaluate((element) => {

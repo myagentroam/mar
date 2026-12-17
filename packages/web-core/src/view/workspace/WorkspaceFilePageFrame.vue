@@ -22,6 +22,7 @@ const props = defineProps<{
   readonly fullscreen?: boolean;
   readonly contained?: boolean;
   readonly mobileActionsLabel?: string | undefined;
+  readonly collapsibleActions?: boolean;
 }>();
 
 const pathLabel = computed(() => (props.path === props.fileName ? undefined : props.path));
@@ -145,7 +146,7 @@ defineExpose({ root });
       "
       :collapse-label="translate('filePreviewDialog.collapseToolbar')"
       :expand-label="translate('filePreviewDialog.expandToolbar')"
-      :collapsible="!!slots['mobile-menu']"
+      :collapsible="props.collapsibleActions || !!slots['mobile-menu']"
     >
       <slot name="mobile-actions" />
       <MarDropdown

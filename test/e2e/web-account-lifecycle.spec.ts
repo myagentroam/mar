@@ -113,7 +113,7 @@ test('account changes reload the document and discard attachments and uploads wh
     await openWorkspace(page);
     await expect(editor).toHaveValue('');
     await expect(page.locator('.composer-attachments')).toHaveCount(0);
-    await expect(page.locator('.attachment-preview-dialog')).toHaveCount(0);
+    await expect(page.locator('.file-preview-surface')).toHaveCount(0);
     release();
     await expect(page.getByRole('button', { name: '设置', exact: true })).toBeVisible();
     expect(oldFollowups).toBe(0);

@@ -23,7 +23,7 @@ The conversation shows your messages, Agent replies, plans, tools and commands, 
 
 Scroll up to load earlier history. If an individual text field exceeds its display limit, a notice explains that only its end is shown. When a tool or Agent request fails, check the error card. The queue may pause; review the cause before resuming or resending to avoid duplicate actions.
 
-Images first appear as thumbnails. Select one to open a preview. **View original**, when available, means the preview was resized; select it to view the original. Retry failed loads. On desktop, use the wheel to zoom and drag to pan; on mobile, pinch to zoom and drag with one finger after zooming in. GIFs larger than 5 MiB do not play in the conversation; download them from the file entry. Previewing does not change uploaded files or the image sent to the model.
+Select a thumbnail or image attachment to open the [file viewer](files.md). Use **View original** when available to see fine detail. Image controls are at the top on desktop and in the bottom shortcut bar on mobile. If loading fails, select **Retry**. When available, **Download** saves the original. GIFs larger than 5 MiB do not play in the conversation; download them from the file entry. Previewing does not change uploaded files or the image sent to the model.
 
 ## Reading a history search result
 

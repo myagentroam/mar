@@ -73,6 +73,11 @@ createApp({
     const state = query.get('preview-state');
     const format = {
       unsupported: { path: 'archive.bin', kind: 'unsupported', url: undefined },
+      'remote-image': {
+        path: 'photo.png',
+        kind: 'image',
+        url: '/api/workspaces/demo/files/content?path=photo.png&nodeId=node'
+      },
       'render-failed': { path: 'broken.png', kind: 'image', url: 'data:image/png;base64,invalid' },
       video: { path: 'clip.webm', kind: 'video', url: '/preview-fixture.webm' },
       pdf: { path: 'sample.pdf', kind: 'pdf', url: '/preview-fixture.pdf' }

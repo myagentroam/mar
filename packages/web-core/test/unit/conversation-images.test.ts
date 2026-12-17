@@ -48,6 +48,32 @@ describe('Web Conversation Image State', () => {
       state.dispose();
     }
   });
+  it('downloads the validated original only while its image is current', async () => {
+    const target = ref({ nodeId: 'node', workspaceId: 'workspace' });
+    const download = vi.fn(async () => {});
+    const downloadFor = vi.fn(() => download);
+    const state = createConversationImageService(ref('node'), {
+      fileAttachments: { ...fileOptions(target, async () => ({})), downloadFor }
+    });
+    try {
+      const opening = state.openFileAttachment({
+        name: 'photo.png',
+        mime: 'image/png',
+        path: 'folder/photo.png'
+      });
+      expect(downloadFor).not.toHaveBeenCalled();
+      await opening;
+      expect(downloadFor).toHaveBeenCalledExactlyOnceWith(state.preview.value?.url);
+      const save = state.preview.value!.download!;
+      await save();
+      target.value = { nodeId: 'other', workspaceId: 'other' };
+      await save();
+      expect(download).toHaveBeenCalledOnce();
+    } finally {
+      state.dispose();
+    }
+  });
+
   it('uses a fresh image URL on reopening and ignores a failed previous image', async () => {
     const target = ref({ nodeId: 'node-1', workspaceId: 'workspace-1' });
     const request = vi.fn(async () => ({}));
