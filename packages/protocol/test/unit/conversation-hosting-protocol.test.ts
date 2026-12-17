@@ -856,6 +856,14 @@ describe('conversation hosting protocol', () => {
       clientRequestId: 'client-request-1'
     };
     expect(conversationCreateInputSchema.parse(createInput)).toEqual(createInput);
+    const fork = { conversationId: 'source', turnId: 'turn-1', itemId: 'item-1' };
+    expect(conversationCreateInputSchema.parse({ ...createInput, fork }).fork).toEqual(fork);
+    expect(
+      conversationCreateInputSchema.safeParse({
+        ...createInput,
+        fork: { ...fork, homeDirectory: '/private' }
+      }).success
+    ).toBe(false);
     expect(conversationCreateInputSchema.parse({ ...createInput, modelId: 'model-1' })).toEqual({
       ...createInput,
       modelId: 'model-1'
@@ -1233,6 +1241,21 @@ describe('conversation hosting protocol', () => {
       title,
       final: true
     };
+    const created = {
+      kind: 'created',
+      userId: 1,
+      conversationId: id,
+      templateId,
+      version: 1,
+      clientRequestId: 'branch',
+      createdAt: 1,
+      templateName: 'Research',
+      forkSourceId: 'source'
+    };
+    expect(conversationDirectoryChangeSchema.parse({ ...created, extra: true })).toEqual(created);
+    expect(
+      conversationDirectoryChangeSchema.safeParse({ ...created, forkSourceId: '' }).success
+    ).toBe(false);
     expect(conversationDirectoryChangeSchema.parse({ ...change, extra: true })).toEqual(change);
     expect(conversationDirectoryChangeSchema.safeParse({ ...change, version: -1 }).success).toBe(
       false

@@ -254,13 +254,24 @@ export function retainedSessionTitle(records: readonly SessionRecord[], fallback
   return title;
 }
 
+// Detached history retains the text, not credentials/URLs or references to source media.
+// Only touch SDK-owned payloads; tool arguments and arbitrary JSON are not media slots.
+function withoutMedia(value: unknown): unknown {
+  if (!isObject(value)) return value;
+  const { images: _images, media: _media, ...text } = value;
+  if (typeof text.inputRef === 'string' && isObject(text.input))
+    text.input = withoutMedia(text.input);
+  return text;
+}
+
 export function forkedPayload(
   type: string,
   value: unknown,
   sourceSessionId: string,
   targetSessionId: string,
   title: string,
-  identities: ReadonlyMap<string, { recordId: string; sequence: number }>
+  identities: ReadonlyMap<string, { recordId: string; sequence: number }>,
+  isolated: boolean
 ): unknown {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
   const payload = { ...(value as Record<string, unknown>) };
@@ -297,14 +308,22 @@ export function forkedPayload(
         : {})
     };
   };
-  if (type === 'model.context' || type === 'input.applied') return application(payload);
+  if (isolated && (type === 'turn.user' || type === 'extension.input'))
+    return withoutMedia(payload);
+  if (isolated && type === 'tool.completed' && Array.isArray(payload.artifacts)) {
+    payload.artifacts = payload.artifacts.filter(
+      (item) => !isObject(item) || item.kind !== 'image'
+    );
+  }
+  if (type === 'model.context' || type === 'input.applied')
+    return isolated ? withoutMedia(application(payload)) : application(payload);
   if (type === 'compact.completed') {
     // Forks do not copy the private world-state sidecar.
     delete payload.worldTail;
     if (payload.inlineMediaState) payload.inlineMediaState = remapWindow(payload.inlineMediaState);
     if (Array.isArray(payload.retainedModelContext))
       payload.retainedModelContext = payload.retainedModelContext.map((item) =>
-        isObject(item) ? application(item) : item
+        isObject(item) ? (isolated ? withoutMedia(application(item)) : application(item)) : item
       );
     if (Array.isArray(payload.pendingInputs))
       payload.pendingInputs = payload.pendingInputs.map((record: SessionRecord) => {
@@ -314,7 +333,12 @@ export function forkedPayload(
             'MAR_AGENT_SESSION_CORRUPT',
             'Fork pending input reference is missing.'
           );
-        return { ...record, ...identity, sessionId: targetSessionId };
+        return {
+          ...record,
+          ...identity,
+          sessionId: targetSessionId,
+          ...(isolated ? { payload: withoutMedia(record.payload) } : {})
+        };
       });
   }
   if (type === 'session.title.updated') {

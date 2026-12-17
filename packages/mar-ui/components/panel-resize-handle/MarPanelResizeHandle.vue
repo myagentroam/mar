@@ -141,10 +141,14 @@ onBeforeUnmount(cancel);
   background: transparent;
   content: '';
 }
-.mar-panel-resize-handle:hover::before,
 .mar-panel-resize-handle:focus-visible::before,
 .mar-panel-resize-handle.dragging::before {
   background: var(--mar-ui-control-focus);
+}
+@media (hover: hover) {
+  .mar-panel-resize-handle:hover::before {
+    background: var(--mar-ui-control-focus);
+  }
 }
 .mar-panel-resize-handle.dragging::after {
   position: fixed;

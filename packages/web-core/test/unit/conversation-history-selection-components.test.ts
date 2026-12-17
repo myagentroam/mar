@@ -1,3 +1,4 @@
+import { ref } from 'vue';
 import { unusedConversationFileDownloads } from '../support/conversation-file-downloads.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation, ConversationSummary } from '@myagentroam/protocol';
@@ -79,6 +80,30 @@ function directoryItem(summary: ConversationSummary): Conversation {
     pinnedAt: summary.pinnedAt,
     projectId: summary.projectId,
     directoryVersion: summary.directoryVersion
+  };
+}
+
+function cachedSnapshot() {
+  return {
+    conversation: first,
+    template: {
+      id: 'template',
+      nodeId: first.nodeId,
+      name: 'Template',
+      description: '',
+      status: 'ACTIVE',
+      currentVersionId: 'version',
+      available: true,
+      createdAt: 1,
+      updatedAt: 1
+    },
+    run: null,
+    turns: [],
+    files: [],
+    models: [],
+    historyNextCursor: null,
+    error: null,
+    snapshotSequence: 1
   };
 }
 
@@ -400,57 +425,68 @@ describe('Hosted history selection during initial opening', () => {
       }
     }
   );
-  it.each(['success', 'failure'])(
-    'retires the old page file batch before starting another file under a new account after %s',
-    async (outcome) => {
-      const f = await fixture();
-      const snapshot = {
-        conversation: first,
-        template: {
-          id: 'template',
-          nodeId: first.nodeId,
-          name: 'Template',
-          description: '',
-          status: 'ACTIVE',
-          currentVersionId: 'version',
-          available: true,
-          createdAt: 1,
-          updatedAt: 1
-        },
-        run: null,
-        turns: [],
-        files: [],
-        models: [],
-        historyNextCursor: null,
-        error: null,
-        snapshotSequence: 1
-      };
-      f.workspace.selectConversation(first.nodeId, first.id, snapshot as never);
-      const pending = deferred();
-      const upload = vi.spyOn(f.workspace, 'uploadFile').mockImplementation(async () => {
-        await pending.promise;
-        if (outcome === 'failure') throw new Error('OLD_UPLOAD_FAILED');
-        return {} as never;
-      });
-      await flushComponent();
-      const input = f.view
-        .findAll('input')
-        .find((node) => node.props.class === 'related-files-input')!;
-      await trigger(input, 'onChange', {
-        target: { value: 'files', files: [{ name: 'first.txt' }, { name: 'second.txt' }] }
-      });
-      expect(upload).toHaveBeenCalledTimes(1);
+  it.each(
+    ['account change', 'node switch', 'watch loss', 'watch replacement'].flatMap((change) =>
+      ['success', 'failure'].map((outcome) => ({ change, outcome }))
+    )
+  )('retires the file batch on $change after $outcome', async ({ change, outcome }) => {
+    const f = await fixture();
+    const snapshot = cachedSnapshot();
+    f.workspace.selectConversation(first.nodeId, first.id, snapshot as never);
+    const pending = deferred();
+    const watchId = vi.spyOn(f.workspace, 'selectedWatchId');
+    const ready = ref(true);
+    vi.spyOn(f.workspace.watchReady, 'value', 'get').mockImplementation(() => ready.value);
+    const upload = vi.spyOn(f.workspace, 'uploadFile').mockImplementation(async () => {
+      await pending.promise;
+      if (outcome === 'failure') throw new Error('OLD_UPLOAD_FAILED');
+      return {} as never;
+    });
+    await flushComponent();
+    const input = f.view
+      .findAll('input')
+      .find((node) => node.props.class === 'related-files-input')!;
+    await trigger(input, 'onChange', {
+      target: { value: 'files', files: [{ name: 'first.txt' }, { name: 'second.txt' }] }
+    });
+    expect(upload).toHaveBeenCalledTimes(1);
+    if (change === 'account change') {
       f.workspace.clear();
       f.view.unmount();
       expect(upload.mock.calls[0]?.[3]?.aborted).toBe(true);
       f.workspace.selectConversation(first.nodeId, first.id, snapshot as never);
-      vi.mocked(showMessage).mockClear();
-      pending.resolve();
-      await flushComponent();
-      expect(upload).toHaveBeenCalledTimes(1);
-      expect(showMessage).not.toHaveBeenCalled();
+    } else if (change === 'node switch') {
+      f.workspace.selectConversation(second.nodeId, second.id, {
+        ...snapshot,
+        conversation: second,
+        template: { ...snapshot.template, nodeId: second.nodeId }
+      } as never);
+    } else {
+      if (change === 'watch replacement') watchId.mockReturnValue('replacement');
+      else ready.value = false;
     }
-  );
+    vi.mocked(showMessage).mockClear();
+    pending.resolve();
+    await flushComponent();
+    expect(upload).toHaveBeenCalledTimes(1);
+    if (change !== 'watch loss') expect(showMessage).not.toHaveBeenCalled();
+    if (change !== 'account change') f.view.unmount();
+  });
+
+  it('discards a file picker result opened before Watch replacement', async () => {
+    const f = await fixture();
+    f.workspace.selectConversation(first.nodeId, first.id, cachedSnapshot() as never);
+    vi.spyOn(f.workspace.watchReady, 'value', 'get').mockReturnValue(true);
+    const upload = vi.spyOn(f.workspace, 'uploadFile');
+    await flushComponent();
+    const input = f.view
+      .findAll('input')
+      .find((node) => node.props.class === 'related-files-input')!;
+    vi.spyOn(f.workspace, 'selectedWatchId').mockReturnValue('replacement');
+    await trigger(input, 'onChange', { target: { value: 'files', files: [{ name: 'late.txt' }] } });
+    expect(upload).not.toHaveBeenCalled();
+    f.view.unmount();
+  });
 
   it('replaces the refresh icon with a loading icon while reloading history', async () => {
     const f = await fixture();
@@ -585,34 +621,41 @@ describe('Hosted history selection during initial opening', () => {
     }
   });
 
-  it('keeps the current opening failure inline without a message and allows an explicit retry', async () => {
-    const f = await fixture();
-    try {
-      await trigger(f.row(first.title), 'onClick');
-      const error = new Error('Current opening failed');
-      f.openings[0]!.reject(error);
-      await flushComponent();
-      expect(showMessage).not.toHaveBeenCalled();
-      const retry = () =>
-        f.view
-          .findAll('MarButton')
-          .find((node) => String(node.props.class).includes('conversation-reload'));
-      expect(retry()?.props['aria-description']).toContain(error.message);
-      expect(textContent(retry()!)).toContain(translate('common.loadFailedRetry'));
-      expect(f.busy()).toBe(false);
-      await trigger(retry()!, 'onClick');
-      expect(f.select).toHaveBeenCalledTimes(2);
-      expect(f.busy()).toBe(true);
-      expect(retry()?.props['aria-busy']).toBe(true);
-      expect(retry()?.props['aria-description']).toBeUndefined();
-      await trigger(retry()!, 'onClick');
-      expect(f.select).toHaveBeenCalledTimes(2);
-      f.openings[1]!.resolve();
-      await flushComponent();
-      expect(f.busy()).toBe(false);
-      expect(retry()).toBeUndefined();
-    } finally {
-      f.view.unmount();
+  it.each([false, true])(
+    'keeps opening failures and retry progress inline (cached: %s)',
+    async (cached) => {
+      const f = await fixture();
+      try {
+        if (cached)
+          f.workspace.selectConversation(first.nodeId, first.id, cachedSnapshot() as never);
+        await trigger(f.row(first.title), 'onClick');
+        const error = new Error('Current opening failed');
+        f.openings[0]!.reject(error);
+        await flushComponent();
+        expect(showMessage).not.toHaveBeenCalled();
+        const retry = () =>
+          f.view
+            .findAll('MarButton')
+            .find((node) => String(node.props.class).includes('conversation-reload'));
+        expect(retry()?.props['aria-description']).toContain(error.message);
+        expect(textContent(retry()!)).toContain(translate('common.loadFailedRetry'));
+        expect(f.busy()).toBe(false);
+        if (cached) expect(f.view.findAll('textarea')[0]?.props.readonly).toBe(true);
+        await trigger(retry()!, 'onClick');
+        expect(f.select).toHaveBeenCalledTimes(2);
+        expect(f.busy()).toBe(true);
+        expect(retry()?.props['aria-busy']).toBe(true);
+        expect(retry()?.props['aria-description']).toBeUndefined();
+        await trigger(retry()!, 'onClick');
+        expect(f.select).toHaveBeenCalledTimes(2);
+        f.openings[1]!.resolve();
+        await flushComponent();
+        expect(f.busy()).toBe(false);
+        expect(retry()).toBeUndefined();
+        if (cached) expect(f.view.findAll('textarea')[0]?.props.readonly).toBe(false);
+      } finally {
+        f.view.unmount();
+      }
     }
-  });
+  );
 });

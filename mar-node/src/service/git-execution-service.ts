@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -23,7 +23,6 @@ export interface SandboxGitLayout {
   readonly socket: string;
   readonly endpoint: string;
   readonly helper: string;
-  prepareKnownHosts(host: string, port: number, destination: string): Promise<void>;
   readonly askpassImport: string;
   logicalPath(file: string): string;
 }
@@ -34,7 +33,7 @@ interface Context {
   readonly configuration: PersonalGitRuntime;
   readonly environment: Readonly<Record<string, string>>;
   readonly restore: Readonly<Record<string, string | null>>;
-  readonly keys: Map<string, Promise<{ keyFile: string; knownHostsFile: string }>>;
+  readonly keys: Map<string, Promise<string>>;
   directory?: Promise<string>;
   references: number;
   timer?: NodeJS.Timeout;
@@ -56,8 +55,6 @@ export class GitExecutionService {
       readonly idleTimeoutMs?: number;
       readonly sandbox?: SandboxGitLayout;
       readonly directory?: string;
-      /** Trusted Node/test configuration, never a browser-provided path. */
-      readonly knownHostsFile?: string;
     } = {}
   ) {}
 
@@ -329,18 +326,13 @@ export class GitExecutionService {
             }
           });
           const file = join(await context.directory, `${randomBytes(16).toString('hex')}.key`);
-          const sandbox = this.options.sandbox;
-          const knownHostsFile = sandbox
-            ? file + '.hosts'
-            : (this.options.knownHostsFile ?? join(homedir(), '.ssh', 'known_hosts'));
-          await sandbox?.prepareKnownHosts(credential.host, credential.port, knownHostsFile);
           await writeFile(file, `${credential.secret.trim()}\n`, { mode: 0o600, flag: 'wx' });
-          return { keyFile: file, knownHostsFile };
+          return file;
         })();
         context.keys.set(match.id, key);
       }
       const sandbox = this.options.sandbox;
-      const { keyFile, knownHostsFile } = await key;
+      const keyFile = await key;
       const configFile = join(await context.directory!, 'ssh_config');
       response.end(
         JSON.stringify({
@@ -349,7 +341,6 @@ export class GitExecutionService {
           username: match.username,
           keyFile: sandbox?.logicalPath(keyFile) ?? keyFile,
           configFile: sandbox?.logicalPath(configFile) ?? configFile,
-          knownHostsFile: sandbox?.logicalPath(knownHostsFile) ?? knownHostsFile,
           askpassImport: sandbox?.askpassImport ?? helperImport('git-askpass')
         })
       );

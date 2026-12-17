@@ -138,12 +138,17 @@ function activate(event: MouseEvent) {
   visibility: hidden;
 }
 .mar-ui-dropdown-item:enabled:is(
-    :hover,
     [aria-expanded='true'],
     :focus-visible:not(.mar-ui-dropdown__popup[data-pointer-driven] *)
   ):not([aria-current='true'], [aria-checked='true']) {
   background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
   color: var(--mar-ui-text-primary);
+}
+@media (hover: hover) {
+  .mar-ui-dropdown-item:enabled:hover:not([aria-current='true'], [aria-checked='true']) {
+    background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
+    color: var(--mar-ui-text-primary);
+  }
 }
 .mar-ui-dropdown-item:enabled:is([aria-current='true'], [aria-checked='true']) {
   background: var(--mar-ui-fill-selection);

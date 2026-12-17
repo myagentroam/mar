@@ -3064,4 +3064,132 @@ test('Running hosted chats synchronize automatic titles before interruption and 
     boundary: 'turn-retained',
     itemId: 'rollback-user'
   });
+
+  const branch = {
+    ...rolledBackSnapshot,
+    files: [],
+    conversation: {
+      ...idleConversation,
+      id: 'branch-1',
+      sessionId: 'session-branch',
+      title: '托管检查的自动标题 (Copy 1)',
+      pinnedAt: null
+    },
+    turns: [
+      {
+        ...retainedTurn,
+        sessionId: 'session-branch',
+        userItemId: 'retained-user',
+        items: [
+          {
+            ...targetTurn.items[0],
+            id: 'retained-user',
+            sessionId: 'session-branch',
+            turnId: retainedTurn.id,
+            runId: retainedTurn.runId,
+            payload: { ...targetTurn.items[0].payload, text: '请检查第一份报告' }
+          },
+          ...retainedTurn.items.map((item) => ({
+            ...item,
+            startedAt: conversation.createdAt,
+            completedAt: conversation.createdAt,
+            sessionId: 'session-branch'
+          })),
+          {
+            ...retainedTurn.items[0],
+            sessionId: 'session-branch',
+            id: 'fork-marker',
+            kind: 'fork_boundary',
+            payload: {}
+          }
+        ]
+      }
+    ]
+  };
+  let body: unknown;
+  await page.route('**/api/nodes/node-1/conversations', (route) => {
+    body = route.request().postDataJSON();
+    return json(route, branch);
+  });
+  await page.route('**/api/nodes/node-1/conversations/branch-1/watch', (route) =>
+    fulfillMockConversationWatch(page, route, 'branch-1', branch)
+  );
+  const fork = page.getByRole('button', { name: '从此轮结束处创建会话分支' });
+  await fork.click();
+  await page
+    .locator('.mar-message-box')
+    .getByRole('button', { name: '创建分支', exact: true })
+    .click();
+  await expect(page.getByText('已从原对话创建分支', { exact: true })).toBeVisible();
+  await expect(breadcrumb).toContainText(branch.conversation.title);
+  expect(body).toMatchObject({
+    templateId: 'template-1',
+    modelId: 'model-1',
+    fork: { conversationId: conversation.id, turnId: retainedTurn.id, itemId: 'retained-assistant' }
+  });
+  await expect(composer).toHaveValue('');
+  await page.screenshot({
+    animations: 'disabled',
+    path: test.info().outputPath('fork-desktop.png')
+  });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.getByText('已从原对话创建分支', { exact: true })).toBeInViewport();
+  await expect(page.locator('.conversation-scrim')).not.toBeVisible();
+  await page.screenshot({
+    animations: 'disabled',
+    path: test.info().outputPath('fork-mobile.png')
+  });
+
+  // A branch before the very first input has a boundary but no inherited message.
+  const empty = {
+    ...branch,
+    conversation: {
+      ...branch.conversation,
+      id: 'branch-2',
+      sessionId: 'session-blank',
+      title: '托管检查的自动标题 (Copy 2)'
+    },
+    turns: [
+      {
+        id: 'fork-origin',
+        sessionId: 'session-blank',
+        runId: null,
+        userItemId: null,
+        status: 'SUCCEEDED',
+        startedAt: null,
+        completedAt: null,
+        model: null,
+        effort: null,
+        access: null,
+        items: [
+          {
+            ...branch.turns[0]!.items.at(-1)!,
+            turnId: 'fork-origin',
+            sessionId: 'session-blank',
+            runId: null,
+            startedAt: null,
+            completedAt: null
+          }
+        ]
+      }
+    ]
+  };
+  await page.route('**/api/nodes/node-1/conversations', (route) => {
+    body = route.request().postDataJSON();
+    return json(route, empty);
+  });
+  await page.route('**/api/nodes/node-1/conversations/branch-2/watch', (route) =>
+    fulfillMockConversationWatch(page, route, 'branch-2', empty)
+  );
+  await page.getByRole('button', { name: '从此消息之前创建会话分支' }).click();
+  await page
+    .locator('.mar-message-box')
+    .getByRole('button', { name: '创建分支', exact: true })
+    .click();
+  await expect(composer).toHaveValue('请检查第一份报告');
+  expect(body).toMatchObject({
+    fork: { conversationId: 'branch-1', turnId: retainedTurn.id, itemId: 'retained-user' }
+  });
+  await expect(page.getByText('已从原对话创建分支', { exact: true })).toBeVisible();
+  await expect(page.getByText('这段历史会被保留。', { exact: true })).toHaveCount(0);
 });

@@ -20,6 +20,25 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Touch controls return to their resting appearance after a tap', async ({ browser }) => {
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto(`${fixture.url}mar-controls.html?theme=dark`);
+    const checkbox = page.getByRole('checkbox', { name: 'Select row' });
+    const border = await checkbox.evaluate((node) => getComputedStyle(node).borderTopColor);
+    // Simulate the compatibility mouse event some touch browsers retain after a tap.
+    await checkbox.hover();
+    await expect(checkbox).toHaveCSS('border-top-color', border);
+    await checkbox.tap();
+    await expect(checkbox).toBeChecked();
+    await checkbox.tap();
+    await expect(checkbox).not.toBeChecked();
+    await expect(checkbox).toHaveCSS('border-top-color', border);
+  } finally {
+    await page.close();
+  }
+});
+
 test('Button-shaped links match native button geometry without a global box-sizing reset', async ({
   page
 }) => {

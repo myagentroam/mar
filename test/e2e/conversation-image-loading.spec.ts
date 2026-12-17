@@ -39,7 +39,9 @@ test.beforeAll(async () => {
   small = await sharp(full).resize({ width: 640 }).png().toBuffer();
   const smallPreview = await previews.create(small, { maxWidth: 2560, maxHeight: 2560 });
   expect(smallPreview.resized).toBe(false);
+  expect(smallPreview.mime).toBe('image/png');
   smallDetail = Buffer.from(smallPreview.dataBase64, 'base64');
+  expect(smallDetail.equals(small)).toBe(true);
   for (const [name, width, height] of [
     ['portrait', 1800, 3600],
     ['long', 1200, 12000]
@@ -81,7 +83,7 @@ test.beforeAll(async () => {
           ? (variant?.detail ?? detail)
           : (variant?.full ?? full);
       response.writeHead(200, {
-        'content-type': !preview ? 'image/png' : 'image/webp',
+        'content-type': 'image/png',
         'content-length': bytes.length,
         ...(preview ? { 'x-mar-image-resized': isSmall ? '0' : '1' } : {})
       });

@@ -1,3 +1,4 @@
+import { createUuid } from '../util/uuid.js';
 import { createConversationDraftService } from './conversation-draft-service.js';
 import {
   createConversationDirectoryService,
@@ -593,6 +594,16 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     return { nodeId, conversationId, snapshot: current, historyRevision };
   }
 
+  // Directory and history reads may use cached data. Every live mutation enters here
+  // before its first request; operations already submitted keep their captured target.
+  function requireWriteContext() {
+    const context = requireSelectedContext();
+    if (!watchReady.value) throw new Error('CONVERSATION_WATCH_NOT_READY');
+    if (context.snapshot.conversation.status !== 'ACTIVE' || templateChanging.value)
+      throw new Error('CONVERSATION_STATE_INVALID');
+    return context;
+  }
+
   function sameSelectedContext(context: {
     readonly nodeId: string;
     readonly conversationId: string;
@@ -642,9 +653,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     command: ConversationQueueCommand,
     edit?: { content: string; saved: () => boolean }
   ) {
-    const context = requireSelectedContext();
-    if (!watchReady.value || templateChanging.value)
-      throw new Error('CONVERSATION_WATCH_NOT_READY');
+    const context = requireWriteContext();
     const watchId = selectedWatchId();
     let expired = false;
     const finish =
@@ -691,9 +700,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     readonly reasoningEffort?: MarAgentReasoningEffort;
     readonly deliveryIntent?: ComposerDeliveryIntent;
   }): Promise<NonNullable<ConversationSnapshot['run']> | { queueItemId: string }> {
-    const context = requireSelectedContext();
-    if (templateChanging.value) throw new Error('CONVERSATION_STATE_INVALID');
-    if (!watchReady.value) throw new Error('CONVERSATION_WATCH_NOT_READY');
+    const context = requireWriteContext();
     const finishSubmission = messageSubmission.begin(
       conversationSubmissionContext(context.nodeId, context.conversationId)
     );
@@ -749,8 +756,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   async function updateConfiguration(input: {
     readonly modelId: string;
   }): Promise<ConversationSummary> {
-    const context = requireSelectedContext();
-    if (templateChanging.value) throw new Error('CONVERSATION_STATE_INVALID');
+    const context = requireWriteContext();
     const response = await options.request<unknown>(`${conversationBasePath(context)}/config`, {
       method: 'PATCH',
       body: JSON.stringify({ modelId: input.modelId })
@@ -764,13 +770,38 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     return next.conversation;
   }
 
+  async function fork(turnId: string, itemId: string): Promise<ConversationSnapshot> {
+    const { nodeId, conversationId, snapshot } = requireWriteContext();
+    const { templateId, modelId, projectId } = snapshot.conversation;
+    const result = conversationSnapshotSchema.safeParse(
+      await options.request<unknown>(`/api/nodes/${encodeURIComponent(nodeId)}/conversations`, {
+        method: 'POST',
+        body: JSON.stringify({
+          templateId,
+          modelId,
+          clientRequestId: createUuid(),
+          ...(projectId === null ? {} : { projectId }),
+          fork: { conversationId, turnId, itemId }
+        })
+      })
+    );
+    if (
+      !result.success ||
+      result.data.conversation.nodeId !== nodeId ||
+      result.data.conversation.id === conversationId ||
+      result.data.conversation.templateId !== templateId ||
+      result.data.conversation.sessionId === snapshot.conversation.sessionId
+    )
+      throw responseInvalid();
+    return result.data;
+  }
+
   async function rollback(
     turnId: string,
     boundary: string | null,
     itemId?: string
   ): Promise<ConversationSnapshot> {
-    const context = requireSelectedContext();
-    if (templateChanging.value) throw new Error('CONVERSATION_STATE_INVALID');
+    const context = requireWriteContext();
     const parsed = conversationSnapshotSchema.safeParse(
       await options.request<unknown>(`${conversationBasePath(context)}/rollback`, {
         method: 'POST',
@@ -853,7 +884,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     approvalId: string,
     decision: 'APPROVED' | 'REJECTED'
   ) {
-    const context = requireSelectedContext();
+    const context = requireWriteContext();
     await options.request(`${conversationBasePath(context)}/approval`, {
       method: 'POST',
       body: JSON.stringify({ runId, approvalId, decision })
@@ -861,7 +892,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   }
 
   async function interrupt(): Promise<boolean> {
-    const context = requireSelectedContext();
+    const context = requireWriteContext();
     const response = await options.request<unknown>(`${conversationBasePath(context)}/interrupt`, {
       method: 'POST',
       body: '{}'
@@ -926,17 +957,14 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   }
 
   async function switchTemplate(templateId: string, expectedTemplateId: string): Promise<void> {
-    const context = requireSelectedContext();
+    const context = requireWriteContext();
     const conversation = context.snapshot.conversation;
     if (conversation.templateId === templateId) return;
     if (conversation.templateId !== expectedTemplateId)
       throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
     if (
-      conversation.status !== 'ACTIVE' ||
-      !watchReady.value ||
       context.snapshot.run !== null ||
       conversation.activity.status !== 'IDLE' ||
-      templateChanging.value ||
       (messageSubmission.pending.value &&
         messageSubmission.context.value ===
           conversationSubmissionContext(context.nodeId, context.conversationId))
@@ -1003,7 +1031,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     sendUploadBody: options.sendUploadBody,
     downloads: options.downloads,
     requireContext: requireSelectedContext,
-    templateChanging: () => templateChanging.value,
+    requireWriteContext,
     removeFile: (context, deleted) => {
       const current = snapshot.value;
       if (!current || !sameSelectedContext(context)) return;
@@ -1103,6 +1131,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     loadOlderHistory,
     changeQueue,
     sendMessage,
+    fork,
     rollback,
     updateConfiguration,
     updateMetadata,

@@ -44,8 +44,7 @@ export function registerResourceGrantRoutes(input: {
                 : ((await input.nodeUpgradeProgress?.snapshot(node.id)) ?? null),
               upgradeAvailability: await nodeUpgrades.availability(
                 node.nodeAppVersion,
-                node.metadata?.['supervisedUpgrade'] === true,
-                nodeControl.isNodeUpgradeOnly(node.id)
+                node.metadata?.['supervisedUpgrade'] === true
               )
             }))
           )

@@ -1420,8 +1420,7 @@ export async function composeServerApplication(
                 database.createNodeRegistrationToken(userId, ttlMs, ownership, name),
               recoverPersonalNodeRegistrationToken: (token, userId, ttlMs) =>
                 database.recoverPersonalNodeRegistrationToken(token, userId, ttlMs),
-              isNodeConnected: (nodeId) =>
-                nodeControl.isNodeConnected(nodeId) && !nodeControl.isNodeUpgradeOnly(nodeId)
+              isNodeConnected: (nodeId) => nodeControl.nodeCapabilities(nodeId) !== undefined
             })
           }
         : {})

@@ -9,11 +9,10 @@ type DiagramRenderer = (
 ) => Promise<DocumentFragment>;
 let renderer: Promise<DiagramRenderer> | undefined;
 let sequence = 0;
-const fontFamily = 'var(--mar-font-sans, system-ui, sans-serif)';
 
 function diagramPalette(dark: boolean, surface?: HTMLElement) {
   const theme = surface ? getComputedStyle(surface) : undefined;
-  // Mermaid derives secondary colors before rendering, so pass hex rather than CSS variables.
+  // Supply concrete fallbacks for detached SVGs, including the light document preview.
   const color = (token: string, light: string, night: string) => {
     const value = theme?.getPropertyValue(token).trim();
     return value && /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)
@@ -31,12 +30,46 @@ function diagramPalette(dark: boolean, surface?: HTMLElement) {
   const secondaryTextColor = color('--mar-text-secondary', '#43536b', '#c2c2c2');
   const tertiaryBorderColor = color('--mar-border-subtle', '#d6e1ef', '#343434');
   const lineColor = color('--mar-text-muted', '#52647c', '#a0a0a0');
+  // Base derives pie slices from near-identical surface colors. Use distinct series
+  // with dark ink even when a label has to move inside a bar on a dark canvas.
+  const series = [
+    '#78b4ee',
+    '#f5b568',
+    '#64c7ad',
+    '#e78da2',
+    '#ba9cf0',
+    '#bbcf6b',
+    '#6fcddb',
+    '#e0a274',
+    '#99aafb',
+    '#e9ce65',
+    '#a7c5b7',
+    '#d49dc9'
+  ];
+  const chartInk = '#152536';
   return {
+    ...Object.fromEntries(series.map((fill, i) => ['pie' + (i + 1), fill])),
+    pieSectionTextColor: chartInk,
+    pieOpacity: 1,
+    pieStrokeColor: background,
+    pieOuterStrokeColor: background,
+    xyChart: {
+      plotColorPalette: series.join(','),
+      dataLabelColor: chartInk,
+      dataLabelOutsideColor: primaryTextColor
+    },
     darkMode: dark,
     background,
     primaryColor,
     primaryBorderColor,
     primaryTextColor,
+    nodeTextColor: primaryTextColor,
+    textColor: primaryTextColor,
+    taskTextColor: primaryTextColor,
+    taskTextDarkColor: primaryTextColor,
+    taskTextLightColor: primaryTextColor,
+    taskTextOutsideColor: primaryTextColor,
+    critTextColor: primaryTextColor,
     secondaryColor,
     secondaryBorderColor: tertiaryBorderColor,
     secondaryTextColor,
@@ -57,93 +90,60 @@ function diagramPalette(dark: boolean, surface?: HTMLElement) {
     doneTaskBorderColor: tertiaryBorderColor,
     critBkgColor: color('--mar-color-danger-bg', '#fcebeb', '#332024'),
     critBorderColor: color('--mar-color-danger-text', '#b42332', '#ff8087'),
-    useGradient: false,
-    dropShadow: 'none',
-    fontSize: '14px',
-    radius: 8
+    fontSize: '14px'
   };
 }
 
 /** Shares the lazy Mermaid runtime and one non-interactive SVG policy across Markdown views. */
 export function loadMarkdownDiagramRenderer(): Promise<DiagramRenderer> {
   return (renderer ??= import('mermaid').then(({ default: mermaid }) => {
-    let appliedPalette: string | undefined;
-    let tail = Promise.resolve();
-    return (source, dark = false, surface) => {
-      const palette = diagramPalette(dark, surface);
-      // Mermaid's config is global. Keep each palette change with its render so dark chat
-      // diagrams and light document previews can coexist without rewriting the source.
-      const result = tail.then(async () => {
-        const paletteKey = JSON.stringify(palette);
-        if (appliedPalette !== paletteKey) {
-          mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: 'strict',
-            htmlLabels: false,
-            suppressErrorRendering: true,
-            theme: 'base',
-            darkMode: palette.darkMode,
-            themeVariables: palette,
-            fontFamily,
-            // Mermaid applies the top-level font size to sequence labels during layout.
-            fontSize: 14,
-            flowchart: {
-              padding: 9,
-              nodeSpacing: 30,
-              rankSpacing: 36,
-              diagramPadding: 10,
-              subGraphTitleMargin: { top: 4, bottom: 8 }
-            },
-            sequence: {
-              width: 108,
-              height: 32,
-              actorMargin: 36,
-              messageMargin: 28,
-              actorFontWeight: 500
-            },
-            // Round rectangular roles only; preserve author-defined shapes and styles.
-            themeCSS: `
-              .node > rect.basic.label-container:is(:not([rx]), [rx='0']), rect.actor {
-                rx: 8px;
-                ry: 8px;
-              }
-              .cluster > rect { rx: 12px; ry: 12px; }
-              rect.note, rect.labelBox, .edgeLabel rect { rx: 4px; ry: 4px; }
-              .node .label text, .cluster-label text { font-weight: 500; }
-              .cluster-label text {
-                paint-order: stroke fill;
-                stroke: ${palette.tertiaryColor};
-                stroke-width: 4px;
-                stroke-linejoin: round;
-              }
-              .flowchart-link, .messageLine0, .messageLine1 {
-                stroke-linecap: round;
-                stroke-linejoin: round;
-              }
-            `,
-            // Diagram directives cannot opt out of the host's safe rendering settings.
-            secure: [
-              ...(mermaid.mermaidAPI.defaultConfig.secure ?? []),
-              'htmlLabels',
-              'dompurifyConfig',
-              'themeCSS'
-            ]
-          });
-          appliedPalette = paletteKey;
+    // v13 snapshots each call's config. File and reply renders need no shared theme or queue.
+    return async (source, dark = false, surface) => {
+      const { svg } = await mermaid.render(`mar-mermaid-${++sequence}`, source, {
+        config: {
+          securityLevel: 'strict',
+          limits: { maxEdges: 500 },
+          linkSchemes: [],
+          theme: 'base',
+          themeVariables: diagramPalette(dark, surface),
+          xyChart: { showDataLabel: true, showDataLabelOutsideBar: true },
+          flowchart: {
+            minNodeWidth: 0,
+            wrappingWidth: 200,
+            padding: 9,
+            nodeSpacing: 30,
+            rankSpacing: 36,
+            diagramPadding: 10
+          },
+          sequence: {
+            width: 108,
+            height: 32,
+            actorMargin: 36,
+            messageMargin: 28,
+            actorFontWeight: 500
+          }
         }
-
-        const { svg } = await mermaid.render(`mar-mermaid-${++sequence}`, source);
-        const diagram = DOMPurify.sanitize(svg, {
-          USE_PROFILES: { svg: true, svgFilters: true },
-          RETURN_DOM_FRAGMENT: true
-        });
-        return diagram;
       });
-      tail = result.then(
-        () => undefined,
-        () => undefined
-      );
-      return result;
+      // The strict renderer can still emit links. Previews are inert, not navigation surfaces.
+      const diagram = DOMPurify.sanitize(svg, {
+        USE_PROFILES: { svg: true, svgFilters: true },
+        FORBID_TAGS: ['a', 'image', 'foreignObject', 'style', 'animate', 'set', 'animateTransform'],
+        RETURN_DOM_FRAGMENT: true
+      });
+      const root = diagram?.firstElementChild;
+      if (!diagram || root?.localName !== 'svg' || !(root instanceof SVGSVGElement))
+        throw new Error('Missing sanitized SVG');
+      root.style.setProperty('--mermaid-fontFamily', 'var(--mar-font-sans, system-ui, sans-serif)');
+      // Only round default boxes. Keep the author's decision and other node shapes intact.
+      for (const box of root.querySelectorAll('g.node > rect:not([rx]), rect.actor')) {
+        box.setAttribute('rx', '8');
+        box.setAttribute('ry', '8');
+      }
+      for (const box of root.querySelectorAll('.cluster > rect')) {
+        box.setAttribute('rx', '12');
+        box.setAttribute('ry', '12');
+      }
+      return diagram;
     };
   }));
 }

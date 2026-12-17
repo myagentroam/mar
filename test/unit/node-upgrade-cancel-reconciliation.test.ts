@@ -54,7 +54,6 @@ describe('cancelled upgrade reconciliation', () => {
     // Minimal controlled `this`: the production method reads these connection/job owners.
     const context = {
       consumers: { nodeUpgradeProgress: progress },
-      isNodeUpgradeOnly: () => false,
       nodeCapabilities: () => undefined,
       dataRelay: { disconnectNode: () => {} },
       desktopDirect: { retireOtherGenerations: () => {} },

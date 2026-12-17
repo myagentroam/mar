@@ -936,7 +936,6 @@ describe('Server Node/Workspace ownership and grants', () => {
       }))
     } as unknown as MysqlServerDatabase;
     const nodeControl = {
-      isNodeUpgradeOnly: vi.fn(() => false),
       listNodes: vi.fn(async () => [
         {
           id: 'node-1',

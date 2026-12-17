@@ -382,7 +382,8 @@ function installMainPane(page: ReturnType<typeof pageFixture>): void {
       loading: ref(false),
       mobileViewport: ref(false),
       completion: ref(undefined),
-      attachmentInput: {}
+      sessionContextKey: ref('main'),
+      attachmentInput: { bindings: () => ({}) }
     }
   });
 }
@@ -1176,6 +1177,13 @@ describe('Workbench surface composition behavior', () => {
       const connected = ref(true);
       const loadingContent = ref(false);
       const paneController = {
+        conversationRuns: ref([]),
+        selectedWorkspace: ref(undefined),
+        images: { attachments: ref([]), open: vi.fn(), markUnavailable: vi.fn() },
+        userInput: { answer: vi.fn(), submitted: vi.fn(), setAnswer: vi.fn(), submit: vi.fn() },
+        activePlanContinuation: ref(undefined),
+        plan: { implementPlan: vi.fn() },
+        approvals: { decideApproval: vi.fn() },
         imageResourceUrl: ref(undefined),
         state: {
           ...page._test.mainPane,
@@ -1216,7 +1224,8 @@ describe('Workbench surface composition behavior', () => {
         loading: ref(false),
         mobileViewport: ref(false),
         completion: ref(undefined),
-        attachmentInput: {}
+        sessionContextKey: ref('main'),
+        attachmentInput: { bindings: () => ({}) }
       };
       const view = renderComponent(SessionPane, { pane: 'main', controller: paneController });
       try {

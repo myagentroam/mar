@@ -550,12 +550,7 @@ export function registerRunControlRoutes(input: {
         'run.image.read',
         requestData
       )) as ImageResourceResponse;
-      if (etag !== undefined) {
-        reply
-          .header('cache-control', 'private, max-age=3600, must-revalidate')
-          .header('etag', etag);
-      }
-      return sendImageResource(reply, result, preview.data);
+      return sendImageResource(reply, result, preview.data, etag);
     } catch (error) {
       return databaseError(reply, error);
     }
@@ -681,7 +676,7 @@ function runImageEtag(
 ): string {
   const digest = createHash('sha256')
     .update(
-      `${nodeId}\0${runId}\0${imageIndex}${preview === undefined ? '' : `\0preview-v1:${preview.maxWidth}x${preview.maxHeight}`}`
+      `${nodeId}\0${runId}\0${imageIndex}${preview === undefined ? '' : `\0preview-v2:${preview.maxWidth}x${preview.maxHeight}`}`
     )
     .digest('base64url');
   return `"${digest}"`;

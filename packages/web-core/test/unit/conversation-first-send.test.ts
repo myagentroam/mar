@@ -77,6 +77,7 @@ afterEach(() => {
 
 function fixture() {
   let failWatch = false;
+  let watchAckGate: Promise<void> | undefined;
   let failMessage = false;
   let failCreate = false;
   let failUpload = false;
@@ -133,6 +134,9 @@ function fixture() {
         snapshotSequence: 1,
         payload: snapshot
       });
+      const gate = watchAckGate;
+      watchAckGate = undefined;
+      await gate;
       return {
         accepted: true,
         watchId: body['watchId'],
@@ -206,6 +210,9 @@ function fixture() {
     writes,
     bodyStreams,
     request,
+    delayNextWatchAck: (gate: Promise<void>) => {
+      watchAckGate = gate;
+    },
     setFailWatch: (v: boolean) => {
       failWatch = v;
     },
@@ -384,6 +391,62 @@ describe('Hosted first message ownership', () => {
     await pending;
     expect(f.writes.at(-1)?.body).toMatchObject({ prompt: 'Original draft', attachmentIds: ['f'] });
   });
+
+  it.each(['submit', 'retry'] as const)(
+    'does not inherit a replacement Watch while awaiting selection for %s',
+    async (action) => {
+      const f = fixture();
+      if (action === 'retry') {
+        f.setFailUpload(true);
+        await expect(f.entry.submit()).rejects.toThrow();
+        f.setFailUpload(false);
+        f.workspace.clearSelectedConversation();
+      }
+      const gate = deferred();
+      f.delayNextWatchAck(gate.promise);
+      const before = f.writes.length;
+      const pending =
+        action === 'submit'
+          ? f.entry.submit()
+          : f.entry.retryAttachment(f.entry.attachments.value[0]!.id);
+      await vi.waitFor(() => expect(f.workspace.watchReady.value).toBe(true));
+      const original = f.workspace.selectedWatchId();
+      await f.workspace.restartSelectedConversationWatch();
+      expect(f.workspace.selectedWatchId()).not.toBe(original);
+      expect(f.workspace.watchReady.value).toBe(true);
+      gate.resolve();
+      await expect(pending).rejects.toThrow('CONVERSATION_WATCH_NOT_READY');
+      expect(f.writes.slice(before).filter((w) => !w.path.endsWith('/conversations'))).toEqual([]);
+      expect(f.entry.prompt.value).toBe('Original draft');
+      await f.entry.submit();
+      expect(f.writes.filter((w) => w.path.endsWith('/messages'))).toHaveLength(1);
+      expect(f.writes.filter((w) => w.path.endsWith('/conversations'))).toHaveLength(1);
+    }
+  );
+
+  it.each([false, true])(
+    'does not continue first-send writes on a replacement Watch (another file: %s)',
+    async (more) => {
+      const f = fixture();
+      if (more) f.entry.addFiles([new File(['draft'], 'second.txt')]);
+      const gate = deferred();
+      f.setUploadGate(gate.promise);
+      const pending = f.entry.submit();
+      await vi.waitFor(() => expect(f.bodyStreams).toHaveLength(1));
+      const watchId = f.workspace.selectedWatchId();
+      await f.workspace.restartSelectedConversationWatch();
+      expect(f.workspace.selectedWatchId()).not.toBe(watchId);
+      expect(f.workspace.watchReady.value).toBe(true);
+      gate.resolve();
+      await expect(pending).rejects.toThrow('CONVERSATION_WATCH_NOT_READY');
+      expect(f.writes.filter((w) => w.path.endsWith('/complete'))).toHaveLength(1);
+      expect(f.writes.some((w) => w.path.endsWith('/messages'))).toBe(false);
+      expect(f.entry.prompt.value).toBe('Original draft');
+      await f.entry.submit();
+      expect(f.writes.filter((w) => w.path.endsWith('/uploads'))).toHaveLength(more ? 2 : 1);
+      expect(f.writes.filter((w) => w.path.endsWith('/messages'))).toHaveLength(1);
+    }
+  );
 
   it.each(['create', 'upload'] as const)(
     'retains the original target at the %s gate without aborting writes or taking back a newer selection',

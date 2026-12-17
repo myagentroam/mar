@@ -122,6 +122,15 @@ The Agent loads these preferences at the start of each task. They are hidden fro
 
 One-time requests, quoted third-party material, inferred preferences, and secrets such as passwords aren't meant to become lasting rules. Don't send secrets or use saved instructions to preauthorize future deletions or publishing. To change guidance for everyone using an environment, ask an administrator to edit `AGENTS.template.md` in the source Workspace, test it, and [publish a new version](../administration/conversation-templates.md).
 
+## Branch from an earlier message
+
+To try a different approach without changing the original chat, wait until the chat is idle and choose the branch icon beside a completed message. The environment must still be available. **The only file copied is the current `files/AGENTS.md` preferences file, if present.** Uploads and generated files stay in the original chat. Upload them again if you need them in the branch.
+
+- Choose your own message to keep the history before that turn. Edit the message text in the composer before sending it again.
+- Choose an Agent reply to keep the entire turn, including anything that followed that reply in the same turn.
+
+Select **Create branch** to open the new chat. Nothing is sent automatically. The title adds a suffix such as `(Copy 1)`. “Branched from the original chat” marks the end of the inherited history. If the page doesn't switch, refresh the history and look for the numbered chat before trying again.
+
 ## Roll back conversation history
 
 **Rolling back permanently deletes the selected user message and all later history. It does not restore any files**, including `files/AGENTS.md`. Save anything you need first. Rollback doesn't create a branch or a new conversation.

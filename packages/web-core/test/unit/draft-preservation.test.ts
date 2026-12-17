@@ -1,3 +1,5 @@
+import * as composerImages from '../../src/util/composer-image-compatibility.js';
+import { createConversationEntryService } from '../../src/service/conversation-entry-service.js';
 import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
 import {
   createRenderer,
@@ -235,6 +237,8 @@ interface ConversationBindings {
   send(deliveryIntent?: 'REPLACE_CURRENT'): Promise<void>;
   selectTemplate(id: string): Promise<void>;
   retryAttachment(id: string): void;
+  queueFiles(files: Iterable<File>): void;
+  readonly attachmentInput: { onDrop(event: DragEvent): Promise<void> };
   handleTemplateMenuVisibility(visible: boolean): Promise<void>;
 }
 
@@ -263,6 +267,11 @@ function conversationFixture(mobileViewport = false) {
     composerDraft: createConversationDraftService(),
     effortOverride: shallowRef(undefined),
     watchReady: shallowRef(true),
+    uploadFile: vi.fn(async (file: File) => ({
+      name: file.name,
+      receivedBytes: file.size,
+      file: { id: 'uploaded' }
+    })),
     selectedNodeId: shallowRef('node-1'),
     selectedConversationId: shallowRef('conversation-1'),
     selectedWatchId: vi.fn(() => 'watch-1'),
@@ -408,6 +417,82 @@ describe('hosted message draft preservation', () => {
     responses[1]!.resolve();
     await second;
   });
+
+  it.each(['unchanged', 'paused', 'replaced', 'unmounted'])(
+    'keeps a pending attachment drop with its original conversation Watch: %s',
+    async (change) => {
+      const { composer, workspace } = conversationFixture();
+      const confirmation = deferred<Awaited<ReturnType<typeof MarMessageBox.confirm>>>();
+      vi.mocked(MarMessageBox.confirm).mockReturnValueOnce(confirmation.promise);
+      const file = new File(['report'], 'report.txt');
+      const drop = composer.attachmentInput.onDrop({
+        dataTransfer: { files: [file] }
+      } as unknown as DragEvent);
+      expect(MarMessageBox.confirm).toHaveBeenCalledOnce();
+      if (change === 'paused') workspace.watchReady.value = false;
+      if (change === 'replaced') workspace.selectedWatchId.mockReturnValue('watch-2');
+      if (change === 'unmounted') apps.pop()!.unmount();
+      confirmation.resolve('confirm');
+      await drop;
+      expect(workspace.uploadFile).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0);
+      expect(composer.attachments.value).toHaveLength(change === 'unchanged' ? 1 : 0);
+    }
+  );
+
+  it.each(['unchanged', 'project', 'template'])(
+    'applies a confirmed first-message drop only to the original draft: %s',
+    async (change) => {
+      const { workspace } = conversationFixture();
+      const entry = createConversationEntryService(vi.fn());
+      entry.selectedTemplateId.value = 'template-1';
+      const addFiles = vi.spyOn(entry, 'addFiles');
+      const composer = mountBindings<ConversationBindings>(ConversationMessageComposer, {
+        workspace,
+        entry,
+        draft: true,
+        mobileViewport: false,
+        readonly: false,
+        readonlyReason: ''
+      });
+      const file = new File(['report'], 'report.txt');
+      const drop = composer.attachmentInput.onDrop({
+        dataTransfer: { files: [file] }
+      } as unknown as DragEvent);
+      expect(MarMessageBox.confirm).toHaveBeenCalledOnce();
+      if (change === 'project') entry.setProjectTarget('project-2');
+      if (change === 'template') entry.selectedTemplateId.value = 'template-2';
+      await drop;
+      expect(addFiles).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0);
+    }
+  );
+
+  it.each(['paused', 'replaced'])(
+    'waits for explicit retry when Watch is %s during image conversion',
+    async (change) => {
+      const { composer, workspace } = conversationFixture();
+      const conversion = deferred<File>();
+      vi.spyOn(composerImages, 'normalizeComposerImage').mockReturnValueOnce(conversion.promise);
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:scope');
+      composer.queueFiles([new File(['bmp'], 'scope.bmp', { type: 'image/bmp' })]);
+      if (change === 'paused') workspace.watchReady.value = false;
+      else workspace.selectedWatchId.mockReturnValue('watch-2');
+      const png = new File(['png'], 'scope.png', { type: 'image/png' });
+      conversion.resolve(png);
+      await conversion.promise;
+      await nextTick();
+      expect(workspace.uploadFile).not.toHaveBeenCalled();
+      const failed = composer.attachments.value[0]!;
+      expect(failed.status).toBe('FAILED');
+      workspace.watchReady.value = true;
+      await nextTick();
+      expect(workspace.uploadFile).not.toHaveBeenCalled();
+      composer.retryAttachment(failed.id);
+      await nextTick();
+      expect(workspace.uploadFile).toHaveBeenCalledTimes(1);
+      expect(workspace.uploadFile.mock.calls[0]?.[0]).toBe(png);
+      expect(composer.attachments.value[0]?.status).toBe('COMPLETED');
+    }
+  );
 
   it('preserves text and completed attachments after a template switch', async () => {
     const { composer, workspace, revoke } = conversationFixture();

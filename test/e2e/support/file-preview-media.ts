@@ -1,5 +1,15 @@
 import type { Page } from '@playwright/test';
 
+// Detail previews preserve the source bytes when no resizing is necessary.
+export const onePixelPreview = {
+  contentType: 'image/png',
+  headers: { 'x-mar-image-resized': '0' },
+  body: Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64'
+  )
+};
+
 export function onePagePdf(): Buffer {
   const stream = 'BT /F1 18 Tf 72 720 Td (MyAgentRoam PDF) Tj ET';
   const objects = [

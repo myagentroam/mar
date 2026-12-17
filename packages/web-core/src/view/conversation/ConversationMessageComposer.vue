@@ -57,10 +57,17 @@ import {
   conversationActivityBusy,
   conversationElapsedLabel
 } from '../../util/conversation-activity.js';
-import ConversationComposer from '../composer/ConversationComposer.vue';
+import ConversationWindow, {
+  type WindowComposer,
+  type WindowHistory,
+  type WindowTimeline
+} from './ConversationWindow.vue';
 
 const props = defineProps<{
   readonly connected?: boolean;
+  readonly history?: WindowHistory;
+  readonly timeline?: WindowTimeline | undefined;
+  readonly pending?: boolean;
   readonly workspace: ReturnType<typeof createConversationWorkspaceService>;
   readonly mobileViewport: boolean;
   readonly readonly: boolean;
@@ -88,7 +95,8 @@ const messagePlaceholder = computed(() => {
 });
 const input = props.draft && props.entry ? props.entry.prompt : props.workspace.composerDraft.text;
 const references = ref<readonly ComposerReference[]>([]);
-const composer = ref<InstanceType<typeof ConversationComposer>>();
+const conversationWindow = ref<InstanceType<typeof ConversationWindow>>();
+const composer = computed(() => conversationWindow.value?.editor);
 const attachments =
   props.draft && props.entry ? props.entry.attachments : ref<ConversationAttachment[]>([]);
 const draggingAttachments = ref(false);
@@ -164,16 +172,17 @@ const selectedSubmissionContext = computed(() => {
     : conversationSubmissionContext(conversation.nodeId, conversation.id);
 });
 // A draft can change projects or templates without replacing the entry service.
-const attachmentTarget = computed(() => {
+function attachmentTarget() {
   if (props.draft && props.entry) {
     return JSON.stringify([
       props.entry.projectId.value,
       props.entry.selectedTemplateId.value,
-      selectedSubmissionContext.value
+      selectedSubmissionContext.value,
+      props.entry.target.value ? props.workspace.selectedWatchId() : undefined
     ]);
   }
-  return selectedSubmissionContext.value;
-});
+  return JSON.stringify([selectedSubmissionContext.value, props.workspace.selectedWatchId()]);
+}
 const submitting = computed(
   () =>
     (props.draft === true && props.entry?.submitting.value === true) ||
@@ -241,8 +250,15 @@ const stopStatus = computed(() => {
 const canReplaceCurrent = computed(
   () => activeRun.value !== undefined && stopStatus.value === 'RUNNING'
 );
+// A cached conversation can accept local edits before Watch admits remote actions.
+const actionsBlocked = computed(
+  () =>
+    props.readonly ||
+    (!props.draft && (props.connected === false || !props.workspace.watchReady.value))
+);
 const canStopCurrent = computed(
   () =>
+    !actionsBlocked.value &&
     stopStatus.value === 'RUNNING' &&
     selectedSubmissionContext.value !== undefined &&
     !pendingStops.has(selectedSubmissionContext.value)
@@ -251,23 +267,13 @@ const inputReadonly = computed(
   () =>
     props.readonly ||
     props.workspace.templateChanging.value ||
-    (!props.draft && snapshot.value !== undefined && !props.workspace.watchReady.value) ||
+    (!props.draft && props.connected === false) ||
     (props.draft === true && props.entry?.writable.value === false) ||
     stopStatus.value === 'CANCELLING' ||
     (activeRun.value !== undefined && !canReplaceCurrent.value)
 );
-const composerReadonly = computed(() => inputReadonly.value || submitting.value);
-const syncingOnly = computed(
-  () =>
-    !props.draft &&
-    props.connected !== false &&
-    snapshot.value !== undefined &&
-    !props.workspace.watchReady.value &&
-    props.workspace.watchFailureCode.value === undefined &&
-    !props.readonly &&
-    !props.workspace.templateChanging.value &&
-    !submitting.value &&
-    (activeRun.value === undefined || canReplaceCurrent.value)
+const composerReadonly = computed(
+  () => inputReadonly.value || actionsBlocked.value || submitting.value
 );
 const working = clockWorking;
 const sendLabel = computed(() =>
@@ -304,7 +310,7 @@ const modelUnavailable = computed(
 );
 const modelSelectionDisabled = computed(
   () =>
-    props.readonly ||
+    actionsBlocked.value ||
     (props.draft === true && props.entry?.writable.value === false) ||
     submitting.value ||
     activeRun.value !== undefined ||
@@ -395,10 +401,8 @@ const draftTemplateLabel = computed(
 const templateSelectionDisabled = computed(() =>
   props.draft
     ? props.readonly || submitting.value
-    : props.readonly ||
-      props.connected === false ||
+    : actionsBlocked.value ||
       props.templateChangeBlocked === true ||
-      !props.workspace.watchReady.value ||
       snapshot.value?.conversation.status !== 'ACTIVE' ||
       snapshot.value.conversation.activity.status !== 'IDLE' ||
       activeRun.value !== undefined ||
@@ -426,7 +430,8 @@ const loadedTemplateLabel = computed(() =>
     : translate('conversations.loadedTemplateNamed', { name: templateName.value })
 );
 const attachmentInput = createComposerAttachmentInputService({
-  canAcceptFiles: () => !composerReadonly.value,
+  canAcceptFiles: () => !disposed && !composerReadonly.value,
+  targetKey: attachmentTarget,
   addFiles: queueFiles,
   confirmDrop: confirmDroppedAttachments,
   rejectDirectory: () =>
@@ -438,6 +443,7 @@ watch(input, () => {
   messageIntent = undefined;
 });
 
+const attachmentBindings = computed(attachmentInput.bindings);
 function chooseFiles(): void {
   if (composerReadonly.value) return;
   fileInput.value?.click();
@@ -445,7 +451,8 @@ function chooseFiles(): void {
 
 function selectedFiles(event: Event): void {
   const element = event.target as HTMLInputElement;
-  if (element.files !== null) queueFiles(element.files);
+  if (element === fileInput.value && element.files !== null)
+    attachmentBindings.value.onAttachText(element.files);
   element.value = '';
 }
 
@@ -478,10 +485,19 @@ function queueFiles(files: Iterable<File>): void {
 async function uploadAttachment(attachment: ConversationAttachment): Promise<void> {
   try {
     if (isBmpAttachment(attachment.file)) {
+      // Conversion is local. A replacement Watch must not inherit the pending upload.
+      const owner = attachmentInput.target();
       const file = await normalizeComposerImage(attachment.file);
       attachment.controller.signal.throwIfAborted();
       attachment.file = file;
       attachment.name = file.name;
+      if (!attachmentInput.isCurrent(owner)) {
+        updateAttachment(attachment.id, {
+          status: 'FAILED',
+          error: translate('conversations.attachmentUploadPaused')
+        });
+        return;
+      }
     }
     const result = await props.workspace.uploadFile(
       attachment.file,
@@ -900,47 +916,47 @@ onBeforeUnmount(() => {
     if (attachment.previewUrl !== null) URL.revokeObjectURL(attachment.previewUrl);
   }
 });
+const timelineBindings = computed(() => props.timeline && { ...props.timeline, quoteTarget });
+const composerBindings = computed<WindowComposer | undefined>(() => {
+  if (!props.draft && !snapshot.value) return;
+  return {
+    input: input.value,
+    'onUpdate:input': (value) => (input.value = value),
+    placeholder: messagePlaceholder.value,
+    working: working.value,
+    workingLabel: workingLabel.value,
+    workingBusy:
+      !actionsBlocked.value &&
+      conversationActivityBusy(activeRun.value, props.workspace.turns.value),
+    elapsedLabel: elapsedLabel.value,
+    readonly: inputReadonly.value,
+    dropTarget: draggingAttachments.value,
+    mobileViewport: props.mobileViewport,
+    commandStates: [],
+    loading: configurationUpdating.value || props.workspace.templateChanging.value,
+    submitting: submitting.value,
+    skillTokens: [],
+    fileReferences: references.value,
+    onRemoveReference: (key) =>
+      (references.value = references.value.filter(
+        (reference) => composerReferenceKey(reference) !== key
+      )),
+    onSubmit: send,
+    ...attachmentBindings.value
+  };
+});
 </script>
 
 <template>
-  <ConversationComposer
-    ref="composer"
-    :class="{ 'conversation-draft-composer': draft, 'conversation-syncing': syncingOnly }"
-    v-model:input="input"
-    :placeholder="messagePlaceholder"
-    :working="working"
-    :working-label="workingLabel"
-    :working-busy="!readonly && conversationActivityBusy(activeRun, workspace.turns.value)"
-    :elapsed-label="elapsedLabel"
-    :connection-busy="
-      connected === false ||
-      (!draft && !workspace.watchReady.value && !workspace.watchFailureCode.value)
-    "
-    :connection-label="
-      connected === false
-        ? translate('conversationActivity.reconnecting')
-        : !draft && !workspace.watchReady.value && !workspace.watchFailureCode.value
-          ? translate('conversationActivity.syncing')
-          : ''
-    "
-    :readonly="inputReadonly"
-    :drop-target="draggingAttachments"
-    :mobile-viewport="mobileViewport"
-    :command-states="[]"
-    :loading="configurationUpdating || workspace.templateChanging.value"
-    :submitting="submitting"
-    :skill-tokens="[]"
-    :file-references="references"
-    @remove-reference="
-      references = references.filter((reference) => composerReferenceKey(reference) !== $event)
-    "
-    @submit="send"
-    :attachment-target="attachmentTarget"
-    @attach-text="queueFiles"
-    @paste="attachmentInput.onPaste"
-    @dragenter="attachmentInput.onDragEnter"
-    @dragleave="attachmentInput.onDragLeave"
-    @drop="attachmentInput.onDrop"
+  <ConversationWindow
+    ref="conversationWindow"
+    hosted
+    :draft="draft"
+    :disconnected="connected === false"
+    :pending="pending"
+    :history="history"
+    :timeline="timelineBindings"
+    :composer="composerBindings"
   >
     <template #queue>
       <ComposerQueue
@@ -1028,6 +1044,7 @@ onBeforeUnmount(() => {
         :class="{ 'is-mobile': mobileViewport }"
       >
         <input
+          :key="attachmentBindings.attachmentTarget"
           ref="fileInput"
           class="conversation-file-input"
           type="file"
@@ -1183,14 +1200,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </template>
-  </ConversationComposer>
+  </ConversationWindow>
 </template>
 
 <style scoped>
-.conversation-draft-composer :deep(.composer) {
-  background: transparent;
-}
-
 .conversation-file-input {
   display: none;
 }
@@ -1263,16 +1276,6 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: inherit;
   margin-inline-start: auto;
-}
-
-.conversation-syncing :deep(.composer-shell.readonly) {
-  border-color: var(--composer-active-boundary, var(--mar-border-medium));
-  background: var(--composer-surface);
-}
-
-.conversation-syncing :deep(.composer-shell.readonly .composer-input) {
-  background: transparent;
-  cursor: text;
 }
 
 .conversation-icon-button:disabled {

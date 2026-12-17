@@ -1,0 +1,192 @@
+[
+  {
+    "version": 9,
+    "name": "core_schema_v9",
+    "checksum": "266c5e07c949c69ed2eedbb885eedae2e64134d6490cec50f87ab71e75b33b56"
+  },
+  {
+    "version": 10,
+    "name": "scheduled_session_notifications",
+    "checksum": "8c33b811c7af7675df6b0b602064778f22cf2723c8659cdd90dd3fb84680dd3b"
+  },
+  {
+    "version": 11,
+    "name": "mail_templates_and_deliveries",
+    "checksum": "c3273480e31f97eaf58beb3509e9ec8c18ac9f5052e4ee5a18ee00c9aff9eaa5"
+  },
+  {
+    "version": 12,
+    "name": "mail_template_notification_titles",
+    "checksum": "1d74f6c41a6464e554f4b856796a718e61a6eae1462bb1c9c5599110c78c8551"
+  },
+  {
+    "version": 13,
+    "name": "responses_service_tier",
+    "checksum": "ce83d5a74b374a2de1e387ba5f589e4ce79df8357d82f2ba36c738da6604d38d"
+  },
+  {
+    "version": 14,
+    "name": "credential_ownership_v3",
+    "checksum": "b85d1a35938fab28047ee45f2b019387996f908b5a53017b6b2541b783ca6f45"
+  },
+  {
+    "version": 15,
+    "name": "marctl_management_key",
+    "checksum": "f542caeb6e8ec9e97663db207249337e42cc863d081ff6e4d140af13f6b5392d"
+  },
+  {
+    "version": 16,
+    "name": "remove_responses_encoding",
+    "checksum": "5c78c8938e385f361b7f456c09f13ff65f9ad9442e09c367962b474e2b8e9bc5"
+  },
+  {
+    "version": 17,
+    "name": "workspace_environment_secrets",
+    "checksum": "47de9ac4a4c73fb9f4c006fda8dfcbba5239ece0c034c220d2503ebfff046312"
+  },
+  {
+    "version": 18,
+    "name": "explicit_mysql_references",
+    "checksum": "46bad17e5aa96eadb90b7373d031ce2346ecc46eff067d446c1ead2d8df99964"
+  },
+  {
+    "version": 19,
+    "name": "remove_high_density_compaction",
+    "checksum": "b90522a00caf840e3a46eefccb43fe53b2448e308af1c369b9f6fdfb829ba221"
+  },
+  {
+    "version": 20,
+    "name": "personal_model_usage",
+    "checksum": "570dbac3ec8f2b2f167ef8a044a63464ae717f0b224e373b8c29562f0f87a115"
+  },
+  {
+    "version": 21,
+    "name": "xai_subscription_inference_endpoint",
+    "checksum": "3ce4c561faa202709a7414c11666d45912292842fa7f550fb6e9448ccc71ce6f"
+  },
+  {
+    "version": 22,
+    "name": "responses_websocket_only_continuation",
+    "checksum": "461e8cc4c0b4eb4ac697bf27d4a5104ea8bb9bba7dc85f3be885a68e9333cef5"
+  },
+  {
+    "version": 23,
+    "name": "xai_subscription_proxy_endpoint",
+    "checksum": "d52b2e4ddc3806258e2ba373eb9f62e326b036de79bf0371cedc094fdf96a746"
+  },
+  {
+    "version": 24,
+    "name": "user_prompt_completion_preferences",
+    "checksum": "9b22684d7c4e933fed508614b85f221f64efa73e554188a0d88c1a3f41a62704"
+  },
+  {
+    "version": 25,
+    "name": "conversation_model_usage",
+    "checksum": "7fd1c833098571976fd0a845152d95c1ddb12c86c3d337ad8bed872870990d29"
+  },
+  {
+    "version": 26,
+    "name": "remove_marctl_management_key",
+    "checksum": "25323ce6dcea6817bb03b84230cebd9cd0df023f8ef7f82145238e290a32ef47"
+  },
+  {
+    "version": 27,
+    "name": "web_push_clients",
+    "checksum": "6a0a5b401b50de1ff75b795ba8d5734e157a59200fe917694f65456956481711"
+  },
+  {
+    "version": 28,
+    "name": "notification_channels",
+    "checksum": "489a54ebd0075d554499982cfb1f6daea1b7e8a564a2cd8b1a1fc2ebd332fa0f"
+  },
+  {
+    "version": 29,
+    "name": "session_shares",
+    "checksum": "b6a515be8bd0dcd4ddaee2f300d8463e19bfab5a9b56e317e45335560e99355b"
+  },
+  {
+    "version": 30,
+    "name": "recoverable_session_share_passwords",
+    "checksum": "088018c3708ca8f41b705d6d76195972c1926085095f9f81fb57cd791b99bb04"
+  },
+  {
+    "version": 31,
+    "name": "personal_model_usage_query_index",
+    "checksum": "65f17f50b242f7e51a635dd561e205bcc4cfbf357a004c21328d58f0201b5f7e"
+  },
+  {
+    "version": 32,
+    "name": "mobile_only_web_push_clients",
+    "checksum": "f808bf09bddfb481e1d32c3361f5aca24fbf3942f3dca6b6012501d298d5651c"
+  },
+  {
+    "version": 33,
+    "name": "notification_session_groups",
+    "checksum": "179e006455acdf2f4604d63da14de0855532a31d4a131a355fc8693552517c96"
+  },
+  {
+    "version": 34,
+    "name": "model_protocol_settings",
+    "checksum": "4b93a6567cb5bb060c680680abe2c71d0749600ec2ea8418d4967fa0b1966e8b"
+  },
+  {
+    "version": 35,
+    "name": "subagent_model_usage",
+    "checksum": "ef72c30b8f94bc5dfc27c7614d39be86dd1ebc22bce07f6b7b9efafc01bf63e4"
+  },
+  {
+    "version": 36,
+    "name": "node_upgrade_snapshot",
+    "checksum": "fea201edec87f38b59b72918daa86d5e8e6a12dd89265bc47729366b2424b238"
+  },
+  {
+    "version": 37,
+    "name": "personal_model_usage_configuration",
+    "checksum": "5d918be424c04049fe5474d84a47a4f70c8776a5c966d1e0f9abf3afd7469225"
+  },
+  {
+    "version": 38,
+    "name": "user_browser_use_preference",
+    "checksum": "b6886735e00d6bfd747b035e4d7610db065673856a5bc87610105c9239ef6022"
+  },
+  {
+    "version": 39,
+    "name": "user_browser_settings",
+    "checksum": "3f19719e67a53383658bd2d639faa6fd23f510c19a3116cfffc07a0db83847ed"
+  },
+  {
+    "version": 40,
+    "name": "model_context_gc_mode",
+    "checksum": "26d7085b5d21cd3c667975052e1d48750d0c8c24f7b6967a62ccc8b84e152498"
+  },
+  {
+    "version": 41,
+    "name": "scheduled_task_index",
+    "checksum": "4593ad20f3ef20cbab9ba661d0d5d658e33430ad56b83d96e8f615d19a359540"
+  },
+  {
+    "version": 42,
+    "name": "scheduled_notification_target",
+    "checksum": "17036de0cd016fd03e24d425112a798ca6c7267791c2c89784f004ffbce6dcc5"
+  },
+  {
+    "version": 43,
+    "name": "openai_image_model_provider",
+    "checksum": "cbe052e7e58e581f30a8bc6d48db2fc33c2363f731f79c4f161928ef807195df"
+  },
+  {
+    "version": 44,
+    "name": "user_notification_preferences",
+    "checksum": "859161321d44173db37a74bd33a02f0cf0814c7990e6079d36c36fe7008ab60d"
+  },
+  {
+    "version": 45,
+    "name": "agent_notification_label",
+    "checksum": "aeddb131b261b587da10ad15dc19dfea3914081a295a95d857b978c6b92a652d"
+  },
+  {
+    "version": 46,
+    "name": "user_workbench_notes",
+    "checksum": "a8b6cd01721ef63dc71f70bc2ba8dd8d9fc0fff93d653df720a4dfc74e5d5a15"
+  }
+]

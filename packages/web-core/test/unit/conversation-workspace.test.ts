@@ -1493,6 +1493,7 @@ describe('Web Conversation Workspace Service', () => {
       ...snapshot,
       conversation: { ...conversation, ...older }
     } as never);
+    vi.spyOn(workspace.watchReady, 'value', 'get').mockReturnValue(true);
     await workspace.updateConfiguration({ modelId: 'model-1' });
 
     expect(workspace.directoryItems(scope).map((item) => item.id)).toEqual([
@@ -1975,6 +1976,7 @@ describe('Web Conversation Workspace Service', () => {
 
     const loading = workspace.loadOlderHistory();
     expect(workspace.loadingOlderHistory.value).toBe(true);
+    vi.spyOn(workspace.watchReady, 'value', 'get').mockReturnValue(true);
     const rollback = workspace.rollback(current.id, null, 'turn-current:user');
     rollbackResponse.resolve({
       ...snapshot,

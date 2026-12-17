@@ -814,6 +814,44 @@ describe('JSONL session store', () => {
     await store.close();
 
     const catalog = await openAgentSessionCatalog({ homeDirectory: home });
+    const targetHomeDirectory = await mkdtemp(join(tmpdir(), 'mar-agent-branch-'));
+    homes.push(targetHomeDirectory);
+    const isolated = await catalog.fork(source.id, {
+      boundaryTurnId: 'turn-1',
+      title: 'Isolated',
+      isolatedTarget: { homeDirectory: targetHomeDirectory, notice: 'Inherited history.' }
+    });
+    const destination = await openAgentSessionCatalog({ homeDirectory: targetHomeDirectory });
+    try {
+      expect((await catalog.listSnapshot()).map((s) => s.id)).toEqual([source.id]);
+      expect((await destination.listSnapshot()).map((s) => s.id)).toEqual([isolated.id]);
+      expect((await destination.history(isolated.id)).forkAfterTurnIds).toEqual(['turn-1']);
+      const nested = await destination.fork(isolated.id, {
+        boundaryTurnId: 'turn-1',
+        title: 'Nested',
+        forkNotice: 'Updated notice.'
+      });
+      expect((await destination.history(nested.id)).forkAfterTurnIds).toEqual(['turn-1']);
+      const isolatedStore = await JsonlSessionStore.open(targetHomeDirectory);
+      try {
+        expect((await isolatedStore.read(nested.id)).at(-1)?.payload).toMatchObject({
+          role: 'user',
+          content: '<mar_fork>\nUpdated notice.\n</mar_fork>'
+        });
+        expect((await isolatedStore.read(isolated.id)).at(-1)).toMatchObject({
+          type: 'model.context',
+          payload: { role: 'user', content: '<mar_fork>\nInherited history.\n</mar_fork>' }
+        });
+      } finally {
+        await isolatedStore.close();
+      }
+      expect((await destination.history(isolated.id)).entries.map((e) => e.kind)).toEqual([
+        'user',
+        'event'
+      ]);
+    } finally {
+      await destination.close();
+    }
     const forked = await catalog.fork(source.id, {
       boundaryTurnId: 'turn-1',
       title: 'Renamed (Copy 1)'
@@ -936,6 +974,15 @@ describe('JSONL session store', () => {
         title: 'Original (Copy 1)'
       });
 
+      const destination = join(home, 'isolated');
+      const branch = await store.forkSession(source.id, {
+        boundaryTurnId: 'turn-1',
+        title: 'Branch',
+        isolatedTarget: { homeDirectory: destination, notice: 'No files' }
+      });
+      await expect(
+        readdir(join(destination, '.mar', 'agent', 'sessions', branch.id, 'generated_images'))
+      ).rejects.toMatchObject({ code: 'ENOENT' });
       const copied = join(home, '.mar', 'agent', 'sessions', forked.id, 'generated_images');
       await expect(readdir(copied)).resolves.toEqual([`image_retained.${format}`]);
       await expect(readFile(join(copied, `image_retained.${format}`), 'utf8')).resolves.toBe(
@@ -1030,6 +1077,21 @@ describe('JSONL session store', () => {
       title: 'Original (Copy 1)'
     });
 
+    const destination = join(home, 'isolated');
+    const isolated = await store.forkSession(source.id, {
+      boundaryTurnId: 'turn-1',
+      title: 'Branch',
+      isolatedTarget: { homeDirectory: destination, notice: 'No files' }
+    });
+    const target = await JsonlSessionStore.open(destination);
+    try {
+      expect(await target.readResource(isolated.id, resources[0]!.resourceId!)).toBeUndefined();
+      expect((await target.read(isolated.id)).find((r) => r.type === 'turn.user')?.payload).toEqual(
+        { prompt: 'question-1' }
+      );
+    } finally {
+      await target.close();
+    }
     const copied = join(await activeDirectory(home, forked.id), 'resources');
     await expect(readdir(copied)).resolves.toEqual([
       `${resources[0]!.resourceId}.bin`,

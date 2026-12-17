@@ -9,7 +9,7 @@ import type {
 import type { SessionListInput } from './types.js';
 import type { AgentSessionRollbackInput } from './rollback.js';
 import { appliedInputRecord } from './deferred-input.js';
-import { isAgentEvent } from './record-projection.js';
+import { isAgentEvent, isForkBoundary } from './record-projection.js';
 import {
   historySearchMessage,
   type SessionHistoryScanInput,
@@ -38,6 +38,8 @@ export type AgentSessionHistoryEntry = (
 export interface AgentSessionHistoryPage {
   /** Only the page reaching the durable, shortened head carries this flag. */
   readonly pruned?: true;
+  /** Null marks a branch before the first turn. Never inferred from message text. */
+  readonly forkAfterTurnIds?: readonly (string | null)[];
   entries: AgentSessionHistoryEntry[];
   nextCursor?: string;
 }
@@ -284,7 +286,9 @@ export function createSessionCatalog(
         ...(options.limit === undefined ? {} : { limit: options.limit }),
         ...(beforeSequence === undefined ? {} : { beforeSequence })
       });
+      const forkAfterTurnIds: (string | null)[] = [];
       const entries = page.records.flatMap((record): AgentSessionHistoryEntry[] => {
+        if (isForkBoundary(record)) forkAfterTurnIds.push(record.turnId ?? null);
         if (isHistoryUserInput(record)) {
           const images = imageMetadata(record.payload.images);
           return [
@@ -339,6 +343,7 @@ export function createSessionCatalog(
       });
       return {
         entries,
+        ...(forkAfterTurnIds.length ? { forkAfterTurnIds } : {}),
         ...(page.records[0]?.type === 'session.created' &&
         isRecord(page.records[0].payload) &&
         page.records[0].payload.prunedUserTurns !== undefined

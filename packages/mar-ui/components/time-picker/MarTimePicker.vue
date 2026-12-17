@@ -331,8 +331,10 @@ input:disabled {
   font: inherit;
   font-variant-numeric: tabular-nums;
 }
-.mar-ui-time-picker__column button:hover {
-  background: var(--mar-ui-fill-row-hover);
+@media (hover: hover) {
+  .mar-ui-time-picker__column button:hover {
+    background: var(--mar-ui-fill-row-hover);
+  }
 }
 .mar-ui-time-picker__column button[aria-pressed='true'] {
   background: var(--mar-ui-fill-selection);

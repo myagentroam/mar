@@ -17,14 +17,14 @@ function fixture(durableInput: boolean | null = true) {
   );
   const audit = vi.fn(async (_event: unknown) => undefined);
   let socket = { OPEN: 1, readyState: 1, send: (raw: string) => sent.push(JSON.parse(raw)) };
-  let upgradeOnly = false;
+  let capabilitiesPending = false;
   const services = { ...testNodeBrokerServices(), browserUseAllowed: vi.fn(async () => false) };
   const broker = new NodeRequestBroker(
     { audit },
     authorize,
     () => socket as never,
     {
-      allows: (_socket, operation) => !upgradeOnly || operation === 'node.upgrade.request',
+      allows: (_socket, operation) => !capabilitiesPending || operation === 'node.upgrade.request',
       ...(durableInput === null ? {} : { supportsDurableExecutionInput: () => durableInput })
     },
     services
@@ -64,8 +64,8 @@ function fixture(durableInput: boolean | null = true) {
     begin,
     call,
     replaceConnection,
-    setUpgradeOnly: () => {
-      upgradeOnly = true;
+    setCapabilitiesPending: () => {
+      capabilitiesPending = true;
     }
   };
 }
@@ -327,11 +327,11 @@ describe('Node broker resource scope lifecycle', () => {
     }
   );
 
-  it('rejects business requests before authorization or forwarding on an upgrade-only connection', async () => {
+  it('rejects business requests before authorization or forwarding while awaiting the current capability report', async () => {
     const f = fixture();
-    f.setUpgradeOnly();
+    f.setCapabilitiesPending();
     await expect(f.broker.request('n', 'workspace.list', {}, f.user)).rejects.toThrow(
-      'NODE_UPGRADE_REQUIRED'
+      'NODE_CAPABILITIES_PENDING'
     );
     expect(f.authorize).not.toHaveBeenCalled();
     expect(f.sent).toHaveLength(0);

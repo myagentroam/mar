@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { selectMobileMode } from './support/mobile-mode.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 import { fulfillMockSessionWatch, json, mockConsoleApi } from './support/web-console-api.js';
 
@@ -108,7 +109,7 @@ for (const { name, width, paragraphs } of scenarios) {
 
     await page.goto(`${fixture.url}new-session-group.html`);
     const resources = page.locator('.workspace-tree');
-    if (width < 768) await page.getByRole('button', { name: '工作', exact: true }).click();
+    if (width < 768) await selectMobileMode(page, '工作');
     await resources.getByRole('button', { name: /node-1/ }).click();
     await resources.getByRole('button', { name: 'project' }).click();
     if (width < 768) {

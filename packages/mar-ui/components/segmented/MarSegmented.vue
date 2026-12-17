@@ -145,12 +145,16 @@ function navigateToEdge(event: KeyboardEvent): void {
   opacity: 0;
   cursor: pointer;
 }
-.mar-segmented-option.is-selected,
-.mar-segmented-option:hover {
+.mar-segmented-option.is-selected {
   color: var(--mar-ui-text-primary);
 }
-.mar-segmented-option:not(.is-selected):hover {
-  background: var(--mar-ui-fill-row-hover);
+@media (hover: hover) {
+  .mar-segmented-option:hover {
+    color: var(--mar-ui-text-primary);
+  }
+  .mar-segmented-option:not(.is-selected):hover {
+    background: var(--mar-ui-fill-row-hover);
+  }
 }
 .mar-segmented-option:has(:focus-visible) {
   outline: 2px solid var(--mar-ui-control-focus);

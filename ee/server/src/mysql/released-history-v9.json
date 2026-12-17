@@ -1,0 +1,32 @@
+[
+  {
+    "version": 4,
+    "name": "enterprise_schema_v4",
+    "checksum": "ddef90086c86c6eb18012d4f15a7d740aa2345974f3278ab6ee00e7e068a8ad5"
+  },
+  {
+    "version": 5,
+    "name": "root_organization_scope_data",
+    "checksum": "b941426651ec63fbe13141959dc871db0bdff36068a0e22a3f13f685db0251ab"
+  },
+  {
+    "version": 6,
+    "name": "root_organization_scope_schema",
+    "checksum": "12b7050a5bc4f61900e179cc52f7067cc02e3d1610d7e47cab335fa853c8bfcf"
+  },
+  {
+    "version": 7,
+    "name": "explicit_enterprise_references",
+    "checksum": "055297f2bf26264b6f4e5792b1c31c2e629532ad41d59b918fd3ecafc48e3a7a"
+  },
+  {
+    "version": 8,
+    "name": "community_root_and_server_managed_node",
+    "checksum": "e5630d1e73e5eee4fd8f4871c9f615067b989e5e8627e01f183b2040d5abe755"
+  },
+  {
+    "version": 9,
+    "name": "remove_server_managed_node",
+    "checksum": "1556a030c9a87a61011a68acfaf9b8349f3b6ab190a96fa8c02003c944db2c6b"
+  }
+]

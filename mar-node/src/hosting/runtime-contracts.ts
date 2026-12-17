@@ -52,6 +52,12 @@ export interface ConversationRuntimeHandle {
 }
 
 export interface ConversationRuntimeSessionInput {
+  readonly fork?: {
+    readonly homeDirectory: string;
+    readonly sessionId: string;
+    readonly boundaryTurnId: string;
+    readonly beforeTurn: boolean;
+  };
   readonly conversationId: string;
   readonly homeDirectory: string;
   readonly workspaceDirectory: string;

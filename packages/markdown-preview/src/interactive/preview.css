@@ -89,8 +89,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-:where(input, select, textarea):where(:enabled:hover) {
-  border-color: var(--mar-input-border-hover, var(--border));
+@media (hover: hover) {
+  :where(input, select, textarea):where(:enabled:hover) {
+    border-color: var(--mar-input-border-hover, var(--border));
+  }
 }
 
 :where(input, select, textarea):where(:focus) {
@@ -109,8 +111,10 @@
   cursor: pointer;
 }
 
-:where(button:hover:not(:disabled)) {
-  background: var(--mar-fill-row-hover, Canvas);
+@media (hover: hover) {
+  :where(button:hover:not(:disabled)) {
+    background: var(--mar-fill-row-hover, Canvas);
+  }
 }
 
 :where(:disabled) {
@@ -155,8 +159,10 @@
   border-color: var(--mar-button-primary-border, transparent);
 }
 
-:where([data-ui4a-button='primary']:hover:not(:disabled)) {
-  background: var(--mar-button-primary-hover, var(--accent));
+@media (hover: hover) {
+  :where([data-ui4a-button='primary']:hover:not(:disabled)) {
+    background: var(--mar-button-primary-hover, var(--accent));
+  }
 }
 
 :where([data-ui4a-button='primary']:active:not(:disabled)) {

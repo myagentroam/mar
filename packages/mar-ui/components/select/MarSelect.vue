@@ -810,9 +810,11 @@ input.mar-ui-select__trigger {
   justify-self: stretch;
   min-height: var(--mar-ui-select-height);
 }
-.mar-ui-select__clear:hover,
-.mar-ui-select__tag-remove:hover {
-  color: var(--mar-ui-text-primary);
+@media (hover: hover) {
+  .mar-ui-select__clear:hover,
+  .mar-ui-select__tag-remove:hover {
+    color: var(--mar-ui-text-primary);
+  }
 }
 .mar-ui-select__icon {
   flex: none;

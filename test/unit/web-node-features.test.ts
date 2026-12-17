@@ -5,18 +5,15 @@ import {
   supportsNodeFeature
 } from '@myagentroam/web-core/node-features';
 import {
-  BROWSER_ELEMENT_PICK,
   FEATURE_DEMO,
-  SESSION_ASIDE,
-  supportsSessionAside
+  SESSION_HISTORY_SEARCH
 } from '../../packages/web-core/src/util/node-features.js';
 
 describe('Web Node feature version gates', () => {
   it('registers the reserved example and separately versioned Workbench features', () => {
     expect(NODE_FEATURES).toMatchObject({
       [FEATURE_DEMO]: { introducedIn: '0.9.119' },
-      [SESSION_ASIDE]: { introducedIn: '0.11.69' },
-      [BROWSER_ELEMENT_PICK]: { introducedIn: '0.15.36' }
+      [SESSION_HISTORY_SEARCH]: { introducedIn: '0.16.25' }
     });
     expect(supportsNodeFeature('0.9.118', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.119', FEATURE_DEMO)).toBe(true);
@@ -24,10 +21,7 @@ describe('Web Node feature version gates', () => {
     expect(supportsNodeFeature('unknown', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.119-beta.1', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.120', 'future.feature')).toBe(false);
-    expect(supportsSessionAside('0.11.68', { apiVersion: 1 })).toBe(false);
-    expect(supportsSessionAside('0.11.69', { apiVersion: 1 })).toBe(true);
-    expect(supportsSessionAside('0.11.70', { apiVersion: 1 })).toBe(true);
-    expect(supportsSessionAside('0.11.69', { apiVersion: 2 })).toBe(false);
+    expect(supportsNodeFeature('0.16.0', SESSION_HISTORY_SEARCH)).toBe(false);
   });
 
   it('Permanent features activate at and after their declared introduction version', () => {

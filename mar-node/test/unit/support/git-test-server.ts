@@ -282,7 +282,6 @@ export class GitHttpTestServer {
 export class GitSshTestServer {
   readonly root: string;
   readonly username = userInfo().username;
-  readonly knownHosts: string;
   readonly port: number;
 
   #process: ReturnType<typeof spawn>;
@@ -294,31 +293,24 @@ export class GitSshTestServer {
     port: number,
     process: ReturnType<typeof spawn>,
     repositoryRoot: string,
-    authorizedKeys: string,
-    knownHosts: string
+    authorizedKeys: string
   ) {
     this.root = root;
     this.port = port;
     this.#process = process;
     this.#repositoryRoot = repositoryRoot;
     this.#authorizedKeys = authorizedKeys;
-    this.knownHosts = knownHosts;
   }
 
   static async create(): Promise<GitSshTestServer> {
     const root = await temporaryDirectory('mar-git-sshd-');
     const hostKey = join(root, 'host-key');
     const authorizedKeys = join(root, 'authorized_keys');
-    const knownHosts = join(root, 'known_hosts');
     const repositoryRoot = join(root, 'repositories');
     const port = await availablePort();
     await mkdir(repositoryRoot, { recursive: true, mode: 0o700 });
     await writeFile(authorizedKeys, '', { mode: 0o600 });
     await generateSshKey(hostKey);
-    const hostPublicKey = (await readFile(`${hostKey}.pub`, 'utf8')).trim().split(/\s+/u);
-    await writeFile(knownHosts, `[127.0.0.1]:${port} ${hostPublicKey[0]} ${hostPublicKey[1]}\n`, {
-      mode: 0o600
-    });
     const configuration = join(root, 'sshd_config');
     await writeFile(
       configuration,
@@ -350,7 +342,7 @@ export class GitSshTestServer {
     });
     try {
       await waitForPort(port, process);
-      return new GitSshTestServer(root, port, process, repositoryRoot, authorizedKeys, knownHosts);
+      return new GitSshTestServer(root, port, process, repositoryRoot, authorizedKeys);
     } catch (error) {
       process.kill('SIGTERM');
       await waitForExit(process);
@@ -392,15 +384,10 @@ export class GitSshTestServer {
     };
   }
 
-  async incorrectKnownHosts(): Promise<string> {
-    const wrongKey = join(this.root, 'wrong-host-key');
-    await generateSshKey(wrongKey);
-    const publicKey = (await readFile(`${wrongKey}.pub`, 'utf8')).trim().split(/\s+/u);
-    const path = join(this.root, 'incorrect_known_hosts');
-    await writeFile(path, `[127.0.0.1]:${this.port} ${publicKey[0]} ${publicKey[1]}\n`, {
-      mode: 0o600
-    });
-    return path;
+  async createUnauthorizedKey(): Promise<string> {
+    const path = join(this.root, 'unauthorized-key');
+    await generateSshKey(path);
+    return readFile(path, 'utf8');
   }
 
   async close(): Promise<void> {

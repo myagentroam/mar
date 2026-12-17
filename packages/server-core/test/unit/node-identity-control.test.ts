@@ -90,7 +90,7 @@ describe('public Node identity connection lifecycle', () => {
       control.close();
     }
   });
-  it('does not restore stale reporting after overlapping refresh, failed coordination or revocation', async () => {
+  it('does not restore stale reporting after overlapping refresh, failed coordination or a changed application version', async () => {
     const status = { enabled: true, connected: vi.fn(), support: vi.fn(), delta: vi.fn() };
     const { control, attach, store } = fixture(status);
     const cap = {
@@ -135,21 +135,15 @@ describe('public Node identity connection lifecycle', () => {
       socket.receive('capabilities', { ...cap, nodeAppVersion: '0.11.38' });
       await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(3));
       sendDelta();
-      expect(status.delta).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(status.delta).toHaveBeenCalledTimes(1));
     } finally {
       gate.resolve();
       control.close();
     }
   });
-  it.each([
-    ['0.11.38', false],
-    ['0.11.39', true],
-    ['0.11.40', true],
-    ['0.11.39-beta.1', false],
-    ['unknown', false]
-  ] as const)(
+  it.each(['0.15.99', '0.16.0', '0.16.1', '0.16.0-beta.1', 'unknown'])(
     'admits business for %s only after this connection reports capabilities',
-    async (nodeAppVersion, admitted) => {
+    async (nodeAppVersion) => {
       const { control, store, attach } = fixture();
       try {
         const socket = attach();
@@ -168,15 +162,12 @@ describe('public Node identity connection lifecycle', () => {
         expect(
           JSON.parse(store.updateNodeHeartbeat.mock.calls[1]![1]!.metadata).nodeAppVersion
         ).toBe(nodeAppVersion);
-        expect(control.nodeCapabilities('node-1')?.nodeAppVersion).toBe(
-          admitted ? nodeAppVersion : undefined
-        );
-        expect(control.sendAuthenticatedNode('node-1', 'workbench.request', {})).toBe(admitted);
-        if (admitted)
-          expect(JSON.parse(socket.send.mock.calls.at(-1)![0])).toMatchObject({
-            version: NODE_PROTOCOL_VERSION,
-            type: 'workbench.request'
-          });
+        expect(control.nodeCapabilities('node-1')?.nodeAppVersion).toBe(nodeAppVersion);
+        expect(control.sendAuthenticatedNode('node-1', 'workbench.request', {})).toBe(true);
+        expect(JSON.parse(socket.send.mock.calls.at(-1)![0])).toMatchObject({
+          version: NODE_PROTOCOL_VERSION,
+          type: 'workbench.request'
+        });
       } finally {
         control.close();
       }
@@ -269,10 +260,10 @@ describe('public Node identity connection lifecycle', () => {
     try {
       socket.receive('authenticate', { nodeId: 'node-1', credential: 'fixture' });
       await vi.waitFor(() => expect(control.isNodeConnected('node-1')).toBe(true));
-      expect(control.isNodeUpgradeOnly('node-1')).toBe(true);
+      expect(control.nodeCapabilities('node-1')).toBeUndefined();
       socket.receive('capabilities', { ...capabilities, nodeAppVersion: '0.11.36' });
       await vi.waitFor(() => expect(store.updateNodeHeartbeat).toHaveBeenCalledTimes(2));
-      expect(control.isNodeUpgradeOnly('node-1')).toBe(true);
+      expect(control.nodeCapabilities('node-1')).toBeDefined();
     } finally {
       control.close();
     }

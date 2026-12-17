@@ -35,6 +35,33 @@ test('Mermaid, math and React previews fade in and honor reduced motion', async 
   }
 });
 
+// @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
+test('Touch preview and code actions share the transparent timeline surface', async ({
+  browser
+}) => {
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  try {
+    await grantClipboardPermissions(page.context());
+    for (const theme of ['dark', 'daylight']) {
+      await page.goto(`${fixture.url}conversation-style.html?standalone-fences&theme=${theme}`);
+      const reply = page.locator('.assistant_message .agent-markdown');
+      await expect(reply.locator('[data-fence-ready]')).toHaveCount(3, { timeout: 15_000 });
+      const actions = reply.locator('.agent-markdown-code-action:visible');
+      await expect(actions).toHaveCount(6);
+      for (const action of await actions.all()) {
+        await expect(action).toHaveCSS('opacity', '1');
+        await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      }
+      const copy = reply.locator('[data-code-copy]').first();
+      await copy.tap();
+      await expect(copy).toHaveAttribute('data-copied', 'true');
+      await expect(copy).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
+  } finally {
+    await page.close();
+  }
+});
+
 // @test-covers packages/web-core/src/view/conversation/StandaloneFencePreviewPage.vue
 // @test-covers packages/web-core/src/service/standalone-fence-preview.ts
 test('Mermaid and React play actions open independent previews without sharing state', async ({
@@ -120,7 +147,11 @@ test('Mermaid and React play actions open independent previews without sharing s
   const diagramBox = (await diagramTab.locator('.markdown-mermaid svg').boundingBox())!;
   expect(diagramBox.x + diagramBox.width / 2).toBeCloseTo(450, 0);
   expect(Math.abs(diagramBox.y + diagramBox.height / 2 - 325)).toBeLessThan(4);
-  await diagramTab.screenshot({ path: info.outputPath('mermaid-standalone.png'), fullPage: true });
+  await diagramTab.screenshot({
+    path: info.outputPath('mermaid-standalone.png'),
+    fullPage: true,
+    animations: 'disabled'
+  });
 });
 
 test('A blocked fence preview leaves the original reply usable', async ({ page, context }) => {
@@ -176,7 +207,7 @@ test('Mermaid Gantt status labels keep contrast on their bars in both themes', a
       ['implementation', 'Implement release and validate'],
       ['dependency', 'Resolve critical dependency']
     ] as const) {
-      const bar = diagram.locator(`rect[id$="${id}"]`);
+      const bar = diagram.locator(`rect.task[data-id="${id}"]`);
       const label = diagram.getByText(name, { exact: true });
       await expect(bar).toBeVisible();
       await expect(label).toHaveClass(/\btaskText\b/);
@@ -202,7 +233,7 @@ test('Mermaid defaults stay compact and readable in the conversation theme', asy
     await expect(diagrams).toHaveCount(2);
 
     const flow = diagrams.first();
-    const rect = flow.locator('.node').filter({ hasText: 'Draft ready' }).locator('> rect.basic');
+    const rect = flow.locator('.node').filter({ hasText: 'Draft ready' }).locator('> rect');
     const decision = flow.locator('.node').filter({ hasText: 'Checks passed?' });
     await expect(flow).toHaveCSS('font-size', '14px');
     await expect(rect).toHaveCSS('rx', '8px');
@@ -210,7 +241,7 @@ test('Mermaid defaults stay compact and readable in the conversation theme', asy
     await expect(decision.locator('polygon')).toHaveCount(1);
     await expect(flow.locator('.flowchart-link').first()).toHaveCSS('stroke-linecap', 'round');
     const fill = await rect.evaluate((node) => getComputedStyle(node).fill);
-    const label = flow.locator('.node text').getByText('Draft ready', { exact: true });
+    const label = flow.locator('.node text').filter({ hasText: /^Draft ready$/ });
     await expect(label).toBeVisible();
     const text = await label.evaluate((node) => getComputedStyle(node).fill);
     expect(contrast(text, fill)).toBeGreaterThanOrEqual(4.5);
@@ -227,7 +258,10 @@ test('Mermaid defaults stay compact and readable in the conversation theme', asy
     );
     expect(hasPageOverflow).toBe(false);
     await page.evaluate(() => document.fonts.ready);
-    await reply.screenshot({ path: info.outputPath(`mermaid-${capture}.png`) });
+    await reply.screenshot({
+      path: info.outputPath(`mermaid-${capture}.png`),
+      animations: 'disabled'
+    });
     if (capture === 'dark') {
       await page.getByRole('button', { name: 'Use custom diagram theme' }).click();
       // A custom palette can change on the same base scheme without remounting the reply.
@@ -237,6 +271,10 @@ test('Mermaid defaults stay compact and readable in the conversation theme', asy
         'stroke',
         'rgb(166, 191, 180)'
       );
+      await reply.screenshot({
+        path: info.outputPath('mermaid-custom.png'),
+        animations: 'disabled'
+      });
     }
   }
 });

@@ -17,6 +17,8 @@ export function assertNodeRelations(database: DatabaseSync, legacyScheduling = f
   const checks: Readonly<Record<string, string>> = {
     agent_sessions: `SELECT 1 FROM agent_sessions child LEFT JOIN workspaces parent
       ON parent.id=child.workspace_id WHERE parent.id IS NULL LIMIT 1`,
+    whiteboards: `SELECT 1 FROM whiteboards board LEFT JOIN agent_sessions owner
+      ON owner.id=board.owner_session_id WHERE owner.id IS NULL LIMIT 1`,
     terminal_sessions: `SELECT 1 FROM terminal_sessions child LEFT JOIN workspaces parent
       ON parent.id=child.workspace_id WHERE child.workspace_id IS NOT NULL AND parent.id IS NULL LIMIT 1`,
     ...(database

@@ -2860,15 +2860,29 @@ describe('MAR Agent Node Runner', () => {
       const finish = await active.acquireSessionLease(native.id, {});
       try {
         const empty = await runner.forkNative(sessions[0]!, 'before:turn', 'Live branch');
-        expect(await active.read(empty)).toHaveLength(1);
+        expect(await active.read(empty)).toMatchObject([
+          { type: 'session.created' },
+          {
+            type: 'model.context',
+            payload: {
+              role: 'user',
+              content:
+                '<mar_fork>\nThis conversation was forked from another conversation.\nThe preceding messages are inherited history.\n</mar_fork>'
+            }
+          }
+        ]);
+        await expect(
+          runner.readOfficialConversation({ ...sessions[0]!, externalSessionId: empty }, {})
+        ).resolves.toMatchObject({ turns: [{ items: [{ kind: 'fork_boundary' }] }] });
         await active.delete(empty);
         await expect(
           runner.forkNative(sessions[0]!, 'reply:turn:unknown', 'Missing')
         ).rejects.toThrow('MAR_AGENT_REWIND_TARGET_INVALID');
         const reply = await runner.forkNative(sessions[0]!, 'reply:turn:message', 'At message');
-        expect((await active.read(reply)).slice(-2).map((r) => r.type)).toEqual([
+        expect((await active.read(reply)).slice(-3).map((r) => r.type)).toEqual([
           'message.completed',
-          'execution.cancelled'
+          'execution.cancelled',
+          'model.context'
         ]);
         await active.delete(reply);
       } finally {
@@ -2883,7 +2897,17 @@ describe('MAR Agent Node Runner', () => {
         runnerTitle: 'Persisted (Copy 1)'
       };
       await expect(runner.readOfficialConversation(forkedSession, {})).resolves.toMatchObject({
-        turns: [{ id: 'turn', rewind: { before: null, after: 'turn' } }]
+        turns: [
+          {
+            id: 'turn',
+            rewind: { before: null, after: 'turn' },
+            items: [
+              { kind: 'user_message' },
+              { kind: 'assistant_message' },
+              { kind: 'fork_boundary' }
+            ]
+          }
+        ]
       });
       expect(await runner.removeNative(sessions[0]!, native.id)).toBe(true);
       expect(await runner.removeNative(forkedSession, forkedId)).toBe(true);

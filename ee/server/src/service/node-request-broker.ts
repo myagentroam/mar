@@ -173,7 +173,7 @@ export class NodeRequestBroker {
   ): Promise<unknown> {
     const socket = this.socketFor(nodeId);
     if (socket !== undefined && !this.connectionPolicy.allows(socket, operation))
-      return Promise.reject(new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED'));
+      return Promise.reject(new NodeRequestAdmissionError('NODE_CAPABILITIES_PENDING'));
     if (
       !FIXED_SERVER_NODE_OPERATIONS.has(operation) &&
       !workbenchNodeOperationSchema.safeParse(operation).success
@@ -305,7 +305,7 @@ export class NodeRequestBroker {
     const socket = this.socketFor(nodeId);
     if (socket === undefined) throw new NodeRequestAdmissionError('NODE_OFFLINE');
     if (!this.connectionPolicy.allows(socket, `browser.${operation}`))
-      throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
+      throw new NodeRequestAdmissionError('NODE_CAPABILITIES_PENDING');
     const command =
       operation === 'download' && workspaceId !== undefined
         ? browserDownloadRequestSchema.parse(payload).command
@@ -450,7 +450,7 @@ export class NodeRequestBroker {
     signal?: AbortSignal
   ): Promise<unknown> {
     if (connection !== undefined && !this.connectionPolicy.allows(connection, operation))
-      throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
+      throw new NodeRequestAdmissionError('NODE_CAPABILITIES_PENDING');
     const workInput = operation === 'session.message' || operation === 'session.start';
     if (
       connection !== undefined &&
@@ -518,7 +518,7 @@ export class NodeRequestBroker {
       throw new NodeRequestAdmissionError(code);
     }
     if (!this.connectionPolicy.allows(connection, operation))
-      throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
+      throw new NodeRequestAdmissionError('NODE_CAPABILITIES_PENDING');
     const observation = observesRelayResources(operation) ? this.scopes.begin(nodeId) : undefined;
     try {
       const usageGrant =

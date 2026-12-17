@@ -161,9 +161,11 @@ button {
 button[data-outside='true'] {
   color: var(--mar-ui-text-secondary);
 }
-.mar-ui-calendar-month__header button:hover,
-.mar-ui-calendar-month__day:not([aria-pressed='true']):hover .mar-ui-calendar-month__day-number {
-  background: var(--mar-ui-fill-row-hover);
+@media (hover: hover) {
+  .mar-ui-calendar-month__header button:hover,
+  .mar-ui-calendar-month__day:not([aria-pressed='true']):hover .mar-ui-calendar-month__day-number {
+    background: var(--mar-ui-fill-row-hover);
+  }
 }
 .mar-ui-calendar-month__day {
   position: relative;

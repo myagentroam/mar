@@ -2912,6 +2912,9 @@ export const conversationItemSchema = z.discriminatedUnion('kind', [
   warningItemSchema,
   errorItemSchema,
   summaryItemSchema,
+  conversationItemBaseSchema
+    .extend({ kind: z.literal('fork_boundary'), payload: z.object({}).strict() })
+    .strict(),
   unknownItemSchema
 ]);
 export type ConversationItem = z.infer<typeof conversationItemSchema>;
@@ -3458,7 +3461,15 @@ export const conversationCreateInputSchema = z
   .object({
     templateId: protocolIdSchema,
     clientRequestId: protocolIdSchema,
-    modelId: protocolIdSchema.optional()
+    modelId: protocolIdSchema.optional(),
+    fork: z
+      .object({
+        conversationId: protocolIdSchema,
+        turnId: z.string().min(1).max(128),
+        itemId: z.string().min(1).max(128)
+      })
+      .strict()
+      .optional()
   })
   .strict();
 export type ConversationCreateInput = z.infer<typeof conversationCreateInputSchema>;
@@ -3618,6 +3629,7 @@ export type MemoryReady = z.infer<typeof memoryReadySchema>;
 export const conversationDirectoryChangeSchema = z.discriminatedUnion('kind', [
   change.extend({
     kind: z.literal('created'),
+    forkSourceId: protocolIdSchema.optional(),
     clientRequestId: protocolIdSchema,
     createdAt: z.number().int().nonnegative(),
     templateName: conversationBaseObjectSchema.shape.templateName

@@ -333,15 +333,19 @@ test('Preview copy stays available without hover on a touch viewport', async ({ 
       await expect(block.locator('pre')).toBeHidden();
       const copy = block.getByRole('button', { name: 'Copy code' });
       await expect(copy).toHaveCSS('opacity', '1');
+      await expect(copy).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       const bounds = await block.boundingBox();
       const button = await copy.boundingBox();
       expect(button!.x + button!.width).toBeCloseTo(bounds!.x + bounds!.width, 0);
       expect(button!.y).toBeCloseTo(bounds!.y, 0);
+      const view = await block.locator(selector).boundingBox();
+      expect(button!.y + button!.height).toBeLessThanOrEqual(view!.y);
       const play = block.getByRole('button', { name: 'Open preview in new tab' });
       if (selector === '.markdown-math') {
         await expect(play).toHaveCount(0);
       } else {
         await expect(play).toHaveCSS('opacity', '1');
+        await expect(play).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         const playBounds = await play.boundingBox();
         expect(playBounds!.x + playBounds!.width).toBeLessThanOrEqual(button!.x);
       }
@@ -1026,7 +1030,7 @@ test('A wide Mermaid reply scales to its width and retains author-defined colors
   const diagram = page.locator('#rich .markdown-mermaid');
   const svg = diagram.locator('svg');
   const node = diagram.locator('.node').filter({ hasText: 'Publish the approved result' });
-  await expect(node.locator('> rect.basic')).toHaveCSS('fill', 'rgb(213, 242, 223)');
+  await expect(node.locator('> rect')).toHaveCSS('fill', 'rgb(213, 242, 223)');
   await expect(diagram).not.toHaveAttribute('tabindex');
   await expect(diagram).not.toHaveAttribute('role');
   const geometry = await svg.evaluate((element: SVGSVGElement) => ({
@@ -1106,7 +1110,7 @@ test('Mermaid theme roles and readable legacy fills survive theme changes', asyn
         'A[Skip]:::success --> B[Write]:::accent',
         'B --> C[Wait]:::warning --> D[Stop]:::danger --> E[Other]:::muted',
         'A --> F[Legacy] --> G[Readable]:::success --> H[Transparent] --> I[Dark]',
-        'I --> J[Class styled]:::pale --> K[Navy]:::navy',
+        'I --> J["<b>Class</b> styled"]:::pale --> K["<b>Navy</b>"]:::navy',
         'classDef pale fill:#dbeafe,color:#eeeeee',
         'classDef navy fill:#dbeafe,color:#152536',
         'style I fill:#101010,color:#222222',
@@ -1166,4 +1170,376 @@ test('UI4A theme colors follow the host without resetting controls', async ({ pa
   await expect(preview.locator('rect')).toHaveCSS('fill', 'rgb(26, 43, 33)');
   await expect(preview.locator('rect')).not.toHaveCSS('stroke', 'none');
   await expect(input).toHaveValue('retained');
+});
+
+test('Mermaid XY groups bar series by category and keeps their own labels', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive&chart-style&theme=dark`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  const chart = (series: string[], horizontal = false) =>
+    [
+      '~~~mermaid',
+      ...(horizontal ? ['---', 'config:', '  xyChart:', '    showDataLabel: true', '---'] : []),
+      horizontal ? 'xychart-beta horizontal' : 'xychart-beta',
+      'title "代码规模对比（万行）"',
+      'x-axis ["非测试代码", "测试代码", "合计"]',
+      'y-axis "万行" 0 --> 210',
+      ...series,
+      '~~~'
+    ].join('\n');
+  const first = 'bar [44.1, 69.7, 113.8]';
+  const second = 'bar [81.5, 110.5, 192]';
+  const source = [
+    chart([first]),
+    chart([first, second]),
+    chart([first, 'line [60, 80, 150]', second], true)
+  ].join('\n\n');
+  await page.evaluate((text) => window.updateLiveInteractiveFixture(text, false), source);
+  const charts = page.locator('#rich .markdown-mermaid svg');
+  await expect(charts).toHaveCount(3);
+  const bars = (index: number) => charts.nth(index).locator('.plot > g[class^="bar-plot-"]');
+  const bounds = (index: number) =>
+    bars(index)
+      .locator('rect')
+      .evaluateAll((items) =>
+        items.map((item) => {
+          // Empty rects can have a (0,0) bounding box even when anchored at the zero tick.
+          const { x, y, width, height } = item as SVGRectElement;
+          return {
+            x: x.baseVal.value,
+            y: y.baseVal.value,
+            width: width.baseVal.value,
+            height: height.baseVal.value
+          };
+        })
+      );
+  await expect(bars(1).nth(0).locator('text')).toHaveText(['44.1', '69.7', '113.8']);
+  await expect(bars(1).nth(1).locator('text')).toHaveText(['81.5', '110.5', '192']);
+  const single = await bounds(0);
+  const vertical = await bounds(1);
+  const horizontal = await bounds(2);
+  expect(single).toHaveLength(3);
+  expect(vertical).toHaveLength(6);
+  expect(horizontal).toHaveLength(6);
+  for (let i = 0; i < 3; i++) {
+    const a = vertical[i]!,
+      b = vertical[i + 3]!,
+      original = single[i]!;
+    expect(a.x + a.width).toBeLessThan(b.x);
+    expect(a.width).toBeCloseTo(b.width);
+    expect(a.x + b.x + b.width).toBeCloseTo(2 * original.x + original.width);
+    expect(a.height).toBeCloseTo(original.height);
+    expect(b.height).toBeGreaterThan(a.height);
+    const left = horizontal[i]!,
+      right = horizontal[i + 3]!;
+    expect(left.y + left.height).toBeLessThan(right.y);
+    expect(right.width).toBeGreaterThan(left.width);
+  }
+  await expect(bars(2).nth(0).locator('text')).toHaveText(['44.1', '69.7', '113.8']);
+  await expect(bars(2).nth(1).locator('text')).toHaveText(['81.5', '110.5', '192']);
+});
+
+test('Mermaid XY uses a zero baseline and keeps small values legible', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive&chart-style`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  const source = [
+    'bar [-50,0,50]',
+    'bar [0,0,0]',
+    'bar [10,20,30]',
+    'y-axis 0 --> 100\nbar [1,20,100]',
+    'bar [1,2]',
+    'bar [-50,0,50]',
+    'bar [10,20,30]'
+  ]
+    .map((data, index) =>
+      [
+        '~~~mermaid',
+        ...(index === 6 ? ['---', 'config:', '  xyChart:', '    showDataLabel: false', '---'] : []),
+        index === 5 ? 'xychart horizontal' : 'xychart-beta',
+        'x-axis [A,B,C]',
+        data,
+        '~~~'
+      ].join('\n')
+    )
+    .join('\n\n');
+  await page.evaluate((text) => window.updateLiveInteractiveFixture(text, false), source);
+  const plots = page.locator('#rich .markdown-mermaid svg .bar-plot-0');
+  await expect(plots).toHaveCount(7);
+  const rects = async (i: number) =>
+    plots
+      .nth(i)
+      .locator('rect')
+      .evaluateAll((items) =>
+        items.map((item) => {
+          // Empty rects can have a (0,0) bounding box even when anchored at the zero tick.
+          const { x, y, width, height } = item as SVGRectElement;
+          return {
+            x: x.baseVal.value,
+            y: y.baseVal.value,
+            width: width.baseVal.value,
+            height: height.baseVal.value
+          };
+        })
+      );
+  const mixed = await rects(0);
+  expect(mixed[0]!.y).toBeCloseTo(mixed[2]!.y + mixed[2]!.height);
+  expect(mixed[0]!.height).toBeCloseTo(mixed[2]!.height);
+  expect(mixed[1]!.height).toBe(0);
+  expect((await rects(1)).map((bar) => bar.height)).toEqual([0, 0, 0]);
+  await expect(plots.nth(1).locator('text')).toHaveText(['0', '0', '0']);
+  const positive = await rects(2);
+  expect(positive[2]!.height / positive[0]!.height).toBeCloseTo(3);
+  await expect(plots.nth(3).locator('text')).toHaveText(['1', '20', '100']);
+  expect(
+    await plots
+      .nth(3)
+      .locator('text')
+      .evaluateAll((items) => items.every((t) => parseFloat(getComputedStyle(t).fontSize) >= 12))
+  ).toBe(true);
+  await expect(plots.nth(4).locator('text')).toHaveText(['1', '2']);
+  await expect(plots.nth(4).locator('rect')).toHaveCount(2);
+  const horizontal = await rects(5);
+  // SVG serializes x and width independently to two decimals. Check both against zero.
+  expect(Math.abs(horizontal[0]!.x + horizontal[0]!.width - horizontal[1]!.x)).toBeLessThan(0.011);
+  expect(horizontal[2]!.x).toBe(horizontal[1]!.x);
+  expect(horizontal[1]!.width).toBe(0);
+  await expect(plots.nth(6).locator('text')).toHaveCount(0);
+});
+
+test('Mermaid XY respects the final category axis and explicit truncated ranges', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  await page.evaluate(() =>
+    window.updateLiveInteractiveFixture(
+      [
+        '~~~mermaid\nxychart\n bar [10,20]\n x-axis [A,B]\n y-axis 10 --> 30\n bar [15,25]\n bar [20,30]\n~~~',
+        '~~~mermaid\nxychart\n x-axis [A,B,C]\n y-axis -30 --> -10\n bar [-30,-20,-10]\n~~~',
+        '~~~mermaid\nxychart\n bar [10]\n bar [20,30,40]\n bar [15,25]\n~~~'
+      ].join('\n\n'),
+      false
+    )
+  );
+  const charts = page.locator('#rich .markdown-mermaid svg');
+  await expect(charts).toHaveCount(3);
+  const bars = await charts
+    .first()
+    .locator('.plot rect')
+    .evaluateAll((items) =>
+      items.map((el) => ({
+        x: (el as SVGRectElement).x.baseVal.value,
+        width: (el as SVGRectElement).width.baseVal.value,
+        height: (el as SVGRectElement).height.baseVal.value
+      }))
+    );
+  expect(bars).toHaveLength(6);
+  expect(bars[0]!.height).toBe(0);
+  for (const [a, b] of [
+    [0, 2],
+    [2, 4],
+    [4, 1],
+    [1, 3],
+    [3, 5]
+  ] as const)
+    expect(bars[a]!.x + bars[a]!.width).toBeLessThan(bars[b]!.x);
+  const negative = await charts
+    .nth(1)
+    .locator('.plot rect')
+    .evaluateAll((items) => items.map((el) => (el as SVGRectElement).getBBox().height));
+  expect(negative[2]).toBe(0);
+  expect(negative[0]! / negative[1]!).toBeCloseTo(2);
+  const middle = charts.nth(1).locator('.plot');
+  const tip = await middle.locator('rect').nth(1).boundingBox();
+  const label = await middle.getByText('-20', { exact: true }).boundingBox();
+  expect(label!.y).toBeGreaterThan(tip!.y + tip!.height);
+  const implicit = charts.nth(2).locator('.plot rect');
+  await expect(implicit).toHaveCount(6);
+  const positions = await implicit.evaluateAll((items) =>
+    items.map((el) => el.getBoundingClientRect().left)
+  );
+  // The shorter series occupy only the first and first two categories respectively.
+  const order = [0, 1, 4, 2, 5, 3].map((i) => positions[i]!);
+  for (let i = 1; i < order.length; i++) expect(order[i]).toBeGreaterThan(order[i - 1]!);
+});
+
+test('Mermaid XY keeps repeated category labels aligned with their own bars and line points', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  await page.evaluate(
+    (text) => window.updateLiveInteractiveFixture(text, false),
+    '~~~mermaid\nxychart\nx-axis [A,B,A]\nbar [1,2,3]\nline [4,5,6]\n~~~'
+  );
+  const chart = page.locator('#rich .markdown-mermaid svg');
+  const ticks = chart.locator('.bottom-axis text');
+  await expect(ticks).toHaveText(['A', 'B', 'A']);
+  const centers = await ticks.evaluateAll((items) =>
+    items.map((el) => (el as SVGTextElement).transform.baseVal.getItem(0).matrix.e)
+  );
+  const bars = await chart.locator('.bar-plot-0 rect').evaluateAll((items) =>
+    items.map((el) => {
+      const { x, width } = (el as SVGRectElement).getBBox();
+      return x + width / 2;
+    })
+  );
+  const line = await chart.locator('.line-plot-1 path').evaluate((el) => {
+    const path = el as SVGPathElement;
+    return path.getPointAtLength(path.getTotalLength()).x;
+  });
+  expect(bars).toHaveLength(3);
+  for (const [i, x] of centers.entries()) {
+    if (i) expect(x).toBeGreaterThan(centers[i - 1]!);
+    expect(Math.abs(bars[i]! - x)).toBeLessThan(0.011);
+  }
+  expect(Math.abs(line - centers[2]!)).toBeLessThan(0.011);
+});
+
+test('Mermaid XY limits short bar series to the spacing of a longer implicit axis', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  const line = `line [${Array.from({ length: 100 }, (_, i) => i).join(',')}]`;
+  const charts = ['xychart', 'xychart horizontal'].map(
+    (header) => `~~~mermaid\n${header}\nbar [10,20,30]\n${line}\n~~~`
+  );
+  await page.evaluate(
+    (text) => window.updateLiveInteractiveFixture(text, false),
+    charts.join('\n\n')
+  );
+  const diagrams = page.locator('#rich .markdown-mermaid svg');
+  await expect(diagrams).toHaveCount(2);
+  for (const [i, axis] of (['x', 'y'] as const).entries()) {
+    const bars = diagrams.nth(i).locator('.bar-plot-0 rect');
+    await expect(bars).toHaveCount(3);
+    const bounds = await bars.evaluateAll(
+      (items, axis) =>
+        items.map((el) => {
+          const box = el.getBoundingClientRect();
+          // Implicit numeric categories increase upwards on a horizontal chart.
+          return axis === 'x'
+            ? { start: box.left, end: box.right }
+            : { start: -box.bottom, end: -box.top };
+        }),
+      axis
+    );
+    for (const [j, { start, end }] of bounds.entries()) {
+      expect(end).toBeGreaterThan(start);
+      if (j) expect(bounds[j - 1]!.end).toBeLessThan(start);
+    }
+    await expect(bars.locator('title')).toHaveText(['10', '20', '30']);
+  }
+});
+
+test('Mermaid XY separates interleaved samples on an explicit numeric axis', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  const series = (n: number) => `bar [${Array.from({ length: n }, (_, i) => i + 1).join(',')}]`;
+  await page.evaluate(
+    (text) => window.updateLiveInteractiveFixture(text, false),
+    `~~~mermaid\nxychart\nx-axis 1 --> 20\n${series(20)}\n${series(19)}\n~~~`
+  );
+  const bars = page.locator('#rich .plot rect');
+  await expect(bars).toHaveCount(39);
+  const bounds = await bars.evaluateAll((items) =>
+    items
+      .map((el) => {
+        const { left, right, width } = el.getBoundingClientRect();
+        return { left, right, width };
+      })
+      .sort((a, b) => a.left - b.left)
+  );
+  for (const [i, bar] of bounds.entries()) {
+    expect(bar.width).toBeGreaterThan(0);
+    if (i) expect(bounds[i - 1]!.right).toBeLessThan(bar.left);
+  }
+  // A close pair at either end must not shrink the bars in the middle.
+  expect(bounds[19]!.width).toBeGreaterThan(bounds[2]!.width * 2);
+});
+
+test('Mermaid XY dense bars respect data spacing rather than the tick count', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  const values = Array.from({ length: 40 }, (_, i) => 100 + i);
+  await page.evaluate(
+    (text) => window.updateLiveInteractiveFixture(text, false),
+    `~~~mermaid\nxychart-beta\nbar [${values.join(',')}]\n~~~`
+  );
+  const rects = page.locator('#rich .bar-plot-0 rect');
+  await expect(rects).toHaveCount(values.length);
+  expect(
+    await rects.evaluateAll((items) =>
+      items.every(
+        (item, index) =>
+          index === 0 ||
+          items[index - 1]!.getBoundingClientRect().right < item.getBoundingClientRect().left
+      )
+    )
+  ).toBe(true);
+  await expect(rects.locator('title')).toHaveText(values.map(String));
+});
+
+test('Mermaid v13 renders mixed historical diagrams without activating author links or overrides', async ({
+  page
+}, info) => {
+  const sources = [
+    'flowchart LR\n A[原状态] --> B{与上次落库状态相同?}\n B -->|是| C[跳过写库]:::success\n B -->|否| D[批量写库]:::accent',
+    'sequenceDiagram\n participant User as 用户\n participant Service as 服务\n User->>Service: 请求\n Service-->>User: 结果',
+    'stateDiagram-v2\n [*] --> Active\n Active --> Idle\n Idle --> Active',
+    'classDiagram\n Person --> User\n Person : +String name',
+    'erDiagram\n USER ||--o{ ITEM : owns',
+    'gantt\n dateFormat YYYY-MM-DD\n section Release\n Design :done, draft, 2026-01-01, 3d\n Review :active, review, 2026-01-04, 4d',
+    'pie title Jobs\n "Ready" : 70\n "Waiting" : 30',
+    'mindmap\n  root((App))\n    Client\n    Server',
+    'xychart-beta\n title "代码规模对比（万行）"\n x-axis ["非测试代码", "测试代码", "合计"]\n y-axis "万行" 0 --> 210\n bar [44.1, 69.7, 113.8]\n bar [81.5, 110.5, 192]',
+    'xychart horizontal\n x-axis [A,B,C]\n bar [-40,0,20]\n bar [20,-10,50]',
+    'gitGraph\n commit\n branch feature\n checkout feature\n commit',
+    'C4Context\n Person(user,"User")\n System(app,"App")\n Rel(user,app,"Uses")',
+    'requirementDiagram\n requirement check {\n id: 1\n text: Validate\n risk: low\n verifymethod: test\n }',
+    'agentflow LR\n A[Planner] --> B[Writer]',
+    '---\nconfig:\n  securityLevel: loose\n  htmlLabels: true\n  themeCSS: "body {display:none}"\n---\nflowchart LR\n A[Docs] --> B[Finish]\n click A "https://example.invalid/"'
+  ];
+  const text = sources.map((src) => `~~~mermaid\n${src}\n~~~`).join('\n\n');
+  await page.setViewportSize({ width: 900, height: 820 });
+  await page.goto(`${fixture.url}${entry}?live-interactive&chart-style`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  await page.evaluate((text) => window.updateLiveInteractiveFixture(text, false), text);
+  const root = page.locator('#rich');
+  const diagrams = root.locator('.markdown-mermaid > svg');
+  await expect(diagrams).toHaveCount(sources.length, { timeout: 15000 });
+  await expect(diagrams.last()).toContainText('Docs');
+  await expect(
+    diagrams.locator('script,style,foreignObject,image,a,[onclick],[onload]')
+  ).toHaveCount(0);
+  const lightId = await diagrams.last().getAttribute('id');
+  for (const name of ['light', 'dark', 'mobile']) {
+    if (name === 'dark') {
+      await page.evaluate(() => {
+        document.documentElement.dataset.theme = 'dark';
+      });
+      await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
+      await expect(diagrams.last()).not.toHaveAttribute('id', lightId!);
+    }
+    if (name === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
+    await expect(diagrams).toHaveCount(sources.length);
+    await page.evaluate(() => document.fonts.ready);
+    expect(
+      await diagrams.evaluateAll((items) =>
+        items.every((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.width <= el.parentElement!.clientWidth + 1;
+        })
+      )
+    ).toBe(true);
+    const slices = await root
+      .locator('.pieCircle')
+      .evaluateAll((items) => items.map((el) => getComputedStyle(el).fill));
+    expect(new Set(slices).size).toBe(2);
+    for (const value of ['-40', '50'])
+      await expect(
+        root.locator('.plot text').filter({ hasText: new RegExp('^' + value + '$') })
+      ).toHaveCSS('fill', 'rgb(21, 37, 54)');
+    await root.screenshot({ path: info.outputPath(`matrix-${name}.png`), animations: 'disabled' });
+  }
 });

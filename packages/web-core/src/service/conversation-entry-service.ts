@@ -34,6 +34,7 @@ interface FirstMessageSubmission {
     readonly selectedNodeId: Readonly<Ref<string | undefined>>;
     readonly selectedConversationId: Readonly<Ref<string | undefined>>;
     readonly watchReady: Readonly<Ref<boolean>>;
+    selectedWatchId(): string | undefined;
     readonly snapshot: Readonly<
       Ref<Pick<ConversationSnapshot, 'conversation' | 'models'> | undefined>
     >;
@@ -161,9 +162,19 @@ export function createConversationEntryService(
     if (!active || generation !== expectedGeneration) throw new Error('CONVERSATION_DRAFT_PAUSED');
   }
 
-  function requireReady(): void {
-    if (!sameTarget() || options.submission?.workspace.watchReady.value !== true)
-      throw new Error('CONVERSATION_WATCH_NOT_READY');
+  async function bindSubmission(snapshot: ConversationSnapshot, expectedGeneration: number) {
+    requireActive(expectedGeneration);
+    const { workspace, select } = options.submission!;
+    // Selection installs its Watch synchronously. Capture it before awaiting the ACK:
+    // a reconnect can publish another ready Watch for the same conversation meanwhile.
+    const opening = sameTarget() ? undefined : select(snapshot);
+    const watchId = workspace.selectedWatchId();
+    if (opening) await opening;
+    return () => {
+      requireActive(expectedGeneration);
+      if (!sameTarget() || !workspace.watchReady.value || workspace.selectedWatchId() !== watchId)
+        throw new Error('CONVERSATION_WATCH_NOT_READY');
+    };
   }
 
   function addFiles(files: Iterable<File>): void {
@@ -197,10 +208,12 @@ export function createConversationEntryService(
     attachments.value = attachments.value.filter((candidate) => candidate.id !== id);
   }
 
-  async function uploadAttachment(attachment: ConversationAttachment): Promise<void> {
+  async function uploadAttachment(
+    attachment: ConversationAttachment,
+    requireCurrent: () => void
+  ): Promise<void> {
     const workspace = options.submission!.workspace;
-    const expectedGeneration = generation;
-    requireReady();
+    requireCurrent();
     if (
       attachment.status === 'FAILED' &&
       attachment.error !== undefined &&
@@ -217,8 +230,7 @@ export function createConversationEntryService(
       if (isBmpAttachment(attachment.file)) {
         const file = await normalizeComposerImage(attachment.file);
         attachment.controller.signal.throwIfAborted();
-        requireActive(expectedGeneration);
-        requireReady();
+        requireCurrent();
         attachment.file = file;
         attachment.name = file.name;
       }
@@ -249,10 +261,8 @@ export function createConversationEntryService(
     const expectedGeneration = generation;
     submitting.value = true;
     try {
-      requireActive(expectedGeneration);
-      if (!sameTarget()) await submission.select(target.value);
-      requireActive(expectedGeneration);
-      await uploadAttachment(attachment);
+      const requireCurrent = await bindSubmission(target.value, expectedGeneration);
+      await uploadAttachment(attachment, requireCurrent);
     } finally {
       submitting.value = false;
       if (disposed) releaseAttachments();
@@ -287,18 +297,11 @@ export function createConversationEntryService(
         if (!disposed && requestedProject !== null && projectId.value === null)
           submission.onProjectFallback();
       }
-      requireActive(expectedGeneration);
-      if (!sameTarget()) await submission.select(target.value);
-      requireActive(expectedGeneration);
-      requireReady();
+      const requireCurrent = await bindSubmission(target.value, expectedGeneration);
       for (const attachment of attachments.value) {
-        if (attachment.status !== 'COMPLETED') {
-          requireActive(expectedGeneration);
-          await uploadAttachment(attachment);
-        }
+        if (attachment.status !== 'COMPLETED') await uploadAttachment(attachment, requireCurrent);
       }
-      requireActive(expectedGeneration);
-      requireReady();
+      requireCurrent();
       const current = submission.workspace.snapshot.value!;
       if (current.models.length === 0) throw new Error('CONVERSATION_MODEL_REQUIRED');
       const input = {

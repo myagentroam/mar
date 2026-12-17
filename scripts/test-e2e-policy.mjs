@@ -21,7 +21,6 @@ export const integrationTestFiles = [
   'server-management-pagination.spec.ts',
   'server-workspace-authorization-race.spec.ts',
   'server-template-publish-state.spec.ts',
-  'server-service-tier-migration.spec.ts',
   'personal-model-usage.spec.ts',
   'scheduled-task-execution.spec.ts',
   'server-automation-store.spec.ts',

@@ -144,6 +144,7 @@ const props = defineProps<{
   readonly retainKnownActivity?: boolean;
   readonly toolChangeEnabled?: boolean;
   readonly rewindEnabled: boolean;
+  readonly hosted?: boolean;
   readonly rollbackEnabled: boolean;
   readonly captureRenderAnchor: (mode?: 'window') => () => void;
 }>();
@@ -1825,6 +1826,11 @@ function stepDuration(item: ConversationItem): string | undefined {
             </div>
           </template>
         </article>
+        <p v-if="block.forkMarker" class="conversation-fork-marker">
+          {{
+            translate(props.hosted ? 'conversations.forkMarker' : 'conversations.sessionForkMarker')
+          }}
+        </p>
         <p v-if="block.footerTurnId" class="conversation-run-duration">
           {{ runDurations.get(block.footerTurnId) }}
         </p>
@@ -1956,6 +1962,22 @@ function stepDuration(item: ConversationItem): string | undefined {
   padding-block-start: var(--conversation-turn-gap);
 }
 
+.conversation-fork-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+  font-size: var(--mar-font-size-meta);
+  color: var(--mar-text-secondary);
+  text-align: center;
+}
+.conversation-fork-marker::before,
+.conversation-fork-marker::after {
+  content: '';
+  flex: 0 1 3rem;
+  border-top: 1px solid var(--mar-border-medium);
+}
 .conversation-run-duration {
   margin: 0 var(--conversation-item-inset);
 }

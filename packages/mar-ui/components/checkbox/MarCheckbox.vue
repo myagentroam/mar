@@ -113,8 +113,10 @@ input {
   border-radius: min(3px, var(--mar-ui-radius-control));
   background: var(--mar-ui-bg-panel);
 }
-.mar-ui-checkbox:hover input:enabled:not(:checked) {
-  border-color: color-mix(in srgb, var(--mar-ui-border-medium) 45%, var(--mar-ui-text-muted));
+@media (hover: hover) {
+  .mar-ui-checkbox:hover input:enabled:not(:checked) {
+    border-color: color-mix(in srgb, var(--mar-ui-border-medium) 45%, var(--mar-ui-text-muted));
+  }
 }
 input:checked {
   border-color: var(--mar-ui-control-primary-bg);

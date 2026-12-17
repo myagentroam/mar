@@ -11,70 +11,6 @@ interface HistoryRow {
   status: 'STARTED' | 'COMPLETED' | 'FAILED';
 }
 
-const LEGACY_BASELINE_HISTORY = [
-  ['core', 1, 'core_schema_v1', 'b3f50db152bd1d24ea4a48a91a1667ab7061a12da7b10fc3d947134a1bd34dfd'],
-  [
-    'core',
-    2,
-    'core_hosted_notifications_v2',
-    'b93fcebbfb6ffd454cfcaad85fc0e92f24f7c6511084299aad0edfa97dc9a261'
-  ],
-  [
-    'core',
-    3,
-    'core_personal_git_v3',
-    'b58d8dca38e4971c95a9f97c626b91ff6bb74d7d18200c4d9c10efc40dd41c3a'
-  ],
-  [
-    'core',
-    4,
-    'workspace_groups',
-    '61dc0da6e14ed5000609abf848574ff37b78d406b40f60e87d12934e45d8e002'
-  ],
-  [
-    'core',
-    5,
-    'mar_agent_high_density_compaction',
-    '2574bd9669864f063a403d9846e296be605acc4d1dc12d0756f5901fb982ede3'
-  ],
-  [
-    'core',
-    6,
-    'core_mar_agent_model_order_v6',
-    '94ce00c5d579a8001fb57ac58134220b3cecf1bc16caa61d284ea0e4799021c5'
-  ],
-  [
-    'core',
-    7,
-    'mar_agent_fast_mode',
-    'd0b8d93511a7c9496722ef3bf8c155d7ec065c7b19ceb44b388216dec896de9c'
-  ],
-  [
-    'core',
-    8,
-    'mar_agent_model_resources',
-    '5e906aa868ecdb52e91b0e6ee5bb87ed1f59f26e3766505f9ca1644238cb4bbf'
-  ],
-  [
-    'enterprise',
-    1,
-    'enterprise_schema_v1',
-    '42b22a256743a9990969abc2919e086f925335862a5edbb6c967422133f405ff'
-  ],
-  [
-    'enterprise',
-    2,
-    'enterprise_shared_hosted_v2',
-    'cc32e1003ad1efd9a784baffc2a09703de4b080ae2f8445718d51be3c1d82c71'
-  ],
-  [
-    'enterprise',
-    3,
-    'enterprise_model_resource_ownership',
-    'd9db3e7df4596bd65789f402d3c1d4ce43f67e6d0ee71060a55f7e5a2a9477ea'
-  ]
-] as const;
-
 export const SERVER_MIGRATION_LEDGER_SQL = `CREATE TABLE \`schema_migrations\` (
   \`namespace\` varchar(32) NOT NULL,
   \`version\` int NOT NULL,
@@ -122,33 +58,21 @@ export async function runServerMysqlMigrations(
       recoverEmptyLedger: true
     });
     let history: HistoryRow[] = [];
+    const replacements: HistoryRow[] = [];
     if (identity !== 'empty') {
       await validateMysqlSchema(connection, { schema_migrations: SERVER_MIGRATION_LEDGER_SQL });
       const [rows] = await connection.query(
         'SELECT namespace,version,name,checksum,status FROM schema_migrations ORDER BY namespace,version'
       );
-      const compacted = compactLegacyHistory(rows, plan);
-      if (compacted === undefined) history = validateHistory(rows, plan);
-      else {
-        // The legacy sequence already represents the v9/v4 schema. Validate that schema before
-        // changing only the ledger, then retain one immutable baseline entry per namespace.
-        await (plan.validateBaseline ?? plan.validate)(connection);
-        await connection.query('START TRANSACTION');
-        try {
-          await connection.query('DELETE FROM schema_migrations');
-          for (const row of compacted)
-            await connection.execute(
-              `INSERT INTO schema_migrations
-               (namespace,version,name,checksum,status,started_at,completed_at,error_summary)
-               VALUES (?,?,?,?,'COMPLETED',?,?,NULL)`,
-              [row.namespace, row.version, row.name, row.checksum, Date.now(), Date.now()]
-            );
-          await connection.query('COMMIT');
-        } catch (error) {
-          await connection.query('ROLLBACK');
-          throw error;
-        }
-        history = compacted;
+      history = validateHistory(normalizeReleasedHistory(rows, plan, replacements), plan);
+      // A failed DDL may have partially committed. Only its original migration can
+      // resume it. In every case, defer the ledger rewrite until final validation.
+      if (replacements.length && history.every((row) => row.status === 'COMPLETED')) {
+        await plan.validateBaseline?.(
+          connection,
+          history.findLast((row) => row.namespace === 'core')!.version,
+          history.findLast((row) => row.namespace === 'enterprise')?.version
+        );
       }
     }
     if (identity === 'empty') await connection.query(SERVER_MIGRATION_LEDGER_SQL);
@@ -186,6 +110,7 @@ export async function runServerMysqlMigrations(
       }
     }
     await plan.validate(connection);
+    if (replacements.length) await compactReleasedHistory(connection, replacements);
   } catch (error) {
     errors.push(error);
   } finally {
@@ -207,27 +132,65 @@ export async function runServerMysqlMigrations(
     throw new AggregateError(errors, 'DATABASE_MIGRATION_FAILED', { cause: errors[0] });
 }
 
-function compactLegacyHistory(rows: unknown, plan: MysqlMigrationPlan): HistoryRow[] | undefined {
-  if (!plan.enterprise || !Array.isArray(rows) || rows.length !== LEGACY_BASELINE_HISTORY.length)
-    return undefined;
-  if (
-    !rows.every((raw, index) => {
-      const expected = LEGACY_BASELINE_HISTORY[index]!;
-      const row = raw as Partial<HistoryRow> | null;
-      return (
-        row?.namespace === expected[0] &&
-        row.version === expected[1] &&
-        row.name === expected[2] &&
-        row.checksum === expected[3] &&
-        row.status === 'COMPLETED'
+// Map only exact released prefixes to their equivalent installation rows. The
+// regular history validator still checks every suffix and cross-namespace dependency.
+function normalizeReleasedHistory(
+  rows: unknown,
+  plan: MysqlMigrationPlan,
+  replacements: HistoryRow[]
+): unknown {
+  if (!Array.isArray(rows)) return rows;
+  for (const namespace of ['core', 'enterprise'] as const) {
+    const baseline = plan[namespace]?.[0];
+    const prefix = baseline?.releasedHistory;
+    if (!baseline || !prefix || !prefix.length) continue;
+    const index = rows.findIndex((row) => row?.namespace === namespace);
+    if (index < 0 || rows[index].version !== prefix[0]!.version) continue;
+    for (const [offset, expected] of prefix.entries()) {
+      const row = rows[index + offset];
+      if (
+        row?.namespace !== namespace ||
+        row.version !== expected.version ||
+        row.status !== 'COMPLETED'
+      )
+        throw new Error('SERVER_DATABASE_MIGRATION_HISTORY_INVALID');
+      if (row.name !== expected.name || row.checksum !== expected.checksum)
+        throw new Error('SERVER_DATABASE_MIGRATION_CHECKSUM_MISMATCH');
+    }
+    const row: HistoryRow = {
+      namespace,
+      version: baseline.version,
+      name: baseline.name,
+      checksum: baseline.checksum,
+      status: 'COMPLETED'
+    };
+    replacements.push(row);
+    rows.splice(index, prefix.length, row);
+  }
+  return rows;
+}
+
+async function compactReleasedHistory(
+  connection: MysqlMigrationConnection,
+  replacements: HistoryRow[]
+): Promise<void> {
+  await connection.query('START TRANSACTION');
+  try {
+    for (const row of replacements) {
+      await connection.execute('DELETE FROM schema_migrations WHERE namespace=? AND version<?', [
+        row.namespace,
+        row.version
+      ]);
+      await connection.execute(
+        'UPDATE schema_migrations SET name=?,checksum=? WHERE namespace=? AND version=?',
+        [row.name, row.checksum, row.namespace, row.version]
       );
-    })
-  )
-    return undefined;
-  return [
-    { ...plan.core[0]!, namespace: 'core', status: 'COMPLETED' },
-    { ...plan.enterprise[0]!, namespace: 'enterprise', status: 'COMPLETED' }
-  ];
+    }
+    await connection.query('COMMIT');
+  } catch (error) {
+    await connection.query('ROLLBACK');
+    throw error;
+  }
 }
 
 function validateCatalog(plan: MysqlMigrationPlan): void {

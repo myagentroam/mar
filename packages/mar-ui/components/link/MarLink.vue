@@ -35,13 +35,17 @@ withDefaults(
 .mar-ui-link[data-type='primary'] {
   color: var(--mar-ui-link-text-color, var(--mar-ui-control-link-text));
 }
-.mar-ui-link:hover {
-  color: var(--mar-ui-link-hover-text-color, var(--mar-ui-control-link-hover));
-}
-.mar-ui-link[data-underline='always'],
-.mar-ui-link[data-underline='true']:hover,
-.mar-ui-link[data-underline='hover']:hover {
+.mar-ui-link[data-underline='always'] {
   text-decoration: underline;
+}
+@media (hover: hover) {
+  .mar-ui-link:hover {
+    color: var(--mar-ui-link-hover-text-color, var(--mar-ui-control-link-hover));
+  }
+  .mar-ui-link[data-underline='true']:hover,
+  .mar-ui-link[data-underline='hover']:hover {
+    text-decoration: underline;
+  }
 }
 .mar-ui-link__inner {
   min-inline-size: 0;

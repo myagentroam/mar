@@ -4,8 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   NodeUpgradeService,
-  npmViewInvocation,
-  supportsSupervisedUpgrade
+  npmViewInvocation
 } from '../../packages/server-core/src/node-upgrade-service.js';
 import { compareStableVersions } from '../../packages/server-core/src/node-version.js';
 import { NodeUpgradeCoordinator } from '../../mar-node/src/service/node-upgrade-coordinator.js';
@@ -38,7 +37,7 @@ describe('Controlled Node upgrade version detection', () => {
       state: 'CURRENT',
       targetVersion: '0.19.1'
     });
-    await expect(service.availability('0.1.5', true)).resolves.toEqual({
+    await expect(service.availability('0.16.0', false)).resolves.toEqual({
       state: 'NODE_UNSUPPORTED',
       targetVersion: '0.19.1'
     });
@@ -71,18 +70,16 @@ describe('Controlled Node upgrade version detection', () => {
   });
 
   it('Older Nodes without Supervisor support cannot receive upgrade requests', async () => {
-    const service = new NodeUpgradeService('0.11.39', vi.fn().mockResolvedValue(['0.11.39']));
+    const service = new NodeUpgradeService('0.16.0', vi.fn().mockResolvedValue(['0.16.0']));
     await expect(service.availability('0.1.6')).resolves.toEqual({
       state: 'NODE_UNSUPPORTED',
-      targetVersion: '0.11.39'
+      targetVersion: '0.16.0'
     });
   });
 
   it('Invalid and prerelease versions are rejected and Nodes are never downgraded', () => {
     expect(compareStableVersions('0.1.6', '0.1.7')).toBeLessThan(0);
     expect(compareStableVersions('0.1.7-beta.1', '0.1.7')).toBeUndefined();
-    expect(supportsSupervisedUpgrade('0.1.5')).toBe(false);
-    expect(supportsSupervisedUpgrade('0.1.6')).toBe(true);
   });
 
   it('Windows npm version checks run cmd shims through the controlled command interpreter', () => {

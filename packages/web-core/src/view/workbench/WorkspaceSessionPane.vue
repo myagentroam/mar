@@ -16,14 +16,16 @@ import { sessionTitle } from '../../util/session-presentation.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import WorkspaceCollaborationButton from '../workspace/WorkspaceCollaborationButton.vue';
 import ConversationHeader from '../conversation/ConversationHeader.vue';
-import ConversationScroll from '../conversation/ConversationScroll.vue';
-import ConversationTimeline from '../conversation/ConversationTimeline.vue';
+import ConversationWindow, {
+  type WindowComposer,
+  type WindowHistory,
+  type WindowTimeline
+} from '../conversation/ConversationWindow.vue';
 import ComposerQueue from '../composer/ComposerQueue.vue';
 import ComposerToolbar from '../composer/ComposerToolbar.vue';
 import ComposerAttachments from '../composer/ComposerAttachments.vue';
 import ComposerCommandPicker from '../composer/ComposerCommandPicker.vue';
 import ComposerReferencePicker from '../composer/ComposerReferencePicker.vue';
-import ConversationComposer from '../composer/ConversationComposer.vue';
 import type { WorkbenchBrowserLink } from '../../service/browser-link-routing.js';
 import { isHtmlFile, workspaceFileTarget } from '../../util/file-preview.js';
 import type { OpenSessionReference } from '../../util/session-reference.js';
@@ -113,16 +115,8 @@ const initialLoadFailed = computed(
 const loadingContent = computed(
   () => !readingHistory.value && props.controller.status.initialContentLoading()
 );
-const connectionLabel = computed(() =>
-  connected.value ? '' : translate('conversationActivity.reconnecting')
-);
-const sessionContextKey = computed(() =>
-  JSON.stringify([
-    state.workspaceTarget.value?.nodeId,
-    state.workspaceTarget.value?.workspaceId,
-    props.controller.selectedSessionId.value
-  ])
-);
+const sessionContextKey = props.controller.sessionContextKey;
+const attachmentBindings = computed(props.controller.attachmentInput.bindings);
 const emit = defineEmits<{
   openCollaboration: [sessionId: string, title: string];
   openSurface: [surface: 'sessions' | 'inspector' | 'terminal'];
@@ -134,7 +128,8 @@ function showCollaboration(id: string): void {
   const session = configuration.selectedSession;
   if (session && session.id === id) emit('openCollaboration', id, sessionTitle(session));
 }
-const composer = ref<InstanceType<typeof ConversationComposer>>();
+const conversationWindow = ref<InstanceType<typeof ConversationWindow>>();
+const composer = computed(() => conversationWindow.value?.editor);
 const composerToolbar = ref<{ openModelMenu(): boolean }>();
 const hasDraftAgent = computed(() =>
   props.controller.runnerOptions.value.some((option) => option.value === configuration.runner)
@@ -171,6 +166,117 @@ onBeforeUnmount(() => {
   unregisterComposerActions?.();
   state.setInputFocus(() => undefined);
   state.setRangeEditor(() => false);
+});
+const history = computed<WindowHistory>(() => ({
+  contextKey: sessionContextKey.value,
+  historyPruned: state.conversation.historyPruned.value,
+  hasOlder: readingHistory.value
+    ? anchoredHistory.hasOlder.value
+    : state.conversation.nextCursor.value !== null,
+  readingHistory: readingHistory.value,
+  hasNewer: anchoredHistory.hasNewer.value,
+  loadingNewer: anchoredHistory.loadingNewer.value,
+  newerError: anchoredHistory.newerError.value,
+  initialLoadFailed: initialLoadFailed.value,
+  allowPagingOnReadError: true,
+  initialError: initialLoadFailed.value
+    ? errorMessage(state.conversation.initialFailureCause.value)
+    : undefined,
+  loadingOlder: readingHistory.value
+    ? anchoredHistory.loadingOlder.value
+    : state.conversation.loadingOlder.value,
+  olderError: readingHistory.value ? anchoredHistory.olderError.value : olderHistoryError.value,
+  hasTurns:
+    (readingHistory.value ? displayedTurns.value : state.conversation.turns.value).length > 0,
+  following: state.scroll.following.value,
+  emptyPrompt: presentation.composerDraftOpen ? 'workspace' : undefined,
+  onScrollElement: state.scroll.setElement,
+  onScroll: interactions.onComposerScroll,
+  onScrollIntent: state.scroll.stopFollowing,
+  onLoadOlder: loadOlderHistory,
+  onLoadNewer: anchoredHistory.loadNewer,
+  onLatest: jumpToLatest,
+  onReload: () => emit('reload')
+}));
+const timeline = computed<WindowTimeline>(() => {
+  const { controller } = props;
+  return {
+    quoteTarget: controller.quoteTarget,
+    runs: controller.conversationRuns.value,
+    turns: displayedTurns.value,
+    historyAnchor: anchoredHistory.anchor.value,
+    restoringEntry: anchoredHistory.restoringEntry.value,
+    performance: performance.value,
+    initialRenderVersion: state.conversation.initialRenderVersion.value,
+    captureRenderAnchor: state.scroll.captureRenderAnchor,
+    workspaceRoot: controller.selectedWorkspace.value?.path,
+    openUrl: props.openBrowserLink ? openUrl : undefined,
+    navigateSession: props.navigateSession,
+    imageResourceUrl: controller.imageResourceUrl.value,
+    loading: controller.loading.value || submitting.value,
+    imageAttachments: controller.images.attachments,
+    userInputQuestions,
+    userInputAnswer: controller.userInput.answer,
+    userInputSubmitted: controller.userInput.submitted,
+    planContinuation: readingHistory.value ? undefined : controller.activePlanContinuation.value,
+    nodeReady: !readingHistory.value && presentation.nodeReady,
+    toolChangeEnabled: presentation.nodeReady,
+    rewindEnabled: !readingHistory.value && presentation.rewindConversationEnabled,
+    rollbackEnabled: !readingHistory.value && presentation.rollbackConversationEnabled,
+    onInitialRendered: state.conversation.confirmInitialRender,
+    onOpenImage: controller.images.open,
+    onImageUnavailable: controller.images.markUnavailable,
+    onOpenFile: openFile,
+    onOpenFileChange: controller.openFileChange,
+    onSetAnswer: controller.userInput.setAnswer,
+    onSubmitInput: controller.userInput.submit,
+    onImplementPlan: controller.plan.implementPlan,
+    onCopy: controller.copyMessage,
+    onRewind: controller.rewindConversation,
+    onRollback: controller.rollbackConversation,
+    onDecideApproval: controller.approvals.decideApproval
+  };
+});
+const composerBindings = computed<WindowComposer | undefined>(() => {
+  if (!presentation.composerSessionOpen) return;
+  const { controller } = props;
+  return {
+    input: state.draft.input.value,
+    'onUpdate:input': (value) => (state.draft.input.value = value),
+    placeholder: runner.selectedCommand
+      ? translate('generated.workbenchSurface.run', { value0: runner.selectedCommand.id })
+      : controller.nodeManifest.value === undefined && controller.status.manifestLoading.value
+        ? translate('generated.workspaceInspector.loading')
+        : translate('generated.workbenchSurface.typeForCommandsToReferenceWorkspaceFiles', {
+            value0: runnerLabel(configuration.activeRunner)
+          }),
+    working: !loadingContent.value && presentation.composerWorking,
+    workingLabel: presentation.composerWorkingLabel,
+    workingBusy: connected.value && presentation.composerWorkingBusy,
+    elapsedLabel: connected.value ? presentation.workingElapsedLabel : '',
+    readonly: presentation.composerInputDisabled,
+    dropTarget: state.draggingAttachments.value,
+    mobileViewport: controller.mobileViewport.value,
+    commandStates: runner.activeCommandStates,
+    loading: controller.loading.value,
+    submitting: submitting.value,
+    skillTokens: state.draft.skillTokens.value,
+    fileReferences: state.draft.references.value,
+    completion: controller.completion.value,
+    completionBlocked:
+      runner.commandPickerOpen ||
+      references.open ||
+      runner.selectedCommand !== undefined ||
+      presentation.composerAttachmentsPending,
+    onSubmit: controller.sendMessage,
+    onInput: interactions.onComposerInput,
+    onKeydown: interactions.onComposerKeydown,
+    onCursor: interactions.onComposerCursor,
+    ...attachmentBindings.value,
+    onCloseCommand: controller.closeCommandState,
+    onRemoveSkill: state.skillTokens.remove,
+    onRemoveReference: controller.references.remove
+  };
 });
 </script>
 
@@ -214,42 +320,13 @@ onBeforeUnmount(() => {
           />
         </template>
       </ConversationHeader>
-      <ConversationScroll
-        :context-key="sessionContextKey"
-        :history-pruned="state.conversation.historyPruned.value"
-        :has-older="
-          readingHistory
-            ? anchoredHistory.hasOlder.value
-            : state.conversation.nextCursor.value !== null
-        "
-        :reading-history="readingHistory"
-        :has-newer="anchoredHistory.hasNewer.value"
-        :loading-newer="anchoredHistory.loadingNewer.value"
-        :newer-error="anchoredHistory.newerError.value"
-        :loading-initial="loadingContent"
-        :initial-load-failed="initialLoadFailed"
-        allow-paging-on-read-error
-        :initial-error="
-          initialLoadFailed ? errorMessage(state.conversation.initialFailureCause.value) : undefined
-        "
-        :loading-older="
-          readingHistory
-            ? anchoredHistory.loadingOlder.value
-            : state.conversation.loadingOlder.value
-        "
-        :older-error="readingHistory ? anchoredHistory.olderError.value : olderHistoryError"
-        :has-turns="
-          readingHistory ? displayedTurns.length > 0 : state.conversation.turns.value.length > 0
-        "
-        :following="state.scroll.following.value"
-        :empty-prompt="presentation.composerDraftOpen ? 'workspace' : undefined"
-        @scroll-element="state.scroll.setElement($event)"
-        @scroll="interactions.onComposerScroll"
-        @scroll-intent="state.scroll.stopFollowing"
-        @load-older="loadOlderHistory"
-        @load-newer="anchoredHistory.loadNewer"
-        @latest="jumpToLatest"
-        @reload="emit('reload')"
+      <ConversationWindow
+        ref="conversationWindow"
+        :history="history"
+        :timeline="timeline"
+        :composer="composerBindings"
+        :disconnected="!connected"
+        :pending="loadingContent"
       >
         <template v-if="presentation.canUseComposer && hasDraftAgent" #empty-description>
           <I18nT
@@ -307,96 +384,6 @@ onBeforeUnmount(() => {
             </template>
           </I18nT>
         </template>
-        <ConversationTimeline
-          :quote-target="controller.quoteTarget"
-          :runs="controller.conversationRuns.value"
-          :turns="displayedTurns"
-          :history-anchor="anchoredHistory.anchor.value"
-          :restoring-entry="anchoredHistory.restoringEntry.value"
-          :performance="performance"
-          :initializing="loadingContent"
-          :initial-render-version="state.conversation.initialRenderVersion.value"
-          :capture-render-anchor="state.scroll.captureRenderAnchor"
-          :workspace-root="controller.selectedWorkspace.value?.path"
-          :open-url="props.openBrowserLink ? openUrl : undefined"
-          :navigate-session="navigateSession"
-          :image-resource-url="controller.imageResourceUrl.value"
-          :loading="controller.loading.value || submitting"
-          :image-attachments="controller.images.attachments"
-          :user-input-questions="userInputQuestions"
-          :user-input-answer="controller.userInput.answer"
-          :user-input-submitted="controller.userInput.submitted"
-          :plan-continuation="readingHistory ? undefined : controller.activePlanContinuation.value"
-          :node-ready="!readingHistory && presentation.nodeReady"
-          :synchronized="!readingHistory && connected && presentation.nodeReady"
-          :retain-known-activity="!loadingContent && (!connected || !presentation.nodeReady)"
-          :tool-change-enabled="presentation.nodeReady"
-          :rewind-enabled="!readingHistory && presentation.rewindConversationEnabled"
-          :rollback-enabled="!readingHistory && presentation.rollbackConversationEnabled"
-          @initial-rendered="state.conversation.confirmInitialRender"
-          @open-image="controller.images.open"
-          @image-unavailable="controller.images.markUnavailable"
-          @open-file="openFile"
-          @open-file-change="controller.openFileChange"
-          @set-answer="controller.userInput.setAnswer"
-          @submit-input="controller.userInput.submit"
-          @implement-plan="controller.plan.implementPlan"
-          @copy="controller.copyMessage"
-          @rewind="controller.rewindConversation"
-          @rollback="controller.rollbackConversation"
-          @decide-approval="controller.approvals.decideApproval"
-        />
-      </ConversationScroll>
-      <ConversationComposer
-        v-if="presentation.composerSessionOpen"
-        ref="composer"
-        v-model:input="state.draft.input.value"
-        :placeholder="
-          runner.selectedCommand
-            ? translate('generated.workbenchSurface.run', {
-                value0: runner.selectedCommand.id
-              })
-            : controller.nodeManifest.value === undefined && controller.status.manifestLoading.value
-              ? translate('generated.workspaceInspector.loading')
-              : translate('generated.workbenchSurface.typeForCommandsToReferenceWorkspaceFiles', {
-                  value0: runnerLabel(configuration.activeRunner)
-                })
-        "
-        :working="!loadingContent && presentation.composerWorking"
-        :working-label="presentation.composerWorkingLabel"
-        :working-busy="connected && presentation.composerWorkingBusy"
-        :elapsed-label="connected ? presentation.workingElapsedLabel : ''"
-        :connection-busy="Boolean(connectionLabel)"
-        :connection-label="connectionLabel"
-        :readonly="presentation.composerInputDisabled"
-        :drop-target="state.draggingAttachments.value"
-        :mobile-viewport="controller.mobileViewport.value"
-        :command-states="runner.activeCommandStates"
-        :loading="controller.loading.value"
-        :submitting="submitting"
-        :skill-tokens="state.draft.skillTokens.value"
-        :file-references="state.draft.references.value"
-        :completion="controller.completion.value"
-        :completion-blocked="
-          runner.commandPickerOpen ||
-          references.open ||
-          runner.selectedCommand !== undefined ||
-          presentation.composerAttachmentsPending
-        "
-        @submit="controller.sendMessage"
-        @input="interactions.onComposerInput"
-        @keydown="interactions.onComposerKeydown"
-        @cursor="interactions.onComposerCursor"
-        :attachment-target="sessionContextKey"
-        @attach-text="state.attachments.add"
-        @paste="controller.attachmentInput.onPaste"
-        @dragenter="controller.attachmentInput.onDragEnter"
-        @dragleave="controller.attachmentInput.onDragLeave"
-        @drop="controller.attachmentInput.onDrop"
-        @close-command="controller.closeCommandState"
-        @remove-skill="state.skillTokens.remove"
-        @remove-reference="controller.references.remove"
-      >
         <template #queue>
           <ComposerQueue
             :items="queueView.items"
@@ -462,7 +449,7 @@ onBeforeUnmount(() => {
             :loading="controller.composerSendBlocked.value"
             :attachments-pending="presentation.composerAttachmentsPending"
             :effort-label="controller.effortLabel"
-            @files="state.attachments.add"
+            @files="attachmentBindings.onAttachText"
             @update-model-effort="selectComposerModelEffort"
             @update-access="controller.selectAccess"
             @compact="controller.context.compactCurrentContext"
@@ -518,7 +505,7 @@ onBeforeUnmount(() => {
             @select="interactions.selectReference"
           />
         </template>
-      </ConversationComposer>
+      </ConversationWindow>
     </template>
   </section>
 </template>

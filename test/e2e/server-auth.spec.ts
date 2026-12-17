@@ -1,7 +1,7 @@
 import { readInitialAdminPassword } from '../support/initial-admin-password.js';
 import { preparedExecutionSchema } from '../../packages/protocol/src/prepared-execution.js';
 import { mkdir, mkdtemp, rm, writeFile, stat } from 'node:fs/promises';
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,18 +18,13 @@ import { readQuickStartHostFingerprint } from '../../ee/server/src/license/licen
 import { createTestServerApp } from '../support/create-test-server-app.js';
 import { openServerDatabase, SQLITE_TEST_PASSWORD } from '../../ee/server/src/database.js';
 import { createMysqlPool } from '../../ee/server/src/mysql/connection.js';
-import {
-  ENTERPRISE_MYSQL_MIGRATIONS,
-  ENTERPRISE_MYSQL_SCHEMA_V6
-} from '../../ee/server/src/mysql/enterprise-migrations.js';
+import { ENTERPRISE_MYSQL_MIGRATIONS } from '../../ee/server/src/mysql/enterprise-migrations.js';
 import { runServerMysqlMigrations } from '../../packages/server-core/src/mysql-migrations.js';
 import {
   CORE_MYSQL_MIGRATIONS,
-  CORE_MYSQL_SCHEMA,
-  CORE_MYSQL_SCHEMA_V9
+  CORE_MYSQL_SCHEMA
 } from '../../packages/server-core/src/mysql-schema.js';
 import { IntelligentUiPreferenceStore } from '../../packages/server-core/src/intelligent-ui-preference.js';
-import { validateMysqlSchema } from '../../packages/server-core/src/mysql-schema-support.js';
 import { hashPassword } from '../../packages/server-core/src/password.js';
 import {
   createEnvelope,
@@ -88,26 +83,7 @@ test('Intelligent UI defaults on after a MySQL upgrade and persists per account'
   }
 });
 
-const HISTORICAL_CORE_SCHEMA_V14 = {
-  ...CORE_MYSQL_SCHEMA_V9,
-  mar_agent_models: CORE_MYSQL_SCHEMA_V9['mar_agent_models']!.replace(
-    "  `fast_mode` tinyint(1) NOT NULL DEFAULT '0',",
-    "  `fast_mode` tinyint(1) NOT NULL DEFAULT '0',\n  `service_tier` enum('auto','default','flex','priority','fast','ultrafast') DEFAULT NULL,"
-  ),
-  workbench_notifications: CORE_MYSQL_SCHEMA_V9['workbench_notifications']!.replace(
-    "enum('run','approval','plan','user-input')",
-    "enum('run','approval','plan','user-input','schedule')"
-  )
-};
-
-async function validateHistoricalMysqlDatabase(
-  connection: Parameters<typeof validateMysqlSchema>[0]
-): Promise<void> {
-  await validateMysqlSchema(connection, HISTORICAL_CORE_SCHEMA_V14);
-  await validateMysqlSchema(connection, ENTERPRISE_MYSQL_SCHEMA_V6);
-}
-
-test('Internal marctl removes deployment keys during MySQL upgrade and rejects external credentials', async () => {
+test('Internal marctl preserves baseline admin credentials and rejects external credentials', async () => {
   const runId = process.env['MAR_TEST_RUN_ID'];
   if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
   const target = resolvePlaywrightTestDatabase(`${runId}-marctl-migration`);
@@ -128,26 +104,20 @@ test('Internal marctl removes deployment keys during MySQL upgrade and rejects e
     try {
       await runServerMysqlMigrations(migrationPool, {
         edition: 'enterprise',
-        core: CORE_MYSQL_MIGRATIONS.filter(({ version }) => version <= 14),
-        enterprise: ENTERPRISE_MYSQL_MIGRATIONS.filter(({ version }) => version <= 6),
-        validate: validateHistoricalMysqlDatabase
+        core: CORE_MYSQL_MIGRATIONS.filter(({ version }) => version <= 46),
+        enterprise: ENTERPRISE_MYSQL_MIGRATIONS.filter(({ version }) => version <= 9),
+        validate: async () => {}
       });
     } finally {
       await migrationPool.end();
     }
     const legacyKey = `marmgr_${'x'.repeat(43)}`;
-    const hash = createHash('sha256').update(legacyKey).digest('hex');
     await pool.execute(
       `INSERT INTO users
        (id,username,password_hash,must_change_password,enabled,is_fixed_admin,created_at,updated_at)
        VALUES (1,'admin',?,TRUE,TRUE,TRUE,1,1)`,
       [hashPassword(HISTORICAL_INITIAL_PASSWORD)]
     );
-    await pool.execute(
-      "INSERT INTO system_settings (setting_key,setting_value,updated_at) VALUES ('marmgr_management_key',JSON_OBJECT('hash',?),123)",
-      [hash]
-    );
-    // Resume the real v14/v6 history only after the retired key and fixed admin exist.
     app = (await createServerApp(options)).app;
     await app.ready();
     await pool.execute('UPDATE users SET must_change_password=FALSE WHERE id=1');

@@ -740,8 +740,11 @@ test('Message, Dialog and MessageBox close controls share the icon action surfac
       await page.keyboard.press('Tab');
       await close.focus();
     } else if (trigger === 'open-close-confirmation') {
-      // Confirmation opens on its primary action; move backwards past Cancel.
+      const dialog = page.getByRole('dialog', { name: 'Action confirmation' });
+      await expect(dialog.locator('[data-mar-dialog-panel]')).toBeFocused();
+      await dialog.locator('.mar-ui-button--primary').focus();
       await page.keyboard.press('Shift+Tab');
+      await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
       await page.keyboard.press('Shift+Tab');
     } else {
       await page.keyboard.press('Tab');

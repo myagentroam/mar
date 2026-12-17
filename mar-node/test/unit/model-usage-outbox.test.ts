@@ -1,7 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import {
   MODEL_USAGE_OUTBOX_RETENTION_MS,
   NODE_PROTOCOL_VERSION,
@@ -10,11 +9,7 @@ import {
   type NodeEnvelope
 } from '@myagentroam/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { migrate, NodeDatabase } from '../../src/database.js';
-import { NODE_SCHEMA_V13 } from '../../src/migrations/v013.js';
-import { NODE_SCHEMA_MIGRATION_V14 } from '../../src/migrations/v014.js';
-import { NODE_SCHEMA_MIGRATION_V15 } from '../../src/migrations/v015.js';
-import { NODE_SCHEMA_MIGRATION_V16 } from '../../src/migrations/v016.js';
+import { NodeDatabase } from '../../src/database.js';
 import { ModelUsageOutbox } from '../../src/service/model-usage-outbox.js';
 import { NodeModelUsageService } from '../../src/service/model-usage-service.js';
 
@@ -33,40 +28,10 @@ afterEach(async () => {
 });
 
 describe('model usage outbox schema', () => {
-  const expectedMigrations = [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26].map(
-    (version) => ({ version })
-  );
+  const expectedMigrations = [26, 27, 28, 29, 30, 31, 32].map((version) => ({ version }));
 
-  it('migrates an existing Node database with the released ledger SQL layout', () => {
-    const database = new DatabaseSync(':memory:');
-    try {
-      database.exec(
-        NODE_SCHEMA_V13.replace(
-          /CREATE TABLE node_schema_migrations \([\s\S]*?\) STRICT;/,
-          'CREATE TABLE node_schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL) STRICT;'
-        )
-      );
-      for (const migration of [
-        NODE_SCHEMA_MIGRATION_V14,
-        NODE_SCHEMA_MIGRATION_V15,
-        NODE_SCHEMA_MIGRATION_V16
-      ]) {
-        database.exec(migration.sql);
-      }
-      for (let version = 13; version <= 16; version++)
-        database.prepare('INSERT INTO node_schema_migrations VALUES (?, 1)').run(version);
-
-      migrate(database);
-      expect(
-        database.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
-      ).toEqual(expectedMigrations);
-    } finally {
-      database.close();
-    }
-  });
-
-  it('creates and validates migration v017 through NodeDatabase', () => {
-    const database = new NodeDatabase(':memory:', 'model-usage-v017');
+  it('creates and validates the baseline usage table through NodeDatabase', () => {
+    const database = new NodeDatabase(':memory:', 'model-usage-baseline');
     try {
       expect(
         database.raw.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()

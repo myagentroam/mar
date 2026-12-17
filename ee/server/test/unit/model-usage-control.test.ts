@@ -200,7 +200,7 @@ describe('Node model usage acknowledgements', () => {
 
       const beforeCapabilities = await receive('usage.batch', batch);
       expect(beforeCapabilities).toMatchObject([
-        { type: 'error', payload: { code: 'NODE_UPGRADE_REQUIRED' } }
+        { type: 'error', payload: { code: 'NODE_CAPABILITIES_PENDING' } }
       ]);
       expect(mysql.pool.getConnection).not.toHaveBeenCalled();
       await receive('capabilities', capabilities);

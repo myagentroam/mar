@@ -3,7 +3,12 @@ import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import { mockWorkspaceUploadRelay } from './support/mock-workspace-upload-relay.js';
 import { expect, test, type Page } from '@playwright/test';
 import type { RecentRun, ServerNotification } from '../../packages/protocol/src/index.js';
-import { onePagePdf, recordWebm, silentWave } from './support/file-preview-media.js';
+import {
+  onePagePdf,
+  onePixelPreview,
+  recordWebm,
+  silentWave
+} from './support/file-preview-media.js';
 import {
   fulfillMockWorkspaceWatch,
   json,
@@ -1142,13 +1147,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   page
 }) => {
   const fixtures = new Map([
-    [
-      'photo.png',
-      Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-        'base64'
-      )
-    ],
+    ['photo.png', onePixelPreview.body],
     ['manual.pdf', onePagePdf()],
     ['broken.pdf', Buffer.from('invalid')],
     ['letter.docx', await readFile(new URL('./support/fixtures/preview.docx', import.meta.url))],
@@ -1210,9 +1209,13 @@ test('Supported binary files render in bounded preview windows and unknown types
     return bytes;
   });
 
+  const photoRequests: URLSearchParams[] = [];
   await page.route(
     /\/api\/workspaces\/workspace-1\/files\/content\?.*\bpath=photo\.png(?:&|$)/,
-    (route) => route.fulfill({ contentType: 'image/png', body: fixtures.get('photo.png')! })
+    (route) => {
+      photoRequests.push(new URL(route.request().url()).searchParams);
+      return route.fulfill(onePixelPreview);
+    }
   );
 
   await page.goto('/console');
@@ -1229,7 +1232,13 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await page.getByRole('treeitem', { name: 'photo.png' }).click();
   const photoPreview = page.getByRole('dialog', { name: 'photo.png 文件预览' });
-  await expect(photoPreview.locator('img')).toBeVisible();
+  const photo = photoPreview.locator('img.file-binary-preview');
+  await expect(photo).toBeVisible();
+  await expect(photo).toHaveJSProperty('naturalWidth', 1);
+  expect(photoRequests.map((params) => Object.fromEntries(params))).toEqual([
+    { nodeId: 'node-1', path: 'photo.png', maxWidth: '2560', maxHeight: '2560' }
+  ]);
+  expect(relay().descriptors.filter(({ resource }) => resource.path === 'photo.png')).toEqual([]);
   expect(
     relay()
       .descriptors.filter(({ resource }) => resource.path === 'archive.bin')

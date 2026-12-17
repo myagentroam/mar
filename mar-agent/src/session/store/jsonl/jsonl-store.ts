@@ -1025,72 +1025,93 @@ export class JsonlSessionStore implements SessionStore {
       trimMessageForkPrefix(prefix, input.boundaryTurnId, input.messageBoundary);
     } else if (input.boundaryTurnId !== null && (live || input.beforeTurn))
       trimForkPrefix(prefix, input.boundaryTurnId, !!input.beforeTurn);
+    // Keep the source pinned through publication. Only the destination owns the new index entry.
+    const destination =
+      input.isolatedTarget === undefined
+        ? this
+        : await JsonlSessionStore.open(input.isolatedTarget.homeDirectory);
+    try {
+      if (destination !== this) await destination.#ensureRootV2();
+      return await destination.#publishFork(
+        source,
+        prefix,
+        input.title,
+        input.isolatedTarget
+          ? { notice: input.isolatedTarget.notice }
+          : { generatedImageRoot: sourceRoot, notice: input.forkNotice },
+        this.#sessionDirectory(sourceSessionId)
+      );
+    } finally {
+      if (destination !== this) await destination.close();
+    }
+  }
+
+  async #publishFork(
+    source: SessionMeta,
+    prefix: readonly SessionRecord[],
+    title: string,
+    resources: Parameters<typeof forkSessionOperation>[3],
+    sourceDirectory: string
+  ) {
     let publicationConfirmed = false;
-    return await forkSessionOperation(
-      source,
-      prefix,
-      input.title,
-      sourceRoot,
-      this.#sessionDirectory(sourceSessionId),
-      {
-        begin: async (target) => {
-          const publication = await this.#beginUnpublishedSession(target.id);
-          this.#shared.segments.set(target.id, 1);
-          this.#shared.pendingSessions.set(target.id, target);
-          return publication;
-        },
-        indexRecord: (target, record, position) =>
-          this.#applyRecordToResumeIndex(target, record, position),
-        publish: async (target) => {
-          this.#shared.segments.set(target.id, target.segments!.length);
-          this.#shared.pendingSessions.delete(target.id);
-          this.#shared.index = {
-            version: 2,
-            revision: this.#shared.index.revision + 1,
-            sessions: [target, ...this.#shared.index.sessions]
-          };
-          this.#shared.pendingPublishIds.add(target.id);
-          this.#markIndexDirty(target.id);
-          try {
-            await this.#saveIndex(undefined, [target.id], () => {
-              publicationConfirmed = true;
-            });
-          } catch (error) {
-            if (!publicationConfirmed) throw error;
-          }
-        },
-        reject: async (target, error) => {
-          this.#shared.pendingSessions.delete(target.id);
-          if (publicationConfirmed) {
-            this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
-            return false;
-          }
-          let disk;
-          try {
-            disk = await readSessionIndex(join(this.#shared.root, 'sessions', 'index.json'));
-          } catch {
-            this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
-            return false;
-          }
-          if (!disk || disk.sessions.some((session) => session.id === target.id)) {
-            this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
-            return false;
-          }
-          const publishedIndex = this.#shared.index.sessions.findIndex(
-            (item) => item.id === target.id
-          );
-          if (publishedIndex >= 0) {
-            this.#shared.index.sessions.splice(publishedIndex, 1);
-            this.#shared.index.revision++;
-            this.#shared.pendingPublishIds.delete(target.id);
-            this.#shared.dirtySessionVersions.delete(target.id);
-            this.#shared.indexDirty = this.#shared.dirtySessionVersions.size > 0;
-          }
-          this.#shared.segments.delete(target.id);
-          return true;
+    return await forkSessionOperation(source, prefix, title, resources, sourceDirectory, {
+      begin: async (target) => {
+        const publication = await this.#beginUnpublishedSession(target.id);
+        this.#shared.segments.set(target.id, 1);
+        this.#shared.pendingSessions.set(target.id, target);
+        return publication;
+      },
+      indexRecord: (target, record, position) =>
+        this.#applyRecordToResumeIndex(target, record, position),
+      publish: async (target) => {
+        this.#shared.segments.set(target.id, target.segments!.length);
+        this.#shared.pendingSessions.delete(target.id);
+        this.#shared.index = {
+          version: 2,
+          revision: this.#shared.index.revision + 1,
+          sessions: [target, ...this.#shared.index.sessions]
+        };
+        this.#shared.pendingPublishIds.add(target.id);
+        this.#markIndexDirty(target.id);
+        try {
+          await this.#saveIndex(undefined, [target.id], () => {
+            publicationConfirmed = true;
+          });
+        } catch (error) {
+          if (!publicationConfirmed) throw error;
         }
+      },
+      reject: async (target, error) => {
+        this.#shared.pendingSessions.delete(target.id);
+        if (publicationConfirmed) {
+          this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
+          return false;
+        }
+        let disk;
+        try {
+          disk = await readSessionIndex(join(this.#shared.root, 'sessions', 'index.json'));
+        } catch {
+          this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
+          return false;
+        }
+        if (!disk || disk.sessions.some((session) => session.id === target.id)) {
+          this.#shared.migrationFailures.set(target.id, { error, unreadable: true });
+          return false;
+        }
+        const publishedIndex = this.#shared.index.sessions.findIndex(
+          (item) => item.id === target.id
+        );
+        if (publishedIndex >= 0) {
+          this.#shared.index.sessions.splice(publishedIndex, 1);
+          this.#shared.index.revision++;
+          this.#shared.pendingPublishIds.delete(target.id);
+          this.#shared.dirtySessionVersions.delete(target.id);
+          this.#shared.indexDirty = this.#shared.dirtySessionVersions.size > 0;
+        }
+        this.#shared.segments.delete(target.id);
+        return true;
       }
-    );
+    });
   }
   async pruneSessionHistory(
     sessionId: string,

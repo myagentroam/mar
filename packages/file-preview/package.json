@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/file-preview",
-  "version": "0.16.70",
+  "version": "0.16.71",
   "private": true,
   "type": "module",
   "exports": {
@@ -12,8 +12,8 @@
     "./image-labels": "./src/providers/image-preview-labels.ts"
   },
   "dependencies": {
-    "@file-viewer/pptx": "3.3.7",
-    "@file-viewer/renderer-spreadsheet": "3.3.7",
+    "@file-viewer/pptx": "3.4.2",
+    "@file-viewer/renderer-spreadsheet": "3.4.2",
     "@myagentroam/mar-ui": "workspace:*",
     "billboard.js": "4.1.4",
     "d3-format": "3.1.3",

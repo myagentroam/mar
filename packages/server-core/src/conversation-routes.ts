@@ -266,6 +266,16 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         data.modelId
       );
       const { nodeId } = request.params;
+      const source = data.fork
+        ? (
+            await conversationOwnerSnapshot(nodeControl, actor, {
+              nodeId,
+              conversationId: data.fork.conversationId
+            })
+          ).conversation
+        : undefined;
+      if (source && source.templateId !== data.templateId)
+        throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
       await directory.prepareCreate(actor, nodeId, {
         ...data,
         ...(projectId === undefined ? {} : { projectId })
@@ -284,6 +294,8 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
             'CONVERSATION_MODEL_NOT_AVAILABLE',
             'CONVERSATION_HOSTING_STORAGE_FULL',
             'CONVERSATION_HOSTING_UNAVAILABLE',
+            'CONVERSATION_RUN_ACTIVE',
+            'CONVERSATION_STATE_INVALID',
             'CONVERSATION_INPUT_INVALID'
           ].includes(safeErrorCode(error))
         )
@@ -293,9 +305,14 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
       const snapshot = conversationRuntimeSnapshotSchema.parse(result);
       const conversation = snapshot.conversation;
       assertConversationSnapshotIdentity(snapshot, { nodeId, conversationId: conversation.id });
-      if (conversation.templateId !== data.templateId) throw new Error('NODE_RESPONSE_INVALID');
+      if (
+        conversation.templateId !== data.templateId ||
+        (source && (conversation.id === source.id || conversation.sessionId === source.sessionId))
+      )
+        throw new Error('NODE_RESPONSE_INVALID');
       const item = await directory.applyNodeChange(nodeId, {
         kind: 'created',
+        ...(data.fork ? { forkSourceId: data.fork.conversationId } : {}),
         userId: actor.userId,
         conversationId: conversation.id,
         version: 1,

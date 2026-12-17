@@ -1440,7 +1440,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       ]
     });
     expect(html).toMatch(
-      /class="conversation-item-heading"[^>]*><strong[^>]*>[^<]+<\/strong><span[^>]*>/u
+      /class="conversation-item-heading"[^>]*><svg[^>]*data-mar-icon="collection"[^>]*>[\s\S]*?<\/svg><strong[^>]*>[^<]+<\/strong><span[^>]*>/u
     );
     expect(html).toMatch(/<summary\b[^>]*class="[^"]*\btask-list-heading\b[^"]*"/u);
   });

@@ -14,7 +14,7 @@ import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.j
 import nodePackage from '../../mar-node/package.json' with { type: 'json' };
 import {
   CORE_MYSQL_MIGRATIONS,
-  MYSQL_NOTIFICATION_GROUPS_SCHEMA
+  CORE_MYSQL_SCHEMA_V46
 } from '../../packages/server-core/src/mysql-schema.js';
 import {
   createPlaywrightTestDatabase,
@@ -36,17 +36,14 @@ test('Scheduled task MySQL migrations preserve existing rows on retry', async ()
   let connection: Awaited<ReturnType<typeof pool.getConnection>> | undefined;
   try {
     connection = await pool.getConnection();
-    await connection.execute(MYSQL_NOTIFICATION_GROUPS_SCHEMA.workbench_notifications!);
+    await connection.execute(CORE_MYSQL_SCHEMA_V46.workbench_notifications!);
+    await connection.execute(CORE_MYSQL_SCHEMA_V46.scheduled_task_index!);
     await connection.execute(`INSERT INTO workbench_notifications
       (id,user_id,source_id,source_key,kind,title,message,node_id,workspace_id,session_id,
        session_title,run_id,created_at,expires_at)
       VALUES ('legacy',1,'legacy','legacy','run','Title','Legacy message','node','workspace',
               'native-session','Session','run',1,2)`);
 
-    const index = CORE_MYSQL_MIGRATIONS.find((migration) => migration.version === 41)!;
-    const notifications = CORE_MYSQL_MIGRATIONS.find((migration) => migration.version === 42)!;
-    await index.up(connection);
-    await notifications.up(connection);
     await connection.execute(`INSERT INTO scheduled_task_index
       (node_id,workspace_id,task_id,owner_user_id,name,runner,target_kind,enabled,next_run_at,synced_at)
       VALUES ('node','workspace','task',1,'Task','mar-agent','newSession',1,2,1)`);
@@ -57,8 +54,6 @@ test('Scheduled task MySQL migrations preserve existing rows on retry', async ()
               'workspace','Task','',1,2,'SCHEDULED_TASK','task',
               JSON_OBJECT('kind','occurrence','occurrenceId','occurrence'))`);
 
-    await index.up(connection);
-    await notifications.up(connection);
     const webhooks = CORE_MYSQL_MIGRATIONS.find((migration) => migration.version === 49)!;
     await webhooks.up(connection);
     await webhooks.up(connection);

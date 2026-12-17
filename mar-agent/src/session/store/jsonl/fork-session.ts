@@ -1,3 +1,5 @@
+import { isForkBoundary } from '../../record-projection.js';
+import { markupText } from '../../../prompts/markup.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -26,7 +28,7 @@ export async function forkSessionOperation(
   source: SessionMeta,
   prefix: readonly SessionRecord[],
   title: string,
-  sourceRoot: string,
+  resources: { generatedImageRoot: string; notice: string | undefined } | { notice: string },
   sourceDirectory: string,
   owner: {
     begin(target: SessionMeta): Promise<{ directory: string; release(): Promise<void> }>;
@@ -181,11 +183,32 @@ export async function forkSessionOperation(
           sourceSessionId,
           target.id,
           title,
-          forkIdentities
+          forkIdentities,
+          !('generatedImageRoot' in resources)
         ),
         ...(record.executionId === undefined ? {} : { executionId: record.executionId }),
         ...(record.turnId === undefined ? {} : { turnId: record.turnId }),
         timestamp: record.timestamp
+      });
+    }
+    // Keep the boundary in durable model context, never as an executable user turn.
+    if (resources.notice !== undefined) {
+      // Re-forking at the same cut replaces the inherited notice. Earlier cuts stay intact.
+      while (isForkBoundary(copied.at(-1))) copied.pop();
+      const turnId = copied.findLast((record) => record.turnId !== undefined)?.turnId;
+      copied.push({
+        recordId: randomUUID(),
+        sequence: copied.length + 1,
+        timestamp: createdAt,
+        sessionId: target.id,
+        ...(turnId === undefined ? {} : { turnId }),
+        type: 'model.context',
+        payload: {
+          role: 'user',
+          contextKind: 'contextual',
+          forkBoundary: true,
+          content: markupText('mar_fork', '\n' + resources.notice + '\n')
+        }
       });
     }
     // A fork is unpublished until every segment and referenced image is durable.
@@ -198,8 +221,14 @@ export async function forkSessionOperation(
     target.segments = staged.segments;
     target.nextSequence = copied.length + 1;
     await writeToolResultResourceIndex(targetDirectory, resourceLocators);
-    await copyGeneratedImages(sourceRoot, publication.directory, generatedImageFileNames(retained));
-    await copyResources(sourceDirectory, targetDirectory, retained);
+    if ('generatedImageRoot' in resources) {
+      await copyGeneratedImages(
+        resources.generatedImageRoot,
+        publication.directory,
+        generatedImageFileNames(retained)
+      );
+      await copyResources(sourceDirectory, targetDirectory, retained);
+    }
     for (const path of [
       join(targetDirectory, 'resources'),
       join(targetDirectory, 'tool_results'),

@@ -103,7 +103,37 @@ function service(
   });
 }
 
+function writableService(...args: Parameters<typeof service>) {
+  const workspace = service(...args);
+  vi.spyOn(workspace.watchReady, 'value', 'get').mockReturnValue(true);
+  return workspace;
+}
+
 describe('Web Conversation Workspace Service', () => {
+  it('does not start live mutations from a cached snapshot before Watch admission', async () => {
+    const request = vi.fn(async () => {
+      throw new Error('UNEXPECTED_REQUEST');
+    });
+    const workspace = service(request);
+    workspace.selectConversation(conversation.nodeId, conversation.id, snapshot as never);
+    const actions = [
+      () =>
+        workspace.sendMessage({ prompt: 'draft', clientMessageId: 'message', attachmentIds: [] }),
+      () => workspace.changeQueue({ action: 'delete', queueItemId: 'queued' }),
+      () => workspace.updateConfiguration({ modelId: 'model-2' }),
+      () => workspace.uploadFile(new File(['data'], 'file.txt'), 'request'),
+      () => workspace.deleteFile({ id: 'file', deleteRevision: 'rev' } as never),
+      () => workspace.fork('turn', 'item'),
+      () => workspace.rollback('turn', null),
+      () => workspace.decideApproval('run', 'approval', 'APPROVED'),
+      () => workspace.interrupt(),
+      () => workspace.switchTemplate('template-2', template.id)
+    ];
+    for (const action of actions)
+      await expect(action()).rejects.toThrow('CONVERSATION_WATCH_NOT_READY');
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('uses the live activity received before the first Watch and resets it on disconnect', () => {
     const workspace = service(async () => undefined as never);
     const event = {
@@ -299,7 +329,7 @@ describe('Web Conversation Workspace Service', () => {
       turns: [],
       snapshotSequence: 2
     } as const;
-    const workspace = service(async (path, init) => {
+    const workspace = writableService(async (path, init) => {
       recordRequest(requests, path, init);
       return rolledBack as never;
     });
@@ -357,7 +387,7 @@ describe('Web Conversation Workspace Service', () => {
         }
       ]
     } as const;
-    const failed = service(async () => {
+    const failed = writableService(async () => {
       throw new Error('CONVERSATION_ROLLBACK_TARGET_INVALID');
     });
     failed.selectConversation('node-1', 'conversation-1', original as never);
@@ -367,7 +397,7 @@ describe('Web Conversation Workspace Service', () => {
     );
     expect(failed.snapshot.value).toBe(normalizedOriginal);
 
-    const forged = service(
+    const forged = writableService(
       async () =>
         ({
           ...snapshot,
@@ -420,7 +450,7 @@ describe('Web Conversation Workspace Service', () => {
   it('applies a rollback Watch before its HTTP response and isolates pre-rollback pagination', async () => {
     const rollbackResponse = deferred<unknown>();
     const olderResponse = deferred<unknown>();
-    const workspace = service(
+    const workspace = writableService(
       async (path) =>
         (path.endsWith('/rollback') ? rollbackResponse.promise : olderResponse.promise) as never
     );
@@ -457,7 +487,7 @@ describe('Web Conversation Workspace Service', () => {
 
   it('does not let a late rollback HTTP snapshot overwrite newer Watch state', async () => {
     const response = deferred<unknown>();
-    const workspace = service(async () => response.promise as never);
+    const workspace = writableService(async () => response.promise as never);
     const original = {
       ...snapshot,
       turns: [
@@ -504,7 +534,7 @@ describe('Web Conversation Workspace Service', () => {
 
   it('installs late rollback history while preserving newer non-history state', async () => {
     const rollbackResponse = deferred<unknown>();
-    const workspace = service(async (path) => {
+    const workspace = writableService(async (path) => {
       if (path.endsWith('/rollback')) return rollbackResponse.promise as never;
       if (path.endsWith('/conversations/conversation-1'))
         return {
@@ -570,7 +600,7 @@ describe('Web Conversation Workspace Service', () => {
         size: 3,
         status: 'UPLOADING'
       };
-      const workspace = service(async (path) => {
+      const workspace = writableService(async (path) => {
         paths.push(path);
         if (
           (stage === 'preflight' && path.endsWith('/preflight')) ||
@@ -640,7 +670,7 @@ describe('Web Conversation Workspace Service', () => {
     const release = deferred<void>();
     const controller = new AbortController();
     const paths: string[] = [];
-    const workspace = service(async (path, init) => {
+    const workspace = writableService(async (path, init) => {
       paths.push(path);
       if (path.endsWith('/preflight'))
         return { files: [{ name: 'note.txt', status: 'READY' }] } as never;
@@ -704,7 +734,7 @@ describe('Web Conversation Workspace Service', () => {
       size: 0,
       status: 'UPLOADING'
     } as const;
-    const workspace = service(async (path, init) => {
+    const workspace = writableService(async (path, init) => {
       paths.push(path);
       if (path.endsWith('/preflight'))
         return { files: [{ name: file.displayName, status: 'READY' }] } as never;
@@ -737,7 +767,7 @@ describe('Web Conversation Workspace Service', () => {
   it('cancels before completion if the page is disposed by the final upload progress callback', async () => {
     const controller = new AbortController();
     const paths: string[] = [];
-    const workspace = service(async (path) => {
+    const workspace = writableService(async (path) => {
       paths.push(path);
       if (path.endsWith('/preflight'))
         return { files: [{ name: 'empty.txt', status: 'READY' }] } as never;
@@ -784,7 +814,7 @@ describe('Web Conversation Workspace Service', () => {
       createdAt: 2,
       updatedAt: 2
     } as const;
-    const workspace = service(
+    const workspace = writableService(
       async (path, init) => {
         recordRequest(requests, path, init);
         if (path.endsWith('/uploads/preflight'))
@@ -899,7 +929,7 @@ describe('Web Conversation Workspace Service', () => {
       displayName: 'input.txt',
       source: 'USER'
     } as const;
-    const workspace = service(async (path, init) => {
+    const workspace = writableService(async (path, init) => {
       recordRequest(requests, path, init);
       return {
         deletedFileId: deletedFile.id,
@@ -940,7 +970,7 @@ describe('Web Conversation Workspace Service', () => {
     } as const;
     it('never submits an unversioned delete for an older projection', async () => {
       const request = vi.fn();
-      const workspace = service(request);
+      const workspace = writableService(request);
       const { deleteRevision, ...legacy } = target;
       workspace.selectConversation('node-1', conversation.id, {
         ...snapshot,
@@ -995,7 +1025,7 @@ describe('Web Conversation Workspace Service', () => {
     it('keeps a replacement at the same path when deletion finishes after a refresh', async () => {
       const response = deferred<unknown>();
       const replacement = { ...target, deleteRevision: 'rev-3' };
-      const workspace = service(
+      const workspace = writableService(
         vi
           .fn()
           .mockReturnValueOnce(response.promise)
@@ -1081,7 +1111,7 @@ describe('Web Conversation Workspace Service', () => {
       'keeps the current files unchanged after %s',
       async (failure) => {
         const error = new Error('Deletion failed');
-        const workspace = service(async () => {
+        const workspace = writableService(async () => {
           if (failure === 'request failure') throw error;
           return {
             deletedFileId: failure === 'wrong file ID' ? 'another-file' : target.id,
@@ -1102,7 +1132,7 @@ describe('Web Conversation Workspace Service', () => {
 
     it('does not apply a late deletion response to another selected conversation', async () => {
       const response = deferred<unknown>();
-      const workspace = service(async () => response.promise as never);
+      const workspace = writableService(async () => response.promise as never);
       workspace.selectConversation('node-1', conversation.id, initial as never);
       const deleting = workspace.deleteFile(target);
       workspace.selectConversation('node-2', 'conversation-2', {
@@ -1165,7 +1195,7 @@ describe('Web Conversation Workspace Service', () => {
 
   it('Attempts to cancel the temporary Node upload after its stream fails', async () => {
     const requests: Array<{ path: string; init?: RequestInit }> = [];
-    const workspace = service(
+    const workspace = writableService(
       async (path, init) => {
         recordRequest(requests, path, init);
         if (path.endsWith('/uploads/preflight'))
@@ -1223,7 +1253,7 @@ describe('Web Conversation Workspace Service', () => {
     const requests: Array<{ path: string; init?: RequestInit }> = [];
     const content = deferred<ArrayBuffer>();
     const reading = deferred<void>();
-    const workspace = service(async (path, init) => {
+    const workspace = writableService(async (path, init) => {
       recordRequest(requests, path, init);
       if (path.endsWith('/uploads/preflight'))
         return { files: [{ name: 'cancelled.txt', status: 'READY' }] } as never;

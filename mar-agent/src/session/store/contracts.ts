@@ -284,6 +284,10 @@ export interface SessionStore {
     sessionId: string,
     input: {
       readonly boundaryTurnId: string | null;
+      /** Publish into a separate JSONL home without exporting generated files. */
+      readonly isolatedTarget?: { readonly homeDirectory: string; readonly notice: string };
+      /** Opt in to model-visible history boundaries for shared workspaces. */
+      readonly forkNotice?: string;
       /** Exclude the named Turn, including any work still in progress. */
       readonly beforeTurn?: boolean;
       /** Cut within the named Turn at a durable reply or inserted input. */

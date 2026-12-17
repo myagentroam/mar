@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { MIN_NODE_BUSINESS_VERSION } from '../../packages/server-core/src/node-version.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 for (const supported of [false, true]) {
@@ -13,7 +12,7 @@ for (const supported of [false, true]) {
       true,
       undefined,
       undefined,
-      MIN_NODE_BUSINESS_VERSION
+      '0.16.0'
     );
     const session = {
       id: 'session-1',
@@ -84,7 +83,7 @@ for (const [locale, theme] of [
       true,
       undefined,
       undefined,
-      MIN_NODE_BUSINESS_VERSION
+      '0.16.0'
     );
     await page.addInitScript((language) => localStorage.setItem('mar.locale.v2', language), locale);
     const english = locale === 'en-US';

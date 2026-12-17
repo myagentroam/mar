@@ -143,7 +143,7 @@ describe('Node controlled relay contract', () => {
       });
       await receive('authenticate', { nodeId, credential });
       await receive('capabilities', capabilities(2));
-      expect(control.isNodeUpgradeOnly(nodeId)).toBe(false);
+      expect(control.nodeCapabilities(nodeId)).toBeDefined();
       expect(control.automationConnection(nodeId)).toBeUndefined();
       expect(workbenchNodeOperationSchema.safeParse('schedule.preview').success).toBe(false);
       await expect(
@@ -300,16 +300,6 @@ describe('Node controlled relay contract', () => {
       const relay = vi.spyOn(TerminalRelayService.prototype, 'disconnectNode');
       const direct = vi.spyOn(DirectTransferCoordinator.prototype, 'revokeNode');
       const terminalDirect = vi.spyOn(TerminalDirectCoordinator.prototype, 'revokeNode');
-      const pending = control.requestNode(
-        registered.nodeId,
-        'workspace.list',
-        {},
-        { userId: database.getAdmin().id, sessionHash: 'fixture' }
-      );
-      const rejected = expect(pending).rejects.toThrow('NODE_UPGRADE_REQUIRED');
-      await vi.waitFor(() =>
-        expect(sent.some((message) => message.type === 'node.request')).toBe(true)
-      );
       await receive('capabilities', {
         platform: 'linux',
         architecture: 'x64',
@@ -319,13 +309,12 @@ describe('Node controlled relay contract', () => {
         claudeCode: { available: false },
         marAgentRuntimeCredentials: { apiVersion: 1, websocket: true, httpVersions: ['1.1'] }
       });
-      expect(control.isNodeUpgradeOnly(registered.nodeId)).toBe(true);
-      expect(control.runtimeCredentialCapability(registered.nodeId)).toBeUndefined();
-      expect(relay).toHaveBeenCalledWith(registered.nodeId);
-      expect(direct).toHaveBeenCalledWith(registered.nodeId, 'DIRECT_NODE_OFFLINE');
-      expect(terminalDirect).toHaveBeenCalledWith(registered.nodeId, 'NODE_OFFLINE');
-      expect(runtimeCredentials.deactivateNodeConnection).toHaveBeenCalledWith(registered.nodeId);
-      await rejected;
+      expect(control.nodeCapabilities(registered.nodeId)).toBeDefined();
+      expect(control.nodeCapabilities(registered.nodeId)?.nodeAppVersion).toBe('0.11.36');
+      expect(relay).not.toHaveBeenCalled();
+      expect(direct).not.toHaveBeenCalled();
+      expect(terminalDirect).not.toHaveBeenCalled();
+      expect(runtimeCredentials.deactivateNodeConnection).not.toHaveBeenCalled();
     } finally {
       control.close();
       database.close();

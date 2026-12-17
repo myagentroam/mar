@@ -3,6 +3,7 @@ import { createLongTextAttachment, isLongComposerPaste } from './composer-paste-
 
 export function createComposerAttachmentInputService(options: {
   readonly canAcceptFiles: () => boolean;
+  readonly targetKey?: () => string;
   readonly addFiles: (files: Iterable<File>) => void;
   readonly confirmDrop?: (files: readonly File[]) => boolean | Promise<boolean>;
   readonly rejectDirectory: () => void;
@@ -10,8 +11,21 @@ export function createComposerAttachmentInputService(options: {
 }) {
   const drag = createComposerAttachmentDragTracker(options.setDragging);
 
+  // Capture before opening a picker, reading the clipboard or awaiting confirmation.
+  // Reopening another writable target must not transfer the original files to it.
+  function target() {
+    return options.canAcceptFiles() ? (options.targetKey?.() ?? '') : undefined;
+  }
+  function isCurrent(owner: string | undefined) {
+    return owner !== undefined && owner === target();
+  }
+  function accept(owner: string | undefined, files: Iterable<File>) {
+    if (isCurrent(owner)) options.addFiles(files);
+  }
+
   function onPaste(event: ClipboardEvent): void {
-    if (!options.canAcceptFiles()) return;
+    const owner = target();
+    if (owner === undefined) return;
     const clipboardItems = [...(event.clipboardData?.items ?? [])];
     const itemFiles = clipboardItems
       .filter((item) => item.kind === 'file')
@@ -21,13 +35,13 @@ export function createComposerAttachmentInputService(options: {
     // File metadata alone must not cancel the browser's native text edit and undo.
     if (files.length > 0) {
       event.preventDefault();
-      options.addFiles(files);
+      accept(owner, files);
       return;
     }
     const text = event.clipboardData?.getData('text/plain');
     if (text !== undefined && isLongComposerPaste(text)) {
       event.preventDefault();
-      options.addFiles([createLongTextAttachment(text)]);
+      accept(owner, [createLongTextAttachment(text)]);
     }
   }
 
@@ -42,18 +56,30 @@ export function createComposerAttachmentInputService(options: {
 
   async function onDrop(event: DragEvent): Promise<void> {
     drag.reset();
-    if (!options.canAcceptFiles()) return;
+    const owner = target();
+    if (owner === undefined) return;
     if (hasDraggedDirectory(event.dataTransfer)) {
       options.rejectDirectory();
       return;
     }
     const files = [...(event.dataTransfer?.files ?? [])];
     if (files.length === 0) return;
-    if (!(await (options.confirmDrop?.(files) ?? true)) || !options.canAcceptFiles()) return;
-    options.addFiles(files);
+    if (options.confirmDrop && !(await options.confirmDrop(files))) return;
+    accept(owner, files);
   }
 
-  return { onPaste, onDragEnter, onDragLeave, onDrop };
+  function bindings() {
+    const owner = target();
+    return {
+      attachmentTarget: owner,
+      onAttachText: (files: Iterable<File>) => accept(owner, files),
+      onPaste,
+      onDragenter: onDragEnter,
+      onDragleave: onDragLeave,
+      onDrop
+    };
+  }
+  return { onPaste, onDragEnter, onDragLeave, onDrop, bindings, target, isCurrent };
 }
 
 function hasDraggedFiles(dataTransfer: DataTransfer | null): boolean {

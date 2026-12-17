@@ -98,8 +98,7 @@ export function registerNodeRoutes(input: {
             secretManageable: await resources.canManageNodeSecrets(user.userId, node.id),
             upgradeAvailability: await nodeUpgrades.availability(
               projection.nodeAppVersion,
-              projection.metadata?.supervisedUpgrade === true,
-              nodeControl.isNodeUpgradeOnly(node.id)
+              projection.metadata?.supervisedUpgrade === true
             )
           };
         })

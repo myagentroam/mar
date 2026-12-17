@@ -28,7 +28,7 @@ export function createConversationFileService(options: {
     onProgress: (offset: number) => void
   ) => Promise<void>;
   readonly requireContext: () => FileTarget;
-  readonly templateChanging: () => boolean;
+  readonly requireWriteContext: () => FileTarget;
   readonly removeFile: (target: FileTarget, file: ConversationFileProjection) => void;
   readonly acceptFile: (target: FileTarget, file: ConversationFileProjection) => void;
 }) {
@@ -54,8 +54,7 @@ export function createConversationFileService(options: {
     file: ConversationFileProjection
   ): Promise<ConversationFileDeleteResult> {
     const { id: fileId, deleteRevision } = file;
-    const context = options.requireContext();
-    if (options.templateChanging()) throw new Error('CONVERSATION_STATE_INVALID');
+    const context = options.requireWriteContext();
     if (!deleteRevision) throw new Error('CONVERSATION_FILE_CONFLICT');
     const parsed = conversationFileDeleteResultSchema.safeParse(
       await options.request<unknown>(
@@ -104,14 +103,13 @@ export function createConversationFileService(options: {
     signal?: AbortSignal,
     purpose: ConversationUploadPurpose = 'CONVERSATION_FILE'
   ): Promise<ConversationUpload> {
-    const context = options.requireContext();
+    const context = options.requireWriteContext();
     const lifetime = uploads;
     const bodySignal =
       signal === undefined ? lifetime.signal : AbortSignal.any([signal, lifetime.signal]);
     const requireCurrent = () => {
       lifetime.signal.throwIfAborted();
     };
-    if (options.templateChanging()) throw new Error('CONVERSATION_STATE_INVALID');
     const mimeType = file.type.trim() || 'application/octet-stream';
     signal?.throwIfAborted();
     const preflight = conversationUploadPreflightResultSchema.safeParse(

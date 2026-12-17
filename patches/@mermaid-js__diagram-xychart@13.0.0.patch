@@ -1,0 +1,267 @@
+diff --git a/dist/layout/axis.js b/dist/layout/axis.js
+--- a/dist/layout/axis.js
++++ b/dist/layout/axis.js
+@@ -1,4 +1,4 @@
+ import { XYCHART_METRICS } from "./metrics.js";
+-import { bandScale, linearScale, ticks as d3Ticks } from "./scale.js";
++import { linearScale, ticks as d3Ticks } from "./scale.js";
+ import { place } from "./text.js";
+ const { maxOuterPadding, barToTick, tickCount, initialAxisLength } = XYCHART_METRICS;
+@@ -77,6 +77,6 @@
+     }
+     /** The coordinate of `value` along the axis; the range start for one the axis does not have. */
+-    scale(value) {
+-        return this.scaleOf(value);
++    scale(value, index) {
++        return this.scaleOf(value, index);
+     }
+     rescale() {
+@@ -84,6 +84,7 @@
+         const { data } = this.input;
+         if (data.kind === 'band') {
+-            const s = bandScale(data.categories, range);
+-            this.scaleOf = (v) => s(String(v)) ?? range[0];
++            // Category labels may repeat. Ticks and plot data share the same ordinal index.
++            const at = linearScale([0, data.categories.length - 1], range);
++            this.scaleOf = (_, index) => at(index);
+         }
+         else {
+@@ -248,5 +249,5 @@
+         }
+         const ticks = values.map((value, i) => {
+-            const at = this.scale(value);
++            const at = this.scale(value, i);
+             return {
+                 value,
+diff --git a/dist/parser/parser.js b/dist/parser/parser.js
+--- a/dist/parser/parser.js
++++ b/dist/parser/parser.js
+@@ -486,6 +486,4 @@
+     let yAst;
+     const plots = [];
+-    /** The last `x-axis` that set data: the final x axis's. */
+-    let lastX;
+     for (const n of nodes) {
+         if (n.type === 'Header') {
+@@ -501,26 +499,16 @@
+         else if (n.type === 'Axis')
+             axisStatement(b, n);
+-        else {
+-            const points = n.points.map((p) => ({ value: Number(p.value), label: p.label ?? '' }));
+-            b.addPlot(n.kind, n.name?.text ?? '', points);
+-            plots.push(n);
+-        }
+-        if (n.type === 'Axis' && n.axis === 'x') {
+-            xAst = n.id;
+-            if (n.categories || n.data)
+-                lastX = n;
+-        }
+-        else if (n.type === 'Axis')
+-            yAst = n.id;
+-    }
+-    // Plots read against other x data: only a later `x-axis` with data (`lastX`) changes it.
+-    const off = b.plotsOffAxis();
+-    if (lastX && off.length > 0) {
+-        st.diagnostics.warning(XYCHART_PLOT_BEFORE_AXIS, 'Plots before this `x-axis` keep the x positions they had without it (on categories they are drawn at the start of the axis); put the `x-axis` before the plots.', lastX.range, {
+-            related: off.map((i) => ({
+-                message: `Plot ${i + 1} comes before the \`x-axis\`.`,
+-                range: plots[i]?.range ?? lastX.range,
+-            })),
+-        });
++        else plots.push(n);
++        if (n.type === 'Axis' && n.axis === 'x') xAst = n.id;
++        else if (n.type === 'Axis') yAst = n.id;
++    }
++    // Bind plots to the final axes once. Without an explicit range, shorter bar
++    // series use the same ordinal positions rather than stretching to both ends.
++    const ordinal = !b.hasX && plots.some(p => p.kind === 'bar');
++    if (ordinal) b.setXAxisRange(1, plots.reduce((n, p) => Math.max(n, p.points.length), 1));
++    for (const n of plots) {
++        const points = n.points.map((p) => ({ value: Number(p.value), label: p.label ?? '' }));
++        const plot = b.addPlot(n.kind, n.name?.text ?? '', points);
++        if (ordinal) plot.data.forEach((d, i) => { d.x = String(i + 1); });
+     }
+     const model = {
+diff --git a/dist/layout/layout.js b/dist/layout/layout.js
+--- a/dist/layout/layout.js
++++ b/dist/layout/layout.js
+@@ -8,5 +8,5 @@
+ import { place, textMeasure } from "./text.js";
+ import { Legend } from "./legend.js";
+-import { clamp, finiteValue, spansZero, visitDrawn } from "./walk.js";
++import { clamp, finiteValue, visitDrawn } from "./walk.js";
+ export const XYCHART_MISSING_VALUE = 'XYCHART_MISSING_VALUE';
+ export const XYCHART_EMPTY_RANGE = 'XYCHART_EMPTY_RANGE';
+@@ -36,4 +36,10 @@
+         domain: [finiteValue(model.yAxis.min), finiteValue(model.yAxis.max)],
+     };
++    // Only inferred domains expand to include the zero baseline.
++    if (!model.yAxis.explicit && model.plots.some(p => p.kind === 'bar')) {
++        yData.domain[0] = Math.min(0, yData.domain[0]);
++        yData.domain[1] = Math.max(0, yData.domain[1]);
++        if (yData.domain[0] === yData.domain[1]) yData.domain[1] = 1;
++    }
+     const emptyAxes = [
+         ...(xData.kind === 'linear' && xData.domain[0] === xData.domain[1] ? [x.ast] : []),
+@@ -69,5 +75,4 @@
+         options,
+         horizontal,
+-        fromZero: spansZero(yData.domain),
+         yInverted: yData.domain[0] > yData.domain[1],
+         family,
+@@ -202,17 +207,11 @@
+ }
+ /**
+- * v12 `BarPlot` (`plot/barPlot.ts`): bars `0.95 · min(2 · outerPadding, tickDistance)` wide,
+- * from the plot's bottom (vertical) or left edge (horizontal) to the value. A bar is held inside
+- * the plot box: its value end at the box's edge, and its sides cut there (a plot written before
+- * its `x-axis` can sit past a linear range, D386). A missing value draws no bar.
++ * Split the original band among bar series only. Clamp zero to the axis range, not
++ * the padded plot edge, so a zero value has zero length even on a truncated axis.
+  */
+-function barPlot(plot, box, { xAxis, yAxis }, horizontal, fromZero, missing) {
+-    const size = Math.min(xAxis.outerPadding() * 2, xAxis.tickDistance()) * (1 - barPadding);
++function barPlot(plot, box, { yAxis }, horizontal, missing, group, ordinal) {
+     const right = box.x + box.width;
+     const bottom = box.y + box.height;
+-    const axisEdge = horizontal ? box.x : bottom;
+-    const base = fromZero
+-        ? clamp(yAxis.scale(0), horizontal ? box.x : box.y, horizontal ? right : bottom)
+-        : axisEdge;
++    const base = clamp(yAxis.scale(0), ...yAxis.paddedRange());
+     const bars = [];
+     plot.data.forEach((d, datum) => {
+@@ -222,12 +221,15 @@
+         }
+         const value = finiteValue(d.y);
+-        const lo = xAxis.scale(d.x) - size / 2;
++        const center = group.center(d.x, datum);
++        const step = group.steps.get(center);
++        const size = group.count > 1 ? step * 0.92 : step;
++        const lo = center + (ordinal - (group.count - 1) / 2) * step - size / 2;
+         if (horizontal) {
+-            const end = clamp(yAxis.scale(value), box.x, right);
++            const end = clamp(yAxis.scale(value), ...yAxis.paddedRange());
+             const [y, height] = within(lo, size, box.y, bottom);
+             bars.push({ datum, value, x: Math.min(base, end), y, width: Math.abs(end - base), height });
+         }
+         else {
+-            const end = clamp(yAxis.scale(value), box.y, bottom);
++            const end = clamp(yAxis.scale(value), ...yAxis.paddedRange());
+             const [x, width] = within(lo, size, box.x, right);
+             bars.push({ datum, value, x, y: Math.min(base, end), width, height: Math.abs(base - end) });
+@@ -361,5 +363,5 @@
+             return undefined;
+         }
+-        const along = xAxis.scale(d.x);
++        const along = xAxis.scale(d.x, datum);
+         const across = yAxis.scale(finiteValue(d.y));
+         return horizontal ? { datum, x: across, y: along } : { datum, x: along, y: across };
+@@ -393,5 +395,5 @@
+ /** Builds bar and line plots, then attaches bar data labels and line point labels (D748, D857). */
+ function buildPlots(plots, ctx) {
+-    const { plot, axes, options, horizontal, fromZero, yInverted, family, texts, missing } = ctx;
++    const { plot, axes, options, horizontal, yInverted, family, texts, missing } = ctx;
+     const pointLabels = {
+         font: { family, size: pointLabelFontSize, weight: NORMAL_WEIGHT },
+@@ -402,7 +404,26 @@
+     const pendingPoints = new Map();
+     const initialPointBoxes = [];
++    const bars = plots.filter(p => p.kind === 'bar');
++    // The implicit axis may be set by a longer line. On explicit numeric axes,
++    // unequal sample counts interleave. Bound each band by its nearest neighbor
++    // across all bars, treating coordinates equal at SVG precision as one group.
++    const axis = axes.xAxis;
++    const center = (x, i) => Math.round(axis.scale(x, i) * 100) / 100;
++    const steps = new Map();
++    for (const p of bars) {
++        p.data.forEach((d, i) => { if (d.y !== undefined) steps.set(center(d.x, i), 0); });
++    }
++    const positions = [...steps.keys()].sort((a, b) => a - b);
++    const maxBand = Math.min(axis.outerPadding() * 2, axis.tickDistance());
++    positions.forEach((x, i) => {
++        const before = x - (positions[i - 1] ?? -Infinity);
++        const after = (positions[i + 1] ?? Infinity) - x;
++        steps.set(x, Math.min(maxBand, before, after) * (1 - barPadding) / bars.length);
++    });
++    const group = { center, steps, count: bars.length };
++    let ordinal = 0;
+     const rawPlots = plots.map((p, index) => {
+         if (p.kind === 'bar')
+-            return barPlot(p, plot, axes, horizontal, fromZero, missing);
++            return barPlot(p, plot, axes, horizontal, missing, group, ordinal++);
+         const built = linePlot(p, plot, axes, horizontal, pointLabels, missing);
+         lines.push(...built.obstacles);
+@@ -418,5 +439,4 @@
+             options,
+             horizontal,
+-            fromZero,
+             yInverted,
+             plot,
+@@ -468,7 +488,13 @@
+ }
+ function withDataLabels(plots, ctx) {
+-    const { options, horizontal, fromZero, yInverted, plot, lines, initialPointBoxes, family, texts, } = ctx;
++    const { options, horizontal, yInverted, plot, lines, initialPointBoxes, family, texts, } = ctx;
+     const fitted = plots.map((p) => (p.kind === 'bar' ? fittedLabels(p, horizontal) : []));
+     const allFitted = fitted.flat();
++    // Preserve exact values for narrow bars without shrinking every other label.
++    plots.forEach((p, i) => {
++        if (p.kind !== 'bar') return;
++        const visible = new Set(fitted[i].map(item => item.bar));
++        for (const b of p.bars) if (!visible.has(b)) b.title = String(b.value);
++    });
+     if (allFitted.length === 0)
+         return [...plots];
+@@ -477,5 +503,5 @@
+     const raw = pool.reduce((min, item) => Math.min(min, item.size), Infinity);
+     const cap = Math.max(1, Math.floor(options.yAxis.labelFontSize));
+-    const size = Math.min(raw, cap);
++    const size = Math.min(Math.max(12, raw), cap);
+     const font = { family, size, weight: NORMAL_WEIGHT };
+     const preferOutside = options.showDataLabelOutsideBar;
+@@ -500,5 +526,5 @@
+                 bar,
+                 horizontal,
+-                tipReversed: fromZero && (yInverted ? bar.value > 0 : bar.value < 0),
++                tipReversed: yInverted ? bar.value > 0 : bar.value < 0,
+                 preferOutside,
+                 forceOutside: !preferOutside && itemSize < size,
+@@ -518,5 +544,5 @@
+     const margin = dataLabelMargin;
+     return layout.bars
+-        .filter((b) => b.width > 0 && b.height > 0)
++        .filter((b) => (horizontal ? b.height : b.width) > 0)
+         .map((bar) => {
+         const text = String(bar.value);
+@@ -533,5 +559,5 @@
+         return { bar, text, size: Math.floor(fitted), crossSize: Math.floor(crossStart) };
+     })
+-        .filter((item) => item.size > 0);
++        .filter((item) => item.crossSize >= 12);
+ }
+ /**
+diff --git a/dist/render/render.js b/dist/render/render.js
+--- a/dist/render/render.js
++++ b/dist/render/render.js
+@@ -118,6 +118,6 @@
+     const id = plot.ast;
+     w.open('g', { class: `bar-plot-${plot.index}`, 'data-ast': id });
+-    for (const b of plot.bars)
+-        w.leaf('rect', {
++    for (const b of plot.bars) {
++        w.open('rect', {
+             x: b.x,
+             y: b.y,
+@@ -130,4 +130,11 @@
+             'data-id': id,
+         });
++        if (b.title !== undefined) {
++            w.open('title', {});
++            w.text(b.title);
++            w.close();
++        }
++        w.close();
++    }
+     // The layout chooses each data label's baseline (`hanging` inside a vertical bar,
+     // `withDataLabels`) and per-label `outside` flag when collision avoidance flips it (D749).

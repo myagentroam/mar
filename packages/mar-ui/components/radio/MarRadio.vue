@@ -71,8 +71,10 @@ input {
     border-radius: 50%;
     background: transparent content-box;
   }
-  .mar-ui-radio:not(.mar-ui-radio--button):hover input:enabled:not(:checked) {
-    border-color: color-mix(in srgb, var(--mar-ui-border-medium) 45%, var(--mar-ui-text-muted));
+  @media (hover: hover) {
+    .mar-ui-radio:not(.mar-ui-radio--button):hover input:enabled:not(:checked) {
+      border-color: color-mix(in srgb, var(--mar-ui-border-medium) 45%, var(--mar-ui-text-muted));
+    }
   }
   .mar-ui-radio:not(.mar-ui-radio--button) input:checked {
     border-color: var(--mar-ui-control-primary-bg);

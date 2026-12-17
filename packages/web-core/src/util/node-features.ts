@@ -7,16 +7,12 @@ export interface NodeFeatureVersionRange {
 
 /** Reserved example only; business code must register and query real post-baseline features. */
 export const FEATURE_DEMO = '__feature-demo__';
-export const SESSION_ASIDE = 'sessionAside';
-export const BROWSER_ELEMENT_PICK = 'browserElementPick';
 export const QUICK_OPEN_SESSION_SEARCH = 'quickOpenSessionSearch';
 export const SESSION_HISTORY_SEARCH = 'sessionHistorySearch';
 export const SCOPED_SESSION_HISTORY_SEARCH = 'scopedSessionHistorySearch';
 
 export const NODE_FEATURES: Readonly<Record<string, NodeFeatureVersionRange>> = {
   [FEATURE_DEMO]: { introducedIn: '0.9.119' },
-  [SESSION_ASIDE]: { introducedIn: '0.11.69' },
-  [BROWSER_ELEMENT_PICK]: { introducedIn: '0.15.36' },
   [QUICK_OPEN_SESSION_SEARCH]: { introducedIn: '0.16.37' },
   [SESSION_HISTORY_SEARCH]: { introducedIn: '0.16.25' },
   [SCOPED_SESSION_HISTORY_SEARCH]: { introducedIn: '0.16.28' }
@@ -59,24 +55,4 @@ export function isNodeVersionInFeatureRange(
 export function supportsNodeFeature(nodeAppVersion: string, feature: string): boolean {
   const range = NODE_FEATURES[feature as NodeFeature];
   return range !== undefined && isNodeVersionInFeatureRange(nodeAppVersion, range);
-}
-
-export function supportsSessionAside(
-  nodeAppVersion: string | undefined,
-  capability: { readonly apiVersion: number } | undefined
-): boolean {
-  return (
-    nodeAppVersion !== undefined &&
-    capability?.apiVersion === 1 &&
-    supportsNodeFeature(nodeAppVersion, SESSION_ASIDE)
-  );
-}
-
-export function supportsBrowserElementPick(
-  version: string | undefined,
-  offered: true | undefined
-): boolean {
-  return (
-    offered === true && version !== undefined && supportsNodeFeature(version, BROWSER_ELEMENT_PICK)
-  );
 }

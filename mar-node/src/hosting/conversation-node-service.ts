@@ -20,6 +20,7 @@ import {
   readConversationFileRange,
   withConversationFileSource
 } from './conversation-file-reader.js';
+import { copyConversationPreferences } from './conversation-preferences.js';
 import { ConversationUploads } from './conversation-uploads.js';
 import { ConversationRuns, type HostedProcessResources } from './conversation-runs.js';
 import { ConversationFileOperations } from './conversation-file-operations.js';
@@ -52,6 +53,7 @@ import {
   conversationConfigUpdateInputSchema,
   conversationTemplateSwitchInputSchema,
   conversationCreateInputSchema,
+  type ConversationCreateInput,
   conversationDeleteResultSchema,
   conversationFileDeleteInputSchema,
   conversationFileDeleteResultSchema,
@@ -379,28 +381,68 @@ export class ConversationNodeService {
         throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
       return this.snapshot(payload.userId, existing.id, models);
     }
-    const operation = this.createConversation(
-      payload.userId,
-      input.clientRequestId,
-      template,
-      models,
-      input.modelId,
-      payload.runtimeScopeId
-    );
+    const create = (source?: ConversationManifest) =>
+      this.createConversation(
+        payload.userId,
+        input,
+        template,
+        models,
+        payload.runtimeScopeId,
+        source
+      );
+    const { fork } = input;
+    let operation: Promise<unknown>;
+    if (fork) {
+      const source = this.requireWritableConversation(payload.userId, fork.conversationId);
+      if (source.templateId !== template.id) throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
+      if (this.runs.activity(source.id).status !== 'IDLE' || this.runs.busy(source.id))
+        throw new Error('CONVERSATION_RUN_ACTIVE');
+      operation = this.withConversationChange(source.id, () => create(source));
+    } else operation = create();
     this.pendingCreates.set(key, operation);
     void operation.finally(() => this.pendingCreates.delete(key)).catch(() => undefined);
     return operation;
   }
 
+  // Resolve opaque history identities inside the source lock. Clients never supply SDK paths or cuts.
+  private async resolveFork(
+    userId: number,
+    source: ConversationManifest,
+    target: NonNullable<ConversationCreateInput['fork']>
+  ) {
+    const paths = this.options.store.pathsForConversation(userId, source.id);
+    const turn = await this.findHistoryTurn(source, paths, target.turnId);
+    const item = turn?.items.find((candidate) => candidate.id === target.itemId);
+    if (
+      !turn?.rewind ||
+      !terminalHostedTurnStatus(turn.status) ||
+      item?.status !== 'COMPLETED' ||
+      (item.kind !== 'user_message' && item.kind !== 'assistant_message')
+    )
+      throw new Error('CONVERSATION_INPUT_INVALID');
+    return {
+      filesDirectory: paths.filesDirectory,
+      fork: {
+        homeDirectory: paths.homeDirectory,
+        sessionId: source.sessionId,
+        boundaryTurnId: turn.rewind.after,
+        beforeTurn: item.kind === 'user_message'
+      }
+    };
+  }
+
   private async createConversation(
     userId: number,
-    clientRequestId: string,
+    input: ConversationCreateInput,
     template: ConversationTemplateSummary,
     models: readonly MarAgentRuntimeModelConfiguration[],
-    requestedModelId?: string,
-    runtimeScopeId?: string
+    runtimeScopeId?: string,
+    source?: ConversationManifest
   ): Promise<unknown> {
+    const { clientRequestId, modelId: requestedModelId } = input;
     await this.options.assertCanCreate?.();
+    const branch =
+      source && input.fork ? await this.resolveFork(userId, source, input.fork) : undefined;
     const version = await this.templates.loadTemplateVersion(
       template.currentVersionId!,
       template.id
@@ -421,10 +463,13 @@ export class ConversationNodeService {
     );
     let sessionId: string | undefined;
     try {
+      if (branch)
+        await copyConversationPreferences(branch.filesDirectory, prepared.paths.filesDirectory);
       const scratch = await this.options.store.prepareScratch(prepared);
       const pathMounts = this.templates.pathMounts(prepared.paths, version, scratch);
       const processExecutor = this.templates.processExecutor(prepared.paths, version, scratch);
       const session = await this.options.runtime.createSession({
+        ...(branch ? { fork: branch.fork } : {}),
         conversationId,
         homeDirectory: prepared.paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,
@@ -458,7 +503,7 @@ export class ConversationNodeService {
           maxBytes: version.draft.quotas.maxStorageBytes
         }
       };
-      const persisted = await this.options.store.createConversation(manifest, userId);
+      const persisted = await this.options.store.createConversation(manifest, userId, source?.id);
       if (persisted.id !== conversationId) {
         await this.options.runtime
           .releaseSession({
@@ -932,15 +977,9 @@ export class ConversationNodeService {
       return Promise.reject(new Error('CONVERSATION_STATE_INVALID'));
     if (this.runs.activity(conversation.id).status !== 'IDLE' || this.runs.busy(conversation.id))
       return Promise.reject(new Error('CONVERSATION_RUN_ACTIVE'));
-    const operation = this.rollbackConversation(payload, conversation, input);
-    this.historyMutations.set(conversation.id, operation);
-    void operation
-      .finally(() => {
-        if (this.historyMutations.get(conversation.id) === operation)
-          this.historyMutations.delete(conversation.id);
-      })
-      .catch(() => undefined);
-    return operation;
+    return this.withConversationChange(conversation.id, () =>
+      this.rollbackConversation(payload, conversation, input)
+    );
   }
 
   private async rollbackConversation(

@@ -2069,10 +2069,11 @@ test('Hosted send shows Watch messages immediately but gives sending status prio
 });
 
 for (const theme of ['daylight', 'dark']) {
-  test(`Restored conversation keeps the normal composer surface while syncing in ${theme}`, async ({
+  test(`Restored conversation stays editable during background refresh in ${theme}`, async ({
     page
   }, testInfo) => {
-    const snapshot = {
+    const cachedMessage = 'Retained message';
+    const snapshot = conversationSnapshotSchema.parse({
       nodeAppVersion: '0.11.31',
       conversation: {
         id: 'conversation-1',
@@ -2095,13 +2096,15 @@ for (const theme of ['daylight', 'dark']) {
       },
       template,
       run: null,
-      turns: [],
+      turns: [conversationHistoryTurn('session-1', cachedMessage)],
       historyNextCursor: null,
       files: [],
       models,
       error: null,
       snapshotSequence: 1
-    };
+    });
+    let initialWatches = 0;
+    const sent: string[] = [];
     let releaseWatch!: () => void;
     const pending = new Promise<void>((resolve) => {
       releaseWatch = resolve;
@@ -2109,9 +2112,21 @@ for (const theme of ['daylight', 'dark']) {
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/api/hosted-template-fixture/current') return route.fulfill({ json: snapshot });
+      if (path === '/api/conversations')
+        return route.fulfill({ json: makeConversationDirectoryPage([snapshot.conversation]) });
+      if (path === '/api/conversation-projects')
+        return route.fulfill({ json: { items: [], nextCursor: null } });
+      if (path.endsWith('/messages')) {
+        sent.push(route.request().postDataJSON().prompt);
+        return route.fulfill({
+          json: { conversation: snapshot.conversation, queueItemId: 'queued' }
+        });
+      }
       if (path.endsWith('/watch')) {
-        await pending;
+        if (route.request().method() === 'DELETE') return route.fulfill({ json: {} });
         const body = route.request().postDataJSON();
+        if (body.mode === 'initial') initialWatches++;
+        await pending;
         return route.fulfill({
           json: {
             accepted: true,
@@ -2124,41 +2139,70 @@ for (const theme of ['daylight', 'dark']) {
       return route.fulfill({ status: 404, json: {} });
     });
     await page.goto(
-      `${fixture.url}conversation-entry.html?existing=1&watch-pending=1&theme=${theme}`
+      `${fixture.url}conversation-entry.html?existing=1&workspace-page=1&watch-pending=1&theme=${theme}`
     );
+    const message = page.locator('.conversation-scroll').getByText(cachedMessage, { exact: true });
     const shell = page.locator('.composer-shell');
     const input = page.locator('.composer-input');
     const activity = page.locator('.composer-working');
     const activityColor = theme === 'daylight' ? 'rgb(0, 95, 214)' : 'rgb(77, 163, 255)';
+    const send = page.locator('.conversation-send-button');
     let before: { backgroundColor: string; borderColor: string };
     try {
-      await expect(activity).toContainText('Syncing');
-      await expect(activity).toHaveCSS('color', activityColor);
-      await expect(page.locator('.composer-busy-indicator')).toHaveCSS('color', activityColor);
-      await expect(page.locator('.conversation-syncing')).toHaveCount(1);
-      await expect(input).toHaveAttribute('readonly', '');
+      await expect(message).toBeInViewport();
+      await expect(
+        page.locator('.conversation-loading-initial, .conversation-reload, .readonly-alert')
+      ).toHaveCount(0);
+      await expect(input).toBeEditable();
+      await expect(activity).toHaveCount(0);
       before = await shell.evaluate((element) => {
         const { backgroundColor, borderColor } = getComputedStyle(element);
         return { backgroundColor, borderColor };
       });
-      await input.focus();
+      await input.fill('Keep this draft');
+      await expect(send).toBeDisabled();
+      const clipboardReads = await page.evaluateHandle(() => {
+        let count = 0;
+        navigator.clipboard.readText = async () => {
+          count++;
+          return 'Do not upload while waiting';
+        };
+        return () => count;
+      });
+      await input.press('Control+Alt+KeyV');
+      expect(await clipboardReads.evaluate((reads) => reads())).toBe(0);
+      await page.locator('.conversation-file-input').setInputFiles({
+        name: 'late.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('late picker result')
+      });
+      await expect(page.locator('.conversation-attachments')).toHaveCount(0);
+      await input.press('Enter');
+      await expect(input).toHaveValue('Keep this draft');
+      expect(sent).toEqual([]);
       await expect(input).toBeFocused();
       await expect(shell).toHaveCSS('border-top-color', activityColor);
-      await expect(activity).toHaveCSS('border-top-color', activityColor);
       await page.locator('.composer').screenshot({
-        path: testInfo.outputPath('composer-syncing.png'),
+        path: testInfo.outputPath('composer-refresh.png'),
         animations: 'disabled'
       });
     } finally {
       releaseWatch();
     }
-    await expect(page.locator('.conversation-syncing')).toHaveCount(0);
+    await expect(send).toBeEnabled();
+    await expect(message).toBeInViewport();
+    expect(initialWatches).toBe(1);
+    await expect(input).toHaveValue('Keep this draft');
+    expect(sent).toEqual([]);
     await expect(input).not.toHaveAttribute('readonly', '');
     await expect(input).toBeFocused();
     await expect(shell).toHaveCSS('border-top-color', activityColor);
     await input.blur();
     await expect(shell).toHaveCSS('background-color', before.backgroundColor);
     await expect(shell).toHaveCSS('border-color', before.borderColor);
+    await send.click();
+    await expect(input).toHaveValue('');
+    expect(sent).toEqual(['Keep this draft']);
   });
 }
 
@@ -2268,22 +2312,30 @@ for (const [width, theme, cached] of [
       );
       const loading = scroll.getByRole('status', { name: 'Loading conversation history…' });
       const indicator = loading.locator('.mar-busy-indicator');
-      await expect(loading).toHaveClass(/mar-page-loading-state/);
-      await expectHostedReadRing(indicator, 1.25);
-      const viewport = (await scroll.boundingBox())!;
-      const spinner = (await indicator.boundingBox())!;
-      expect(
-        Math.abs(spinner.x + spinner.width / 2 - viewport.x - viewport.width / 2)
-      ).toBeLessThan(1);
-      expect(
-        Math.abs(spinner.y + spinner.height / 2 - viewport.y - viewport.height / 2)
-      ).toBeLessThan(1);
+      if (cached) {
+        await expect(page.locator('.composer-input')).toBeEditable();
+        await expect(page.locator('.files-drop-target')).toBeDisabled();
+        await expect(loading).toHaveCount(0);
+        await expect(page.locator('.composer-working')).toHaveCount(0);
+      } else {
+        await expect(loading).toHaveClass(/mar-page-loading-state/);
+        await expectHostedReadRing(indicator, 1.25);
+        const viewport = (await scroll.boundingBox())!;
+        const spinner = (await indicator.boundingBox())!;
+        expect(
+          Math.abs(spinner.x + spinner.width / 2 - viewport.x - viewport.width / 2)
+        ).toBeLessThan(1);
+        expect(
+          Math.abs(spinner.y + spinner.height / 2 - viewport.y - viewport.height / 2)
+        ).toBeLessThan(1);
+      }
     } finally {
       releaseInitial();
     }
     const retry = page.locator('.conversation-reload');
     await expect(retry).toHaveText('Failed to load. Retry');
     await expect(retry).toHaveAttribute('aria-description', /hosted-watch-request/);
+    if (cached) await expect(page.locator('.composer-input')).not.toBeEditable();
     await expect(page.locator('.mar-message')).toHaveCount(0);
     async function expectRetryCentered() {
       await expect
@@ -2319,6 +2371,7 @@ for (const [width, theme, cached] of [
       releaseRetry();
     }
     await expect(retry).toHaveCount(0);
+    await expect(page.locator('.files-drop-target')).toBeEnabled();
     await expect(page.locator('.composer-input')).not.toHaveAttribute('readonly', '');
     await expect(page.locator('.mar-message')).toHaveCount(0);
     const earlier = scroll.getByRole('status', { name: 'Loading earlier messages…' });

@@ -539,7 +539,14 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
               beforeTurn: true
             }
           : { boundaryTurnId: boundary };
-      return (await catalog.fork(session.externalSessionId, { ...target, title })).id;
+      return (
+        await catalog.fork(session.externalSessionId, {
+          ...target,
+          title,
+          forkNotice:
+            'This conversation was forked from another conversation.\nThe preceding messages are inherited history.'
+        })
+      ).id;
     } catch (error) {
       if (error instanceof AgentError) throw new Error(error.code, { cause: error });
       throw error;
@@ -792,6 +799,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       let nextCursor: string | undefined;
       let pruned = false;
       const entryPages: AgentSessionHistoryEntry[][] = [];
+      const forkAfterTurnIds = new Set<string | null>();
       const turnIds = new Set<string>();
       do {
         const page = await catalog.history(session.externalSessionId, {
@@ -800,6 +808,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
         });
         pruned ||= page.pruned === true;
         entryPages.push(page.entries);
+        for (const id of page.forkAfterTurnIds ?? []) forkAfterTurnIds.add(id);
         for (const entry of page.entries) {
           const turnId = entry.kind === 'user' ? entry.turnId : entry.event.turnId;
           if (turnId !== undefined) turnIds.add(turnId);
@@ -809,6 +818,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       } while (turnIds.size <= limit && nextCursor !== undefined);
       const entries = entryPages.toReversed().flat();
       const turns = projectMarAgentHistory(session, entries, {
+        forkAfterTurnIds,
         registerInputImages: (entry) => this.registerInputImages(session, entry),
         registerGeneratedImages: (nativeSessionId, images) =>
           this.registerGeneratedImages(session, nativeSessionId, images)

@@ -74,8 +74,8 @@ for (const [width, theme] of [
       const first = tabs.first();
       const last = tabs.last();
       await expect(first).toHaveAttribute('aria-selected', 'true');
-      const expectedHeight = 26;
-      const expectedFontSize = '12px';
+      const expectedHeight = width < 768 ? 32 : 26;
+      const expectedFontSize = width < 768 ? '13px' : '12px';
       const selected = await list.evaluate((list) => {
         const probe = document.createElement('span');
         list.append(probe);

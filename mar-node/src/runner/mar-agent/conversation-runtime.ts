@@ -25,7 +25,6 @@ import {
   type AgentSessionCatalog,
   type ToolExecutionResult
 } from '@myagentroam/agent';
-import type { NodeAgentSession } from '../../session/contracts.js';
 import type { NativeTranscriptImageAttachment } from '../../native-transcript-model.js';
 import type { NodeConversationTurn } from '../../runtime-model.js';
 import {
@@ -204,6 +203,28 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
   async createSession(
     input: ConversationRuntimeSessionInput
   ): Promise<{ readonly sessionId: string }> {
+    if (input.fork) {
+      const { homeDirectory, sessionId, ...boundary } = input.fork;
+      const catalog = await this.#openCatalog({ homeDirectory });
+      try {
+        const session = await catalog.fork(sessionId, {
+          ...boundary,
+          title: 'Fork',
+          isolatedTarget: {
+            homeDirectory: input.homeDirectory,
+            notice: [
+              'This conversation was forked from another conversation.',
+              'The preceding messages are inherited history.',
+              'Uploaded and generated files were not copied.',
+              'Do not assume those files are available.'
+            ].join('\n')
+          }
+        });
+        return { sessionId: session.id };
+      } finally {
+        await catalog.close();
+      }
+    }
     const { agent, closeImages } = await this.#createRuntime(input);
     try {
       const session = await agent.createSession({
@@ -293,6 +314,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
           ? undefined
           : decodeConversationHistoryCursor(input.cursor, input.sessionId);
       const pages: AgentSessionHistoryEntry[][] = [];
+      const boundaries = new Set<string | null>();
       const turnIds = new Set<string>();
       let pruned = false;
       do {
@@ -302,6 +324,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         });
         pruned ||= page.pruned === true;
         pages.push(page.entries);
+        for (const id of page.forkAfterTurnIds ?? []) boundaries.add(id);
         for (const entry of page.entries) {
           const turnId = historyEntryTurnId(entry);
           if (turnId !== undefined) turnIds.add(turnId);
@@ -311,6 +334,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       // Pages arrive newest-first. Materialize and normalize their history only once.
       const entries = pages.reverse().flat();
       const turns = projectMarAgentHistory(historySession(input), entries, {
+        forkAfterTurnIds: boundaries,
         projectChangePath: (path) => conversationChangePath(path, input.sourceWorkspacePath),
         registerInputImages: (entry) => this.#registerInputImages(input, entry),
         registerGeneratedImages: (sessionId, images) =>
@@ -933,13 +957,13 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
   }
 }
 
-function historySession(input: ConversationRuntimeHistoryInput): NodeAgentSession {
+function historySession(input: ConversationRuntimeHistoryInput) {
   return {
     id: input.sessionId,
     modelId: input.modelId ?? null,
     effort: null,
     access: 'auto'
-  } as NodeAgentSession;
+  } as const;
 }
 
 function historyEntryTurnId(entry: AgentSessionHistoryEntry): string | undefined {

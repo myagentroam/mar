@@ -29,7 +29,7 @@ export const personalGitEnUS = {
   clearPassphrase: 'Remove the stored passphrase',
   secretNotice: 'Passwords, tokens, private keys and passphrases cannot be read back after saving.',
   sshNotice:
-    'SSH private keys may use OpenSSH or PEM format. SSH host keys must already be trusted; unknown or changed host keys are rejected.',
+    'SSH private keys may use OpenSSH or PEM format. Git does not verify the server’s host key when using this credential. Use only trusted networks.',
   empty:
     'No personal Git credentials. Existing authentication in this environment remains available.',
   add: 'Add credential',

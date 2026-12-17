@@ -260,7 +260,6 @@ async function ssh(args: string[]): Promise<number> {
     typeof match.username !== 'string' ||
     typeof match.keyFile !== 'string' ||
     typeof match.configFile !== 'string' ||
-    typeof match.knownHostsFile !== 'string' ||
     typeof match.askpassImport !== 'string' ||
     typeof match.id !== 'string'
   )
@@ -275,9 +274,15 @@ async function ssh(args: string[]): Promise<number> {
       '-o',
       'IdentityAgent=none',
       '-o',
-      'StrictHostKeyChecking=yes',
+      // Managed Git authenticates the client only. Ignore both trust stores, including
+      // stale or revoked host keys, without enrolling hosts on the Node.
+      'StrictHostKeyChecking=no',
       '-o',
-      `UserKnownHostsFile=${sshConfigValue(match.knownHostsFile)}`,
+      process.platform === 'win32' ? 'UserKnownHostsFile=NUL' : 'UserKnownHostsFile=/dev/null',
+      '-o',
+      'GlobalKnownHostsFile=none',
+      '-o',
+      'LogLevel=ERROR',
       '-o',
       'PasswordAuthentication=no',
       '-o',
@@ -307,10 +312,6 @@ async function ssh(args: string[]): Promise<number> {
   );
 }
 
-function sshConfigValue(value: string): string {
-  if (/[\r\n\0"]/u.test(value)) throw new Error('GIT_SSH_ARGUMENT_INVALID');
-  return `"${value.replaceAll('\\', '/')}"`;
-}
 function gitShell(): string {
   if (process.platform !== 'win32') return '/bin/sh';
   const execPath = execFileSync(gitExecutable(), ['--exec-path'], {
@@ -340,7 +341,7 @@ try {
   // Never serialize caught errors: child-process errors may contain credential output.
   if (process.argv[2] === 'credential') process.stdout.write('quit=true\n\n');
   process.stderr.write(
-    'Personal Git authentication failed. Check your credentials and the Node SSH host trust.\n'
+    'Personal Git authentication failed. Check your credentials and the remote address.\n'
   );
   process.exitCode = 1;
 }
