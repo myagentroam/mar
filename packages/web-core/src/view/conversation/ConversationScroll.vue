@@ -54,9 +54,9 @@ const content = ref<HTMLElement>();
 const historyMarker = ref<HTMLElement>();
 const newerMarker = ref<HTMLElement>();
 const showFocusOutline = ref(false);
-const hasScrollRange = ref(false);
+const canScrollDown = ref(false);
 const showLatest = computed(
-  () => props.readingHistory || (hasScrollRange.value && !props.following && props.hasTurns)
+  () => props.readingHistory || (canScrollDown.value && !props.following && props.hasTurns)
 );
 let contentObserver: ResizeObserver | undefined;
 let renderedEmpty = false;
@@ -105,12 +105,65 @@ function canScroll(current = element.value): boolean {
   );
 }
 
+function updateScrollRange(): void {
+  const current = element.value;
+  // Layout can reach the end without a downward scroll gesture.
+  canScrollDown.value =
+    current !== undefined &&
+    current.clientHeight > 0 &&
+    current.scrollHeight - current.clientHeight - current.scrollTop > 1;
+}
+
 function onScroll(): void {
-  hasScrollRange.value = canScroll();
+  updateScrollRange();
   emit('scroll');
 }
 
+let collapseRevision = 0;
+// A deliberate collapse can return the reader to the live tail. Unlike a
+// generic resize, it may resume following unless a newer gesture intervenes.
+async function onDisclosureClick(event: MouseEvent): Promise<void> {
+  if (!(event.target instanceof Element)) return;
+  const control = event.target.closest('summary, .process-heading');
+  if (!control) return;
+  const revision = ++collapseRevision;
+  const current = element.value;
+  if (!current || !showLatest.value || props.readingHistory) return;
+  const body = control.matches('details[open] > summary')
+    ? control.parentElement
+    : control.matches('.process-heading[aria-expanded="true"]')
+      ? control.closest('[data-process-id]')?.querySelector('.process-body')
+      : undefined;
+  if (!body) return;
+  const height = current.scrollHeight;
+  // Native details and process groups finish via different animations. With
+  // reduced motion both settle at the next layout without a transition event.
+  await new Promise(requestAnimationFrame);
+  if (revision !== collapseRevision) return;
+  const animations = body
+    .getAnimations()
+    .filter((animation) => animation.effect?.getTiming().iterations !== Infinity);
+  if (animations.length) {
+    await Promise.allSettled(animations.map((animation) => animation.finished));
+    await new Promise(requestAnimationFrame);
+  }
+  if (
+    revision !== collapseRevision ||
+    props.readingHistory ||
+    props.following ||
+    !current.clientHeight ||
+    current.scrollHeight >= height ||
+    (body instanceof HTMLDetailsElement
+      ? body.open
+      : control.getAttribute('aria-expanded') !== 'false')
+  )
+    return;
+  updateScrollRange();
+  if (!canScrollDown.value) emit('latest');
+}
+
 function onUpwardIntent(): void {
+  collapseRevision++;
   const atHistoryBoundary = !props.olderError && historyMarkerVisible();
   if (canScroll() || atHistoryBoundary) emit('scrollIntent');
   if (atHistoryBoundary) void loadOlder();
@@ -197,6 +250,7 @@ function releaseScrollbar() {
 function onScrollPointerdown(event: PointerEvent): void {
   if (dragging.value) releaseScrollbar();
   scrollbarPointerY = undefined;
+  collapseRevision++;
   if (event.button === 0) showFocusOutline.value = false;
   const current = element.value;
   if (
@@ -253,6 +307,7 @@ const showEmptyPrompt = computed(
 watch(
   () => props.contextKey,
   () => {
+    collapseRevision++;
     if (dragging.value) releaseScrollbar();
     initialLayoutChecked = false;
   }
@@ -367,7 +422,7 @@ onMounted(() => {
   motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   motionPreference.addEventListener('change', updateMotionPreference);
   emit('scrollElement', element.value);
-  hasScrollRange.value = canScroll();
+  updateScrollRange();
   scheduleInitialHistoryCheck();
   if (content.value && typeof ResizeObserver !== 'undefined') {
     contentObserver = new ResizeObserver(() => {
@@ -379,6 +434,7 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => {
+  collapseRevision++;
   releaseScrollbar();
   if (initialLayoutFrame !== undefined) cancelAnimationFrame(initialLayoutFrame);
   contentObserver?.disconnect();
@@ -404,6 +460,7 @@ onBeforeUnmount(() => {
       tabindex="0"
       @focus="onScrollFocus"
       @scroll="onScroll"
+      @click.capture="onDisclosureClick"
       v-bind="hasNewer ? { onWheel } : { onWheelPassive: onWheel }"
       @touchstart.passive="onTouchStart"
       @touchmove.passive="onTouchMove"
