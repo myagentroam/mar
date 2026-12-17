@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { NodeStreamMux } from '../../packages/protocol/src/node-stream-mux.js';
 import { encodeNodeRelayHandshake } from '../../packages/protocol/src/node-stream-wire.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
+import { onePixelPreview } from './support/file-preview-media.js';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 
 // @test-covers packages/web-core/src/view/workspace/StandaloneFilePreviewPage.vue
@@ -52,10 +53,7 @@ const downloadTest = test.extend({
 downloadTest(
   'Standalone Workspace image uses only HTTP until the user downloads it',
   async ({ page }) => {
-    const bytes = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-      'base64'
-    );
+    const bytes = onePixelPreview.body;
     const snapshot = await mockWorkspaceFileStream(page, 'picture.png', bytes);
     let workbenchSockets = 0;
     await page.routeWebSocket('**/api/workbench/live', () => {
@@ -64,11 +62,7 @@ downloadTest(
     const previews: URLSearchParams[] = [];
     await page.route('**/api/workspaces/workspace/files/content?**', (route) => {
       previews.push(new URL(route.request().url()).searchParams);
-      return route.fulfill({
-        contentType: 'image/png',
-        headers: { 'x-mar-image-resized': '0' },
-        body: bytes
-      });
+      return route.fulfill(onePixelPreview);
     });
     await page.goto(
       `${fixture.url}standalone-preview.html?standaloneFile=1&nodeId=node&workspaceId=workspace&path=picture.png`
@@ -78,6 +72,11 @@ downloadTest(
     await expect
       .poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth))
       .toBe(1);
+    expect(
+      await image.evaluate(async (node: HTMLImageElement) =>
+        (await fetch(node.src)).headers.get('content-type')
+      )
+    ).toBe('image/png');
     expect(previews.map((params) => Object.fromEntries(params))).toEqual([
       { nodeId: 'node', path: 'picture.png', maxWidth: '2560', maxHeight: '2560' }
     ]);

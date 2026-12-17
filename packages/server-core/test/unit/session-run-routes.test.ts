@@ -780,6 +780,52 @@ describe('shared ordinary Session and Run routes', () => {
     expect(requestNode).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['image/svg+xml', 'YQ=='],
+    ['image/png', ''],
+    ['image/jpeg', '!!!']
+  ] as const)(
+    'does not cache invalid %s Run preview responses or block a successful retry',
+    async (mime, dataBase64) => {
+      const { app, requestNode, headers } = fixture();
+      const url = '/api/agent-runs/run-one/images/0?nodeId=node-one&maxWidth=2560&maxHeight=2560';
+      requestNode.mockResolvedValueOnce({
+        image: { mime, dataBase64, resized: false }
+      });
+      const failed = await app.inject({ url, headers });
+      expect(failed.statusCode).toBe(502);
+      expect(failed.headers.etag).toBeUndefined();
+      expect(failed.headers['cache-control']).toBe('private, no-store');
+      requestNode.mockResolvedValueOnce({
+        image: { mime: 'image/jpeg', dataBase64: 'YQ==', resized: true }
+      });
+      const retry = await app.inject({ url, headers });
+      expect(retry.statusCode).toBe(200);
+      expect(retry.headers.etag).toBeDefined();
+      expect(retry.headers['cache-control']).toBe('private, max-age=3600, must-revalidate');
+    }
+  );
+
+  it('refreshes a cached WebP detail after switching to source formats', async () => {
+    const { app, requestNode, headers } = fixture();
+    const url = '/api/agent-runs/run-one/images/0?nodeId=node-one&maxWidth=2560&maxHeight=2560';
+    // Validator previously emitted for this exact request by the WebP-only renderer.
+    const previous = '"V4pMGUYFTCUXDW1SCSxBQdP9Qo0NZB9GEki4HjvKkxI"';
+    requestNode.mockResolvedValueOnce({
+      image: { mime: 'image/png', dataBase64: 'YQ==', resized: false }
+    });
+    const fresh = await app.inject({ url, headers: { ...headers, 'if-none-match': previous } });
+    expect(fresh.statusCode).toBe(200);
+    expect(fresh.headers['content-type']).toBe('image/png');
+    expect(fresh.headers.etag).not.toBe(previous);
+    const cached = await app.inject({
+      url,
+      headers: { ...headers, 'if-none-match': fresh.headers.etag! }
+    });
+    expect(cached.statusCode).toBe(304);
+    expect(requestNode).toHaveBeenCalledTimes(1);
+  });
+
   it('isolates Run image validators by preview dimensions and rejects incomplete or invalid sizes', async () => {
     const { app, requestNode, headers } = fixture();
     const originalUrl = '/api/agent-runs/run-one/images/0?nodeId=node-one';

@@ -10,7 +10,7 @@ const MAX_PENDING = 16;
 const MAX_PENDING_BYTES = 64 * 1024 * 1024;
 
 export interface ImagePreview {
-  readonly mime: 'image/webp' | 'image/gif';
+  readonly mime: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/avif' | 'image/gif';
   readonly dataBase64: string;
   readonly resized: boolean;
 }
@@ -21,11 +21,14 @@ export function imagePreviewSourceLimit(options: ImagePreviewOptions): number {
 
 /** Sources must be read through their original authorization boundary before every call. */
 export class ImagePreviewService {
-  private readonly cache = new Map<string, { readonly bytes: Buffer; readonly resized: boolean }>();
+  private readonly cache = new Map<
+    string,
+    { readonly bytes: Buffer; readonly mime: ImagePreview['mime']; readonly resized: boolean }
+  >();
   private readonly pending = new Map<string, Promise<ImagePreview>>();
   private cacheBytes = 0;
   private pendingBytes = 0;
-  private tail: Promise<unknown> = Promise.resolve();
+  private tail: Promise<void> = Promise.resolve();
 
   async create(bytes: Buffer, options: ImagePreviewOptions): Promise<ImagePreview> {
     if (bytes.length === 0) throw new Error('IMAGE_PREVIEW_INVALID');
@@ -45,7 +48,7 @@ export class ImagePreviewService {
       this.cache.delete(key);
       this.cache.set(key, cached);
       return {
-        mime: 'image/webp',
+        mime: cached.mime,
         dataBase64: cached.bytes.toString('base64'),
         resized: cached.resized
       };
@@ -55,44 +58,79 @@ export class ImagePreviewService {
     if (this.pending.size >= MAX_PENDING || this.pendingBytes + bytes.length > MAX_PENDING_BYTES)
       throw new Error('IMAGE_PREVIEW_BUSY');
     this.pendingBytes += bytes.length;
-    const result = this.tail
-      .catch(() => undefined)
-      .then(async () => {
-        let output: Buffer;
-        let resized: boolean;
-        try {
-          const pipeline = sharp(bytes, { limitInputPixels: 64 * 1024 * 1024, pages: 1 });
-          const metadata = await pipeline.metadata();
-          const rotated = [5, 6, 7, 8].includes(metadata.orientation ?? 1);
-          const width = rotated ? metadata.height : metadata.width;
-          const height = rotated ? metadata.width : metadata.height;
-          if (width === undefined || height === undefined) throw new Error('IMAGE_PREVIEW_INVALID');
-          resized = width > options.maxWidth || height > options.maxHeight;
-          output = await pipeline
-            .rotate()
-            .resize({
-              width: options.maxWidth,
-              height: options.maxHeight,
-              fit: 'inside',
-              withoutEnlargement: true
-            })
-            .webp({ quality: 85, effort: 3 })
-            .toBuffer();
-        } catch {
-          throw new Error('IMAGE_PREVIEW_INVALID');
+    const result = this.tail.then(async (): Promise<ImagePreview> => {
+      let output: Buffer;
+      let mime: ImagePreview['mime'];
+      let resized: boolean;
+      try {
+        const pipeline = sharp(bytes, { limitInputPixels: 64 * 1024 * 1024, pages: 1 });
+        const metadata = await pipeline.metadata();
+        const rotated = [5, 6, 7, 8].includes(metadata.orientation ?? 1);
+        const width = rotated ? metadata.height : metadata.width;
+        const height = rotated ? metadata.width : metadata.height;
+        if (width === undefined || height === undefined) throw new Error('IMAGE_PREVIEW_INVALID');
+        resized = width > options.maxWidth || height > options.maxHeight;
+        // Small thumbnails prioritize transfer size. Detail requests use the decoded
+        // format, never a file extension or a caller-supplied MIME type.
+        const thumbnail = options.maxWidth <= 320 && options.maxHeight <= 240;
+        const format = metadata.format;
+        const avif = format === 'heif' && metadata.compression === 'av1';
+        if (thumbnail) mime = 'image/webp';
+        else if (format === 'png') mime = 'image/png';
+        else if (format === 'jpeg') mime = 'image/jpeg';
+        else if (avif) mime = 'image/avif';
+        else mime = 'image/webp';
+
+        if (
+          !thumbnail &&
+          !resized &&
+          (format === 'png' || format === 'jpeg' || format === 'webp' || avif)
+        ) {
+          // Metadata alone accepts truncated files. Decode to a tiny raw sink before caching.
+          await pipeline.resize(1, 1, { fit: 'fill' }).raw().toBuffer();
+          // Keep the original EXIF orientation; the browser applies it when displaying the image.
+          output = bytes;
+        } else {
+          const scaled = pipeline.rotate().resize({
+            width: options.maxWidth,
+            height: options.maxHeight,
+            fit: 'inside',
+            withoutEnlargement: true
+          });
+          if (mime === 'image/png') output = await scaled.png().toBuffer();
+          else if (mime === 'image/jpeg') output = await scaled.jpeg({ quality: 90 }).toBuffer();
+          else if (mime === 'image/avif')
+            output = await scaled.avif({ quality: 80, effort: 3 }).toBuffer();
+          else output = await scaled.webp({ quality: thumbnail ? 85 : 90, effort: 3 }).toBuffer();
         }
-        this.cache.set(key, { bytes: output, resized });
-        this.cacheBytes += output.length;
-        while (this.cache.size > MAX_CACHE_ENTRIES || this.cacheBytes > MAX_CACHE_BYTES) {
-          const oldest = this.cache.keys().next().value;
-          if (oldest === undefined) break;
-          this.cacheBytes -= this.cache.get(oldest)!.bytes.length;
-          this.cache.delete(oldest);
-        }
-        return { mime: 'image/webp' as const, dataBase64: output.toString('base64'), resized };
+      } catch {
+        throw new Error('IMAGE_PREVIEW_INVALID');
+      }
+      if (output.length > MAX_IMAGE_PREVIEW_SOURCE_BYTES)
+        throw new Error('IMAGE_PREVIEW_TOO_LARGE');
+      // A single oversized detail must not evict every cached thumbnail.
+      if (output.length > MAX_CACHE_BYTES)
+        return { mime, dataBase64: output.toString('base64'), resized };
+      this.cache.set(key, {
+        bytes: output === bytes ? Buffer.from(output) : output,
+        mime,
+        resized
       });
+      this.cacheBytes += output.length;
+      while (this.cache.size > MAX_CACHE_ENTRIES || this.cacheBytes > MAX_CACHE_BYTES) {
+        const oldest = this.cache.keys().next().value;
+        if (oldest === undefined) break;
+        this.cacheBytes -= this.cache.get(oldest)!.bytes.length;
+        this.cache.delete(oldest);
+      }
+      return { mime, dataBase64: output.toString('base64'), resized };
+    });
     this.pending.set(key, result);
-    this.tail = result;
+    // Serialize work without retaining the last base64 payload or rejection.
+    this.tail = result.then(
+      () => undefined,
+      () => undefined
+    );
     try {
       return await result;
     } finally {

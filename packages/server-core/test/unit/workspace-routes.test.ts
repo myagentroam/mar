@@ -395,6 +395,40 @@ describe('Shared Workspace HTTP routes', () => {
       undefined
     );
   });
+  it.each(['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/svg+xml', 'image/gif'])(
+    'validates %s on bounded detail responses',
+    async (mime) => {
+      const { app, requestNode, headers } = fixture();
+      requestNode.mockResolvedValueOnce({
+        image: { mime, dataBase64: Buffer.from('detail').toString('base64'), resized: false }
+      });
+      const response = await app.inject({
+        url: '/api/workspaces/workspace-1/files/content?nodeId=node-1&path=source.png&maxWidth=2560&maxHeight=2560',
+        headers
+      });
+      if (mime === 'image/svg+xml' || mime === 'image/gif') {
+        expect(response.statusCode).toBe(502);
+        return;
+      }
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['content-type']).toBe(mime);
+      expect(response.headers['x-mar-image-resized']).toBe('0');
+      expect(response.rawPayload).toEqual(Buffer.from('detail'));
+    }
+  );
+
+  it('rejects non-WebP thumbnail responses', async () => {
+    const { app, requestNode, headers } = fixture();
+    requestNode.mockResolvedValueOnce({
+      image: { mime: 'image/png', dataBase64: 'YQ==', resized: false }
+    });
+    const response = await app.inject({
+      url: '/api/workspaces/workspace-1/files/content?nodeId=node-1&path=source.png&maxWidth=320&maxHeight=240',
+      headers
+    });
+    expect(response.statusCode).toBe(502);
+  });
+
   it('forwards validated preview dimensions and preserves unpreviewed file content', async () => {
     const { app, requestNode, headers } = fixture();
     const path = 'images/source.png';
