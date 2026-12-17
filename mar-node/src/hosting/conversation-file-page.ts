@@ -49,22 +49,31 @@ function checkEntry({ path, directory }: Entry) {
     throw invalid();
 }
 
+type PreviewEntry = Entry & { last?: boolean };
+
 // Only a user-requested folder deletion preview traverses descendants. Never
 // keep a directory descriptor open across requests or build a flat subtree.
-async function* branchFiles(root: string, start: string): AsyncGenerator<string, void> {
+async function* branchEntries(root: string, start: string): AsyncGenerator<PreviewEntry, void> {
   const pending = [start];
   while (pending.length) {
     const path = pending.pop()!;
+    // Charge the directory to the page before opening it. Even a run of empty
+    // packages must yield back to the conversation mutation queue.
+    if (path !== start) yield { path, directory: true };
     const entries = await withPinnedDirectory(join(root, path), (dir) => children(dir, path));
-    for (const entry of entries) {
-      checkEntry(entry);
+    for (const [index, entry] of entries.entries()) {
       if (entry.directory) pending.push(entry.path);
-      else yield entry.path;
+      else if (index === entries.length - 1 && !pending.length) yield { ...entry, last: true };
+      else yield entry;
     }
   }
 }
 
-type Preview = { path: string; iterator: AsyncGenerator<string>; next: string };
+type Preview = {
+  path: string;
+  iterator: ReturnType<typeof branchEntries>;
+  deferred?: PreviewEntry;
+};
 
 /** Conversation-scoped opaque IDs resolve only published files, not an eager tree. */
 export class ConversationFileView {
@@ -183,28 +192,33 @@ export class ConversationFileView {
     const preview = cursor ? this.previews.get(cursor) : undefined;
     if (cursor && preview?.path !== path) throw conflict();
     if (cursor) this.previews.delete(cursor);
-    const iterator = preview?.iterator ?? branchFiles(this.root, path);
+    const iterator = preview?.iterator ?? branchEntries(this.root, path);
     const page: ConversationFiles = { files: [] };
     let bytes = 0;
-    let next = preview?.next ?? (await iterator.next()).value;
-    while (next) {
-      const pathToRead = next;
-      const file =
-        page.files.length < conversationFilePageSize
-          ? await withPinnedDirectory(dirname(join(this.root, pathToRead)), (dir) =>
-              this.file(dir, pathToRead)
-            )
-          : undefined;
-      if (file) bytes += Buffer.byteLength(JSON.stringify(file)) + 1;
-      if (!file || bytes > pageByteLimit) {
-        page.nextCursor = randomUUID();
-        if (this.previews.size >= 8) this.previews.delete(this.previews.keys().next().value!);
-        this.previews.set(page.nextCursor, { path, iterator, next });
+    let deferred = preview?.deferred;
+    for (let count = 0; count < conversationFilePageSize; count++) {
+      const entry = deferred ?? (await iterator.next()).value;
+      if (!entry) return page;
+      deferred = undefined;
+      checkEntry(entry);
+      const item = entry.directory
+        ? entry.path
+        : await withPinnedDirectory(dirname(join(this.root, entry.path)), (dir) =>
+            this.file(dir, entry.path)
+          );
+      bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (bytes > pageByteLimit) {
+        deferred = entry;
         break;
       }
-      page.files.push(file);
-      next = (await iterator.next()).value;
+      if (typeof item === 'string') (page.directories ??= []).push(item);
+      else page.files.push(item);
+      if (entry.last) return page;
     }
+    // Do not peek: advancing the iterator can open the next directory.
+    page.nextCursor = randomUUID();
+    if (this.previews.size >= 8) this.previews.delete(this.previews.keys().next().value!);
+    this.previews.set(page.nextCursor, { path, iterator, ...(deferred ? { deferred } : {}) });
     return page;
   }
   private async lookup(request: string) {

@@ -941,11 +941,16 @@ test('Related files fetch one visible directory page, retry inline and refresh e
   await page.route('**/conversations/conversation-1/files?*', async (route) => {
     const params = new URL(route.request().url()).searchParams;
     const path = params.get('path')!;
+    if (params.get('view') === 'branch' && !params.has('cursor'))
+      return route.fulfill({
+        json: { files: [], directories: ['reports/nested'], nextCursor: 'branch-files' }
+      });
     if (params.get('view') === 'branch')
       return route.fulfill({
-        json: params.has('cursor')
-          ? { files: [file('nested/another.txt')] }
-          : { files: [file('first.txt')], nextCursor: 'branch-next' }
+        json:
+          params.get('cursor') === 'branch-next'
+            ? { files: [file('nested/another.txt')] }
+            : { files: [file('first.txt')], nextCursor: 'branch-next' }
       });
     reads.push(path);
     if (params.get('refresh') === '1') {

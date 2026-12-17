@@ -120,7 +120,8 @@ export function useConversationFilePages(options: {
       if (signal.aborted || !isCurrent()) throw new Error('CONVERSATION_FILE_CONFLICT');
       if (
         data.files.some((file) => !file.relativePath.startsWith(path + '/')) ||
-        (data.nextCursor && (data.nextCursor === cursor || !data.files.length))
+        (data.nextCursor &&
+          (data.nextCursor === cursor || (!data.files.length && !data.directories?.length)))
       )
         throw new Error('CONVERSATION_RESPONSE_INVALID');
       files.push(...data.files);

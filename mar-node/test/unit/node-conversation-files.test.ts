@@ -1295,6 +1295,50 @@ describe('Node hosted conversation files', () => {
     await fixture.service.dispose();
   });
 
+  it('ends a full file-only preview without an empty continuation and rejects retired cursors', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const { filesDirectory } = fixture.store.pathsForConversation(7, conversationId);
+    const path = 'preview';
+    const dir = join(filesDirectory, path);
+    await mkdir(dir);
+    await Promise.all(Array.from({ length: 100 }, (_, i) => writeFile(join(dir, i + '.txt'), 'x')));
+    const list = (cursor?: string) =>
+      fixture.store.filePage(7, { conversationId, path, view: 'branch', cursor });
+    const full = await list();
+    expect(full.files).toHaveLength(100);
+    expect(full.nextCursor).toBeUndefined();
+    await writeFile(join(dir, 'last.txt'), 'last');
+    const first = await list();
+    expect(first.nextCursor).toBeTruthy();
+    await fixture.store.invalidateFilePages(7, conversationId);
+    await expect(list(first.nextCursor)).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    await fixture.service.dispose();
+  });
+
+  it('bounds folder previews even across empty directories and stops before opening the next page', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const { filesDirectory } = fixture.store.pathsForConversation(7, conversationId);
+    const path = 'preview';
+    const names = Array.from({ length: 102 }, (_, i) => path + '/' + String(i).padStart(3, '0'));
+    await Promise.all(names.map((name) => mkdir(join(filesDirectory, name), { recursive: true })));
+    const list = (cursor?: string) =>
+      fixture.store.filePage(7, { conversationId, path, view: 'branch', cursor });
+    const first = await list();
+    expect(first.files).toEqual([]);
+    expect(first.directories).toHaveLength(100);
+    expect(first.nextCursor).toBeTruthy();
+    // The final directory on page one has not been entered yet.
+    const boundary = first.directories!.at(-1)!;
+    await writeFile(join(filesDirectory, boundary, 'late.txt'), 'late');
+    const rest = await list(first.nextCursor);
+    expect(rest.files.map((file) => file.relativePath)).toEqual([boundary + '/late.txt']);
+    expect(rest.nextCursor).toBeUndefined();
+    expect([...(first.directories ?? []), ...(rest.directories ?? [])].sort()).toEqual(names);
+    await fixture.service.dispose();
+  });
+
   it('stats only the requested page of a wide directory', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);

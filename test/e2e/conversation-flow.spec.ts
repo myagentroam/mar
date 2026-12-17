@@ -815,6 +815,21 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       listUrl + '?path=paged&cursor=' + encodeURIComponent(firstPage.nextCursor!)
     );
     expect(lastPage.files).toHaveLength(1);
+    const emptyRoot = join(folder, 'empty');
+    await mkdir(emptyRoot);
+    await Promise.all(Array.from({ length: 101 }, (_, i) => mkdir(join(emptyRoot, String(i)))));
+    const branchUrl = listUrl + '?path=paged%2Fempty&view=branch';
+    const preview = await readJson<ConversationFiles>(admin.context, branchUrl);
+    expect(preview.files).toEqual([]);
+    expect(preview.directories).toHaveLength(100);
+    expect(preview.nextCursor).toBeTruthy();
+    const tail = await readJson<ConversationFiles>(
+      admin.context,
+      branchUrl + '&cursor=' + encodeURIComponent(preview.nextCursor!)
+    );
+    expect(tail.files).toEqual([]);
+    expect(tail.directories).toHaveLength(1);
+    expect(tail.nextCursor).toBeUndefined();
     const exact = await readJson<ConversationFiles>(
       admin.context,
       listUrl + '?path=paged%2F12.txt&view=lookup'
