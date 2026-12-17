@@ -51,6 +51,11 @@ import {
   normalizeMarAgentUsage,
   type MarAgentGeneratedImageArtifact
 } from './conversation-normalizer.js';
+import {
+  observeMarAgentCompactEvent,
+  startMarAgentTitleObservation,
+  type MarAgentStatusRecorder
+} from './system-status-events.js';
 import { parseRunnerImageAttachments } from '../../session/attachments.js';
 import { runnerErrorProjection } from '../runner-error.js';
 import {
@@ -166,6 +171,7 @@ interface MarAgentRunHost {
     sessionId: string,
     images: readonly MarAgentGeneratedImageArtifact[]
   ): readonly Record<string, unknown>[];
+  recordSystemStatus?: MarAgentStatusRecorder;
 }
 
 interface PendingQuestion {
@@ -219,6 +225,7 @@ export class MarAgentManagedRunController {
     }
   >();
   readonly #normalizers = new Map<string, MarAgentConversationNormalizer>();
+  readonly #compactStarts = new Map<string, number>();
   readonly #computerUse: ComputerUseExecutionProvider | undefined;
   readonly #connectorLoader: ConnectorExecutionLoader | undefined;
   readonly #generateTitle: typeof generateSessionTitle;
@@ -1094,9 +1101,13 @@ export class MarAgentManagedRunController {
     usage: TitleUsageRecorder | undefined;
   }): Promise<boolean> {
     const { agent, sessionId, executionId, runId, modelSignal, usage } = input;
+    const record = startMarAgentTitleObservation(this.host.recordSystemStatus);
     let title: string | undefined;
     try {
-      if (modelSignal.aborted) return false;
+      if (modelSignal.aborted) {
+        record('cancelled');
+        return false;
+      }
       title = await this.#generateTitle({
         models: sdkModelConfigurations(input.models),
         currentModelId: input.currentModelId,
@@ -1123,17 +1134,27 @@ export class MarAgentManagedRunController {
           stage: 'generate',
           code: runnerErrorProjection(error, 'MAR_AGENT_TITLE_GENERATION_FAILED').code
         });
+      record(modelSignal.aborted ? 'cancelled' : 'generation');
       return false;
     } finally {
       usage?.release();
     }
-    if (!title || modelSignal.aborted) return false;
+    if (modelSignal.aborted) {
+      record('cancelled');
+      return false;
+    }
+    if (!title) {
+      record('invalid_title');
+      return false;
+    }
     try {
-      return await agent.setSessionTitle(sessionId, title, {
+      const saved = await agent.setSessionTitle(sessionId, title, {
         automatic: true,
         expectedTitle: input.expectedTitle,
         executionId
       });
+      record(saved ? 'saved' : 'condition_miss');
+      return saved;
     } catch (error) {
       nodeLog('runner.mar-agent.title.failed', {
         sessionId,
@@ -1141,6 +1162,7 @@ export class MarAgentManagedRunController {
         stage: 'persist',
         code: runnerErrorProjection(error, 'MAR_AGENT_TITLE_PERSIST_FAILED').code
       });
+      record('persistence');
       return false;
     }
   }
@@ -1262,6 +1284,8 @@ export class MarAgentManagedRunController {
   }
 
   private project(runId: string, event: AgentEvent) {
+    if (this.host.recordSystemStatus !== undefined)
+      observeMarAgentCompactEvent(event, this.#compactStarts, this.host.recordSystemStatus);
     if (contextUsageChanged(event))
       this.host.refreshContext?.(runId, { republish: event.type === 'context.compacted' });
     if (event.type === 'model.performance')

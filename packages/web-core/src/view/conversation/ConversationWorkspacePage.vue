@@ -86,6 +86,7 @@ import { automationClient, type AutomationInvalidation } from '../../service/aut
 import ConversationEntryPage from '../../view/conversation/ConversationEntryPage.vue';
 import ConversationFileTree from './ConversationFileTree.vue';
 import { createConversationEntryService } from '../../service/conversation-entry-service.js';
+import PersonalAgentSettingsDialog from './PersonalAgentSettingsDialog.vue';
 import ImagePreviewDialogs from './ImagePreviewDialogs.vue';
 import WorkspaceTextFilePage from '../workspace/WorkspaceTextFilePage.vue';
 import WorkspaceFormatFilePage from '../workspace/WorkspaceFormatFilePage.vue';
@@ -724,34 +725,24 @@ async function changeAssistant(item?: Conversation) {
     mutatingConversationKey.value = undefined;
   }
 }
-async function toggleAssistantAutoHandle(conversation: Conversation): Promise<void> {
+const settingsTarget = shallowRef<Conversation>();
+// A directory removal can invalidate the target before the binding refresh returns.
+watch([assistantBinding, assistant, settingsTarget], ([binding, , target]) => {
+  if (target && (!binding?.bound || !binding.autoPreferenceSupported || !isAssistant(target)))
+    settingsTarget.value = undefined;
+});
+async function saveAssistantSettings(enabled: boolean): Promise<void> {
+  const conversation = settingsTarget.value;
   const binding = assistantBinding.value;
   if (
+    !conversation ||
+    !isAssistant(conversation) ||
     !binding?.bound ||
     !binding.autoPreferenceSupported ||
-    !isAssistant(conversation) ||
-    mutatingConversationKey.value !== undefined
+    mutatingConversationKey.value !== undefined ||
+    enabled === binding.autoHandle
   )
     return;
-  const enabled = !binding.autoHandle;
-  const action = translate(
-    enabled ? 'conversations.enableAutoHandle' : 'conversations.disableAutoHandle'
-  );
-  if (enabled) {
-    try {
-      await MarMessageBox.confirm(
-        translate('conversations.autoHandleConfirm'),
-        translate('conversations.assistant'),
-        {
-          type: 'warning',
-          confirmButtonText: action,
-          cancelButtonText: translate('conversations.cancel')
-        }
-      );
-    } catch {
-      return;
-    }
-  }
   mutatingConversationKey.value = 'personal-agent-auto-handle';
   try {
     await props.workspace.setPersonalAgent({
@@ -760,6 +751,7 @@ async function toggleAssistantAutoHandle(conversation: Conversation): Promise<vo
       autoHandle: enabled,
       autoRevision: binding.autoRevision
     });
+    settingsTarget.value = undefined;
   } catch (error) {
     showMessage(conversationErrorMessage(error), 'error', error);
   } finally {
@@ -1762,6 +1754,8 @@ onBeforeUnmount(() => {
                     pins.classes(section.project),
                     { 'is-drop-target': dropTargetProjectId === historyProjectId(section) }
                   ]"
+                  @contextmenu="section.project && contextMenus.open(section.key, $event)"
+                  @keydown="section.project && contextMenus.open(section.key, $event)"
                   @dragover="overHistoryHeading($event, section)"
                   @dragleave="clearProjectDropTarget"
                   @drop="dropOnHistoryHeading($event, section)"
@@ -1793,7 +1787,7 @@ onBeforeUnmount(() => {
                       />
                       <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
                     </button>
-                    <h3 v-else>
+                    <h3 v-else tabindex="-1">
                       <MarIcon
                         v-if="section.project && section.project.pinnedAt !== null"
                         name="pin"
@@ -1818,6 +1812,7 @@ onBeforeUnmount(() => {
                     </button>
                     <MarDropdown
                       v-if="section.project"
+                      :ref="contextMenus.bind(section.key)"
                       class="conversation-project-actions"
                       placement="bottom-end"
                       popper-class="conversation-project-action-menu"
@@ -2080,18 +2075,10 @@ onBeforeUnmount(() => {
                                 assistantBinding?.bound &&
                                 assistantBinding.autoPreferenceSupported
                               "
-                              :icon="
-                                assistantBinding.autoHandle ? 'agent-session-off' : 'agent-session'
-                              "
-                              @click="toggleAssistantAutoHandle(conversation)"
+                              icon="agent-settings"
+                              @click="settingsTarget = conversation"
                             >
-                              {{
-                                translate(
-                                  assistantBinding.autoHandle
-                                    ? 'conversations.disableAutoHandle'
-                                    : 'conversations.enableAutoHandle'
-                                )
-                              }}
+                              {{ translate('conversations.assistantSettings') }}
                             </MarDropdownItem>
                             <MarDropdownItem
                               v-if="!isAssistant(conversation)"
@@ -2511,6 +2498,14 @@ onBeforeUnmount(() => {
         :review="toolReview"
         @open-source="openChangeSourceFile"
         @error="showMessage(conversationErrorMessage($event), 'error', $event)"
+      />
+      <PersonalAgentSettingsDialog
+        v-if="settingsTarget && assistantBinding?.bound && assistantBinding.autoPreferenceSupported"
+        :key="assistantBinding.revision + ':' + assistantBinding.autoRevision"
+        :auto-handle="assistantBinding.autoHandle"
+        :saving="mutatingConversationKey !== undefined"
+        @cancel="settingsTarget = undefined"
+        @save="saveAssistantSettings"
       />
       <ImagePreviewDialogs
         :attachment-open="false"

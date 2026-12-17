@@ -20,6 +20,7 @@ interface NodeControlChannelOptions {
   readonly onConnecting: (attempt: number) => void;
   readonly onReconnectScheduled: () => void;
   readonly onMessage: (raw: string) => void;
+  readonly onCapabilitiesReport?: () => void;
   readonly onClose: (code: number, reason: string) => void;
 }
 
@@ -143,6 +144,7 @@ export class NodeControlChannel {
       return false;
     this.clearConnectionTimers();
     const report = createEnvelope('capabilities', capabilities);
+    this.options.onCapabilitiesReport?.();
     this.capabilityReportId = report.id;
     this.socket.send(JSON.stringify(report));
     this.authenticated = true;
@@ -193,6 +195,13 @@ export class NodeControlChannel {
     return this.sendEnvelope(envelope) ? envelope.id : undefined;
   }
 
+  sendNormalIfDirect(type: string, payload: unknown): boolean {
+    if (!this.connected()) return false;
+    const envelope = createEnvelope(type, payload);
+    if (Buffer.byteLength(JSON.stringify(envelope)) > 2 * 1024) return false;
+    return this.outbound.enqueueNormalIfDirect(envelope);
+  }
+
   sendEnvelope(envelope: NodeEnvelope): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
     if (!this.authenticated) {
@@ -206,7 +215,10 @@ export class NodeControlChannel {
         return false;
       }
     }
-    if (envelope.type === 'capabilities') this.capabilityReportId = envelope.id;
+    if (envelope.type === 'capabilities') {
+      this.options.onCapabilitiesReport?.();
+      this.capabilityReportId = envelope.id;
+    }
     this.outbound.enqueue(envelope, envelope.type === 'workbench.event' ? 'normal' : 'high');
     return true;
   }

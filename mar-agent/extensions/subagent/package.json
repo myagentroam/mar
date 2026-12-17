@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/agent-extension-subagent",
-  "version": "0.16.69",
+  "version": "0.16.70",
   "license": "Apache-2.0",
   "private": false,
   "type": "module",

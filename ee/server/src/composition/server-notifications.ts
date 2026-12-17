@@ -18,6 +18,7 @@ import type { MysqlServerDatabase } from '../mysql/server-database.js';
 import type { NodeControl } from '../node-control.js';
 import { WorkbenchNotificationService } from '../service/workbench-notification-service.js';
 import { registerNotificationRoutes } from '../route/notification-routes.js';
+import type { SystemStatusSink } from '@myagentroam/server-core/system-status';
 
 /** Compose notification persistence, delivery, and their Node event subscriptions together. */
 export function composeServerNotifications(input: {
@@ -41,6 +42,7 @@ export function composeServerNotifications(input: {
   now: () => number;
   transport: WebPushTransport | undefined;
   onWorkEvent: import('@myagentroam/server-core/personal-agent-wake').PersonalAgentWake['notify'];
+  status?: SystemStatusSink;
 }) {
   const {
     app,
@@ -89,6 +91,7 @@ export function composeServerNotifications(input: {
     push: dispatcher,
     mail: new MailNotificationService(database, input.smtp, input.mailTemplates, publicOrigin),
     audit: database,
+    ...(input.status ? { status: input.status } : {}),
     report: (channel, code) =>
       app.log.warn({ channel, code }, 'Notification operation did not complete')
   });

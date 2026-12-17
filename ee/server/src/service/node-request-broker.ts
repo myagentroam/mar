@@ -151,13 +151,15 @@ export class NodeRequestBroker {
     },
     log: (event: string, fields: Record<string, unknown>) => void = () => undefined,
     traffic?: ServerTrafficMetrics,
-    fileSocketFor?: (nodeId: string) => WebSocket | undefined
+    fileSocketFor?: (nodeId: string) => WebSocket | undefined,
+    status?: import('@myagentroam/server-core/system-status').SystemStatusSink
   ) {
     this.channel = new NodeRequestChannel(
       socketFor,
       log,
       (bytes) => traffic?.record('node', 'out', bytes),
-      fileSocketFor
+      fileSocketFor,
+      status
     );
   }
 

@@ -48,7 +48,8 @@ export class NodeRequestChannel {
     private readonly log: (event: string, fields: Record<string, unknown>) => void = () =>
       undefined,
     private readonly recordTraffic?: (bytes: number) => void,
-    private readonly fileSocketFor?: (nodeId: string) => WebSocket | undefined
+    private readonly fileSocketFor?: (nodeId: string) => WebSocket | undefined,
+    private readonly status?: import('./system-status/system-status-sink.js').SystemStatusSink
   ) {}
 
   request(
@@ -205,7 +206,7 @@ export class NodeRequestChannel {
       };
       const onAbort = () => {
         cancel();
-        this.fail(id, new Error('NODE_REQUEST_CANCELLED'));
+        this.fail(id, new Error('NODE_REQUEST_CANCELLED'), true);
       };
       const timer = setTimeout(() => {
         cancel();
@@ -317,6 +318,7 @@ export class NodeRequestChannel {
     pending.cleanupAbort?.();
     try {
       const durationMs = Math.round(performance.now() - pending.startedAt);
+      this.observeResult(pending, durationMs);
       if (durationMs >= 250)
         this.log('node.relay.request.completed', {
           nodeId,
@@ -336,7 +338,34 @@ export class NodeRequestChannel {
     }
   }
 
-  private fail(id: string, error: Error): void {
+  private observeResult(pending: PendingRequest, ms: number, error?: NodeRequestError) {
+    if (!this.status) return;
+    const op = pending.operation;
+    if (op.startsWith('automation.') || op.startsWith('prompt-completion.')) return;
+    const key =
+      op === 'session.start'
+        ? 'sessionStart'
+        : op === 'conversation.runtime.create'
+          ? 'conversationCreate'
+          : op === 'session.message'
+            ? 'sessionMessage'
+            : op === 'conversation.runtime.message'
+              ? 'conversationMessage'
+              : 'relay';
+    if (!error || (key === 'relay' && error.source === 'node'))
+      this.status.record(key, 'success', undefined, ms);
+    else if (error.source === 'transport')
+      this.status.record(
+        key,
+        'failure',
+        error.code === 'NODE_REQUEST_TIMEOUT' ? 'timeout' : 'transport',
+        ms
+      );
+    else if (error.code === 'INTERNAL_ERROR' || error.code === 'DATABASE_ERROR')
+      this.status.record(key, 'failure', 'system', ms);
+    else this.status.record(key, 'unknown', 'rejected');
+  }
+  private fail(id: string, error: Error, cancelled = false): void {
     const pending = this.pending.get(id);
     if (pending === undefined) return;
     this.pending.delete(id);
@@ -356,6 +385,8 @@ export class NodeRequestChannel {
             id
           );
     try {
+      if (!cancelled)
+        this.observeResult(pending, Math.round(performance.now() - pending.startedAt), correlated);
       const code = failure.code;
       this.log('node.relay.request.failed', {
         nodeId: pending.nodeId,

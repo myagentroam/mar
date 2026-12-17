@@ -329,7 +329,11 @@ describe('environment context persistence', () => {
     await mkdir(workspace);
     const adapter = new RecordingAdapter();
     const create = async (shellName: string) => {
-      const host = new LocalAgentHost({ homeDirectory: home, workspace });
+      const host = new LocalAgentHost({
+        homeDirectory: home,
+        workspace,
+        guaranteedCommands: { ffmpeg: 'bundled' }
+      });
       const original = host.describe.bind(host);
       host.describe = async () => ({
         ...(await original()),
@@ -365,6 +369,11 @@ describe('environment context persistence', () => {
     expect(
       adapter.requests[2]?.messages.filter((m) => m.contextKind === 'environment')
     ).toHaveLength(1);
+    const command = '<available_command name="ffmpeg" version="bundled" />';
+    for (const request of adapter.requests.slice(0, 3))
+      expect(request.messages.find((m) => m.contextKind === 'environment')?.content).toContain(
+        command
+      );
     expect(adapter.requests[2]?.messages[0]).toEqual(adapter.requests[0]?.messages[0]);
     expect(effectiveInstructions(adapter.requests[2]!)).toContain(
       JSON.stringify(join(home, '.mar', 'worktrees'))
@@ -388,6 +397,7 @@ describe('environment context persistence', () => {
         .at(-1)!
         .messages.filter((m) => m.contextKind === 'environment');
       expect(restored).toHaveLength(1);
+      expect(restored[0]?.content).toContain(command);
       expect(restored[0]?.content).toContain(`<cwd>${workspace}</cwd>`);
       expect(restored[0]?.content).toContain('<shell>sh</shell>');
       expect(effectiveInstructions(adapter.requests.at(-1)!)).toContain(

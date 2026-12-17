@@ -1,4 +1,4 @@
-/** Node-owned dependency layout. Only administrator publications can cross into hosted runs. */
+/** Node-owned dependency layout for workspaces and read-only hosted runtimes. */
 import { execFile } from 'node:child_process';
 import { lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -11,11 +11,14 @@ const exec = promisify(execFile);
 const publication = '/opt/mar/packages';
 const npm = 'npm/node_modules';
 
-// A read-only sandbox view alone does not prevent another Workspace from
-// modifying the backing files. Never accept HOME, a template or a run as authority.
-async function trustedDirectory(path: string) {
+function personalPackages(home: string) {
+  return join(home, '.mar', 'packages');
+}
+
+// Administrator publications must stay root-owned even when a personal fallback exists.
+async function trustedDirectory(path: string, owner = 0) {
   const info = await lstat(path).catch(() => undefined);
-  return info?.isDirectory() && info.uid === 0 && (info.mode & 0o022) === 0;
+  return info?.isDirectory() && (info.uid === 0 || info.uid === owner) && (info.mode & 0o022) === 0;
 }
 export async function publishedPackages(entry = publication): Promise<string | undefined> {
   if (process.platform !== 'linux') return undefined;
@@ -99,9 +102,10 @@ export function packageEnvironment(
 }
 export async function workspacePackages(
   base: NodeJS.ProcessEnv,
-  directory?: string
+  entry = publication,
+  home = homedir()
 ): Promise<Record<string, string>> {
-  const root = directory ?? (await publishedPackages()) ?? join(homedir(), '.mar', 'packages');
+  const root = (await publishedPackages(entry)) ?? personalPackages(home);
   // Even without a publication, login startup may reset PATH and discard the Node CLI
   // and bundled rg. The execution binding merges this value after profile startup.
   if (root.includes(delimiter) || !(await lstat(root).catch(() => undefined))?.isDirectory())
@@ -140,17 +144,35 @@ export async function publicRuntime(
   }
   return { name: 'packages', directories, searchPaths };
 }
-export async function hostedPackages() {
-  const root = await publishedPackages();
+export async function hostedPackages(entry = publication, home = homedir()) {
+  if (process.platform !== 'linux' || !process.geteuid) return undefined;
+  // Only absence permits fallback. A broken link or an unsafe publication must not
+  // silently switch a shared host to dependencies writable by the service account.
+  const absent = await lstat(entry).then(
+    () => false,
+    (error: NodeJS.ErrnoException) => error.code === 'ENOENT'
+  );
+  const owner = absent ? process.geteuid() : 0;
+  const root = absent ? personalPackages(home) : await publishedPackages(entry);
   if (!root) return undefined;
+  if (absent) {
+    if (
+      !isAbsolute(home) ||
+      root.includes(delimiter) ||
+      (await realpath(root).catch(() => undefined)) !== root
+    )
+      return undefined;
+    for (const path of [home, dirname(root), root])
+      if (!(await trustedDirectory(path, owner))) return undefined;
+  }
   const runtime = await publicRuntime(root, await pythonVersion(root, true));
   if (!runtime) return undefined;
   for (const { source } of runtime.directories) {
     for (let path = source; path !== root; path = dirname(path))
-      if (!(await trustedDirectory(path))) return undefined;
+      if (!(await trustedDirectory(path, owner))) return undefined;
   }
   for (const part of runtime.searchPaths.PATH ?? []) {
-    if (!(await trustedDirectory(join(root, part)))) return undefined;
+    if (!(await trustedDirectory(join(root, part), owner))) return undefined;
   }
   return runtime;
 }

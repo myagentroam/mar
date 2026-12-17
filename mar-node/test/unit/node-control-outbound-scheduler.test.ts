@@ -86,4 +86,25 @@ describe('Node control-channel outbound scheduling', () => {
     expect(expired).toHaveBeenCalledOnce();
     vi.useRealTimers();
   });
+
+  it('does not queue diagnostic deltas when direct normal-priority sending is unavailable', () => {
+    const sent: string[] = [];
+    let bufferedAmount = 300 * 1024;
+    const socket = {
+      readyState: 1,
+      get bufferedAmount() {
+        return bufferedAmount;
+      },
+      send(raw: string) {
+        sent.push((JSON.parse(raw) as { type: string }).type);
+      }
+    };
+    const scheduler = new ControlOutboundScheduler(() => socket);
+    const delta = createEnvelope('system.status.delta', { sequence: 1 });
+    expect(scheduler.enqueueNormalIfDirect(delta)).toBe(false);
+    expect(sent).toEqual([]);
+    bufferedAmount = 0;
+    expect(scheduler.enqueueNormalIfDirect(delta)).toBe(true);
+    expect(sent).toEqual(['system.status.delta']);
+  });
 });

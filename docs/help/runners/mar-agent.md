@@ -1,6 +1,6 @@
 ---
 title: 配置和使用 MAR Agent
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # 配置和使用 MAR Agent
@@ -226,7 +226,7 @@ await tools.agent_list({ scope: 'active', query: 'review', limit: 20 });
 
 可以问 Agent：「默认用什么音色？还支持哪些？」查询列表不会生成音频。说「这次用 `marin` 朗读这段文字」只影响本次合成，下次未指定时仍用默认音色。若音色不可用，请从列表中另选。
 
-只需剪辑、转码或调整响度时，音频处理 Skill 只用节点内置的 FFmpeg 在本地处理，不上传文件，也无需另装软件。若提示内置命令不可用，请让管理员检查节点版本、安装和执行权限。识别与合成不依赖 FFmpeg。如果之前分别配置了识别和合成，请新建语音工具实例并检查授权和目标开关，原有独立实例不会自动合并。
+剪辑、转码或调整响度时，音频处理 Skill 使用当前环境中可运行的 `ffmpeg`，文件不会上传。节点内置版和系统版都可以。若处理失败，请让 Agent 在同一会话中运行 `ffmpeg -version`。若命令无法启动，请让管理员检查安装和执行权限。识别与合成不依赖 FFmpeg。如果之前分别配置了识别和合成，请新建语音工具实例并检查授权和目标开关，原有独立实例不会自动合并。
 
 编辑时，已保存的 API Key 不会回显，留空即可保留。只有能管理该实例的用户才能编辑已保存的 SOCKS5 代理。代理输入框始终隐藏地址，不修改即可保留；如需更换，请全选后输入完整地址。清空可选代理并保存后将改为直连。列表和详情不显示密钥或代理地址。
 
@@ -271,7 +271,9 @@ await tools.agent_list({ scope: 'active', query: 'review', limit: 20 });
 
 共享 Python 依赖是办公等任务的默认环境，按节点服务的 Python 版本选取，可能与项目不同。项目可自行使用 venv、uv 或 Conda。激活虚拟环境不一定会清除 `PYTHONPATH`；需要隔离时可在项目命令中覆盖或移除它，例如在 POSIX Shell 中运行 `env -u PYTHONPATH .venv/bin/python main.py`，或在 PowerShell 中运行 `Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue; .\.venv\Scripts\python.exe main.py`。
 
-Linux 上如需同时供普通工作区和对话使用，由管理员在 `/opt/mar/releases/<版本>` 发布已审核、归 root 所有的依赖，确保整棵目录和父目录不允许组或其他用户写入。将 `/opt/mar/packages` 指向该版本，旧版本保留到活动执行结束。不得包含凭据或用户文件。此环境优先于个人目录。只有具备已授权模板连接器的执行才会获得只读的 `/runtime/packages`，沙箱不会继承宿主账号的 Home 目录。
+Linux 上，对话优先使用 `/opt/mar/packages`。仅当该入口不存在时，才使用节点服务账号的 `$HOME/.mar/packages`。两处依赖不合并。只有本轮使用已授权模板连接器时，沙箱才会在 `/runtime/packages` 下只读挂载依赖子目录，不会挂载整个主目录。可用 `echo "$MAR_PACKAGES_HOME"` 检查挂载结果。
+
+使用个人目录时，从主目录到依赖目录和命令目录不能使用符号链接，目录须归服务账号或 root 所有，且组和其他用户不可写。多人共享节点时，建议将审核过的依赖发布到 `/opt/mar/releases/<版本>`，让 `/opt/mar/packages` 指向该版本。发布树及其父目录须归 root 所有，组和其他用户不可写。旧版本保留到活动执行结束。依赖目录中不要存放凭据或用户文件。
 
 在 **连接器管理 → 新建** 选择 **自定义连接器** 和归属，选择 ZIP 安装包并点击 **创建**。安装后自动打开配置；如果版本已变更，请先核对版本再手动编辑。取消配置仍保留停用的待配置实例，可稍后编辑。
 

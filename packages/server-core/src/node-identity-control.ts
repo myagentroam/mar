@@ -1,6 +1,8 @@
+import type { SystemStatusNodeSink } from './system-status/system-status-sink.js';
 import type { WebSocket } from 'ws';
 import {
   createEnvelope,
+  systemStatusDeltaSchema,
   nodeCapabilitiesSchema,
   nodeEnvelopeSchema,
   type NodeCapabilities,
@@ -16,6 +18,7 @@ const NODE_HEARTBEAT_SWEEP_MS = 15_000;
 export class NodeIdentityControl {
   protected readonly sockets = new Map<string, WebSocket>();
   protected readonly capabilities = new Map<string, NodeCapabilities>();
+  private readonly reports = new WeakMap<WebSocket, { confirmed: boolean; sequence: number }>();
   private readonly lastHeartbeatAt = new Map<string, number>();
   private readonly attached = new Set<WebSocket>();
   private closed = false;
@@ -30,7 +33,8 @@ export class NodeIdentityControl {
   private readonly heartbeatSweep: NodeJS.Timeout;
   constructor(
     private readonly identityStore: NodeIdentityStore,
-    private readonly recordTraffic?: (direction: 'in' | 'out', bytes: number) => void
+    private readonly recordTraffic?: (direction: 'in' | 'out', bytes: number) => void,
+    private readonly status?: SystemStatusNodeSink
   ) {
     this.heartbeatSweep = setInterval(() => this.terminateStaleNodes(), NODE_HEARTBEAT_SWEEP_MS);
     this.heartbeatSweep.unref();
@@ -99,7 +103,10 @@ export class NodeIdentityControl {
     const connected = this.sockets.delete(nodeId);
     this.capabilities.delete(nodeId);
     this.lastHeartbeatAt.delete(nodeId);
-    if (connected) this.onNodeDisconnected(nodeId);
+    if (connected) {
+      this.status?.connected(nodeId, false);
+      this.onNodeDisconnected(nodeId);
+    }
   }
   closeNode(nodeId: string, code: number, reason: string): void {
     const socket = this.sockets.get(nodeId);
@@ -278,6 +285,12 @@ export class NodeIdentityControl {
         return;
       }
       if (envelope.type === 'capabilities') {
+        // A later report may arrive while an earlier identity write is still pending.
+        const negotiation = { confirmed: false, sequence: this.reports.get(socket)?.sequence ?? 0 };
+        if (this.status?.enabled) {
+          this.reports.set(socket, negotiation);
+          this.status.support(currentNodeId, false);
+        }
         await this.serializeIdentity(currentNodeId, async () => {
           if (this.closed || this.sockets.get(currentNodeId) !== socket) return;
           const capabilities = this.parseCapabilities(socket, envelope);
@@ -307,7 +320,16 @@ export class NodeIdentityControl {
             // Both periodic and connection-entry checks must see the reconciled attempt.
             // The hook only queues work: never await a Node round-trip under the identity lock.
             if (firstReconciled) this.reconciledCapabilities.add(socket);
-            this.send(socket, 'ack', this.capabilityAckPayload(socket), envelope.id);
+            const ack = this.capabilityAckPayload(socket);
+            if (
+              this.reports.get(socket) === negotiation &&
+              this.businessAdmission.has(socket) &&
+              capabilities.systemStatus?.apiVersion === 1
+            ) {
+              this.send(socket, 'ack', { ...ack, systemStatus: { apiVersion: 1 } }, envelope.id);
+              negotiation.confirmed = true;
+              this.status?.support(currentNodeId, true);
+            } else this.send(socket, 'ack', ack, envelope.id);
             if (firstReconciled) this.onFirstReconciledCapabilities(currentNodeId, capabilities);
           }
         });
@@ -324,6 +346,17 @@ export class NodeIdentityControl {
         )
       ) {
         this.sendError(socket, 'NODE_UPGRADE_REQUIRED', envelope.id);
+        return;
+      }
+      if (envelope.type === 'system.status.delta') {
+        const report = this.reports.get(socket);
+        if (!report?.confirmed || Buffer.byteLength(raw) > 2048) return;
+        const result = systemStatusDeltaSchema.safeParse(envelope.payload);
+        if (!result.success || result.data.sequence <= report.sequence) return;
+        const delta = result.data;
+        delta.gap ||= delta.sequence !== report.sequence + 1;
+        report.sequence = delta.sequence;
+        this.status?.delta(delta);
         return;
       }
       if (await this.handleAuthenticatedMessage(currentNodeId, socket, envelope)) return;
@@ -371,6 +404,7 @@ export class NodeIdentityControl {
     this.lastHeartbeatAt.set(result.nodeId, Date.now());
 
     this.send(socket, 'registered', { ...result, ...this.connectionFeatures() }, envelope.id);
+    this.status?.connected(result.nodeId, true);
     this.onNodeConnected(result.nodeId, false);
     return result.nodeId;
   }
@@ -424,6 +458,7 @@ export class NodeIdentityControl {
           { nodeId: node.id, ...this.connectionFeatures() },
           envelope.id
         );
+        this.status?.connected(node.id, true);
         this.onNodeConnected(node.id, replaced);
         return node.id;
       });

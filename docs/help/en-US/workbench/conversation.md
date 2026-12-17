@@ -47,7 +47,7 @@ Unread notifications appear before read ones, prioritized as **Urgent**, **Appro
 
 ## Session reference cards
 
-In regular Workspace sessions, a `mar-session` code fence in an Agent reply can appear as a Session reference card. The card shows the Session title, optional message time, and saved excerpt. Select it to open the linked message in Aside. The top-right menu offers **Open Aside**, **Open Main**, and **Copy excerpt**. Without a message anchor, it can open only the Session; without a saved excerpt, it cannot be copied. Older references without an excerpt do not fetch the source message automatically. Use `messageRef` for a message anchor, or `segmentId` and `itemId` for older messages. An optional excerpt is limited to 420 UTF-16 units; `timestamp`, when known, is a Unix timestamp in milliseconds. For example:
+In regular Workspace sessions, a `mar-session` code fence in an Agent reply can appear as a Session reference card. The card shows the Session title, optional message time, and saved excerpt. Select the Session title to open the linked message in Aside. Clicking the timestamp or selecting excerpt text won’t open the Session. The top-right menu offers **Open Aside**, **Open Main**, and **Copy excerpt**. Without a message anchor, it can open only the Session; without a saved excerpt, it cannot be copied. Older references without an excerpt do not fetch the source message automatically. Use `messageRef` for a message anchor, or `segmentId` and `itemId` for older messages. An optional excerpt is limited to 420 UTF-16 units; `timestamp`, when known, is a Unix timestamp in milliseconds. For example:
 
 ````text
 ```mar-session

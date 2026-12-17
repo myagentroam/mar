@@ -103,6 +103,7 @@ import { registerPromptCompletionRoutes } from '@myagentroam/server-core/prompt-
 import { registerCodexCredentialRoutes } from '../route/codex-credential-routes.js';
 import { RecentRunService } from '@myagentroam/server-core/recent-run-service';
 import { databaseError, type LoginRateRecord } from '../util/http-request.js';
+import { SystemStatus, registerSystemStatusRoutes } from '@myagentroam/server-core/system-status';
 import { createServerHttp } from './server-http.js';
 import { registerWebSearchRoutes } from '../route/web-search-routes.js';
 import {
@@ -130,6 +131,7 @@ export function auditedAction(_method: string, _route: string): undefined {
   return undefined;
 }
 export interface ServerAppOptions {
+  readonly collectSystemStatus?: boolean;
   readonly webRoot?: string;
   readonly dataDirectory?: string;
   readonly databaseUrl?: string;
@@ -197,7 +199,10 @@ export async function composeServerApplication(
   const runtimeCredentialHmacKey = loadOrCreateRuntimeCredentialHmacKey(dataDirectory);
   const userCredentials = new MarctlUserCredentials(mysqlPool, runtimeCredentialHmacKey, now);
   const loginRate = new Map<string, LoginRateRecord>();
+  const status =
+    options.collectSystemStatus === false ? undefined : new SystemStatus(mysqlPool, now);
   const { app: httpApp, traffic } = createServerHttp({
+    ...(status ? { status } : {}),
     dataDirectory,
     ...(options.webRoot === undefined ? {} : { webRoot: options.webRoot }),
     ...(options.logger === undefined ? {} : { logger: options.logger })
@@ -268,6 +273,7 @@ export async function composeServerApplication(
     });
     const automationScheduler = new AutomationScheduler({
       now,
+      ...(status ? { status } : {}),
       store: automationStore,
       dispatch: automationDispatch.dispatch,
       channels,
@@ -352,6 +358,7 @@ export async function composeServerApplication(
       database,
       authorizeNodeRequest,
       {
+        ...(status ? { status } : {}),
         nodeUpgradeProgress,
         nodeIdleUpgradeConsider: (nodeId) => nodeIdleUpgradeScheduler.consider(nodeId),
         authorizeConversation: (userId, nodeId, templateId) =>
@@ -547,7 +554,8 @@ export async function composeServerApplication(
         authorizeCredential: (user, id) => codexCredentials.assertUserInScope(user, id),
         resolveCredential: (id, reason) => codexCredentials.resolve(id, reason),
         usage: modelUsage
-      }
+      },
+      ...(status ? { status } : {})
     });
     registerModelUsageRoutes({ app, database, usage: new ModelUsageQueryService(mysqlPool, now) });
     const maintenance = new ServerMaintenance(
@@ -634,7 +642,8 @@ export async function composeServerApplication(
           );
         }
       },
-      (failure) => app.log.warn(failure, 'Conversation memory processing failed')
+      (failure) => app.log.warn(failure, 'Conversation memory processing failed'),
+      status
     );
     app.addHook('preClose', async () => memoryRuntime.close());
     const smtp = new MailSmtpService(database, runtimeCredentialHmacKey);
@@ -646,6 +655,7 @@ export async function composeServerApplication(
       delivery: notificationDelivery
     } = (constructedNotifications = composeServerNotifications({
       onWorkEvent: (event, target) => workWake.notify(event, target),
+      ...(status ? { status } : {}),
       app,
       database,
       nodeControl,
@@ -671,6 +681,7 @@ export async function composeServerApplication(
         await database.initialize((password) =>
           deliverInitialAdminPassword(dataDirectory, password)
         );
+        await status?.start().catch(() => app.log.warn({ event: 'system.status.unavailable' }));
         await automationScheduler.start();
         automationSessionPins.changed();
         database.startLoginSessionExpiration((hash) => nodeControl.invalidateLoginSession(hash));
@@ -700,6 +711,7 @@ export async function composeServerApplication(
       store: intelligentUiPreferences,
       publicOrigin
     });
+    registerSystemStatusRoutes(app, database, status);
     registerManagementRoutes({
       app,
       database,
@@ -1297,6 +1309,7 @@ export async function composeServerApplication(
       runtimeModels: marAgentRuntimeModels,
       resources,
       nodeControl,
+      ...(status ? { status } : {}),
       ...(publicOrigin === undefined ? {} : { publicOrigin })
     });
     registerCodexCredentialRoutes({
@@ -1340,6 +1353,7 @@ export async function composeServerApplication(
     app.addHook('preClose', async () => {
       if (admissionStopped) return;
       admissionStopped = true;
+      status?.stop();
       automationScheduler.stop();
       automationSessionPins.stop();
       for (const stop of [
@@ -1386,6 +1400,7 @@ export async function composeServerApplication(
       await maintenance.drain();
       // Keep notification rechecks and late subscription expiry ahead of pool release.
       await attempt(async () => webPushDispatcher.flush());
+      if (status) await attempt(() => status.close());
       await attempt(() => database.close());
       if (closeErrors.length === 1) throw closeErrors[0];
       if (closeErrors.length > 1)

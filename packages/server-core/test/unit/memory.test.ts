@@ -1,6 +1,7 @@
 import { AgentError } from '@myagentroam/agent';
 import { applyMemoryPatch } from '../../src/memory/memory-patch.js';
 import { MemoryDreaming } from '../../src/memory/memory-dreaming.js';
+import { MemoryError } from '../../src/memory/memory-error.js';
 import { MemoryRuntime } from '../../src/memory/memory-runtime.js';
 import { MemoryCipher } from '../../src/memory/memory-cipher.js';
 import { MemoryService } from '../../src/memory/memory-service.js';
@@ -35,6 +36,50 @@ const add = { updateSummary: false, content: 'Use GC', keywords: ['GC', 'gc'], m
 const empty = { cues: [], retire: [] };
 
 describe('Personal memory', () => {
+  it('does not add a status-only configuration read when collection is disabled', async () => {
+    vi.useFakeTimers();
+    try {
+      const memory = {
+        signal: new AbortController().signal,
+        stop: vi.fn(),
+        configuration: vi.fn()
+      };
+      const runtime = new MemoryRuntime(memory as never, { read: vi.fn() });
+      await runtime.start();
+      expect(memory.configuration).not.toHaveBeenCalled();
+      await runtime.close();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('starts polling and closes without waiting for the status-only configuration read', async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (value: never) => void;
+      const memory = {
+        signal: new AbortController().signal,
+        stop: vi.fn(),
+        configuration: vi.fn(
+          () =>
+            new Promise<never>((resolve) => {
+              finish = resolve;
+            })
+        )
+      };
+      const status = { gauge: vi.fn(), record: vi.fn() };
+      const runtime = new MemoryRuntime(memory as never, { read: vi.fn() }, undefined, status);
+      runtime.start();
+      expect(vi.getTimerCount()).toBe(1);
+      await runtime.close();
+      finish({} as never);
+      await Promise.resolve();
+      expect(status.gauge).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it.each([
     ['next', 'next', 7],
     ['#start:first', 'next', undefined],
@@ -689,7 +734,7 @@ it.each(['disable', 'settle', 'expire', 'during index', 'during source read'])(
       progressId: 'p',
       consumedMemoryVersion: 0
     });
-    vi.spyOn(memory.store, 'reportSource').mockResolvedValue(undefined);
+    vi.spyOn(memory.store, 'reportSource').mockResolvedValue(true);
     const entry = { ...a, attached: true };
     vi.spyOn(memory.store, 'index').mockImplementation(async () => {
       if (reason === 'during index') memory.stop();
@@ -752,12 +797,13 @@ it('reports background failures without logging source data and keeps polling', 
   vi.spyOn(memory.store, 'pendingSources')
     .mockRejectedValueOnce(new Error('private database error'))
     .mockResolvedValue([source]);
-  const defer = vi.spyOn(memory.store, 'deferSource').mockResolvedValue(undefined);
+  const defer = vi.spyOn(memory.store, 'deferSource').mockResolvedValue(true);
+  const status = { record: vi.fn(), gauge: vi.fn() };
   const report = vi.fn();
-  const runtime = new MemoryRuntime(memory, { read: vi.fn() }, report);
+  const runtime = new MemoryRuntime(memory, { read: vi.fn() }, report, status);
   vi.spyOn(runtime, 'learn')
     .mockRejectedValueOnce(new Error('USER_AUTHORIZATION_REQUIRED'))
-    .mockResolvedValue(undefined);
+    .mockResolvedValue(true);
   vi.useFakeTimers();
   try {
     runtime.start();
@@ -767,6 +813,9 @@ it('reports background failures without logging source data and keeps polling', 
       [{ stage: 'learn', code: 'USER_AUTHORIZATION_REQUIRED', nodeId: 'node' }]
     ]);
     expect(defer).toHaveBeenCalledWith(source);
+    expect(status.gauge).toHaveBeenCalledWith('memory', { deferred: 1 });
+    expect(status.gauge).toHaveBeenCalledWith('memory', { scanFailures: 1 });
+    expect(status.record).not.toHaveBeenCalled();
     expect(runtime.learn).toHaveBeenCalledTimes(2);
   } finally {
     await runtime.close();
@@ -874,4 +923,48 @@ it('shares one recall budget across distinct source messages and whole fallback 
   expect(bounded.slice(2)).toEqual(
     [large, legacy, small].map(({ content, occurredAt }) => ({ cue: content, occurredAt }))
   );
+});
+
+it('counts a conditional commit conflict as a skip without repeating or swallowing a manual edit', async () => {
+  const status = { record: vi.fn(), gauge: vi.fn() };
+  const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never, status);
+  vi.spyOn(memory, 'configuration').mockResolvedValue({
+    enabled: true,
+    modelId: 'model',
+    reasoningEffort: 'low'
+  });
+  vi.spyOn(memory.store, 'read').mockResolvedValue({
+    personalEnabled: true,
+    summary: '',
+    revision: 1
+  });
+  const revise = vi.spyOn(memory.dream, 'revise').mockResolvedValue('edited');
+  const conflict = new MemoryError('MEMORY_CONFLICT');
+  vi.spyOn(memory.store, 'commit').mockRejectedValue(conflict);
+  await expect(memory.revise(1, 1, 'change')).rejects.toBe(conflict);
+  expect(revise).toHaveBeenCalledOnce();
+  expect(status.record).toHaveBeenCalledExactlyOnceWith(
+    'memoryManual',
+    'skip',
+    'MEMORY_CONFLICT',
+    expect.any(Number)
+  );
+});
+
+it('only confirms deferral when the pending position still matches', async () => {
+  const execute = vi
+    .fn()
+    .mockResolvedValueOnce([{ affectedRows: 0 }])
+    .mockResolvedValueOnce([{ affectedRows: 1 }]);
+  const memory = new MemoryService({ execute } as never, Buffer.alloc(32, 7), {} as never);
+  const source = {
+    userId: 1,
+    nodeId: 'n',
+    conversationId: 'c',
+    progressId: 'p',
+    position: 'pos',
+    upper: 'upper'
+  };
+  expect(await memory.store.deferSource(source)).toBe(false);
+  expect(await memory.store.deferSource(source)).toBe(true);
 });

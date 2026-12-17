@@ -37,18 +37,7 @@ export class ControlOutboundScheduler {
   ) {}
 
   enqueue(envelope: NodeEnvelope, priority: 'high' | 'normal'): void {
-    const socket = this.socket();
-    const bufferedAmount = socket?.bufferedAmount ?? 0;
-    if (
-      socket !== undefined &&
-      socket.readyState === 1 &&
-      this.high.length === 0 &&
-      (priority === 'high' || this.normal.length === 0) &&
-      bufferedAmount <= SOCKET_NORMAL_DIRECT_WATER_BYTES
-    ) {
-      socket.send(JSON.stringify(envelope));
-      return;
-    }
+    if (this.sendDirect(envelope, priority)) return;
     (priority === 'high' ? this.high : this.normal).push({
       envelope,
       expiresAt: Date.now() + OUTBOUND_QUEUE_TTL_MS
@@ -57,6 +46,25 @@ export class ControlOutboundScheduler {
     this.maximumNormalDepth = Math.max(this.maximumNormalDepth, this.normal.length);
     this.scheduleExpiry();
     this.schedule();
+  }
+
+  /** Sends a normal-priority frame only when it can go directly; diagnostics are never queued. */
+  enqueueNormalIfDirect(envelope: NodeEnvelope): boolean {
+    return this.sendDirect(envelope, 'normal');
+  }
+
+  private sendDirect(envelope: NodeEnvelope, priority: 'high' | 'normal'): boolean {
+    const socket = this.socket();
+    if (
+      !socket ||
+      socket.readyState !== 1 ||
+      this.high.length ||
+      (priority === 'normal' && this.normal.length) ||
+      socket.bufferedAmount > SOCKET_NORMAL_DIRECT_WATER_BYTES
+    )
+      return false;
+    socket.send(JSON.stringify(envelope));
+    return true;
   }
 
   resume(): void {

@@ -13,6 +13,7 @@ import {
 } from '@myagentroam/protocol';
 import type { CurrentUserSession } from './session.js';
 import type { MarAgentRuntimeModelService } from './mar-agent-runtime-model-service.js';
+import type { SystemStatusSink, SystemStatusOutcome } from './system-status/system-status-sink.js';
 
 export class PromptCompletionAccessError extends Error {
   constructor(
@@ -54,6 +55,7 @@ interface CompletionRelayOptions {
     workspaceId?: string
   ) => Promise<unknown>;
   readonly now?: () => number;
+  readonly status?: SystemStatusSink;
 }
 
 interface Intent {
@@ -135,10 +137,32 @@ export class PromptCompletionRelayService {
       cancelled: false
     };
     this.intents.set(key, intent);
+    const started = performance.now();
     const pending = Promise.resolve().then(() => this.execute(actor, nodeId, input, intent));
-    intent.pending = pending.finally(() => {
-      delete intent.pending;
-    });
+    intent.pending = pending
+      .then(
+        (result) => {
+          this.#record(
+            result.status === 'ready' || result.status === 'empty' ? 'success' : 'skip',
+            result.status === 'skipped'
+              ? 'PROMPT_COMPLETION_SKIPPED'
+              : result.status === 'cancelled'
+                ? 'PROMPT_COMPLETION_CANCELLED'
+                : result.status === 'empty'
+                  ? 'PROMPT_COMPLETION_EMPTY'
+                  : undefined,
+            performance.now() - started
+          );
+          return result;
+        },
+        (error: unknown) => {
+          this.#record('failure', 'PROMPT_COMPLETION_FAILED', performance.now() - started);
+          throw error;
+        }
+      )
+      .finally(() => {
+        delete intent.pending;
+      });
     return intent.pending;
   }
 
@@ -297,6 +321,9 @@ export class PromptCompletionRelayService {
   private prune(): void {
     for (const [key, intent] of this.intents)
       if (!intent.pending && intent.expiresAt <= this.now()) this.intents.delete(key);
+  }
+  #record(outcome: SystemStatusOutcome, reason?: string, ms?: number): void {
+    this.options.status?.record('prediction', outcome, reason, ms);
   }
 }
 

@@ -20,16 +20,46 @@ test('production composition registers management and Node registration routes w
   const server = await createEnterpriseTestServer('management-composition');
   const client = await playwrightRequest.newContext({ baseURL: server.baseURL });
   try {
+    const path = '/api/admin/system-status';
+    expect((await client.get(path)).status()).toBe(401);
     const login = await client.post('/api/auth/login', {
       data: { username: 'admin', password: server.initialPassword }
     });
     expect(login.status()).toBe(200);
+    expect((await client.get(path)).status()).toBe(403);
     const { csrfToken } = (await login.json()) as { csrfToken: string };
     const changed = await client.post('/api/auth/change-password', {
       headers: { 'x-csrf-token': csrfToken },
       data: { currentPassword: server.initialPassword, password: server.initialPassword }
     });
     expect(changed.status()).toBe(200);
+    const snapshot = await client.get(path);
+    expect(snapshot.status()).toBe(200);
+    expect(snapshot.headers()['cache-control']).toBe('no-store');
+    expect((await snapshot.body()).byteLength).toBeLessThan(128 * 1024);
+    const overview = await snapshot.json();
+    expect(overview).toMatchObject({
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      enabled: true,
+      historyAvailable: true,
+      days: 90,
+      online: 0,
+      nodes: 0
+    });
+    expect(overview.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'login', success: 1 }),
+        expect.objectContaining({ key: 'memory' })
+      ])
+    );
+    expect((await client.get(path + '?days=91')).status()).toBe(400);
+    expect((await client.get(path + '/detail?days=7&key=invalid')).status()).toBe(400);
+    expect((await client.get(path + '/nodes?page=0')).status()).toBe(400);
+    expect((await (await client.get(path + '/nodes?days=7&page=1')).json()).items).toEqual([]);
+    const details = await (await client.get(path + '/detail?days=7&key=login')).json();
+    expect(details.days).toHaveLength(7);
+    expect(details.days.at(-1)).toMatchObject({ success: 1 });
+    expect(details.days[0]).toMatchObject({ gap: true, state: 'unknown' });
     const changedCsrf = ((await changed.json()) as { csrfToken: string }).csrfToken;
     const users = await client.get('/api/management/users');
     expect(users.status()).toBe(200);
@@ -239,6 +269,158 @@ test('Management lists use real SQL authorization, complete reads, global filter
         )
       ).nodes.map((entry) => entry.id)
     ).toEqual(['node-44']);
+  } finally {
+    await pool.end();
+    await dropPlaywrightTestDatabase(target);
+  }
+});
+
+test('System status restores absolute counts and excludes a restart across midnight', async () => {
+  const { SystemStatus } =
+    await import('../../packages/server-core/src/system-status/system-status.js');
+  const target = resolvePlaywrightTestDatabase(
+    `${process.env['MAR_TEST_RUN_ID']}-status-${randomUUID()}`
+  );
+  await createPlaywrightTestDatabase(target);
+  const pool = mysql.createPool(target.databaseUrl);
+  const minute = 60000;
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  let clock = midnight - 10 * minute;
+  const status = () => new SystemStatus(pool, () => clock);
+  try {
+    await prepareMysqlDatabase(pool);
+    await new MysqlServerDatabase(pool).initialize();
+    await pool.query(`INSERT INTO nodes(id,owner_type,owner_user_id,registered_by_user_id,display_name,registered_address,metadata,created_at,updated_at)
+ VALUES ('node-status','PERSONAL',1,1,'Builder','127.0.0.1',JSON_OBJECT(),1,1)`);
+    const first = status();
+    await first.start();
+    try {
+      first.connected('node-status', true);
+      for (let i = 0; i < 5; i++) first.record('login', 'failure', 'http5xx', 5);
+      clock += 5 * minute;
+      expect((await first.summary(7)).rows.find((row) => row.key === 'login')).toMatchObject({
+        failure: 5,
+        state: 'failed'
+      });
+    } finally {
+      await first.close();
+    }
+    clock = midnight + 5 * minute;
+    await prepareMysqlDatabase(pool);
+    const second = status();
+    await second.start();
+    try {
+      second.record('login', 'success', undefined, 17);
+      const summary = await second.summary(7);
+      expect(summary.rows.find((row) => row.key === 'login')).toMatchObject({
+        success: 1,
+        failure: 5,
+        totalMs: 42,
+        state: 'unknown'
+      });
+      expect(summary.incidents).toEqual([
+        expect.objectContaining({ key: 'login', interrupted: true })
+      ]);
+      second.connected('node-status', true);
+      clock += minute;
+      const node = (await second.page(7, 1)).items[0]!;
+      expect(node.days.slice(-2)).toMatchObject([
+        { onlineMs: 5 * minute, observedMs: 5 * minute, gap: true },
+        { onlineMs: minute, observedMs: minute, gap: true }
+      ]);
+    } finally {
+      await second.close();
+    }
+    const third = status();
+    await third.start();
+    try {
+      third.record('login', 'success');
+      expect((await third.summary(7)).rows.find((row) => row.key === 'login')).toMatchObject({
+        success: 2,
+        failure: 5,
+        totalMs: 42
+      });
+      expect((await third.page(7, 1)).items[0]?.days.at(-1)?.onlineMs).toBe(minute);
+    } finally {
+      await third.close();
+    }
+    // Lose the acknowledgement after a real commit, then retry the absolute snapshot.
+    const { SystemStatusStore } =
+      await import('../../packages/server-core/src/system-status/system-status-store.js');
+    const store = new SystemStatusStore(pool);
+    const recovered = await store.recover(clock);
+    const day = recovered.days.find(
+      (d) => d.key === 'login' && d.day === new Date(clock).toLocaleDateString('sv-SE')
+    )!;
+    await pool.execute(
+      "INSERT INTO system_status_days(component,node_id,status_day,time_zone,success,state,reasons) VALUES ('login','',?,?,123,'normal',JSON_OBJECT())",
+      [day.day, store.timeZone === 'UTC' ? 'Asia/Shanghai' : 'UTC']
+    );
+    expect((await store.history(day.day, 'login')).map((d) => d.success)).toEqual([2]);
+    day.success++;
+    await pool.query(
+      "INSERT INTO system_status_days(component,node_id,status_day,state,reasons) VALUES ('api','','2000-01-01','normal',JSON_OBJECT())"
+    );
+    const acquire = pool.getConnection.bind(pool);
+    pool.getConnection = async () => {
+      const connection = await acquire();
+      const commit = connection.commit.bind(connection);
+      connection.commit = async () => {
+        await commit();
+        throw new Error('lost commit result');
+      };
+      return connection;
+    };
+    try {
+      await expect(store.flush(clock, [day], recovered.incidents)).rejects.toThrow(
+        'lost commit result'
+      );
+    } finally {
+      pool.getConnection = acquire;
+    }
+    await store.flush(clock, [day], recovered.incidents);
+    expect((await store.history(day.day, 'login'))[0]?.success).toBe(3);
+    const [stale] = await pool.query(
+      "SELECT status_day FROM system_status_days WHERE status_day='2000-01-01'"
+    );
+    expect(stale).toEqual([]);
+
+    const live = status();
+    await live.start();
+    try {
+      await pool.query(`INSERT INTO nodes(id,owner_type,owner_user_id,registered_by_user_id,display_name,registered_address,metadata,created_at,updated_at)
+ VALUES ('node-new','PERSONAL',1,1,'New worker','127.0.0.1',JSON_OBJECT(),1,1)`);
+      live.connected('node-new', true);
+      clock += minute;
+      const page = await live.page(7, 1);
+      expect(page.items.find((n) => n.id === 'node-new')?.name).toBe('New worker');
+      await pool.query("UPDATE nodes SET display_name='Renamed worker' WHERE id='node-new'");
+      clock += 20 * minute;
+      live.connected('node-new', false);
+      const renamed = (await live.page(7, 1)).items.find((n) => n.id === 'node-new')!;
+      expect(renamed.name).toBe('Renamed worker');
+      expect(renamed.days.at(-1)).toMatchObject({
+        onlineMs: minute,
+        observedMs: minute,
+        gap: true,
+        disconnects: 1
+      });
+    } finally {
+      await live.close();
+    }
+    const restarted = status();
+    await restarted.start();
+    try {
+      const node = (await restarted.page(7, 1)).items.find((n) => n.id === 'node-new')!;
+      expect(node.days.at(-1)).toMatchObject({
+        onlineMs: minute,
+        observedMs: minute,
+        gap: true,
+        disconnects: 1
+      });
+    } finally {
+      await restarted.close();
+    }
   } finally {
     await pool.end();
     await dropPlaywrightTestDatabase(target);

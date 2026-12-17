@@ -19,10 +19,11 @@ export const conversationsEnUS = {
     assistantUnavailable: 'Unavailable',
     setAssistant: 'Set as Personal Agent',
     unsetAssistant: 'Remove Personal Agent',
-    enableAutoHandle: 'Enable automatic handling',
-    disableAutoHandle: 'Disable automatic handling',
-    autoHandleConfirm:
-      'Work approvals, questions, urgent alerts, and review requests may wake your Personal Agent and use model credits. It acts only under your explicit rules; this switch does not grant approval, response, or other permissions.',
+    assistantSettings: 'Personal Agent settings',
+    autoHandle: 'Automatic handling',
+    saveSettings: 'Save',
+    autoHandleDescription:
+      'Handle work approvals, questions, urgent alerts, and review requests according to your rules.',
     setAssistantConfirm:
       'Within your permissions, the assistant can view, assign and follow tasks, approve actions, run commands and transfer files. Work content may be sent to the current model.',
     replaceAssistantConfirm:

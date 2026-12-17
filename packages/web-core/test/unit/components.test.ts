@@ -31,12 +31,13 @@ describe('independently composed public pages', () => {
     }
   );
 
-  it('renders only system status when no product extension is installed', async () => {
+  it('renders both system-information tabs and keeps the license extension lazy', async () => {
     const request = vi.fn();
     localePreferenceService().setLocale('en-US');
     const app = createSSRApp(SystemInformationPage, {
       authenticated: true,
-      isAdmin: true,
+      isAdmin: false,
+      canReadSystemStatus: false,
       logoUrl: '/logo.png',
       onlineNodeCount: 1,
       nodeCount: 2,
@@ -44,14 +45,16 @@ describe('independently composed public pages', () => {
       request
     });
     const html = await renderToString(app);
-    expect(html).toContain('System Status');
+    expect(html).toContain('Runtime status');
+    expect(html).not.toContain('class="system-status"');
+    expect(html).toContain('Version and license');
     expect(html).toContain('0.9.63');
     expect(html).toContain('1/2');
     expect(html).not.toContain('License');
     expect(request).not.toHaveBeenCalled();
   });
 
-  it('mounts only the explicitly supplied privileged system extension', async () => {
+  it('does not mount the license extension before opening the version tab', async () => {
     const extension = defineComponent({
       setup: () => () => h('div', { 'data-extension': 'fixture' })
     });
@@ -59,13 +62,16 @@ describe('independently composed public pages', () => {
       const app = createSSRApp(SystemInformationPage, {
         authenticated: true,
         isAdmin,
+        canReadSystemStatus: isAdmin,
         logoUrl: '/logo.png',
         onlineNodeCount: 0,
         nodeCount: 0,
         request: vi.fn(),
         extension
       });
-      expect((await renderToString(app)).includes('data-extension="fixture"')).toBe(isAdmin);
+      const html = await renderToString(app);
+      expect(html.includes('class="system-status"')).toBe(isAdmin);
+      expect(html.includes('data-extension="fixture"')).toBe(false);
     }
   });
 });

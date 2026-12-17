@@ -1,5 +1,5 @@
 import { access, stat } from 'node:fs/promises';
-import { constants, existsSync } from 'node:fs';
+import { constants, lstatSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -51,20 +51,39 @@ export async function installWebBrowser(options = {}) {
 function prepareManagedMedia() {
   const require = createRequire(import.meta.url);
   const sdk = createRequire(require.resolve('@myagentroam/agent'));
-  const executable = sdk('ffmpeg-static');
-  if (typeof executable !== 'string' || !isAbsolute(executable))
-    throw new Error('NODE_FFMPEG_UNAVAILABLE: Unsupported platform or invalid executable path.');
-  // An explicit path belongs to the operator, never download into it.
-  if (!process.env.FFMPEG_BIN && !existsSync(executable)) {
-    const install = sdk.resolve('ffmpeg-static/install.js');
-    const result = spawnSync(process.execPath, [install], {
-      cwd: dirname(install),
-      stdio: 'ignore',
-      timeout: 8 * 60_000
-    });
-    if (result.status !== 0)
-      throw new Error('NODE_FFMPEG_INSTALL_FAILED: Check network access and file permissions.');
+  // The decoder override is not the command mounted by hosted conversations.
+  // Resolve and install the package's own binary without redirecting the installer.
+  const override = process.env.FFMPEG_BIN;
+  if (override) verifyMedia(override);
+  try {
+    delete process.env.FFMPEG_BIN;
+    const executable = sdk('ffmpeg-static');
+    if (typeof executable !== 'string' || !isAbsolute(executable))
+      throw new Error('NODE_FFMPEG_UNAVAILABLE: Unsupported platform or invalid executable path.');
+    // Never follow an existing link, including a dangling installer destination.
+    let file = lstatSync(executable, { throwIfNoEntry: false });
+    if (!file) {
+      const install = sdk.resolve('ffmpeg-static/install.js');
+      const result = spawnSync(process.execPath, [install], {
+        cwd: dirname(install),
+        stdio: 'ignore',
+        timeout: 8 * 60_000
+      });
+      if (result.status !== 0)
+        throw new Error('NODE_FFMPEG_INSTALL_FAILED: Check network access and file permissions.');
+      file = lstatSync(executable, { throwIfNoEntry: false });
+    }
+    if (!file?.isFile())
+      throw new Error('NODE_FFMPEG_UNAVAILABLE: Expected a regular bundled FFmpeg file.');
+    if (executable !== override) verifyMedia(executable);
+  } finally {
+    if (override !== undefined) process.env.FFMPEG_BIN = override;
   }
+}
+
+function verifyMedia(executable) {
+  if (!isAbsolute(executable))
+    throw new Error('NODE_FFMPEG_UNAVAILABLE: Expected an absolute FFmpeg path.');
   const probe = spawnSync(executable, ['-version'], { stdio: 'ignore', timeout: 10_000 });
   if (probe.status !== 0)
     throw new Error('NODE_FFMPEG_UNAVAILABLE: Cannot run the configured FFmpeg executable.');

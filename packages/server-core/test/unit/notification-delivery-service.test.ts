@@ -91,6 +91,7 @@ function fixture() {
   const report = vi.fn();
   const audit = vi.fn();
   const preview = vi.fn();
+  const status = { record: vi.fn(), gauge: vi.fn() };
   const service = new NotificationDeliveryService({
     online: () => state.online,
     preferences,
@@ -99,6 +100,7 @@ function fixture() {
     mail,
     push,
     report,
+    status,
     audit: { audit },
     notifications: {
       resolveExternalDelivery: vi.fn(async () =>
@@ -125,6 +127,7 @@ function fixture() {
     push,
     mail,
     report,
+    status,
     audit,
     preview,
     service,
@@ -133,6 +136,31 @@ function fixture() {
 }
 
 describe('account delivery policy', () => {
+  it('records each Push transport settlement once', async () => {
+    const f = fixture();
+    f.state.push = true;
+    f.state.current = attentionNotification('approval');
+    f.announce(attentionNotification('approval'), attention('approval'));
+    await vi.waitFor(() => expect(f.push.enqueue).toHaveBeenCalledOnce());
+    const settle = f.push.enqueue.mock.calls[0]![3];
+    settle({
+      status: 'partial',
+      eligible: 2,
+      attempted: 2,
+      accepted: 1,
+      skipped: 0,
+      failed: 1,
+      uncertain: 0
+    });
+    expect(f.status.record).toHaveBeenCalledOnce();
+    expect(f.status.record).toHaveBeenCalledWith(
+      'push',
+      'partial',
+      'NOTIFICATION_PUSH_PARTIAL',
+      expect.any(Number)
+    );
+    await f.service.close();
+  });
   it('defaults to in-app, ignores out-of-scope events, and never queues on transition to offline', async () => {
     const f = fixture();
     f.announce();

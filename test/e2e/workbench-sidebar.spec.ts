@@ -1058,6 +1058,20 @@ for (const theme of ['daylight', 'dark']) {
       group.first().locator('.history-chevron + [data-mar-icon="pin"] + strong')
     ).toHaveText('MyAgentRoam');
     const longProject = group.nth(1);
+    const deleteProject = page.getByRole('menuitem', { name: 'Delete project' });
+    await longProject.locator('strong').click({ button: 'right' });
+    await expect(deleteProject).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Move down' })).toBeDisabled();
+    await expect(longProject).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('Escape');
+    await expect(longProject).toBeFocused();
+    await longProject.press('Shift+F10');
+    await expect(deleteProject).toBeVisible();
+    await group.first().click({ button: 'right' });
+    await expect(deleteProject).toHaveCount(1);
+    await expect(page.getByRole('menuitem', { name: 'Move down' })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(group.first()).toBeFocused();
     await expect(longProject.locator('[data-mar-icon="pin"]')).toHaveCSS('width', '14px');
     expect(
       await longProject.locator('strong').evaluate((el) => el.scrollWidth > el.clientWidth)
@@ -1103,6 +1117,11 @@ for (const theme of ['daylight', 'dark']) {
     await searchInput.fill('Second');
     const resultHeading = history.locator('.conversation-project-group h3');
     await expect(resultHeading.locator('[data-mar-icon="pin"] + strong')).toHaveText(project.name);
+    await resultHeading.click({ button: 'right' });
+    await expect(deleteProject).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Move up' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(resultHeading).toBeFocused();
     await searchInput.clear();
     await drag(children.first(), loose.first(), 3);
     await drag(children.first(), children.nth(1), 31);

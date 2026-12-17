@@ -19,7 +19,7 @@ class Socket extends EventEmitter {
   }
 }
 
-function fixture() {
+function fixture(status?: ConstructorParameters<typeof NodeIdentityControl>[2]) {
   const store = {
     registerNode: vi.fn(async () => undefined),
     authenticateNode: vi.fn(async () => ({
@@ -35,7 +35,7 @@ function fixture() {
       async (_nodeId: string, _capabilities?: { readonly metadata: string }) => undefined
     )
   };
-  const control = new NodeIdentityControl(store);
+  const control = new NodeIdentityControl(store, undefined, status);
   const attach = () => {
     const socket = new Socket();
     control.attach(socket as unknown as WebSocket);
@@ -45,6 +45,102 @@ function fixture() {
 }
 
 describe('public Node identity connection lifecycle', () => {
+  it('accepts only bounded deltas from the reconciled connection and tracks sequence gaps', async () => {
+    const status = { enabled: true, connected: vi.fn(), support: vi.fn(), delta: vi.fn() };
+    const { control, attach, store } = fixture(status);
+    const cap = {
+      platform: 'linux',
+      architecture: 'x64',
+      nodeVersion: 'v24',
+      nodeAppVersion: '0.16.69',
+      codex: { available: false },
+      claudeCode: { available: false },
+      systemStatus: { apiVersion: 1 }
+    };
+    const metric = { success: 1, failure: 0, skip: 0 };
+    const value = { sequence: 1, gap: false, metrics: { compact: metric, title: metric } };
+    try {
+      const socket = attach();
+      socket.receive('authenticate', { nodeId: 'node-1', credential: 'fixture' });
+      await vi.waitFor(() => expect(control.isNodeConnected('node-1')).toBe(true));
+      const gate = Promise.withResolvers<void>();
+      store.updateNodeHeartbeat.mockImplementationOnce(async () => {
+        await gate.promise;
+        return undefined;
+      });
+      socket.receive('capabilities', cap);
+      await vi.waitFor(() => expect(store.updateNodeHeartbeat).toHaveBeenCalledTimes(2));
+      socket.receive('system.status.delta', value);
+      expect(status.delta).not.toHaveBeenCalled();
+      gate.resolve();
+      await vi.waitFor(() => expect(status.support).toHaveBeenCalledWith('node-1', true));
+      expect(JSON.parse(socket.send.mock.calls.at(-1)![0])).toMatchObject({
+        payload: { systemStatus: { apiVersion: 1 } }
+      });
+      socket.receive('system.status.delta', { ...value, padding: 'x'.repeat(2048) });
+      socket.receive('system.status.delta', value);
+      socket.receive('system.status.delta', value);
+      socket.receive('system.status.delta', { ...value, sequence: 3 });
+      expect(status.delta.mock.calls.map(([d]) => d.gap)).toEqual([false, true]);
+      socket.receive('capabilities', { ...cap, systemStatus: undefined });
+      socket.receive('system.status.delta', { ...value, sequence: 4 });
+      await vi.waitFor(() => expect(store.updateNodeHeartbeat).toHaveBeenCalledTimes(3));
+      expect(status.delta).toHaveBeenCalledTimes(2);
+    } finally {
+      control.close();
+    }
+  });
+  it('does not restore stale reporting after overlapping refresh, failed coordination or revocation', async () => {
+    const status = { enabled: true, connected: vi.fn(), support: vi.fn(), delta: vi.fn() };
+    const { control, attach, store } = fixture(status);
+    const cap = {
+      platform: 'linux',
+      architecture: 'x64',
+      nodeVersion: 'v24',
+      nodeAppVersion: '0.16.69',
+      codex: { available: false },
+      claudeCode: { available: false },
+      systemStatus: { apiVersion: 1 }
+    };
+    const metric = { success: 1, failure: 0, skip: 0 };
+    const sendDelta = () =>
+      socket.receive('system.status.delta', {
+        sequence: 1,
+        gap: false,
+        metrics: { compact: metric, title: metric }
+      });
+    const socket = attach();
+    const gate = Promise.withResolvers<void>();
+    try {
+      socket.receive('authenticate', { nodeId: 'node-1', credential: 'fixture' });
+      await vi.waitFor(() => expect(control.isNodeConnected('node-1')).toBe(true));
+      socket.receive('capabilities', cap);
+      await vi.waitFor(() => expect(status.support).toHaveBeenLastCalledWith('node-1', true));
+      status.support.mockClear();
+      socket.send.mockClear();
+      store.updateNodeHeartbeat
+        .mockImplementationOnce(async () => {
+          await gate.promise;
+          return undefined;
+        })
+        .mockRejectedValueOnce(new Error('failed refresh'));
+      socket.receive('capabilities', cap);
+      socket.receive('capabilities', cap);
+      gate.resolve();
+      await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(2));
+      expect(JSON.parse(socket.send.mock.calls[0]![0]).payload).not.toHaveProperty('systemStatus');
+      expect(status.support).not.toHaveBeenCalledWith('node-1', true);
+      sendDelta();
+      expect(status.delta).not.toHaveBeenCalled();
+      socket.receive('capabilities', { ...cap, nodeAppVersion: '0.11.38' });
+      await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(3));
+      sendDelta();
+      expect(status.delta).not.toHaveBeenCalled();
+    } finally {
+      gate.resolve();
+      control.close();
+    }
+  });
   it.each([
     ['0.11.38', false],
     ['0.11.39', true],

@@ -87,6 +87,7 @@ export const zhSidebar = [
       { text: '管理用户、组织与角色', link: '/administration/users-organizations' },
       { text: '配置 OAuth 2.0 SSO', link: '/administration/oauth' },
       { text: '查询与导出操作审计', link: '/administration/audit' },
+      { text: '查看系统运行状态', link: '/administration/system-status' },
       { text: '社区版、企业 License 与冻结态', link: '/administration/license' }
     ]
   },

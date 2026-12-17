@@ -8,3 +8,13 @@ export class MemoryError extends Error {
     this.name = 'MemoryError';
   }
 }
+
+/** Only owner cancellation is a skip. A model deadline is still a technical failure. */
+export function memorySkipReason(error: unknown, owner: AbortSignal) {
+  if (owner.aborted) return 'MEMORY_CANCELLED';
+  if (
+    error instanceof MemoryError &&
+    (error.code === 'MEMORY_DISABLED' || error.code === 'MEMORY_CONFLICT')
+  )
+    return error.code;
+}

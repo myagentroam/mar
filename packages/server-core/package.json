@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/server-core",
-  "version": "0.16.69",
+  "version": "0.16.70",
   "private": true,
   "type": "module",
   "files": [
@@ -15,6 +15,11 @@
     "test:unit": "vitest run --config vitest.config.mts"
   },
   "exports": {
+    "./system-status": {
+      "development": "./src/system-status/system-status.ts",
+      "types": "./dist/system-status/system-status.d.ts",
+      "import": "./dist/system-status/system-status.js"
+    },
     "./memory": {
       "development": "./src/memory/memory-service.ts",
       "types": "./dist/memory/memory-service.d.ts",

@@ -93,7 +93,7 @@ marctl agents history '<session-id>' --message-ref '<ref>' --query='Node Connect
 
 定位读取每条消息最多返回 4,000 个 UTF-16 单元。要查看长消息中搜索词附近的内容，请用 `--query` 传入原搜索词。`queryMatched: false` 表示当前消息正文未找到该词，因此返回正文开头；`truncated` 表示仍有正文未显示。
 
-在工作台的 Agent 回复中，可把命中写成 [`mar-session` 引用卡](../workbench/conversation.md#会话引用卡)。使用命中的 `title`、`sessionId` 和消息锚点，以及当前授权环境的 `MAR_CTL_NODE_ID`、`MAR_CTL_WORKSPACE_ID`。可按 `snippet.before`、`snippet.match`、`snippet.after` 的顺序合成安全的 `excerpt`，并原样带上已知的 `timestamp`。点击卡片会在当前工作区的侧栏中定位。
+在工作台的 Agent 回复中，可把命中写成 [`mar-session` 引用卡](../workbench/conversation.md#会话引用卡)。使用命中的 `title`、`sessionId` 和消息锚点，以及当前授权环境的 `MAR_CTL_NODE_ID`、`MAR_CTL_WORKSPACE_ID`。可按 `snippet.before`、`snippet.match`、`snippet.after` 的顺序合成安全的 `excerpt`，并原样带上已知的 `timestamp`。点击卡片上的会话标题，可在当前工作区的侧栏中定位到该消息。
 
 ## 自动化
 

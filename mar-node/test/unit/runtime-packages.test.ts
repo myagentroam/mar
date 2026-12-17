@@ -1,49 +1,48 @@
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as sdkHost from '@myagentroam/agent/host';
 import { bundledFfmpegPath, LocalAgentHost } from '@myagentroam/agent/host';
+import { BubblewrapSandboxExecutor } from '@myagentroam/agent/sandbox/linux';
 import {
-  BubblewrapSandboxExecutor,
-  LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION
-} from '@myagentroam/agent/sandbox/linux';
-import {
+  hostedPackages,
   packageEnvironment,
   publicRuntime,
   publishedPackages,
   workspacePackages
 } from '../../src/runner/mar-agent/runtime-packages.js';
-import { bundledCommands } from '../../src/bundled-commands.js';
+import { conversationSandboxProfile } from '../../src/hosting/conversation-sandbox-profile.js';
 import { resolveMarAgentHostRuntimeConfiguration } from '../../src/runner/mar-agent/session-runtime.js';
 
 const roots: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
 });
-async function fixture() {
+async function fixture(version = '3.11') {
   const dir = await mkdtemp(join(tmpdir(), 'node-packages-'));
   roots.push(dir);
-  const root = join(dir, 'packages');
+  const root = join(dir, '.mar', 'packages');
   for (const sub of [
     'apps',
     'bin',
     'share',
     'lib',
-    'python/3.11/bin',
-    'python/3.12',
+    'python/' + version + '/bin',
+    'python/0.0',
     'npm/node_modules/.bin',
     'npm/node_modules/fixture',
     'private'
   ])
-    await mkdir(join(root, sub), { recursive: true });
+    await mkdir(join(root, sub), { recursive: true, mode: 0o755 });
   await writeFile(join(root, 'apps/greet'), '#!/bin/sh\necho OK\n', { mode: 0o755 });
   await symlink('../apps/greet', join(root, 'bin/greet'));
   await writeFile(join(root, 'npm/node_modules/fixture/index.js'), "module.exports='shared'");
   await writeFile(join(root, 'npm/.npmrc'), 'private');
-  await writeFile(join(root, 'python/3.11/example.py'), "value='shared'");
+  await writeFile(join(root, 'python', version, 'example.py'), "value='shared'");
   return { root, dir };
 }
 it('does not advertise a command whose directory cannot be put on PATH', async () => {
@@ -64,9 +63,8 @@ it('does not advertise a command whose directory cannot be put on PATH', async (
 it('does not replace login search paths when packages are absent', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'node-empty-packages-'));
   roots.push(dir);
-  const home = join(dir, 'empty');
-  expect(await workspacePackages({ PATH: '/bin' }, home)).toEqual({
-    MAR_PACKAGES_HOME: home,
+  expect(await workspacePackages({ PATH: '/bin' }, join(dir, 'missing'), dir)).toEqual({
+    MAR_PACKAGES_HOME: join(dir, '.mar', 'packages'),
     PATH: '/bin'
   });
 });
@@ -107,7 +105,11 @@ it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
       signal: AbortSignal.timeout(8000)
     } as const;
     const binding = host.bindExecutionExtensions({
-      environment: await workspacePackages({ PATH: config.commandPath }, join(home, 'absent')),
+      environment: await workspacePackages(
+        { PATH: config.commandPath },
+        join(home, 'absent'),
+        home
+      ),
       appendSearchPaths: ['PATH']
     });
     try {
@@ -269,12 +271,15 @@ it.skipIf(process.platform === 'win32')(
       expect(existsSync(join(cwd, 'node_modules'))).toBe(false);
     }
     expect(packageEnvironment({}, root, undefined)).not.toHaveProperty('PYTHONPATH');
-    const resolved = await workspacePackages({ PATH: '/usr/bin:/bin' }, root);
+    const resolved = await workspacePackages({ PATH: '/usr/bin:/bin' }, join(dir, 'missing'), dir);
     expect(resolved['NODE_PATH']).toBe(join(root, 'npm/node_modules'));
     expect(resolved['MAR_PACKAGES_HOME']).toBe(root);
     const unsafe = join(dir, 'other:bin');
-    await mkdir(unsafe);
-    expect(await workspacePackages({}, unsafe)).toEqual({ MAR_PACKAGES_HOME: unsafe });
+    const unsafeRoot = join(unsafe, '.mar', 'packages');
+    await mkdir(unsafeRoot, { recursive: true });
+    expect(await workspacePackages({}, join(dir, 'missing'), unsafe)).toEqual({
+      MAR_PACKAGES_HOME: unsafeRoot
+    });
   }
 );
 it.skipIf(process.platform !== 'linux')(
@@ -289,43 +294,117 @@ it.skipIf(process.platform !== 'linux')(
     expect(await publishedPackages(join(dir, 'missing'))).toBeUndefined();
   }
 );
+it.skipIf(process.platform !== 'linux')(
+  'mounts only node_modules for an npm-only installation and rechecks the system entry each run',
+  async () => {
+    const home = await mkdtemp(join(tmpdir(), 'node-npm-'));
+    roots.push(home);
+    const entry = join(home, 'system');
+    vi.stubEnv('HOME', home);
+    const initial = await workspacePackages({}, entry);
+    expect(initial['MAR_PACKAGES_HOME']).toBe(join(home, '.mar/packages'));
+    const source = join(initial['MAR_PACKAGES_HOME']!, 'npm/node_modules');
+    expect(await hostedPackages(entry)).toBeUndefined();
+    await mkdir(source, { recursive: true, mode: 0o700 });
+    expect(await hostedPackages(entry)).toMatchObject({
+      directories: [{ source, path: 'npm/node_modules' }],
+      searchPaths: { NODE_PATH: ['npm/node_modules'], PATH: [], PYTHONPATH: [] }
+    });
+    await mkdir(entry);
+    expect(await hostedPackages(entry, home)).toBeUndefined();
+  }
+);
+it.skipIf(process.platform !== 'linux')(
+  'rejects unsafe personal paths and never falls through a broken publication',
+  async () => {
+    const { dir: home, root: personal } = await fixture();
+    const entry = join(home, 'system');
+    expect(await hostedPackages(entry, home)).toBeDefined();
+    await symlink(join(home, 'missing'), entry);
+    expect(await hostedPackages(entry, home)).toBeUndefined();
+    await rm(entry);
+    await chmod(join(personal, 'npm/node_modules'), 0o777);
+    expect(await hostedPackages(entry, home)).toBeUndefined();
+    await chmod(join(personal, 'npm/node_modules'), 0o755);
+    await rename(personal, join(home, 'other'));
+    await symlink(join(home, 'other'), personal);
+    expect(await hostedPackages(entry, home)).toBeUndefined();
+  }
+);
 it.skipIf(
   process.platform !== 'linux' || !existsSync('/usr/bin/bwrap') || !existsSync('/usr/bin/python3')
 )(
-  'loads native commands, Python and CommonJS from the same read-only runtime without exposing configuration',
+  'reuses workspace-installed commands, Python and CommonJS read-only in hosted conversations',
   async () => {
-    const { root } = await fixture();
-    const runtime = await publicRuntime(root, '3.11');
+    // Use the sandbox interpreter even when the test runner has an active virtualenv.
+    const path = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+    vi.stubEnv('PATH', path);
+    const version = execFileSync(
+      'python3',
+      ['-I', '-S', '-c', 'import sys;print("%d.%d" % sys.version_info[:2])'],
+      {
+        encoding: 'utf8'
+      }
+    ).trim();
+    const { dir: home, root: personal } = await fixture(version);
+    const entry = join(home, 'system');
+    vi.stubEnv('HOME', home);
+    const workspace = await workspacePackages(
+      { PATH: path, HOME: join(home, 'workspace-home') },
+      entry
+    );
+    expect(workspace['MAR_PACKAGES_HOME']).toBe(personal);
+    // Simulate a workspace installing new modules after its environment was resolved.
+    await writeFile(
+      join(workspace['NODE_PATH']!, 'fixture/index.js'),
+      "module.exports='workspace'"
+    );
+    await writeFile(join(workspace['PYTHONPATH']!, 'example.py'), "value='workspace'");
+    const runtime = await hostedPackages(entry);
     expect(runtime?.directories.map((d) => d.path).sort()).toEqual([
       'apps',
       'bin',
       'lib',
       'npm/node_modules',
-      'python/3.11',
+      'python/' + version,
       'share'
     ]);
-    const child = await new BubblewrapSandboxExecutor({
-      profile: {
-        policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
-        commands: bundledCommands(),
-        runtime: runtime!
-      }
-    }).spawn({
+    for (const dir of ['template/files', 'template/work', 'files', 'work', 'tmp', 'office'])
+      await mkdir(join(home, dir), { recursive: true });
+    const input = {
+      workspaceDirectory: join(home, 'template'),
+      filesDirectory: join(home, 'files'),
+      workDirectory: join(home, 'work'),
+      temporaryDirectory: join(home, 'tmp'),
+      networkMode: 'NONE' as const,
+      packageRuntime: runtime!
+    };
+    expect(conversationSandboxProfile(input).runtime).toBeUndefined();
+    const profile = conversationSandboxProfile({
+      ...input,
+      connectorMounts: [
+        { physicalPath: join(home, 'office'), logicalPath: '/connectors/office', writable: false }
+      ]
+    });
+    const child = await new BubblewrapSandboxExecutor({ profile }).spawn({
       shell: '/bin/bash',
       shellLogin: true,
-      cwd: '/',
+      cwd: input.workspaceDirectory,
       environment: {},
       detached: true,
       command: [
         'test "$MAR_PACKAGES_HOME" = /runtime/packages',
         'test "$XDG_DATA_DIRS" = /usr/local/share:/usr/share:/runtime/packages/share',
-        'case "$PATH" in *:/usr/bin:*:/runtime/packages/bin:/runtime/packages/python/3.11/bin:/runtime/packages/npm/node_modules/.bin) true;; *) false;; esac',
+        `case "$PATH" in *:/usr/bin:*:/runtime/packages/bin:/runtime/packages/python/${version}/bin:/runtime/packages/npm/node_modules/.bin) true;; *) false;; esac`,
         'for tool in rg ctags ffmpeg; do test "$(command -v "$tool")" = "/runtime/.commands/$tool" || exit 1; done',
         'rg --version >/dev/null && ctags --version >/dev/null && ffmpeg -version >/dev/null',
         'test ! -e /runtime/packages/npm/.npmrc',
         'test ! -e /runtime/packages/private',
-        'test ! -e /runtime/packages/python/3.12',
+        'test ! -e /runtime/packages/python/0.0',
         '! touch /runtime/packages/bin/write 2>/dev/null',
+        '! touch /runtime/packages/npm/node_modules/write 2>/dev/null',
+        `! touch /runtime/packages/python/${version}/write 2>/dev/null`,
+        'touch /workspace/files/output',
         'greet',
         'python3 -B -c "import example;print(example.value)"',
         'node -e "console.log(require(\'fixture\'))"'
@@ -338,6 +417,6 @@ it.skipIf(
     child.stderr.resume();
     child.stdin.end();
     expect(await new Promise((resolve) => child.once('close', resolve))).toBe(0);
-    expect(output.trim()).toBe('OK\nshared\nshared');
+    expect(output.trim()).toBe('OK\nworkspace\nworkspace');
   }
 );

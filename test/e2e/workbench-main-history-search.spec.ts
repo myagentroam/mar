@@ -248,7 +248,8 @@ async function openWorkspace(
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台', exact: true }).click();
-  await page.getByRole('button', { name: '工作', exact: true }).click();
+  const entry = page.viewportSize()!.width <= 767 ? '展开侧栏' : '工作';
+  await page.getByRole('button', { name: entry, exact: true }).click();
   const tree = page.locator('.workspace-tree');
   await tree.getByRole('button', { name: /node-1/ }).click();
   await tree.getByRole('button', { name: 'project', exact: true }).click();
@@ -497,8 +498,24 @@ for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
     const hit = '[data-history-item="item-7"]';
 
     await expect(excerptText).toBeVisible();
+    const timestamp = block.locator('time');
+    const textBox = (await excerptText.boundingBox())!;
+    const timeBox = (await timestamp.boundingBox())!;
+    expect(timeBox.y).toBeGreaterThanOrEqual(textBox.y + textBox.height - 1);
+    expect(timeBox.x + timeBox.width / 2).toBeLessThan(textBox.x + textBox.width / 2);
+    await excerptText.click();
+    await timestamp.click();
+    await legacy.locator('header').click();
+    await legacy.getByText('这条引用未附摘录，可打开原消息查看。').click();
+    // A narrow layout can register a tab without loading its history or showing the pane.
+    const sessionTab = aside
+      .locator('[role="tab"]')
+      .filter({ hasText: /^(?:Release planning|session-1)$/ });
+    await expect(sessionTab).toHaveCount(0);
+    await expect(aside.locator(hit)).toHaveCount(0);
+    await expect(card).toBeVisible();
     await expect(block.locator('folder')).toHaveCount(0);
-    await expect(block.locator('time')).toHaveAttribute(
+    await expect(timestamp).toHaveAttribute(
       'datetime',
       new Date(reference.timestamp).toISOString()
     );
@@ -581,13 +598,11 @@ for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
       await more.click();
       await openAside.click();
     } else {
-      await excerptText.click();
+      await card.click();
     }
     if (viewport === 'narrow desktop') {
       // Hidden tabs may use the session ID until their detail is loaded.
-      await expect(aside.locator('[role="tab"][aria-selected="true"]')).toHaveText(
-        /^(?:Release planning|session-1)$/
-      );
+      await expect(sessionTab).toHaveAttribute('aria-selected', 'true');
       await expect(aside).toBeHidden();
       await expect(card).toBeVisible();
       await page.setViewportSize({ width: 1440, height: 900 });

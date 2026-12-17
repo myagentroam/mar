@@ -49,10 +49,12 @@ export function createNodeControl(
           { ...brokerServices, browserUseAllowed: consumers.browserUseAllowed },
           log,
           traffic,
-          transport.fileSocketFor
+          transport.fileSocketFor,
+          consumers.status
         );
         constructed.push(() => requestBroker.close());
         const workbenchRelay = new WorkbenchRelayService({
+          ...(consumers.status ? { status: consumers.status } : {}),
           authorizeNodeRequest: authorize,
           authorizeConversation: consumers.authorizeConversation,
           readConversationItem: consumers.readConversationItem,

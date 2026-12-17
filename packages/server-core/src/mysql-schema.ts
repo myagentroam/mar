@@ -61,6 +61,11 @@ import {
   CONVERSATION_DIRECTORY_MIGRATION,
   CONVERSATION_DIRECTORY_SCHEMA
 } from './conversation-directory-migration.js';
+import {
+  SYSTEM_STATUS_MIGRATION,
+  SYSTEM_STATUS_TIME_ZONE_MIGRATION,
+  SYSTEM_STATUS_SCHEMA
+} from './system-status/system-status-migration.js';
 
 // Core v9 freezes the complete common installation schema. New changes must use Core v10+.
 export const CORE_MYSQL_BASELINE_VERSION = 9;
@@ -363,6 +368,7 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   conversation_memory: personalMemoryTable,
   ...MYSQL_PROMPT_COMPLETION_SCHEMA,
   ...MYSQL_WEB_PUSH_SCHEMA,
+  ...SYSTEM_STATUS_SCHEMA,
   ...MYSQL_SESSION_SHARES_CURRENT_SCHEMA,
   scheduled_task_index: AUTOMATION_INDEX_CURRENT_SQL,
   automation_webhook_secrets: AUTOMATION_WEBHOOK_SECRETS_SQL,
@@ -1237,5 +1243,7 @@ export const CORE_MYSQL_MIGRATIONS = [
   memoryPreferenceMigration,
   personalAgentMigration,
   workSubscriptionMigration,
-  personalAgentPreferenceMigration
+  personalAgentPreferenceMigration,
+  SYSTEM_STATUS_MIGRATION,
+  SYSTEM_STATUS_TIME_ZONE_MIGRATION
 ] as const;

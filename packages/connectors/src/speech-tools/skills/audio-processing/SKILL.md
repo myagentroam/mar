@@ -1,11 +1,11 @@
 ---
 name: audio-processing
-description: Use bundled FFmpeg locally to inspect, extract, trim, convert, resample or normalize audio, including preparing recordings for transcription and editing synthesized speech.
+description: Use FFmpeg locally to inspect, extract, trim, convert, resample or normalize audio, including preparing recordings for transcription and editing synthesized speech.
 ---
 
 # Local audio processing
 
-Use only the Node’s bundled `ffmpeg`. Run each command with `run_command` and `login: false` to avoid login profile aliases and functions. If it is not listed in the execution’s available commands or cannot run, stop and report the problem. If the session overrides PATH or the command resolves to a different installation, stop rather than using a substitute. Use only authorized local media, not URLs or playlists. No API key or upload is needed.
+Run `ffmpeg` by name with `run_command` and `login: false`. Use `ffmpeg -version` to check availability if needed. Use only authorized local media, not URLs or playlists. No API key or upload is needed.
 
 Inspect the input first. Read the input section on stderr for approximate duration and audio streams (index, codec, sample rate and channel layout). The null output writes no file. For multiple tracks, select the requested audio stream instead of assuming the first one. Quote paths and use absolute paths or a `./` prefix.
 
