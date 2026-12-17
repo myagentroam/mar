@@ -97,11 +97,17 @@ describe('Intelligent UI prompt extension', () => {
     expect(guidance).toContain(
       'Import what you use and default-export a self-contained React component'
     );
-    expect(guidance).toContain('Native HTML/SVG, `react`, `recharts` and `$ui4a/ui`');
-    expect(guidance).toContain('Keep state local and styling minimal');
     expect(guidance).toContain(
-      'Use the built-in theme rather than hard-coded colors, fonts and backgrounds'
+      'Native HTML/SVG, `react`, `recharts`, `$ui4a/ui` and `$ui4a/ui/charts`'
     );
+    expect(guidance).toContain('Prefer themed chart components');
+    expect(guidance).toContain('Keep state local and styling minimal');
+    expect(guidance).toContain('Use the built-in theme for diagrams and previews');
+    expect(guidance).toContain('Avoid hard-coded colors and theme overrides');
+    expect(guidance).toContain(':::accent, :::success, :::warning, :::danger or :::muted');
+    expect(guidance).toContain('Inherit fonts and colors');
+    expect(guidance).toContain('currentColor');
+    expect(guidance).toContain('var(--series-1) through var(--series-6)');
     expect(guidance).toContain('Keep explanations and calculations consistent as inputs change');
   });
 });

@@ -12,6 +12,9 @@ import { conversationMarkdownLabels } from './conversation-markdown-labels.js';
 const snapshot = readStandaloneFencePreview();
 const theme = themePreferenceService();
 const tooltips = inject(TOOLTIP_SERVICE_KEY, undefined);
+const chartPaletteKey = computed(
+  () => theme.customThemes.value.find(({ id }) => id === theme.theme.value)?.source
+);
 const labels = computed(conversationMarkdownLabels);
 const title = computed(() =>
   snapshot?.kind === 'mermaid'
@@ -41,6 +44,7 @@ function fenceContent(source: string, kind: 'mermaid' | 'interactive'): string {
         :labels="labels"
         preview-fences
         interactive-fences
+        :chart-palette-key="chartPaletteKey"
         :dark-diagrams="theme.baseTheme.value === 'dark'"
         :tooltips="tooltips"
         @copy-failed="
