@@ -409,9 +409,28 @@ describe('Web Hosted Conversation Portal', () => {
       storage: missingPreference
     });
     fallback.setTemplates([template, secondTemplate]);
-    expect(fallback.selectedTemplateId.value).toBeUndefined();
+    expect(fallback.selectedTemplateId.value).toBe(template.id);
+    expect(missingPreference.value()).toBe('removed-template');
     fallback.setTemplates([template]);
     expect(fallback.selectedTemplateId.value).toBe(template.id);
+  });
+
+  it('uses catalog order, skips unavailable environments and keeps an active draft stable', () => {
+    const second = { ...template, id: 'second' };
+    const unavailable = { ...template, available: false };
+    const storage = preferenceStorage(template.id);
+    const service = createConversationEntryService(vi.fn(), { storage });
+    service.setTemplates([unavailable, second]);
+    expect(service.selectedTemplateId.value).toBe(second.id);
+    service.setTemplates([template, second]);
+    expect(service.selectedTemplateId.value).toBe(second.id);
+    service.setTemplates([unavailable]);
+    expect(service.selectedTemplateId.value).toBeUndefined();
+    expect(() => service.selectTemplate(template.id)).toThrow(
+      'CONVERSATION_TEMPLATE_NOT_AVAILABLE'
+    );
+    service.setTemplates([second, template]);
+    expect(service.selectedTemplateId.value).toBe(template.id);
   });
 
   it('Allow template selection when browser storage is unavailable', () => {

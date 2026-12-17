@@ -498,6 +498,27 @@ test.describe('Mobile hosted draft', () => {
     deviceScaleFactor: 3
   });
 
+  // @test-covers packages/web-core/src/service/conversation-entry-service.ts
+  test('preselects the first environment and restores a manual choice after reload', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 390, height: 860 });
+    await page.route('**/api/conversation-templates', (route) =>
+      route.fulfill({ json: { templates: [alternate, template] } })
+    );
+    await page.route('**/conversation-templates/*/model-options', (route) =>
+      route.fulfill({ json: { models, defaultModelId: 'model-1' } })
+    );
+    await page.goto(`${fixture.url}conversation-entry.html`);
+    const trigger = page.locator('.conversation-template-trigger');
+    await expect(trigger).toHaveText(alternate.name);
+    await trigger.tap();
+    await page.getByRole('menuitem', { name: template.name, exact: true }).tap();
+    await expect(trigger).toHaveText(template.name);
+    await page.reload();
+    await expect(trigger).toHaveText(template.name);
+  });
+
   // @test-covers packages/web-core/src/view/conversation/ConversationEntryPage.vue
   test('centers the new conversation guidance and Composer when space allows', async ({
     page
@@ -517,7 +538,7 @@ test.describe('Mobile hosted draft', () => {
     const draft = page.locator('.conversation-entry-page');
     const heading = draft.getByRole('heading', { name: 'New chat' });
     const hint = draft.getByText(
-      'Choose an environment, then send a message or attachment to start the conversation.'
+      'Check the environment, then send a message or attachment to start the conversation.'
     );
     await expect(heading).toBeVisible();
     await expect(hint).toBeVisible();

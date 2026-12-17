@@ -10,7 +10,7 @@ Use **Chat** to work on documents or analyze attachments with a published enviro
 ## Create a conversation
 
 1. Open **Chat**. If you're reading a conversation, select the **New chat** bubble with a plus next to **Chats**.
-2. Check the environment below the message box on the right, then choose a model and reasoning effort on the left. The only available environment may already be selected. In Enterprise, you can use authorized organization models selected for this environment or your own enabled personal chat models. **Check the selection before sending.** A personal provider may receive conversation history, environment instructions and file contents used in the request.
+2. Check the environment below the message box on the right, then choose a model and reasoning effort on the left. New chats start with the environment you last chose. If you haven’t chosen one or it’s no longer available, the first available environment in the list is selected. In Enterprise, you can use authorized organization models selected for this environment or your own enabled personal chat models. **Check the selection before sending.** A personal provider may receive conversation history, environment instructions and file contents used in the request.
 3. Write a request or add attachments. For example, attach meeting notes and ask, “Group the action items by owner and create a spreadsheet I can download.” On desktop, press `Enter` to send or `Shift+Enter` for a new line. On mobile, tap **Send**. `Enter` adds a new line.
 4. The first send creates the conversation, uploads the attachments, then sends the message. **A new title alone doesn't confirm delivery.** Check that your message appears in the conversation. **Related files** becomes available after creation.
 
