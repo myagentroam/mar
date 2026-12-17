@@ -201,8 +201,10 @@ button:first-child {
 button:last-child {
   border-inline-start: 1px solid var(--mar-ui-input-border);
 }
-button:not(:disabled):hover {
-  color: var(--mar-ui-control-link-hover);
+@media (hover: hover) {
+  button:not(:disabled):hover {
+    color: var(--mar-ui-control-link-hover);
+  }
 }
 button:disabled,
 input:disabled {

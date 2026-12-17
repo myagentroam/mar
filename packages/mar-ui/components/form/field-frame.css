@@ -29,11 +29,13 @@
 }
 
 /* Input add-ons are independent controls; only the editing body drives its hover edge. */
-.mar-ui-field-frame:where(
-  :not(.mar-ui-input):hover,
-  .mar-ui-input:has(> .mar-ui-input__body:hover)
-) {
-  --mar-ui-field-frame-edge: var(--mar-ui-input-border-hover);
+@media (hover: hover) {
+  .mar-ui-field-frame:where(
+    :not(.mar-ui-input):hover,
+    .mar-ui-input:has(> .mar-ui-input__body:hover)
+  ) {
+    --mar-ui-field-frame-edge: var(--mar-ui-input-border-hover);
+  }
 }
 
 .mar-ui-field-frame:where(:has(.mar-ui-field-frame__control:focus), [data-expanded='true']) {

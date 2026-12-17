@@ -31,7 +31,6 @@
 }
 
 :is(.mar-icon-action, .mar-text-action):is(
-    :hover,
     :active,
     :focus-visible:not(:where([data-mar-pointer-return])),
     .is-active,
@@ -39,4 +38,16 @@
   ):not(:disabled, .is-disabled, [aria-disabled='true']) {
   background: var(--mar-action-hover-bg);
   color: var(--mar-action-hover-color, var(--mar-ui-text-primary));
+}
+
+/* A tap can leave :hover latched after the pointer is released. */
+@media (hover: hover) {
+  :is(.mar-icon-action, .mar-text-action):hover:not(
+      :disabled,
+      .is-disabled,
+      [aria-disabled='true']
+    ) {
+    background: var(--mar-action-hover-bg);
+    color: var(--mar-action-hover-color, var(--mar-ui-text-primary));
+  }
 }

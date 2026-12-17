@@ -35,6 +35,33 @@ test('Mermaid, math and React previews fade in and honor reduced motion', async 
   }
 });
 
+// @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
+test('Touch preview and code actions share the transparent timeline surface', async ({
+  browser
+}) => {
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  try {
+    await grantClipboardPermissions(page.context());
+    for (const theme of ['dark', 'daylight']) {
+      await page.goto(`${fixture.url}conversation-style.html?standalone-fences&theme=${theme}`);
+      const reply = page.locator('.assistant_message .agent-markdown');
+      await expect(reply.locator('[data-fence-ready]')).toHaveCount(3, { timeout: 15_000 });
+      const actions = reply.locator('.agent-markdown-code-action:visible');
+      await expect(actions).toHaveCount(6);
+      for (const action of await actions.all()) {
+        await expect(action).toHaveCSS('opacity', '1');
+        await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      }
+      const copy = reply.locator('[data-code-copy]').first();
+      await copy.tap();
+      await expect(copy).toHaveAttribute('data-copied', 'true');
+      await expect(copy).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
+  } finally {
+    await page.close();
+  }
+});
+
 // @test-covers packages/web-core/src/view/conversation/StandaloneFencePreviewPage.vue
 // @test-covers packages/web-core/src/service/standalone-fence-preview.ts
 test('Mermaid and React play actions open independent previews without sharing state', async ({

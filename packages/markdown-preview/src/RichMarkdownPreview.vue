@@ -936,8 +936,10 @@ function onLinkClick(event: MouseEvent): void {
   cursor: pointer;
 }
 
-.agent-markdown :deep(a[href]:hover) {
-  color: var(--mar-link-hover);
+@media (hover: hover) {
+  .agent-markdown :deep(a[href]:hover) {
+    color: var(--mar-link-hover);
+  }
 }
 
 .agent-markdown :deep(.task-list-item label) {
@@ -1033,10 +1035,8 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) > .agent-markdown-code-header) {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: 0;
-  z-index: 1;
+  /* Always-visible actions stay in flow so they cannot cover the preview. */
+  justify-content: flex-end;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1049,7 +1049,6 @@ function onLinkClick(event: MouseEvent): void {
 
 .agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) .agent-markdown-code-action) {
   pointer-events: auto;
-  background: var(--mar-fill-subtle);
 }
 
 .agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) > pre) {
@@ -1057,6 +1056,18 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) > .agent-markdown-code-header) {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    z-index: 1;
+  }
+
+  .agent-markdown :deep([data-fence-ready] > .markdown-interactive) {
+    /* Keep the overlaid actions outside the chart's interactive surface. */
+    padding-block-start: var(--markdown-copy-size);
+  }
+
   .agent-markdown
     :deep(
       .agent-markdown-code:has(> pre[hidden]):not(:hover, :focus-within) .agent-markdown-code-action
@@ -1069,11 +1080,6 @@ function onLinkClick(event: MouseEvent): void {
 .agent-markdown
   :deep(.agent-markdown-code > :is(.markdown-mermaid, .markdown-math, .markdown-interactive)) {
   overflow: auto;
-}
-
-.agent-markdown :deep([data-fence-ready] > .markdown-interactive) {
-  /* Keep the overlaid actions outside the chart's interactive surface. */
-  padding-block-start: var(--markdown-copy-size);
 }
 
 @keyframes agent-markdown-fence-reveal {
@@ -1106,6 +1112,12 @@ function onLinkClick(event: MouseEvent): void {
   /* Center short formulas without clipping the start of a wide formula on narrow screens. */
   inline-size: max-content;
   min-inline-size: 100%;
+}
+
+/* Standalone hosts may not load the shared icon button reset. */
+.agent-markdown :deep(:where(.agent-markdown-code-action)) {
+  background: transparent;
+  border: 0;
 }
 
 .agent-markdown :deep(.agent-markdown-code-action) {

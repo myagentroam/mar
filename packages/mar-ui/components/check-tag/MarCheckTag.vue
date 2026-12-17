@@ -32,9 +32,11 @@ const emit = defineEmits<{ change: [checked: boolean]; 'update:checked': [checke
   white-space: nowrap;
   cursor: pointer;
 }
-.mar-ui-check-tag:hover {
-  color: var(--mar-ui-text-primary);
-  background: var(--mar-ui-fill-row-hover);
+@media (hover: hover) {
+  .mar-ui-check-tag:hover {
+    color: var(--mar-ui-text-primary);
+    background: var(--mar-ui-fill-row-hover);
+  }
 }
 .mar-ui-check-tag[data-checked='true'] {
   border-color: var(--mar-ui-border-medium);

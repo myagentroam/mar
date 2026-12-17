@@ -195,8 +195,16 @@ function caption(template: string, value: number): string {
   --mar-ui-button-hover-border: var(--mar-ui-button-border);
   cursor: not-allowed;
 }
-.mar-ui-pagination__jump:not(:hover, :focus-visible) :deep(.mar-ui-button__icon),
-.mar-ui-pagination__jump:is(:hover, :focus-visible) :deep(.mar-ui-button__label) {
-  display: none;
+@media (hover: none) {
+  .mar-ui-pagination__jump:not(:focus-visible) :deep(.mar-ui-button__icon),
+  .mar-ui-pagination__jump:focus-visible :deep(.mar-ui-button__label) {
+    display: none;
+  }
+}
+@media (hover: hover) {
+  .mar-ui-pagination__jump:not(:hover, :focus-visible) :deep(.mar-ui-button__icon),
+  .mar-ui-pagination__jump:is(:hover, :focus-visible) :deep(.mar-ui-button__label) {
+    display: none;
+  }
 }
 </style>

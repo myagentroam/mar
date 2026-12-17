@@ -1216,62 +1216,47 @@ for (const theme of ['daylight', 'dark']) {
               element.style.setProperty(token, value);
           });
         const palette = await colors(page);
-        const borders = await page.locator('html').evaluate((element) => {
+        const focus = await page.locator('html').evaluate((element) => {
           const probe = document.createElement('span');
           element.append(probe);
           probe.style.color = 'var(--mar-control-focus)';
-          const focus = getComputedStyle(probe).color;
-          probe.style.color = 'var(--mar-input-border-focus)';
-          const fieldFocus = getComputedStyle(probe).color;
-          probe.style.color = 'var(--mar-border-medium)';
-          const hover = getComputedStyle(probe).color;
+          const color = getComputedStyle(probe).color;
           probe.remove();
-          return { focus, fieldFocus, hover };
+          return color;
         });
         for (const kind of ['runner', 'access', 'model-effort']) {
           const select = page.locator(`.composer-${kind}-select`);
           const input = select.getByRole('combobox');
           const wrapper = select.locator('.mar-ui-select__field');
           await page.getByRole('button', { name: 'Open hint dialog', exact: true }).focus();
-          if (kind !== 'runner') {
-            await page.mouse.move(0, 0);
-            await expect(wrapper).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-            await expect(wrapper).toHaveCSS('box-shadow', 'none');
-            await expect(wrapper.locator('.mar-ui-select__label')).toHaveCSS(
-              'color',
-              palette.primary
-            );
-            await expect(wrapper.locator('[data-mar-icon="chevron-down"]')).toHaveCSS(
-              'color',
-              palette.secondary
-            );
-            await wrapper.hover();
-            await expect(wrapper).toHaveCSS('background-color', palette.actionHover);
-            await expect(wrapper).toHaveCSS('box-shadow', 'none');
-            await input.click();
-            await page.mouse.move(0, 0);
-            await expect(input).toHaveAttribute('aria-expanded', 'true');
-            await expect(wrapper).toHaveCSS('background-color', palette.actionHover);
-            await expect(wrapper).toHaveCSS('outline-style', 'none');
-            await input.press('Escape');
-            await expect(input).toHaveAttribute('aria-expanded', 'false');
-            await expect(input).toBeFocused();
-            await page.keyboard.press('Shift+Tab');
-            await page.keyboard.press('Tab');
-            await expect(input).toBeFocused();
-            await expect(wrapper).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-            await expect(wrapper).toHaveCSS('outline-style', 'solid');
-            await expect(wrapper).toHaveCSS('outline-color', borders.focus);
-          } else {
-            await wrapper.hover();
-            await expect(wrapper).toHaveCSS('box-shadow', `${borders.hover} 0px 0px 0px 1px inset`);
-            await input.focus();
-            await expect(input).toBeFocused();
-            await expect(wrapper).toHaveCSS(
-              'box-shadow',
-              `${borders.fieldFocus} 0px 0px 0px 1px inset`
-            );
-          }
+          await page.mouse.move(0, 0);
+          await expect(wrapper).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await expect(wrapper).toHaveCSS('box-shadow', 'none');
+          await expect(wrapper.locator('.mar-ui-select__label')).toHaveCSS(
+            'color',
+            palette.primary
+          );
+          await expect(wrapper.locator('[data-mar-icon="chevron-down"]')).toHaveCSS(
+            'color',
+            palette.secondary
+          );
+          await wrapper.hover();
+          await expect(wrapper).toHaveCSS('background-color', palette.actionHover);
+          await expect(wrapper).toHaveCSS('box-shadow', 'none');
+          await input.click();
+          await page.mouse.move(0, 0);
+          await expect(input).toHaveAttribute('aria-expanded', 'true');
+          await expect(wrapper).toHaveCSS('background-color', palette.actionHover);
+          await expect(wrapper).toHaveCSS('outline-style', 'none');
+          await input.press('Escape');
+          await expect(input).toHaveAttribute('aria-expanded', 'false');
+          await expect(input).toBeFocused();
+          await page.keyboard.press('Shift+Tab');
+          await page.keyboard.press('Tab');
+          await expect(input).toBeFocused();
+          await expect(wrapper).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await expect(wrapper).toHaveCSS('outline-style', 'solid');
+          await expect(wrapper).toHaveCSS('outline-color', focus);
           await input.press('ArrowDown');
           const dropdown = page.locator(`[role="listbox"].composer-${kind}-popper:visible`);
           const selected = dropdown.locator(

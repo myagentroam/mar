@@ -103,8 +103,10 @@ if (unregister) onBeforeUnmount(unregister);
 .mar-ui-option[aria-selected='true'] {
   background: var(--mar-ui-fill-selection);
 }
-.mar-ui-option:not([aria-disabled='true'], [aria-selected='true']):hover {
-  background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
+@media (hover: hover) {
+  .mar-ui-option:not([aria-disabled='true'], [aria-selected='true']):hover {
+    background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
+  }
 }
 .mar-ui-option--active:not([aria-disabled='true']) {
   outline: var(--mar-ui-select-option-focus, none);

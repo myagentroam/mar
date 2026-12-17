@@ -321,8 +321,10 @@ function activate(name: Name): void {
   line-height: 1.35;
   cursor: pointer;
 }
-.mar-ui-tabs__list [role='tab']:not([aria-selected='true']):hover:enabled {
-  background: var(--mar-ui-fill-row-hover);
+@media (hover: hover) {
+  .mar-ui-tabs__list [role='tab']:not([aria-selected='true']):hover:enabled {
+    background: var(--mar-ui-fill-row-hover);
+  }
 }
 .mar-ui-tabs__list [role='tab'][aria-selected='true'] {
   background: var(--mar-ui-fill-selection);
@@ -442,8 +444,10 @@ function activate(name: Name): void {
   color: var(--mar-ui-text-primary);
 }
 
-.mar-tab-strip-item:not(.is-active):has(.mar-tab-strip-tab:enabled):hover {
-  background: var(--mar-ui-fill-row-hover);
+@media (hover: hover) {
+  .mar-tab-strip-item:not(.is-active):has(.mar-tab-strip-tab:enabled):hover {
+    background: var(--mar-ui-fill-row-hover);
+  }
 }
 
 .mar-tab-strip-item + .mar-tab-strip-item {
@@ -484,12 +488,21 @@ function activate(name: Name): void {
   cursor: not-allowed;
   opacity: 0.55;
 }
-.mar-tab-scroll:is(:hover, :active, :focus-visible):enabled {
+.mar-tab-scroll:is(:active, :focus-visible):enabled {
   background: var(--mar-ui-fill-row-hover);
   color: var(--mar-ui-text-primary);
 }
-.mar-tab-close:is(:hover, :active, :focus-visible):enabled {
+.mar-tab-close:is(:active, :focus-visible):enabled {
   color: var(--mar-ui-text-primary);
+}
+@media (hover: hover) {
+  .mar-tab-scroll:hover:enabled {
+    background: var(--mar-ui-fill-row-hover);
+    color: var(--mar-ui-text-primary);
+  }
+  .mar-tab-close:hover:enabled {
+    color: var(--mar-ui-text-primary);
+  }
 }
 @media (max-width: 767px) {
   .mar-tab-scroll {

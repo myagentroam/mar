@@ -333,15 +333,19 @@ test('Preview copy stays available without hover on a touch viewport', async ({ 
       await expect(block.locator('pre')).toBeHidden();
       const copy = block.getByRole('button', { name: 'Copy code' });
       await expect(copy).toHaveCSS('opacity', '1');
+      await expect(copy).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       const bounds = await block.boundingBox();
       const button = await copy.boundingBox();
       expect(button!.x + button!.width).toBeCloseTo(bounds!.x + bounds!.width, 0);
       expect(button!.y).toBeCloseTo(bounds!.y, 0);
+      const view = await block.locator(selector).boundingBox();
+      expect(button!.y + button!.height).toBeLessThanOrEqual(view!.y);
       const play = block.getByRole('button', { name: 'Open preview in new tab' });
       if (selector === '.markdown-math') {
         await expect(play).toHaveCount(0);
       } else {
         await expect(play).toHaveCSS('opacity', '1');
+        await expect(play).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         const playBounds = await play.boundingBox();
         expect(playBounds!.x + playBounds!.width).toBeLessThanOrEqual(button!.x);
       }
