@@ -26,7 +26,10 @@ const snapshot = shallowRef({
       updatedAt: 1
     } satisfies ConversationActivity
   },
-  run: idleComposer ? undefined : { id: 'run-a', status: 'RUNNING', startedAt: Date.now() },
+  run:
+    idleComposer || new URL(location.href).searchParams.has('starting')
+      ? undefined
+      : { id: 'run-a', status: 'RUNNING', startedAt: Date.now() },
   models: [{ id: 'model-a', name: 'Default model' }]
 });
 const workspace = {
@@ -42,6 +45,14 @@ const workspace = {
   messageSubmissionContext: ref(conversationSubmissionContext('node-a', 'conversation-a')),
   sendMessage: async (message: { deliveryIntent?: string }) => {
     intents.value.push(message.deliveryIntent ?? 'SEND');
+    if (new URL(location.href).searchParams.has('switch-on-send')) {
+      workspace.selectedConversationId.value = 'conversation-b';
+      snapshot.value = {
+        ...snapshot.value,
+        conversation: { ...snapshot.value.conversation, id: 'conversation-b' }
+      };
+    }
+    if (!idleComposer && message.deliveryIntent === 'SEND') return { queueItemId: 'item-a' };
   },
   interrupt: async () => {
     intents.value.push('STOP');

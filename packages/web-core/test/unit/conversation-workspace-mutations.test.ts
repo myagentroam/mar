@@ -120,6 +120,23 @@ describe('Web Conversation Workspace Service', () => {
     workspace.applyDirectoryMessage({ ...event, activity: { ...event.activity, version: 1 } });
     expect(workspace.snapshot.value?.conversation.activity.version).toBe(1);
   });
+  it('keeps a late rename but not the old connection activity', async () => {
+    const response = deferred<unknown>();
+    const workspace = service(async () => response.promise as never);
+    workspace.selectConversation(conversation.nodeId, conversation.id, snapshot as never);
+    const rename = workspace.updateMetadata({ title: 'Renamed' });
+    workspace.clearActivity(conversation.nodeId);
+    response.resolve({
+      ...directoryItem,
+      title: 'Renamed',
+      directoryVersion: 2,
+      activity: { status: 'RUNNING', version: 9, updatedAt: 9 }
+    });
+    expect(await rename).toMatchObject({
+      title: 'Renamed',
+      activity: { status: 'IDLE', version: 0 }
+    });
+  });
   it('keeps the selected chat and pin after deleting its project without a push', async () => {
     const workspace = service(async () => undefined as never);
     const grouped = { ...snapshot, conversation: { ...conversation, projectId: 'p', pinnedAt: 7 } };

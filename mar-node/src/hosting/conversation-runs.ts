@@ -1,3 +1,13 @@
+import type {
+  ConversationQueue,
+  ConversationQueueCommand,
+  ConversationQueueSource,
+  ConversationWorkSource
+} from '@myagentroam/protocol';
+import { randomUUID } from 'node:crypto';
+import { SessionInputQueue } from '../session/runtime/input-queue.js';
+import { nodeLog } from '../operational.js';
+import { automationPrompt } from '../service/automation-prompt.js';
 import { acquireSandboxMarpa } from '../service/sandbox-marpa.js';
 import { acquireSandboxGit } from '../service/sandbox-git.js';
 import { parseSecretEnvironment } from '../mcp/secret-environment.js';
@@ -45,9 +55,9 @@ import {
 import type { ConversationUploads } from './conversation-uploads.js';
 import {
   conversationRuntimeSummarySchema,
-  serializeComposerTag,
   type ConversationAutomation,
   type ConversationActivity,
+  type ConversationActivityProjection,
   type ConversationManifest,
   type ConversationRuntimeSummary
 } from '@myagentroam/protocol';
@@ -99,11 +109,12 @@ interface HostedRunAdmission {
 
 export type ConversationScheduling = Pick<
   import('../application/automation-execution-admission.js').AutomationExecutionAdmission,
-  'beginConversation' | 'observeConversation'
+  'beginConversation' | 'observeConversation' | 'removeConversationQueueItem'
 > & { wake(): void; supportsAutomation(): boolean; supportsNotification(): boolean };
 interface ConversationRunsOptions {
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
+  readonly relayServerUrl?: string | undefined;
   readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay | undefined;
   readonly automationTool?:
     | import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool
@@ -118,6 +129,7 @@ interface ConversationRunsOptions {
 
   readonly store: ConversationStore;
   readonly conversationWatch: ConversationWatch;
+  readonly isDeleting: (conversationId: string) => boolean;
   readonly now: () => number;
   readonly nodeId: () => string;
   readonly publishWorkbenchEvent: (payload: unknown) => void;
@@ -134,6 +146,35 @@ interface ConversationRunsOptions {
 
 type InterruptionCause = 'interrupt' | 'replace' | 'shutdown';
 
+// Keep only the locator authorized by the automation context setting, never the delivery.
+function queueSource(
+  automation?: ConversationAutomation,
+  work?: ConversationWorkSource
+): ConversationQueueSource {
+  if (!automation) return work ?? { kind: 'user' };
+  const context = automation.webhookContext;
+  if (!context) return { kind: 'webhook' };
+  const { provider, target } = context;
+  return {
+    kind: 'webhook',
+    provider,
+    ...(target ? { sha: target.sha.slice(0, 7) } : {}),
+    ...(target && target.event !== 'push' ? { number: target.number } : {})
+  };
+}
+interface HostedInput {
+  readonly source: ConversationQueueSource;
+  readonly createdAt: number;
+  id: string;
+  sessionId: string;
+  clientMessageId: string;
+  userId: number;
+  automation: ConversationAutomation | undefined;
+  content: string;
+  failed?: boolean;
+  resumeAfterStop?: number;
+  begin: (queued: boolean, prompt: string, immediate?: boolean) => Promise<unknown>;
+}
 interface StartingRun {
   readonly controller: AbortController;
   handle?: ConversationRuntimeHandle;
@@ -153,7 +194,7 @@ export class ConversationRuns {
     ConversationRuntimeHandle,
     import('@myagentroam/protocol').MemoryReady['memory'][]
   >();
-  private readonly activities = new Map<string, ConversationActivity>();
+  private readonly activities = new Map<string, ConversationActivityProjection>();
   constructor(private readonly options: ConversationRunsOptions) {}
   forgetActivity(id: string): void {
     this.activities.delete(id);
@@ -197,7 +238,7 @@ export class ConversationRuns {
 
   adopt(input: HostedRunAdmission): void {
     const { conversation, handle, userId } = input;
-    this.accept(conversation.id, handle, input.personalAgentRevision);
+    this.accept(conversation.id, handle, input.personalAgentRevision, input.automation);
     this.options.conversationWatch.publishEvent(conversation.id, {
       conversationId: conversation.id,
       kind: 'run',
@@ -248,6 +289,9 @@ export class ConversationRuns {
         // Settlement failures must not leave the conversation permanently busy.
       } finally {
         this.release(conversation.id, handle, settlement);
+        // IDLE is an admission signal. Publish only after settlement releases the slot.
+        this.publishActivity(userId, conversation, 'IDLE', this.options.now());
+        this.drain(conversation.id);
         this.options.scheduling?.wake();
         // Include Watches opened during bookkeeping. Only after release do both the
         // activity and the current Run reflect settlement in a fresh snapshot.
@@ -258,8 +302,14 @@ export class ConversationRuns {
     void settlement;
   }
 
+  private assertRuntimeAdmission(conversationId: string): void {
+    if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+    if (this.options.isDeleting(conversationId)) throw new Error('CONVERSATION_STATE_INVALID');
+  }
+
   async startMessage(
     payload: {
+      readonly queuedExecution?: boolean;
       readonly automation?: ConversationAutomation;
       readonly workWake?: import('@myagentroam/protocol').WorkWake;
       readonly personalAgentRevision?: number;
@@ -279,7 +329,6 @@ export class ConversationRuns {
     },
     input: ReturnType<typeof conversationMessageInputSchema.parse>,
     conversation: ConversationManifest,
-    assertRuntimeAdmission: () => void,
     steerPrompt?: string
   ): Promise<unknown> {
     const temporaryTitle = sessionTitleFromFirstMessage(input.prompt);
@@ -355,7 +404,7 @@ export class ConversationRuns {
       selected.inputCapabilities.includes('IMAGE')
     );
     const prompt = payload.automation
-      ? serializeComposerTag('mar_automation', { objective: input.prompt })
+      ? automationPrompt(input.prompt, payload.automation.webhookContext)
       : attachmentPrompt(steerPrompt ?? input.prompt, attachments);
     const generatedImagesDirectory = marAgentGeneratedImagesDirectory(
       paths.homeDirectory,
@@ -397,28 +446,31 @@ export class ConversationRuns {
       const { personalAgentRevision: revision } = payload;
       const { personalAgentTool, automationTool, notify, scheduling } = this.options;
       if (revision && personalAgentTool) {
-        marpa = await acquireSandboxMarpa(paths.temporaryRootDirectory, (command, signal) => {
-          if (payload.automation && !personalAgentReadOnly(command))
-            throw new AgentError(
-              'RESOURCE_ACCESS_DENIED',
-              'Scheduled runs can only read work data.'
+        marpa = await acquireSandboxMarpa(
+          paths.temporaryRootDirectory,
+          (command, signal) => {
+            if (payload.automation && !personalAgentReadOnly(command))
+              throw new AgentError(
+                'RESOURCE_ACCESS_DENIED',
+                'Scheduled runs can only read work data.'
+              );
+            return personalAgentTool(
+              {
+                userId: payload.userId,
+                conversationId: conversation.id,
+                source: payload.automation ? 'SCHEDULED' : 'MANUAL',
+                messageId: payload.workWake?.messageId ?? input.clientMessageId,
+                revision,
+                command
+              },
+              signal
             );
-          return personalAgentTool(
-            {
-              userId: payload.userId,
-              conversationId: conversation.id,
-              source: payload.automation ? 'SCHEDULED' : 'MANUAL',
-              messageId: payload.workWake?.messageId ?? input.clientMessageId,
-              revision,
-              command
-            },
-            signal
-          );
-        });
+          },
+          this.options.relayServerUrl
+        );
       }
       // Preparation can yield to deletion; check once after all resources are ready.
-      if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
-      assertRuntimeAdmission();
+      this.assertRuntimeAdmission(conversation.id);
       const runInput: ConversationRuntimeRunInput = {
         ...(marpa ? { marpa: true } : {}),
         ...(notify && scheduling?.supportsNotification()
@@ -514,18 +566,16 @@ export class ConversationRuns {
           conversation,
           version.draft.quotas.maxStorageBytes
         );
-        if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
-        assertRuntimeAdmission();
+        this.assertRuntimeAdmission(conversation.id);
       }
       let reserveExecution: (() => void) | undefined;
-      if (payload.automation) {
+      if (payload.automation && !payload.queuedExecution) {
         if (!this.options.scheduling) throw new Error('CAPABILITY_UNAVAILABLE');
         reserveExecution = await this.options.scheduling.beginConversation(
           payload.automation.executionId,
           startup.controller.signal
         );
-        if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
-        assertRuntimeAdmission();
+        this.assertRuntimeAdmission(conversation.id);
       }
       // Stop can arrive as soon as the activity is published, before the SDK owns an Execution.
       this.startingRuns.set(conversation.id, startup);
@@ -645,14 +695,6 @@ export class ConversationRuns {
         }
       });
     this.projectActiveRun(payload.userId, conversation.id, handle, input.prompt);
-    if (payload.automation)
-      this.options.scheduling!.observeConversation(
-        payload.automation.executionId,
-        payload.userId,
-        conversation.id,
-        handle.run.id,
-        startedAt
-      );
     this.adopt({
       personalAgentRevision: payload.personalAgentRevision,
       ...(payload.automation ? { automation: payload.automation } : {}),
@@ -668,6 +710,15 @@ export class ConversationRuns {
       events: runtimeEvents
     });
     this.startingRuns.delete(conversation.id);
+    const { automation } = payload;
+    if (automation)
+      this.options.scheduling!.observeConversation(
+        automation.executionId,
+        payload.userId,
+        conversation.id,
+        handle.run.id,
+        startedAt
+      );
     return {
       conversation: this.summary(conversation),
       run: handle.run
@@ -715,11 +766,13 @@ export class ConversationRuns {
     });
   }
 
-  private readonly pendingMessages = new Map<string, Promise<unknown>>();
+  // A pending start owns the Run slot. A queued permit only blocks its own FIFO position.
+  private readonly pendingMessages = new Map<string, Map<string, Promise<unknown>>>();
+  private readonly pendingStarts = new Set<string>();
   private readonly startingRuns = new Map<string, StartingRun>();
   private readonly activeRuns = new Map<
     string,
-    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision'>
+    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision' | 'automation'>
   >();
   private readonly settlements = new Map<string, Promise<void>>();
   private readonly nativeAdmissions = new Map<ConversationRuntimeHandle, Promise<void>>();
@@ -863,14 +916,166 @@ export class ConversationRuns {
     return start(steerPrompt);
   }
 
+  private readonly inputs = new SessionInputQueue<HostedInput>();
+  private readonly queueLifetime = new AbortController();
+  queue(id: string): ConversationQueue {
+    return {
+      version: this.inputs.version(id),
+      paused: this.inputs.paused(id),
+      items: this.inputs.ids(id).flatMap((queueItemId) => {
+        const item = this.inputs.get(queueItemId)!;
+        return this.inputs.isReceiving(queueItemId)
+          ? []
+          : [
+              {
+                queueItemId,
+                source: item.source,
+                createdAt: item.createdAt,
+                content: item.content,
+                ...(item.failed ? { failed: true } : {})
+              }
+            ];
+      })
+    };
+  }
+  private publishQueue(id: string, orderChanged?: boolean) {
+    if (orderChanged !== undefined) this.inputs.bump(id, orderChanged);
+    this.options.conversationWatch.publishEvent(id, {
+      conversationId: id,
+      kind: 'queue',
+      queue: this.queue(id)
+    });
+  }
+  private pause(id: string) {
+    this.inputs.pause(id);
+    this.publishQueue(id);
+  }
+  private resume(id: string, epoch: number | undefined) {
+    if (epoch !== undefined && this.inputs.resume(id, epoch)) this.publishQueue(id);
+  }
+  async changeQueue(id: string, command: ConversationQueueCommand) {
+    if (command.action === 'reorder') {
+      this.inputs.reorderAtVersion(id, command.expectedVersion, command.queueItemIds);
+      this.publishQueue(id);
+      return;
+    }
+    const item = this.inputs.get(command.queueItemId);
+    if (!item || item.sessionId !== id) throw new Error('QUEUE_ITEM_INVALID');
+    if (this.inputs.isReceiving(item.id)) {
+      const pending = this.pendingMessages.get(id)?.get(item.clientMessageId);
+      if (command.action === 'execute' && pending && this.pendingStarts.has(id)) {
+        await pending;
+        return;
+      }
+      throw new Error('QUEUE_ITEM_RECEIVING');
+    }
+    if (command.action === 'delete') {
+      this.inputs.remove(item);
+      this.removed(item);
+      this.publishQueue(id, true);
+      this.drain(id);
+      return;
+    }
+    if (command.action === 'edit') {
+      this.inputs.update({ ...item, content: command.content });
+      this.publishQueue(id, false);
+      return;
+    }
+    const active = this.activeRuns.get(id);
+    // Automation occurrences must retain their own execution and approval context.
+    if (
+      active &&
+      (active.automation || item.automation || this.expectsInterruption(id, active.handle.run.id))
+    ) {
+      throw new Error('CONVERSATION_RUN_ACTIVE');
+    }
+    if (this.pendingStarts.has(id) || (!active && this.settlement(id)))
+      throw new Error('CONVERSATION_RUN_ACTIVE');
+    await this.startQueued(item, true);
+  }
+  // A post-stop input can claim the next start, not release the paused backlog.
+  // A pending permit holds its place; a failed start only retries on explicit execution.
+  private nextInput(id: string, epoch: number | undefined) {
+    return this.inputs.ids(id).find((key) => {
+      const item = this.inputs.get(key)!;
+      return !item.failed && (epoch === undefined || item.resumeAfterStop === epoch);
+    });
+  }
+  private drain(conversationId: string) {
+    if (
+      this.closed ||
+      this.options.isDeleting(conversationId) ||
+      this.current(conversationId) ||
+      this.settlement(conversationId) ||
+      this.pendingStarts.has(conversationId)
+    )
+      return;
+    const epoch = this.inputs.pauseVersion(conversationId);
+    const key = this.nextInput(conversationId, epoch);
+    if (key && !this.inputs.isReceiving(key)) void this.startQueued(this.inputs.get(key)!, false);
+  }
+  private startQueued(item: HostedInput, immediate: boolean) {
+    const { sessionId: id, clientMessageId } = item;
+    const epoch = this.inputs.pauseVersion(id);
+    const release = this.inputs.reserve(item.id);
+    this.publishQueue(id, true);
+    const operation = item
+      .begin(true, item.content, immediate)
+      .then((result) => {
+        this.inputs.remove(item);
+        this.resume(id, epoch);
+        return result;
+      })
+      .catch((error: unknown) => {
+        if (this.inputs.get(item.id) === item) {
+          if (item.automation || this.options.store.findMessage(item.userId, id, clientMessageId)) {
+            this.inputs.remove(item);
+            this.removed(item);
+          } else {
+            // Stop can win after the item is reserved but before steer is accepted.
+            const stopped =
+              immediate &&
+              this.inputs.pauseVersion(id) !== epoch &&
+              safeErrorCode(error, 'CONVERSATION_START_FAILED') === 'CONVERSATION_RUN_ACTIVE';
+            if (!stopped) item.failed = true;
+          }
+        }
+        nodeLog('conversation.queue.start.failed', {
+          conversationId: id,
+          errorCode: safeErrorCode(error, 'CONVERSATION_START_FAILED')
+        });
+        throw error;
+      })
+      .finally(() => {
+        release();
+        if (!this.closed && !this.options.isDeleting(id)) this.publishQueue(id, true);
+      });
+    this.acceptMessage(id, clientMessageId, operation);
+    return operation;
+  }
+  discardQueued(conversationId: string) {
+    this.inputs.clear(conversationId, (item) => this.removed(item));
+  }
+  private removed(item: {
+    id: string;
+    userId: number;
+    automation: ConversationAutomation | undefined;
+  }) {
+    const { automation, userId, id } = item;
+    if (automation)
+      this.options.scheduling!.removeConversationQueueItem(automation.executionId, userId, id);
+  }
   admitMessage(
     userId: number,
     conversationId: string,
     clientMessageId: string,
-    begin: () => Promise<unknown>
+    automation: ConversationAutomation | undefined,
+    replace: boolean,
+    content: string,
+    begin: HostedInput['begin'],
+    workSource?: ConversationWorkSource
   ): Promise<unknown> {
-    const key = `${conversationId}\0${clientMessageId}`;
-    const pending = this.pending(key);
+    const pending = this.pendingMessages.get(conversationId)?.get(clientMessageId);
     if (pending !== undefined) return pending;
     const existing = this.options.store.findMessage(userId, conversationId, clientMessageId);
     if (existing !== undefined) {
@@ -885,15 +1090,85 @@ export class ConversationRuns {
         }
       });
     }
-    if (this.hasPending(conversationId))
+    const queued = this.inputs.find(conversationId, clientMessageId);
+    if (queued)
+      return Promise.resolve({
+        conversation: this.summary(this.options.store.requireConversation(userId, conversationId)),
+        queueItemId: queued
+      });
+    const epoch = this.inputs.pauseVersion(conversationId);
+    const idle =
+      !this.current(conversationId) &&
+      !this.settlement(conversationId) &&
+      !this.pendingStarts.has(conversationId);
+    const waiting = this.nextInput(conversationId, epoch) !== undefined;
+    if (!replace && (!idle || waiting)) {
+      if (automation && automation.source !== 'webhook')
+        return Promise.reject(new Error('CONVERSATION_RUN_ACTIVE'));
+      const conversation = this.options.store.requireConversation(userId, conversationId);
+      if (this.closed || conversation.status !== 'ACTIVE')
+        return Promise.reject(new Error('CONVERSATION_STATE_INVALID'));
+      if (this.inputs.ids(conversationId).length >= 32 || this.inputs.size >= 1024)
+        return Promise.reject(new Error('CONVERSATION_QUEUE_FULL'));
+      const item: HostedInput = {
+        source: queueSource(automation, workSource),
+        createdAt: this.options.now(),
+        content,
+        ...(epoch === undefined ? {} : { resumeAfterStop: epoch }),
+        sessionId: conversationId,
+        id: randomUUID(),
+        clientMessageId,
+        userId,
+        automation,
+        begin
+      };
+      const summary = this.summary(conversation);
+      this.inputs.enqueue(item);
+      // Reserve arrival order before the asynchronous permit; never start a provisional head.
+      const release = this.inputs.reserve(item.id);
+      const operation = (async () => {
+        try {
+          if (automation) {
+            if (!this.options.scheduling) throw new Error('CAPABILITY_UNAVAILABLE');
+            const reserve = await this.options.scheduling.beginConversation(
+              automation.executionId,
+              this.queueLifetime.signal
+            );
+            // A permit can arrive after deletion fenced new inputs. Do not commit that provisional item.
+            this.assertRuntimeAdmission(conversationId);
+            reserve({ sessionId: conversationId, queueItemId: item.id });
+          }
+          return { conversation: summary, queueItemId: item.id };
+        } catch (error) {
+          this.inputs.remove(item);
+          throw error;
+        } finally {
+          release();
+          if (this.inputs.get(item.id)) {
+            this.publishQueue(conversationId, true);
+          }
+        }
+      })();
+      this.acceptMessage(conversationId, clientMessageId, operation, 'queue');
+      return operation;
+    }
+    if (this.pendingStarts.has(conversationId))
       return Promise.reject(new Error('CONVERSATION_RUN_ACTIVE'));
-    const operation = begin();
-    this.acceptMessage(key, operation);
+    const operation = begin(false, content).then((result) => {
+      this.resume(conversationId, epoch);
+      return result;
+    });
+    this.acceptMessage(conversationId, clientMessageId, operation);
     return operation;
   }
 
   get active(): boolean {
-    return this.pendingMessages.size > 0 || this.activeRuns.size > 0 || this.settlements.size > 0;
+    return (
+      this.inputs.pendingCount > 0 ||
+      this.pendingMessages.size > 0 ||
+      this.activeRuns.size > 0 ||
+      this.settlements.size > 0
+    );
   }
 
   current(conversationId: string): ConversationRuntimeHandle | undefined {
@@ -904,43 +1179,52 @@ export class ConversationRuns {
     return this.settlements.get(conversationId);
   }
 
-  pending(key: string): Promise<unknown> | undefined {
-    return this.pendingMessages.get(key);
-  }
-
   hasPending(conversationId: string): boolean {
-    const prefix = `${conversationId}\0`;
-    return [...this.pendingMessages.keys()].some((key) => key.startsWith(prefix));
+    return this.pendingMessages.has(conversationId);
   }
 
   busy(conversationId: string): boolean {
     return (
+      this.inputs.ids(conversationId).length > 0 ||
       this.activeRuns.has(conversationId) ||
       this.settlements.has(conversationId) ||
       this.hasPending(conversationId)
     );
   }
 
-  acceptMessage(key: string, operation: Promise<unknown>): void {
-    this.pendingMessages.set(key, operation);
-    void operation.finally(() => this.pendingMessages.delete(key)).catch(() => undefined);
+  acceptMessage(
+    conversationId: string,
+    clientMessageId: string,
+    operation: Promise<unknown>,
+    kind: 'start' | 'queue' = 'start'
+  ): void {
+    const pending = this.pendingMessages.get(conversationId) ?? new Map<string, Promise<unknown>>();
+    this.pendingMessages.set(conversationId, pending);
+    pending.set(clientMessageId, operation);
+    if (kind === 'start') this.pendingStarts.add(conversationId);
+    void operation
+      .finally(() => {
+        if (kind === 'start') this.pendingStarts.delete(conversationId);
+        pending.delete(clientMessageId);
+        if (!pending.size) this.pendingMessages.delete(conversationId);
+        this.drain(conversationId);
+      })
+      .catch(() => undefined);
   }
 
   async waitForAdmissions(conversationId: string): Promise<void> {
-    const prefix = `${conversationId}\0`;
-    const pending = [...this.pendingMessages.entries()]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([, operation]) => operation);
-    await Promise.allSettled(pending);
+    await Promise.allSettled(this.pendingMessages.get(conversationId)?.values() ?? []);
   }
 
   accept(
     conversationId: string,
     handle: ConversationRuntimeHandle,
-    personalAgentRevision?: number
+    personalAgentRevision?: number,
+    automation?: ConversationAutomation
   ): void {
     this.activeRuns.set(conversationId, {
       handle,
+      ...(automation ? { automation } : {}),
       personalAgentRevision
     });
   }
@@ -993,6 +1277,7 @@ export class ConversationRuns {
     const handle = this.current(conversation.id) ?? startup?.handle;
     if (handle !== undefined) return this.interruptActiveRun(userId, conversation, handle);
     if (startup === undefined || startup.controller.signal.aborted) return false;
+    this.pause(conversation.id);
     abortStartup(startup);
     this.publishActivity(userId, conversation, 'CANCELLING', this.options.now());
     return true;
@@ -1013,6 +1298,11 @@ export class ConversationRuns {
         this.clearInterruption(conversation.id, handle.run.id);
         return false;
       }
+      if (
+        reason === 'interrupt' &&
+        !this.startingRuns.get(conversation.id)?.controller.signal.aborted
+      )
+        this.pause(conversation.id);
       if (this.activeRuns.has(conversation.id))
         this.projectActiveRun(userId, conversation.id, handle);
       if (this.activity(conversation.id).status !== 'CANCELLING')
@@ -1049,10 +1339,12 @@ export class ConversationRuns {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.queueLifetime.abort();
     const cancelled = new Set<ConversationRuntimeHandle>();
     const errors: unknown[] = [];
     this.cancelAll(cancelled, errors);
-    await Promise.allSettled(this.pendingMessages.values());
+    await Promise.all(Array.from(this.pendingMessages.keys(), (id) => this.waitForAdmissions(id)));
+    for (const id of this.inputs.sessions()) this.discardQueued(id);
     this.cancelAll(cancelled, errors);
     await Promise.allSettled(this.settlements.values());
     if (errors.length > 0) throw errors[0];
@@ -1070,6 +1362,8 @@ export class ConversationRuns {
     automation?: ConversationAutomation
   ): Promise<void> {
     const expectedInterruption = this.expectedInterruptions.get(`${conversationId}\0${run.id}`);
+    if (completion.status === 'INTERRUPTED' && expectedInterruption === undefined)
+      this.pause(conversationId);
     let conversation: ConversationManifest | undefined;
     try {
       this.options.store.finishRunMessages(
@@ -1133,7 +1427,6 @@ export class ConversationRuns {
       // Directory, file or memory bookkeeping failures must not suppress the
       // independent terminal notification for an already settled execution.
       if (conversation !== undefined) {
-        this.publishActivity(userId, conversation, 'IDLE', completion.completedAt);
         const userStop =
           completion.status === 'INTERRUPTED' && expectedInterruption === 'interrupt';
         if (
@@ -1200,7 +1493,7 @@ export class ConversationRuns {
 
   activity(conversationId: string): ConversationActivity {
     return (
-      this.activities.get(conversationId) ?? {
+      this.activities.get(conversationId)?.activity ?? {
         status: 'IDLE',
         version: 0,
         updatedAt: 0
@@ -1224,14 +1517,22 @@ export class ConversationRuns {
       version: current.version + 1,
       updatedAt
     };
-    this.activities.set(conversation.id, activity);
-    this.options.publishWorkbenchEvent({
-      kind: 'activity',
+    const projection = {
       userId,
       templateId: conversation.templateId,
       conversationId: conversation.id,
       activity
-    });
+    };
+    this.activities.set(conversation.id, projection);
+    this.options.publishWorkbenchEvent({ kind: 'activity', ...projection });
+  }
+
+  // A new control connection starts with an empty directory projection, not a new Run.
+  replayActiveConversations(): void {
+    for (const projection of this.activities.values()) {
+      if (projection.activity.status !== 'IDLE')
+        this.options.publishWorkbenchEvent({ kind: 'activity', ...projection });
+    }
   }
 
   private publishTerminalNotification(

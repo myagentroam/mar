@@ -1,5 +1,3 @@
-import { personalAgentRemoteSchema } from '@myagentroam/protocol';
-import { workspaceTransfer } from './workspace-transfer.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
 import { createHash } from 'node:crypto';
 import { isAbsolute, win32 } from 'node:path';
@@ -7,9 +5,11 @@ import {
   directTransferDescriptorSchema,
   workspaceChangeDeleteUntrackedSchema,
   workspaceChangeHeadRestoreSchema,
+  workspaceGitSyncSchema,
   type DirectTransferDescriptor
 } from '@myagentroam/protocol';
 import type { NodeWorkspace } from './contracts.js';
+import { syncGitRepository } from './git-sync.js';
 import type { WorkspaceInspection } from './git.js';
 import {
   listGitHistoryRefs,
@@ -114,16 +114,6 @@ export class WorkspaceWorkbenchService {
   operations(): Readonly<Record<string, NodeOperationHandler>> {
     return {
       ...this.watchController.operations(),
-      'workspace.files.transfer': (data) => {
-        const command = personalAgentRemoteSchema.parse(data);
-        if (command.action === 'exec') throw new Error('UPLOAD_INVALID');
-        return workspaceTransfer(
-          this.options.requireWorkspace(command.workspaceId),
-          this.options.uploads,
-          command,
-          (data as { __requestAbortSignal?: AbortSignal }).__requestAbortSignal
-        );
-      },
       'workspace.files.list': (data) => this.listFiles(record(data)),
       'workspace.file.read': (data) => this.readFile(record(data)),
       'workspace.file.write': (data) => this.writeFile(record(data)),
@@ -148,6 +138,7 @@ export class WorkspaceWorkbenchService {
       'workspace.files.upload.cancel': (data) => this.cancelUpload(record(data)),
       'workspace.changes.current': (data) => this.currentChanges(record(data)),
       'workspace.git.fetch': (data) => this.gitFetch(record(data)),
+      'workspace.git.sync': (data) => this.gitSync(record(data)),
       'workspace.change.diff': (data) => this.changeDiff(record(data)),
       'workspace.change.restore': (data) => this.restoreChange(record(data)),
       'workspace.git.refs.list': (data) => this.gitRefs(record(data)),
@@ -411,6 +402,23 @@ export class WorkspaceWorkbenchService {
 
   private async gitRefs(input: Record<string, unknown>): Promise<unknown> {
     return { refs: await listGitHistoryRefs(await this.gitRepository(input)) };
+  }
+
+  private async gitSync(input: Record<string, unknown>): Promise<unknown> {
+    const selection = workspaceGitSyncSchema.safeParse(input);
+    if (typeof input.workspaceId !== 'string' || !selection.success)
+      throw new Error('GIT_REPOSITORY_INVALID');
+    const workspace = this.gitWorkspace(input.workspaceId);
+    const repository = await resolveGitRepositoryTarget(
+      await resolveWorkspaceGitRoot(workspace.path, workspace.includeParentRepository ?? true),
+      selection.data.repositoryPath,
+      selection.data.worktreePath
+    );
+    try {
+      return await syncGitRepository(repository, selection.data);
+    } finally {
+      this.options.invalidate(workspace.id);
+    }
   }
 
   private async gitFetch(input: Record<string, unknown>): Promise<unknown> {

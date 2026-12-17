@@ -956,6 +956,8 @@ describe('Node hosted conversation runtime', () => {
       { status: 'RUNNING', version: 1, updatedAt: 2_000 }
     ]);
     expect((await currentActivity()).status).toBe('RUNNING');
+    fixture.service.replayActiveConversations();
+    expect(activityPayloads()).toEqual([activityPayloads()[0], activityPayloads()[0]]);
 
     fixture.pendingRuns[0]!.complete({
       status: 'SUCCEEDED',
@@ -969,6 +971,8 @@ describe('Node hosted conversation runtime', () => {
         updatedAt: 3_000
       })
     );
+    fixture.service.replayActiveConversations();
+    expect(activityPayloads()).toHaveLength(3);
     expect(notifications()).toHaveLength(1);
     expect(notifications()[0]?.event.payload).toMatchObject({
       targetType: 'CONVERSATION',

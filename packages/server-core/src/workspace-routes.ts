@@ -7,6 +7,8 @@ import {
   workspaceChangeDeleteUntrackedSchema,
   workspaceChangeHeadRestoreSchema,
   workspaceGitSettingsSchema,
+  workspaceGitSyncSchema,
+  workspaceGitSyncResultSchema,
   workspaceFileReferenceSchema,
   workspaceSymbolDefinitionSchema,
   workspaceSymbolIndexPreparationSchema
@@ -1262,6 +1264,38 @@ export function registerWorkspaceRoutes(input: {
       return databaseError(reply, error);
     }
   });
+
+  app.post<{ Params: { workspaceId: string }; Body: { nodeId?: unknown } }>(
+    '/api/workspaces/:workspaceId/git/sync',
+    async (request, reply) => {
+      if (!isAllowedOrigin(request, publicOrigin))
+        return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
+      const admin = protectedAdmin(database, request, reply);
+      if (admin === undefined) return;
+      if (!validCsrf(request, admin)) return sendError(reply, 403, 'CSRF_INVALID');
+      const nodeId = request.body?.nodeId;
+      if (!isNonEmptyString(nodeId)) return sendError(reply, 400, 'NODE_ID_REQUIRED');
+      const selection = workspaceGitSyncSchema.safeParse(request.body);
+      if (!selection.success) return sendError(reply, 400, 'GIT_REPOSITORY_INVALID');
+      try {
+        const result = workspaceGitSyncResultSchema.safeParse(
+          await requestUserNode(
+            nodeControl,
+            admin,
+            nodeId,
+            'workspace.git.sync',
+            { workspaceId: request.params.workspaceId, ...selection.data },
+            undefined,
+            60_000
+          )
+        );
+        if (!result.success) throw new Error('NODE_RESPONSE_INVALID');
+        return reply.send(result.data);
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
 
   type GitHistoryQuery = {
     nodeId?: string;

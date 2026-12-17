@@ -37,11 +37,18 @@ for (const language of [
       (locale) => localStorage.setItem('mar.locale.v2', locale),
       language.locale
     );
-    let tracking: unknown = { upstream: 'origin/feature/long-branch-name', ahead: 2, behind: 3 };
+    let tracking: unknown = {
+      upstreamHead: 'b'.repeat(40),
+      upstream: 'origin/feature/long-branch-name',
+      ahead: 2,
+      behind: 3
+    };
     let repositoryStatus = 'CLEAN';
+    let syncSupported = true;
     let changesReads = 0;
     const summary = () => ({
       branch: 'feature/long-branch-name',
+      gitSync: syncSupported,
       changes: [],
       repositories: [
         {
@@ -53,6 +60,7 @@ for (const language of [
           locked: false,
           prunable: false,
           branch: 'feature/long-branch-name',
+          head: 'a'.repeat(40),
           status: repositoryStatus,
           tracking,
           changes: []
@@ -159,21 +167,94 @@ for (const language of [
       clip: (await inspector.boundingBox())!,
       animations: 'disabled'
     });
-    for (const value of [
-      undefined,
-      { upstream: 'origin/main', ahead: 0, behind: 0 },
-      { upstream: 'origin/main', ahead: -1, behind: 2 }
-    ]) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls: unknown[] = [];
+    await page.route('**/git/sync?*', async (route) => {
+      calls.push(route.request().postDataJSON());
+      await gate;
+      return json(
+        route,
+        calls.length === 1 ? { outcome: 'merged' } : { outcome: 'pushed', count: 7 }
+      );
+    });
+    const zh = language.locale === 'zh-CN';
+    await expect(sync).toHaveCSS('cursor', 'pointer');
+    await page.mouse.move(0, 0);
+    await expect(sync).not.toHaveCSS(
+      'border-color',
+      await sync.evaluate((el) => getComputedStyle(el).color)
+    );
+    const bg = await sync.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await sync.hover();
+    await expect(sync).not.toHaveCSS('background-color', bg);
+    await sync.click();
+    const box = page.locator('.mar-message-box:visible');
+    await expect(box).toContainText('origin/feature/long-branch-name');
+    await expect(box).toContainText(zh ? '合并提交' : 'merge commit');
+    await box.getByRole('button', { name: zh ? '取消' : 'Cancel', exact: true }).click();
+    expect(calls).toEqual([]);
+    await sync.focus();
+    await sync.press('Enter');
+    await expect(
+      box.getByRole('button', { name: zh ? '取消' : 'Cancel', exact: true })
+    ).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(box).toHaveCount(0);
+    expect(calls).toHaveLength(0);
+    await sync.press('Enter');
+    await box.getByRole('button', { name: zh ? '同步' : 'Sync', exact: true }).click();
+    await expect(sync).toBeDisabled();
+    await expect(sync).toHaveAttribute('aria-busy', 'true');
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls[0]).toMatchObject({
+      repositoryPath: '',
+      branch: 'feature/long-branch-name',
+      head: 'a'.repeat(40),
+      upstream: 'origin/feature/long-branch-name',
+      upstreamHead: 'b'.repeat(40),
+      ahead: 2,
+      behind: 3
+    });
+    tracking = { upstream: 'origin/feature/long-branch-name', ahead: 0, behind: 0 };
+    release();
+    await expect(
+      page.getByText(zh ? '已合并远端更新并推送' : 'Merged and pushed changes', { exact: true })
+    ).toBeVisible();
+    await expect(sync).toHaveText('↓ 0 ↑ 0');
+    const reads = changesReads;
+    await sync.click();
+    await expect(
+      page.getByText(zh ? '本地记录显示已同步' : 'Already synced according to local records', {
+        exact: true
+      })
+    ).toBeVisible();
+    await expect(box).toHaveCount(0);
+    expect(calls).toHaveLength(1);
+    expect(changesReads).toBe(reads);
+    for (const value of [undefined, { upstream: 'origin/main', ahead: -1, behind: 2 }]) {
       tracking = value;
       await refreshChanges();
       await expect(sync).toHaveCount(0);
     }
-    tracking = { upstream: 'origin/main', ahead: 7, behind: 0 };
+    tracking = { upstream: 'origin/main', upstreamHead: 'c'.repeat(40), ahead: 7, behind: 0 };
     repositoryStatus = 'UNAVAILABLE';
     await refreshChanges();
     await expect(sync).toHaveCount(0);
     repositoryStatus = 'CLEAN';
     await refreshChanges();
+    await expect(sync).toHaveText('↓ 0 ↑ 7');
+    await sync.click();
+    await expect(box).toContainText(zh ? '未提交的文件' : 'Uncommitted files');
+    await box.getByRole('button', { name: zh ? '同步' : 'Sync', exact: true }).click();
+    await expect(
+      page.getByText(zh ? '已推送 7 个提交' : 'Pushed 7 commits', { exact: true })
+    ).toBeVisible();
+    syncSupported = false;
+    await refreshChanges();
+    await expect(heading.locator('button.repository-sync-tag')).toHaveCount(0);
     await expect(sync).toHaveText('↓ 0 ↑ 7');
   });
 }
@@ -453,17 +534,17 @@ test('Git Changes progressively renders large result sets without losing reposit
 
   const entries = page.locator('.change-entry:not(.change-tree-folder)');
   const loadMore = page.locator('.change-list > .change-append-state');
-  await expect(entries).toHaveCount(199); // The root's src folder occupies one rendered row.
+  await expect(entries).toHaveCount(99); // The root's src folder occupies one rendered row.
   await expect(page.locator('[data-repository-path="empty"]')).toHaveCount(1);
   await expect(loadMore).not.toBeInViewport();
-  await loadMore.scrollIntoViewIfNeeded();
-  await expect(entries).toHaveCount(398); // Each of the two rendered repos has one folder row.
-  await loadMore.scrollIntoViewIfNeeded();
-  await expect(entries).toHaveCount(450);
+  for (const count of [199, 299, 398, 450]) {
+    await loadMore.scrollIntoViewIfNeeded();
+    await expect(entries).toHaveCount(count);
+  }
   await expect(loadMore).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Refresh Git changes', exact: true }).click();
-  await expect(entries).toHaveCount(199);
+  await expect(entries).toHaveCount(99);
   await expect(loadMore).toHaveCount(1);
   await expect(loadMore).not.toBeInViewport();
 });

@@ -420,6 +420,7 @@ test.describe('Conversation project directory', () => {
     const remainingProjects = projects.slice(20);
     const projectPageGate = gate();
     let projectContinuationStarted = false;
+    let running = true;
     let ungroupedReads = 0;
     let latestReads = 0;
     const requestOrder: string[] = [];
@@ -458,7 +459,14 @@ test.describe('Conversation project directory', () => {
           return json(
             route,
             makeConversationDirectoryPage([
-              firstConversation,
+              {
+                ...firstConversation,
+                activity: {
+                  status: running && index === 2 ? 'RUNNING' : 'IDLE',
+                  version: running ? 1 : 2,
+                  updatedAt: 101
+                }
+              },
               conversationSummary(
                 `${projectId}-chat-2`,
                 `${projectId} conversation 2`,
@@ -497,6 +505,11 @@ test.describe('Conversation project directory', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     const history = page.getByRole('region', { name: '对话历史列表' });
     const projectOne = history.getByRole('button', { name: '项目：Project 01', exact: true });
+    await expect(projectOne).toHaveAttribute('aria-expanded', 'true');
+    await expect(
+      history.getByRole('button', { name: latestConversation.title, exact: true })
+    ).toHaveAttribute('aria-current', 'page');
+    await projectOne.click();
     await expect(projectOne).toHaveAttribute('aria-expanded', 'false');
     expect(latestReads).toBeGreaterThan(0);
     const finalFirstPageProject = history.getByRole('button', {
@@ -532,6 +545,25 @@ test.describe('Conversation project directory', () => {
     await expect(
       history.getByRole('button', { name: 'Unassigned conversation 1', exact: true })
     ).toBeVisible();
+    const background = history.getByRole('button', {
+      name: 'project-02 conversation 1',
+      exact: true
+    });
+    await expect(background.locator('.history-run-indicator')).toBeVisible();
+    const filter = page.getByRole('textbox', { name: '搜索对话标题' });
+    await filter.fill('project-02');
+    running = false;
+    await page.getByRole('button', { name: '刷新历史' }).click();
+    await expect(background.locator('.history-run-indicator')).toHaveCount(0);
+    await expect(background).toBeVisible();
+    await filter.fill('project-01');
+    await expect(
+      history.getByRole('button', { name: latestConversation.title, exact: true })
+    ).toBeVisible();
+    await filter.clear();
+    await expect(
+      history.getByRole('button', { name: latestConversation.title, exact: true })
+    ).toHaveAttribute('aria-current', 'page');
     const nestedScrollAreas = await history.evaluate(
       (region) =>
         [...region.querySelectorAll<HTMLElement>('*')].filter((element) => {
@@ -559,6 +591,26 @@ test.describe('Conversation project directory', () => {
     await expect(
       history.getByRole('button', { name: 'project-02 conversation 1', exact: true })
     ).toBeVisible();
+    const projectsToggle = history.getByRole('button', { name: '项目', exact: true });
+    await projectsToggle.click();
+    await expect(projectsToggle).toHaveAttribute('aria-expanded', 'false');
+    const search = page.getByRole('textbox', { name: '搜索对话标题' });
+    await search.fill(latestConversation.title);
+    await history.getByRole('button', { name: latestConversation.title, exact: true }).click();
+    await search.clear();
+    await expect(projectsToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(projectOne).toHaveAttribute('aria-expanded', 'true');
+    await projectOne.click();
+    await expect(projectOne).toHaveAttribute('aria-expanded', 'false');
+    await projectsToggle.click();
+    await expect(projectsToggle).toHaveAttribute('aria-expanded', 'false');
+    await page.reload();
+    await expect(projectsToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(projectOne).toHaveAttribute('aria-expanded', 'true');
+    await expect(projectTwo).toHaveAttribute('aria-expanded', 'false');
+    await expect(
+      history.getByRole('button', { name: latestConversation.title, exact: true })
+    ).toHaveAttribute('aria-current', 'page');
     await page.setViewportSize({ width: 390, height: 844 });
     if (!(await history.isVisible())) await selectMobileMode(page, '对话');
     await expect(history).toBeVisible();
@@ -606,9 +658,11 @@ test.describe('Conversation project directory', () => {
     const toggle = history.getByRole('button', { name: '项目', exact: true });
     const retry = history.getByRole('button', { name: '加载失败，点击重试', exact: true });
     await expect(retry).toBeVisible();
+    const row = history.getByRole('button', { name: chat.title, exact: true });
+    await expect(row).toHaveAttribute('aria-current', 'page');
     expect(ungrouped).toBe(0);
     await toggle.click();
-    const row = history.getByRole('button', { name: chat.title, exact: true });
+    await expect.poll(() => ungrouped).toBe(1);
     await expect(row).toHaveAttribute('aria-current', 'page');
     await toggle.click();
     await expect(retry).toBeVisible();
@@ -700,6 +754,8 @@ test.describe('Conversation project directory', () => {
     const history = page.getByRole('region', { name: '对话历史列表' });
     const projectRow = history.getByRole('button', { name: `项目：${project.name}`, exact: true });
     await expect(projectRow).toBeVisible();
+    await expect(projectRow).toHaveAttribute('aria-expanded', 'true');
+    await projectRow.click();
     await expect(projectRow).toHaveAttribute('aria-expanded', 'false');
     await projectRow.click();
     await expect(projectRow).toHaveAttribute('aria-expanded', 'true');

@@ -1,3 +1,4 @@
+import { workEvent, type WorkEvent, type AssistantBinding } from './personal-agent-notification.js';
 import {
   withMysqlTransaction,
   lockMysqlUsers,
@@ -17,6 +18,7 @@ import {
   scheduledTaskNotificationPayloadSchema,
   serverNotificationSchema,
   type NotificationAttentionRequest,
+  type SessionGroup,
   type NotificationTarget as StoredWorkbenchNotificationTarget,
   type ServerNotification as StoredWorkbenchNotification
 } from '@myagentroam/protocol';
@@ -27,12 +29,17 @@ export type {
   ServerNotification as StoredWorkbenchNotification
 } from '@myagentroam/protocol';
 
+const PREVIEW_DELAY_MS = 15_000;
 const TTL_MS = 24 * 60 * 60_000;
 const CLEANUP_INTERVAL_MS = 5 * 60_000;
 
 export interface NotificationDeliveryContext {
   readonly runId: string;
   readonly attention?: NotificationAttentionRequest;
+  readonly sessionGroup?: SessionGroup;
+  readonly templateId?: string;
+  readonly attentionExpiresAt?: number;
+  readonly previewDeadline?: number;
 }
 
 /** Persists authorized Workbench notifications and dispatches new ones after commit. */
@@ -60,7 +67,8 @@ export class WorkbenchNotificationService {
       nodeId: string,
       conversationId: string,
       templateId: string
-    ) => Promise<string | undefined>
+    ) => Promise<string | undefined>,
+    private readonly onWorkEvent?: (event: WorkEvent, target: AssistantBinding) => void
   ) {}
 
   async consume(nodeId: string, value: unknown): Promise<boolean> {
@@ -208,12 +216,11 @@ export class WorkbenchNotificationService {
           );
     });
     if (result.affectedRows !== 1) return true;
-    const notification = await this.get(payload.userId, id);
+    const { notification, target } = await this.committed(payload.userId, id);
     if (
       notification !== undefined &&
       (payload.targetType !== 'SCHEDULED_TASK' || (await authorize()))
     ) {
-      this.push(payload.userId, { type: 'notification.created', notification });
       const attention =
         payload.targetType === 'SCHEDULED_TASK' ||
         payload.attentionId === undefined ||
@@ -235,10 +242,45 @@ export class WorkbenchNotificationService {
                 sessionId: payload.sessionId,
                 userId: payload.userId
               };
-      this.onCreated?.(payload.userId, notification, authorize, {
+      const context: NotificationDeliveryContext = {
         runId: payload.runId,
-        ...(attention === undefined ? {} : { attention })
+        ...(payload.targetType === 'CONVERSATION' ? { templateId: payload.templateId } : {}),
+        ...(attention === undefined ? {} : { attention }),
+        ...(notification.kind === 'approval' &&
+        payload.targetType === 'WORKSPACE_SESSION' &&
+        payload.attentionExpiresAt !== undefined
+          ? { attentionExpiresAt: payload.attentionExpiresAt }
+          : {}),
+        ...(payload.targetType === 'WORKSPACE_SESSION' && payload.sessionGroupKnown
+          ? { sessionGroup: payload.sessionGroup }
+          : {})
+      };
+      // Inbox retention is not the approval timeout. Leave time for manual intervention.
+      const deadline = this.now() + PREVIEW_DELAY_MS;
+      const event = workEvent(payload.userId, notification, context);
+      const previewDeadline =
+        this.onCreated !== undefined &&
+        target &&
+        event?.attention &&
+        !notification.read &&
+        (notification.kind !== 'approval' ||
+          (context.attentionExpiresAt !== undefined && context.attentionExpiresAt > deadline))
+          ? Math.min(deadline, notification.expiresAt)
+          : undefined;
+      if (previewDeadline !== undefined)
+        this.push(payload.userId, {
+          type: 'notification.preview',
+          notificationId: notification.id,
+          disposition: 'deferred',
+          deadline: previewDeadline,
+          expiresAt: notification.expiresAt
+        });
+      this.push(payload.userId, { type: 'notification.created', notification });
+      this.onCreated?.(payload.userId, notification, authorize, {
+        ...context,
+        ...(previewDeadline === undefined ? {} : { previewDeadline })
       });
+      if (event && target) this.onWorkEvent?.(event, target);
     }
     return true;
   }
@@ -469,12 +511,27 @@ export class WorkbenchNotificationService {
     await writeMysqlUserLocale(this.database.raw, userId, locale, this.now);
   }
 
-  private async get(userId: number, id: string): Promise<StoredWorkbenchNotification | undefined> {
+  /** Snapshot the opt-in alongside the committed notice, before either consumer runs. */
+  private async committed(userId: number, id: string) {
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
-      'SELECT * FROM workbench_notifications WHERE id=? AND user_id=?',
+      `SELECT n.*,p.node_id AS pa_node,p.conversation_id AS pa_chat,p.revision,p.auto_revision
+       FROM workbench_notifications n LEFT JOIN personal_agents p ON p.user_id=n.user_id AND p.auto_handle=TRUE
+       WHERE n.id=? AND n.user_id=?`,
       [id, userId]
     );
-    return rows[0] === undefined ? undefined : mapRow(rows[0]);
+    const row = rows[0];
+    return {
+      notification: row && mapRow(row),
+      target:
+        row?.pa_node && row.pa_chat
+          ? {
+              nodeId: String(row.pa_node),
+              conversationId: String(row.pa_chat),
+              revision: Number(row.revision),
+              autoRevision: Number(row.auto_revision)
+            }
+          : undefined
+    };
   }
 
   private async cleanup(): Promise<void> {
@@ -625,6 +682,11 @@ function parsePayload(value: unknown, automation: boolean) {
     ...base,
     targetType: 'WORKSPACE_SESSION' as const,
     attentionId: bounded(value.attentionId, 256) ? value.attentionId : undefined,
+    attentionExpiresAt:
+      typeof value.attentionExpiresAt === 'number' && Number.isSafeInteger(value.attentionExpiresAt)
+        ? value.attentionExpiresAt
+        : undefined,
+    sessionGroupKnown: value.sessionGroup === 'MAIN' || value.sessionGroup === 'CHILD',
     workspaceId: value.workspaceId,
     sessionGroup: value.sessionGroup === 'CHILD' ? ('CHILD' as const) : ('MAIN' as const),
     sessionId: value.sessionId,

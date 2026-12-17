@@ -10,10 +10,13 @@ export type PersonalAgentRelay = (
   signal: AbortSignal
 ) => Promise<unknown>;
 export type Marpa = (command: PersonalAgentCommand, signal: AbortSignal) => Promise<unknown>;
-const usage = `marpa nodes
-marpa exec --node ID --workspace ID --stdin
-marpa upload --node ID --workspace ID --path PATH [--overwrite]
-marpa download --node ID --workspace ID --path PATH
+const usage = `marpa nodes [--query ID_OR_NAME]
+marpa overview
+marpa runs list [--active | --attention | --failed] [--since ISO_TIME] [--limit 1-20] [--cursor CURSOR]
+marpa notifications list [--unread] [--since ISO_TIME] [--limit 1-20] [--cursor CURSOR]
+marpa notifications list --id ID
+marpa ssh HOST [COMMAND ...]
+marpa scp [-pq] SOURCE DESTINATION
 marpa subscribe --node ID --workspace ID --session ID --turn ID [--reason TEXT]
 marpa subscriptions
 marpa unsubscribe --subscription ID
@@ -25,7 +28,9 @@ marpa agents goal get --node ID --workspace ID --session ID
 marpa agents goal set --node ID --workspace ID --session ID --stdin
 marpa agents goal clear --node ID --workspace ID --session ID
 marpa agents list --node ID --workspace ID [--query NAME] [--cursor CURSOR]
-marpa agents view --node ID --workspace ID --session ID
+marpa agents list --all [--query TEXT] [--limit 1-20]
+marpa agents view --node ID --workspace ID --session ID [--questions]
+marpa agents question answer --node ID --workspace ID --session ID --run ID --question ID --stdin
 marpa agents search --node ID --workspace ID [--session ID] --query TEXT
 marpa agents history --node ID --workspace ID --session ID (--page [--cursor CURSOR] | --message REF | --turn ID | --input CLIENT_MESSAGE_ID)
 marpa agents approval show --node ID --workspace ID --session ID --run ID --approval ID
@@ -43,15 +48,17 @@ function help(args: string[]) {
 }
 const input = z.strictObject({
   argv: z.array(z.string().max(4096)).min(1).max(32),
-  stdin: z.string().optional(),
-  part: z.unknown().optional()
+  stdin: z.string().optional()
 });
 const flags = new Map([
+  ['--id', 'id'],
+  ['--limit', 'limit'],
+  ['--since', 'since'],
+  ['--question', 'requestId'],
   ['--subscription', 'subscriptionId'],
   ['--runner', 'runner'],
   ['--reason', 'reason'],
   ['--request-id', 'clientMessageId'],
-  ['--path', 'path'],
   ['--node', 'nodeId'],
   ['--workspace', 'workspaceId'],
   ['--session', 'sessionId'],
@@ -64,36 +71,49 @@ const flags = new Map([
   ['--approval', 'approvalId'],
   ['--decision', 'decision']
 ]);
-export function parseMarpa(
-  args: string[],
-  stdin?: string,
-  part?: unknown
-): PersonalAgentCommand | undefined {
+export function parseMarpa(args: string[], stdin?: string): PersonalAgentCommand | undefined {
   const agent = args[0] === 'agents';
-  const grouped = agent && (args[1] === 'approval' || args[1] === 'goal');
+  const grouped = agent && ['approval', 'goal', 'question'].includes(args[1] ?? '');
+  const listing = args[0] === 'runs' || args[0] === 'notifications';
+  if (listing && args[1] !== 'list') return;
   const action = grouped ? args[1] + '.' + args[2] : args[agent ? 1 : 0];
   if (
     !action ||
     agent ===
       [
         'nodes',
+        'overview',
+        'runs',
+        'notifications',
         'workspaces',
         'subscribe',
         'subscriptions',
-        'unsubscribe',
-        'exec',
-        'upload',
-        'download'
+        'unsubscribe'
       ].includes(action)
   )
     return;
-  if (!grouped && action.includes('.')) return;
-  const command: Record<string, string | true> = { action };
-  let overwrite = false;
-  for (let i = grouped ? 3 : agent ? 2 : 1; i < args.length;) {
+  if (
+    !grouped &&
+    (action.includes('.') || action === 'questions' || action === 'recent' || action === 'terminal')
+  )
+    return;
+  const command: Record<string, unknown> = { action };
+
+  for (let i = grouped ? 3 : agent || listing ? 2 : 1; i < args.length;) {
     const option = args[i++]!;
-    if (action === 'upload' && option === '--overwrite' && !overwrite) {
-      overwrite = true;
+    if (action === 'list' && option === '--all' && command.action === 'list') {
+      command.action = 'recent';
+      continue;
+    }
+    if (action === 'view' && option === '--questions' && command.action === 'view') {
+      command.action = 'questions';
+      continue;
+    }
+    if (
+      ['--unread', '--active', '--attention', '--failed'].includes(option) &&
+      !command[option.slice(2)]
+    ) {
+      command[option.slice(2)] = true;
       continue;
     }
     if (option === '--stdin' && stdin !== undefined && command.content === undefined) {
@@ -116,57 +136,87 @@ export function parseMarpa(
     const flag = flags.get(option);
     const value = args[i++];
     if (!flag || !value || flag in command) return;
-    command[flag] = value;
+    if (flag === 'limit' && !/^[1-9]\d?$/.test(value)) return;
+    command[flag] = flag === 'limit' ? Number(value) : value;
   }
   if (stdin !== undefined && command.content === undefined) return;
+  if (action === 'question.answer') {
+    if (typeof command.content !== 'string' || command.content.length > 100000) return;
+    try {
+      command.answers = JSON.parse(command.content);
+    } catch {
+      return;
+    }
+    delete command.content;
+  }
   if (action === 'send') command.deliveryIntent ??= 'QUEUE';
-  // Interpret overwrite only as a standalone option, never by scanning flag values.
-  if (
-    action === 'upload' &&
-    part &&
-    typeof part === 'object' &&
-    'kind' in part &&
-    part.kind === 'create'
-  )
-    part = { ...part, overwrite };
-  return personalAgentCommandSchema.safeParse(part === undefined ? command : { ...command, part })
-    .data;
+  return personalAgentCommandSchema.safeParse(command).data;
 }
 /** A single command boundary for every process in the Agent Run. */
 export function createMarpa(invoke: Marpa) {
-  const approvals = new Map<string, 'inspected' | 'attempted'>();
+  const attempts = new Map<string, 'inspected' | 'attempted'>();
   return async (request: unknown, signal: AbortSignal) => {
     signal.throwIfAborted();
     const parsed = input.safeParse(request).data;
     const args = parsed?.argv;
     const instructions = args && help(args);
     if (instructions) return instructions;
-    const command = args && parseMarpa(args, parsed?.stdin, parsed?.part);
+    const command = args && parseMarpa(args, parsed?.stdin);
     if (!command)
       throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Invalid marpa arguments. Use --help.');
-    if (command.action === 'approval.show' || command.action === 'approval.decide') {
-      const key = JSON.stringify([
-        command.nodeId,
-        command.workspaceId,
-        command.sessionId,
-        command.runId,
-        command.approvalId
-      ]);
-      if (command.action === 'approval.decide') {
-        const state = approvals.get(key);
+    if (
+      command.action === 'questions' ||
+      command.action === 'question.answer' ||
+      command.action === 'approval.show' ||
+      command.action === 'approval.decide'
+    ) {
+      const key = (kind: string, runId: string, id: string) =>
+        JSON.stringify([kind, command.nodeId, command.workspaceId, command.sessionId, runId, id]);
+      const inspect = (id: string) => {
+        if (!attempts.has(id)) attempts.set(id, 'inspected');
+      };
+      let answerKey: string | undefined;
+      if (command.action === 'question.answer' || command.action === 'approval.decide') {
+        const question = command.action === 'question.answer';
+        const id = question
+          ? key('question', command.runId, command.requestId)
+          : key('approval', command.runId, command.approvalId);
+        const state = attempts.get(id);
         if (state !== 'inspected')
           throw new AgentError(
             'MAR_AGENT_TOOL_INPUT_INVALID',
             state === 'attempted'
               ? 'Decision already attempted. Check work history instead of retrying.'
-              : 'Inspect this pending approval with agents approval show first.'
+              : question
+                ? 'Inspect this request with agents view --questions first.'
+                : 'Inspect this pending approval with agents approval show first.'
           );
-        // A lost response is not evidence that the target did not execute the decision.
-        approvals.set(key, 'attempted');
+        // Losing the response does not mean that the target did not execute the write.
+        if (question) answerKey = id;
+        attempts.set(id, 'attempted');
       }
-      const result = await invoke(command, signal);
-      if (command.action === 'approval.show' && !approvals.has(key))
-        approvals.set(key, 'inspected');
+      let result: unknown;
+      try {
+        result = await invoke(command, signal);
+      } catch (error) {
+        // Only a structured validation rejection establishes that no answer was consumed.
+        if (answerKey && error instanceof AgentError && error.code === 'USER_INPUT_INVALID')
+          attempts.set(answerKey, 'inspected');
+        throw error;
+      }
+      if (command.action === 'approval.show')
+        inspect(key('approval', command.runId, command.approvalId));
+      if (command.action === 'questions') {
+        const page = z
+          .object({
+            workspaceId: z.literal(command.workspaceId),
+            sessionId: z.literal(command.sessionId),
+            runId: z.string(),
+            requests: z.array(z.object({ requestId: z.string() }))
+          })
+          .safeParse(result).data;
+        if (page) for (const r of page.requests) inspect(key('question', page.runId, r.requestId));
+      }
       return JSON.stringify(result);
     }
     return JSON.stringify(await invoke(command, signal));

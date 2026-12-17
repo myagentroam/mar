@@ -68,6 +68,8 @@ const {
   worktreesTruncated: gitWorktreesTruncated,
   discoveryErrors: changeDiscoveryErrors,
   changesRefreshing,
+  syncSupported,
+  syncingRepository,
   headRestoreSupported,
   untrackedBatchDeleteSupported,
   restoringPath,
@@ -107,7 +109,7 @@ function retryRead(): void {
   if (props.watchStatus === 'failed') emit('retryWatch');
   else if (props.service.changesError.value) void props.service.retryChanges();
 }
-const CHANGE_RENDER_BATCH = 200;
+const CHANGE_RENDER_BATCH = 100;
 const changeRenderLimit = ref(CHANGE_RENDER_BATCH);
 const changesContainer = ref<HTMLElement>();
 const loadMoreElements = ref<HTMLElement[]>([]);
@@ -230,6 +232,109 @@ function confirmedRepository(repository: ChangeRepository) {
       candidate.branch === repository.branch &&
       candidate.head === repository.head
   );
+}
+
+function syncLabel(repository: ChangeRepository): string {
+  const counts = repository.tracking;
+  if (!counts) return '';
+  const { upstream, ahead, behind } = counts;
+  const detail = translate('gitSync.description', { upstream, ahead, behind });
+  return syncSupported?.value &&
+    counts.upstreamHead &&
+    (counts.ahead || counts.behind) &&
+    repository.head &&
+    repository.branch
+    ? `${translate('gitSync.action')} · ${detail}`
+    : detail;
+}
+
+async function sync(repository: ChangeRepository): Promise<void> {
+  const { tracking, head, branch, repositoryPath, worktreePath } = repository;
+  const target = props.target;
+  if (
+    !target ||
+    !tracking ||
+    !branch ||
+    syncingRepository.value !== undefined ||
+    restoringPath.value !== undefined
+  )
+    return;
+  if (!tracking.ahead && !tracking.behind) {
+    emit('notice', translate('gitSync.local'), 'info');
+    return;
+  }
+  if (!head || !tracking.upstreamHead || !syncSupported.value) return;
+  const explanation = tracking.ahead
+    ? tracking.behind
+      ? 'gitSync.confirmMerge'
+      : 'gitSync.confirmPush'
+    : 'gitSync.confirmPull';
+  try {
+    await MarMessageBox.confirm(
+      h('div', { style: { overflowWrap: 'anywhere' } }, [
+        h('strong', repository.repositoryName),
+        h('div', worktreePath || repositoryPath || repository.physicalPath),
+        h('div', `${branch} → ${tracking.upstream}`),
+        h('div', `↓ ${tracking.behind} ↑ ${tracking.ahead}`),
+        h('p', translate(explanation))
+      ]),
+      translate('gitSync.title'),
+      {
+        type: 'warning',
+        confirmButtonType: 'danger',
+        confirmButtonText: translate('gitSync.action'),
+        cancelButtonText: translate('generated.workspaceInspector.cancel3')
+      }
+    );
+  } catch {
+    return;
+  }
+  if (!sameTarget(target)) return;
+  const latest = confirmedRepository(repository)?.repository.tracking;
+  if (
+    !latest ||
+    latest.upstream !== tracking.upstream ||
+    latest.upstreamHead !== tracking.upstreamHead ||
+    latest.ahead !== tracking.ahead ||
+    latest.behind !== tracking.behind ||
+    !syncSupported.value
+  ) {
+    emit('notice', translate('gitSync.result.changed'), 'warning');
+    return;
+  }
+  try {
+    const result = await props.service.syncRepository(
+      {
+        repositoryPath,
+        worktreePath,
+        head,
+        branch,
+        ...tracking,
+        upstreamHead: tracking.upstreamHead
+      },
+      repositoryKey(repository),
+      target
+    );
+    if (!result || !sameTarget(target)) return;
+    const type =
+      result.outcome === 'current'
+        ? 'info'
+        : ['merged', 'pulled', 'pushed'].includes(result.outcome)
+          ? 'success'
+          : ['dirty', 'busy', 'changed', 'conflict', 'unsupported'].includes(result.outcome)
+            ? 'warning'
+            : 'error';
+    emit(
+      'notice',
+      translate(
+        `gitSync.result.${result.outcome}`,
+        'count' in result ? { count: result.count } : {}
+      ),
+      type
+    );
+  } catch (error) {
+    if (sameTarget(target)) emit('notice', translate('gitSync.result.unknown'), 'error', error);
+  }
 }
 
 function restoreUnavailable(
@@ -665,15 +770,35 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
               <MarTag v-if="repository.prunable" type="info" effect="plain">
                 {{ translate('gitWorktrees.prunable') }}
               </MarTag>
-              <MarTag
+              <button
                 v-if="
                   repository.tracking &&
-                  (repository.tracking.ahead > 0 || repository.tracking.behind > 0)
+                  repository.branch &&
+                  ((!repository.tracking.ahead && !repository.tracking.behind) ||
+                    (syncSupported && repository.head && repository.tracking.upstreamHead))
                 "
+                type="button"
+                class="repository-sync-tag"
+                v-tooltip="syncLabel(repository)"
+                :aria-label="syncLabel(repository)"
+                :disabled="syncingRepository !== undefined || restoringPath !== undefined"
+                :aria-busy="syncingRepository === repositoryKey(repository)"
+                @click="sync(repository)"
+              >
+                <MarIcon
+                  v-if="syncingRepository === repositoryKey(repository)"
+                  name="loading-action"
+                />
+                <span aria-hidden="true"
+                  >↓ {{ repository.tracking.behind }} ↑ {{ repository.tracking.ahead }}</span
+                >
+              </button>
+              <MarTag
+                v-else-if="repository.tracking"
                 class="repository-sync-tag"
                 effect="plain"
-                v-tooltip="translate('gitSync.description', repository.tracking)"
-                :aria-label="translate('gitSync.description', repository.tracking)"
+                v-tooltip="syncLabel(repository)"
+                :aria-label="syncLabel(repository)"
               >
                 <span aria-hidden="true"
                   >↓ {{ repository.tracking.behind }} ↑ {{ repository.tracking.ahead }}</span
@@ -754,7 +879,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
                 text
                 :icon="marIcon('undo')"
                 :loading="restoringPath === directoryRestoreKey(repository, row.path)"
-                :disabled="restoringPath !== undefined"
+                :disabled="restoringPath !== undefined || syncingRepository !== undefined"
                 :aria-label="
                   translate('generated.workspaceInspector.restorePathToHead', {
                     path: row.path
@@ -777,7 +902,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
                 text
                 :icon="marIcon('delete')"
                 :loading="restoringPath === folderDeleteKey(repository, row.path)"
-                :disabled="restoringPath !== undefined"
+                :disabled="restoringPath !== undefined || syncingRepository !== undefined"
                 :aria-label="
                   translate('generated.workspaceInspector.deleteFolderUntracked', {
                     path: row.path
@@ -881,7 +1006,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
                 text
                 :icon="marIcon(entry.state === 'UNTRACKED' ? 'delete' : 'undo')"
                 :loading="restoringPath === changeKey(entry)"
-                :disabled="restoringPath !== undefined"
+                :disabled="restoringPath !== undefined || syncingRepository !== undefined"
                 :aria-label="
                   translate(
                     entry.state === 'UNTRACKED'
@@ -1157,6 +1282,40 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
   --mar-ui-tag-border-color: var(--mar-border-default);
   --mar-ui-tag-text-color: var(--mar-color-git-graph-main);
   font-variant-numeric: tabular-nums;
+}
+
+button.repository-sync-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  min-block-size: 20px;
+  height: 1.65em;
+  padding: 0 0.28rem;
+  border: 1px solid var(--mar-ui-tag-border-color);
+  border-radius: var(--mar-ui-radius-control);
+  background: var(--mar-ui-bg-panel);
+  color: var(--mar-ui-tag-text-color);
+  font: inherit;
+  font-size: var(--mar-font-size-meta);
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.repository-sync-tag:disabled {
+  cursor: default;
+}
+button.repository-sync-tag[aria-busy='true'] {
+  cursor: progress;
+}
+button.repository-sync-tag:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  button.repository-sync-tag:enabled:hover {
+    background: var(--mar-fill-row-hover);
+    border-color: currentColor;
+  }
 }
 
 .change-repository-heading code {

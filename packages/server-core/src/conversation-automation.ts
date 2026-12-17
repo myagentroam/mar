@@ -1,12 +1,10 @@
-import { createHash } from 'node:crypto';
-import { z } from 'zod';
 import {
   authorizeConversationBinding,
-  prepareConversationMessageContext,
   type ConversationContextDependencies
 } from './conversation-context.js';
-import { requestConversationNode } from './conversation-http-support.js';
-import type { AutomationDispatchInput } from './automation-scheduler.js';
+import { sendHostedInput } from './conversation-channel.js';
+import { claimedWebhookContext } from './automation-store.js';
+import type { AutomationDispatchInput } from './automation-dispatch-bridge.js';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 
 /** Hosted targets use the send-message authorization path, not Workspace execution preparation. */
@@ -24,44 +22,34 @@ export function conversationAutomations(
       if (!template.available) throw new Error('CONVERSATION_TEMPLATE_NOT_PUBLISHED');
       return template.id;
     },
-    async dispatch(
-      { claim: { id, task }, signal }: AutomationDispatchInput,
-      authorize: () => void
-    ) {
+    async dispatch({ claim, signal }: AutomationDispatchInput, authorize: () => void) {
+      const { id, task } = claim;
       const { nodeId, conversation } = task;
       if (!conversation || !supported(nodeId)) throw new Error('CAPABILITY_UNAVAILABLE');
-      // Bind the single dispatch to its execution, never a browser Cookie or a stored login.
-      const actor = {
+      const run = await sendHostedInput(input, {
         userId: task.ownerUserId,
-        sessionHash: createHash('sha256')
-          .update('conversation-automation:' + id)
-          .digest('base64url')
-      };
-      const context = await prepareConversationMessageContext(
-        input,
-        actor,
-        { nodeId, conversationId: conversation.id },
-        undefined
-      );
-      if (!context.available || context.templateId !== conversation.templateId)
-        throw new Error('CONVERSATION_TEMPLATE_NOT_PUBLISHED');
-      signal.throwIfAborted();
-      authorize();
-      const result = await requestConversationNode(
-        input.nodeControl,
-        { ...actor, preparedExecution: context.preparedExecution },
         nodeId,
-        'conversation.runtime.message',
-        {
-          conversationId: conversation.id,
-          clientMessageId: id,
-          prompt: task.objective,
-          attachmentIds: [],
-          __sourceTemplateId: context.templateId,
-          __automation: { executionId: id, notifyOnTerminal: task.notifyOnTerminal }
+        conversationId: conversation.id,
+        messageId: id,
+        prompt: task.objective,
+        templateId: conversation.templateId,
+        signal,
+        authorize,
+        automation: {
+          executionId: id,
+          ...(claim.delivery ? { source: 'webhook' as const } : {}),
+          notifyOnTerminal: task.notifyOnTerminal,
+          ...claimedWebhookContext(claim)
         }
-      );
-      const { run } = z.object({ run: z.object({ id: z.string().uuid() }) }).parse(result);
+      });
+      if (!run || run === 'busy') throw new Error('SCHEDULE_RECEIPT_INVALID');
+      if ('queueItemId' in run)
+        return {
+          state: 'QUEUED',
+          executionId: id,
+          sessionId: conversation.id,
+          queueItemId: run.queueItemId
+        };
       return { state: 'SUBMITTED', executionId: id, sessionId: conversation.id, runId: run.id };
     }
   };

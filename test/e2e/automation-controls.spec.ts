@@ -169,6 +169,41 @@ for (const width of [1280, 390]) {
   });
 }
 
+for (const section of ['mine', 'history']) {
+  test(`filters ${section} by source and clears the previous workspace`, async ({ page }) => {
+    await page.goto(`${fixture.url}automation-controls.html?mixed&locale=en-US&${section}`);
+    const source = page.getByRole('radiogroup', { name: 'Source' });
+    const scope = page.getByText('Task scope', { exact: true });
+    if (section === 'mine') await expect(scope).toBeVisible();
+    const chat = page.getByText('Morning briefing', { exact: true });
+    const work = page.getByText('Daily review', { exact: true });
+    await expect(chat).toBeVisible();
+    await expect(work).toBeVisible();
+    const filters = await page.getByText('Source', { exact: true }).first().boundingBox();
+    const refresh = await page.getByRole('button', { name: 'Refresh', exact: true }).boundingBox();
+    expect(refresh!.y).toBeGreaterThanOrEqual(filters!.y + filters!.height);
+    expect(refresh!.x).toBeCloseTo(filters!.x, 0);
+    if (section === 'mine') {
+      const create = await page.getByRole('button', { name: 'New automation' }).boundingBox();
+      expect(create!.y).toBeCloseTo(refresh!.y, 0);
+      expect(create!.x).toBeGreaterThan(refresh!.x + refresh!.width);
+    }
+    await source.getByRole('radio', { name: 'Work', exact: true }).check();
+    await expect(chat).toHaveCount(0);
+    await page.getByRole('combobox', { name: 'Workspace' }).click();
+    await page.getByRole('option', { name: 'MyAgentRoam · linux' }).click();
+    await expect(page.getByText('Docs audit', { exact: true })).toHaveCount(0);
+    await source.getByRole('radio', { name: 'Chat', exact: true }).check();
+    await expect(chat).toBeVisible();
+    await expect(work).toHaveCount(0);
+    await expect(scope).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'Workspace' })).toHaveCount(0);
+    await source.getByRole('radio', { name: 'All', exact: true }).check();
+    await expect(work).toBeVisible();
+    await expect(chat).toBeVisible();
+  });
+}
+
 test('new chat automations only send task notifications when opted in', async ({ page }) => {
   await page.goto(`${fixture.url}automation-controls.html?chat&locale=en-US`);
   await page.getByRole('button', { name: 'New automation' }).click();
@@ -180,7 +215,7 @@ test('new chat automations only send task notifications when opted in', async ({
   await expect(notifications).toBeChecked();
 });
 
-test('hosted automations keep the conversation fixed without Workspace or Webhook controls', async ({
+test('hosted automations keep the conversation fixed while configuring Webhook without Workspace access', async ({
   page
 }) => {
   await page.goto(`${fixture.url}automation-controls.html?chat&locale=en-US`);
@@ -191,12 +226,20 @@ test('hosted automations keep the conversation fixed without Workspace or Webhoo
   await expect(dialog.getByText(/Uses the current chat model/)).toBeVisible();
   await expect(dialog.getByRole('switch', { name: 'Task notifications' })).toBeChecked();
   await expect(dialog.getByRole('combobox', { name: 'Workspace' })).toHaveCount(0);
-  await expect(dialog.getByText('Webhook')).toHaveCount(0);
+  await dialog.getByRole('tab', { name: 'Webhook' }).click();
+  await expect(dialog.getByText('Copy GitHub URL')).toBeVisible();
+  await dialog.getByRole('switch', { name: 'Enable Webhook' }).click();
+  await dialog.getByRole('switch', { name: 'Attach event context' }).click();
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => Reflect.get(window, 'saved')))
     .toMatchObject({
       workspaceId: '@conversation:7',
-      patch: { target: { kind: 'existing', sessionId: 'bound' }, notifyOnTerminal: true }
+      patch: {
+        target: { kind: 'existing', sessionId: 'bound' },
+        notifyOnTerminal: true,
+        webhookEnabled: true,
+        webhookContextEnabled: true
+      }
     });
 });

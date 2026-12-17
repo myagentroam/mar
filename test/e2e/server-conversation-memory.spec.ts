@@ -34,12 +34,13 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
   );
   await createPlaywrightTestDatabase(target);
   const pool = mysql.createPool(target.databaseUrl);
-  let calls = 0;
+  const calls: string[] = [];
   const upstream = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
+    calls.push(JSON.parse(body).tools[0].name);
     const change =
-      ++calls === 1
+      calls.length === 1
         ? {
             cues: [
               {
@@ -53,9 +54,11 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
           }
         : {
             patch:
-              calls === 2
-                ? '*** Begin Patch\n*** Add File: memory.md\n+Private summary\n*** End Patch'
-                : '*** Begin Patch\n*** Update File: memory.md\n@@\n-Private summary\n+Updated summary\n*** End Patch'
+              calls.length === 2
+                ? '*** Begin Patch\n*** Add File: other.md\n+wrong target\n*** End Patch'
+                : calls.length === 3
+                  ? '*** Begin Patch\n*** Add File: memory.md\n+Private summary\n*** End Patch'
+                  : '*** Begin Patch\n*** Update File: memory.md\n@@\n-Private summary\n+Updated summary\n*** End Patch'
           };
     const events = [
       { type: 'message_start', message: { id: randomUUID(), usage: { input_tokens: 30 } } },
@@ -177,7 +180,13 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       async () => false,
       () => {}
     );
-    expect(await revoked.personalAgent(actor)).toEqual({ bound: true, revision: 1, item: null });
+    expect(await revoked.personalAgent(actor)).toEqual({
+      bound: true,
+      revision: 1,
+      autoHandle: false,
+      autoRevision: 0,
+      item: null
+    });
     await expect(
       directory.setPersonalAgent({ userId: 2 }, { revision: 0, target: targetAddress })
     ).rejects.toThrow('CONVERSATION_NOT_FOUND');
@@ -248,7 +257,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await runtime.learn(source, 'model', memory.signal, 'low');
     await runtime.report('a', change);
     await runtime.learn(source, 'model', memory.signal, 'low');
-    expect(calls).toBe(2);
+    expect(calls).toEqual(['submit_cues', 'submit_patch', 'submit_patch']);
     await entries.updateConversation(1, 'a', 'origin', { projectId: null }, 4, 'first');
     await projects.deleteProject(1, 'project', 5);
     const second = await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' });
@@ -270,11 +279,11 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       revision: 2
     });
     await expect(memory.revise(2, 0, 'not allowed')).rejects.toThrow('MEMORY_MODEL_FORBIDDEN');
-    expect(calls).toBe(3);
+    expect(calls).toHaveLength(4);
     const [usage] = await pool.query<mysql.RowDataPacket[]>(
       'SELECT user_id,source_node_id,record FROM model_usage_records'
     );
-    expect(usage).toHaveLength(3);
+    expect(usage).toHaveLength(4);
     for (const u of usage) {
       expect(u.source_node_id).toBeNull();
       expect(Number(u.user_id)).toBe(1);
@@ -290,7 +299,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       to: Date.now() + 1000,
       timeZone: 'UTC'
     };
-    expect((await queryService.records(1, filter)).records).toHaveLength(3);
+    expect((await queryService.records(1, filter)).records).toHaveLength(4);
     expect((await queryService.records(2, filter)).records).toHaveLength(0);
     // Two sources reviewed the same cue. A cue-only rewrite does not bump the
     // summary revision, but must invalidate the other source's stale batch.
@@ -369,7 +378,13 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     });
     await directory.setPersonalAgent(actor, { revision: 2, target: targetAddress });
     await entries.removeConversation(1, 'a', 'origin');
-    expect(await directory.personalAgent(actor)).toEqual({ bound: false, revision: 4, item: null });
+    expect(await directory.personalAgent(actor)).toEqual({
+      bound: false,
+      revision: 4,
+      autoHandle: false,
+      autoRevision: 0,
+      item: null
+    });
     const before = reads;
     await expect(runtime.recall('b', query)).resolves.toEqual({
       results: [{ cue: 'Revised cue', occurredAt: 1 }]
@@ -398,7 +413,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     expect(resumed?.summary).toBe('Updated summary');
     expect(resumed?.progressId).not.toBe(run.progressId);
     await expect(runtime.recall('b', query)).rejects.toThrow('MEMORY_DISABLED');
-    expect(calls).toBe(3);
+    expect(calls).toHaveLength(4);
     await memory.configure({ enabled: false, modelId: null, reasoningEffort: null });
     expect(await memory.snapshot(1)).toMatchObject({
       personalEnabled: true,
@@ -409,6 +424,56 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await expect(memory.revise(1, 2, 'unavailable')).rejects.toThrow('MEMORY_DISABLED');
     expect(await memory.store.index(1)).toHaveLength(1);
     expect((await memory.store.read(1)).summary).toBe('Updated summary');
+
+    await pool.execute(
+      `INSERT INTO conversation_directory
+       (user_id,node_id,conversation_id,template_id,template_name,title,title_source,
+        created_at,last_activity_at,updated_at,source_version,directory_version)
+       VALUES (1,'c','future','third','C','future','AUTO',3,3,3,1,1)`
+    );
+    const firstTarget = { nodeId: 'c', conversationId: 'future' };
+    const firstBinding = await directory.setPersonalAgent(actor, {
+      revision: 4,
+      target: firstTarget
+    });
+    expect(firstBinding).toMatchObject({
+      revision: 5,
+      bound: true,
+      autoHandle: false,
+      autoRevision: 0
+    });
+    const enabled = await directory.setPersonalAgent(actor, {
+      revision: 5,
+      target: firstTarget,
+      autoHandle: true,
+      autoRevision: 0
+    });
+    expect(enabled).toMatchObject({ revision: 5, autoHandle: true, autoRevision: 1 });
+    await expect(directory.autoTarget(1)).resolves.toEqual({
+      ...firstTarget,
+      revision: 5,
+      autoRevision: 1
+    });
+    const legacyWrite = await directory.setPersonalAgent(actor, {
+      revision: 5,
+      target: firstTarget
+    });
+    expect(legacyWrite).toMatchObject({ revision: 5, autoHandle: true, autoRevision: 1 });
+    await expect(
+      directory.setPersonalAgent(actor, {
+        revision: 5,
+        target: firstTarget,
+        autoHandle: false,
+        autoRevision: 0
+      })
+    ).rejects.toThrow('PERSONAL_AGENT_AUTO_REVISION_CONFLICT');
+
+    const rebound = await directory.setPersonalAgent(actor, {
+      revision: 5,
+      target: { nodeId: 'b', conversationId: 'new' }
+    });
+    expect(rebound).toMatchObject({ revision: 6, bound: true, autoHandle: false, autoRevision: 2 });
+    await expect(directory.autoTarget(1)).resolves.toBeUndefined();
     await runtime.close();
   } finally {
     upstream.closeAllConnections();
@@ -511,7 +576,7 @@ test('work signals: durable early event, producer identity, cancellation, and on
     expect(await busy.cancel(1, deferredId)).toBe(true);
     const { PersonalAgentWake } =
       await import('../../packages/server-core/src/personal-agent-wake.js');
-    const wake = new PersonalAgentWake(pool, {} as never, async () => undefined);
+    const wake = new PersonalAgentWake(pool, {} as never, undefined, async () => undefined);
     const origin = {
       userId: 1,
       sourceNode: 'host',
@@ -561,7 +626,8 @@ test('work signals: durable early event, producer identity, cancellation, and on
     };
     const receiverWake = new PersonalAgentWake(
       pool,
-      { personalAgentRevision: async () => origin.revision } as never,
+      {} as never,
+      async () => origin.revision,
       async () => undefined
     );
     const pending = await Promise.all([

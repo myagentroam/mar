@@ -217,7 +217,7 @@ test('Composer converts large pasted text into TXT attachments instead of editor
     readonly body: string;
   }[] = [];
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
-  const pastedText = Array.from({ length: 100 }, (_, index) => `line-${index}`).join('\n');
+  const pastedText = '文'.repeat(3_000);
   let uploaded: { name: string; body: string } | undefined;
   await mockWorkspaceUploadRelay(page, {
     received: (upload, body) => {
@@ -254,6 +254,47 @@ test('Composer converts large pasted text into TXT attachments instead of editor
       name: expect.stringMatching(/^pasted-text-\d{8}-\d{6}\.txt$/),
       body: pastedText
     });
+});
+
+test('Composer attaches short text with Ctrl+Alt+V without changing the selection', async ({
+  page,
+  context,
+  browserName
+}) => {
+  test.skip(browserName !== 'chromium', 'Requires browser clipboard permissions.');
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  const uploads: string[] = [];
+  await mockWorkspaceUploadRelay(page, {
+    received: (_, body) => {
+      uploads.push(body.toString('utf8'));
+    }
+  });
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await page
+    .locator('.workspace-tree')
+    .getByRole('button', { name: /node-1/ })
+    .click();
+  await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await grantClipboardPermissions(context);
+  await page.evaluate(() => navigator.clipboard.writeText('  short text  '));
+  const composer = page.getByRole('textbox', { name: '输入消息' });
+  await composer.fill('keep me');
+  await composer.selectText();
+  await composer.press('Control+Alt+KeyV');
+  await expect.poll(() => uploads).toEqual(['  short text  ']);
+  await expect(composer).toHaveValue('keep me');
+  await expect(composer).toHaveJSProperty('selectionStart', 0);
+  await expect(composer).toHaveJSProperty('selectionEnd', 7);
+  await page.evaluate(() => {
+    navigator.clipboard.readText = () =>
+      Promise.reject(new DOMException('Denied', 'NotAllowedError'));
+  });
+  await composer.press('Control+Alt+KeyV');
+  await expect(page.getByText('无法读取剪贴板，请检查浏览器权限。')).toBeVisible();
+  await expect(composer).toHaveValue('keep me');
+  expect(uploads).toHaveLength(1);
 });
 
 test('Composer image paste prevents default rich-text insertion', async ({ page, browserName }) => {

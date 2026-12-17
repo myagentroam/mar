@@ -382,6 +382,7 @@ test('Core v19 removes the dense column, resumes after an interrupted DDL, and p
     const settingValue: unknown = settingsRows[0]!['setting_value'];
     expect(typeof settingValue === 'string' ? JSON.parse(settingValue) : settingValue).toEqual({
       version: 1,
+      contextGcMode: 'auto',
       hostedWebSearch: false,
       responsesPreviousResponseId: false
     });

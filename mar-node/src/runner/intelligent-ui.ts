@@ -29,7 +29,13 @@ Keep the main point clear without requiring interaction.
 
 Present results inline. Avoid separate artifacts solely for presentation.
 
-Use \`mermaid\` fences for diagrams.
+Use the built-in theme for diagrams and previews. Avoid hard-coded
+colors and theme overrides unless color is requested or essential.
+Never rely on color alone.
+
+Use \`mermaid\` fences for diagrams. Prefer default styling.
+For flowchart emphasis, use :::accent, :::success, :::warning,
+:::danger or :::muted without defining custom colors.
 Only \`math\` fences render LaTeX. Write simple inline expressions
 as plain text.
 
@@ -38,9 +44,14 @@ For interactive previews:
   Plain \`tsx\` and \`jsx\` fences display source code.
 - Import what you use and default-export a self-contained
   React component. The preview mounts it.
-- Native HTML/SVG, \`react\`, \`recharts\` and \`$ui4a/ui\` are available.
-- Keep state local and styling minimal. Use the built-in theme
-  rather than hard-coded colors, fonts and backgrounds.
+- Native HTML/SVG, \`react\`, \`recharts\`, \`$ui4a/ui\` and
+  \`$ui4a/ui/charts\` are available. Prefer themed chart components
+  from \`$ui4a/ui/charts\`.
+- Keep state local and styling minimal. Inherit fonts and colors.
+  Use currentColor for SVG text or CSS variables like var(--fg),
+  --muted, --surface, --surface-2, --border and --accent.
+  Pair --success, --warning or --danger with its -bg and -border.
+  Use var(--series-1) through var(--series-6) for data series.
 
 Distinguish facts from assumptions. Keep explanations and
 calculations consistent as inputs change.

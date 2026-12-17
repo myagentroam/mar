@@ -429,7 +429,7 @@ for (const idle of [false, true]) {
       );
       const draft = page.locator('textarea.composer-input');
       await draft.fill('Hosted follow-up');
-      const button = page.getByRole('button', { name: idle ? 'Send' : 'Steer', exact: true });
+      const button = page.getByRole('button', { name: 'Send', exact: true });
       const gestureDescription = idle
         ? 'Slide up, then release to send. Move above the Composer to cancel.'
         : 'Slide up to steer. Move above the Composer to cancel.';
@@ -454,19 +454,38 @@ for (const idle of [false, true]) {
   }
 }
 
-test('Hosted mobile steering also retains a directly tappable action', async ({ page }) => {
+test('Hosted queued feedback stays with the submitting chat', async ({ page }) => {
+  const url = `${fixture.url}workbench-style.html?hosted-gesture=1`;
+  for (const switchChat of [false, true]) {
+    await page.goto(url + (switchChat ? '&switch-on-send=1' : ''));
+    await page.locator('textarea.composer-input').fill('Queue this');
+    await page.getByRole('button', { name: 'Send', exact: true }).tap();
+    await expect(page.getByRole('status', { name: 'Submitted intents' })).toHaveText('SEND');
+    const feedback = page.getByText('Queued', { exact: true });
+    if (switchChat) expect(await feedback.count()).toBe(0);
+    else await expect(feedback).toBeVisible();
+  }
+});
+test('Hosted startup offers normal send before the active Run can steer', async ({ page }) => {
+  await page.goto(`${fixture.url}workbench-style.html?hosted-gesture=1&starting=1`);
+  await page.locator('textarea.composer-input').fill('Wait for startup');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  await expect(send).toBeVisible();
+  await send.tap();
+  await expect(page.getByRole('status', { name: 'Submitted intents' })).toHaveText('SEND');
+});
+test('Hosted mobile taps send normally while running', async ({ page }) => {
   await page.goto(`${fixture.url}workbench-style.html?hosted-gesture=1`);
-  await page.locator('textarea.composer-input').fill('Tap to steer');
-  const steer = page.getByRole('button', { name: 'Steer', exact: true });
+  await page.locator('textarea.composer-input').fill('Queue this');
+  const steer = page.getByRole('button', { name: 'Send', exact: true });
   const stop = page.getByRole('button', { name: 'Stop', exact: true });
   const [stopBox, steerBox] = await Promise.all([stop.boundingBox(), steer.boundingBox()]);
   expect(stopBox!.y).toBe(steerBox!.y);
   expect(stopBox!.x + stopBox!.width).toBeLessThan(steerBox!.x);
   await stop.tap();
   await steer.tap();
-  await expect(page.getByRole('status', { name: 'Submitted intents' })).toHaveText(
-    'STOP,REPLACE_CURRENT'
-  );
+  await expect(page.getByRole('status', { name: 'Submitted intents' })).toHaveText('STOP,SEND');
 });
 
 test('Hosted desktop retains the Ctrl+Enter steering hint while running', async ({ page }) => {
@@ -477,6 +496,10 @@ test('Hosted desktop retains the Ctrl+Enter steering hint while running', async 
   ).toBeVisible();
   await page.getByRole('button', { name: 'Stop', exact: true }).hover();
   await expect(page.getByRole('tooltip')).toHaveText('Stop');
+  const draft = page.locator('textarea.composer-input');
+  await draft.fill('Next task');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Submitted intents' })).toHaveText('SEND');
 });
 
 test('Desktop mouse clicks retain ordinary sending without arming a touch gesture', async ({

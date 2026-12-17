@@ -736,9 +736,14 @@ function onLinkClick(event: MouseEvent): void {
   font-synthesis: weight;
 }
 
+.agent-markdown[data-reply] {
+  --reply-detail-size: calc(var(--mar-font-size-body) * 13 / 14);
+}
+
 /* Accent prose only; headings and links keep their own hierarchy. */
-.agent-markdown[data-reply] :deep(:is(p, li) > strong) {
+.agent-markdown[data-reply] :deep(:is(p, li, .task-list-item label) > strong) {
   color: var(--mar-reply-emphasis);
+  font-weight: 600;
 }
 
 .agent-markdown[data-reply] :deep(:is(h1, h2, h3, h4, h5, h6)) {
@@ -750,7 +755,7 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(:is(h1, h2, h3, h4, h5, h6)) {
-  margin: 1.5rem 0 0.5rem;
+  margin: 1.25rem 0 0.5rem;
   color: var(--mar-text-primary);
   font-weight: 700;
   font-synthesis: weight;
@@ -763,6 +768,7 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(h1) {
+  margin-block: 1.35rem 0.6rem;
   font-size: calc(var(--mar-markdown-heading-base, 1rem) * 1.125);
 }
 
@@ -771,12 +777,16 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(h3) {
+  margin-block: 1.05rem 0.35rem;
+  font-weight: 600;
   font-size: calc(var(--mar-markdown-heading-base, 1rem) * 0.9375);
 }
 
 .agent-markdown :deep(h4),
 .agent-markdown :deep(h5),
 .agent-markdown :deep(h6) {
+  margin-block: 0.85rem 0.25rem;
+  font-weight: 600;
   font-size: inherit;
 }
 
@@ -784,6 +794,10 @@ function onLinkClick(event: MouseEvent): void {
 .agent-markdown :deep(ol) {
   margin: 0.45rem 0 0.6rem;
   padding-left: 1.35rem;
+}
+
+.agent-markdown :deep(li > :is(ol, ul)) {
+  margin-top: 0.25em;
 }
 
 .agent-markdown :deep(li + li) {
@@ -800,20 +814,25 @@ function onLinkClick(event: MouseEvent): void {
 
 .agent-markdown :deep(.task-list-item) {
   list-style: none;
-  margin-left: -1.2rem;
 }
 
-.agent-markdown :deep(.task-list-item input) {
-  margin: 0 0.36rem 0 0;
-  accent-color: var(--mar-control-primary-bg);
+.agent-markdown :deep(.task-list-item-checkbox) {
+  font: inherit;
+  inline-size: 1em;
+  block-size: 1em;
+  margin: 0;
+  margin-inline: -1.5em 0.25em;
+  accent-color: var(--mar-reply-emphasis, var(--mar-link-text));
+  vertical-align: -0.1em;
   pointer-events: none;
 }
 
 .agent-markdown :deep(blockquote) {
-  margin: 0.8rem 0;
+  margin: 0.6rem 0;
+  font-size: var(--reply-detail-size, inherit);
   border-inline-start: 2px solid var(--mar-border-medium);
   color: var(--mar-text-secondary);
-  padding: 0.1rem 0.75rem;
+  padding: 0.1rem 0.6rem;
 }
 
 .agent-markdown :deep(blockquote > :first-child) {
@@ -825,12 +844,15 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(table) {
+  --table-rule: 1px solid color-mix(in srgb, var(--mar-conversation-table-border) 70%, transparent);
   display: block;
   width: max-content;
   max-width: 100%;
   overflow-x: auto;
   margin: 0.8rem 0;
-  border: 1px solid var(--mar-conversation-table-border);
+  font-size: var(--reply-detail-size, calc(1em * 13 / 14));
+  line-height: 1.6;
+  border: var(--table-rule);
   border-radius: 6px;
   border-spacing: 0;
   border-collapse: separate;
@@ -838,9 +860,9 @@ function onLinkClick(event: MouseEvent): void {
 
 .agent-markdown :deep(th),
 .agent-markdown :deep(td) {
-  min-width: 5.5rem;
-  border-bottom: 1px solid var(--mar-conversation-table-border);
-  padding: 0.45rem 0.7rem;
+  min-width: 6.25em;
+  border-bottom: var(--table-rule);
+  padding: 6px 12px;
   text-align: left;
   vertical-align: top;
   /* Tables own horizontal overflow; do not split identifiers to fit the row. */
@@ -848,13 +870,9 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(th) {
-  background: color-mix(in srgb, var(--mar-conversation-table-header), var(--mar-link-text) 8%);
+  background: color-mix(in srgb, var(--mar-conversation-table-header), var(--mar-link-text) 4%);
   color: var(--mar-text-primary);
-  font-weight: 650;
-}
-
-.agent-markdown :deep(tbody tr:nth-child(even)) {
-  background: var(--mar-fill-subtle);
+  font-weight: 600;
 }
 
 .agent-markdown :deep(tr:last-child td) {
@@ -864,14 +882,19 @@ function onLinkClick(event: MouseEvent): void {
 .agent-markdown :deep(:not(pre) > code) {
   border-radius: var(--mar-radius-marker);
   background: color-mix(in srgb, var(--mar-conversation-code), var(--mar-text-primary) 8%);
-  padding: 0.08rem 0.25rem;
+  padding: 0.04em 0.22em;
   color: var(--mar-text-primary);
-  font-size: 0.94em;
+  font-size: var(--reply-detail-size, 0.94em);
   word-break: normal;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
 
+.agent-markdown :deep(table code) {
+  font-size: inherit;
+}
+
+.agent-markdown :deep(table code),
 .agent-markdown :deep(a[href] > code) {
   background: transparent;
   padding: 0;
@@ -895,7 +918,7 @@ function onLinkClick(event: MouseEvent): void {
   padding: 0;
   background: transparent;
   color: var(--mar-text-primary);
-  font-size: 0.94em;
+  font-size: var(--reply-detail-size, 0.94em);
   line-height: 1.6;
   word-break: normal;
 }
@@ -903,7 +926,7 @@ function onLinkClick(event: MouseEvent): void {
 .agent-markdown :deep(hr) {
   margin: 1rem 0;
   border: 0;
-  border-top: 1px solid var(--mar-border-default);
+  border-top: 1px solid var(--mar-conversation-process-border);
 }
 
 .agent-markdown :deep(a[href]) {
@@ -923,11 +946,16 @@ function onLinkClick(event: MouseEvent): void {
   font: inherit;
 }
 
+.agent-markdown :deep(s) {
+  text-decoration-color: var(--mar-text-secondary);
+}
+
 .agent-markdown :deep(.agent-markdown-code) {
+  --markdown-code-radius: 8px;
   margin: 0.8rem 0;
   min-width: 0;
   border: 1px solid var(--mar-conversation-process-border);
-  border-radius: var(--mar-radius-surface);
+  border-radius: var(--markdown-code-radius);
   background: var(--mar-fill-subtle);
 }
 
@@ -936,12 +964,16 @@ function onLinkClick(event: MouseEvent): void {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.25rem 0.5rem 0.25rem 0.75rem;
-  border-radius: calc(var(--mar-radius-surface) - 1px) calc(var(--mar-radius-surface) - 1px) 0 0;
-  background: color-mix(in srgb, var(--mar-text-primary) 4%, transparent);
+  padding: 2px 0.5rem 2px 0.75rem;
+  border-radius: calc(var(--markdown-code-radius) - 1px) calc(var(--markdown-code-radius) - 1px) 0 0;
+  background: color-mix(in srgb, var(--mar-text-primary) 2%, transparent);
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   line-height: 1.5;
+}
+
+.agent-markdown :deep([data-plain-text] > .agent-markdown-code-header) {
+  background: transparent;
 }
 
 .agent-markdown :deep(.agent-markdown-code-language) {
@@ -966,9 +998,9 @@ function onLinkClick(event: MouseEvent): void {
 
 .agent-markdown :deep(.agent-markdown-code > pre) {
   margin: 0;
-  padding: 0.75rem;
+  padding: 0.5rem 0.75rem;
   border: 0;
-  border-radius: 0 0 calc(var(--mar-radius-surface) - 1px) calc(var(--mar-radius-surface) - 1px);
+  border-radius: 0 0 calc(var(--markdown-code-radius) - 1px) calc(var(--markdown-code-radius) - 1px);
   background: transparent;
 }
 

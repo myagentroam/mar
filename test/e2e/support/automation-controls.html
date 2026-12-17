@@ -27,6 +27,7 @@
       localePreferenceService().setLocale(locale);
       themePreferenceService().setTheme(params.get('theme') === 'daylight' ? 'daylight' : 'dark');
       const chat = params.has('chat');
+      const mixed = params.has('mixed');
       const key = { nodeId: 'node', workspaceId: chat ? '@conversation:7' : 'work', id: 'task' };
       const session = chat
         ? {
@@ -35,11 +36,42 @@
           }
         : undefined;
       const request = async (path, init) => {
+        if (mixed) {
+          const query = new URL(path, location.origin).searchParams;
+          const source = query.get('source');
+          const workspace = query.get('workspaceId');
+          const visible = examples.filter(
+            (item) =>
+              (!source || (source === 'chat') === (item.targetKind === 'conversation')) &&
+              (!workspace || workspace === item.workspaceId)
+          );
+          const history = path.startsWith('/api/automation-runs?');
+          return {
+            items: history
+              ? visible.map((item) => ({
+                  ...item,
+                  occurrenceId: item.id,
+                  taskId: item.id,
+                  dueAt: item.nextRunAt - 86400000,
+                  state: 'SUCCEEDED'
+                }))
+              : visible,
+            nodes: [{ id: 'node', name: 'linux', connected: true }],
+            workspaces: [examples[0], examples[2]],
+            total: visible.length,
+            page: 1,
+            pageSize: 20,
+            hasMore: false,
+            unavailableNodeIds: []
+          };
+        }
         if (path.startsWith('/api/automations?'))
           return {
             items,
             canCreateConversation: chat,
-            nodes: [{ id: 'node', name: 'linux', connected: true, webhookSupported: true }],
+            nodes: chat
+              ? []
+              : [{ id: 'node', name: 'linux', connected: true, webhookSupported: true }],
             total: items.length,
             page: 1,
             pageSize: 20,
@@ -47,6 +79,8 @@
             unavailableNodeIds: []
           };
         if (path.startsWith('/api/automations/task?')) return { task, proposals: [], mine: true };
+        if (chat && path.startsWith('/api/automations/task/webhook/secrets?'))
+          return { secrets: [{ id: 'signing', name: 'Hook', createdAt: 1 }] };
         if (chat && path === '/api/automations/preview') return { timezone: 'UTC', times: [] };
         if (chat && init?.method === 'PUT') {
           window.saved = JSON.parse(init.body);
@@ -95,9 +129,57 @@
           objectivePreview: 'Track new releases and product changes.'
         }
       ];
+      const examples = [
+        {
+          ...summary,
+          name: 'Daily review',
+          sessionTitle: 'Release checks',
+          objectivePreview: 'Review pending changes and flag any release blockers.',
+          nextRunAt: Date.parse('2026-12-18T08:00:00+08:00')
+        },
+        {
+          ...summary,
+          id: 'chat1',
+          name: 'Morning briefing',
+          workspaceId: '@conversation:7',
+          targetKind: 'conversation',
+          nodeName: '',
+          workspaceName: '',
+          sessionTitle: 'Project updates',
+          objectivePreview: 'Summarize overnight progress and notify me about blockers.',
+          nextRunAt: Date.parse('2026-12-18T08:30:00+08:00')
+        },
+        {
+          ...summary,
+          id: 'work2',
+          workspaceId: 'docs',
+          workspaceName: 'Docs',
+          name: 'Docs audit',
+          sessionTitle: 'Help center',
+          objectivePreview: 'Check for broken links and missing translations.',
+          nextRunAt: Date.parse('2026-12-18T09:00:00+08:00')
+        },
+        {
+          ...summary,
+          id: 'chat2',
+          name: 'AI news watch',
+          workspaceId: '@conversation:7',
+          targetKind: 'conversation',
+          nodeName: '',
+          workspaceName: '',
+          sessionTitle: 'Research notes',
+          objectivePreview: 'Collect new research and highlight the most relevant papers.',
+          nextRunAt: Date.parse('2026-12-18T10:00:00+08:00')
+        }
+      ];
       createTooltipApp({
         render: () =>
-          h(AutomationsPanel, { request, session, section: 'mine', mobile: innerWidth < 768 })
+          h(AutomationsPanel, {
+            request,
+            session,
+            section: params.has('history') ? 'history' : 'mine',
+            mobile: innerWidth < 768
+          })
       })
         .provide(marUiLocaleKey, shallowRef(locale === 'zh-CN' ? zhCn : en))
         .use(i18n)

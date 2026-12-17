@@ -29,6 +29,7 @@ const identifier = z.string().min(1).max(128);
 const taskId = z.string().uuid();
 const scope = z.object({ nodeId: identifier, workspaceId: identifier });
 const filters = scope.partial().extend({
+  source: z.enum(['work', 'chat']).optional(),
   mine: z.enum(['true', 'false']).optional(),
   sessionId: z.string().min(1).max(512).optional(),
   state: scheduledTaskStateSchema.optional(),
@@ -183,13 +184,13 @@ export function registerAutomationRoutes(options: Options): void {
     ...options.webhooks,
     ownerScope: async (actor, nodeId, workspaceId, id) => {
       const address = { nodeId, workspaceId };
-      if (
-        isConversationAutomationScope(workspaceId) ||
-        !(await options.canUse(actor.userId, address))
-      )
-        return;
+      await requireScope(actor, address);
       const task = await store.get(address, id);
       if (task?.ownerUserId !== actor.userId) return;
+      if (task.conversation) {
+        if (!task.sessionId || !options.conversations) return;
+        await options.conversations.authorize(actor, nodeId, task.sessionId);
+      }
       return {
         ...address,
         taskId: id,
@@ -235,14 +236,17 @@ export function registerAutomationRoutes(options: Options): void {
         )
           throw new Error('SCHEDULE_INVALID');
         const directory =
-          query.workspaceId && isConversationAutomationScope(query.workspaceId)
+          query.source === 'chat' ||
+          (query.workspaceId && isConversationAutomationScope(query.workspaceId))
             ? { nodes: [], workspaces: [] }
             : await options.directory(actor.userId);
         const hostedKey = conversationAutomationScope(actor.userId);
         const hosted = options.conversations;
         const scopedChat = query.workspaceId === hostedKey && query.nodeId && query.sessionId;
         const chatNodes =
-          hosted && (!query.workspaceId || query.workspaceId === hostedKey)
+          hosted &&
+          query.source !== 'work' &&
+          (!query.workspaceId || query.workspaceId === hostedKey)
             ? await hosted.nodes(actor.userId)
             : [];
         // Listing and pausing owned tasks is independent of the live target. Save performs admission.
@@ -296,7 +300,7 @@ export function registerAutomationRoutes(options: Options): void {
           return reply.send({
             ...result,
             unavailableNodeIds: [],
-            workspaces,
+            workspaces: directory.workspaces,
             items: result.items.map((item) => ({ ...item, ...presentation(item) }))
           });
         }
@@ -325,7 +329,7 @@ export function registerAutomationRoutes(options: Options): void {
           items,
           ...(scopedChat ? { canCreateConversation } : {}),
           nodes: directory.nodes,
-          workspaces,
+          workspaces: directory.workspaces,
           unavailableNodeIds: []
         });
       } catch (cause) {
@@ -472,13 +476,18 @@ export function registerAutomationRoutes(options: Options): void {
           if (!hosted) options.requireEditableNode(address.nodeId);
           if (
             hosted &&
-            (patch.webhookEnabled !== undefined ||
-              patch.webhookContextEnabled !== undefined ||
-              (target && (target.kind !== 'existing' || target.sessionId !== existing.sessionId)))
+            target &&
+            (target.kind !== 'existing' || target.sessionId !== existing.sessionId)
           )
             throw new Error('SCHEDULE_INVALID');
+          const configuringHook =
+            patch.webhookEnabled === true || patch.webhookContextEnabled === true;
+          if (hosted && !existing.sessionId && (configuringHook || patch.enabled))
+            throw new Error('SCHEDULE_NOT_FOUND');
           const binding =
-            hosted && (patch.enabled ?? existing.enabled) && existing.sessionId !== null
+            hosted &&
+            ((patch.enabled ?? existing.enabled) || configuringHook) &&
+            existing.sessionId !== null
               ? await targetBinding(actor, address, {
                   kind: 'existing',
                   sessionId: existing.sessionId

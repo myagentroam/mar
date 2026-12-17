@@ -33,6 +33,8 @@ export interface ConversationDirectoryRange {
   generation: number;
 }
 
+type PersonalAgentBindingState = PersonalAgentBinding & { autoPreferenceSupported: boolean };
+
 export function conversationDirectoryScopeKey(scope: ConversationDirectoryScope): string {
   return scope.kind === 'project' ? `project:${scope.projectId}` : scope.kind;
 }
@@ -47,15 +49,19 @@ export function createConversationDirectoryService(options: {
   // can therefore resolve a selection without inserting it into an unrelated page.
   const ranges = ref(new Map<string, ConversationDirectoryRange>());
   const entries = reactive(new Map<string, Conversation>());
+  // Directory reads may straddle a connection reset. Keep their metadata but not
+  // activity from an earlier Node version domain.
+  let readClock = 0;
+  let resetAllAt = 0;
+  const resetAt = new Map<string, number>();
   // A null push also represents lost access. Only a later authorized read can
   // restore the same version. A confirmed local delete cannot be restored.
-  let removalRevision = 0;
   const removed = new Map<string, { version: number; revision: number }>();
   // Only buffer activity while a conversation has no directory entry.
   const pendingActivity = new Map<string, ConversationActivity>();
   const rangeRevision = ref(0);
   let session = 0;
-  const binding = ref<PersonalAgentBinding>();
+  const binding = ref<PersonalAgentBindingState>();
   let bindingRequest = 0,
     appliedBindingRequest = 0;
   const personalAgent = computed(() => {
@@ -66,7 +72,7 @@ export function createConversationDirectoryService(options: {
   async function readBinding(change?: PersonalAgentChange) {
     const epoch = session,
       request = ++bindingRequest,
-      revision = removalRevision;
+      revision = readClock;
     const value = await options.request<unknown>(
       '/api/personal-agent',
       change ? { method: 'PUT', body: JSON.stringify(change) } : undefined
@@ -74,13 +80,31 @@ export function createConversationDirectoryService(options: {
     if (epoch !== session) return;
     const parsed = personalAgentBindingSchema.safeParse(value);
     if (!parsed.success) throw responseInvalid();
-    const next = parsed.data;
+    const raw =
+      typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+    const next: PersonalAgentBindingState = {
+      ...parsed.data,
+      autoPreferenceSupported:
+        raw !== undefined &&
+        Object.prototype.hasOwnProperty.call(raw, 'autoHandle') &&
+        typeof raw.autoHandle === 'boolean' &&
+        Object.prototype.hasOwnProperty.call(raw, 'autoRevision') &&
+        typeof raw.autoRevision === 'number'
+    };
     const previous = binding.value;
     // Access can change without a binding revision. On ties, prefer the newer request.
+    const preferencesComparable =
+      previous?.autoPreferenceSupported === true && next.autoPreferenceSupported;
+    const stalePreference =
+      previous !== undefined &&
+      (preferencesComparable
+        ? next.autoRevision < previous.autoRevision ||
+          (next.autoRevision === previous.autoRevision && request < appliedBindingRequest)
+        : request < appliedBindingRequest);
     if (
       previous &&
       (next.revision < previous.revision ||
-        (next.revision === previous.revision && request < appliedBindingRequest))
+        (next.revision === previous.revision && stalePreference))
     )
       return;
     appliedBindingRequest = request;
@@ -173,6 +197,11 @@ export function createConversationDirectoryService(options: {
     range.error = undefined;
     rangeRevision.value++;
   }
+  // Keep loaded prefixes and let the view decide which ranges are visible.
+  function invalidateHistory() {
+    invalidateProjectList();
+    for (const range of ranges.value.values()) invalidateRange(range.scope);
+  }
   function invalidateProjectList() {
     projectsCursor.value = null;
     projectsStale.value = true;
@@ -188,6 +217,11 @@ export function createConversationDirectoryService(options: {
     const key = targetKey(item.nodeId, item.id);
     const previous = entries.get(key);
     const removal = removed.get(key);
+    if (readRevision !== undefined && readRevision < (resetAt.get(item.nodeId) ?? resetAllAt))
+      item = {
+        ...item,
+        activity: previous?.activity ?? { status: 'IDLE', version: 0, updatedAt: 0 }
+      };
     if (removal) {
       if (
         item.directoryVersion < removal.version ||
@@ -221,7 +255,7 @@ export function createConversationDirectoryService(options: {
     const key = targetKey(nodeId, id),
       previous = entries.get(key);
     if ((removed.get(key)?.version ?? -1) >= version) return;
-    removed.set(key, { version, revision: ++removalRevision });
+    removed.set(key, { version, revision: ++readClock });
     if (binding.value?.item && targetKey(binding.value.item.nodeId, binding.value.item.id) === key)
       refreshBinding();
     entries.delete(key);
@@ -252,7 +286,7 @@ export function createConversationDirectoryService(options: {
     if (append && cursor === null) return;
     const pages = !append && range.stale ? Math.max(1, Math.ceil(range.keys.size / pageSize)) : 1;
     const generation = range.generation;
-    const readRevision = removalRevision;
+    const readRevision = readClock;
 
     range.loading = true;
     range.loadingMore = append;
@@ -444,7 +478,7 @@ export function createConversationDirectoryService(options: {
   // Initial selection is independent of project expansion, pin order and range cursors.
   async function loadLatestConversation(): Promise<Conversation | undefined> {
     const epoch = session;
-    const readRevision = removalRevision;
+    const readRevision = readClock;
     const result = conversationDirectoryPageSchema.safeParse(
       await options.request<unknown>('/api/conversations?scope=latest&limit=1')
     );
@@ -462,7 +496,7 @@ export function createConversationDirectoryService(options: {
     conversationId: string
   ): Promise<ConversationLocation> {
     const epoch = session;
-    const readRevision = removalRevision;
+    const readRevision = readClock;
     const parsed = conversationLocationSchema.safeParse(
       await options.request<unknown>(
         `/api/conversations/${encodeURIComponent(nodeId)}/${encodeURIComponent(conversationId)}`
@@ -551,6 +585,10 @@ export function createConversationDirectoryService(options: {
   }
   // Activity versions belong to a live Node connection, not the durable directory.
   function clearActivity(nodeId?: string) {
+    if (nodeId === undefined) {
+      resetAllAt = ++readClock;
+      resetAt.clear();
+    } else resetAt.set(nodeId, ++readClock);
     for (const key of pendingActivity.keys())
       if (nodeId === undefined || key.startsWith(`${nodeId}\0`)) pendingActivity.delete(key);
     for (const [key, entry] of entries) {
@@ -573,6 +611,7 @@ export function createConversationDirectoryService(options: {
     entries.clear();
     removed.clear();
     pendingActivity.clear();
+    resetAt.clear();
     deletedProjectIds.clear();
     invalidateProjectList();
     projectPageIds.value = [];
@@ -583,6 +622,7 @@ export function createConversationDirectoryService(options: {
   return {
     clear,
     clearActivity,
+    invalidateHistory,
     binding,
     personalAgent,
     refreshBinding,
@@ -615,6 +655,7 @@ export function createConversationDirectoryService(options: {
     locateConversation,
     applyDirectoryMessage,
     conversationHasActiveRun,
+    readRevision: () => readClock,
     upsertDirectoryItem: applyDirectoryItem,
     upsertConversation: rememberConversation,
     remove

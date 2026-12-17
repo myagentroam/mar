@@ -17,6 +17,7 @@ import {
   requireOwnedApproval
 } from './run-ownership-policy.js';
 import { imagePreviews } from './image-preview-service.js';
+import { liveUserInput, validateUserInputAnswers } from './user-input-questions.js';
 
 export interface RunWorkbenchServiceOptions {
   readonly conversationApprovalPending?: (
@@ -176,6 +177,29 @@ export class RunWorkbenchService {
       !isPlainRecord(input.answers)
     )
       throw new Error('USER_INPUT_INVALID');
+    const scoped = input.workspaceId !== undefined || input.sessionId !== undefined;
+    if (scoped) {
+      if (
+        typeof input.workspaceId !== 'string' ||
+        typeof input.sessionId !== 'string' ||
+        !Number.isSafeInteger(input.__requestUserId)
+      )
+        throw new Error('USER_INPUT_NOT_FOUND');
+      const live = liveUserInput(
+        this.options.runtime,
+        input.workspaceId,
+        input.sessionId,
+        input.__requestUserId,
+        input.runId
+      );
+      if (!live?.executionId) throw new Error('USER_INPUT_NOT_FOUND');
+      const request = live.requests.find((entry) => entry.requestId === input.requestId);
+      if (request === undefined) throw new Error('USER_INPUT_NOT_FOUND');
+      const answers = input.answers;
+      validateUserInputAnswers(request.questions, answers);
+      this.options.respondUserInput(live.executionId, input.requestId, answers);
+      return { accepted: true };
+    }
     const run = this.requireOwnedRun(input.runId, input.__requestUserId);
     // Direct control-envelope runs use the public Run ID as their Runner
     // handle. Continuous Workbench runs resolve to their current Execution.

@@ -54,6 +54,43 @@ const test = base.extend<{ preview: { surface: Locator; requestedPaths: Readonly
   }
 });
 
+// @test-covers packages/file-preview/src/providers/ImagePreview.vue
+test('File image waits for decode and clears loading on success or failure', async ({
+  page,
+  preview: { surface }
+}) => {
+  const input = page.getByLabel('Local file');
+  const status = page.locator('#preview-status');
+  const progress = surface.getByRole('status', { name: 'Loading preview' });
+  await page.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = async function () {
+      await decode.call(this);
+      await new Promise<void>((resolve, reject) => {
+        this.addEventListener('finish-decode', () => resolve(), { once: true });
+        this.addEventListener('fail-decode', () => reject(new Error('decode failed')), {
+          once: true
+        });
+        this.dataset.decoding = 'true';
+      });
+    };
+  });
+  for (const success of [true, false]) {
+    await input.setInputFiles(localImage);
+    const image = surface.locator('img[data-decoding]');
+    await expect(image).toBeAttached();
+    await expect(image).toBeHidden();
+    await expect(status).toHaveText('loading');
+    await expect(progress).toBeVisible();
+    await expect(surface.getByRole('button')).toHaveCount(0);
+    await image.dispatchEvent(success ? 'finish-decode' : 'fail-decode');
+    await expect(status).toHaveText(success ? 'ready' : 'error');
+    await expect(progress).toHaveCount(0);
+    if (success) await expect(image).toBeVisible();
+    else await expect(surface.getByText('This file could not be previewed.')).toBeVisible();
+  }
+});
+
 // @test-covers packages/file-preview/src/FilePreviewView.vue
 test('Local files preview without a MAR app, authentication or download handler', async ({
   page,

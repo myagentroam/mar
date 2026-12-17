@@ -148,46 +148,11 @@ const filter = ref('');
 const loadingDirectory = ref(false);
 const historyList = ref<HTMLElement>();
 const ungroupedScope: ConversationDirectoryScope = { kind: 'ungrouped' };
-const expandedProjectsStorageKey = 'mar.conversations.expanded-project-ids.v1';
-const projectDirectoryExpandedStorageKey = 'mar.conversations.project-directory-expanded.v1';
-const ungroupedExpandedStorageKey = 'mar.conversations.ungrouped-expanded.v1';
-const projectPreferenceStorage = inject(
-  ACCOUNT_STORAGE_KEY,
-  shallowRef(unboundAccountStorage)
-).value;
-function readExpandedPreference(key: string, fallback: boolean): boolean {
-  try {
-    const value = projectPreferenceStorage.getItem(key);
-    return value === null ? fallback : value === 'true';
-  } catch {
-    return fallback;
-  }
-}
-function readExpandedProjects(): Set<string> {
-  try {
-    const parsed: unknown = JSON.parse(
-      projectPreferenceStorage.getItem(expandedProjectsStorageKey) ?? '[]'
-    );
-    return Array.isArray(parsed)
-      ? new Set(parsed.filter((value): value is string => typeof value === 'string'))
-      : new Set();
-  } catch {
-    return new Set();
-  }
-}
-const expandedProjectIds = ref(readExpandedProjects());
-const projectDirectoryExpanded = ref(
-  readExpandedPreference(projectDirectoryExpandedStorageKey, true)
-);
-const ungroupedExpanded = ref(readExpandedPreference(ungroupedExpandedStorageKey, true));
+// Expansion belongs to this history view, not to the account's saved preferences.
+const expandedProjectIds = ref(new Set<string>());
+const projectDirectoryExpanded = ref(true);
+const ungroupedExpanded = ref(true);
 const dropTargetProjectId = ref<string | null>();
-watch(expandedProjectIds, (ids) => {
-  try {
-    projectPreferenceStorage.setItem(expandedProjectsStorageKey, JSON.stringify([...ids]));
-  } catch {
-    // Expanded groups are an account-local convenience only.
-  }
-});
 watch(
   () => [...expandedProjectIds.value].filter((id) => props.workspace.isProjectDeleted(id)),
   (deleted) => {
@@ -198,25 +163,18 @@ watch(
   },
   { immediate: true }
 );
-watch(projectDirectoryExpanded, (expanded) => {
-  try {
-    projectPreferenceStorage.setItem(projectDirectoryExpandedStorageKey, String(expanded));
-  } catch {
-    // Expanded groups are an account-local convenience only.
-  }
-});
-watch(ungroupedExpanded, (expanded) => {
-  try {
-    projectPreferenceStorage.setItem(ungroupedExpandedStorageKey, String(expanded));
-  } catch {
-    // Expanded groups are an account-local convenience only.
-  }
-});
 function projectScope(projectId: string): ConversationDirectoryScope {
   return { kind: 'project', projectId };
 }
 function projectExpanded(projectId: string): boolean {
   return expandedProjectIds.value.has(projectId);
+}
+function expandHistoryBranch(projectId: string | null): void {
+  if (projectId === null) ungroupedExpanded.value = true;
+  else if (!props.workspace.isProjectDeleted(projectId)) {
+    projectDirectoryExpanded.value = true;
+    if (!projectExpanded(projectId)) setProjectExpanded(projectId, true);
+  }
 }
 function setProjectExpanded(projectId: string, expanded: boolean): void {
   const next = new Set(expandedProjectIds.value);
@@ -249,14 +207,27 @@ const pins = useConversationPinOrder(
     }
   }
 );
+const conversationDragType = 'application/x-myagentroam-conversation';
 function startConversationDrag(event: DragEvent, conversation: Conversation): void {
   if (!event.dataTransfer) return;
   pins.start(event, conversation);
   event.dataTransfer.effectAllowed = 'move';
   event.dataTransfer.setData(
-    'application/x-myagentroam-conversation',
+    conversationDragType,
     JSON.stringify({ nodeId: conversation.nodeId, conversationId: conversation.id })
   );
+}
+function historyProjectId(section: ConversationHistorySection): string | null {
+  return section.scope.kind === 'project' ? section.scope.projectId : null;
+}
+// The heading, including its action area, owns both the hit box and the drop marker.
+function overHistoryHeading(event: DragEvent, section: ConversationHistorySection): void {
+  if (filter.value.trim()) return;
+  if (pins.projectDrag()) return pins.over(event, section.project);
+  if (!event.dataTransfer?.types.includes(conversationDragType)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  dropTargetProjectId.value = historyProjectId(section);
 }
 function clearProjectDropTarget(event: DragEvent): void {
   const current = event.currentTarget;
@@ -269,11 +240,14 @@ function clearProjectDropTarget(event: DragEvent): void {
   pins.clear();
   dropTargetProjectId.value = undefined;
 }
-function dropConversationOnProject(event: DragEvent, projectId: string | null): void {
-  event.preventDefault();
-  const payload = event.dataTransfer?.getData('application/x-myagentroam-conversation');
+function dropOnHistoryHeading(event: DragEvent, section: ConversationHistorySection): void {
+  if (filter.value.trim()) return;
+  if (pins.projectDrag()) return pins.drop(event, section.project);
+  const projectId = historyProjectId(section);
+  const payload = event.dataTransfer?.getData(conversationDragType);
   dropTargetProjectId.value = undefined;
   if (!payload) return;
+  event.preventDefault();
   try {
     const parsed: unknown = JSON.parse(payload);
     if (
@@ -347,7 +321,7 @@ const hoveredConversationKey = ref<string>();
 const focusedConversationKey = ref<string>();
 const draftingNewConversation = ref(false);
 const entry = createConversationEntryService(props.request, {
-  storage: projectPreferenceStorage,
+  storage: inject(ACCOUNT_STORAGE_KEY, shallowRef(unboundAccountStorage)).value,
   submission: {
     workspace: props.workspace,
     onProjectFallback: () => showMessage(translate('conversations.projectFallback'), 'warning'),
@@ -392,6 +366,33 @@ const assistantVisible = computed(() => {
       (assistant.value && conversationTitle(assistant.value).toLocaleLowerCase().includes(query)))
   );
 });
+const selectedSummary = computed(
+  () =>
+    props.workspace.snapshot.value?.conversation ??
+    (props.workspace.selectedNodeId.value === undefined ||
+    props.workspace.selectedConversationId.value === undefined
+      ? undefined
+      : props.workspace.findConversation(
+          props.workspace.selectedNodeId.value,
+          props.workspace.selectedConversationId.value
+        ))
+);
+// A located selection can precede its directory page. Keep it out of the page's keys and cursor.
+const selectedHistoryItem = computed(() => {
+  const item = selectedSummary.value;
+  return item && !isAssistant(item) ? item : undefined;
+});
+function historyItems(scope: ConversationDirectoryScope): readonly Conversation[] {
+  const items = props.workspace.directoryItems(scope).filter((item) => !isAssistant(item));
+  const selected = selectedHistoryItem.value;
+  if (
+    selected &&
+    selected.projectId === (scope.kind === 'project' ? scope.projectId : null) &&
+    !items.some((item) => conversationKey(item) === conversationKey(selected))
+  )
+    items.push(selected);
+  return items;
+}
 const historySections = computed<readonly ConversationHistorySection[]>(() => {
   const query = filter.value.trim().toLocaleLowerCase();
   if (query !== '') {
@@ -430,8 +431,14 @@ const historySections = computed<readonly ConversationHistorySection[]>(() => {
     });
   }
   const sections: ConversationHistorySection[] = [];
-  if (projectDirectoryExpanded.value)
-    for (const project of props.workspace.projects.value) {
+  const selected = selectedHistoryItem.value;
+  if (projectDirectoryExpanded.value) {
+    const projects = props.workspace.projects.value;
+    const located = selected?.projectId
+      ? props.workspace.findProject(selected.projectId)
+      : undefined;
+    const includeLocated = located && !projects.some((project) => project.id === located.id);
+    for (const project of includeLocated ? [...projects, located] : projects) {
       const expanded = projectExpanded(project.id);
       const scope = projectScope(project.id);
       const range = expanded
@@ -441,11 +448,12 @@ const historySections = computed<readonly ConversationHistorySection[]>(() => {
         key: conversationDirectoryScopeKey(scope),
         scope,
         project,
-        items: expanded && range ? props.workspace.directoryItems(scope) : [],
+        items: expanded ? historyItems(scope) : [],
         expanded,
         ...(range === undefined ? {} : { range })
       });
     }
+  }
   if (showUngrouped.value) {
     const expanded = ungroupedExpanded.value;
     const range = expanded
@@ -454,12 +462,17 @@ const historySections = computed<readonly ConversationHistorySection[]>(() => {
     sections.push({
       key: conversationDirectoryScopeKey(ungroupedScope),
       scope: ungroupedScope,
-      items:
-        expanded && range
-          ? props.workspace.directoryItems(ungroupedScope).filter((item) => !isAssistant(item))
-          : [],
+      items: expanded ? historyItems(ungroupedScope) : [],
       expanded,
       ...(range === undefined ? {} : { range })
+    });
+  } else if (selected?.projectId === null) {
+    // Show only the selection until project pagination reaches the ungrouped list.
+    sections.push({
+      key: conversationDirectoryScopeKey(ungroupedScope),
+      scope: ungroupedScope,
+      items: ungroupedExpanded.value ? [selected] : [],
+      expanded: ungroupedExpanded.value
     });
   }
   return sections;
@@ -515,17 +528,6 @@ const directoryFirstRead = computed(
     !assistantVisible.value &&
     !props.workspace.projectsLoaded.value &&
     !ungroupedRange.value?.loaded
-);
-const selectedSummary = computed(
-  () =>
-    props.workspace.snapshot.value?.conversation ??
-    (props.workspace.selectedNodeId.value === undefined ||
-    props.workspace.selectedConversationId.value === undefined
-      ? undefined
-      : props.workspace.findConversation(
-          props.workspace.selectedNodeId.value,
-          props.workspace.selectedConversationId.value
-        ))
 );
 const draftProject = computed(() => {
   const projectId = entry.projectId.value;
@@ -722,14 +724,79 @@ async function changeAssistant(item?: Conversation) {
     mutatingConversationKey.value = undefined;
   }
 }
-async function loadDirectory(): Promise<void> {
+async function toggleAssistantAutoHandle(conversation: Conversation): Promise<void> {
+  const binding = assistantBinding.value;
+  if (
+    !binding?.bound ||
+    !binding.autoPreferenceSupported ||
+    !isAssistant(conversation) ||
+    mutatingConversationKey.value !== undefined
+  )
+    return;
+  const enabled = !binding.autoHandle;
+  const action = translate(
+    enabled ? 'conversations.enableAutoHandle' : 'conversations.disableAutoHandle'
+  );
+  if (enabled) {
+    try {
+      await MarMessageBox.confirm(
+        translate('conversations.autoHandleConfirm'),
+        translate('conversations.assistant'),
+        {
+          type: 'warning',
+          confirmButtonText: action,
+          cancelButtonText: translate('conversations.cancel')
+        }
+      );
+    } catch {
+      return;
+    }
+  }
+  mutatingConversationKey.value = 'personal-agent-auto-handle';
+  try {
+    await props.workspace.setPersonalAgent({
+      revision: binding.revision,
+      target: { nodeId: conversation.nodeId, conversationId: conversation.id },
+      autoHandle: enabled,
+      autoRevision: binding.autoRevision
+    });
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    mutatingConversationKey.value = undefined;
+  }
+}
+async function loadDirectory(refresh = false): Promise<void> {
+  // A search covers all loaded ranges, not just the current matches. Refresh
+  // those prefixes without fetching any new project or conversation pages.
+  const searching = filter.value.trim() !== '';
+  const loaded = [...props.workspace.ranges.value.values()].filter((range) => range.loaded);
+  const visibleProjects = loaded.filter(
+    ({ scope }) =>
+      scope.kind === 'project' &&
+      (searching || (projectDirectoryExpanded.value && projectExpanded(scope.projectId)))
+  );
+  if (refresh) props.workspace.invalidateHistory();
   props.workspace.refreshPersonalAgent();
   const sequence = ++directorySequence;
   loadingDirectory.value = true;
   try {
     await props.workspace.loadProjects();
     if (sequence !== directorySequence) return;
-    if (ungroupedExpanded.value && showUngrouped.value)
+    for (const range of visibleProjects) {
+      const { scope } = range;
+      if (
+        scope.kind !== 'project' ||
+        !range.stale ||
+        props.workspace.isProjectDeleted(scope.projectId)
+      )
+        continue;
+      await props.workspace.loadDirectoryPage(scope).catch(() => {
+        // The failed range has its own retry and must not block later groups.
+      });
+      if (sequence !== directorySequence) return;
+    }
+    if (searching ? ungroupedRange.value?.loaded : ungroupedExpanded.value && showUngrouped.value)
       await props.workspace.loadDirectoryPage(ungroupedScope);
   } catch (error) {
     if (sequence === directorySequence)
@@ -820,10 +887,7 @@ function beginNewConversation(projectId: string | null = null): void {
     showMessage(conversationErrorMessage(error), 'error', error);
     return;
   }
-  if (projectId !== null) {
-    projectDirectoryExpanded.value = true;
-    setProjectExpanded(projectId, true);
-  }
+  if (projectId !== null) expandHistoryBranch(projectId);
   entry.resume();
   draftingNewConversation.value = true;
   props.clearConversation();
@@ -890,11 +954,7 @@ async function moveConversationToProject(
   mutatingConversationKey.value = key;
   try {
     await props.workspace.updateMetadata({ projectId }, conversation.nodeId, conversation.id);
-    if (projectId === null) ungroupedExpanded.value = true;
-    else if (!props.workspace.isProjectDeleted(projectId)) {
-      projectDirectoryExpanded.value = true;
-      setProjectExpanded(projectId, true);
-    }
+    expandHistoryBranch(projectId);
     scheduleVisibleDirectoryRefresh();
     showMessage(translate('conversations.movedToProject'), 'success');
   } catch (error) {
@@ -1073,6 +1133,8 @@ function clearConversationFocus(event: FocusEvent): void {
 }
 
 function openConversationFromList(conversation: Conversation): void {
+  // Search can expose the current chat even when its normal branch is collapsed.
+  if (!isAssistant(conversation)) expandHistoryBranch(conversation.projectId);
   void openConversation(conversation);
 }
 
@@ -1453,6 +1515,14 @@ watch(
   },
   { flush: 'sync' }
 );
+// Watch identity and membership only: a manual collapse survives activity and title updates.
+watch(
+  [selectedConversationKey, () => selectedHistoryItem.value?.projectId],
+  ([, projectId]) => {
+    if (projectId !== undefined) expandHistoryBranch(projectId);
+  },
+  { immediate: true }
+);
 watch(selectedConversationKey, toolReview.clear);
 watch(timelineTurns, (turns) => conversationImages.retain(turns), { immediate: true });
 watch(selectedConversationKey, () => {
@@ -1500,6 +1570,12 @@ const mobileFocus = createMobileSurfaceFocusService({
 onBeforeUnmount(mobileFocus.dispose);
 onBeforeUnmount(entry.dispose);
 
+watch(
+  () => props.connected,
+  (connected, previous) => {
+    if (connected && previous === false) void loadDirectory(true);
+  }
+);
 onMounted(loadDirectory);
 onBeforeUnmount(() => {
   directorySequence++;
@@ -1560,7 +1636,7 @@ onBeforeUnmount(() => {
             :aria-busy="workspace.loadingProjects.value || ungroupedRange?.loading === true"
             :icon="marIcon('refresh')"
             text
-            @click="loadDirectory"
+            @click="loadDirectory(true)"
           />
         </div>
       </div>
@@ -1663,7 +1739,7 @@ onBeforeUnmount(() => {
                 workspace.projectsLoaded.value &&
                 !workspace.projectsStale.value &&
                 !workspace.projectsError.value &&
-                workspace.projects.value.length === 0 &&
+                group.sections.length === 0 &&
                 !filter.trim()
               "
               class="history-empty-text"
@@ -1679,7 +1755,17 @@ onBeforeUnmount(() => {
                     : 'conversation-ungrouped-group'
                 "
               >
-                <header v-if="group.key !== 'assistant'" class="conversation-directory-heading">
+                <header
+                  v-if="group.key !== 'assistant'"
+                  class="conversation-directory-heading"
+                  :class="[
+                    pins.classes(section.project),
+                    { 'is-drop-target': dropTargetProjectId === historyProjectId(section) }
+                  ]"
+                  @dragover="overHistoryHeading($event, section)"
+                  @dragleave="clearProjectDropTarget"
+                  @drop="dropOnHistoryHeading($event, section)"
+                >
                   <template v-if="section.scope.kind === 'project'">
                     <button
                       v-if="!filter.trim()"
@@ -1691,41 +1777,33 @@ onBeforeUnmount(() => {
                         })
                       "
                       :aria-expanded="section.expanded"
-                      :class="[
-                        pins.classes(section.project),
-                        { 'is-drop-target': dropTargetProjectId === section.scope.projectId }
-                      ]"
                       :draggable="!mobileViewport && pins.canMove(section.project)"
                       @dragstart="pins.start($event, section.project)"
                       @dragend="pins.end"
                       @click="toggleProject(section.scope.projectId)"
-                      @dragover.prevent="
-                        pins.projectDrag()
-                          ? pins.over($event, section.project)
-                          : (dropTargetProjectId = section.scope.projectId)
-                      "
-                      @dragleave="clearProjectDropTarget"
-                      @drop="
-                        pins.projectDrag()
-                          ? pins.drop($event, section.project)
-                          : dropConversationOnProject($event, section.scope.projectId)
-                      "
                     >
                       <MarIcon name="chevron-right" class="history-chevron" />
-                      <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
                       <MarIcon
-                        v-if="
-                          section.project?.pinnedAt !== null &&
-                          section.project?.pinnedAt !== undefined
-                        "
+                        v-if="section.project && section.project.pinnedAt !== null"
                         name="pin"
-                        class="conversation-project-pin"
+                        class="history-pin-indicator"
                         role="img"
                         aria-hidden="false"
                         :aria-label="translate('conversations.pinnedLabel')"
                       />
+                      <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
                     </button>
-                    <h3 v-else>{{ section.project?.name ?? section.scope.projectId }}</h3>
+                    <h3 v-else>
+                      <MarIcon
+                        v-if="section.project && section.project.pinnedAt !== null"
+                        name="pin"
+                        class="history-pin-indicator"
+                        role="img"
+                        aria-hidden="false"
+                        :aria-label="translate('conversations.pinnedLabel')"
+                      />
+                      <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
+                    </h3>
                     <button
                       v-if="section.project"
                       class="conversation-project-start mar-icon-action mar-icon-action--inline"
@@ -1818,10 +1896,6 @@ onBeforeUnmount(() => {
                     class="conversation-ungrouped-toggle"
                     type="button"
                     :aria-expanded="section.expanded"
-                    :class="{ 'is-drop-target': dropTargetProjectId === null }"
-                    @dragover.prevent="!pins.projectDrag() && (dropTargetProjectId = null)"
-                    @dragleave="clearProjectDropTarget"
-                    @drop="dropConversationOnProject($event, null)"
                     @click="toggleUngrouped"
                   >
                     <MarIcon name="chevron-right" class="history-chevron" />
@@ -2000,6 +2074,25 @@ onBeforeUnmount(() => {
                                 )
                               }}</MarDropdownItem
                             >
+                            <MarDropdownItem
+                              v-if="
+                                isAssistant(conversation) &&
+                                assistantBinding?.bound &&
+                                assistantBinding.autoPreferenceSupported
+                              "
+                              :icon="
+                                assistantBinding.autoHandle ? 'agent-session-off' : 'agent-session'
+                              "
+                              @click="toggleAssistantAutoHandle(conversation)"
+                            >
+                              {{
+                                translate(
+                                  assistantBinding.autoHandle
+                                    ? 'conversations.disableAutoHandle'
+                                    : 'conversations.enableAutoHandle'
+                                )
+                              }}
+                            </MarDropdownItem>
                             <MarDropdownItem
                               v-if="!isAssistant(conversation)"
                               @click="
@@ -2595,11 +2688,18 @@ onBeforeUnmount(() => {
 
 .history-empty-text {
   margin: 0;
-  padding: 8px 12px;
+  padding: 6px 10px;
+  text-wrap: pretty;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   line-height: 1.6;
   text-align: center;
+}
+
+p.history-empty-text {
+  /* Include the row border so empty groups align with their first item. */
+  padding-inline-start: calc(11px + var(--history-item-indent, 0px));
+  text-align: start;
 }
 
 .history-list article {
@@ -2608,7 +2708,7 @@ onBeforeUnmount(() => {
   align-items: center;
   border: 1px solid transparent;
   border-radius: 8px;
-  margin: 2px 0;
+  margin: 1px 0;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -2631,10 +2731,11 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
   flex: 1 1 auto;
-  gap: 5px;
+  gap: 3px;
   border: 0;
   background: transparent;
-  padding: 9px 10px;
+  padding: 6px 10px;
+  padding-inline-start: calc(10px + var(--history-item-indent, 0px));
   text-align: left;
   cursor: pointer;
 }

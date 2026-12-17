@@ -88,7 +88,8 @@ export async function generateModelText(
         if (!tools.some((tool) => tool.name === event.name) || event.argumentError !== undefined)
           throw new AgentError(
             'MAR_AGENT_MODEL_PROTOCOL_ERROR',
-            'Standalone generation returned an undeclared tool or invalid tool arguments.'
+            'Standalone generation returned an undeclared tool or invalid tool arguments.',
+            { details: { reason: 'INVALID_TOOL_CALL' } }
           );
         toolCalls.push({ name: event.name, callId: event.callId, arguments: event.arguments });
       }

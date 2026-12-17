@@ -9,6 +9,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/markdown-preview/src/MarkdownPreview.vue
 // @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
 // @test-covers packages/markdown-preview/src/util/markdown-diagram.ts
+// @test-covers packages/markdown-preview/src/util/reply-diagram-colors.ts
 // @test-covers packages/markdown-preview/src/util/markdown-math.ts
 // @test-covers packages/markdown-preview/src/interactive/preview.css
 // @test-covers packages/markdown-preview/src/interactive/preview-runtime.ts
@@ -172,12 +173,22 @@ test('Both Markdown views share safe rendering and leave file activation to the 
   await page.goto(fixture.url + entry);
   const document = page.locator('#document');
   const rich = page.locator('#rich');
+  await page.addStyleTag({ content: ':root { --mar-reply-emphasis: #385b80; }' });
   for (const [surface, source] of [
     [document, 'document'],
     [rich, 'rich']
   ] as const) {
     await expect(surface.getByRole('heading', { name: 'Heading' })).toBeVisible();
     await expect(surface.getByRole('checkbox')).toBeChecked();
+    const task = surface.locator('.task-list-item');
+    await expect(task).toHaveText('Ready for review: Checklist');
+    await expect(task.locator('strong')).toHaveText('Ready');
+    await expect(task.locator('code')).toHaveText('review');
+    await task.getByRole('link', { name: 'Checklist' }).click();
+    await expect(surface.getByRole('checkbox')).toBeChecked();
+    await expect(page.locator('#opened-file')).toHaveText(`${source}:docs/checklist.md`);
+    await expect(surface.getByRole('checkbox')).toHaveCSS('accent-color', 'rgb(56, 91, 128)');
+    await expect(task).toHaveCSS('list-style-type', 'none');
     await expect(surface.locator('[data-test="raw-html"]')).toHaveCount(0);
     await expect(surface.getByRole('link', { name: 'Unsafe link' })).toHaveCount(0);
     await surface.getByRole('link', { name: 'Open notes' }).click();
@@ -870,6 +881,14 @@ test('React chart defaults follow the theme without overriding authored styles',
     await bar.hover();
     const tooltip = view.locator('.recharts-default-tooltip');
     await expect(tooltip).toBeVisible();
+    await expect(tooltip.locator('.recharts-tooltip-item').first()).toHaveCSS(
+      'color',
+      await view.evaluate((element) => getComputedStyle(element).color)
+    );
+    await expect(view.locator('.recharts-cartesian-axis-tick-value').first()).toHaveCSS(
+      'fill',
+      theme === 'dark' ? 'rgb(160, 160, 160)' : 'rgb(82, 100, 124)'
+    );
     await expect(tooltip).toHaveCSS('border-top-left-radius', '12px');
     await expect(tooltip).toHaveCSS(
       'background-color',
@@ -904,6 +923,7 @@ test('React chart defaults follow the theme without overriding authored styles',
 
 test('UI4A distinguishes unstyled series and pie slices across theme changes', async ({ page }) => {
   await page.goto(`${fixture.url}${entry}?live-interactive&chart-style`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
   await page.evaluate(() =>
     window.updateLiveInteractiveFixture(
       [
@@ -1073,4 +1093,77 @@ test('React previews share dependencies but isolate styles, module state and cle
       )
     )
     .toEqual([2, 2]);
+});
+
+test('Mermaid theme roles and readable legacy fills survive theme changes', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive&chart-style`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  await page.evaluate(() =>
+    window.updateLiveInteractiveFixture(
+      [
+        '~~~mermaid',
+        'flowchart TD',
+        'A[Skip]:::success --> B[Write]:::accent',
+        'B --> C[Wait]:::warning --> D[Stop]:::danger --> E[Other]:::muted',
+        'A --> F[Legacy] --> G[Readable]:::success --> H[Transparent] --> I[Dark]',
+        'I --> J[Class styled]:::pale --> K[Navy]:::navy',
+        'classDef pale fill:#dbeafe,color:#eeeeee',
+        'classDef navy fill:#dbeafe,color:#152536',
+        'style I fill:#101010,color:#222222',
+        'style F fill:#dcfce7',
+        'style G fill:#dbeafe,color:#152536',
+        'style H fill:transparent,color:#eeeeee',
+        '~~~'
+      ].join('\n'),
+      false
+    )
+  );
+  const diagram = page.locator('#rich .markdown-mermaid');
+  const shape = (role: string) => diagram.locator(`.node.${role} > rect`);
+  const label = (text: string) => diagram.locator('.node text').filter({ hasText: text });
+  await expect(shape('success').first()).toHaveCSS('fill', 'rgb(233, 246, 237)');
+  await expect(shape('accent')).toHaveCSS('fill', 'rgb(232, 246, 248)');
+  await expect(shape('warning')).toHaveCSS('fill', 'rgb(255, 243, 222)');
+  await expect(shape('danger')).toHaveCSS('fill', 'rgb(252, 235, 235)');
+  await expect(shape('muted')).toBeVisible();
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
+  await expect(shape('success').first()).toHaveCSS('fill', 'rgb(26, 43, 33)');
+  await expect(label('Dark')).toHaveCSS('fill', 'rgb(255, 255, 255)');
+  await expect(label('Legacy')).toHaveCSS('fill', 'rgb(0, 0, 0)');
+  await expect(label('Readable')).toHaveCSS('fill', 'rgb(21, 37, 54)');
+  const spans = (text: string) => label(text).locator('tspan:not(:has(tspan))').first();
+  await expect(spans('Class styled')).toHaveCSS('fill', 'rgb(0, 0, 0)');
+  await expect(spans('Navy')).toHaveCSS('fill', 'rgb(21, 37, 54)');
+  await expect(label('Transparent')).toHaveCSS('fill', 'rgb(238, 238, 238)');
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty('--mar-color-success-bg', '#ffffff')
+  );
+  await page.getByRole('button', { name: 'Use custom chart palette' }).click();
+  await expect(label('Skip')).toHaveCSS('fill', 'rgb(0, 0, 0)');
+});
+
+test('UI4A theme colors follow the host without resetting controls', async ({ page }) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive&chart-style`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  await page.evaluate(() =>
+    window.updateLiveInteractiveFixture(
+      [
+        '~~~ui4a/tsx',
+        'export default function Demo(){return <><input aria-label="State"/>',
+        '<svg><rect width="80" height="40" fill="var(--success-bg)" stroke="var(--success-border)"/><text fill="var(--success)">OK</text></svg></>}',
+        '~~~'
+      ].join('\n'),
+      false
+    )
+  );
+  const preview = page.locator('#rich .markdown-interactive');
+  const input = preview.getByLabel('State');
+  await input.fill('retained');
+  await expect(preview.locator('rect')).toHaveCSS('fill', 'rgb(233, 246, 237)');
+  await expect(preview.locator('text')).toHaveCSS('fill', 'rgb(0, 107, 52)');
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await expect(preview.locator('rect')).toHaveCSS('fill', 'rgb(26, 43, 33)');
+  await expect(preview.locator('rect')).not.toHaveCSS('stroke', 'none');
+  await expect(input).toHaveValue('retained');
 });

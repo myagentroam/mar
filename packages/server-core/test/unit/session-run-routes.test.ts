@@ -157,7 +157,7 @@ describe('shared ordinary Session and Run routes', () => {
     );
   });
 
-  it('allows 60 seconds for both history mutation responses', async () => {
+  it('allows 60 seconds for rewind, rollback and prune responses', async () => {
     const { app, requestNode, headers } = fixture();
     const base = { nodeId: 'node-one', turnId: 'turn-one', boundary: 'native-turn' };
     const rewind = await app.inject({
@@ -185,6 +185,20 @@ describe('shared ordinary Session and Run routes', () => {
       base.nodeId,
       'session.rollback',
       expect.objectContaining({ sessionId: 'session-one' }),
+      expect.objectContaining({ userId: 1 }),
+      60_000
+    );
+    const prune = await app.inject({
+      method: 'POST',
+      url: '/api/agent-sessions/session-one/commands',
+      headers,
+      payload: { nodeId: base.nodeId, commandId: 'prune', input: '/prune' }
+    });
+    expect(prune.statusCode).toBe(202);
+    expect(requestNode).toHaveBeenLastCalledWith(
+      base.nodeId,
+      'session.command.execute',
+      expect.objectContaining({ sessionId: 'session-one', commandId: 'prune' }),
       expect.objectContaining({ userId: 1 }),
       60_000
     );

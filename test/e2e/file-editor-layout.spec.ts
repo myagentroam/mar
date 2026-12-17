@@ -530,6 +530,57 @@ test('File image pan menu closes when its toolbar is collapsed or hidden at a br
   await expect(page.getByRole('button', { name: 'Pan image', exact: true })).toBeEnabled();
 });
 
+// @test-covers packages/web-core/src/view/workspace/DecodedPreviewImage.vue
+for (const width of [320, 1280]) {
+  test(`File image loads a bounded preview, then retries the original in place at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const reads: string[] = [];
+    await page.route('**/api/workspaces/demo/files/content?*', async (route) => {
+      const url = new URL(route.request().url());
+      expect(url.searchParams.get('path')).toBe('photo.png');
+      expect(url.searchParams.get('nodeId')).toBe('node');
+      const preview = url.searchParams.has('maxWidth');
+      reads.push(preview ? 'preview' : 'original');
+      if (preview) {
+        expect(url.searchParams.get('maxWidth')).toBe('2560');
+        expect(url.searchParams.get('maxHeight')).toBe('2560');
+      } else if (reads.length === 2) return route.fulfill({ status: 503 });
+      await route.fulfill({
+        contentType: 'image/svg+xml',
+        headers: preview ? { 'x-mar-image-resized': '1' } : {},
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="${preview ? 2560 : 4000}" height="900"/>`
+      });
+    });
+    await page.goto(`${fixture.url}file-editor-layout.html?preview-state=remote-image`);
+    const toolbar = page.locator(
+      width < 768 ? '.workspace-file-mobile-actions' : '.file-preview-desktop-actions'
+    );
+    const original = toolbar.getByRole('button', { name: 'View original' });
+    const image = page.locator('.file-binary-preview:visible');
+    await expect(original).toBeVisible();
+    await expect(original).toBeInViewport({ ratio: 1 });
+    await expect(image).toHaveJSProperty('naturalWidth', 2560);
+    expect(reads).toEqual(['preview']);
+    if (width < 768) await toolbar.getByRole('button', { name: 'More file actions' }).click();
+    await toolbar
+      .getByText(/^Download(?: file)?$/)
+      .filter({ visible: true })
+      .click();
+    await expect(page.locator('html')).toHaveAttribute('data-state-action', 'download');
+    await original.click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(image).toHaveJSProperty('naturalWidth', 2560);
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(original).toHaveCount(0);
+    await expect(image).toHaveJSProperty('naturalWidth', 4000);
+    expect(reads).toEqual(['preview', 'original', 'original']);
+    await toolbar.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(toolbar.getByRole('button', { name: 'Fit image' })).toBeEnabled();
+  });
+}
+
 test('File image wheel zoom follows the cursor and dragging stays within the preview', async ({
   page
 }) => {

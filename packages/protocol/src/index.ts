@@ -1,3 +1,4 @@
+import { conversationWorkSourceSchema } from './personal-agent.js';
 export * from './personal-agent.js';
 import { memorySettlementSchema } from './memory.js';
 export * from './memory.js';
@@ -25,6 +26,7 @@ export const XAI_SUBSCRIPTION_PROXY_BASE_URL = 'https://cli-chat-proxy.grok.com/
 export const XAI_SUBSCRIPTION_BASE_URL = XAI_SUBSCRIPTION_PROXY_BASE_URL;
 export * from './composer-tags.js';
 export * from './session-shares.js';
+import { automationWebhookChannelSchema } from './scheduled-time.js';
 export * from './scheduled-time.js';
 export * from './automation-dispatch.js';
 export * from './scheduled-recurrence.js';
@@ -3348,6 +3350,59 @@ export const conversationFileProjectionSchema = z.object({
 });
 export type ConversationFileProjection = z.infer<typeof conversationFileProjectionSchema>;
 
+const conversationQueueSourceSchema = z.union([
+  z.object({ kind: z.literal('user') }),
+  conversationWorkSourceSchema,
+  z.object({
+    kind: z.literal('webhook'),
+    provider: automationWebhookChannelSchema.optional(),
+    sha: z
+      .string()
+      .regex(/^[a-fA-F0-9]{7}$/)
+      .optional(),
+    number: z.number().int().positive().safe().optional()
+  })
+]);
+export type ConversationQueueSource = z.infer<typeof conversationQueueSourceSchema>;
+export const conversationQueueSchema = z.object({
+  version: z.number().int().nonnegative(),
+  paused: z.boolean(),
+  items: z.array(
+    z.object({
+      queueItemId: protocolIdSchema,
+      content: z.string().max(100_000),
+      source: conversationQueueSourceSchema.optional(),
+      createdAt: z.number().int().nonnegative().optional(),
+      failed: z.boolean().optional()
+    })
+  )
+});
+export type ConversationQueue = z.infer<typeof conversationQueueSchema>;
+export const conversationQueueCommandSchema = z
+  .object({
+    conversationId: protocolIdSchema,
+    command: z.discriminatedUnion('action', [
+      z
+        .object({
+          action: z.literal('edit'),
+          queueItemId: protocolIdSchema,
+          content: z.string().trim().min(1).max(100_000)
+        })
+        .strict(),
+      z.object({ action: z.literal('delete'), queueItemId: protocolIdSchema }).strict(),
+      z.object({ action: z.literal('execute'), queueItemId: protocolIdSchema }).strict(),
+      z
+        .object({
+          action: z.literal('reorder'),
+          expectedVersion: z.number().int().nonnegative(),
+          queueItemIds: z.array(protocolIdSchema).max(32)
+        })
+        .strict()
+    ])
+  })
+  .strict();
+export type ConversationQueueCommand = z.infer<typeof conversationQueueCommandSchema>['command'];
+
 function makeConversationSnapshot<
   T extends typeof conversationRuntimeSummarySchema | typeof conversationSummarySchema
 >(summary: T) {
@@ -3355,6 +3410,7 @@ function makeConversationSnapshot<
     .object({
       nodeAppVersion: z.string().trim().min(1).max(128).optional(),
       conversation: summary,
+      queue: conversationQueueSchema.optional(),
       template: conversationTemplateSummarySchema,
       run: z
         .object({
@@ -3504,15 +3560,24 @@ export type ConversationLocation = z.infer<typeof conversationLocationSchema>;
 export const personalAgentTargetSchema = z
   .object({ nodeId: protocolIdSchema, conversationId: protocolIdSchema })
   .strict();
+const personalAgentRevisionSchema = z.number().int().nonnegative().safe();
 export const personalAgentChangeSchema = z
   .object({
-    revision: z.number().int().nonnegative().safe(),
-    target: personalAgentTargetSchema.nullable()
+    revision: personalAgentRevisionSchema,
+    target: personalAgentTargetSchema.nullable(),
+    autoHandle: z.boolean().optional(),
+    autoRevision: z.number().int().nonnegative().safe().optional()
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ autoHandle, autoRevision }) => (autoHandle === undefined) === (autoRevision === undefined),
+    { path: ['autoRevision'] }
+  );
 export const personalAgentBindingSchema = z
   .object({
-    revision: personalAgentChangeSchema.shape.revision,
+    revision: personalAgentRevisionSchema,
+    autoHandle: z.boolean().default(false),
+    autoRevision: z.number().int().nonnegative().safe().default(0),
     bound: z.boolean(),
     item: conversationSchema.nullable()
   })
@@ -4404,12 +4469,53 @@ export const workspaceGitWorktreeSummarySchema = z
   })
   .strict();
 export type WorkspaceGitWorktreeSummary = z.infer<typeof workspaceGitWorktreeSummarySchema>;
+const gitSyncCommitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 export const workspaceGitTrackingSchema = z.object({
+  upstreamHead: gitSyncCommitSchema.optional(),
   upstream: z.string().min(1).max(512),
   ahead: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   behind: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 });
 export type WorkspaceGitTracking = z.infer<typeof workspaceGitTrackingSchema>;
+
+// Sync carries the observed branch and commit, never a remote URL or an arbitrary refspec.
+export const workspaceGitSyncSchema = workspaceGitTrackingSchema
+  .extend({
+    repositoryPath: z.string().max(4096),
+    worktreePath: z.string().min(1).max(4096).optional(),
+    branch: z.string().min(1).max(512),
+    head: gitSyncCommitSchema,
+    upstreamHead: gitSyncCommitSchema
+  })
+  .refine(
+    (value) =>
+      (value.worktreePath === undefined || value.repositoryPath === '') &&
+      (value.ahead > 0 || value.behind > 0)
+  );
+export type WorkspaceGitSync = z.infer<typeof workspaceGitSyncSchema>;
+export const workspaceGitSyncResultSchema = z.union([
+  z.object({
+    outcome: z.enum(['pushed', 'pulled']),
+    count: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
+  }),
+  z.object({
+    outcome: z.enum([
+      'current',
+      'merged',
+      'changed',
+      'busy',
+      'dirty',
+      'conflict',
+      'unsupported',
+      'fetchFailed',
+      'mergeFailed',
+      'pushFailed',
+      'mergedPushFailed',
+      'unknown'
+    ])
+  })
+]);
+export type WorkspaceGitSyncResult = z.infer<typeof workspaceGitSyncResultSchema>;
 
 export const workspaceChangesRepositorySchema = z
   .object({
@@ -4479,6 +4585,7 @@ export const workspaceChangesRepositorySchema = z
 export type WorkspaceChangesRepository = z.infer<typeof workspaceChangesRepositorySchema>;
 export const workspaceChangesSummarySchema = z.object({
   branch: z.string().max(512).nullable(),
+  gitSync: z.boolean().optional(),
   restoreToHead: z.boolean().optional(),
   deleteUntrackedBatch: z.boolean().optional(),
   changes: z.array(workspaceChangeSchema),
@@ -4576,6 +4683,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'workspace.change.diff',
   'workspace.change.restore',
   'workspace.git.fetch',
+  'workspace.git.sync',
   'workspace.git.refs.list',
   'workspace.git.history.list',
   'workspace.git.commit.files',
@@ -4627,6 +4735,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'conversation.runtime.unwatch',
   'conversation.runtime.message',
   'conversation.runtime.rollback',
+  'conversation.runtime.queue',
   'conversation.runtime.interrupt',
   'conversation.runtime.approval',
   'conversation.runtime.config.update',

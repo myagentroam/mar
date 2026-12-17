@@ -105,7 +105,11 @@ export class ConversationDirectoryService {
     ) => Promise<boolean>,
     private readonly push: (userId: number, message: object) => void,
     private readonly now: () => number = Date.now,
-    cleanup?: SourceCleanup
+    cleanup?: SourceCleanup,
+    private readonly activity?: Pick<
+      import('./conversation-activity-service.js').ConversationActivityService,
+      'project' | 'forget'
+    >
   ) {
     this.projects = new ConversationProjectStore(pool);
     this.entries = new ConversationEntryStore(pool, cleanup);
@@ -113,14 +117,37 @@ export class ConversationDirectoryService {
     this.changes = new ConversationChangeStore(pool, cleanup);
   }
 
+  private present(userId: number, item: Conversation): Conversation {
+    return this.activity?.project(userId, item) ?? item;
+  }
+
   async personalAgent({ userId }: ConversationActor): Promise<PersonalAgentBinding> {
-    const { target, revision } = await readBinding(this.pool, userId);
+    const { target, revision, autoHandle, autoRevision } = await readBinding(this.pool, userId);
     const item = target ? await this.readItem(userId, target.nodeId, target.conversationId) : null;
     return {
       revision,
+      autoHandle,
+      autoRevision,
       bound: !!target,
       item: item && (await this.isAuthorized(userId, item.nodeId, item.templateId)) ? item : null
     };
+  }
+
+  /** Snapshot the separately versioned preference for event delivery. */
+  async autoTarget(
+    userId: number,
+    checkAccess = false
+  ): Promise<
+    { nodeId: string; conversationId: string; revision: number; autoRevision: number } | undefined
+  > {
+    const { target, revision, autoHandle, autoRevision } = await readBinding(this.pool, userId);
+    if (!autoHandle || !target) return undefined;
+    if (checkAccess) {
+      const item = await this.readItem(userId, target.nodeId, target.conversationId);
+      if (!item || !(await this.isAuthorized(userId, item.nodeId, item.templateId)))
+        return undefined;
+    }
+    return { ...target, revision, autoRevision };
   }
 
   async setPersonalAgent(actor: ConversationActor, change: PersonalAgentChange) {
@@ -228,7 +255,8 @@ export class ConversationDirectoryService {
           hasMore = true;
           break;
         }
-        if (scope === 'latest') return { items: [item], nextCursor: null };
+        if (scope === 'latest')
+          return { items: [this.present(actor.userId, item)], nextCursor: null };
         items.push(item);
         lastReturned = key;
       }
@@ -236,7 +264,7 @@ export class ConversationDirectoryService {
     }
 
     return {
-      items,
+      items: items.map((item) => this.present(actor.userId, item)),
       nextCursor:
         hasMore && lastReturned !== undefined
           ? this.saveCursor({
@@ -261,12 +289,17 @@ export class ConversationDirectoryService {
     const location = await this.entries.getDirectoryLocation(actor.userId, nodeId, conversationId);
     if (location === null) throw new Error('CONVERSATION_NOT_FOUND');
     await this.requireAuthorized(actor.userId, nodeId, location.conversation.templateId);
-    return location;
+    return { ...location, conversation: this.present(actor.userId, location.conversation) };
   }
 
   /** Caller has already authorized the Watch snapshot; this read intentionally does not authorize again. */
-  readItem(userId: number, nodeId: string, conversationId: string): Promise<Conversation | null> {
-    return this.entries.getDirectoryItem(userId, nodeId, conversationId);
+  async readItem(
+    userId: number,
+    nodeId: string,
+    conversationId: string
+  ): Promise<Conversation | null> {
+    const item = await this.entries.getDirectoryItem(userId, nodeId, conversationId);
+    return item && this.present(userId, item);
   }
 
   async createProject(
@@ -356,7 +389,7 @@ export class ConversationDirectoryService {
     );
     if (result.item === null) throw new Error('CONVERSATION_NOT_FOUND');
     if (result.changed) this.pushDirectory(result);
-    return result.item;
+    return this.present(actor.userId, result.item);
   }
 
   prepareCreate(
@@ -382,7 +415,7 @@ export class ConversationDirectoryService {
         this.pushDirectory(result);
       else this.pushDirectory({ ...result, item: null });
     } else if (result.changed) this.pushDirectory(result);
-    return result.item;
+    return result.item && this.present(result.userId, result.item);
   }
 
   async removeConversation(
@@ -419,6 +452,7 @@ export class ConversationDirectoryService {
     readonly directoryVersion: number;
     readonly item: Conversation | null;
   }): void {
+    if (!input.item) this.activity?.forget(input.userId, input.nodeId, input.conversationId);
     this.notify(
       input.userId,
       conversationDirectoryMessageSchema.parse({
@@ -426,7 +460,7 @@ export class ConversationDirectoryService {
         nodeId: input.nodeId,
         conversationId: input.conversationId,
         directoryVersion: input.directoryVersion,
-        item: input.item
+        item: input.item && this.present(input.userId, input.item)
       })
     );
   }

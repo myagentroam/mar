@@ -1,3 +1,4 @@
+import { terminalCopySchema } from './terminal-copy.js';
 import { z } from 'zod';
 
 const id = z.string().min(1).max(160);
@@ -31,6 +32,11 @@ export const workApprovalRegistrationSchema = z.object({
   approvalId: id,
   expiresAt: z.number().int().positive()
 });
+export const conversationWorkSourceSchema = z.object({
+  kind: z.enum(['approval', 'user-input', 'urgent', 'review_requested', 'receipt']),
+  nodeId: id
+});
+export type ConversationWorkSource = z.infer<typeof conversationWorkSourceSchema>;
 export const workWakeSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('review'),
@@ -57,49 +63,55 @@ const dispatch = {
   reason: z.string().trim().min(1).max(512).optional()
 };
 const workspace = { nodeId: id, workspaceId: id };
-const relativePath = z
-  .string()
-  .min(1)
-  .max(4096)
-  .refine(
-    (path) =>
-      !path.startsWith('/') &&
-      !/[\\:]/u.test(path) &&
-      !path.includes('\0') &&
-      path.split('/').every((part) => part && part !== '.' && part !== '..')
-  );
-const uploadId = z.string().uuid();
-const offset = z.number().int().nonnegative().safe();
-const uploadPart = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('create'), size: offset, overwrite: z.boolean() }),
-  z.object({
-    kind: z.literal('write'),
-    uploadId,
-    offset,
-    bytes: z.string().min(1).max(180000).base64()
-  }),
-  z.object({ kind: z.literal('complete'), uploadId }),
-  z.object({ kind: z.literal('cancel'), uploadId })
-]);
-export const personalAgentRemoteSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('exec'), ...workspace, content }),
-  z.object({ action: z.literal('upload'), ...workspace, path: relativePath, part: uploadPart }),
-  z.object({
-    action: z.literal('download'),
-    ...workspace,
-    path: relativePath,
-    part: z.object({ offset, revision: z.string().min(1).max(256).optional() })
+const dimension = z.number().int().min(1).max(1000);
+export const personalTerminalSchema = z
+  .strictObject({
+    nodeId: id,
+    rows: dimension,
+    cols: dimension,
+    command: z.string().max(65536).optional(),
+    copy: terminalCopySchema.optional()
   })
-]);
-export type PersonalAgentRemote = z.infer<typeof personalAgentRemoteSchema>;
+  .refine((input) => input.command === undefined || input.copy === undefined);
 const session = { ...workspace, sessionId: id };
+const limit = z.number().int().min(1).max(20).optional();
+const pageOptions = {
+  limit,
+  cursor: z.string().min(1).max(4096).optional(),
+  since: z.string().datetime({ offset: true }).optional()
+};
+const marker = z.literal(true).optional();
 /** The host translates argv to a closed set of operations. No shell, credentials or raw RPC. */
 export const personalAgentCommandSchema = z
   .discriminatedUnion('action', [
-    personalAgentRemoteSchema.options[0].strict(),
-    personalAgentRemoteSchema.options[1].strict(),
-    personalAgentRemoteSchema.options[2].strict(),
-    z.strictObject({ action: z.literal('nodes') }),
+    z.strictObject({ action: z.literal('terminal'), target: personalTerminalSchema }),
+    z.strictObject({ action: z.literal('nodes'), query: z.string().min(1).max(256).optional() }),
+    z.strictObject({ action: z.literal('overview') }),
+    z.strictObject({
+      action: z.literal('runs'),
+      ...pageOptions,
+      active: marker,
+      attention: marker,
+      failed: marker
+    }),
+    z.strictObject({
+      action: z.literal('notifications'),
+      ...pageOptions,
+      unread: marker,
+      id: z.string().min(1).max(256).optional()
+    }),
+    z.strictObject({ action: z.literal('recent'), query: query.optional(), limit }),
+    z.strictObject({ action: z.literal('questions'), ...session }),
+    z.strictObject({
+      action: z.literal('question.answer'),
+      ...session,
+      runId: id,
+      requestId: z.string().min(1).max(256),
+      answers: z.record(
+        z.string().min(1).max(256),
+        z.array(z.string().min(1).max(500)).min(1).max(8)
+      )
+    }),
     z.strictObject({
       action: z.literal('subscribe'),
       ...session,
@@ -164,6 +176,14 @@ export const personalAgentCommandSchema = z
       clientMessageId: id.optional()
     })
   ])
+  .refine(
+    (value) =>
+      value.action !== 'runs' ||
+      [value.active, value.attention, value.failed].filter(Boolean).length <= 1
+  )
+  .refine(
+    (value) => value.action !== 'notifications' || !value.id || Object.keys(value).length === 2
+  )
   .refine(
     (value) => !(value.action !== 'subscribe' && 'reason' in value && value.reason && !value.wake)
   )
@@ -294,7 +314,6 @@ export const personalAgentRequestSchema = z.object({
   conversationId: id,
   source: z.enum(['MANUAL', 'SCHEDULED', 'APPROVAL']),
   messageId: id.optional(),
-  wake: workWakeSchema.optional(),
   revision: z.number().int().positive(),
   command: personalAgentCommandSchema
 });
@@ -302,6 +321,11 @@ export type PersonalAgentCommand = z.infer<typeof personalAgentCommandSchema>;
 export function personalAgentReadOnly(command: PersonalAgentCommand) {
   return [
     'nodes',
+    'overview',
+    'runs',
+    'notifications',
+    'recent',
+    'questions',
     'workspaces',
     'list',
     'view',

@@ -1,6 +1,6 @@
 ---
 title: Git Changes and Diff
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-17
 ---
 
 # Git Changes and Diff
@@ -41,9 +41,19 @@ Git may leave a submodule directory on disk after switching to a branch that doe
 
 Each read returns up to 1,000 changes. If that limit is reached or tracked changes cannot be shown safely, the affected repository is marked incomplete and batch actions are unavailable. Scrolling only reveals items already read; it does not retrieve missing changes.
 
-## Refresh and troubleshoot
+## Sync one repository
 
-The `↓ incoming count ↑ outgoing count` next to the branch compares it with the locally known upstream. It does not count uncommitted files. The counts are hidden when there is no upstream, HEAD is detached, or both counts are zero. The page never pulls, pushes, or switches branches.
+The `↓ incoming ↑ outgoing` counts compare the branch with its locally known upstream, not uncommitted files. They are hidden without a usable upstream or on a detached HEAD. Selecting `↓ 0 ↑ 0` reports local status without contacting the remote. Nonzero counts may be read-only on older Nodes.
+
+**Sync can change files or publish commits for the entire selected repository, even if the Workspace is a subdirectory.** Select the nonzero counts, check the path, branch, upstream and action, then select **Sync**. Other groups are not synced. Sync uses your [Git identity and credentials](terminal.md#personal-git-identity-and-credentials) subject to the Workspace’s **Do not override Git parameters** setting.
+
+- Outgoing only: push commits, not uncommitted changes.
+- Incoming only: fast-forward the branch and update working files.
+- Both: create a merge commit and push if there are no conflicts. If Git reports conflicts or lacks safe merge support, sync stops. Resolve manually in a terminal or upgrade Git.
+
+Fast-forwarding and merging require a clean working tree. Commit or stash changes and handle untracked files first. Staging alone is not enough. Sync fetches first. If the direction changes, review the refreshed counts and confirm again. A message reports the result. A failed push leaves any local merge commit intact. If the outcome is unclear, check the remote branch before retrying.
+
+## Refresh and troubleshoot
 
 **Counts unchanged after refreshing?** While Git Changes is open and connected, it refreshes local status every 30 seconds without fetching. Opening the tab, refreshing manually, or receiving a task completion notification as described below shows local status first, then attempts a background fetch for the root repository and readable initialized submodules. If the fetch fails, a notice appears and local records remain available.
 

@@ -151,6 +151,10 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     nodeId: string,
     templateId: string
   ) => Promise<boolean>;
+  readonly revalidateAssistantEvents?: (
+    scope: NodeOperationScope | { templateId: string }
+  ) => Promise<void>;
+  readonly clearConversationActivity: (nodeId: string) => void;
   readonly recentRunDisconnected: (nodeId: string) => Promise<void>;
   readonly modelUsage: Pick<ModelUsageStore, 'consume'>;
   readonly notificationChannels: Pick<NotificationChannelService, 'send'>;
@@ -417,6 +421,7 @@ export class NodeControl extends NodeIdentityControl {
 
   protected override onNodeConnected(nodeId: string, replaced: boolean): void {
     if (replaced) {
+      this.consumers.clearConversationActivity(nodeId);
       this.dataRelay.disconnectNode(nodeId);
       this.fileRelay.disconnectNode(nodeId);
       this.requestBroker.rejectNode(nodeId, new Error('NODE_CONNECTION_REPLACED'));
@@ -557,6 +562,7 @@ export class NodeControl extends NodeIdentityControl {
       );
   }
   protected override onNodeDisconnected(nodeId: string): void {
+    this.consumers.clearConversationActivity(nodeId);
     this.dataRelay.disconnectNode(nodeId);
     this.fileRelay.disconnectNode(nodeId);
     this.consumers.automationAvailabilityChanged?.(nodeId);
@@ -616,6 +622,7 @@ export class NodeControl extends NodeIdentityControl {
     readonly readonly?: unknown;
     readonly computer?: boolean;
     readonly cli?: boolean;
+    readonly delegated?: boolean;
   }): {
     readonly ticket: string;
     readonly nodeId: string;
@@ -623,6 +630,19 @@ export class NodeControl extends NodeIdentityControl {
     readonly expiresAt: number;
   } {
     return this.terminalRelay.createTicket(input);
+  }
+
+  attachPersonalTerminal(socket: WebSocket, nodeId: string, ticket: string) {
+    const attach = this.terminalRelay.delegatedAttachment(ticket, nodeId);
+    if (!attach) return socket.close(1008, 'TERMINAL_TICKET_INVALID');
+    const deadline = setTimeout(() => socket.terminate(), 15000);
+    socket.once('close', () => clearTimeout(deadline));
+    this.dataRelay.attachClient(socket, nodeId, async ({ kind, grant }, signal) => {
+      if (kind !== 'terminal' || grant !== ticket) return undefined;
+      const result = await attach(signal);
+      if (result && 'grant' in result) clearTimeout(deadline);
+      return result;
+    });
   }
 
   attachClientRelay(
@@ -839,11 +859,16 @@ export class NodeControl extends NodeIdentityControl {
   async revalidateDataAuthorizations(
     scope: NodeOperationScope | { templateId: string }
   ): Promise<void> {
-    if ('templateId' in scope)
-      return this.conversationFileTickets.revalidate(
-        (ticket) => ticket.templateId === scope.templateId
-      );
+    const events = this.consumers.revalidateAssistantEvents?.(scope);
+    if ('templateId' in scope) {
+      await Promise.all([
+        events,
+        this.conversationFileTickets.revalidate((ticket) => ticket.templateId === scope.templateId)
+      ]);
+      return;
+    }
     await Promise.all([
+      events,
       this.terminalRelay.revalidateAuthorizations(scope),
       this.terminalDirect.revalidateAuthorizations(scope),
       this.fileStreamTickets.revalidateResource(scope),
@@ -961,16 +986,15 @@ export class NodeControl extends NodeIdentityControl {
   async notificationAttentionPending(
     nodeId: string,
     data: import('@myagentroam/protocol').NotificationAttentionRequest
-  ): Promise<boolean> {
+  ): Promise<boolean | undefined> {
+    // Only a negative reply from the same connection proves the request is no longer pending.
     const socket = this.sockets.get(nodeId);
-    if (socket === undefined) return false;
+    if (!socket) return;
     const result = await this.requestBroker
       .requestNotificationAttention(nodeId, data)
       .catch(() => undefined);
-    return (
-      this.sockets.get(nodeId) === socket &&
-      (result as { pending?: unknown } | undefined)?.pending === true
-    );
+    const pending = (result as { pending?: unknown } | undefined)?.pending;
+    if (this.sockets.get(nodeId) === socket && typeof pending === 'boolean') return pending;
   }
 
   automationConnection(nodeId: string): WebSocket | undefined {

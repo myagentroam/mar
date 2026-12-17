@@ -1,20 +1,23 @@
-import { createHash } from 'node:crypto';
+import {
+  eventId,
+  eventPrompt,
+  type WorkEvent,
+  type AssistantBinding
+} from './personal-agent-notification.js';
+import { matchesNodeOperation, type NodeOperationScope } from './node-access-contracts.js';
+import type { InboundChannel } from './inbound-channel.js';
 import type { Pool } from 'mysql2/promise';
-import { z } from 'zod';
 import { serializeComposerTag } from '@myagentroam/protocol';
 import type {
   PersonalAgentRequest,
   WorkApprovalRegistration,
   WorkOrigin,
-  WorkWake
+  WorkWake,
+  NotificationAttentionRequest
 } from '@myagentroam/protocol';
 import { safeErrorCode } from './http-errors.js';
 import { WorkSubscriptions, type Subscription } from './work-subscriptions.js';
-import {
-  prepareConversationMessageContext,
-  type ConversationContextDependencies
-} from './conversation-context.js';
-import { requestConversationNode } from './conversation-http-support.js';
+import type { ConversationContextDependencies } from './conversation-context.js';
 
 type Target = {
   origin: WorkOrigin;
@@ -62,13 +65,35 @@ export function watchReceipt(binding: WatchBinding) {
     ...(binding.settled ? { settled: true } : {})
   };
 }
+
+interface EventAccess {
+  binding(userId: number, checkAccess?: boolean): Promise<AssistantBinding | undefined>;
+  authorized(event: WorkEvent): Promise<boolean>;
+  pending(nodeId: string, request: NotificationAttentionRequest): Promise<boolean | undefined>;
+  report(): void;
+}
+type Entry = {
+  event: WorkEvent;
+  ready: boolean;
+  delay: number;
+  timer?: ReturnType<typeof setTimeout>;
+};
+type Lane = {
+  target: AssistantBinding;
+  entries: Map<string, Entry>;
+  running: boolean;
+  idle: boolean;
+};
+
 /** PA-specific receiver. Subscription storage never sees model input or work output. */
 export class PersonalAgentWake {
   readonly subscriptions: WorkSubscriptions;
   constructor(
     pool: Pool,
-    private readonly runtime: ConversationContextDependencies,
-    private readonly read: Read
+    private readonly channels: Pick<InboundChannel, 'submit'>,
+    private readonly revision: ConversationContextDependencies['personalAgentRevision'],
+    private readonly read: Read,
+    private readonly access?: EventAccess
   ) {
     const receive = (row: Subscription) => this.receive(row);
     this.subscriptions = new WorkSubscriptions(pool, {
@@ -109,7 +134,7 @@ export class PersonalAgentWake {
     const { origin, expiresAt, ...address } = registration;
     if (
       expiresAt <= Date.now() ||
-      (await this.runtime.personalAgentRevision?.(origin.userId, {
+      (await this.revision?.(origin.userId, {
         nodeId: origin.sourceNode,
         conversationId: origin.conversationId
       })) !== origin.revision
@@ -198,26 +223,6 @@ export class PersonalAgentWake {
                 approvalId: wake.approvalId
               }
       });
-      const user = {
-        userId: origin.userId,
-        sessionHash: createHash('sha256')
-          .update('work-wake:' + row.id)
-          .digest('base64url')
-      };
-      const prepared = await prepareConversationMessageContext(
-        this.runtime,
-        user,
-        { nodeId: origin.sourceNode, conversationId: origin.conversationId },
-        undefined
-      );
-      const hints = prepared.preparedExecution.dispatchHints;
-      if (
-        !prepared.available ||
-        hints?.personalAgentRevision !== origin.revision ||
-        Date.now() >= Number(row.expires_at)
-      )
-        return;
-      hints.workWake = wake;
       // Use the same provenance tag as Workspace messages. Keep markup in receipts inert.
       const tag = serializeComposerTag('mar_session_origin', {
         sessionId,
@@ -238,20 +243,18 @@ export class PersonalAgentWake {
         receipt: value
       }).replaceAll('<', '\\u003c');
       const prompt = tag + '\n' + receipt;
-      const result = await requestConversationNode(
-        this.runtime.nodeControl,
-        { ...user, preparedExecution: prepared.preparedExecution },
-        origin.sourceNode,
-        'conversation.runtime.message',
-        {
-          conversationId: origin.conversationId,
-          clientMessageId: row.id,
-          prompt,
-          attachmentIds: [],
-          __sourceTemplateId: prepared.templateId
-        }
-      );
-      z.object({ run: z.object({ id: z.string().min(1) }) }).parse(result);
+      await this.channels.submit({
+        channel: 'WORK_SUBSCRIPTION',
+        sourceNodeId: row.producer,
+        userId: origin.userId,
+        nodeId: origin.sourceNode,
+        conversationId: origin.conversationId,
+        revision: origin.revision,
+        messageId: row.id,
+        wake,
+        prompt,
+        expiresAt: Number(row.expires_at)
+      });
     } catch (error) {
       const code = safeErrorCode(error, 'WORK_WAKE_FAILED');
       if (code === 'CONVERSATION_RUN_ACTIVE') return 'deferred' as const;
@@ -269,5 +272,185 @@ export class PersonalAgentWake {
       )
         throw error;
     }
+  }
+
+  // A lane serializes admissions, not Runs. Only a confirmed busy rejection survives an attempt.
+  private readonly lanes = new Map<number, Lane>();
+  private size = 0;
+  private closed = false;
+
+  notify(event: WorkEvent, target: AssistantBinding) {
+    const { userId } = event;
+    if (
+      this.closed ||
+      !this.access ||
+      event.expiresAt <= Date.now() ||
+      (event.nodeId === target.nodeId && event.conversationId === target.conversationId)
+    )
+      return;
+    let lane = this.lanes.get(userId);
+    if (
+      lane &&
+      (lane.target.revision !== target.revision || lane.target.autoRevision !== target.autoRevision)
+    ) {
+      if (lane.target.revision > target.revision || lane.target.autoRevision > target.autoRevision)
+        return;
+      this.invalidate(userId);
+      lane = undefined;
+    }
+    const id = eventId(event, target);
+    if (lane?.entries.has(id)) return;
+    if (this.size >= 1024 || (lane?.entries.size ?? 0) >= 32) return;
+    if (!lane) {
+      lane = { target, entries: new Map(), running: false, idle: false };
+      this.lanes.set(userId, lane);
+    }
+    lane.entries.set(id, { event, ready: true, delay: 1000 });
+    this.size++;
+    void this.drain(userId, lane);
+  }
+
+  idle(userId: number, nodeId: string, conversationId: string) {
+    const lane = this.lanes.get(userId);
+    if (!lane || lane.target.nodeId !== nodeId || lane.target.conversationId !== conversationId)
+      return;
+    // Latch the validated edge even if the preceding busy reply is still in flight.
+    lane.idle = true;
+    void this.drain(userId, lane);
+  }
+
+  invalidate(userId: number) {
+    const lane = this.lanes.get(userId);
+    if (!lane) return;
+    for (const entry of lane.entries.values()) clearTimeout(entry.timer);
+    this.size -= lane.entries.size;
+    this.lanes.delete(userId);
+  }
+  /** A revoked grant must not revive queued work if it is granted again before IDLE. */
+  async revalidate(scope: NodeOperationScope | { templateId: string }) {
+    for (const [userId, lane] of this.lanes) {
+      if ('userId' in scope && scope.userId !== undefined && scope.userId !== userId) continue;
+      if (
+        'templateId' in scope ||
+        matchesNodeOperation(scope, { userId, nodeId: lane.target.nodeId })
+      ) {
+        const binding = await this.access!.binding(userId, true).catch(() => undefined);
+        if (this.lanes.get(userId) !== lane) continue;
+        if (
+          binding?.revision !== lane.target.revision ||
+          binding.autoRevision !== lane.target.autoRevision
+        ) {
+          this.invalidate(userId);
+          continue;
+        }
+      }
+      for (const [id, entry] of lane.entries) {
+        const e = entry.event;
+        const workspaceId = e.attention?.workspaceId ?? e.workspaceId;
+        if (
+          'templateId' in scope
+            ? scope.templateId !== e.templateId
+            : !matchesNodeOperation(scope, {
+                userId,
+                nodeId: e.nodeId,
+                ...(workspaceId ? { workspaceId } : {})
+              })
+        )
+          continue;
+        if (
+          !(await this.access!.authorized(e).catch(() => false)) &&
+          this.lanes.get(userId) === lane &&
+          lane.entries.get(id) === entry
+        ) {
+          clearTimeout(entry.timer);
+          lane.entries.delete(id);
+          this.size--;
+        }
+      }
+      if (!lane.entries.size && this.lanes.get(userId) === lane) this.invalidate(userId);
+    }
+  }
+  close() {
+    this.closed = true;
+    for (const id of this.lanes.keys()) this.invalidate(id);
+  }
+
+  private async drain(userId: number, lane: Lane) {
+    if (lane.running) return;
+    lane.running = true;
+    const current = () => this.lanes.get(userId) === lane;
+    try {
+      while (current()) {
+        const next = [...lane.entries].find(([, e]) => e.ready || (lane.idle && e.event.attention));
+        if (!next) break;
+        const [id, entry] = next;
+        const { event } = entry;
+        const retry = !entry.ready;
+        const active = () => current() && lane.entries.get(id) === entry;
+        if (event.attention) lane.idle = false;
+        try {
+          const result = await this.dispatch(event, lane.target, id, active);
+          if (!result && retry) lane.idle = true;
+          if (result === 'busy' && active()) {
+            entry.ready = false;
+            if (event.attention) continue;
+            if (Date.now() + entry.delay < event.expiresAt) {
+              entry.timer = setTimeout(() => {
+                entry.ready = true;
+                void this.drain(userId, lane);
+              }, entry.delay);
+              entry.delay = Math.min(4000, entry.delay * 2);
+              continue;
+            }
+          }
+        } catch {
+          this.access!.report();
+          if (retry) lane.idle = true;
+        }
+        if (active()) {
+          lane.entries.delete(id);
+          this.size--;
+        }
+      }
+    } finally {
+      lane.running = false;
+      if (current() && !lane.entries.size) this.lanes.delete(userId);
+    }
+  }
+
+  private async dispatch(
+    event: WorkEvent,
+    target: AssistantBinding,
+    id: string,
+    current: () => boolean
+  ) {
+    const access = this.access!;
+    if (Date.now() >= event.expiresAt || !(await access.authorized(event))) return false;
+    if (!current()) return false;
+    return this.channels.submit({
+      channel: 'WORKBENCH',
+      sourceNodeId: event.nodeId,
+      event: event.attention?.kind ?? event.label!,
+      userId: event.userId,
+      ...target,
+      messageId: id,
+      prompt: eventPrompt(event),
+      expiresAt: event.expiresAt,
+      valid: async () => {
+        if (
+          !current() ||
+          (event.attention && !(await access.pending(event.nodeId, event.attention)))
+        )
+          return false;
+        const binding = await access.binding(event.userId);
+        return (
+          current() &&
+          binding?.revision === target.revision &&
+          binding.autoRevision === target.autoRevision &&
+          binding.nodeId === target.nodeId &&
+          binding.conversationId === target.conversationId
+        );
+      }
+    });
   }
 }

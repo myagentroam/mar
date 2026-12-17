@@ -374,6 +374,11 @@ describe('Server shared conversation audit', () => {
       expect(auditedRelayOperation(operation), operation).toBe(false);
   });
 
+  it('audits explicit Git sync but not background Git fetch', () => {
+    expect(auditedRelayOperation('workspace.git.sync')).toBe(true);
+    expect(auditedRelayOperation('workspace.git.fetch')).toBe(false);
+  });
+
   it('audits organization writes and controls but excludes reads and ordinary messages', () => {
     const auditedWrites = [
       'node.upgrade.request',

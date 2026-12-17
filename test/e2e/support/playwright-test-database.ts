@@ -30,13 +30,13 @@ export function resolvePlaywrightTestDatabase(testRunId: string): PlaywrightTest
   if (parsed.protocol !== 'mysql:') throw new Error('MAR_TEST_DATABASE_ADMIN_URL_INVALID');
 
   const prefix = (process.env['MAR_TEST_DATABASE_PREFIX'] ?? 'mar_test').trim().toLowerCase();
-  if (!identifierPattern.test(prefix)) throw new Error('MAR_TEST_DATABASE_PREFIX_INVALID');
-  const normalizedRunId = testRunId
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/gu, '_')
-    .slice(0, 32);
+  // MySQL limits names to 64 characters. Reserve both separators and the full run hash.
   const suffix = createHash('sha256').update(testRunId).digest('hex').slice(0, 10);
-  const databaseName = `${prefix}_${normalizedRunId || 'run'}_${suffix}`.slice(0, 64);
+  const available = 64 - prefix.length - suffix.length - 2;
+  if (!identifierPattern.test(prefix) || available < 1)
+    throw new Error('MAR_TEST_DATABASE_PREFIX_INVALID');
+  const normalizedRunId = testRunId.toLowerCase().replace(/[^a-z0-9_]/gu, '_') || 'run';
+  const databaseName = `${prefix}_${normalizedRunId.slice(0, Math.min(32, available))}_${suffix}`;
   const databaseUrl = new URL(adminUrl);
   databaseUrl.pathname = `/${databaseName}`;
   const markerPath = resolve(process.cwd(), `test/runs/playwright-db-${testRunId}.json`);

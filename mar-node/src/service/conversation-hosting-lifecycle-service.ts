@@ -82,6 +82,7 @@ export class ConversationHostingLifecycleService {
   }
   controlConnected(): void {
     this.resources?.directoryOutbox.connected();
+    this.resources?.service.replayActiveConversations();
   }
   controlDisconnected(): void {
     this.resources?.directoryOutbox.disconnected();
@@ -191,6 +192,7 @@ export class ConversationHostingLifecycleService {
           });
           conversationService = new ConversationNodeService({
             ...this.options.host,
+            relayServerUrl: config.serverUrl,
             database: database,
             store,
             runtime,

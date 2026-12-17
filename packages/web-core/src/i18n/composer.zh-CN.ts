@@ -110,6 +110,8 @@ export const composerZhCN = {
     quoteToolChange: '当次修改',
     quoteWorkingTree: '工作区版本',
     quoteUnsaved: '未保存编辑',
+    clipboardReadFailed: '无法读取剪贴板，请检查浏览器权限。',
+    clipboardEmpty: '剪贴板中没有可添加的文本。',
     quoteTooLarge: '无法加入引用，请缩小选区或移除部分引用。',
     skillUnavailableToken: '技能 {name} 已不可用，点击删除',
     removeSkill: '移除技能 {name}',
@@ -190,11 +192,10 @@ export const composerZhCN = {
         '历史超过 20 MiB 时，将按压缩边界保留最近约 10 MiB，永久移除更早的记录和不再使用的历史资源。工作区文件不受影响。是否继续？',
       pruneSession: '裁剪对话历史',
       confirmPruneSession: '裁剪历史',
-      pruneCompleted:
-        '历史已裁剪：裁剪前 {value0} 字节，保留 {value1} 字节，移除 {value2} 项资源。',
-      pruneNotNeeded: '未裁剪历史：{value3}（检查了 {value0} 字节）。',
-      pruneBelowThreshold: '历史大小未达到裁剪阈值',
-      pruneNoEligibleBoundary: '未找到可裁剪的历史边界',
+      pruneCompleted: '历史已裁剪：{before} → {after}，已移除 {count} 项资源。',
+      pruneSkipped: '历史未裁剪，当前占用 {before}。',
+      pruneBelowThreshold: '历史仅占 {before}，无需裁剪。',
+      pruneNoEligibleBoundary: '历史占用 {before}，暂时没有可安全裁剪的记录。',
       cancelClearSession: '取消'
     },
     workspaceQueueService: {

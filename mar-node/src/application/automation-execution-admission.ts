@@ -9,6 +9,8 @@ import {
   type AutomationTerminalNotification,
   type ExecutionPrepareResponse
 } from '@myagentroam/protocol';
+import { nodeLog } from '../operational.js';
+import { safeErrorCode } from '../util/safe-error.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ScheduledExecutionService } from './scheduled-execution-service.js';
 import type { NodeAgentRun, NodeQueueItem } from '../runtime-model.js';
@@ -79,11 +81,18 @@ export class AutomationExecutionAdmission {
   }
 
   // Both target kinds compete with the same durable fence immediately before launching work.
-  #reserve(executionId: string) {
+  #reserve(executionId: string, queued?: { sessionId: string; queueItemId: string }) {
+    // Hosted FIFO acceptance already has its item ID. Never leave a bare reservation
+    // when the provisional item is rolled back because its receipt could not be written.
+    const receipt: AutomationReceipt | null = queued
+      ? { executionId, state: 'QUEUED', ...queued }
+      : null;
     const reservation = this.options
       .database()
-      .prepare('INSERT OR IGNORE INTO automation_execution_receipts (id) VALUES (?)')
-      .run(executionId);
+      .prepare(
+        'INSERT INTO automation_execution_receipts (id,receipt) VALUES (?,?) ON CONFLICT(id) DO NOTHING'
+      )
+      .run(executionId, receipt === null ? null : JSON.stringify(receipt));
     if (Number(reservation.changes) !== 1) throw new Error('SCHEDULE_TASK_CHANGED');
   }
 
@@ -97,7 +106,32 @@ export class AutomationExecutionAdmission {
   async beginConversation(executionId: string, signal: AbortSignal) {
     await this.options.permit(executionId, signal);
     signal.throwIfAborted();
-    return () => this.#reserve(executionId);
+    return (queued?: { sessionId: string; queueItemId: string }) => {
+      this.#reserve(executionId, queued);
+    };
+  }
+  // A Session already owns this work. Reporting cannot undo a committed start or removal.
+  #report(fact: AutomationExecutionFact | AutomationTerminalNotification) {
+    try {
+      if ('kind' in fact) this.options.publishFact?.(fact);
+      else this.options.notifyTerminal?.(fact);
+    } catch (error) {
+      nodeLog('automation.report.failed', {
+        kind: 'kind' in fact ? fact.kind : 'notification',
+        executionId: fact.executionId,
+        errorCode: safeErrorCode(error, 'SCHEDULE_REPORT_FAILED')
+      });
+    }
+  }
+
+  removeConversationQueueItem(executionId: string, userId: number, queueItemId: string) {
+    this.#report({
+      kind: 'queueRemoved',
+      executionId,
+      workspaceId: conversationAutomationScope(userId),
+      queueItemId,
+      at: Date.now()
+    });
   }
 
   observeConversation(
@@ -116,10 +150,18 @@ export class AutomationExecutionAdmission {
       at
     };
     if (status === undefined) {
-      this.#recordReceipt({ executionId, state: 'SUBMITTED', sessionId, runId });
-      this.options.publishFact?.({ ...address, kind: 'started' });
+      // The durable reservation already prevents replay. Still report the Run if enriching it fails.
+      try {
+        this.#recordReceipt({ executionId, state: 'SUBMITTED', sessionId, runId });
+      } catch (error) {
+        nodeLog('automation.receipt.update.failed', {
+          executionId,
+          errorCode: safeErrorCode(error, 'SCHEDULE_RECEIPT_FAILED')
+        });
+      }
+      this.#report({ ...address, kind: 'started' });
     } else
-      this.options.publishFact?.({
+      this.#report({
         ...address,
         kind: 'finished',
         state: status === 'INTERRUPTED' ? 'CANCELLED' : status
@@ -144,9 +186,9 @@ export class AutomationExecutionAdmission {
       at,
       ...(sessionId === undefined ? {} : { sessionId })
     };
-    if (status === undefined) this.options.publishFact?.({ ...address, kind: 'started' });
+    if (status === undefined) this.#report({ ...address, kind: 'started' });
     else
-      this.options.publishFact?.({
+      this.#report({
         ...address,
         kind: 'finished',
         state:
@@ -163,7 +205,7 @@ export class AutomationExecutionAdmission {
       status === 'CANCELLED' ||
       status === 'INTERRUPTED'
     )
-      this.options.notifyTerminal?.({
+      this.#report({
         executionId,
         workspaceId: run.workspaceId,
         runId: run.id,
@@ -175,7 +217,7 @@ export class AutomationExecutionAdmission {
 
   queuedInputRemoved(item: NodeQueueItem): boolean {
     if (item.source !== 'SCHEDULED' || !this.#hasReservation(item.clientMessageId)) return false;
-    this.options.publishFact?.({
+    this.#report({
       kind: 'queueRemoved',
       executionId: item.clientMessageId,
       workspaceId: item.workspaceId,

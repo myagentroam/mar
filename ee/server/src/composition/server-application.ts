@@ -1,3 +1,4 @@
+import { isConversationAutomationScope } from '@myagentroam/protocol';
 import { conversationDirectoryMessageSchema } from '@myagentroam/protocol';
 import { randomBytes } from 'node:crypto';
 import {
@@ -81,10 +82,10 @@ import { registerHtmlPreviewRoutes } from '@myagentroam/server-core/html-preview
 import { SessionShares } from '@myagentroam/server-core/session-shares';
 import { MysqlSessionShares } from '@myagentroam/server-core/mysql-session-shares';
 import { SessionInputService } from '@myagentroam/server-core/session-input-service';
-import { SessionChannelService } from '@myagentroam/server-core/session-channel-service';
+import { InboundChannel } from '@myagentroam/server-core/inbound-channel';
 import { registerSessionShareRoutes } from '@myagentroam/server-core/session-share-routes';
 import { MarctlUserCredentials } from '@myagentroam/server-core/marctl-user-credentials';
-import { registerMarctlRoutes } from '@myagentroam/server-core/marctl-routes';
+import { registerMarctlRoutes, openCliTerminal } from '@myagentroam/server-core/marctl-routes';
 import { registerMcpRoutes } from '../route/mcp-routes.js';
 import { registerQuickPromptRoutes } from '../route/quick-prompt-routes.js';
 import { QuickPromptService } from '../service/quick-prompt-service.js';
@@ -256,10 +257,20 @@ export async function composeServerApplication(
       nodeId: string;
       workspaceId: string;
     }) => nodeControl.invalidateWorkbenchAutomations(nodeId, workspaceId);
+    const channels: InboundChannel = new InboundChannel({
+      get sessions() {
+        return inputs;
+      },
+      get conversations() {
+        return conversationRuntime;
+      },
+      dispatch: automationDispatch.dispatch
+    });
     const automationScheduler = new AutomationScheduler({
       now,
       store: automationStore,
       dispatch: automationDispatch.dispatch,
+      channels,
       onChanged: invalidateAutomations,
       onError: () =>
         app.log.warn({ code: 'SCHEDULE_TICK_FAILED' }, 'Automation scheduling pass failed')
@@ -423,6 +434,8 @@ export async function composeServerApplication(
         memoryReady: (nodeId, change) => memoryRuntime.report(nodeId, change),
         conversationChange: (nodeId, change) =>
           conversationDirectory.applyNodeChange(nodeId, change),
+        revalidateAssistantEvents: (scope) => workWake.revalidate(scope),
+        clearConversationActivity: (nodeId) => conversationActivity.disconnect(nodeId),
         conversationActivity: (nodeId, payload) => conversationActivity.consume(nodeId, payload),
         recentRuns: (nodeId, payload) => recentRuns.consume(nodeId, payload),
         recentRunDisconnected: (nodeId) => recentRuns.disconnected(nodeId),
@@ -576,10 +589,17 @@ export async function composeServerApplication(
         return false;
       }
     };
+    const conversationActivity = new ConversationActivityService(
+      conversationTemplates,
+      (userId, message) => nodeControl.pushUserWorkbench(userId, message),
+      (...args) => workWake.idle(...args)
+    );
     const conversationDirectory = new ConversationDirectoryService(
       mysqlPool,
       authorizeConversation,
       (userId, message) => {
+        if ('type' in message && message.type === 'conversation.personal-agent')
+          workWake.invalidate(userId);
         nodeControl.pushUserWorkbench(userId, message);
         const parsed = conversationDirectoryMessageSchema.safeParse(message);
         if (parsed.success) {
@@ -588,7 +608,8 @@ export async function composeServerApplication(
         }
       },
       now,
-      removeMemorySource
+      removeMemorySource,
+      conversationActivity
     );
     const memoryRuntime = new MemoryRuntime(
       memory,
@@ -624,6 +645,7 @@ export async function composeServerApplication(
       dispatcher: webPushDispatcher,
       delivery: notificationDelivery
     } = (constructedNotifications = composeServerNotifications({
+      onWorkEvent: (event, target) => workWake.notify(event, target),
       app,
       database,
       nodeControl,
@@ -643,10 +665,6 @@ export async function composeServerApplication(
       webPushSubject:
         options.webPushSubject ?? (process.env['MAR_WEB_PUSH_SUBJECT'] || publicOrigin)
     }));
-    const conversationActivity = new ConversationActivityService(
-      conversationTemplates,
-      (userId, message) => nodeControl.pushUserWorkbench(userId, message)
-    );
     {
       app.addHook('onReady', async () => {
         await prepareMysqlDatabase(mysqlPool);
@@ -806,22 +824,6 @@ export async function composeServerApplication(
       marAgentRuntimeModels,
       audits
     });
-    {
-      registerSessionShareRoutes({
-        app,
-        database,
-        nodeControl,
-        shares: sessionShares,
-        issueFileStream: nodeControl.createShareFileStreamTicket.bind(nodeControl),
-        channels: new SessionChannelService(inputs),
-        profiles: {
-          secrets: environmentSecrets,
-          models: marAgentModels
-        },
-        publicOrigin,
-        secureCookies
-      });
-    }
     registerRealtimeRoutes({
       app,
       database,
@@ -858,6 +860,31 @@ export async function composeServerApplication(
       databaseError
     });
     const personalAgent: PersonalAgentService = new PersonalAgentService(mysqlPool, {
+      openTerminal: async (user, target) => {
+        const { nodeId } = target;
+        const terminalId = await openCliTerminal(
+          {
+            nodeControl,
+            secrets: environmentSecrets,
+            userCredentials,
+            // A PA terminal inherits target secrets and Git identity, not a standalone CLI login.
+            publicOrigin: undefined
+          },
+          user,
+          target
+        );
+        return nodeControl.createTerminalTicket({
+          nodeId,
+          terminalId,
+          user,
+          cli: true,
+          delegated: true
+        });
+      },
+      overview: {
+        runs: (userId) => recentRuns.list(userId),
+        notifications: (userId) => notifications.list(userId)
+      },
       wake: () => workWake,
       inputs,
       authorizeConversation,
@@ -865,11 +892,14 @@ export async function composeServerApplication(
       nodes: async (userId) => {
         const nodes = [];
         for (const node of await nodeControl.listNodes()) {
-          if (!node.disabled && (await resources.canAccessNodeContainer(userId, node.id)))
+          if (node.disabled) continue;
+          const access = await resources.nodeAccess(userId, node.id);
+          if (access)
             nodes.push({
               id: node.id,
               name: node.displayName ?? node.id,
-              connected: node.connected
+              connected: node.connected,
+              canUseNode: access === 'node'
             });
         }
         return nodes;
@@ -894,19 +924,72 @@ export async function composeServerApplication(
       marAgentRuntimeModels,
       nodeControl
     };
+    {
+      registerSessionShareRoutes({
+        app,
+        database,
+        nodeControl,
+        shares: sessionShares,
+        issueFileStream: nodeControl.createShareFileStreamTicket.bind(nodeControl),
+        channels,
+        profiles: {
+          secrets: environmentSecrets,
+          models: marAgentModels
+        },
+        publicOrigin,
+        secureCookies
+      });
+    }
     const workWake: PersonalAgentWake = new PersonalAgentWake(
       mysqlPool,
-      conversationRuntime,
-      (node, input) => personalAgent.invoke(node, input)
+      channels,
+      conversationRuntime.personalAgentRevision,
+      (node, input) => personalAgent.invoke(node, input),
+      {
+        binding: (...args) => conversationDirectory.autoTarget(...args),
+        pending: (nodeId, request) => nodeControl.notificationAttentionPending(nodeId, request),
+        authorized: async (event) =>
+          event.conversationId !== undefined
+            ? !!event.templateId &&
+              authorizeConversation(event.userId, event.nodeId, event.templateId)
+            : authorizeNodeRequest(
+                event.userId,
+                event.nodeId,
+                'workbench.event.receive',
+                event,
+                event.attention?.workspaceId ?? event.workspaceId
+              ),
+        report: () => app.log.warn('Personal Agent event delivery failed')
+      }
     );
     app.addHook('onReady', async () => workWake.subscriptions.start());
-    app.addHook('preClose', async () => workWake.subscriptions.close());
+    app.addHook('preClose', async () => {
+      workWake.close();
+      await workWake.subscriptions.close();
+    });
     const hostedAutomations = conversationAutomations(
       conversationRuntime,
       (nodeId) =>
         nodeControl.nodeCapabilities(nodeId)?.automationExecution?.conversation === true &&
         nodeControl.automationConnection(nodeId) !== undefined
     );
+    const canVerifyWebhook = async (
+      scope: import('@myagentroam/server-core/automation-webhook-store').AutomationWebhookScope
+    ) => {
+      if (!isConversationAutomationScope(scope.workspaceId))
+        return resources.canUseScheduledWorkspace(
+          scope.ownerUserId,
+          scope.nodeId,
+          scope.workspaceId
+        );
+      const task = await automationStore.get(scope, scope.taskId);
+      return (
+        !!task?.conversation &&
+        !!task.sessionId &&
+        task.ownerUserId === scope.ownerUserId &&
+        authorizeConversation(scope.ownerUserId, scope.nodeId, task.conversation.templateId)
+      );
+    };
     registerAutomationRoutes({
       conversations: {
         ...hostedAutomations,
@@ -940,14 +1023,7 @@ export async function composeServerApplication(
       webhooks: {
         store: new AutomationWebhookStore(mysqlPool, runtimeCredentialHmacKey, now),
         deliver: async (scope, delivery) => {
-          if (
-            delivery.verificationOnly &&
-            !(await resources.canUseScheduledWorkspace(
-              scope.ownerUserId,
-              scope.nodeId,
-              scope.workspaceId
-            ))
-          )
+          if (delivery.verificationOnly && !(await canVerifyWebhook(scope)))
             throw Object.assign(new Error('AUTOMATION_WEBHOOK_DISABLED'), {
               code: 'AUTOMATION_WEBHOOK_DISABLED'
             });

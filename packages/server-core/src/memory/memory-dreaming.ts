@@ -1,5 +1,6 @@
+import { AgentError, recoverModelStream } from '@myagentroam/agent';
 import type { MemoryModel } from './memory-model.js';
-import { applyMemoryPatch, summaryLimit } from './memory-patch.js';
+import { applyMemoryPatch, MemoryPatchError, summaryLimit } from './memory-patch.js';
 import { cueLimits, resolveDream, type MemoryDreamBatch } from './memory-cues.js';
 
 type MemoryReasoningEffort = import('@myagentroam/protocol').MemoryConfiguration['reasoningEffort'];
@@ -52,20 +53,56 @@ For nonempty current use Update File. This example preserves a project fact whil
 +Communication preferences:
 +Prefers short explanations with one example.
 *** End Patch
-Use exact complete lines; prefix unchanged context lines with a space for unique matches. Use bare @@ for each edit in order. Even for full rewrites or clearing, explicitly remove all old lines with -. No Delete File, moves, or raw replacement.`;
+Use exact complete lines; prefix unchanged context lines with a space for unique matches. Start ordered hunks with @@ or @@ <context line> to search after that line, never line numbers. Prefix additions with + and deletions with -. Pure insertions require unchanged context in the hunk body. Even for full rewrites or clearing, explicitly remove all old lines with -. No Delete File, moves, or raw replacement.`;
 
 /** Extract and review first. Only newly evidenced profile changes may trigger an automatic patch. */
 export class MemoryDreaming {
   constructor(private readonly model: Pick<MemoryModel, 'generate'>) {}
-  async #call(
+  // A stage shares one attempt budget across transport recovery and output repair.
+  // Never restart extraction for a bad summary or include the rejected patch in feedback.
+  async #call<T>(
     user: number,
     modelId: string,
     signal: AbortSignal,
     data: unknown,
     stage: 'extract' | 'profile' | 'manual',
-    effort: MemoryReasoningEffort
+    effort: MemoryReasoningEffort,
+    validate: (value: unknown) => T
+  ): Promise<T> {
+    const maxAttempts = 3;
+    let feedback = '';
+    for (let attempts = 1; ; attempts++) {
+      signal.throwIfAborted();
+      try {
+        const value = await this.#generate(user, modelId, signal, data, stage, effort, feedback);
+        signal.throwIfAborted();
+        return validate(value);
+      } catch (error) {
+        signal.throwIfAborted();
+        const failure =
+          stage !== 'extract' &&
+          error instanceof AgentError &&
+          error.code === 'MAR_AGENT_MODEL_PROTOCOL_ERROR' &&
+          error.details?.reason === 'INVALID_TOOL_CALL'
+            ? new MemoryPatchError('MEMORY_PATCH_RESPONSE')
+            : error;
+        if (attempts >= maxAttempts) throw failure;
+        if (failure instanceof MemoryPatchError) {
+          feedback = ` Previous attempt rejected. Regenerate from current. ${failure.feedback}`;
+        } else if (!(await recoverModelStream(error, { attempts, maxAttempts }, signal)))
+          throw error;
+      }
+    }
+  }
+  async #generate(
+    user: number,
+    modelId: string,
+    signal: AbortSignal,
+    data: unknown,
+    stage: 'extract' | 'profile' | 'manual',
+    effort: MemoryReasoningEffort,
+    feedback: string
   ) {
-    signal.throwIfAborted();
     const extracting = stage === 'extract';
     const submit = extracting ? 'submit_cues' : 'submit_patch';
     const properties = extracting
@@ -80,7 +117,7 @@ export class MemoryDreaming {
     const result = await this.model.generate(user, modelId, {
       signal,
       ...(effort ? { reasoningEffort: effort } : {}),
-      system: `${base} ${instruction}`,
+      system: `${base} ${instruction}${feedback}`,
       messages: [{ role: 'user', content: JSON.stringify(data) }],
       tools: [
         {
@@ -96,7 +133,10 @@ export class MemoryDreaming {
       ]
     });
     const calls = result?.toolCalls;
-    if (calls?.length !== 1 || calls[0]?.name !== submit) throw new Error('MEMORY_INVALID_RESULT');
+    if (calls?.length !== 1 || calls[0]?.name !== submit) {
+      if (!extracting) throw new MemoryPatchError('MEMORY_PATCH_RESPONSE');
+      throw new Error('MEMORY_INVALID_RESULT');
+    }
     return calls[0].arguments;
   }
   async revise(
@@ -107,9 +147,8 @@ export class MemoryDreaming {
     request: string,
     effort: MemoryReasoningEffort
   ) {
-    return applyMemoryPatch(
-      current,
-      await this.#call(user, model, signal, { current, request }, 'manual', effort)
+    return this.#call(user, model, signal, { current, request }, 'manual', effort, (raw) =>
+      applyMemoryPatch(current, raw)
     );
   }
   async learn(
@@ -137,9 +176,14 @@ export class MemoryDreaming {
         occurredAt
       }))
     };
-    const { profile, ...changes } = resolveDream(
-      await this.#call(user, model, signal, data, 'extract', effort),
-      batch
+    const { profile, ...changes } = await this.#call(
+      user,
+      model,
+      signal,
+      data,
+      'extract',
+      effort,
+      (raw) => resolveDream(raw, batch)
     );
     // Several facts can cite the same long message. Send each user excerpt once, never the old candidates.
     const evidence = [...new Set(profile.flatMap((c) => c.evidence))].map((number) => ({
@@ -147,9 +191,14 @@ export class MemoryDreaming {
       text: batch.messages[number - 1]!.text
     }));
     const summary = profile.length
-      ? applyMemoryPatch(
-          current,
-          await this.#call(user, model, signal, { current, profile, evidence }, 'profile', effort)
+      ? await this.#call(
+          user,
+          model,
+          signal,
+          { current, profile, evidence },
+          'profile',
+          effort,
+          (raw) => applyMemoryPatch(current, raw)
         )
       : null;
     return { ...changes, summary };

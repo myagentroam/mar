@@ -34,7 +34,7 @@ for (const theme of ['light', 'dark']) {
           {
             id: 'render-failed',
             query: 'preview-state=render-failed',
-            copy: /unable to preview this file/i,
+            copy: /the image could not be loaded/i,
             action: 'Download file',
             signal: 'download'
           },
@@ -64,6 +64,8 @@ for (const theme of ['light', 'dark']) {
           const state = page.locator('.file-preview-state');
           await expect(state.locator('p')).toHaveText(scene.copy);
           const action = state.getByRole('button', { name: scene.action, exact: true });
+          if (scene.id === 'render-failed')
+            await expectInlineRetry(state.getByRole('button', { name: 'Retry' }));
           if (scene.signal === 'retry') await expectInlineRetry(action);
           else await expectNeutralAction(action);
           await expect(page.locator('.mar-ui-message')).toHaveCount(0);

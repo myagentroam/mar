@@ -317,7 +317,8 @@ function contrast(first: string, second: string) {
 for (const [name, theme, width] of [
   ['light', 'daylight', 1280],
   ['dark', 'dark', 1280],
-  ['mobile', 'daylight', 390]
+  ['mobile', 'daylight', 390],
+  ['narrow', 'dark', 320]
 ] as const) {
   test(`Conversation Markdown reading hierarchy: ${name}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
@@ -330,7 +331,7 @@ for (const [name, theme, width] of [
     await expect(file).toHaveCSS('text-decoration-line', 'underline');
     const emphasis = reply.locator(':scope > p > strong');
     await expect(emphasis).toHaveText(['待办任务筛选', '筛选结果保留原始顺序。']);
-    await expect(emphasis.first()).toHaveCSS('font-weight', '700');
+    await expect(emphasis.first()).toHaveCSS('font-weight', '600');
     await expect(emphasis.first()).toHaveCSS('font-synthesis-weight', 'auto');
     const inlineCode = reply.locator('p > code').filter({ hasText: /^title$/u });
     const inline = await inlineCode.evaluate((element) => {
@@ -350,6 +351,17 @@ for (const [name, theme, width] of [
     await expect(heading).toHaveCSS('font-synthesis-weight', 'auto');
     const titleColor = await heading.evaluate((node) => getComputedStyle(node).color);
     const dark = theme === 'dark';
+    const checked = reply.getByRole('checkbox', { name: '单元测试通过' });
+    await expect(checked).toBeChecked();
+    await expect(reply.locator('.task-list-item strong')).toHaveCSS('font-weight', '600');
+    await expect(reply.getByRole('checkbox', { name: '真机验证' })).not.toBeChecked();
+    await expect(checked).toHaveCSS(
+      'accent-color',
+      await emphasis.first().evaluate((el) => getComputedStyle(el).color)
+    );
+    await expect(reply.getByRole('heading', { name: '检查清单' })).toHaveCSS('font-weight', '600');
+    await expect(inlineCode).toHaveCSS('font-size', '13px');
+    await expect(reply.locator('pre code.language-Text')).toHaveCSS('font-size', '13px');
     expect(resolvedColorToHex(titleColor)).toBe(dark ? '#edf1f6' : '#15243b');
     expect(contrast(titleColor, inline.canvas)).toBeGreaterThanOrEqual(4.5);
     for (const node of await emphasis.all()) {
@@ -399,9 +411,22 @@ for (const [name, theme, width] of [
     expect(spacing.before).toBeGreaterThan(spacing.after);
     await expect(file.locator('code')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const quote = reply.locator(':scope > blockquote').filter({ hasText: '只读取任务列表' });
+    await expect(quote).toHaveCSS('font-size', '13px');
     await expect(quote).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 
     const table = reply.getByRole('table');
+    const header = table.getByRole('columnheader').first();
+    await expect(header).toHaveCSS('font-weight', '600');
+    await expect(header).toHaveCSS('font-size', '13px');
+    await expect(table.getByRole('cell').first()).toHaveCSS('font-size', '13px');
+    await expect(table.locator('tbody tr').nth(1)).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)'
+    );
+    const tableCode = table.locator('code').first();
+    await expect(tableCode).toHaveCSS('font-size', '13px');
+    await expect(tableCode).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(tableCode).toHaveCSS('padding', '0px');
     const styles = await table.evaluate((element) => {
       const head = getComputedStyle(element.querySelector('th')!);
       const canvas = getComputedStyle(element.closest('main')!).backgroundColor;
@@ -423,7 +448,12 @@ for (const [name, theme, width] of [
       expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
     }
     expect(styles.pageFits).toBe(true);
-    if (name === 'mobile') expect(styles.scrolls).toBe(true);
+    if (name === 'narrow') {
+      expect(styles.scrolls).toBe(true);
+      await table.evaluate((element) => (element.scrollLeft = element.scrollWidth));
+      expect(await table.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      await table.evaluate((element) => (element.scrollLeft = 0));
+    }
 
     const widths = await reply.evaluate((element) => {
       const widthOf = (child: Element | null) => child?.getBoundingClientRect().width;
@@ -475,6 +505,10 @@ test('Conversation Markdown table and inline code follow the applied custom them
   );
   await expect(header).not.toHaveCSS('background-color', previous);
   await expect(emphasis).not.toHaveCSS('color', originalColor);
+  await expect(page.getByRole('checkbox', { name: '单元测试通过' })).toHaveCSS(
+    'accent-color',
+    await emphasis.evaluate((el) => getComputedStyle(el).color)
+  );
   const inlineCode = page.locator('.assistant_message p > code').filter({ hasText: /^title$/u });
   const fill = await inlineCode.evaluate((element) => getComputedStyle(element).backgroundColor);
   expect(resolvedColorToHex(fill)).toBe('#cbded7');

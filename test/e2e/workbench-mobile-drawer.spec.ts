@@ -1262,7 +1262,14 @@ test.describe('Touch image preview', () => {
     const before = (await image.boundingBox())!;
     const toolbarGap = (await pan.boundingBox())!.y - (before.y + before.height);
     expect(toolbarGap).toBeGreaterThanOrEqual(0);
-    expect(toolbarGap).toBeLessThanOrEqual(8);
+    const dock = (await dialog.locator('.workspace-file-mobile-actions').boundingBox())!;
+    expect(dock.x + dock.width).toBeCloseTo(390 - 12, 1);
+    expect(dock.y + dock.height).toBeCloseTo(844 - 12, 1);
+    const toggle = dialog.getByRole('button', { name: /file toolbar$/u });
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await pan.tap();
     const menu = page.getByRole('menu', { name: 'Pan image', exact: true });
     await expect(menu.getByRole('menuitem', { name: 'Pan up', exact: true })).toBeDisabled();
@@ -1345,9 +1352,9 @@ for (const source of ['conversation', 'attachment']) {
       const initialState = await page.evaluate(() => history.state);
       await page.getByRole('button', { name: 'Open image preview', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Sample image', exact: true });
-      const surface = dialog.locator('.attachment-preview-dialog');
+      const surface = dialog.locator('.file-preview-surface');
       await surface.evaluate((el: HTMLElement) =>
-        el.style.setProperty('--mar-ui-dialog-surface', '#173b4a')
+        el.style.setProperty('--mar-control-bg-color-overlay', '#173b4a')
       );
       await expect(surface).toHaveCSS('background-color', 'rgb(23, 59, 74)');
       const image = dialog.getByRole('img', { name: 'Sample image', exact: true });
@@ -1355,28 +1362,22 @@ for (const source of ['conversation', 'attachment']) {
       await expect
         .poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth))
         .toBeGreaterThan(0);
-      await expect(surface).toHaveCSS('width', '960px');
-      await expect(surface).toHaveCSS('height', '760px');
-      await expect.poll(async () => Math.round((await surface.boundingBox())!.y)).toBe(160);
+      await expect(surface).toHaveCSS('width', '1440px');
+      await expect(surface).toHaveCSS('height', '960px');
+      await expect.poll(async () => Math.round((await surface.boundingBox())!.y)).toBe(60);
       const bounds = (await surface.boundingBox())!;
-      expect(bounds.x).toBeCloseTo(480, 0);
-      expect(bounds.y).toBeCloseTo(160, 0);
+      expect(bounds.x).toBeCloseTo(240, 0);
+      expect(bounds.y).toBeCloseTo(60, 0);
 
       const assertImageFits = async () => {
         const sizes = await image.evaluate((el) => {
           const img = el as HTMLImageElement;
-          const body = img.closest('.mar-ui-dialog__body')!;
-          const controlsHeight = body.querySelector<HTMLElement>(
-            '.mar-image-preview-actions'
-          )!.offsetHeight;
+          const body = img.closest('.decoded-preview-image')!;
           const css = getComputedStyle(body);
           const width =
             body.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
           const height =
-            body.clientHeight -
-            parseFloat(css.paddingTop) -
-            parseFloat(css.paddingBottom) -
-            controlsHeight;
+            body.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
           const bounds = img.getBoundingClientRect();
           return {
             width,

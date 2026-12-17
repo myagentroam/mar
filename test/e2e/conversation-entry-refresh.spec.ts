@@ -63,18 +63,39 @@ for (const [width, theme, createColor] of [
       activity: { status: 'IDLE', version: 0, updatedAt: 0 }
     };
     let revision = 0;
+    let bound = false;
+    let autoHandle = false;
+    let autoRevision = 0;
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/api/personal-agent') {
         if (route.request().method() === 'PUT') {
-          expect(route.request().postDataJSON()).toEqual({
-            revision,
-            target: revision === 0 ? { nodeId: 'node', conversationId: 'chat' } : null
-          });
-          revision++;
+          const body = route.request().postDataJSON();
+          if (Object.hasOwn(body, 'autoHandle')) {
+            expect(body).toEqual({
+              revision,
+              target: { nodeId: 'node', conversationId: 'chat' },
+              autoHandle: !autoHandle,
+              autoRevision
+            });
+            autoHandle = body.autoHandle;
+            autoRevision++;
+          } else {
+            expect(body).toEqual({
+              revision,
+              target: bound ? null : { nodeId: 'node', conversationId: 'chat' }
+            });
+            const nextBound = body.target !== null;
+            if (bound && !nextBound && autoHandle) {
+              autoHandle = false;
+              autoRevision++;
+            }
+            bound = nextBound;
+            revision++;
+          }
         }
         return route.fulfill({
-          json: { revision, bound: revision === 1, item: revision === 1 ? chat : null }
+          json: { revision, autoHandle, autoRevision, bound, item: bound ? chat : null }
         });
       }
       if (path === '/api/conversations' || path === '/api/conversation-projects')
@@ -121,10 +142,51 @@ for (const [width, theme, createColor] of [
         await expect(
           history.getByRole('button', { name: 'Personal Agent · ' + chat.title, exact: true })
         ).toBeVisible();
+
+        await row.hover();
+        await more.click();
+        const enable = page.getByRole('menuitem', {
+          name: 'Enable automatic handling',
+          exact: true
+        });
+        await expect(enable).toBeVisible();
+        await expect(enable.locator('[data-mar-icon="agent-session"]')).toBeVisible();
+        const enableBox = await enable.boundingBox();
+        expect(enableBox!.x).toBeGreaterThanOrEqual(0);
+        expect(enableBox!.x + enableBox!.width).toBeLessThanOrEqual(width);
+        await enable.click();
+        const confirmation = page.locator('.mar-message-box');
+        await expect(confirmation).toContainText(
+          'Work approvals, questions, urgent alerts, and review requests'
+        );
+        await expect(confirmation).toContainText('model credits');
+        await expect(confirmation).toContainText('explicit rules');
+        await page.getByRole('button', { name: 'Enable automatic handling', exact: true }).click();
+        expect({ revision, autoHandle, autoRevision }).toEqual({
+          revision: 1,
+          autoHandle: true,
+          autoRevision: 1
+        });
+
+        await row.hover();
+        await more.click();
+        const disable = page.getByRole('menuitem', {
+          name: 'Disable automatic handling',
+          exact: true
+        });
+        await expect(disable).toBeVisible();
+        await expect(disable.locator('[data-mar-icon="agent-session-off"]')).toBeVisible();
+        await disable.click();
+        expect({ revision, autoHandle, autoRevision }).toEqual({
+          revision: 1,
+          autoHandle: false,
+          autoRevision: 2
+        });
       }
       await expect(history.locator('.history-open').filter({ hasText: 'Research' })).toHaveCount(1);
     }
     expect(revision).toBe(2);
+    expect(autoRevision).toBe(2);
   });
   test(`An unavailable Personal Agent can be removed without exposing its previous title at ${width}px`, async ({
     page
@@ -181,6 +243,9 @@ for (const [width, theme, createColor] of [
     const action = await more.boundingBox();
     expect(Math.abs(box!.y + box!.height / 2 - action!.y - action!.height / 2)).toBeLessThan(1);
     await more.click({ timeout: 3000 });
+    await expect(
+      page.getByRole('menuitem', { name: 'Enable automatic handling', exact: true })
+    ).toHaveCount(0);
     const remove = page.getByRole('menuitem', { name: 'Remove Personal Agent' });
     await expect(remove.locator('[data-mar-icon="agent-session-off"]')).toBeVisible();
     await remove.click();
@@ -697,6 +762,33 @@ async function refreshCatalog(page: Page, f: Awaited<ReturnType<typeof openEntry
   if (!f.state.failCatalog) await expect.poll(f.modelReads).toBe(modelReads + 1);
   await expect(f.modelControl).not.toHaveAttribute('aria-busy', 'true');
 }
+
+test('Hosted attachment paste discards a late clipboard read after switching templates', async ({
+  page
+}) => {
+  const f = await openEntry(page);
+  const editor = page.locator('.conversation-create-panel textarea');
+  const attachment = page.getByText(/^pasted-text-.*\.txt$/);
+  const read = await page.evaluateHandle(() => {
+    let resolve!: (text: string) => void;
+    navigator.clipboard.readText = () => new Promise<string>((done) => (resolve = done));
+    return () => resolve('short text');
+  });
+  await editor.fill('Keep this draft');
+  await editor.press('Control+Alt+KeyV');
+  f.state.alternateAvailable = true;
+  await refreshCatalog(page, f);
+  await page.getByRole('menuitem', { name: alternate.name, exact: true }).click();
+  await expect(page.locator('.conversation-template-trigger')).toHaveText(alternate.name);
+  await read.evaluate((resolve) => resolve());
+  await expect(attachment).toHaveCount(0);
+
+  await editor.press('Control+Alt+KeyV');
+  await read.evaluate((resolve) => resolve());
+  await expect(attachment).toBeVisible();
+  await expect(editor).toHaveValue('Keep this draft');
+  expect(f.creations).toHaveLength(0);
+});
 
 async function sendDraft(page: Page, f: Awaited<ReturnType<typeof openEntry>>) {
   await page.keyboard.press('Escape');

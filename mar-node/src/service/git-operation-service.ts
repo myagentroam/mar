@@ -29,7 +29,11 @@ export class GitOperationService {
       throw new Error('USER_AUTHORIZATION_REQUIRED');
     const workspace = await this.options.workspace(input);
     if (workspace?.preserveGitConfig === true) return next(input);
-    if (workspace === undefined && operation !== 'terminal.open')
+    if (
+      workspace === undefined &&
+      operation !== 'terminal.open' &&
+      operation !== 'terminal.command.open'
+    )
       throw new Error('WORKSPACE_NOT_FOUND');
     const parsed = personalGitRuntimeSchema.safeParse(gitConfiguration);
     if (!parsed.success) throw new Error('GIT_CONFIGURATION_INVALID');

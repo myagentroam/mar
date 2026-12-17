@@ -7,6 +7,7 @@ import {
   type AvailableToolResultResource,
   type ToolResultExtension
 } from '../tools/result-extensions.js';
+import { forEachTransactionFile } from './store/jsonl/transaction-files.js';
 import type { SessionRecord } from './store/types.js';
 
 const REF = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
@@ -165,20 +166,24 @@ export function toolResourcePruneGuard(directory: string) {
   let checked = 0;
   let earliest = Infinity;
   return async (newestFirst: readonly SessionRecord[], boundary: number) => {
+    const pending: string[] = [];
     while (checked < newestFirst.length) {
       for (const { resourceRef } of recordToolResources(newestFirst[checked++]!)) {
         if (seen.has(resourceRef)) continue;
         seen.add(resourceRef);
-        const locator = await readToolResourceLocator(
-          join(folder, `${resourceRef}.json`),
-          resourceRef,
-          loadIndex
-        );
-        if (!locator) throw resourceError('NOT_FOUND', 'Tool resource is unavailable.');
-        earliest = Math.min(earliest, locator.sequence);
-        for (const sequence of locator.bodySequences ?? []) earliest = Math.min(earliest, sequence);
+        pending.push(resourceRef);
       }
     }
+    await forEachTransactionFile(pending, async (resourceRef) => {
+      const locator = await readToolResourceLocator(
+        join(folder, `${resourceRef}.json`),
+        resourceRef,
+        loadIndex
+      );
+      if (!locator) throw resourceError('NOT_FOUND', 'Tool resource is unavailable.');
+      earliest = Math.min(earliest, locator.sequence);
+      for (const sequence of locator.bodySequences ?? []) earliest = Math.min(earliest, sequence);
+    });
     return earliest >= boundary;
   };
 }

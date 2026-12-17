@@ -35,11 +35,22 @@ export async function pauseConversationTasks(
   if (!targets.length) return;
   await connection.execute(
     `UPDATE workspace_automations SET enabled=0,next_run_at=NULL,revision=revision+1,
-    session_id=IF(?,NULL,session_id) WHERE node_id=? AND workspace_id=? AND owner_user_id=? AND session_id=?`,
-    [deleted, ...address]
+    webhook_enabled=IF(?,0,webhook_enabled),webhook_generation=webhook_generation+?,session_id=IF(?,NULL,session_id) WHERE node_id=? AND workspace_id=? AND owner_user_id=? AND session_id=?`,
+    [deleted, Number(deleted), deleted, ...address]
+  );
+  const ids = targets.map((t) => t['id']);
+  const marks = ids.map(() => '?').join(',');
+  if (deleted)
+    await connection.execute(
+      `DELETE FROM automation_webhook_secrets WHERE task_id IN (${marks})`,
+      ids
+    );
+  await connection.execute(
+    `DELETE FROM workspace_automation_runs WHERE task_id IN (${marks}) AND webhook_channel IS NOT NULL AND status='CLAIMED'`,
+    ids
   );
   await connection.execute(
-    `UPDATE workspace_automation_runs SET status='SKIPPED',code='SCHEDULE_TASK_CHANGED' WHERE task_id IN (${targets.map(() => '?').join(',')}) AND status IN ('CLAIMED','WAITING')`,
-    targets.map((t) => t['id'])
+    `UPDATE workspace_automation_runs SET status='SKIPPED',code='SCHEDULE_TASK_CHANGED' WHERE task_id IN (${marks}) AND status IN ('CLAIMED','WAITING')`,
+    ids
   );
 }

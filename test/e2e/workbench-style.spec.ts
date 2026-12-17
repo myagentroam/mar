@@ -2367,15 +2367,17 @@ for (const theme of ['daylight', 'dark']) {
     await expect(retry).toHaveAttribute('aria-busy', 'true');
     release?.();
     const list = inspector.locator('.change-list');
-    await expect(list.locator('.change-path')).toHaveCount(200);
+    await expect(list.locator('.change-path')).toHaveCount(100);
     expect(reads).toBe(2);
     releaseFetch?.();
     await expect.poll(() => reads).toBe(3);
     await expect(
       inspector.getByRole('button', { name: 'Refresh Git changes', exact: true })
     ).toBeEnabled();
-    await list.locator('.change-append-state').scrollIntoViewIfNeeded();
-    await expect(list.locator('.change-path')).toHaveCount(205);
+    for (const count of [200, 205]) {
+      await list.locator('.change-append-state').scrollIntoViewIfNeeded();
+      await expect(list.locator('.change-path')).toHaveCount(count);
+    }
     expect(reads).toBe(3);
     await expect(inspector.getByRole('button', { name: 'Load more' })).toHaveCount(0);
   });

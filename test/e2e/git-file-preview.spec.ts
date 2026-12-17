@@ -591,6 +591,7 @@ for (const width of [1280, 390]) {
     test(`Git Changes and History open versioned image previews at ${width}px`, async ({
       page
     }, testInfo) => {
+      const imageResponse = Promise.withResolvers<void>();
       const hash = 'a'.repeat(40);
       const requests: URL[] = [];
       const image =
@@ -619,6 +620,7 @@ for (const width of [1280, 390]) {
           const content = path.includes('/git/commits/')
             ? image.replace('width="80"', 'width="64"')
             : image;
+          await imageResponse.promise;
           await route.fulfill({
             status: 206,
             contentType: 'image/svg+xml',
@@ -685,7 +687,20 @@ for (const width of [1280, 390]) {
       await expect(changedFile).toHaveAttribute('aria-label', /Preview/);
       await changedFile.click();
       const preview = page.locator('.file-binary-preview:visible');
+      const progress = page.locator('.decoded-preview-image [aria-busy="true"]');
+      try {
+        await expect(page.locator('.file-binary-preview')).toBeAttached();
+        await expect(progress).toBeVisible();
+        await expect(preview).toHaveCount(0);
+        await page.screenshot({
+          path: testInfo.outputPath('image-loading.png'),
+          animations: 'disabled'
+        });
+      } finally {
+        imageResponse.resolve();
+      }
       await expect(preview).toHaveAttribute('alt', 'art.svg');
+      await expect(progress).toHaveCount(0);
       await expect
         .poll(() => preview.evaluate((element) => (element as HTMLImageElement).naturalWidth))
         .toBe(80);
@@ -723,8 +738,9 @@ for (const width of [1280, 390]) {
         .click();
       const failure = page
         .getByRole('dialog', { name: 'deleted.svg file preview', exact: true })
-        .locator('.file-preview-state');
-      await expect(failure.getByRole('status')).toContainText('Unable to preview this file.');
+        .getByRole('alert');
+      await expect(failure).toContainText('The image could not be loaded.');
+      await expect(failure.getByRole('button', { name: 'Retry' })).toBeVisible();
       await expect(
         failure.getByRole('button', { name: 'Download file', exact: true })
       ).toBeVisible();

@@ -2070,6 +2070,9 @@ describe('MAR Agent Node Runner', () => {
     ).toBe(false);
     expect(profile?.capabilities).toContain('turn.start');
     expect(profile?.capabilities).not.toContain('goal');
+    expect(profile?.commands).toContainEqual(
+      expect.objectContaining({ id: 'prune', interaction: 'IMMEDIATE_ACTION' })
+    );
     expect(profile?.commands).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

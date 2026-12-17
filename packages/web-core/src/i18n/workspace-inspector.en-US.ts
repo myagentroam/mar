@@ -166,6 +166,31 @@ export const workspaceInspectorEnUS = {
     placeholder: 'Filter by name or path'
   },
   gitSync: {
+    action: 'Sync',
+    title: 'Sync Git repository?',
+    local: 'Already synced according to local records',
+    confirmPush:
+      'Fetch updates and push local commits to the upstream branch. Uncommitted files will not be pushed.',
+    confirmPull:
+      'Fetch updates, fast-forward this branch and update working files. A clean working tree is required.',
+    confirmMerge:
+      'Fetch updates, create a merge commit, update files and push. Sync stops if there are local changes or conflicts.',
+    result: {
+      current: 'This branch is up to date',
+      merged: 'Merged and pushed changes',
+      pulled: 'Pulled {count} commit | Pulled {count} commits',
+      pushed: 'Pushed {count} commit | Pushed {count} commits',
+      changed: 'The branch, upstream or sync scope changed. Review and confirm again.',
+      busy: 'Another Git operation is in progress. Try again later.',
+      dirty: 'Commit or stash local changes and handle untracked files first.',
+      conflict: 'Merge conflict. Working files were not changed. Resolve manually.',
+      unsupported: 'Git on the Node cannot merge safely. Upgrade Git or merge manually.',
+      fetchFailed: 'Fetch failed. Check the network and Git credentials.',
+      mergeFailed: 'Could not merge or fast-forward. Check your Git identity and repository state.',
+      pushFailed: 'Push not confirmed. Check the remote and your push access.',
+      mergedPushFailed: 'Local merge saved. Push not confirmed. Check the remote before retrying.',
+      unknown: 'Sync result unknown. Check local and remote state before retrying.'
+    },
     description:
       '{upstream}: {behind} incoming commits, {ahead} outgoing commits (locally known upstream state)',
     fetchFailed: 'Could not update remotes; showing local records'

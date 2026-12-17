@@ -511,6 +511,128 @@ for (const pin of ['selection', 'focus'] as const) {
   });
 }
 
+for (const { name, heights, edges, expected } of [
+  {
+    name: 'adjacent rows',
+    heights: [96, 32],
+    edges: [768, 640, 720, 736],
+    expected: [12, 10, 10, 11]
+  },
+  // Row 16 releases 32px into rows 0..15, so each now estimates 66px.
+  {
+    name: 'previously adjusted rows',
+    heights: [98, 34, 66, 66, 66, 66, 32],
+    edges: [1088, 1024, 660, 750, 758],
+    expected: [17, 15, 10, 10, 11]
+  },
+  {
+    name: 'separated rows',
+    heights: [64, 32, 64, 96],
+    edges: [896, 640, 736, 800, 896],
+    expected: [14, 10, 12, 13, 14]
+  }
+]) {
+  test(`Opposite virtual row errors still update the internal row boundary: ${name}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    // Reseed estimates at a new width before bringing the unseen rows into overscan.
+    await page.addStyleTag({
+      content: `
+    .conversation-timeline { width: 80% !important; max-width: none !important; }
+    [data-window-block] { height: 64px; overflow: hidden; }
+    ${heights.map((height, i) => `[data-window-block]:has([data-entry-key$=":live-${10 + i}"]) { height: ${height}px; }`).join(' ')}
+  `
+    });
+    const firstRows = await region.evaluate(async (el, edges) => {
+      const timeline = el.querySelector('.conversation-timeline')!;
+      const settle = async () => {
+        for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      };
+      await settle();
+      const rows = [];
+      // The leading overscan edge is two viewport heights above the reader.
+      for (const edge of edges) {
+        const top = el.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
+        el.scrollTop += edge + 2 * el.clientHeight - top;
+        await settle();
+        rows.push(timeline.querySelector<HTMLElement>('[data-entry-key]')?.dataset.entryKey);
+      }
+      return rows;
+    }, edges);
+    expect(firstRows).toEqual(expected.map((i) => `previous-session:live-${i}`));
+  });
+}
+
+for (const [height, reverseAtTop] of [
+  [900, false],
+  [9000, false],
+  [600, true]
+] as const) {
+  test(`Upward reading past tall virtual rows preserves the reader: height=${height}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    await page.addStyleTag({
+      content: (reverseAtTop ? [72, 60, 48, 36] : [240, 228, 216, 204])
+        .map((i) => `[data-entry-key$=":live-${i}"] {height: ${height}px}`)
+        .join(' ')
+    });
+    await wheelToTop(page);
+    await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
+    const metrics = await region.evaluate(async (el, reverseAtTop) => {
+      el.scrollTop = el.scrollHeight * (reverseAtTop ? 0.2 : 0.54);
+      const frame = () => new Promise(requestAnimationFrame);
+      for (let i = 0; i < 6; i++) await frame();
+      const thumb = () => (el.clientHeight * el.scrollTop) / el.scrollHeight;
+      let reached = false;
+      let prev = thumb(),
+        reverse = 0,
+        jump = 0,
+        blank = 0;
+      for (let i = 0; i < (reverseAtTop ? 125 : 96); i++) {
+        const step = reverseAtTop
+          ? reached
+            ? -100
+            : Math.min(100, el.scrollTop)
+          : i < 88
+            ? 80
+            : 0;
+        const bounds = el.getBoundingClientRect();
+        const row = document
+          .elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+          ?.closest('[data-window-block]');
+        const y = row?.getBoundingClientRect().top;
+        el.scrollTop -= step;
+        await frame();
+        const now = thumb();
+        reverse = Math.max(reverse, reached ? prev - now : now - prev);
+        if (el.scrollTop === 0) reached = true;
+        prev = now;
+        if (row?.isConnected && y !== undefined)
+          jump = Math.max(jump, Math.abs(row.getBoundingClientRect().top - y - step));
+        else blank++;
+      }
+      return { reverse, jump, blank, reached };
+    }, reverseAtTop);
+    // A row larger than the remaining estimate budget must still preserve the reader.
+    expect(metrics.blank).toBe(0);
+    expect(metrics.jump).toBeLessThanOrEqual(1);
+    if (reverseAtTop) {
+      expect(metrics.reached).toBe(true);
+      expect(metrics.reverse).toBe(0);
+    } else if (height === 900) expect(metrics.reverse).toBeLessThan(0.1);
+  });
+}
+
 test('Window measurement keeps the reading position when a row above grows and shrinks', async ({
   page
 }) => {

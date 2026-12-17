@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
+import { openCliTerminal } from './cli-terminal.js';
+export { openCliTerminal };
 import { terminalCopySchema } from '@myagentroam/protocol';
 import { isAllowedOrigin } from './auth.js';
 import { sendError } from './http-errors.js';
@@ -98,15 +100,7 @@ export function registerMarctlRoutes(
           return sendError(reply, 400, 'SCP_OPEN_INVALID');
         if (!(await authorizedNode(user, nodeId)))
           return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
-        const opened = await nodeControl.requestNode(
-          nodeId,
-          'terminal.copy.open',
-          { copy: parsed.data },
-          user
-        );
-        const terminalId = (opened as { terminal?: { id?: unknown } } | null)?.terminal?.id;
-        if (typeof terminalId !== 'string' || terminalId.length === 0)
-          throw new Error('TERMINAL_OPEN_RESPONSE_INVALID');
+        const terminalId = await openCliTerminal(input, user, { nodeId, copy: parsed.data });
         return reply.code(201).send({ terminalId });
       } catch (error) {
         return onError(reply, error);
@@ -250,33 +244,12 @@ export function registerMarctlRoutes(
         return sendError(reply, 400, 'TERMINAL_OPEN_INVALID');
       if (!(await authorizedNode(user, nodeId)))
         return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
-      const result = await nodeControl.requestNode(
+      const terminalId = await openCliTerminal(input, user, {
         nodeId,
-        command === undefined ? 'terminal.open' : 'terminal.command.open',
-        {
-          rows,
-          cols,
-          ...(command === undefined ? {} : { command }),
-          secretEnvironment: {
-            ...(await input.secrets.resolve(user.userId, nodeId)),
-            ...(await userCredentials.environment(
-              user,
-              (await input.marctlServerUrlForNode?.(nodeId)) ?? publicOrigin
-            ))
-          }
-        },
-        user
-      );
-      const terminal =
-        result !== null && typeof result === 'object' && 'terminal' in result
-          ? result.terminal
-          : undefined;
-      const terminalId =
-        terminal !== null && typeof terminal === 'object' && 'id' in terminal
-          ? terminal.id
-          : undefined;
-      if (typeof terminalId !== 'string' || terminalId.length === 0)
-        throw new Error('TERMINAL_OPEN_RESPONSE_INVALID');
+        rows,
+        cols,
+        ...(command === undefined ? {} : { command })
+      });
       request.log.info({ event: 'marctl.terminal.open', nodeId }, 'marctl terminal opened');
       return reply.code(201).send({ terminalId });
     } catch (error) {

@@ -7,7 +7,7 @@ import {
   SESSION_SHARE_COOKIE
 } from '../../src/session-share-routes.js';
 import { SessionShares } from '../../src/session-shares.js';
-import { SessionChannelService } from '../../src/session-channel-service.js';
+import { InboundChannel } from '../../src/inbound-channel.js';
 import { hashOpaque } from '../../src/session-token.js';
 import { sessionShareStore } from './support/session-share-store.js';
 
@@ -43,7 +43,9 @@ async function fixture() {
   registerSessionShareRoutes({
     app,
     shares,
-    channels: new SessionChannelService({ submitMessage, interrupt, executeCommand: vi.fn() }),
+    channels: new InboundChannel({
+      sessions: { submitMessage, interrupt, executeCommand: vi.fn() }
+    }),
     nodeControl,
     issueFileStream,
     database: {

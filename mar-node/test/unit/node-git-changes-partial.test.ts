@@ -287,6 +287,7 @@ describe('Git Changes partial success', () => {
     });
     expect(result.repositories.find((group) => group.source === 'WORKTREE')?.tracking).toEqual({
       upstream: 'origin/main',
+      upstreamHead: await git(path, 'rev-parse', 'origin/main'),
       ahead: 1,
       behind: 1
     });

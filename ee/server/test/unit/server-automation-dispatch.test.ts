@@ -1,3 +1,8 @@
+import { openCliTerminal } from '@myagentroam/server-core/marctl-routes';
+import { acquireSandboxMarpa } from '../../../../mar-node/src/service/sandbox-marpa.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { writeFile, readFile } from 'node:fs/promises';
 import { ModelUsageGrants } from '@myagentroam/server-core/model-usage-grant';
 import { PersonalAgentService } from '@myagentroam/server-core/personal-agent-service';
 import { SessionInputService } from '@myagentroam/server-core/session-input-service';
@@ -106,6 +111,7 @@ test(
           readConversationItem: async () => null,
           conversationChange: async () => undefined,
           conversationActivity: async () => false,
+          clearConversationActivity: () => undefined,
           recentRuns: async () => true,
           recentRunDisconnected: async () => undefined,
           sessionGroupChanged: async () => undefined,
@@ -149,7 +155,19 @@ test(
           }
         }
       );
-      sockets.on('connection', (socket) => control!.attach(socket));
+      sockets.on('connection', (socket, req) => {
+        if (req.url === '/api/node/relay') return control!.attachNodeRelay(socket);
+        if (
+          req.url === '/api/relay/' + nodeId &&
+          req.headers.authorization?.startsWith('PersonalTerminal ')
+        )
+          return control!.attachPersonalTerminal(
+            socket,
+            nodeId,
+            req.headers.authorization.slice('PersonalTerminal '.length)
+          );
+        control!.attach(socket);
+      });
       const capabilities = {
         platform: 'linux' as const,
         architecture: 'x64',
@@ -158,6 +176,16 @@ test(
         codex: { available: true },
         claudeCode: { available: false }
       };
+      expect(
+        await control.notificationAttentionPending(nodeId, {
+          userId: 1,
+          workspaceId: 'w',
+          sessionId: 's',
+          runId: 'r',
+          kind: 'approval',
+          id: 'a'
+        })
+      ).toBeUndefined();
       const old = new WebSocket(`ws://127.0.0.1:${address.port}`);
       await once(old, 'open');
       old.send(JSON.stringify(createEnvelope('authenticate', { nodeId, credential })));
@@ -321,8 +349,27 @@ test(
         {
           authorizeConversation: async () => true,
           inputs,
-          nodes: async () => [],
-          workspaces: async () => [],
+          nodes: async () => [{ id: nodeId, name: 'Target', connected: true, canUseNode: true }],
+          openTerminal: async (user, target) => {
+            const terminalId = await openCliTerminal(
+              {
+                nodeControl: control!,
+                secrets: { resolve: () => ({ TARGET_NAME: 'fixture' }) },
+                userCredentials: { environment: async () => ({}) },
+                publicOrigin: undefined
+              },
+              user,
+              target
+            );
+            return control!.createTerminalTicket({
+              nodeId,
+              terminalId,
+              user,
+              cli: true,
+              delegated: true
+            });
+          },
+          workspaces: async () => [{ id: workspace.id }],
           requestNode: control.requestNode.bind(control),
           wake: () =>
             ({
@@ -388,9 +435,34 @@ test(
           }
         })
       ).resolves.toMatchObject({ sessionId: session.sessionId });
-      await expect(
-        pa.invoke('host', { ...from, command: { action: 'exec', ...target, content: 'echo ok' } })
-      ).resolves.toMatchObject({ exitCode: 0 });
+      const cli = await acquireSandboxMarpa(
+        root,
+        (command) => pa.invoke('host', { ...from, command }),
+        baseURL
+      );
+      const runRemote = async (...args: string[]) =>
+        promisify(execFile)(process.execPath, [cli.profile.command.source, ...args], {
+          cwd: root,
+          env: { ...process.env, MARPA_SOCKET: join(cli.profile.mount.source, 'relay.sock') },
+          timeout: 7000
+        });
+      try {
+        const reply = await runRemote(
+          'ssh',
+          'Target',
+          process.platform === 'win32' ? 'echo %TARGET_NAME%' : 'echo "$TARGET_NAME"'
+        );
+        expect(reply.stdout.trim()).toBe('fixture');
+        const bytes = Buffer.from([0, 1, 255]);
+        await writeFile(join(root, 'source.dat'), bytes);
+        const remote = nodeId + ':' + join(root, 'result.dat');
+        await runRemote('scp', 'source.dat', remote);
+        expect(await readFile(join(root, 'result.dat'))).toEqual(bytes);
+        await runRemote('scp', remote, 'download.dat');
+        expect(await readFile(join(root, 'download.dat'))).toEqual(bytes);
+      } finally {
+        await cli.close();
+      }
       const waitIdle = async () =>
         expect
           .poll(
@@ -404,6 +476,12 @@ test(
           )
           .toMatchObject({ runId: null, queuedCount: 0 });
       await waitIdle();
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'recent' } })
+      ).resolves.toMatchObject({
+        incompleteSources: 0,
+        sessions: expect.arrayContaining([expect.objectContaining(session)])
+      });
       const approvalId = randomUUID();
       steps = [
         { type: 'approval', id: approvalId, payload: { command: 'pwd' }, timeoutMs: 15000 },
@@ -456,6 +534,19 @@ test(
           })
         ).resolves.toMatchObject({ delivery: 'QUEUED' });
       steps = [{ type: 'failure' }];
+      const pending = () =>
+        control!.notificationAttentionPending(nodeId, {
+          kind: 'approval',
+          userId: 1,
+          workspaceId: workspace.id,
+          sessionId: session.sessionId,
+          runId: second.runId,
+          id: approvalId
+        });
+      expect(await pending()).toBe(true);
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'questions', ...session } })
+      ).resolves.toMatchObject({ runId: second.runId, requests: [] });
       const item = { ...session, runId: second.runId, approvalId };
       const event = {
         ...from,
@@ -471,6 +562,7 @@ test(
           command: { action: 'approval.decide', ...item, decision: 'approve' }
         })
       ).resolves.toMatchObject({ decision: 'APPROVED' });
+      expect(await pending()).toBe(false);
       // Failure delays the next FIFO item by 15s; the failed input must settle immediately.
       await expect.poll(() => signals.filter((id) => id === notifyId)).toEqual([notifyId]);
       expect(signals).toContain(watch);
@@ -489,24 +581,6 @@ test(
             command: { action: 'history', ...session, clientMessageId: id }
           })
         ).resolves.toMatchObject({ status: id === queued ? 'FAILED' : 'SUCCEEDED' });
-      const remote = { ...target, path: 'result.dat' };
-      const upload = async (
-        part: Extract<
-          import('@myagentroam/protocol').PersonalAgentCommand,
-          { action: 'upload' }
-        >['part']
-      ) => pa.invoke('host', { ...from, command: { action: 'upload', ...remote, part } });
-      const { uploadId } = (await upload({ kind: 'create', size: 3, overwrite: false })) as {
-        uploadId: string;
-      };
-      await upload({ kind: 'write', offset: 0, uploadId, bytes: 'AAH/' });
-      await upload({ kind: 'complete', uploadId });
-      await expect(
-        pa.invoke('host', {
-          ...from,
-          command: { action: 'download', ...remote, part: { offset: 0 } }
-        })
-      ).resolves.toMatchObject({ bytes: 'AAH/', next: null });
       steps = [{ type: 'long-running' }];
       await expect(
         pa.invoke('host', {
@@ -548,13 +622,24 @@ test(
       await expect(
         pa.invoke('host', {
           ...from,
-          command: { action: 'download', ...remote, part: { offset: 0 } }
+          command: {
+            action: 'terminal',
+            target: {
+              nodeId,
+              rows: 24,
+              cols: 80,
+              copy: { mode: 'read', path: join(root, 'result.dat') }
+            }
+          }
         })
       ).rejects.toThrow('NODE_ACCESS_DENIED');
       await expect(
         pa.invoke('host', {
           ...from,
-          command: { action: 'exec', ...target, content: 'echo blocked' }
+          command: {
+            action: 'terminal',
+            target: { nodeId, rows: 24, cols: 80, command: 'echo blocked' }
+          }
         })
       ).rejects.toThrow('NODE_ACCESS_DENIED');
     } finally {
@@ -562,7 +647,7 @@ test(
         if (node === undefined) database.close();
         else await node.stop();
       } finally {
-        control?.close();
+        await control?.close();
         for (const socket of sockets.clients) socket.terminate();
         await new Promise<void>((resolve) => sockets.close(() => resolve()));
         await rm(root, { recursive: true, force: true });

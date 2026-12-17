@@ -188,6 +188,7 @@ export const zhCN = {
       uploadComplete: '完成上传',
       uploadCancel: '取消上传',
       gitRestore: '还原 Git 变更',
+      gitSync: '同步 Git 仓库',
       gitConfig: '修改 Git 设置',
       terminalOpen: '打开终端',
       terminalClose: '关闭终端',

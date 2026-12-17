@@ -1,6 +1,6 @@
 ---
 title: Sending and Queuing Messages
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 <a id="messages-and-composer"></a>
@@ -34,7 +34,8 @@ When you return to a cached Workspace session, you can type or send as soon as i
 For `SESSION_INVALID`, refresh and reselect an available model before retrying.
 
 - In a personal Node session, press `Alt+↑/↓` (`Option+↑/↓` on macOS) in the message field to browse message bodies successfully sent in this browser. Up to 30 are kept and expire after 30 days without use. Recalling one replaces the current body without sending or restoring the replaced draft; current attachments, references, and skill tags remain. Signing out clears this local history.
-- Pasted content is plain text. Use `Ctrl/Command+Z` to undo the entire paste. At 100 lines or 10,000 characters, Composer adds the text as a TXT attachment and leaves the existing message body unchanged.
+- If a single paste contains at least 3,000 characters, Composer adds the text as a TXT attachment and leaves the message body unchanged. Remove the attachment if you do not need it. Shorter text is inserted as plain text. Press `Ctrl/Command+Z` to undo that insertion in one step.
+- On desktop, focus the message field in **Work** or **Chat** and press `Ctrl+Alt+V` to attach clipboard text as a TXT file, even if it has fewer than 3,000 characters. This keeps your message and selection intact and does not send the message. Allow clipboard access if your browser prompts you.
 - In a regular Workspace, the body and unsent attachments in each Composer pane are retained when switching sessions. Main and Aside, and different Workspaces, remain separate. Attachments are kept in the current page's memory; after a refresh or leaving the page, add them again. Completed uploads that have not been sent remain for one hour.
 - While a run is active, regular messages enter the queue and appear in the conversation only when execution starts. Drag a queue item's handle to reorder it. When multiple items are waiting, use the handle menu to **Move to top**, **Move up**, or **Move down**. Moving an item to the top does not send it immediately. While editing a queued item, press `Esc` to discard unsaved edits without stopping the run.
 - Select **Steer** to give a queued message priority. It sends normally if the session is idle. If a task is running, the message may add instructions or stop the current task before sending. Review the content first.

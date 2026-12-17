@@ -2677,6 +2677,174 @@ describe('Web Workbench notification state', () => {
     expect(state.notificationRevision.value).toBe(1);
   });
 
+  it('cancels a deferred preview after authoritative handling and never falls back to a late toast', async () => {
+    vi.useFakeTimers();
+    const now = 1_800_000_000_000;
+    vi.setSystemTime(now);
+    const entry = {
+      ...notification('handled-attention'),
+      kind: 'approval' as const,
+      createdAt: now,
+      updatedAt: now,
+      expiresAt: now + 86_400_000
+    };
+    const f = recoveryFixture([entry]);
+    f.active.target = undefined;
+    try {
+      f.state.projectServerMessage({
+        type: 'notification.preview',
+        notificationId: entry.id,
+        disposition: 'deferred',
+        deadline: now + 15_000,
+        expiresAt: entry.expiresAt
+      });
+      f.state.projectServerMessage({ type: 'notification.created', notification: entry });
+      await f.state.load();
+      expect(f.state.notificationRevision.value).toBe(0);
+
+      f.state.projectServerMessage({
+        type: 'notification.preview',
+        notificationId: entry.id,
+        disposition: 'suppress'
+      });
+      f.state.projectServerMessage({
+        type: 'notification.preview',
+        notificationId: entry.id,
+        disposition: 'deferred',
+        deadline: now + 15_000,
+        expiresAt: entry.expiresAt
+      });
+      f.state.projectServerMessage({ type: 'notification.created', notification: entry });
+      await f.state.load();
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(f.state.notificationRevision.value).toBe(0);
+      expect(f.state.hasUnreadSession('node-1', 'workspace-1', 'session-1')).toBe(true);
+    } finally {
+      f.state.dispose();
+    }
+  });
+
+  it.each([
+    [true, true],
+    [false, false],
+    [true, false],
+    [false, true]
+  ])('selects the deferred channel at display time (%s to %s)', async (initial, final) => {
+    vi.useFakeTimers();
+    let focused = initial;
+    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => focused });
+    const entry = { ...notification('switch'), kind: 'approval' as const };
+    const f = recoveryFixture([entry]);
+    f.active.target = undefined;
+    const system = vi.spyOn(f.state.systemNotifications, 'show').mockResolvedValue();
+    try {
+      f.state.projectServerMessage({
+        type: 'notification.preview',
+        notificationId: entry.id,
+        disposition: 'deferred',
+        deadline: Date.now() + 15000,
+        expiresAt: entry.expiresAt
+      });
+      f.state.projectServerMessage({ type: 'notification.created', notification: entry });
+      await f.state.load();
+      focused = final;
+      f.state.projectServerMessage({
+        type: 'notification.preview',
+        notificationId: entry.id,
+        disposition: 'show'
+      });
+      await vi.advanceTimersByTimeAsync(16000);
+      expect(f.state.notificationRevision.value).toBe(final ? 1 : 0);
+      expect(system).toHaveBeenCalledTimes(final ? 0 : 1);
+    } finally {
+      f.state.dispose();
+    }
+  });
+  it('shows a deferred preview only after the authoritative notification snapshot is confirmed', async () => {
+    vi.useFakeTimers();
+    const now = 1_800_000_000_000;
+    vi.setSystemTime(now);
+    const entry = {
+      ...notification('accepted-attention'),
+      kind: 'user-input' as const,
+      createdAt: now,
+      updatedAt: now,
+      expiresAt: now + 86_400_000
+    };
+    const f = recoveryFixture([entry]);
+    f.active.target = undefined;
+    let release!: () => void;
+    f.server.loadGate = () => new Promise<void>((resolve) => (release = resolve));
+    try {
+      f.state.projectServerMessage({
+        type: 'notification.preview',
+        notificationId: entry.id,
+        disposition: 'deferred',
+        deadline: now + 15_000,
+        expiresAt: entry.expiresAt
+      });
+      f.state.projectServerMessage({ type: 'notification.created', notification: entry });
+      await vi.waitFor(() => expect(release).toBeDefined());
+      f.state.projectServerMessage({
+        type: 'notification.preview',
+        notificationId: entry.id,
+        disposition: 'show'
+      });
+      expect(f.state.notificationRevision.value).toBe(0);
+      f.server.loadGate = undefined;
+      release();
+      await f.state.load();
+      expect(f.state.notificationRevision.value).toBe(1);
+    } finally {
+      f.server.loadGate = undefined;
+      release?.();
+      f.state.dispose();
+    }
+  });
+
+  it('cancels the preview deadline as soon as Server confirms the exact notification read', async () => {
+    vi.useFakeTimers();
+    const now = 1_800_000_000_000;
+    vi.setSystemTime(now);
+    const entry = {
+      ...notification('read-attention'),
+      kind: 'approval' as const,
+      createdAt: now,
+      updatedAt: now,
+      expiresAt: now + 86_400_000
+    };
+    const f = recoveryFixture([entry]);
+    f.active.target = undefined;
+    try {
+      f.state.projectServerMessage({
+        type: 'notification.preview',
+        notificationId: entry.id,
+        disposition: 'deferred',
+        deadline: now + 15_000,
+        expiresAt: entry.expiresAt
+      });
+      f.state.projectServerMessage({ type: 'notification.created', notification: entry });
+      await f.state.load();
+      expect(vi.getTimerCount()).toBe(1);
+
+      f.state.projectServerMessage({
+        type: 'notification.session-read',
+        nodeId: 'node-1',
+        workspaceId: 'workspace-1',
+        sessionId: 'session-1',
+        notificationIds: [entry.id],
+        readAt: now
+      });
+
+      expect(f.state.notifications.value.find((item) => item.id === entry.id)?.read).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(f.state.notificationRevision.value).toBe(0);
+    } finally {
+      f.state.dispose();
+    }
+  });
+
   it('projects target-read confirmations while retaining list refresh for individual reads and deletes', async () => {
     const one = notification('one');
     const two = notification('two', 'session-2');

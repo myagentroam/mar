@@ -257,6 +257,35 @@ describe('Hosted history selection during initial opening', () => {
       f.view.unmount();
     }
   });
+  it('reveals the selected branch once, including when its directory entry arrives late', async () => {
+    const f = await fixture();
+    const toggle = (name: string) =>
+      f.view
+        .findAll('button')
+        .find((node) => node.props.class === 'conversation-' + name + '-toggle')!;
+    try {
+      await trigger(toggle('ungrouped'), 'onClick');
+      await trigger(toggle('project-directory'), 'onClick');
+      f.workspace.selectConversation(second.nodeId, second.id);
+      await flushComponent();
+      expect(toggle('ungrouped').props['aria-expanded']).toBe(true);
+      expect(toggle('project-directory').props['aria-expanded']).toBe(false);
+      await trigger(toggle('ungrouped'), 'onClick');
+      f.workspace.rememberConversation({ ...second, title: 'Renamed', directoryVersion: 2 });
+      await flushComponent();
+      expect(toggle('ungrouped').props['aria-expanded']).toBe(false);
+      f.workspace.selectConversation(first.nodeId, 'late');
+      await flushComponent();
+      expect(toggle('ungrouped').props['aria-expanded']).toBe(false);
+      f.workspace.rememberConversation({ ...first, id: 'late', projectId: 'project' });
+      await flushComponent();
+      expect(toggle('project-directory').props['aria-expanded']).toBe(true);
+      expect(toggle('ungrouped').props['aria-expanded']).toBe(false);
+    } finally {
+      f.view.unmount();
+    }
+  });
+
   it('keeps ungrouped history reachable by collapsing a failed project list', async () => {
     const f = await fixture(false, 'projects');
     try {

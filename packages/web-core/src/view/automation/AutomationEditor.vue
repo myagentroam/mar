@@ -132,7 +132,7 @@ const node = computed(() => props.nodes.find((item) => item.id === form.nodeId))
 const canEditTarget = computed(() =>
   hosted ? !!form.sessionId : node.value?.connected === true && node.value.supported !== false
 );
-const webhookSupported = computed(() => node.value?.webhookSupported === true);
+const webhookSupported = computed(() => hosted || node.value?.webhookSupported === true);
 const canManageWebhook = computed(() => editing?.detail.mine !== false);
 const hourlySupported = computed(() => hosted || node.value?.hourlySupported === true);
 const targetReady = computed(() => canEditTarget.value && form.workspaceId !== '');
@@ -1061,7 +1061,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
           </section>
         </MarForm>
       </MarTabPane>
-      <MarTabPane v-if="!hosted" name="webhook" label="Webhook" class="editor-section">
+      <MarTabPane name="webhook" label="Webhook" class="editor-section">
         <AutomationWebhookSettings
           v-if="tab === 'webhook'"
           :client="client"
@@ -1069,7 +1069,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
           :supported="webhookSupported"
           :manageable="canManageWebhook"
           :enabled="form.webhookEnabled"
-          :context-supported="node?.webhookContextSupported === true"
+          :context-supported="hosted || node?.webhookContextSupported === true"
           v-model:context-enabled="form.webhookContextEnabled"
           :saving="!!pending"
           @create-draft="submit(true)"

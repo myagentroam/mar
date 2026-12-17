@@ -28,6 +28,7 @@ import {
   conversationIdInputSchema,
   conversationImageReadInputSchema,
   conversationMessageInputSchema,
+  conversationQueueCommandSchema,
   conversationModelOptionsSchema,
   conversationRollbackInputSchema,
   conversationRuntimeSnapshotSchema,
@@ -549,6 +550,32 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
       return databaseError(reply, error);
     }
   });
+  app.post<{ Params: { nodeId: string; conversationId: string }; Body: unknown }>(
+    '/api/nodes/:nodeId/conversations/:conversationId/queue',
+    async (request, reply) => {
+      const actor = writableActor(database, request, reply, publicOrigin);
+      if (!actor) return;
+      try {
+        const data = parseBodyWithPath(
+          conversationQueueCommandSchema,
+          { command: request.body },
+          { conversationId: request.params.conversationId }
+        );
+        const { template } = await authorizeConversationBinding(input, actor, request.params);
+        return reply.send(
+          await requestConversationNode(
+            nodeControl,
+            actor,
+            request.params.nodeId,
+            'conversation.runtime.queue',
+            { ...data, __sourceTemplateId: template.id }
+          )
+        );
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
   app.post<{ Params: { nodeId: string; conversationId: string }; Body: unknown }>(
     '/api/nodes/:nodeId/conversations/:conversationId/interrupt',
     async (request, reply) => {

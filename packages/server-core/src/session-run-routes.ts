@@ -32,10 +32,11 @@ import type {
 } from './session-run-contracts.js';
 import { runnerNameSchema, workspaceSessionCleanupResultSchema } from '@myagentroam/protocol';
 import type { MarctlServerUrlForNode, MarctlUserCredentials } from './marctl-user-credentials.js';
-import { SessionInputService } from './session-input-service.js';
+import {
+  SESSION_HISTORY_MUTATION_TIMEOUT_MS,
+  SessionInputService
+} from './session-input-service.js';
 import { prepareRunnerProfileContext } from './runner-profile-context.js';
-
-const SESSION_HISTORY_MUTATION_TIMEOUT_MS = 60_000;
 
 export function registerSessionRunRoutes(input: {
   readonly app: FastifyInstance;

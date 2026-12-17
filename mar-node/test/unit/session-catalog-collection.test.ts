@@ -1,3 +1,4 @@
+import { projectPreparedExecution } from '../../src/service/node-prepared-execution.js';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeDatabase, type NodeAgentSession } from '../../src/database.js';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
@@ -443,6 +444,80 @@ describe('Session Catalog collection', () => {
       expect(marctl.sessions.map(({ id }) => id)).toEqual(['child-active']);
       expect(marctl.sessions[0]).not.toHaveProperty('sessionGroup');
       expect(marctl.sessions[0]).not.toHaveProperty('runningCounts');
+    } finally {
+      f.database.close();
+    }
+  });
+
+  it('serves the Personal Agent directory from registered main sessions in activity order', async () => {
+    const f = fixture();
+    try {
+      const pinnedOld = f.create('workspace-a', 'pinned-old');
+      Object.assign(pinnedOld, {
+        customTitle: 'Project old',
+        lastActivityAt: 10,
+        pinOrder: 0
+      });
+      const recent = f.create('workspace-a', 'recent');
+      Object.assign(recent, { customTitle: 'Project recent', lastActivityAt: 20 });
+      const child = f.create('workspace-a', 'child');
+      Object.assign(child, {
+        customTitle: 'Project child',
+        lastActivityAt: 100,
+        parentSessionId: recent.id
+      });
+
+      const request = {
+        workspaceId: 'workspace-a',
+        registeredOnly: true,
+        view: 'personal-agent-directory',
+        sessionGroup: 'MAIN',
+        query: 'PROJECT',
+        limit: 1
+      };
+      const list = f.catalog.operations()['session.list']!;
+      await expect(
+        list(
+          projectPreparedExecution(
+            'session.list',
+            { ...request, __personalAgentRevision: 1 },
+            undefined,
+            undefined
+          )
+        )
+      ).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+      const result = (await list(
+        projectPreparedExecution(
+          'session.list',
+          request,
+          { dispatchHints: { personalAgentRevision: 1 } },
+          undefined
+        )
+      )) as {
+        view: string;
+        sort: string;
+        workspaceId: string;
+        sessions: { sessionId: string; title: string; lastActivityAt: number }[];
+        truncated: boolean;
+      };
+
+      expect(result).toEqual({
+        view: 'personal-agent-directory',
+        sort: 'activity',
+        workspaceId: 'workspace-a',
+        sessions: [
+          {
+            sessionId: recent.id,
+            title: 'Project recent',
+            runner: 'claude-code',
+            lastActivityAt: 20
+          }
+        ],
+        truncated: true
+      });
+      expect(f.discover).not.toHaveBeenCalled();
+      expect(f.cachedWorkspace).not.toHaveBeenCalled();
+      expect(child.id).not.toBe(result.sessions[0]?.sessionId);
     } finally {
       f.database.close();
     }

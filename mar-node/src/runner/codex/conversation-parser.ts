@@ -1507,7 +1507,7 @@ export function codexUserInputQuestions(value: unknown): readonly {
       nativeId: raw.id,
       prompt: compactRunnerText(raw.question, 5_000),
       options,
-      allowOther: raw.isOther === true
+      allowOther: options.length === 0 || raw.isOther === true
     };
   });
   if (questions.some((question) => question === undefined)) return [];

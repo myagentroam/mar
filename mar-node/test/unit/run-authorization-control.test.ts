@@ -68,7 +68,7 @@ describe('execution resource control', () => {
         userId: 1,
         conversationId: 'chat',
         revision: 1,
-        command: { action: 'exec', nodeId: 'n', workspaceId: 'w', content: 'pwd' }
+        command: { action: 'terminal', target: { nodeId: 'n', rows: 24, cols: 80, command: 'pwd' } }
       },
       new AbortController().signal
     );

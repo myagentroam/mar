@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { createLongTextAttachment } from '../../service/composer-paste-service.js';
+import { showMessage } from '../../service/message-feedback-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -57,6 +59,7 @@ defineExpose({ editorElement, focusAt, focus, replaceRange });
 const props = withDefaults(
   defineProps<{
     input: string;
+    attachmentTarget?: string | undefined;
     placeholder: string;
     working: boolean;
     workingBusy?: boolean;
@@ -109,9 +112,53 @@ function replaceBody(body: string): boolean {
   return true;
 }
 
+// Clipboard permission may resolve after a pane switch, submission, or another paste.
+let pasteRequest = 0;
+watch([() => props.attachmentTarget, draftLocked], () => {
+  pasteRequest += 1;
+});
+
+async function pasteTextAsAttachment(editor: HTMLTextAreaElement): Promise<void> {
+  const request = ++pasteRequest;
+  const current = () =>
+    request === pasteRequest &&
+    editor === editorElement.value &&
+    editor.isConnected &&
+    !draftLocked.value;
+  let text: string;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch {
+    if (current()) showMessage(translate('composer.clipboardReadFailed'), 'warning');
+    return;
+  }
+  if (!current()) return;
+  if (!text) {
+    showMessage(translate('composer.clipboardEmpty'), 'warning');
+    return;
+  }
+  emit('attachText', [createLongTextAttachment(text)]);
+}
+
 function onKeydown(event: KeyboardEvent): void {
   const editor = editorElement.value;
   if (event.isComposing) return;
+  if (
+    editor &&
+    props.attachmentTarget !== undefined &&
+    !draftLocked.value &&
+    !event.defaultPrevented &&
+    event.ctrlKey &&
+    event.altKey &&
+    !event.shiftKey &&
+    !event.metaKey &&
+    !event.getModifierState('AltGraph') &&
+    event.code === 'KeyV'
+  ) {
+    event.preventDefault();
+    if (!event.repeat) void pasteTextAsAttachment(editor);
+    return;
+  }
   if (
     editor !== undefined &&
     !draftLocked.value &&
@@ -176,6 +223,7 @@ const emit = defineEmits<{
   keydown: [event: KeyboardEvent, replaceBody: (body: string) => boolean];
   cursor: [cursor: number, key?: string];
   paste: [event: ClipboardEvent];
+  attachText: [files: File[]];
   dragenter: [event: DragEvent];
   dragleave: [event: DragEvent];
   drop: [event: DragEvent];

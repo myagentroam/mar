@@ -1,6 +1,7 @@
 import { unboundAccountStorage } from './account-storage-service.js';
 import {
   notificationCreatedSchema,
+  notificationPreviewSchema,
   notificationTargetReadSchema,
   recentRunSchema,
   serverNotificationSchema,
@@ -88,6 +89,13 @@ interface UnreadReminder {
 interface NotificationRecoveryReadiness {
   readonly target: ActiveNotificationTarget;
   readonly ready: Promise<boolean | void>;
+}
+
+interface DeferredNotificationPreview {
+  readonly expiresAt: number;
+  readonly timer: ReturnType<typeof setTimeout>;
+  snapshotConfirmed: boolean;
+  disposition?: 'show' | 'suppress';
 }
 
 export type WorkbenchNotificationInput = (
@@ -226,6 +234,7 @@ export function createWorkbenchNotificationService(
     | undefined;
   const pendingCreatedNotificationIds = new Map<string, number>();
   const handledCreatedNotificationIds = new Map<string, number>();
+  const deferredNotificationPreviews = new Map<string, DeferredNotificationPreview>();
   const notificationRevision = ref(0);
   const previewNotificationId = ref<string>();
   const webUpdatePreviewId = ref<string>();
@@ -344,6 +353,9 @@ export function createWorkbenchNotificationService(
   function removeExpired(now = Date.now()): void {
     sweepExpiredNotificationIds(pendingCreatedNotificationIds, now);
     sweepExpiredNotificationIds(handledCreatedNotificationIds, now);
+    for (const [id, deferred] of deferredNotificationPreviews) {
+      if (deferred.expiresAt <= now) discardDeferredPreview(id);
+    }
     for (const id of pendingScenes.keys()) {
       if (!pendingCreatedNotificationIds.has(id)) pendingScenes.delete(id);
     }
@@ -352,6 +364,87 @@ export function createWorkbenchNotificationService(
       notifications.value = next;
       persist();
     }
+  }
+
+  function discardDeferredPreview(id: string): void {
+    const deferred = deferredNotificationPreviews.get(id);
+    if (deferred === undefined) return;
+    clearTimeout(deferred.timer);
+    deferredNotificationPreviews.delete(id);
+  }
+
+  function cancelDeferredPreview(id: string): void {
+    const deferred = deferredNotificationPreviews.get(id);
+    if (deferred === undefined) return;
+    handledCreatedNotificationIds.set(id, deferred.expiresAt);
+    discardDeferredPreview(id);
+  }
+
+  function settleDeferredPreview(id: string, disposition: 'show' | 'suppress'): void {
+    const deferred = deferredNotificationPreviews.get(id);
+    if (deferred === undefined) {
+      refreshQuietly();
+      return;
+    }
+    if (deferred.disposition === undefined || disposition === 'suppress')
+      deferred.disposition = disposition;
+    if (!deferred.snapshotConfirmed) return;
+
+    const outcome = deferred.disposition;
+    discardDeferredPreview(id);
+    const notification = notifications.value.find(
+      (item) => item.source === 'server' && item.id === id
+    );
+    if (
+      notification?.source !== 'server' ||
+      notification.read ||
+      notification.expiresAt <= Date.now()
+    ) {
+      handledCreatedNotificationIds.set(id, deferred.expiresAt);
+      return;
+    }
+    if (outcome === 'show') {
+      if (isWorkbenchForeground()) {
+        if (!isActiveTarget(notification.target)) preview(id);
+      } else
+        void systemNotifications.show(notification, () =>
+          notifications.value.some(
+            (item) =>
+              item.source === 'server' &&
+              item.id === id &&
+              !item.read &&
+              item.expiresAt > Date.now()
+          )
+        );
+    }
+    handledCreatedNotificationIds.set(id, deferred.expiresAt);
+  }
+
+  function projectDeferredPreview(value: unknown): boolean {
+    const parsed = notificationPreviewSchema.safeParse(value);
+    if (!parsed.success) return false;
+    const event = parsed.data;
+    if (event.disposition !== 'deferred') {
+      settleDeferredPreview(event.notificationId, event.disposition);
+      return true;
+    }
+    const expiresAt = event.expiresAt!;
+    if (
+      expiresAt <= Date.now() ||
+      hasUnexpiredNotificationId(handledCreatedNotificationIds, event.notificationId)
+    )
+      return true;
+    if (deferredNotificationPreviews.has(event.notificationId)) return true;
+    const timer = setTimeout(
+      () => settleDeferredPreview(event.notificationId, 'show'),
+      Math.max(0, Math.min(event.deadline!, expiresAt) - Date.now()) + 500
+    );
+    deferredNotificationPreviews.set(event.notificationId, {
+      expiresAt,
+      timer,
+      snapshotConfirmed: false
+    });
+    return true;
   }
 
   function restore(): void {
@@ -471,6 +564,7 @@ export function createWorkbenchNotificationService(
       pendingScenes.delete(id);
       if (expiresAt <= now) {
         handledCreatedNotificationIds.delete(id);
+        discardDeferredPreview(id);
         continue;
       }
       const notification = notifications.value.find(
@@ -478,6 +572,18 @@ export function createWorkbenchNotificationService(
       );
       if (notification !== undefined && notification.expiresAt <= now) {
         handledCreatedNotificationIds.delete(id);
+        discardDeferredPreview(id);
+        continue;
+      }
+      const deferred = deferredNotificationPreviews.get(id);
+      if (deferred !== undefined) {
+        if (notification?.source !== 'server' || notification.read) {
+          deferred.snapshotConfirmed = true;
+          settleDeferredPreview(id, 'suppress');
+        } else {
+          deferred.snapshotConfirmed = true;
+          if (deferred.disposition !== undefined) settleDeferredPreview(id, deferred.disposition);
+        }
         continue;
       }
       if (notification?.source === 'server' && !notification.read) {
@@ -733,6 +839,7 @@ export function createWorkbenchNotificationService(
     if (read.success) {
       const message = read.data;
       const notificationIds = new Set(message.notificationIds);
+      for (const id of notificationIds) cancelDeferredPreview(id);
       projectConfirmedRead((notification) => {
         const target = notification.target;
         if (!notificationIds.has(notification.id) || target.nodeId !== message.nodeId) return false;
@@ -745,6 +852,7 @@ export function createWorkbenchNotificationService(
       });
       return true;
     }
+    if (projectDeferredPreview(value)) return true;
     if (isRecord(value) && typeof value.type === 'string' && value.type.startsWith('recent-run.')) {
       refreshQuietly();
       return true;
@@ -763,6 +871,7 @@ export function createWorkbenchNotificationService(
       const notification = parsed.data.notification;
       const now = Date.now();
       if (notification.expiresAt <= now) {
+        discardDeferredPreview(notification.id);
         refreshQuietly();
         return true;
       }
@@ -780,6 +889,7 @@ export function createWorkbenchNotificationService(
         );
       const active = isWorkbenchForeground() && isActiveTarget(notification.target);
       if (active && !notification.read) {
+        discardDeferredPreview(notification.id);
         handledCreatedNotificationIds.set(notification.id, notification.expiresAt);
         requestAndRefresh(
           `/api/notifications/${encodeURIComponent(notification.id)}/read`,
@@ -798,11 +908,13 @@ export function createWorkbenchNotificationService(
         return true;
       }
       if (notification.read) {
+        discardDeferredPreview(notification.id);
         handledCreatedNotificationIds.set(notification.id, notification.expiresAt);
         refreshQuietly();
         return true;
       }
-      pendingScenes.set(notification.id, isWorkbenchForeground());
+      if (!deferredNotificationPreviews.has(notification.id))
+        pendingScenes.set(notification.id, isWorkbenchForeground());
       pendingCreatedNotificationIds.set(notification.id, notification.expiresAt);
       void load().catch(() => undefined);
       return true;
@@ -1050,11 +1162,14 @@ export function createWorkbenchNotificationService(
 
   function projectConfirmedRead(matches: (notification: ServerNotification) => boolean): void {
     snapshotReadProjections?.push(matches);
-    notifications.value = notifications.value.map((notification) =>
-      notification.source === 'server' && !notification.read && matches(notification)
-        ? { ...notification, read: true }
-        : notification
-    );
+    const confirmedIds = new Set<string>();
+    notifications.value = notifications.value.map((notification) => {
+      if (notification.source !== 'server' || notification.read || !matches(notification))
+        return notification;
+      confirmedIds.add(notification.id);
+      return { ...notification, read: true };
+    });
+    for (const id of confirmedIds) cancelDeferredPreview(id);
     applicationBadge.reconcile();
   }
 
@@ -1116,6 +1231,7 @@ export function createWorkbenchNotificationService(
     snapshotReadProjections = undefined;
     pendingCreatedNotificationIds.clear();
     pendingScenes.clear();
+    for (const id of deferredNotificationPreviews.keys()) discardDeferredPreview(id);
     previewNotificationId.value = undefined;
     webUpdatePreviewId.value = undefined;
     lastWebUpdatePreviewId = undefined;

@@ -7,6 +7,7 @@ export function domainErrorStatus(code: string): number {
   if (code === 'IMAGE_PREVIEW_TOO_LARGE') return 413;
   if (code === 'NODE_RESPONSE_INVALID') return 502;
   if (code === 'FILE_RELAY_UNAVAILABLE') return 503;
+  if (code === 'CONVERSATION_QUEUE_FULL') return 429;
   if (code === 'FILE_RELAY_BUSY') return 429;
   if (code === 'SCHEDULE_NOT_FOUND') return 404;
   if (code === 'SCHEDULE_OWNER_REQUIRED') return 403;
@@ -58,6 +59,8 @@ export function domainErrorStatus(code: string): number {
         code === 'SESSION_ACTIVATION_REQUIRED' ||
         code === 'WORKSPACE_BUSY' ||
         code === 'FILE_WRITE_CONFLICT' ||
+        code === 'QUEUE_ITEM_RECEIVING' ||
+        code === 'QUEUE_ITEM_INVALID' ||
         code === 'QUEUE_VERSION_CONFLICT' ||
         code === 'RUN_VERSION_CONFLICT' ||
         code === 'RUN_STATE_INVALID' ||

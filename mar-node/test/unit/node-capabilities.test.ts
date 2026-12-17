@@ -30,6 +30,7 @@ describe('Node capability version reporting', () => {
         unifiedCompactControl: true,
         modelSocks5Proxy: true,
         resourceInput: true,
+        mediaInput: true,
         serviceTiers: ['auto', 'default', 'flex', 'priority', 'fast', 'ultrafast']
       });
       expect(capabilities.workspaceDirectTransfer).toEqual({
@@ -144,6 +145,7 @@ describe('Node capability version reporting', () => {
           automationExecution: {
             apiVersion: 1,
             sessionPin: true,
+            conversation: true,
             webhookContext: true,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
           }
@@ -165,6 +167,7 @@ describe('Node capability version reporting', () => {
         automationExecution: {
           apiVersion: 1,
           sessionPin: true,
+          conversation: true,
           webhookContext: true,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
         }
@@ -183,6 +186,7 @@ describe('Node capability version reporting', () => {
             automationExecution: {
               apiVersion: 1,
               sessionPin: true,
+              conversation: true,
               webhookContext: true,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
             },
@@ -245,9 +249,12 @@ describe('Node capability version reporting', () => {
         expect(sent[0]?.payload).toEqual({
           ...initial,
           durableExecutionInput: true,
+          workSignals: 1,
+          connectors: { apiVersion: 1, packages: [], unifiedExecution: true },
           automationExecution: {
             apiVersion: 1,
             sessionPin: true,
+            conversation: true,
             webhookContext: true,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
           },

@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { toolResultResourceFiles } from '../../tool-result-resources.js';
 import {
   beginSessionStorageTransaction,
+  finishCommittedPrune,
   retiredSessionTrashPath,
   recoverSessionStorageTransaction,
   type SessionStorageTransaction
@@ -205,7 +206,7 @@ export async function replaceSessionHistory(
         join(context.sessionDirectory, path),
         retiredSessionTrashPath(context.sessionDirectory, path, transactionId)
       );
-    for (const item of backups) await rename(item.path, item.backup);
+    await forEachTransactionFile(backups, (item) => rename(item.path, item.backup));
     for (const item of staged.files) {
       await rename(item.temporaryPath, item.path);
     }
@@ -254,7 +255,15 @@ export async function replaceSessionHistory(
     }
     committed = true;
     try {
-      await recover(true);
+      // Prune keeps the world sidecar. With no retired generations, only these known
+      // backups and resources remain; all staged segments are already canonical.
+      if (operation.kind === 'prune' && retiredPaths.length === 0)
+        await finishCommittedPrune(context.directory, backups, [
+          ...generated,
+          ...resources,
+          ...tools
+        ]);
+      else await recover(true);
       if (operation.kind !== 'prune') return outcome;
       // Count payloads, not companion metadata files or the shared lookup index.
       let removedResourceCount = generated.length;
@@ -276,7 +285,7 @@ export async function replaceSessionHistory(
       (outcome.status === 'committed' && outcome.recoveryRequired === true);
     return outcome;
   } finally {
-    if (!uncertain)
+    if (!uncertain && !committed)
       await forEachTransactionFile(staged.files, (item) =>
         rm(item.temporaryPath, { force: true }).catch(() => undefined)
       );

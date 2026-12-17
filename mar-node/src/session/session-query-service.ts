@@ -28,6 +28,7 @@ import {
 import { SessionHistoryScanService } from '../service/session-history-scan-service.js';
 import { sessionGroup } from './session-presentation-service.js';
 import { publicConversationTurn } from './runtime/conversation-projection.js';
+import { liveUserInput } from '../service/user-input-questions.js';
 
 export interface SessionQueryServiceOptions {
   readonly workSignals?: import('../service/work-signals.js').WorkSignals;
@@ -147,6 +148,10 @@ export class SessionQueryService {
       input.registeredOnly === true
     );
     const personal = input.__personalAgentRevision !== undefined && input.view === 'marctl';
+    if (input.view === 'questions') {
+      if (input.__personalAgentRevision === undefined) throw new Error('RESOURCE_ACCESS_DENIED');
+      return this.questions(session, input);
+    }
     if (
       personal &&
       (typeof input.turnId === 'string' || typeof input.clientMessageId === 'string')
@@ -216,6 +221,23 @@ export class SessionQueryService {
           )
         }
       : { session: this.options.present(session) };
+  }
+
+  /** Personal Agent reads only the current owner's live, answerable questions. */
+  private questions(session: NodeAgentSession, input: Record<string, unknown>) {
+    const live = liveUserInput(
+      this.options.runtime,
+      session.workspaceId,
+      session.id,
+      input.__requestUserId
+    );
+    return {
+      view: 'questions' as const,
+      workspaceId: session.workspaceId,
+      sessionId: session.id,
+      runId: live?.runId ?? null,
+      requests: live?.requests ?? []
+    };
   }
 
   private async cliContext(input: Record<string, unknown>): Promise<unknown> {

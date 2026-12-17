@@ -11,6 +11,15 @@
   --surface-3: var(--mar-fill-row-hover, Canvas);
   --border: var(--mar-border-default, GrayText);
   --accent: var(--mar-control-primary-bg, AccentColor);
+  --success: var(--mar-color-success-text, var(--fg));
+  --success-bg: var(--mar-color-success-bg, var(--surface-2));
+  --success-border: var(--success);
+  --warning: var(--mar-color-warning-text, var(--fg));
+  --warning-bg: var(--mar-color-warning-bg, var(--surface-2));
+  --warning-border: var(--warning);
+  --danger: var(--mar-color-danger-text, var(--fg));
+  --danger-bg: var(--mar-color-danger-bg, var(--surface-2));
+  --danger-border: var(--danger);
   --series-1: var(--mar-button-primary-bg, var(--accent));
   --series-2: var(--mar-color-warning-accent, #a56000);
   --series-3: var(--mar-control-color-success, #00843d);

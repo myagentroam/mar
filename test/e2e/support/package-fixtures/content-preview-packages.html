@@ -64,7 +64,7 @@
       const content = [
         '# Heading',
         '',
-        '- [x] Ready',
+        '- [x] **Ready** for `review`: [Checklist](checklist.md)',
         '',
         '[Open notes](notes.md)',
         '',
@@ -289,7 +289,8 @@
               }
             ])
           );
-          const resolveFile = (target) => (target === 'notes.md' ? 'docs/notes.md' : undefined);
+          const resolveFile = (target) =>
+            target === 'notes.md' || target === 'checklist.md' ? `docs/${target}` : undefined;
           const resolveRichFile = (target) => {
             const path = resolveFile(target);
             return path ? { path } : undefined;

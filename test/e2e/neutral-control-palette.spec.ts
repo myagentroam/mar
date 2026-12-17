@@ -39,7 +39,7 @@ for (const [scheme, width, buttonFill, loadingFill, focus] of [
     const dialog = page.getByRole('dialog', { name: 'Action confirmation' });
     const confirm = dialog.locator('.mar-ui-button--primary');
     const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
-    await expect(confirm).toBeFocused();
+    await expect(dialog.locator('[data-mar-dialog-panel]')).toBeFocused();
     await expect(confirm).toHaveCSS('background-color', buttonFill);
     await expect(confirm).toHaveCSS('color', 'rgb(255, 255, 255)');
     await expect(cancel).not.toHaveCSS('background-color', buttonFill);
@@ -47,6 +47,7 @@ for (const [scheme, width, buttonFill, loadingFill, focus] of [
     await dialog
       .locator('.mar-ui-dialog')
       .screenshot({ path: testInfo.outputPath(`neutral-confirmation-${scheme}.png`) });
+    await confirm.focus();
     await page.keyboard.press('Shift+Tab');
     await expect(cancel).toBeFocused();
     await page.keyboard.press('Tab');

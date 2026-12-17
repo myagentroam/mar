@@ -2775,6 +2775,44 @@ describe('Web Conversation Workspace Service', () => {
     }
   );
 
+  it('reconciles hosted queue changes without restoring stale items or leaking them to another chat', async () => {
+    const { workspace, begin, frame } = recoveryHarness();
+    await begin();
+    const queue = {
+      version: 3,
+      paused: true,
+      items: [{ queueItemId: 'item', content: 'Waiting' }]
+    };
+    const event = (sequence: number, value: unknown) =>
+      workspace.handleWatchEvent({
+        ...frame(),
+        type: 'watch.conversation.event',
+        event: {
+          sequence,
+          category: 'conversation',
+          payload: { kind: 'queue', conversationId: 'conversation-1', queue: value }
+        }
+      });
+    event(2, queue);
+    event(3, { ...queue, version: 2, items: [] });
+    expect(workspace.snapshot.value?.queue).toEqual(queue);
+    workspace.selectConversation('node-1', 'other');
+    expect(workspace.snapshot.value?.queue).toBeUndefined();
+    workspace.clear();
+  });
+  it('acknowledges a queued message without synthesizing a Run or Turn', async () => {
+    const workspace = service(
+      vi.fn().mockResolvedValue({ conversation: snapshot.conversation, queueItemId: 'item-1' })
+    );
+    workspace.selectConversation('node-1', 'conversation-1', snapshot as never);
+    vi.spyOn(workspace.watchReady, 'value', 'get').mockReturnValue(true);
+    const previous = workspace.snapshot.value?.run;
+    await expect(
+      workspace.sendMessage({ prompt: 'Next', attachmentIds: [], clientMessageId: 'queued' })
+    ).resolves.toEqual({ queueItemId: 'item-1' });
+    expect(workspace.snapshot.value?.run).toBe(previous);
+    expect(workspace.turns.value).toEqual([]);
+  });
   it.each(['SEND', 'REPLACE_CURRENT'] as const)(
     'maps %s to the Hosted wire contract and leaves history untouched on failure',
     async (deliveryIntent) => {
@@ -2833,6 +2871,43 @@ describe('Web Conversation Workspace Service', () => {
     expect(workspace.messageSubmitting.value).toBe(false);
   });
 
+  it.each(['accepted', 'failed', 'switched', 'expired', 'changed'])(
+    'holds submission across edit and execute (%s)',
+    async (outcome) => {
+      const response = deferred<unknown>();
+      const actions: string[] = [];
+      const workspace = service(async (_path, init) => {
+        actions.push(JSON.parse(String(init?.body)).action);
+        return (actions.length === 1 ? response.promise : { accepted: true }) as never;
+      });
+      workspace.selectConversation('node-1', 'conversation-1', snapshot as never);
+      vi.spyOn(workspace.watchReady, 'value', 'get').mockReturnValue(true);
+      if (outcome === 'expired') vi.useFakeTimers();
+      const operation = workspace.changeQueue(
+        { action: 'execute', queueItemId: 'q' },
+        { content: 'fixed', saved: () => outcome !== 'changed' }
+      );
+      expect(actions).toEqual(['edit']);
+      expect(workspace.messageSubmitting.value).toBe(true);
+      await expect(
+        workspace.sendMessage({ prompt: 'new', attachmentIds: [], clientMessageId: 'other' })
+      ).rejects.toThrow('CONVERSATION_MESSAGE_SUBMISSION_ACTIVE');
+      if (outcome === 'expired') {
+        try {
+          vi.advanceTimersByTime(8100);
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+      if (outcome === 'switched') workspace.selectConversation('node-1', 'other');
+      response.resolve({ accepted: outcome !== 'failed' });
+      if (outcome === 'failed') await expect(operation).rejects.toThrow();
+      else await operation;
+      expect(actions).toEqual(outcome === 'accepted' ? ['edit', 'execute'] : ['edit']);
+      expect(workspace.messageSubmitting.value).toBe(false);
+      workspace.clear();
+    }
+  );
   it('settles the Hosted submission from HTTP without projecting its Run or user message', async () => {
     const response = deferred<unknown>();
     const workspace = service(async () => response.promise as never);

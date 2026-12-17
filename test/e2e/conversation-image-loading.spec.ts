@@ -4,8 +4,8 @@ import { expect, test, type Locator } from '@playwright/test';
 import { ImagePreviewService } from '../../mar-node/src/service/image-preview-service.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
-// @test-covers packages/web-core/src/view/common/ImagePreviewViewport.vue
-// @test-covers packages/web-core/src/view/conversation/DecodedPreviewImage.vue
+// @test-covers packages/file-preview/src/providers/ImagePreviewViewport.vue
+// @test-covers packages/web-core/src/view/workspace/DecodedPreviewImage.vue
 // @test-covers packages/web-core/src/view/conversation/ConversationImageThumbnail.vue
 // @test-covers packages/web-core/src/view/conversation/ImagePreviewDialogs.vue
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
@@ -100,7 +100,10 @@ test.beforeAll(async () => {
   const address = images.address();
   if (typeof address !== 'object' || address === null) throw new Error('Image fixture unavailable');
   imageOrigin = `http://127.0.0.1:${address.port}`;
-  fixture = await startCustomThemeFixture('test/e2e/support/conversation-image-loading.html');
+  // Stream through the same-origin proxy: WebKit cannot fulfill a mocked redirect.
+  fixture = await startCustomThemeFixture('test/e2e/support/conversation-image-loading.html', {
+    apiProxy: imageOrigin
+  });
 });
 
 test.afterAll(async () => {
@@ -116,13 +119,6 @@ test.beforeEach(async ({ page }) => {
   halfSent = false;
   retries = 0;
   finishTransfer = () => {};
-  await page.route('**/api/agent-runs/fixture/images/**', (route) => {
-    const url = new URL(route.request().url());
-    return route.fulfill({
-      status: 307,
-      headers: { location: `${imageOrigin}${url.pathname}${url.search}` }
-    });
-  });
   await page.addInitScript(() => {
     const original = HTMLImageElement.prototype.decode;
     const urls = new Set<string>();
@@ -143,7 +139,7 @@ test.beforeEach(async ({ page }) => {
     Object.assign(window, { imageDecodeGates: gates, imageDecodeState: state });
     HTMLImageElement.prototype.decode = async function () {
       await original.call(this);
-      if (state.block && this.classList.contains('attachment-preview-image')) {
+      if (state.block && this.classList.contains('file-binary-preview')) {
         state.block = false;
         await new Promise<void>((resolve) => {
           gates.slow = () => {
@@ -161,9 +157,6 @@ test.afterEach(() => finishTransfer());
 async function expectImageFits(image: Locator): Promise<void> {
   const metrics = await image.evaluate((element: HTMLImageElement) => {
     const area = element.closest('.decoded-preview-image')!;
-    const controlsHeight = area.querySelector<HTMLElement>(
-      '.mar-image-preview-actions'
-    )!.offsetHeight;
     const bounds = element.getBoundingClientRect();
     return {
       width: bounds.width,
@@ -171,7 +164,7 @@ async function expectImageFits(image: Locator): Promise<void> {
       naturalWidth: element.naturalWidth,
       naturalHeight: element.naturalHeight,
       availableWidth: area.clientWidth,
-      availableHeight: area.clientHeight - controlsHeight,
+      availableHeight: area.clientHeight,
       areaHeight: area.clientHeight,
       centerOffset:
         bounds.x + bounds.width / 2 - (area.getBoundingClientRect().x + area.clientWidth / 2),
@@ -192,27 +185,26 @@ async function expectImageFits(image: Locator): Promise<void> {
 }
 
 async function expectOriginalActionPosition(action: Locator): Promise<void> {
-  const { gap, centerOffset, rowOffset } = await action.evaluate((button: HTMLElement) => {
-    const row = button.closest('.mar-image-preview-actions')!;
-    const rowBox = row.getBoundingClientRect();
-    const image = row.parentElement!.querySelector('img')!;
-    const imageBox = image.getBoundingClientRect();
-    const visibleBottom = Math.min(
-      imageBox.bottom,
-      image.parentElement!.getBoundingClientRect().bottom
-    );
-    const actionBox = button.getBoundingClientRect();
-    const zoomBox = row.querySelector('.mar-image-preview-controls')!.getBoundingClientRect();
+  const bounds = await action.evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    const mobile = innerWidth < 768;
+    const group = button.closest(
+      mobile ? '.workspace-file-mobile-actions' : '.file-preview-desktop-actions'
+    )!;
+    const zoom = group.querySelector('.mar-image-preview-controls')!.getBoundingClientRect();
     return {
-      gap: actionBox.top - visibleBottom,
-      centerOffset: rowBox.x + rowBox.width / 2 - (imageBox.x + imageBox.width / 2),
-      rowOffset: actionBox.y + actionBox.height / 2 - (zoomBox.y + zoomBox.height / 2)
+      left: box.left,
+      right: box.right,
+      next: zoom.left,
+      distance: mobile ? innerHeight - box.bottom : box.top,
+      offset: box.y + box.height / 2 - zoom.y - zoom.height / 2
     };
   });
-  expect(Math.abs(centerOffset)).toBeLessThan(1);
-  expect(Math.abs(rowOffset)).toBeLessThan(1);
-  expect(gap).toBeGreaterThanOrEqual(0);
-  expect(gap).toBeLessThanOrEqual(8);
+  expect(bounds.left).toBeGreaterThan(0);
+  expect(bounds.right).toBeLessThanOrEqual(bounds.next);
+  expect(bounds.distance).toBeGreaterThanOrEqual(0);
+  expect(bounds.distance).toBeLessThan(32);
+  expect(Math.abs(bounds.offset)).toBeLessThan(1);
 }
 
 for (const viewport of [
@@ -237,6 +229,7 @@ for (const viewport of [
     const image = dialog.locator('img');
     const original = dialog.getByRole('button', { name: 'View original', exact: true });
     await expect.poll(() => halfSent).toBe(true);
+    await expect(dialog.locator('.file-preview-surface .workspace-file-page-frame')).toHaveCount(1);
     await expect(image).toBeHidden();
     await expect(original).toHaveCount(0);
     await expect(dialog.getByRole('status')).toBeVisible();
@@ -262,7 +255,7 @@ for (const viewport of [
     expect(await image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(2560);
     expect(requests.some((url) => url.includes('maxWidth=2560&maxHeight=2560'))).toBe(true);
     await expect(original).toBeVisible();
-    await expect(original).toHaveText('View original');
+    await expect(original).toHaveText(viewport.width < 768 ? '' : 'View original');
     await expect(original.locator('[data-mar-icon="image"]')).toBeVisible();
     await expect(
       dialog
@@ -292,9 +285,11 @@ for (const viewport of [
     halfSent = false;
     await original.click();
     await expect.poll(() => halfSent).toBe(true);
-    await expect(image).toBeHidden();
+    await expect(image).toBeVisible();
+    await expect(image).toHaveJSProperty('naturalWidth', 2560);
     await expect(dialog.getByRole('status')).toBeVisible();
     finishTransfer();
+    await expect(original).toHaveCount(0);
     await expect(image).toBeVisible();
     expect(await image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(3600);
     await expectImageFits(image);
@@ -349,6 +344,7 @@ for (const [name, width, height] of [
       await expect(fit).toBeEnabled();
       await expectOriginalActionPosition(original);
       await original.click();
+      await expect(original).toHaveCount(0);
       await expect(image).toBeVisible();
       await expect(fit).toBeDisabled();
       await expect
@@ -444,6 +440,54 @@ test('failed full-image loading offers retry without changing the original URL',
   expect(retries).toBe(2);
 });
 
+test('A failed original keeps the validated attachment preview and retries only the original', async ({
+  page
+}) => {
+  let checks = 0;
+  let attempts = 0;
+  await page.route('**/preview-fixture-check', (route) =>
+    route.fulfill({ status: ++checks === 1 ? 200 : 404 })
+  );
+  await page.route('**/images/fast?nodeId=node', (route) =>
+    ++attempts === 1 ? route.fulfill({ status: 503 }) : route.continue()
+  );
+  await page.goto(
+    `${fixture.url}conversation-image-loading.html?first=fast&attachment=1&attachment-check`
+  );
+  await page.evaluate(() => {
+    (window as unknown as { imageDecodeState: { block: boolean } }).imageDecodeState.block = false;
+  });
+  await page.locator('.conversation-user-image').click();
+  const dialog = page.getByRole('dialog');
+  const image = dialog.getByRole('img');
+  await expect(image).toHaveJSProperty('naturalWidth', 2560);
+  await dialog.getByRole('button', { name: 'View original' }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(image).toHaveJSProperty('naturalWidth', 2560);
+  await dialog.getByRole('button', { name: 'Retry' }).click();
+  await expect(image).toHaveJSProperty('naturalWidth', 3600);
+  expect(attempts).toBe(2);
+  expect(checks).toBe(1);
+});
+
+test('Download uses the original image without switching the preview', async ({ page }) => {
+  await page.goto(`${fixture.url}conversation-image-loading.html?first=fast&name=full.png`);
+  await page.evaluate(() => {
+    (window as unknown as { imageDecodeState: { block: boolean } }).imageDecodeState.block = false;
+  });
+  await page.locator('.conversation-user-image').click();
+  const dialog = page.getByRole('dialog');
+  const original = dialog.getByRole('button', { name: 'View original' });
+  await expect(original).toBeVisible();
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download file' }).click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe('full.png');
+  expect(new URL(saved.url()).searchParams.has('maxWidth')).toBe(false);
+  await expect(original).toBeVisible();
+  await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 2560);
+});
+
 test('a preview that was not resized has no original action', async ({ page }) => {
   await page.goto(`${fixture.url}conversation-image-loading.html?first=small`);
   await page.evaluate(() => {
@@ -498,7 +542,7 @@ for (const closeEarly of [false, true]) {
     });
     const trigger = page.locator('.conversation-user-image-button');
     const dialog = page.getByRole('dialog');
-    const close = dialog.getByRole('button', { name: 'Close this dialog' });
+    const close = dialog.getByRole('button', { name: 'Close preview' });
     if (closeEarly)
       await page.addStyleTag({
         content: 'dialog[data-closing="true"] { animation-play-state: paused !important; }'
@@ -549,7 +593,7 @@ for (const closeEarly of [false, true]) {
 }
 
 for (const width of [1440, 390]) {
-  test(`localized original-image action sits below the preview at ${width}px`, async ({
+  test(`localized original-image action uses the standard file toolbar at ${width}px`, async ({
     page
   }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -566,26 +610,30 @@ for (const width of [1440, 390]) {
     await expect(dialog.locator('img')).toBeVisible();
     const original = dialog.getByRole('button', { name: '查看原图', exact: true });
     await expect(original.locator('[data-mar-icon="image"]')).toBeVisible();
-    await expect(original).toHaveText('查看原图');
-    await expect(original).not.toHaveClass(
-      /mar-ui-button--ghost|mar-ui-button--inline|mar-ui-button--(?:primary|danger)/
-    );
-    const controlHeight = width === 390 ? '36px' : '26px';
+    if (width < 768) await expect(original).toHaveClass(/mar-ui-button--circle/);
+    else {
+      await expect(original).toHaveText('查看原图');
+      await expect(original).toHaveClass(/file-toolbar-control/);
+    }
+    const controlHeight = width === 390 ? '36px' : '30px';
     await expect(original).toHaveCSS('height', controlHeight);
     await expect(dialog.getByRole('button', { name: '放大', exact: true })).toHaveCSS(
       'height',
       controlHeight
     );
-    await expect(original).toHaveCSS('border-top-style', 'solid');
-    await expect(original).toHaveCSS('border-top-width', '1px');
-    await expect(original).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-    await expect(original).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(dialog.locator('.mar-ui-dialog__header').getByRole('button')).toHaveCount(1);
+    await expect(original).toHaveCSS('border-top-width', '0px');
+    await expect(dialog.locator('.file-preview-header').getByRole('button')).toHaveCount(
+      width === 390 ? 1 : 7
+    );
     await expectOriginalActionPosition(original);
-    const close = dialog.locator('.mar-ui-dialog__close');
-    await expect(close).toHaveCSS('width', '28px');
-    await expect(close).toHaveCSS('height', '28px');
-    const title = dialog.locator('.mar-ui-dialog__title');
+    const close = dialog.getByRole('button', { name: '关闭预览' });
+    const download = dialog.getByRole('button', { name: '下载文件' });
+    if (width === 390) {
+      await dialog.getByRole('button', { name: '更多文件操作' }).click();
+      await expect(dialog.getByRole('menuitem', { name: '下载文件' })).toBeVisible();
+      await page.keyboard.press('Escape');
+    } else await expect(download).toBeVisible();
+    const title = dialog.locator('.file-preview-header h2');
     await expect(title).toHaveText(name);
     const titleBounds = (await title.boundingBox())!;
     const icon = close.locator('[data-mar-icon="close"]');
@@ -594,40 +642,29 @@ for (const width of [1440, 390]) {
       iconBounds.y + iconBounds.height / 2,
       0
     );
-    expect(titleBounds.x + titleBounds.width).toBeLessThan((await close.boundingBox())!.x);
-    const colors = await dialog.evaluate((panel) => {
-      const surface = document.createElement('span');
-      surface.hidden = true;
-      surface.style.backgroundColor = 'var(--mar-ui-dialog-surface)';
-      const action = document.createElement('button');
-      action.hidden = true;
-      action.className = 'mar-icon-action is-active';
-      panel.append(surface, action);
-      const colors = {
-        surface: getComputedStyle(surface).backgroundColor,
-        hover: getComputedStyle(action).backgroundColor
-      };
-      surface.remove();
-      action.remove();
-      return colors;
-    });
-    await expect(dialog.locator('.mar-ui-dialog')).toHaveCSS('background-color', colors.surface);
-    await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    expect(colors.hover).not.toBe('rgba(0, 0, 0, 0)');
-    await close.hover();
-    await expect(close).toHaveCSS('background-color', colors.hover);
-    await expect(icon).toHaveCSS('width', '18px');
-    await expect(icon).toHaveCSS('height', '18px');
+    expect(titleBounds.x + titleBounds.width).toBeLessThan(
+      (await (width === 390 ? close : original).boundingBox())!.x
+    );
+    await expect(dialog.locator('.file-preview-surface')).toBeVisible();
+    const size = width < 768 ? '18px' : '16px';
+    await expect(icon).toHaveCSS('width', size);
+    await expect(icon).toHaveCSS('height', size);
     await page.mouse.move(0, 0);
     await dialog.screenshot({
       path: info.outputPath('original-button.png'),
       animations: 'disabled'
     });
-    await close.focus();
-    await page.keyboard.press('Tab');
+    if (width < 768) {
+      await close.focus();
+      await page.keyboard.press('Tab');
+    } else {
+      await dialog.getByRole('button', { name: '放大', exact: true }).focus();
+      await page.keyboard.press('Shift+Tab');
+    }
     await expect(original).toBeFocused();
     await expect(original).toHaveCSS('outline-style', 'solid');
     await original.press('Enter');
+    await expect(original).toHaveCount(0);
     await expect(dialog.locator('img')).toBeVisible();
     expect(
       await dialog.locator('img').evaluate((element: HTMLImageElement) => element.naturalWidth)

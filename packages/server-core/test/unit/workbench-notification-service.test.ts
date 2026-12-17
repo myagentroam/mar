@@ -148,7 +148,8 @@ describe('Server Workbench notification service', () => {
         };
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM')) return [[row], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
+        return [[row], []];
       throw new Error(`Unexpected SQL: ${sql}`);
     });
     const database = transactionalDatabase(execute, async () => true);
@@ -216,6 +217,147 @@ describe('Server Workbench notification service', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it('publishes inbox creation immediately and defers only main-session attention previews', async () => {
+    let enabled = true;
+    const rows: Record<string, unknown>[] = [];
+    const execute = vi.fn(async (sql: string, values: unknown[] = []) => {
+      if (sql.includes('DELETE FROM workbench_notifications')) return [{ affectedRows: 0 }, []];
+      if (sql.includes('SELECT locale FROM users')) return [[{ locale: 'en-US' }], []];
+      if (sql.includes('SELECT display_name FROM workspaces'))
+        return [[{ display_name: 'Workspace' }], []];
+      if (sql.includes('INSERT INTO workbench_notifications')) {
+        const row = {
+          id: values[0],
+          user_id: values[1],
+          source_id: values[2],
+          source_key: values[3],
+          kind: values[4],
+          title: values[5],
+          message: values[6],
+          node_id: values[7],
+          target_type: 'WORKSPACE_SESSION',
+          workspace_id: values[8],
+          session_id: values[9],
+          session_title: values[10],
+          run_id: values[11],
+          created_at: values[12],
+          expires_at: values[13],
+          session_group: values[14],
+          ...(enabled ? { pa_node: 'host', pa_chat: 'chat', revision: 2, auto_revision: 4 } : {}),
+          notification_label: null,
+          read_at: null,
+          deleted_at: null
+        };
+        rows.push(row);
+        return [{ affectedRows: 1 }, []];
+      }
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
+        return [rows.filter((row) => row.id === values[0] && row.user_id === values[1]), []];
+      throw new Error(`Unexpected SQL: ${sql}`);
+    });
+    const database = transactionalDatabase(execute, async () => true);
+    const push = vi.fn();
+    const offline = vi.fn();
+    const events = vi.fn();
+    const service = new WorkbenchNotificationService(
+      database as never,
+      database.userCanRequestNode,
+      push,
+      () => 1_000,
+      undefined,
+      offline,
+      undefined,
+      events
+    );
+    const notice = (notificationId: string, sessionGroup?: 'MAIN' | 'CHILD') => ({
+      userId: 7,
+      notificationId,
+      kind: 'APPROVAL_REQUIRED',
+      workspaceId: 'workspace-1',
+      sessionId: 'session-1',
+      ...(sessionGroup === undefined ? {} : { sessionGroup }),
+      sessionTitle: 'Session',
+      runId: 'run-1',
+      attentionExpiresAt: 60_000,
+      attentionId: `approval-${sessionGroup ?? 'unknown'}`,
+      occurredAt: 900
+    });
+
+    await service.consume('node-1', notice('approval:main', 'MAIN'));
+    expect(push.mock.calls.slice(0, 2)).toEqual([
+      [
+        7,
+        {
+          type: 'notification.preview',
+          notificationId: rows[0]?.['id'],
+          disposition: 'deferred',
+          deadline: 16_000,
+          expiresAt: rows[0]?.['expires_at']
+        }
+      ],
+      [7, expect.objectContaining({ type: 'notification.created' })]
+    ]);
+    expect(offline).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({
+        kind: 'approval',
+        target: expect.objectContaining({ sessionGroup: 'MAIN' })
+      }),
+      expect.any(Function),
+      expect.objectContaining({
+        runId: 'run-1',
+        sessionGroup: 'MAIN',
+        previewDeadline: 16_000,
+        attention: expect.objectContaining({
+          kind: 'approval',
+          id: 'approval-MAIN',
+          sessionId: 'session-1'
+        })
+      })
+    );
+
+    expect(events).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ attention: expect.objectContaining({ id: 'approval-MAIN' }) }),
+      { nodeId: 'host', conversationId: 'chat', revision: 2, autoRevision: 4 }
+    );
+    for (const attentionExpiresAt of [undefined, 1001, 16000]) {
+      push.mockClear();
+      await service.consume('node-1', {
+        ...notice('expiring:' + attentionExpiresAt, 'MAIN'),
+        attentionExpiresAt
+      });
+      expect(offline.mock.calls.at(-1)?.[3]?.attentionExpiresAt).toBe(attentionExpiresAt);
+      expect(push).toHaveBeenCalledOnce();
+      expect(push).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ type: 'notification.created' })
+      );
+    }
+    push.mockClear();
+    await service.consume('node-1', notice('approval:child', 'CHILD'));
+    expect(push).toHaveBeenCalledOnce();
+    expect(push).toHaveBeenCalledWith(7, expect.objectContaining({ type: 'notification.created' }));
+    expect(push).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ type: 'notification.preview', disposition: 'deferred' })
+    );
+
+    push.mockClear();
+    await service.consume('node-1', notice('approval:unknown-group'));
+    expect(events).toHaveBeenCalledTimes(4);
+    expect(push).toHaveBeenCalledExactlyOnceWith(
+      7,
+      expect.objectContaining({ type: 'notification.created' })
+    );
+    enabled = false;
+    push.mockClear();
+    await service.consume('node-1', notice('approval:disabled', 'MAIN'));
+    expect(events).toHaveBeenCalledTimes(4);
+    expect(offline.mock.calls.at(-1)?.[3]).not.toHaveProperty('previewDeadline');
+    expect(push).toHaveBeenCalledOnce();
+    expect(push).toHaveBeenCalledWith(7, expect.objectContaining({ type: 'notification.created' }));
+  });
+
   it('stores localized final copy by user locale and pushes idempotently by stable source', async () => {
     const rows: Record<string, unknown>[] = [];
     let locale = 'zh-CN';
@@ -251,7 +393,7 @@ describe('Server Workbench notification service', () => {
         });
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id='))
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
         return [[rows.find((row) => row.id === parameters[0])], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
@@ -378,7 +520,8 @@ describe('Server Workbench notification service', () => {
         };
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[inserted], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
+        return [[inserted], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const database = transactionalDatabase(
@@ -449,7 +592,7 @@ describe('Server Workbench notification service', () => {
       if (sql.includes('SELECT display_name FROM workspaces'))
         return [[{ display_name: 'Workspace' }], []];
       if (sql.includes('INSERT INTO workbench_notifications')) return [{ affectedRows: 1 }, []];
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents')) return [[], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const userCanRequestNode = vi.fn(async () => true);
@@ -541,8 +684,11 @@ describe('Server Workbench notification service', () => {
         };
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.startsWith('SELECT * FROM workbench_notifications')) {
-        const userId = sql.includes('WHERE id=?') ? parameters[1] : parameters[0];
+      if (
+        sql.startsWith('SELECT * FROM workbench_notifications') ||
+        sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents')
+      ) {
+        const userId = sql.includes('WHERE user_id=?') ? parameters[0] : parameters[1];
         return [row?.user_id === userId ? [row] : [], []];
       }
       throw new Error(`UNEXPECTED_SQL:${sql}`);
@@ -637,7 +783,7 @@ describe('Server Workbench notification service', () => {
         insertedTitle = String(parameters[5]);
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents')) return [[], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const database = transactionalDatabase(
@@ -799,7 +945,8 @@ describe('Server Workbench notification service', () => {
         };
         return [{ affectedRows: 1 }, []];
       }
-      if (sql.includes('SELECT * FROM workbench_notifications WHERE id=')) return [[inserted], []];
+      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
+        return [[inserted], []];
       throw new Error(`UNEXPECTED_SQL:${sql}`);
     });
     const authorizeConversationTarget = vi.fn(async () => true);

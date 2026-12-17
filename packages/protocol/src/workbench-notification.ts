@@ -94,6 +94,31 @@ export const notificationCreatedSchema = z
   })
   .strict();
 
+export const notificationPreviewSchema = z
+  .object({
+    type: z.literal('notification.preview'),
+    notificationId: identity,
+    disposition: z.enum(['deferred', 'show', 'suppress']),
+    deadline: timestamp.optional(),
+    expiresAt: timestamp.optional()
+  })
+  .strict()
+  .superRefine((event, context) => {
+    const deferred = event.disposition === 'deferred';
+    if (deferred !== (event.deadline !== undefined && event.expiresAt !== undefined))
+      context.addIssue({
+        code: 'custom',
+        path: ['deadline'],
+        message: 'Only a deferred preview can include a deadline.'
+      });
+    if (deferred && event.deadline! > event.expiresAt!)
+      context.addIssue({
+        code: 'custom',
+        path: ['deadline'],
+        message: 'A deferred preview deadline cannot exceed notification expiry.'
+      });
+  });
+
 export const NOTIFICATION_TARGET_READ_ID_LIMIT = 250;
 
 export const notificationTargetReadSchema = z.discriminatedUnion('type', [
@@ -120,3 +145,4 @@ export const notificationTargetReadSchema = z.discriminatedUnion('type', [
 
 export type NotificationTarget = Readonly<z.infer<typeof notificationTargetSchema>>;
 export type ServerNotification = Readonly<z.infer<typeof serverNotificationSchema>>;
+export type NotificationPreview = Readonly<z.infer<typeof notificationPreviewSchema>>;

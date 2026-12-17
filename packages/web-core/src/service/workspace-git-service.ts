@@ -1,5 +1,10 @@
 import { computed, readonly, ref, shallowRef } from 'vue';
-import { publicErrorSchema } from '@myagentroam/protocol';
+import {
+  publicErrorSchema,
+  workspaceGitSyncResultSchema,
+  type WorkspaceGitSync,
+  type WorkspaceGitSyncResult
+} from '@myagentroam/protocol';
 import type { ScopedHttpService } from './scoped-http-service.js';
 import {
   filePageWorkspace,
@@ -83,6 +88,10 @@ export function createWorkspaceGitService(input: {
     }
   >();
   const restoringPath = ref<string>();
+  const syncingRepository = ref<string>();
+  const syncSupported = computed(
+    () => (changes.value as { gitSync?: unknown } | undefined)?.gitSync === true
+  );
   const historyRepositoryPath = ref('');
   const selectedHistoryRefs = ref<readonly string[]>([]);
   const historyRefs = shallowRef<readonly HistoryRef[]>([]);
@@ -523,6 +532,40 @@ export function createWorkspaceGitService(input: {
       target
     );
   }
+  // A target switch detaches both the result notice and the local refresh from the old request.
+  async function syncRepository(
+    selection: WorkspaceGitSync,
+    key: string,
+    target: WorkspaceFileOperationTarget
+  ): Promise<WorkspaceGitSyncResult | undefined> {
+    const generation = epoch;
+    if (
+      !current(target, generation) ||
+      !input.gitEnabled() ||
+      !syncSupported.value ||
+      syncingRepository.value !== undefined ||
+      restoringPath.value !== undefined
+    )
+      return;
+    syncingRepository.value = key;
+    try {
+      const result = workspaceGitSyncResultSchema.parse(
+        await input.http.request(url(target, '/git/sync'), {
+          method: 'POST',
+          body: JSON.stringify({ nodeId: target.nodeId, ...selection })
+        })
+      );
+      return current(target, generation) ? result : undefined;
+    } catch (error) {
+      if (current(target, generation)) throw error;
+      return undefined;
+    } finally {
+      if (current(target, generation)) {
+        syncingRepository.value = undefined;
+        void loadChanges();
+      }
+    }
+  }
   async function restoreToHead(
     repository: ChangeRepository,
     key: string,
@@ -555,6 +598,7 @@ export function createWorkspaceGitService(input: {
       target === undefined ||
       !input.gitEnabled() ||
       !current(target, generation) ||
+      syncingRepository.value !== undefined ||
       restoringPath.value !== undefined
     )
       return false;
@@ -618,6 +662,7 @@ export function createWorkspaceGitService(input: {
     changesFetchFailed.value = false;
     historyFetchFailed.value = false;
     restoringPath.value = undefined;
+    syncingRepository.value = undefined;
     historyRepositoryPath.value = '';
     selectedHistoryRefs.value = [];
     historyRefs.value = [];
@@ -715,6 +760,9 @@ export function createWorkspaceGitService(input: {
     changesFetchFailed: readonly(changesFetchFailed),
     historyFetchFailed: readonly(historyFetchFailed),
     restoringPath: readonly(restoringPath),
+    syncRepository,
+    syncSupported,
+    syncingRepository: readonly(syncingRepository),
     visibleChanges,
     changeIntent,
     changeLocation,

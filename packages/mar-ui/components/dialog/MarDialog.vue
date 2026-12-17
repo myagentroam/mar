@@ -378,7 +378,7 @@ defineExpose({
 .mar-ui-dialog:focus {
   outline-style: none;
 }
-.mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface, .attachment-preview-dialog)) {
+.mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface)) {
   --mar-ui-dialog-top-gap: max(16px, 15vh, env(safe-area-inset-top, 0px));
   --mar-ui-dialog-bottom-gap: max(16px, env(safe-area-inset-bottom, 0px));
   --mar-ui-dialog-padding: clamp(16px, 2vw, 20px);
@@ -387,14 +387,13 @@ defineExpose({
   margin-block: var(--mar-ui-dialog-top-gap) var(--mar-ui-dialog-bottom-gap);
   overflow: hidden;
 }
-.is-align-center
-  .mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface, .attachment-preview-dialog)) {
+.is-align-center .mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface)) {
   --mar-ui-dialog-top-gap: max(16px, env(safe-area-inset-top, 0px));
   margin-block: auto;
 }
 @media (max-width: 767px) {
   /* Spend scarce height on the scrollable body, not a desktop top offset. */
-  .mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface, .attachment-preview-dialog)) {
+  .mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface)) {
     --mar-ui-dialog-top-gap: max(
       16px,
       env(safe-area-inset-top, 0px),
@@ -448,8 +447,7 @@ defineExpose({
   min-inline-size: 0;
   min-block-size: 0;
 }
-.mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface, .attachment-preview-dialog))
-  > .mar-ui-dialog__body {
+.mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface)) > .mar-ui-dialog__body {
   overflow: auto;
   overscroll-behavior: contain;
 }

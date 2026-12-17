@@ -44,12 +44,8 @@
   font-weight: 400;
   color: var(--mar-text-primary);
 }
-.conversation-project-toggle.is-drop-target,
-.conversation-ungrouped-toggle.is-drop-target {
-  background: var(--mar-fill-selection);
-}
-.conversation-project-group .history-open {
-  padding-inline-start: 25px;
+.conversation-project-group {
+  --history-item-indent: 16px;
 }
 .history-chevron {
   transition: transform var(--mar-motion-duration-collapse) var(--mar-motion-easing-collapse);
@@ -63,12 +59,12 @@
   }
 }
 .conversation-ungrouped-group {
-  margin-block-start: 12px;
+  margin-block-start: 8px;
 }
 .conversation-project-directory-heading,
 .conversation-ungrouped-group > .conversation-directory-heading {
   position: relative;
-  margin-block-end: 8px;
+  margin-block-end: 6px;
 }
 .conversation-project-directory-heading::after,
 .conversation-ungrouped-group > .conversation-directory-heading::after {
@@ -81,12 +77,6 @@
 .conversation-project-more-button {
   color: var(--mar-text-secondary);
 }
-.conversation-history .history-list .history-empty-text {
-  text-wrap: pretty;
-  text-align: start;
-  padding: 8px 10px;
-}
-
 .conversation-history .conversation-project-start,
 .conversation-history .conversation-section-add {
   flex: none;
@@ -115,9 +105,9 @@
     pointer-events: none;
   }
   .conversation-project-directory-heading:hover,
-  .conversation-directory-heading:hover,
+  .conversation-directory-heading:not(.is-drop-target):hover,
   .conversation-project-group
-    > .conversation-directory-heading:is(
+    > .conversation-directory-heading:not(.is-drop-target):is(
       :focus-within,
       :has(.conversation-project-more-button[aria-expanded='true'])
     ) {
@@ -129,6 +119,10 @@
     :is(.conversation-project-toggle, .conversation-ungrouped-toggle) {
     color: var(--mar-text-primary);
   }
+}
+.conversation-directory-heading.is-drop-target {
+  background: var(--mar-fill-selection);
+  border-radius: 6px;
 }
 .conversation-move-target {
   max-width: min(60vw, 16rem);

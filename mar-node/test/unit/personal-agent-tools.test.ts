@@ -1,3 +1,4 @@
+import { AgentError } from '@myagentroam/agent';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { once } from 'node:events';
@@ -28,6 +29,109 @@ describe('Personal agent command boundary', () => {
     ])
       expect(parseMarpa(args)).toBeUndefined();
   });
+  it('keeps snapshot, directory and question selectors disjoint', () => {
+    const parse = (text: string) => parseMarpa(text.split(' '));
+    expect(parse('overview')).toEqual({ action: 'overview' });
+    expect(parse('runs list --attention --limit 2')).toEqual({
+      action: 'runs',
+      attention: true,
+      limit: 2
+    });
+    expect(parse('notifications list --unread')).toEqual({ action: 'notifications', unread: true });
+    expect(parse('notifications list --id key')).toEqual({ action: 'notifications', id: 'key' });
+    expect(parse('agents list --all --query Test')).toEqual({ action: 'recent', query: 'Test' });
+    expect(parse('agents view --node n --workspace w --session s --questions')?.action).toBe(
+      'questions'
+    );
+    for (const text of [
+      'agents recent',
+      'agents runs',
+      'agents questions',
+      'notifications list --id key --unread',
+      'runs list --failed --active',
+      'runs list --limit 21',
+      'runs list --since 2026-01-01',
+      'agents list --all --node n',
+      'overview --limit 2',
+      'runs',
+      'notifications list --unread --unread'
+    ])
+      expect(parse(text)).toBeUndefined();
+  });
+  it('binds a question inspection to the exact request and consumes it before submission', async () => {
+    const invoke = vi.fn(async (command: { action: string }) => {
+      if (command.action === 'questions')
+        return { workspaceId: 'w', sessionId: 's', runId: 'r', requests: [{ requestId: 'q' }] };
+      throw Error('lost receipt');
+    });
+    const run = createMarpa(invoke);
+    const signal = new AbortController().signal;
+    const address = ['--node', 'n', '--workspace', 'w', '--session', 's'];
+    const view = () => run({ argv: ['agents', 'view', ...address, '--questions'] }, signal);
+    const answer = (id: string) =>
+      run(
+        {
+          argv: [
+            'agents',
+            'question',
+            'answer',
+            ...address,
+            '--run',
+            'r',
+            '--question',
+            id,
+            '--stdin'
+          ],
+          stdin: JSON.stringify({ platform: ['linux'] })
+        },
+        signal
+      );
+    await expect(answer('q')).rejects.toThrow(/Inspect/);
+    await view();
+    await expect(answer('other')).rejects.toThrow(/Inspect/);
+    await expect(answer('q')).rejects.toThrow('lost receipt');
+    await view();
+    await expect(answer('q')).rejects.toThrow(/attempted/);
+    expect(invoke).toHaveBeenCalledTimes(3);
+  });
+  it('reopens only an explicitly rejected answer for correction', async () => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({
+        workspaceId: 'w',
+        sessionId: 's',
+        runId: 'r',
+        requests: [{ requestId: 'q' }]
+      })
+      .mockRejectedValueOnce(new AgentError('USER_INPUT_INVALID', 'Invalid option'))
+      .mockResolvedValueOnce({ accepted: true });
+    const run = createMarpa(invoke),
+      signal = new AbortController().signal,
+      address = ['--node', 'n', '--workspace', 'w', '--session', 's'];
+    await run({ argv: ['agents', 'view', ...address, '--questions'] }, signal);
+    const answer = (value: string) =>
+      run(
+        {
+          argv: [
+            'agents',
+            'question',
+            'answer',
+            ...address,
+            '--run',
+            'r',
+            '--question',
+            'q',
+            '--stdin'
+          ],
+          stdin: JSON.stringify({ platform: [value] })
+        },
+        signal
+      );
+    await expect(answer('wrong')).rejects.toMatchObject({ code: 'USER_INPUT_INVALID' });
+    await expect(answer('linux')).resolves.toBe('{"accepted":true}');
+    await expect(answer('linux')).rejects.toThrow(/attempted/);
+    expect(invoke).toHaveBeenCalledTimes(3);
+  });
   it('requires one exact history selector', () => {
     const args = ['agents', 'history', '--node', 'n', '--workspace', 'w', '--session', 's'];
     expect(parseMarpa([...args, '--page', '--cursor', 'before'])).toMatchObject({
@@ -51,7 +155,7 @@ describe('Personal agent command boundary', () => {
     const signal = new AbortController().signal;
     const call = (argv: string[]) => extension({ argv }, signal);
     expect(await call(['--help'])).toContain('marpa nodes');
-    expect(await call(['nodes', '--help'])).toBe('marpa nodes');
+    expect(await call(['nodes', '--help'])).toBe('marpa nodes [--query ID_OR_NAME]');
     const help = await call(['agents', 'approval', '--help']);
     expect(help).toContain('approval show');
     expect(help).not.toContain('agents list');

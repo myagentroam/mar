@@ -65,6 +65,9 @@ import {
   conversationIdInputSchema,
   conversationImageReadInputSchema,
   conversationMessageInputSchema,
+  conversationQueueCommandSchema,
+  conversationWorkSourceSchema,
+  type ConversationWorkSource,
   conversationModelOptionsInputSchema,
   conversationModelOptionsSchema,
   conversationRollbackInputSchema,
@@ -100,6 +103,7 @@ const RECENT_HISTORY_TURN_LIMIT = 6;
 interface ConversationNodeServiceOptions {
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
+  readonly relayServerUrl?: string;
   readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay;
   readonly automationTool?: import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool;
   readonly scheduling?: import('./conversation-runs.js').ConversationScheduling;
@@ -217,12 +221,14 @@ export class ConversationNodeService {
     this.runs = new ConversationRuns({
       notify: options.notify,
       scheduling: options.scheduling,
+      relayServerUrl: options.relayServerUrl,
       personalAgentTool: options.personalAgentTool,
       automationTool: options.automationTool,
       onHistoryPruned: (id) => this.advanceHistoryVersion(id),
       store: options.store,
       memoryRecall: options.memoryRecall,
       conversationWatch: this.conversationWatch,
+      isDeleting: (id) => this.cleanupLocks.has(id),
       now: this.now,
       nodeId: options.nodeId,
       ...(options.recentRuns ? { recentRuns: options.recentRuns } : {}),
@@ -265,6 +271,16 @@ export class ConversationNodeService {
       'conversation.runtime.message': (raw) => this.message(raw),
       'conversation.runtime.rollback': (raw) => this.rollback(raw),
       'conversation.runtime.approval': (raw) => this.decideApproval(raw),
+      'conversation.runtime.queue': async (raw) => {
+        const payload = conversationRequest(raw);
+        const { conversationId, command } = conversationQueueCommandSchema.parse(payload.data);
+        this.assertTemplateContext(
+          payload,
+          this.requireWritableConversation(payload.userId, conversationId)
+        );
+        await this.runs.changeQueue(conversationId, command);
+        return { accepted: true };
+      },
       'conversation.runtime.interrupt': (raw) => this.interrupt(raw),
       'conversation.runtime.config.update': (raw) => this.updateConfiguration(raw),
       'conversation.runtime.template.switch': (raw) => this.switchTemplate(raw),
@@ -611,6 +627,7 @@ export class ConversationNodeService {
       nodeAppVersion: this.options.nodeAppVersion?.() ?? 'unknown',
       // Always publish the current runtime summary after the history read.
       conversation: this.runs.summary(current),
+      ...(!ownerProbe ? { queue: this.runs.queue(current.id) } : {}),
       template: templateSummary(current, version.draft),
       run: this.runs.current(current.id)?.run ?? null,
       turns: history.turns,
@@ -810,13 +827,18 @@ export class ConversationNodeService {
     );
     if (this.historyMutations.has(input.conversationId))
       return Promise.reject(new Error('CONVERSATION_STATE_INVALID'));
+    if (this.cleanupLocks.has(input.conversationId)) throw new Error('CONVERSATION_STATE_INVALID');
+    this.options.assertCanStartWork?.();
     return this.runs.admitMessage(
       payload.userId,
       input.conversationId,
       input.clientMessageId,
-      async () => {
-        // Runs.admitMessage registers this promise in the same tick; rejecting here leaves no work.
-        this.options.assertCanStartWork?.();
+      payload.automation,
+      input.deliveryIntent === 'REPLACE_CURRENT',
+      input.prompt,
+      async (queuedExecution, prompt, immediate) => {
+        // Queued inputs cross another lifecycle boundary before acquiring resources.
+        if (queuedExecution) this.options.assertCanStartWork?.();
         const connectors = connectorsForScene(payload.connectors ?? [], 'HOSTED');
         if (connectors.length > 0 && this.options.acquireConnectors === undefined)
           throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
@@ -828,17 +850,23 @@ export class ConversationNodeService {
           await Promise.allSettled(connectorReferences.map((reference) => reference.release()));
           throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
         }
-        const admittedPayload = { ...payload, connectors, connectorReferences };
+        const admittedPayload = { ...payload, connectors, connectorReferences, queuedExecution };
         try {
-          return input.deliveryIntent === 'REPLACE_CURRENT'
-            ? await this.replaceCurrentMessage(admittedPayload, input)
-            : await this.startMessage(admittedPayload, input);
+          const message = { ...input, prompt };
+          return immediate || input.deliveryIntent === 'REPLACE_CURRENT'
+            ? await this.replaceCurrentMessage(admittedPayload, message)
+            : await this.startMessage(admittedPayload, message);
         } catch (error) {
           await Promise.allSettled(connectorReferences.map((reference) => reference.release()));
           throw error;
         }
-      }
+      },
+      payload.queueSource
     );
+  }
+
+  replayActiveConversations(): void {
+    this.runs.replayActiveConversations();
   }
 
   /** Authoritative Hosted idle truth: pending admissions, active Runs and unsettled outcomes. */
@@ -876,15 +904,15 @@ export class ConversationNodeService {
       input.conversationId
     );
     this.assertTemplateContext(payload, conversation);
-    const assertNotDeleting = () => {
-      if (this.cleanupLocks.has(conversation.id)) throw new Error('CONVERSATION_STATE_INVALID');
-    };
-    assertNotDeleting();
-    if (this.historyMutations.has(conversation.id)) throw new Error('CONVERSATION_STATE_INVALID');
-    if (conversation.status !== 'ACTIVE') throw new Error('CONVERSATION_STATE_INVALID');
+    if (
+      this.cleanupLocks.has(conversation.id) ||
+      this.historyMutations.has(conversation.id) ||
+      conversation.status !== 'ACTIVE'
+    )
+      throw new Error('CONVERSATION_STATE_INVALID');
     if (this.runs.current(conversation.id) || this.runs.settlement(conversation.id))
       throw new Error('CONVERSATION_RUN_ACTIVE');
-    return this.runs.startMessage(payload, input, conversation, assertNotDeleting, steerPrompt);
+    return this.runs.startMessage(payload, input, conversation, steerPrompt);
   }
 
   private rollback(raw: unknown): Promise<unknown> {
@@ -1322,6 +1350,7 @@ export class ConversationNodeService {
     try {
       this.runs.interruptRun(payload.userId, conversation);
       await this.waitForPendingMessageStarts(conversation.id);
+      this.runs.discardQueued(conversation.id);
       await this.waitForFileWrites(conversation.id);
       await this.conversationUploads.cancelConversationUploads(payload.userId, conversation.id);
       const paths = this.options.store.pathsForConversation(payload.userId, conversation.id);
@@ -1397,6 +1426,8 @@ interface SnapshotContext {
 }
 
 interface ConversationRequestPayload extends SnapshotContext {
+  readonly queuedExecution?: boolean;
+  readonly queueSource?: ConversationWorkSource;
   readonly automation?: ConversationAutomation;
   readonly workWake?: import('@myagentroam/protocol').WorkWake;
   readonly personalAgentRevision?: number;
@@ -1423,6 +1454,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
   if (!record(raw)) throw new Error('CONVERSATION_NOT_AUTHORIZED');
   const {
     __automation,
+    __queueSource,
     __usageGrant,
     __requestUserId,
     __template,
@@ -1472,6 +1504,9 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
   return {
     data,
     ...(__workWake ? { workWake: __workWake as import('@myagentroam/protocol').WorkWake } : {}),
+    ...(__queueSource === undefined
+      ? {}
+      : { queueSource: conversationWorkSourceSchema.parse(__queueSource) }),
     ...(__automation === undefined
       ? {}
       : { automation: conversationAutomationSchema.parse(__automation) }),

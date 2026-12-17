@@ -416,14 +416,17 @@ export async function* readRecordsFromTail(
     readonly positions: Map<string, HistoryPagePositions>;
   },
   encoding = 1,
-  onOffset?: (offset: number) => void,
-  expectedBytes?: number
+  window?: {
+    readonly expectedBytes: number;
+    readonly minOffset: number;
+    onOffset(offset: number): void;
+  }
 ): AsyncGenerator<SessionRecord> {
   const handle = await open(path, 'r');
   try {
     const metadata = await handle.stat({ bigint: true });
     const size = Number(metadata.size);
-    if (expectedBytes !== undefined && size !== expectedBytes)
+    if (window && size !== window.expectedBytes)
       throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session segment length changed.');
     let position = size;
     let cached: HistoryPagePositions | undefined;
@@ -445,7 +448,7 @@ export async function* readRecordsFromTail(
     }
     let accepted = 0;
     const remember = (record: SessionRecord, offset: number) => {
-      onOffset?.(offset);
+      window?.onOffset(offset);
       if (page === undefined || cached === undefined || record.sequence >= page.beforeSequence)
         return;
       if (++accepted !== page.limit) return;
@@ -471,8 +474,12 @@ export async function* readRecordsFromTail(
       return decodeJsonlValue(parsed, encoding);
     };
 
+    // Prune scans a byte window rather than a page. Read larger batches and only one
+    // delimiter before the earliest possible cut, never decode a partial prefix row.
+    const chunkBytes = window ? 512 * 1024 : REVERSE_READ_CHUNK_BYTES;
     while (position > 0) {
-      const start = Math.max(0, position - REVERSE_READ_CHUNK_BYTES);
+      const start = Math.max(0, position - chunkBytes, (window?.minOffset ?? 0) - 1);
+      if (start >= position) return;
       const chunk = Buffer.allocUnsafe(position - start);
       let bytesRead = 0;
       while (bytesRead < chunk.length) {
@@ -485,14 +492,19 @@ export async function* readRecordsFromTail(
         if (result.bytesRead === 0) break;
         bytesRead += result.bytesRead;
       }
+      // Live pages may race an append. A locked prune must never publish a short suffix.
+      if (window && bytesRead !== chunk.length)
+        throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Incomplete session segment read.');
       const value = chunk.subarray(0, bytesRead);
       if (!inspectedFileEnd) {
         inspectedFileEnd = true;
-        invalidFinalLineMayBeIgnored = value.at(-1) !== 0x0a;
+        invalidFinalLineMayBeIgnored = !window && value.at(-1) !== 0x0a;
       }
       let lineEnd = value.length;
-      for (let index = value.length - 1; index >= 0; index--) {
-        if (value[index] !== 0x0a) continue;
+      while (lineEnd > 0) {
+        const index = value.lastIndexOf(0x0a, lineEnd - 1);
+        if (index < 0) break;
+        if (window && start + index + 1 < window.minOffset) return;
         const currentPart = value.subarray(index + 1, lineEnd);
         const line =
           pendingLineParts.length === 0
@@ -510,7 +522,7 @@ export async function* readRecordsFromTail(
       if (lineEnd > 0) pendingLineParts.push(value.subarray(0, lineEnd));
       position = start;
     }
-    if (pendingLineParts.length > 0) {
+    if (pendingLineParts.length > 0 && (!window || window.minOffset === 0)) {
       const record = decode(
         Buffer.concat(pendingLineParts.reverse()),
         invalidFinalLineMayBeIgnored

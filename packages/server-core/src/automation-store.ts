@@ -467,7 +467,7 @@ export class AutomationStore {
     const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT session_id FROM workspace_automations task
       WHERE node_id=? AND session_id IN (?) AND configuration->'$.conversation' IS NOT NULL AND enabled=1
-      AND (next_run_at IS NOT NULL OR EXISTS (SELECT 1 FROM workspace_automation_runs r WHERE r.task_id=task.id AND r.revision=task.revision AND r.status IN ('CLAIMED','WAITING','SUBMITTING')))`,
+      AND (webhook_enabled=1 OR next_run_at IS NOT NULL OR EXISTS (SELECT 1 FROM workspace_automation_runs r WHERE r.task_id=task.id AND r.revision=task.revision AND r.status IN ('CLAIMED','WAITING','SUBMITTING')))`,
       [nodeId, ids]
     );
     const retained = new Set(rows.map((row) => row.session_id));
@@ -527,9 +527,16 @@ export class AutomationStore {
     }
     if (filter.state !== undefined) where.push(caseFilter[filter.state]);
     const source = `FROM workspace_automations task WHERE ${where.join(' AND ')}`;
+    // Only hosted scopes use directory titles. Match the directory's binary keys exactly.
+    const title = scopes.some((scope) => isConversationAutomationScope(scope.workspaceId))
+      ? `, (SELECT d.title FROM conversation_directory d
+          WHERE d.user_id=task.owner_user_id AND d.node_id=task.node_id COLLATE utf8mb4_0900_bin
+            AND d.conversation_id=task.session_id COLLATE utf8mb4_0900_bin
+            AND task.configuration->'$.conversation' IS NOT NULL) AS conversation_title`
+      : '';
     const { rows, ...page } = await readManagementPage(this.pool, query, {
       countSql: `SELECT COUNT(*) AS total ${source}`,
-      rowsSql: `SELECT task.* ${source} ORDER BY task.node_id,task.workspace_id,task.id`,
+      rowsSql: `SELECT task.*${title} ${source} ORDER BY task.node_id,task.workspace_id,task.id`,
       params
     });
     const items = (rows as TaskRow[]).map((row) => {
@@ -559,6 +566,7 @@ export class AutomationStore {
         enabled,
         webhookEnabled,
         nextRunAt,
+        ...(conversation ? { sessionTitle: row['conversation_title'] as string | null } : {}),
         objectivePreview: objective.slice(0, 180),
         targetKind:
           sessionId !== null
@@ -750,7 +758,7 @@ export class AutomationStore {
       (connection, previous) => this.#updateTask(connection, previous, patch),
       patch.ownerUserId,
       true,
-      patch.sessionId
+      patch
     );
   }
 
@@ -766,7 +774,6 @@ export class AutomationStore {
     if (
       previous.conversation &&
       (ownerChanged ||
-        next.webhookEnabled ||
         next.newSession ||
         next.sessionId !== previous.sessionId ||
         next.conversation?.id !== previous.conversation.id)
@@ -1040,7 +1047,7 @@ export class AutomationStore {
     action: (connection: PoolConnection, task: AutomationTask) => Promise<T>,
     ownerUserId?: number,
     changesDispatch = true,
-    newBinding?: string | null
+    binding?: Pick<TaskPatch, 'sessionId' | 'conversation'>
   ) {
     return withMysqlTransaction(this.pool, async (connection) => {
       await lockMysqlUsers(connection, [ownerUserId]);
@@ -1058,8 +1065,17 @@ export class AutomationStore {
           throw error;
         }
       }
-      if (newBinding != null && !isConversationAutomationScope(scope.workspaceId)) {
-        await assertLiveBinding(connection, scope, newBinding);
+      // Resume and Webhook edits must serialize with template changes in the same order as creation.
+      if (binding?.conversation) {
+        if (
+          ownerUserId === undefined ||
+          scope.workspaceId !== conversationAutomationScope(ownerUserId)
+        )
+          throw new Error('SCHEDULE_INVALID');
+        const { id, templateId } = binding.conversation;
+        await lockConversationTarget(connection, ownerUserId, scope.nodeId, id, templateId);
+      } else if (binding?.sessionId != null && !isConversationAutomationScope(scope.workspaceId)) {
+        await assertLiveBinding(connection, scope, binding.sessionId);
       }
       const task = await this.#find(connection, scope, id, true);
       if (task === undefined) throw new Error('SCHEDULE_NOT_FOUND');

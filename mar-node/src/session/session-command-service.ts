@@ -131,7 +131,7 @@ export class SessionCommandService {
     }
     const runner = this.options.runners.product(session.runner);
     if (runner === undefined) throw new Error('RUNNER_COMMAND_UNAVAILABLE');
-    if (command.interaction === 'DESTRUCTIVE_ACTION') {
+    if (command.id === 'prune' || command.interaction === 'DESTRUCTIVE_ACTION') {
       const releaseMutation = this.options.runtime.beginSessionHistoryMutation(session.id);
       try {
         if (command.id === 'prune') {

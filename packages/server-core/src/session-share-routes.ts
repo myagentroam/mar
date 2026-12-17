@@ -22,7 +22,7 @@ import type {
   ProcessSecretResolver
 } from './session-run-contracts.js';
 import type { SessionShares } from './session-shares.js';
-import type { SessionChannelService } from './session-channel-service.js';
+import type { InboundChannel } from './inbound-channel.js';
 import type { ShareWorkbenchAccess } from './workbench-relay-service.js';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 import { prepareRunnerProfileContext } from './runner-profile-context.js';
@@ -46,7 +46,7 @@ export function registerSessionShareRoutes(input: {
   readonly app: FastifyInstance;
   readonly database: SessionRunStore;
   readonly shares: SessionShares;
-  readonly channels: SessionChannelService;
+  readonly channels: InboundChannel;
   readonly nodeControl: SessionRunNodeControl;
   readonly issueFileStream?: (
     nodeId: string,
@@ -222,7 +222,9 @@ export function registerSessionShareRoutes(input: {
             if (!parsed.success) return sendError(reply, 400, 'MESSAGE_INVALID');
             const session = access(request);
             const { visitor, ...message } = parsed.data;
-            const result = await channels.submitMessage(session.context, {
+            const result = await channels.submit({
+              channel: 'WEB_SHARE',
+              context: session.context,
               origin: {
                 source: 'WEB_SHARE',
                 channelId: session.record.id,

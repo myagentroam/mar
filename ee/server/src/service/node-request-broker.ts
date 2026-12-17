@@ -32,8 +32,6 @@ const BROWSER_WORKSPACE_SAVE_TIMEOUT_MS = 120_000;
 
 // Fixed server-side operations still pass their own resource authorization below.
 const FIXED_SERVER_NODE_OPERATIONS = new Set<string>([
-  'terminal.command.run',
-  'workspace.files.transfer',
   'terminal.copy.open',
   'computer.use.open',
   'computer.use.attach',
@@ -103,11 +101,10 @@ const AUDITED_MANAGEMENT_RELAY_OPERATIONS = new Set<string>([
   'workspace.file.write',
   'workspace.files.mutate',
   'workspace.change.restore',
+  'workspace.git.sync',
   'workspace.files.upload.complete',
   'workspace.files.upload.cancel',
   'terminal.open',
-  'terminal.command.run',
-  'workspace.files.transfer',
   'terminal.command.open',
   'terminal.copy.open',
   'node.skills.install',

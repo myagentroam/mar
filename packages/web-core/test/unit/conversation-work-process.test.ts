@@ -588,6 +588,25 @@ describe('Conversation render window', () => {
       marginBlockEnd: 499 * 76 + 'px'
     });
   });
+  it('absorbs measurement error only in bounded, unmeasured prefix rows', () => {
+    const index = indexConversationRows(blocks, () => false);
+    const heights = new Map([[index.rows[1]!.key, 120]]);
+    const estimates = new Map<string, number>();
+    index.layout(heights, 0, 4, 64);
+    const top = index.rows[4]!.top;
+    for (const height of [100, 40]) {
+      const row = index.rows[3]!;
+      const delta = height - (row.end - row.top);
+      heights.set(row.key, height);
+      const from = index.balancePrefix(3, delta, heights, estimates, 64);
+      index.layout(heights, 0, 4, 64, from, estimates);
+      expect(index.rows[4]!.top).toBe(top);
+      expect(estimates.has(index.rows[1]!.key)).toBe(false);
+    }
+    index.balancePrefix(3, 9000, heights, estimates, 64);
+    expect([...estimates.values()]).toEqual([64 / 3, 64 / 3]);
+    expect(index.balancePrefix(0, 9000, heights, estimates, 64)).toBe(0);
+  });
   it('reflows measured heights from the first changed row without shifting earlier rows', () => {
     const index = indexConversationRows(blocks, () => false);
     index.layout(new Map(), 12, 4, 64);

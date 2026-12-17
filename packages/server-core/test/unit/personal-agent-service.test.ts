@@ -23,13 +23,35 @@ function fixture() {
       executeCommand: vi.fn(),
       profileContext: vi.fn()
     },
-    nodes: vi.fn(async () => [{ id: 'node', name: 'Home', connected: true }]),
+    openTerminal: vi.fn(),
+    nodes: vi.fn(async () => [{ id: 'node', name: 'Home', connected: true, canUseNode: true }]),
     workspaces: vi.fn(async () => [{ id: 'workspace', displayName: 'Documents' }]),
     authorizeConversation: vi.fn(async () => true),
     requestNode: vi.fn().mockResolvedValue({ view: 'marctl', session: detail, workspaceId: 'w' })
   };
   return { service: new PersonalAgentService({ execute } as never, directory), execute, directory };
 }
+it('matches remote references across the full visible directory before limiting results', async () => {
+  const { service, directory } = fixture();
+  const nodes = Array.from({ length: 101 }, (_, i) => ({
+    id: String(i),
+    name: 'Node ' + i,
+    connected: true,
+    canUseNode: true
+  }));
+  directory.nodes.mockResolvedValue(nodes);
+  expect(
+    await service.invoke('host', { ...source, command: { action: 'nodes', query: '100' } })
+  ).toEqual({ nodes: [nodes[100]], truncated: false });
+  for (const node of nodes.slice(0, 100)) node.name = '100';
+  expect(
+    await service.invoke('host', { ...source, command: { action: 'nodes', query: '100' } })
+  ).toEqual({ nodes: [nodes[100]], truncated: false });
+  nodes[0]!.name = 'Node 100';
+  expect(
+    await service.invoke('host', { ...source, command: { action: 'nodes', query: 'Node 100' } })
+  ).toEqual({ nodes: [nodes[0], nodes[100]], truncated: false });
+});
 it('checks the source binding and template on each operation, including scheduled reads', async () => {
   const { service, execute, directory } = fixture();
   const read = () =>
@@ -473,15 +495,11 @@ it('denies scheduled writes and remote capabilities', async () => {
   const { service, directory } = fixture();
   const ref = { nodeId: 'n', workspaceId: 'w', sessionId: 's', runId: 'r', approvalId: 'a' };
   for (const command of [
-    { action: 'exec', nodeId: 'n', workspaceId: 'w', content: 'pwd' },
+    { action: 'terminal', target: { nodeId: 'n', rows: 24, cols: 80, command: 'pwd' } },
     {
-      action: 'upload',
-      nodeId: 'n',
-      workspaceId: 'w',
-      path: 'file',
-      part: { kind: 'create', size: 1, overwrite: false }
+      action: 'terminal',
+      target: { nodeId: 'n', rows: 24, cols: 80, copy: { mode: 'read', path: '/file' } }
     },
-    { action: 'download', nodeId: 'n', workspaceId: 'w', path: 'file', part: { offset: 0 } },
     { action: 'approval.show', ...ref, approvalId: 'other' },
     { action: 'approval.decide', ...ref, runId: 'other', decision: 'approve' }
   ] as const) {
@@ -492,19 +510,27 @@ it('denies scheduled writes and remote capabilities', async () => {
   expect(directory.requestNode).not.toHaveBeenCalled();
 });
 
+it('rejects remote operations without opening a delegated terminal for scheduled runs', async () => {
+  const { service, directory } = fixture();
+  await expect(
+    service.invoke('host', {
+      ...source,
+      source: 'SCHEDULED',
+      command: { action: 'terminal', target: { nodeId: 'n', rows: 24, cols: 80 } }
+    })
+  ).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+  expect(directory.openTerminal).not.toHaveBeenCalled();
+});
+
 it('distinguishes uncertain remote writes from explicit failures without replay', async () => {
   const { service, directory } = fixture();
-  const target = { nodeId: 'n', workspaceId: 'w' };
-  const exec = { ...target, action: 'exec' as const, content: 'pwd' };
-  const complete = {
-    ...target,
-    action: 'upload' as const,
-    path: 'report',
-    part: { kind: 'complete' as const, uploadId: '33b9a9ed-330a-4890-ac0a-323c4fa6b71b' }
-  };
-  for (const command of [exec, complete]) {
+  const target = { nodeId: 'n', rows: 24, cols: 80 };
+  for (const command of [
+    { action: 'terminal', target: { ...target, command: 'pwd' } },
+    { action: 'terminal', target: { ...target, copy: { mode: 'read', path: '/file' } } }
+  ] as const) {
     const send = () => service.invoke('host', { ...source, command });
-    directory.requestNode.mockRejectedValueOnce(
+    directory.openTerminal.mockRejectedValueOnce(
       new NodeRequestError(
         {
           error: 'NODE_REQUEST_TIMEOUT',
@@ -521,45 +547,17 @@ it('distinguishes uncertain remote writes from explicit failures without replay'
       publicDetails: 'Lost reply.\nNo receipt.',
       publicParameters: { count: 1 }
     });
-    directory.requestNode.mockResolvedValueOnce({
-      uploadId: 'b1caf9ca-b8b1-40fe-9b7a-5af8517ac032',
-      receivedBytes: 4
-    });
-    await expect(send()).rejects.toThrow('REMOTE_OPERATION_OUTCOME_UNKNOWN');
+    directory.openTerminal.mockResolvedValueOnce({ terminalId: 'one', ticket: 'grant' });
+    await expect(send()).resolves.toEqual({ terminalId: 'one', ticket: 'grant' });
     const denied = new NodeRequestError(
       { error: 'RESOURCE_ACCESS_DENIED', message: 'Denied.' },
       'reject',
       'node'
     );
-    directory.requestNode.mockRejectedValueOnce(denied);
+    directory.openTerminal.mockRejectedValueOnce(denied);
     await expect(send()).rejects.toBe(denied);
   }
-  expect(directory.requestNode).toHaveBeenCalledTimes(6);
-});
-
-it('rejects a stale upload offset and a mismatched download revision', async () => {
-  const { service, directory } = fixture();
-  const target = { nodeId: 'n', workspaceId: 'w', path: 'file' };
-  const uploadId = '33b9a9ed-330a-4890-ac0a-323c4fa6b71b';
-  directory.requestNode
-    .mockResolvedValueOnce({ uploadId, receivedBytes: 2 })
-    .mockResolvedValueOnce({ bytes: 'YQ==', next: null, revision: 'other' });
-  await expect(
-    service.invoke('host', {
-      ...source,
-      command: {
-        ...target,
-        action: 'upload',
-        part: { kind: 'write', offset: 2, bytes: 'YQ==', uploadId }
-      }
-    })
-  ).rejects.toThrow('REMOTE_OPERATION_OUTCOME_UNKNOWN');
-  await expect(
-    service.invoke('host', {
-      ...source,
-      command: { ...target, action: 'download', part: { offset: 2, revision: 'original' } }
-    })
-  ).rejects.toThrow('NODE_RESPONSE_INVALID');
+  expect(directory.openTerminal).toHaveBeenCalledTimes(6);
 });
 
 it('uses only the scoped session view for send and never exposes the active run as the queued input', async () => {

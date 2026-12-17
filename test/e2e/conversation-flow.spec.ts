@@ -1,3 +1,4 @@
+import { createHmac, randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
@@ -1079,6 +1080,16 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     expect(tasks.items).toMatchObject([{ enabled: true, nextRunAt: expect.any(Number) }]);
     const scheduled = tasks.items[0]!;
+    const listIds = async (source: string) =>
+      (
+        await readJson<{ items: { id: string }[] }>(
+          member!.context,
+          `/api/automations?mine=true${source}`
+        )
+      ).items.map((item) => item.id);
+    expect(await listIds('')).toContain(scheduled.id);
+    expect(await listIds('&source=chat')).toContain(scheduled.id);
+    expect(await listIds('&source=work')).not.toContain(scheduled.id);
     expect((await admin.context.get(`/api/automations/${scheduled.id}?${query}`)).status()).toBe(
       404
     );
@@ -1134,6 +1145,91 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         })
       ).ok()
     ).toBe(false);
+    // The pending approval keeps the real Hosted Run active without a timing race.
+    const { task: hook } = await writeJson<{ task: { id: string; revision: number } }>(
+      member,
+      'POST',
+      '/api/automations',
+      {
+        ...automation,
+        name: 'Incoming events',
+        objective: 'Check hosted event',
+        triggers: [],
+        enabled: false
+      }
+    );
+    const secrets = '/api/automations/' + hook.id + '/webhook/secrets';
+    expect((await admin.context.get(secrets + '?' + query)).status()).toBe(404);
+    const key = await writeJson<{ id: string }>(
+      member,
+      'POST',
+      secrets + '?' + query,
+      { name: 'Chat hook' },
+      201
+    );
+    const { secret } = await writeJson<{ secret: string }>(
+      member,
+      'POST',
+      secrets + '/' + key.id + '/reveal?' + query,
+      {}
+    );
+    await writeJson(member, 'PUT', '/api/automations/' + hook.id, {
+      ...chatScope,
+      expectedRevision: hook.revision,
+      patch: { webhookEnabled: true, webhookContextEnabled: true, enabled: true }
+    });
+    const endpoint = '/webhooks/' + hook.id + '/channel/';
+    const githubId = randomUUID();
+    const github = (event: string) => {
+      const body = JSON.stringify(
+        event === 'ping'
+          ? { zen: 'Test', hook_id: 1, hook: {} }
+          : { repository: { full_name: 'org/project' }, ref: 'refs/heads/main' }
+      );
+      return member!.context.post(endpoint + 'github', {
+        data: body,
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': event,
+          'x-github-delivery': githubId,
+          'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex')
+        }
+      });
+    };
+    expect((await github('ping')).status()).toBe(204);
+    for (let i = 0; i < 2; i++) {
+      const response = await github('push');
+      expect(response.status(), await response.text()).toBe(202);
+    }
+    const labId = randomUUID(),
+      stamp = String(Math.floor(Date.now() / 1000)),
+      body = JSON.stringify({
+        object_kind: 'push',
+        project: { path_with_namespace: 'org/project' }
+      });
+    const signature = createHmac('sha256', Buffer.from(secret.slice(6), 'base64'))
+      .update(labId + '.' + stamp + '.' + body)
+      .digest('base64');
+    const lab = await member.context.post(endpoint + 'gitlab', {
+      data: body,
+      headers: {
+        'content-type': 'application/json',
+        'webhook-id': labId,
+        'webhook-timestamp': stamp,
+        'webhook-signature': 'v1,' + signature
+      }
+    });
+    expect(lab.status(), await lab.text()).toBe(202);
+    const hookStates = async () =>
+      (
+        await readJson<{ items: { state: string }[] }>(
+          member!.context,
+          '/api/automation-runs?' + query + '&taskId=' + hook.id
+        )
+      ).items.map((item) => item.state);
+    expect(await hookStates()).toEqual(['QUEUED', 'QUEUED']);
+    await writeNoContent(member, 'DELETE', secrets + '/' + key.id + '?' + query, {});
+    expect((await github('push')).status()).toBe(401);
     await writeJson(member, 'POST', chatPath + '/approval', decision);
     await expect
       .poll(
@@ -1150,8 +1246,20 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect((await notices()).filter((n) => n.kind === 'agent')).toMatchObject([
       { message: 'Hosted news ready', title: 'Briefing', label: 'urgent' }
     ]);
+    for (const source of ['chat', 'work']) {
+      const records = await readJson<{ items: { taskId: string }[] }>(
+        member.context,
+        `/api/automation-runs?source=${source}`
+      );
+      expect(records.items.some((record) => record.taskId === scheduled.id)).toBe(
+        source === 'chat'
+      );
+    }
+    await expect.poll(hookStates, { timeout: 20000 }).toEqual(['SUCCEEDED', 'SUCCEEDED']);
     const scheduledRequest = JSON.stringify(modelRequests.slice(beforeSchedule));
     expect(scheduledRequest).toContain('Hosted automation report');
+    expect(scheduledRequest).toContain('Provider: GitHub');
+    expect(scheduledRequest).toContain('Provider: GitLab');
     expect(
       JSON.stringify(
         modelRequests.slice(beforeSchedule).map((request) => (request as { tools?: unknown }).tools)

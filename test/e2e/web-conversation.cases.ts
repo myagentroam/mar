@@ -163,9 +163,9 @@ test('Assistant Markdown images use compact thumbnails and the conversation imag
       await expect
         .poll(() => previewImage.evaluate((image: HTMLImageElement) => image.naturalWidth))
         .toBe(imageSizes[index]!.width);
-      const frame = dialog.locator('.attachment-preview-dialog');
-      const expectedWidth = width < 768 ? width : Math.min(960, width - 32);
-      const expectedHeight = width < 768 ? height : Math.min(760, height - 32);
+      const frame = dialog.locator('.file-preview-surface');
+      const expectedWidth = width < 768 ? width : Math.min(1440, width - 32);
+      const expectedHeight = width < 768 ? height : Math.min(960, height - 32);
       await expect
         .poll(() => frame.boundingBox())
         .toEqual({
@@ -174,12 +174,17 @@ test('Assistant Markdown images use compact thumbnails and the conversation imag
           width: expectedWidth,
           height: expectedHeight
         });
-      const title = dialog.locator('.mar-ui-dialog__title');
+      const title = dialog.locator('.file-preview-header h2');
       await expect(title).toHaveCSS(
         'font-size',
-        await title.evaluate((element) =>
-          getComputedStyle(element).getPropertyValue('--mar-font-size-title').trim()
-        )
+        await title.evaluate((element) => {
+          const sample = document.createElement('span');
+          sample.style.fontSize = 'var(--mar-font-size-title)';
+          element.append(sample);
+          const size = getComputedStyle(sample).fontSize;
+          sample.remove();
+          return size;
+        })
       );
       await expect(title).toHaveText(name!);
       if (index === 2) {
@@ -193,14 +198,18 @@ test('Assistant Markdown images use compact thumbnails and the conversation imag
       await expect(title).toHaveCSS('text-overflow', 'ellipsis');
       await expect(previewImage).toBeVisible();
       const layout = await frame.evaluate((element) => {
-        const body = element.querySelector('.mar-ui-dialog__body')!.getBoundingClientRect();
+        const body = element
+          .querySelector('.workspace-file-page-frame-content')!
+          .getBoundingClientRect();
         const viewport = element
           .querySelector('.mar-image-preview-viewport')!
           .getBoundingClientRect();
         const displayedImage = element.querySelector('img')!;
         const image = displayedImage.getBoundingClientRect();
-        const close = element.querySelector('.mar-ui-dialog__close')!.getBoundingClientRect();
-        const header = element.querySelector('.mar-ui-dialog__header')!.getBoundingClientRect();
+        const close = [...element.querySelectorAll('[data-file-close]')]
+          .find((button) => button.getClientRects().length)!
+          .getBoundingClientRect();
+        const header = element.querySelector('.file-preview-header')!.getBoundingClientRect();
         return {
           imageFitsBody:
             image.left >= body.left &&
@@ -494,7 +503,7 @@ test('Ctrl-click attachment previews do not navigate Workspace directories or sh
     contentReads += 1;
     return route.fulfill({
       contentType: 'image/png',
-      headers: { 'cache-control': 'private, no-store' },
+      headers: { 'cache-control': 'private, no-store', 'x-mar-image-resized': '0' },
       body: Buffer.from(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aM1sAAAAASUVORK5CYII=',
         'base64'
@@ -528,7 +537,7 @@ test('Ctrl-click attachment previews do not navigate Workspace directories or sh
     await expect(popup.locator('.mar-message').filter({ hasText: /FILE_NOT_FOUND/ })).toHaveCount(
       0
     );
-    await expect(page.locator('.attachment-preview-dialog')).toHaveCount(0);
+    await expect(page.locator('.file-preview-surface')).toHaveCount(0);
     await popup.close();
   }
   expect(contentReads).toBeGreaterThan(0);
@@ -802,7 +811,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     let validateImage!: () => void;
     imageValidation = new Promise<void>((resolve) => (validateImage = resolve));
     await imageFile.click();
-    const dialog = page.locator('dialog[open] .attachment-preview-dialog');
+    const dialog = page.locator('dialog[open] .file-preview-surface');
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('.file-preview-loading')).toBeVisible();
     await expect(dialog.locator('img')).toHaveCount(0);
@@ -812,14 +821,14 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       .poll(() => dialog.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
       .toBeGreaterThan(0);
     expect(imageReads).toBe(1);
-    await dialog.locator('.mar-ui-dialog__close').click();
+    await dialog.locator('[data-file-close]:visible').click();
     await expect(dialog).not.toBeVisible();
     imageExpired = true;
     await imageFile.click();
     const expiredCopy = english ? 'File has expired' : '文件已过期';
     await expect(dialog.getByText(expiredCopy, { exact: true })).toBeVisible();
     await expect(dialog.locator('img')).toHaveCount(0);
-    await dialog.locator('.mar-ui-dialog__close').click();
+    await dialog.locator('[data-file-close]:visible').click();
     await expect(dialog).not.toBeVisible();
     expect(imageReads).toBe(2);
     imageExpired = false;
@@ -828,7 +837,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await expect.poll(() => imageReads).toBe(4);
     await expect(dialog.getByText(expiredCopy, { exact: true })).toBeVisible();
     await expect(dialog.locator('img')).toHaveCount(0);
-    await dialog.locator('.mar-ui-dialog__close').click();
+    await dialog.locator('[data-file-close]:visible').click();
     await expect(dialog).not.toBeVisible();
     await emitMockSessionEvent(page, 'queue', {
       sessionId: 'session-1',
@@ -2843,11 +2852,19 @@ test('Image generation uses dedicated cards while ordinary image tools retain th
   await expect(page.getByRole('dialog', { name: 'generated.png' })).toBeVisible();
 });
 
-for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted input'] as const) {
+for (const variant of [
+  'mar-agent',
+  'codex',
+  'legacy mar-agent',
+  'empty composer',
+  'uncommitted input'
+] as const) {
   const autoRemove = variant === 'uncommitted input';
   const title = autoRemove
     ? 'stops a pending send and keeps the uncommitted draft without Rollback'
-    : `${variant} offers Rollback on terminal user messages and preserves the draft`;
+    : variant === 'empty composer'
+      ? 'Workspace Rollback restores the message to an empty Composer'
+      : `${variant} offers Rollback on terminal user messages and preserves the draft`;
   test(title, async ({ page }) => {
     const localOnly = variant === 'legacy mar-agent';
     const runner = variant === 'codex' ? 'codex' : 'mar-agent';
@@ -3159,7 +3176,7 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
     }
 
     const composer = page.getByRole('textbox', { name: '输入消息' });
-    await composer.fill('保留这份草稿');
+    if (variant !== 'empty composer') await composer.fill('保留这份草稿');
     await rollbackButton.click();
     const confirmation = page.locator('.mar-message-box');
     await expect(confirmation).toContainText('永久删除这条用户消息及其后的全部对话记录');
@@ -3169,10 +3186,13 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
     ).toBeVisible();
     await confirmation.getByRole('button', { name: '确认回滚', exact: true }).click();
 
-    await expect(page.getByText('请重新检查这个问题', { exact: true })).toHaveCount(0);
+    await expect(userMessage).toHaveCount(0);
     await expect(page.getByText('稍后会被删除的回复', { exact: true })).toHaveCount(0);
     await expect(page.getByText('保留的历史', { exact: true })).toBeVisible();
-    await expect(composer).toHaveValue('保留这份草稿');
+    await expect(composer).toHaveValue(
+      variant === 'empty composer' ? '请重新检查这个问题' : '保留这份草稿'
+    );
+    if (variant === 'empty composer') await expect(composer).toBeFocused();
     await expect(page.locator('.session-list .session-link').first()).toHaveClass(/selected/u);
     expect(rollbackBody).toEqual({
       nodeId: 'node-1',

@@ -7,6 +7,8 @@ import {
 } from './conversation-directory-service.js';
 import {
   type MarAgentReasoningEffort,
+  conversationQueueSchema,
+  type ConversationQueueCommand,
   conversationFileProjectionSchema,
   conversationDeleteResultSchema,
   conversationSchema,
@@ -332,6 +334,9 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     replaceSnapshot(
       {
         ...value,
+        ...(!historyReset && (snapshot.value?.queue?.version ?? 0) > (value.queue?.version ?? 0)
+          ? { queue: snapshot.value?.queue }
+          : {}),
         run: keepRun ? snapshotMetadata.value!.run : value.run,
         conversation,
         turns: projectedTurns.value,
@@ -426,6 +431,12 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     }
     if (payload.kind === 'runtime' && record(payload.runtimeEvent)) {
       applyRuntimeEvent(current, payload.runtimeEvent, sourceSequence);
+      return;
+    }
+    if (payload.kind === 'queue') {
+      const parsed = conversationQueueSchema.safeParse(payload.queue);
+      if (parsed.success && parsed.data.version > (current.queue?.version ?? -1))
+        replaceSnapshot({ ...current, queue: parsed.data });
       return;
     }
     if (payload.kind === 'files' && Array.isArray(payload.files)) {
@@ -627,6 +638,51 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     return { conversation: conversation.data, run: run.data };
   }
 
+  async function changeQueue(
+    command: ConversationQueueCommand,
+    edit?: { content: string; saved: () => boolean }
+  ) {
+    const context = requireSelectedContext();
+    if (!watchReady.value || templateChanging.value)
+      throw new Error('CONVERSATION_WATCH_NOT_READY');
+    const watchId = selectedWatchId();
+    let expired = false;
+    const finish =
+      command.action === 'execute'
+        ? messageSubmission.begin(
+            conversationSubmissionContext(context.nodeId, context.conversationId),
+            () => {
+              expired = true;
+            }
+          )
+        : undefined;
+    if (command.action === 'execute' && !finish)
+      throw new Error('CONVERSATION_MESSAGE_SUBMISSION_ACTIVE');
+    async function post(action: ConversationQueueCommand) {
+      const response = await options.request<unknown>(conversationBasePath(context) + '/queue', {
+        method: 'POST',
+        body: JSON.stringify(action)
+      });
+      if (!record(response) || response.accepted !== true) throw responseInvalid();
+    }
+    try {
+      if (command.action === 'execute' && edit) {
+        await post({ action: 'edit', queueItemId: command.queueItemId, content: edit.content });
+        if (
+          expired ||
+          !sameSelectedContext(context) ||
+          watchId !== selectedWatchId() ||
+          !watchReady.value ||
+          templateChanging.value ||
+          !edit.saved()
+        )
+          return;
+      }
+      await post(command);
+    } finally {
+      finish?.();
+    }
+  }
   async function sendMessage(input: {
     readonly prompt: string;
     readonly attachmentIds: readonly string[];
@@ -634,7 +690,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     readonly modelId?: string;
     readonly reasoningEffort?: MarAgentReasoningEffort;
     readonly deliveryIntent?: ComposerDeliveryIntent;
-  }): Promise<NonNullable<ConversationSnapshot['run']>> {
+  }): Promise<NonNullable<ConversationSnapshot['run']> | { queueItemId: string }> {
     const context = requireSelectedContext();
     if (templateChanging.value) throw new Error('CONVERSATION_STATE_INVALID');
     if (!watchReady.value) throw new Error('CONVERSATION_WATCH_NOT_READY');
@@ -651,12 +707,18 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
           attachmentIds: [...input.attachmentIds],
           ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           reasoningEffort: input.reasoningEffort,
-          // Hosted uses omission on the wire for ordinary sends and has no FIFO intent.
+          // Ordinary sends leave the start-or-queue decision to Node.
           ...(input.deliveryIntent === 'REPLACE_CURRENT'
             ? { deliveryIntent: input.deliveryIntent }
             : {})
         })
       });
+      if (record(response) && exactKeys(response, ['conversation', 'queueItemId'])) {
+        parseConversationResponse({ conversation: response.conversation }, context, false);
+        if (typeof response.queueItemId !== 'string' || !response.queueItemId)
+          throw responseInvalid();
+        return { queueItemId: response.queueItemId };
+      }
       const next = parseConversationResponse(response, context, true);
       if (next.run === null) throw responseInvalid();
       const current = snapshot.value;
@@ -764,6 +826,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     if (targetNodeId === undefined || targetConversationId === undefined)
       throw new Error('CONVERSATION_REQUIRED');
     const target = { nodeId: targetNodeId, conversationId: targetConversationId };
+    const revision = directory.readRevision();
     const response = await options.request<unknown>(conversationBasePath(target), {
       method: 'PATCH',
       body: JSON.stringify({
@@ -779,7 +842,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       parsed.data.id !== targetConversationId
     )
       throw responseInvalid();
-    directory.upsertDirectoryItem(parsed.data);
+    directory.upsertDirectoryItem(parsed.data, revision);
     const conversation = directory.findConversation(targetNodeId, targetConversationId);
     if (!conversation) throw new Error('CONVERSATION_NOT_FOUND');
     return conversation;
@@ -1026,6 +1089,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     locateConversation,
     applyDirectoryMessage,
     clearActivity,
+    invalidateHistory: directory.invalidateHistory,
     conversationHasActiveRun,
     rememberConversation: upsertConversation,
     selectConversation,
@@ -1037,6 +1101,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     handleWatchEvent,
     handleVisibility,
     loadOlderHistory,
+    changeQueue,
     sendMessage,
     rollback,
     updateConfiguration,

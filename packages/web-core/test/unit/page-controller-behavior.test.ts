@@ -3939,7 +3939,15 @@ describe('Workbench controller composition behavior', () => {
     async (resumed) => {
       const { page } = controller();
       const chats = page.conversation.conversationWorkspace;
-      chats.personalAgentBinding.value = { revision: 1, bound: true, item: null };
+      chats.personalAgentBinding.value = {
+        revision: 1,
+        autoHandle: false,
+        autoRevision: 0,
+        autoPreferenceSupported: true,
+        bound: true,
+        item: null
+      };
+      const resetActivity = vi.spyOn(chats, 'clearActivity');
       const refreshBinding = vi
         .spyOn(chats, 'refreshPersonalAgent')
         .mockImplementation(() => undefined);
@@ -3954,6 +3962,7 @@ describe('Workbench controller composition behavior', () => {
       await flushComponent();
       expect(fetch).toHaveBeenCalledWith('/api/nodes', expect.anything());
       expect(recover).toHaveBeenCalledOnce();
+      expect(resetActivity).toHaveBeenCalledExactlyOnceWith();
       expect(refreshBinding).toHaveBeenCalledOnce();
       expect(captured.startWorkspace).toHaveBeenCalledTimes(resumed ? 0 : 1);
       expect(captured.restartWorkspace).not.toHaveBeenCalled();

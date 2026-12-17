@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { isConversationAutomationScope } from '@myagentroam/protocol';
 import { computed } from 'vue';
+import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import type {
   AutomationScope,
+  AutomationSource,
   AutomationWorkspaceOption
 } from '../../service/automation-client.js';
 
 const props = defineProps<{ workspaces: readonly AutomationWorkspaceOption[] }>();
+const source = defineModel<AutomationSource>('source', { required: true });
 const workspace = defineModel<AutomationScope | undefined>();
 const key = ({ nodeId, workspaceId }: AutomationScope) => JSON.stringify([nodeId, workspaceId]);
 const options = computed(() =>
@@ -20,10 +23,28 @@ const options = computed(() =>
     }))
     .sort((left, right) => left.label.localeCompare(right.label))
 );
+function selectSource(next: AutomationSource) {
+  if (source.value === next) return;
+  workspace.value = undefined;
+  source.value = next;
+}
 </script>
 
 <template>
-  <label class="workspace-filter">
+  <div class="source-filter">
+    <span>{{ $t('generated.automation.source') }}</span>
+    <MarSegmented
+      :model-value="source"
+      :label="$t('generated.automation.source')"
+      :options="[
+        { value: 'all', label: $t('generated.automation.allSources') },
+        { value: 'work', label: $t('generated.automation.workSource') },
+        { value: 'chat', label: $t('generated.automation.chatSource') }
+      ]"
+      @update:model-value="selectSource"
+    />
+  </div>
+  <label v-if="source === 'work'" class="workspace-filter">
     <span>{{ $t('generated.automation.workspace') }}</span>
     <MarSelect
       :model-value="workspace ? key(workspace) : undefined"
@@ -44,6 +65,7 @@ const options = computed(() =>
 </template>
 
 <style scoped>
+.source-filter,
 .workspace-filter {
   display: flex;
   align-items: center;

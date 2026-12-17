@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes with marctl
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-17
 ---
 
 # Manage Nodes with marctl
@@ -216,6 +216,8 @@ marctl scp linux:///absolute/path/artifact.bin windows://C:\absolute\path\artifa
 ```
 
 `nodes` lists only Nodes the current account may use for terminals, with their IDs, names, online status, and platform. `ssh` accepts a Node ID or a unique exact name among accessible Nodes. Duplicate names (including offline Nodes) require an ID; an ID takes precedence over a matching name. Without a command, it opens an interactive terminal. With a command, it sends it to the remote shell and returns the actual exit code. The command is limited to 64 KiB of UTF-8; the target system may impose a lower limit. An argument beginning with `-` after the Node name is part of the remote command; no extra `--` is needed. System SSH options for TTY, account, port, or identity are unsupported, and `marctl` does not elevate privileges. Do not put secrets in commands.
+
+Both interactive shells and single commands use your personal environment variables and applicable organization and Node variables. Git selects your credentials by remote address. Changing directories does not load workspace variables or change Git policy. Reconnect after updating settings. Avoid printing credentials or the full environment.
 
 The CLI uses a ready direct connection or the Server relay. It can switch paths before connecting without running the command twice. Both paths require Server authorization, and remote commands always run as the **Node service account**. An Enterprise ADMIN can use their own personal Nodes and organization Nodes, but not another user's personal Node terminal.
 

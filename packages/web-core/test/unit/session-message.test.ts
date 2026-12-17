@@ -26,7 +26,7 @@ import { ApiError, apiErrorFromResponse } from '../../src/util/api-error.js';
 import { createRunnerInteractionService } from '../../src/service/runner-interaction-service.js';
 import { createWorkspaceSessionService } from '../../src/service/workspace-session-service.js';
 import { createWorkspaceSessionPagingService } from '../../src/service/workspace-session-paging-service.js';
-import { translate } from '../../src/service/locale-preference-service.js';
+import { i18n, translate } from '../../src/service/locale-preference-service.js';
 import { temporarySessionTitle } from '../../src/util/session-presentation.js';
 import { createSessionDraftService } from '../../src/service/session-draft-service.js';
 
@@ -893,46 +893,74 @@ describe('Workbench Message Submission Status', () => {
     expect(harness.executeCommand).not.toHaveBeenCalled();
   });
 
-  it('confirms prune specifically and reports the returned prune result', async () => {
-    const { MarMessageBox } = await import('../../src/service/message-box-service.js');
-    const harness = pendingRequestHarness();
-    const command = {
-      id: 'prune',
-      runner: 'mar-agent' as const,
-      label: '/prune',
-      description: 'Prune old history',
-      inputHint: '/prune',
-      source: 'MAR_RUNTIME' as const,
-      interaction: 'DESTRUCTIVE_ACTION' as const,
-      available: true,
-      reasonCode: null
-    };
-    harness.selectedCommand.value = command;
-    vi.mocked(MarMessageBox.confirm).mockResolvedValueOnce(
-      'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>
-    );
-    harness.executeCommand.mockResolvedValueOnce({
-      prune: {
-        pruned: true,
-        previousBytes: 2048,
-        retainedBytes: 768,
-        removedResourceCount: 3
+  it.each([
+    ['en-US', 2048, 768, 3, undefined, 'History pruned: 2 KiB → 768 B. Resources removed: 3.'],
+    [
+      'zh-CN',
+      32332771,
+      10667886,
+      2314,
+      undefined,
+      '历史已裁剪：30.8 MiB → 10.2 MiB，已移除 2,314 项资源。'
+    ],
+    ['zh-CN', 0, 0, 0, 'below_threshold', '历史仅占 0 B，无需裁剪。'],
+    [
+      'en-US',
+      33554432,
+      33554432,
+      0,
+      'no_eligible_boundary',
+      'No history can be safely pruned yet. History size: 32 MiB.'
+    ],
+    ['zh-CN', 33554432, 33554432, 0, undefined, '历史未裁剪，当前占用 32 MiB。']
+  ] as const)(
+    'confirms prune and reports readable sizes in %s for %i bytes (%#)',
+    async (locale, previousBytes, retainedBytes, removedResourceCount, reason, expected) => {
+      const originalLocale = i18n.global.locale.value;
+      i18n.global.locale.value = locale;
+      try {
+        const { MarMessageBox } = await import('../../src/service/message-box-service.js');
+        const harness = pendingRequestHarness();
+        const command = {
+          id: 'prune',
+          runner: 'mar-agent' as const,
+          label: '/prune',
+          description: 'Prune old history',
+          inputHint: '/prune',
+          source: 'MAR_RUNTIME' as const,
+          interaction: 'IMMEDIATE_ACTION' as const,
+          available: true,
+          reasonCode: null
+        };
+        harness.selectedCommand.value = command;
+        vi.mocked(MarMessageBox.confirm).mockResolvedValueOnce(
+          'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>
+        );
+        const pruned = previousBytes !== retainedBytes;
+        harness.executeCommand.mockResolvedValueOnce({
+          prune: {
+            pruned,
+            ...(reason ? { reason } : {}),
+            previousBytes,
+            retainedBytes,
+            removedResourceCount
+          }
+        });
+
+        await harness.service.send(undefined, true);
+
+        expect(MarMessageBox.confirm).toHaveBeenLastCalledWith(
+          expect.stringMatching(/20 MiB.*10 MiB.*(permanently remove older|永久移除)/iu),
+          expect.stringMatching(/prune|裁剪/iu),
+          expect.objectContaining({ confirmButtonType: 'primary' })
+        );
+        expect(harness.executeCommand).toHaveBeenCalledWith(session, command, '/prune');
+        expect(harness.notice).toHaveBeenLastCalledWith(expected, pruned ? 'success' : 'info');
+      } finally {
+        i18n.global.locale.value = originalLocale;
       }
-    });
-
-    await harness.service.send(undefined, true);
-
-    expect(MarMessageBox.confirm).toHaveBeenLastCalledWith(
-      expect.stringMatching(/20 MiB.*10 MiB.*(permanently remove older|永久移除)/iu),
-      expect.stringMatching(/prune|裁剪/iu),
-      expect.any(Object)
-    );
-    expect(harness.executeCommand).toHaveBeenCalledWith(session, command, '/prune');
-    expect(harness.notice).toHaveBeenLastCalledWith(
-      expect.stringContaining('History pruned'),
-      'success'
-    );
-  });
+    }
+  );
 
   it('does not clear a new Workspace command after an old command completes', async () => {
     const harness = pendingRequestHarness();

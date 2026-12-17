@@ -15,6 +15,9 @@ import { showMessage } from '../../service/message-feedback-service.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import ComposerQueue from '../composer/ComposerQueue.vue';
+import { createComposerQueueService } from '../../service/composer-queue-service.js';
+import type { ConversationQueueCommand } from '@myagentroam/protocol';
 import ComposerSendButton from '../composer/ComposerSendButton.vue';
 import '../composer/composer-toolbar.css';
 import {
@@ -160,6 +163,17 @@ const selectedSubmissionContext = computed(() => {
     ? undefined
     : conversationSubmissionContext(conversation.nodeId, conversation.id);
 });
+// A draft can change projects or templates without replacing the entry service.
+const attachmentTarget = computed(() => {
+  if (props.draft && props.entry) {
+    return JSON.stringify([
+      props.entry.projectId.value,
+      props.entry.selectedTemplateId.value,
+      selectedSubmissionContext.value
+    ]);
+  }
+  return selectedSubmissionContext.value;
+});
 const submitting = computed(
   () =>
     (props.draft === true && props.entry?.submitting.value === true) ||
@@ -257,13 +271,7 @@ const syncingOnly = computed(
 );
 const working = clockWorking;
 const sendLabel = computed(() =>
-  translate(
-    submitting.value
-      ? 'workbench.sending'
-      : props.mobileViewport && canReplaceCurrent.value
-        ? 'composerSend.steer'
-        : 'conversations.send'
-  )
+  translate(submitting.value ? 'workbench.sending' : 'conversations.send')
 );
 const sendDisabled = computed(
   () =>
@@ -672,6 +680,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
   let submittedIntent: typeof messageIntent;
   try {
     if (snapshot.value === undefined) return;
+    const submittedContext = selectedSubmissionContext.value;
     const clearSubmittedText = props.workspace.composerDraft.captureSubmission();
     const submittedMessage = messageFingerprint();
     const submittedAttachments = attachments.value;
@@ -687,7 +696,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
       ...(effortOverride.value ? { reasoningEffort: effortOverride.value } : {}),
       deliveryIntent: intent
     });
-    if (disposed) {
+    if (disposed || submittedContext !== selectedSubmissionContext.value) {
       clearSubmittedText();
       return;
     }
@@ -761,6 +770,78 @@ async function stop(): Promise<void> {
   }
 }
 
+const queue = computed(() => (props.draft ? undefined : snapshot.value?.queue));
+const editor = createComposerQueueService();
+const { editingContent, editingQueueItemId, draggingQueueItemId } = editor;
+watch(
+  selectedSubmissionContext,
+  () => {
+    editor.finishEditing();
+    draggingQueueItemId.value = undefined;
+  },
+  { flush: 'sync' }
+);
+watch(queue, (value) => {
+  if (!value?.items.some((item) => item.queueItemId === editingQueueItemId.value))
+    editor.finishEditing();
+});
+async function mutateQueue(
+  command: ConversationQueueCommand,
+  edit?: { content: string; saved: () => boolean }
+) {
+  const context = selectedSubmissionContext.value;
+  if (composerReadonly.value || !context) return false;
+  try {
+    await props.workspace.changeQueue(command, edit);
+    return !disposed && context === selectedSubmissionContext.value;
+  } catch (error) {
+    if (!disposed && context === selectedSubmissionContext.value)
+      showMessage(conversationErrorMessage(error), 'error', error);
+    return false;
+  }
+}
+function reorderQueue(target: string) {
+  const current = queue.value;
+  const source = draggingQueueItemId.value;
+  draggingQueueItemId.value = undefined;
+  if (!current || !source || source === target) return;
+  const ids = current.items.map((item) => item.queueItemId);
+  const from = ids.indexOf(source),
+    to = ids.indexOf(target);
+  if (from < 0 || to < 0) return;
+  ids.splice(from, 1);
+  ids.splice(to, 0, source);
+  void mutateQueue({ action: 'reorder', expectedVersion: current.version, queueItemIds: ids });
+}
+function captureQueueEdit(queueItemId: string, text: string) {
+  if (!text.trim() || editingQueueItemId.value !== queueItemId) return;
+  return {
+    content: editor.serializeEditedContent(text),
+    saved: () => {
+      if (
+        disposed ||
+        inputReadonly.value ||
+        editingQueueItemId.value !== queueItemId ||
+        editingContent.value !== text
+      )
+        return false;
+      editor.finishEditing();
+      return true;
+    }
+  };
+}
+async function saveQueue(queueItemId: string) {
+  const edit = captureQueueEdit(queueItemId, editingContent.value);
+  if (edit && (await mutateQueue({ action: 'edit', queueItemId, content: edit.content })))
+    edit.saved();
+}
+async function executeQueue({ queueItemId }: { queueItemId: string }, text?: string) {
+  const edit = text === undefined ? undefined : captureQueueEdit(queueItemId, text);
+  if (text !== undefined && !edit) return;
+  if (queue.value?.items.some((item) => item.queueItemId === queueItemId))
+    await mutateQueue({ action: 'execute', queueItemId }, edit);
+}
+
 function attachmentError(attachment: ConversationAttachment): string | undefined {
   return props.draft && attachment.error !== undefined
     ? conversationErrorMessage(new Error(attachment.error))
@@ -772,6 +853,12 @@ function conversationErrorMessage(error: unknown): string {
     case 'COMPOSER_IMAGE_CONVERSION_FAILED':
     case 'COMPOSER_IMAGE_LIMIT_EXCEEDED':
       return errorMessage(error);
+    case 'CONVERSATION_QUEUE_FULL':
+      return translate('generated.sessionPresentation.queueFull');
+    case 'QUEUE_VERSION_CONFLICT':
+      return translate('generated.workspaceQueueService.theQueueOrderChangedTryAgain', {
+        value0: errorMessage(error)
+      });
     case 'CONVERSATION_DRAFT_PAUSED':
       return translate('conversations.firstMessagePaused');
     case 'CONVERSATION_DRAFT_DISPOSED':
@@ -848,11 +935,33 @@ onBeforeUnmount(() => {
       references = references.filter((reference) => composerReferenceKey(reference) !== $event)
     "
     @submit="send"
+    :attachment-target="attachmentTarget"
+    @attach-text="queueFiles"
     @paste="attachmentInput.onPaste"
     @dragenter="attachmentInput.onDragEnter"
     @dragleave="attachmentInput.onDragLeave"
     @drop="attachmentInput.onDrop"
   >
+    <template #queue>
+      <ComposerQueue
+        v-if="queue?.items.length"
+        :key="selectedSubmissionContext ?? ''"
+        :items="queue.items"
+        :paused="queue.paused"
+        :loading="composerReadonly"
+        :goal="undefined"
+        :editing-queue-item-id="editingQueueItemId"
+        :editing-content="editingContent"
+        @drag-start="draggingQueueItemId = $event"
+        @reorder="reorderQueue"
+        @edit="editor.startEditing"
+        @cancel-edit="editor.finishEditing"
+        @update-content="editingContent = $event"
+        @save="saveQueue"
+        @execute="executeQueue"
+        @delete-item="mutateQueue({ action: 'delete', queueItemId: $event })"
+      />
+    </template>
     <template #attachments>
       <ul v-if="attachments.length" class="conversation-attachments">
         <li v-for="attachment in attachments" :key="attachment.id">
@@ -1060,7 +1169,7 @@ onBeforeUnmount(() => {
                 !mobileViewport && !sendDisabled ? [composerSendKeys[0]] : []
               )
             "
-            v-if="stopStatus === 'IDLE' || (mobileViewport && canReplaceCurrent && inputHasContent)"
+            v-if="stopStatus === 'IDLE' || (stopStatus === 'RUNNING' && inputHasContent)"
             class="conversation-send-button mar-composer-action"
             :disabled="sendDisabled"
             :mobile-viewport="mobileViewport"
@@ -1068,7 +1177,7 @@ onBeforeUnmount(() => {
             :context-key="`${selectedSubmissionContext ?? draftTemplateId}:${activeRun?.id ?? ''}`"
             :submitting="submitting"
             :label="sendLabel"
-            @send="send(mobileViewport && canReplaceCurrent ? 'REPLACE_CURRENT' : 'SEND')"
+            @send="send('SEND')"
             @steer="send('REPLACE_CURRENT')"
           />
         </div>

@@ -123,6 +123,7 @@ const WORKSPACE_INPUTS = new Set([
   'workspace.change.diff',
   'workspace.change.restore',
   'workspace.git.fetch',
+  'workspace.git.sync',
   'workspace.git.refs.list',
   'workspace.git.history.list',
   'workspace.git.commit.files',

@@ -4,6 +4,7 @@ import {
   recentRunSchema,
   memoryReadSchema,
   conversationFileProjectionSchema,
+  conversationQueueSchema,
   conversationHostingCleanupExecuteInputSchema,
   conversationHostingDisableInputSchema,
   conversationHostingEnableInputSchema,
@@ -60,6 +61,28 @@ import {
 } from '../../src/index.js';
 import { resourceGrantSchema } from '../../src/enterprise.js';
 import { preparedExecutionSchema } from '../../src/prepared-execution.js';
+
+it('accepts queue provenance extensions without forwarding unrecognized data', () => {
+  const source = { kind: 'approval', nodeId: 'work' };
+  const hints = (value: unknown) => ({ dispatchHints: { queueSource: value } });
+  expect(preparedExecutionSchema.parse(hints({ ...source, extra: 'omit' }))).toEqual(hints(source));
+  expect(preparedExecutionSchema.safeParse(hints({ ...source, nodeId: 1 })).success).toBe(false);
+  const queue = (value: unknown) => ({
+    version: 1,
+    paused: true,
+    items: [{ queueItemId: 'q', content: 'message', source: value }]
+  });
+  for (const item of [
+    source,
+    { kind: 'user' },
+    { kind: 'webhook', provider: 'github', sha: 'abc1234' }
+  ]) {
+    expect(conversationQueueSchema.parse(queue({ ...item, extra: 'omit' }))).toEqual(queue(item));
+  }
+  expect(
+    conversationQueueSchema.safeParse(queue({ kind: 'webhook', sha: 'invalid' })).success
+  ).toBe(false);
+});
 
 it('validates the hosted owner probe only as a trusted dispatch hint', () => {
   const dispatchHints = { conversationOwnerProbe: true };

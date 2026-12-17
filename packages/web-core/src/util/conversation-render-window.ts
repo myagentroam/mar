@@ -40,13 +40,53 @@ export function indexConversationRows(
       rows.push({ key, block, entry, top: 0, end: 0 });
     }
   }
+  function baseHeight(i: number, estimate: number) {
+    const row = rows[i]!;
+    return row.entry ? 44 : row.block.groupId ? 36 : estimate;
+  }
+
+  // Only borrow from nearby, unmeasured rows. Bound both the work and the
+  // error carried into the next window; the top of history has no spare space.
+  function balancePrefix(
+    first: number,
+    delta: number,
+    heights: ReadonlyMap<string, number>,
+    estimates: Map<string, number>,
+    estimate: number,
+    travel = 0
+  ) {
+    const start = Math.max(0, first - 256);
+    // Release deferred corrections during upward travel, not all at the top.
+    // Spend only part of the movement so the thumb still advances.
+    let debt = delta;
+    let total = 0;
+    for (let i = start; i < first; i++) {
+      const key = rows[i]!.key;
+      if (heights.has(key)) continue;
+      const base = baseHeight(i, estimate);
+      total += base;
+      debt += base - (estimates.get(key) ?? base);
+    }
+    if (!total || (!delta && debt <= 0)) return first;
+    const remaining = debt > 0 ? Math.max(0, debt - travel * 0.8) : debt;
+    const scale = Math.max(1 / 3, Math.min(2, 1 - remaining / total));
+    for (let i = start; i < first; i++) {
+      const key = rows[i]!.key;
+      if (heights.has(key)) continue;
+      if (scale === 1) estimates.delete(key);
+      else estimates.set(key, baseHeight(i, estimate) * scale);
+    }
+    return start;
+  }
+
   // Measurements change offsets, never row identities. Reuse the index while scrolling.
   function layout(
     heights: ReadonlyMap<string, number>,
     blockGap: number,
     recordGap: number,
     estimate: number,
-    from = 0
+    from = 0,
+    estimates?: ReadonlyMap<string, number>
   ) {
     let end = rows[from - 1]?.end ?? 0;
     for (let i = from; i < rows.length; i++) {
@@ -54,7 +94,7 @@ export function indexConversationRows(
       const gap = row.entry ? (rows[i - 1]?.entry ? recordGap : 0) : i ? blockGap : 0;
       row.top = end + gap;
       row.end = end =
-        row.top + (heights.get(row.key) ?? (row.entry ? 44 : row.block.groupId ? 36 : estimate));
+        row.top + (heights.get(row.key) ?? estimates?.get(row.key) ?? baseHeight(i, estimate));
     }
   }
   function at(offset: number) {
@@ -67,7 +107,7 @@ export function indexConversationRows(
     }
     return lo;
   }
-  return { rows, positions, layout, at };
+  return { rows, positions, layout, at, balancePrefix };
 }
 
 export type ConversationRowIndex = ReturnType<typeof indexConversationRows>;

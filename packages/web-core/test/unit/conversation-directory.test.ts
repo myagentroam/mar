@@ -37,19 +37,62 @@ describe('Personal conversation directory', () => {
     const late = Promise.withResolvers<unknown>();
     const visible = { revision: 1, bound: true, item };
     const hidden = { ...visible, item: null };
+    const hiddenState = {
+      ...hidden,
+      autoHandle: false,
+      autoRevision: 0,
+      autoPreferenceSupported: false
+    };
     request.mockReturnValueOnce(late.promise).mockResolvedValueOnce(hidden);
     directory.refreshBinding();
     directory.applyDirectoryMessage({ type: 'conversation.personal-agent' });
-    await vi.waitFor(() => expect(directory.binding.value).toEqual(hidden));
+    await vi.waitFor(() => expect(directory.binding.value).toEqual(hiddenState));
     late.resolve(visible);
     await late.promise;
-    expect(directory.binding.value).toEqual(hidden);
+    expect(directory.binding.value).toEqual(hiddenState);
     expect(directory.findConversation('n', 'c')).toBeUndefined();
+  });
+  it('keeps the newer auto preference when a stale preference read arrives', async () => {
+    const { request, directory } = fixture();
+    const current = {
+      revision: 1,
+      autoHandle: true,
+      autoRevision: 3,
+      bound: true,
+      item
+    };
+    const currentState = { ...current, autoPreferenceSupported: true };
+    const stale = Promise.withResolvers<unknown>();
+    request.mockResolvedValueOnce(current).mockReturnValueOnce(stale.promise);
+    directory.refreshBinding();
+    await vi.waitFor(() => expect(directory.binding.value).toEqual(currentState));
+    directory.refreshBinding();
+    stale.resolve({ ...current, autoHandle: false, autoRevision: 2 });
+    await stale.promise;
+    await Promise.resolve();
+    expect(directory.binding.value).toEqual(currentState);
+  });
+  it('keeps legacy server responses parseable and hides automatic handling', async () => {
+    const { request, directory } = fixture();
+    request.mockResolvedValueOnce({ revision: 1, bound: true, item });
+    directory.refreshBinding();
+    await vi.waitFor(() => expect(directory.binding.value?.revision).toBe(1));
+    expect(directory.binding.value).toMatchObject({
+      autoHandle: false,
+      autoRevision: 0,
+      autoPreferenceSupported: false
+    });
   });
   it('removes a revoked title from the project without deleting the binding or preventing restored access', async () => {
     const { request, directory } = fixture();
     const visible = { revision: 1, bound: true, item };
     const hidden = { ...visible, item: null };
+    const hiddenState = {
+      ...hidden,
+      autoHandle: false,
+      autoRevision: 0,
+      autoPreferenceSupported: false
+    };
     request
       .mockResolvedValueOnce({ items: [item], nextCursor: null })
       .mockResolvedValueOnce(visible)
@@ -59,7 +102,7 @@ describe('Personal conversation directory', () => {
     directory.refreshBinding();
     await vi.waitFor(() => expect(directory.personalAgent.value).toEqual(item));
     directory.refreshBinding();
-    await vi.waitFor(() => expect(directory.binding.value).toEqual(hidden));
+    await vi.waitFor(() => expect(directory.binding.value).toEqual(hiddenState));
     expect(directory.directoryItems(group)).toEqual([]);
     expect(request).toHaveBeenCalledTimes(3);
     directory.refreshBinding();
@@ -167,6 +210,32 @@ describe('Personal conversation directory', () => {
     expect(await directory.loadLatestConversation()).toEqual(current);
     directory.remove('n', 'c');
     expect(await directory.loadLatestConversation()).toBeUndefined();
+  });
+  it('fences an old page across a Node restart without dropping other Nodes or metadata', async () => {
+    const { directory, request } = fixture();
+    const gate = Promise.withResolvers<unknown>();
+    request.mockReturnValueOnce(gate.promise);
+    const read = directory.loadDirectoryPage(group);
+    directory.clearActivity('n');
+    const active = { status: 'RUNNING', version: 9, updatedAt: 9 };
+    directory.applyDirectoryMessage({
+      type: 'conversation.activity',
+      nodeId: 'n',
+      conversationId: 'c',
+      activity: { status: 'CANCELLING', version: 1, updatedAt: 10 }
+    });
+    gate.resolve({
+      items: [
+        { ...item, activity: active },
+        { ...item, nodeId: 'other', activity: active }
+      ],
+      nextCursor: null
+    });
+    await read;
+    expect(directory.directoryItems(group).map((row) => row.activity.status)).toEqual([
+      'CANCELLING',
+      'RUNNING'
+    ]);
   });
   it('accepts newer activity without reverting a newer directory version', () => {
     const { directory } = fixture();

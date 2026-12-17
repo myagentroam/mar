@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/server-core",
-  "version": "0.16.68",
+  "version": "0.16.69",
   "private": true,
   "type": "module",
   "files": [
@@ -325,10 +325,10 @@
       "types": "./dist/session-execution-context.d.ts",
       "import": "./dist/session-execution-context.js"
     },
-    "./session-channel-service": {
-      "development": "./src/session-channel-service.ts",
-      "types": "./dist/session-channel-service.d.ts",
-      "import": "./dist/session-channel-service.js"
+    "./inbound-channel": {
+      "development": "./src/inbound-channel.ts",
+      "types": "./dist/inbound-channel.d.ts",
+      "import": "./dist/inbound-channel.js"
     },
     "./session-shares": {
       "development": "./src/session-shares.ts",

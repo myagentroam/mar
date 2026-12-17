@@ -1,3 +1,5 @@
+import { applyReplyDiagramColors } from './reply-diagram-colors.js';
+
 type Input = { source: string; final: boolean; palette?: string | undefined };
 type Fence = {
   body: HTMLElement;
@@ -39,6 +41,7 @@ export function createStaticFencePreviews(
     });
     if (holder.firstElementChild) overflow.unobserve(holder.firstElementChild);
     holder.replaceChildren(content);
+    if (kind === 'mermaid') applyReplyDiagramColors(holder);
     overflow.observe(holder);
     if (holder.firstElementChild) overflow.observe(holder.firstElementChild);
   }

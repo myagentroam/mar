@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   notificationCreatedSchema,
+  notificationPreviewSchema,
   scheduledTaskNotificationPayloadSchema,
   serverNotificationSchema
 } from '../../src/index.js';
@@ -49,6 +50,43 @@ describe('Server Workbench notification protocol', () => {
     expect(notificationCreatedSchema.parse({ type: 'notification.created', notification })).toEqual(
       { type: 'notification.created', notification }
     );
+  });
+
+  it('adds preview coordination without extending the legacy created event', () => {
+    const notification = {
+      ...base,
+      kind: 'approval',
+      target: {
+        targetType: 'WORKSPACE_SESSION',
+        nodeId: 'node-1',
+        workspaceId: 'workspace-1',
+        sessionId: 'session-1',
+        sessionGroup: 'MAIN'
+      }
+    };
+    const created = { type: 'notification.created', notification };
+    expect(notificationCreatedSchema.parse(created)).toEqual(created);
+    const deferred = {
+      type: 'notification.preview',
+      notificationId: notification.id,
+      disposition: 'deferred',
+      deadline: 10_000,
+      expiresAt: 86_401_000
+    };
+    expect(notificationPreviewSchema.parse(deferred)).toEqual(deferred);
+    expect(
+      notificationPreviewSchema.parse({
+        type: 'notification.preview',
+        notificationId: notification.id,
+        disposition: 'suppress'
+      })
+    ).toMatchObject({ disposition: 'suppress' });
+    expect(
+      notificationPreviewSchema.safeParse({ ...deferred, deadline: 100_000_000 }).success
+    ).toBe(false);
+    expect(
+      notificationCreatedSchema.safeParse({ ...created, previewDeadline: 10_000 }).success
+    ).toBe(false);
   });
 
   it('rejects incomplete, mismatched, or extended target variants', () => {

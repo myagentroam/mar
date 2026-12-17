@@ -138,6 +138,14 @@ export function registerRealtimeRoutes(input: {
           }
           const header = request.headers.authorization;
           socket.on('error', () => socket.terminate());
+          if (header?.startsWith('PersonalTerminal ')) {
+            nodeControl.attachPersonalTerminal(
+              socket,
+              nodeId,
+              header.slice('PersonalTerminal '.length)
+            );
+            return;
+          }
           socket.pause();
           void (async () => {
             const bearer =

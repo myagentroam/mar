@@ -1,3 +1,4 @@
+import { AgentError } from '@myagentroam/agent';
 import { applyMemoryPatch } from '../../src/memory/memory-patch.js';
 import { MemoryDreaming } from '../../src/memory/memory-dreaming.js';
 import { MemoryRuntime } from '../../src/memory/memory-runtime.js';
@@ -176,7 +177,7 @@ it('keeps a personal summary intact when the configured model is unavailable', a
   expect(commit).not.toHaveBeenCalled();
 });
 
-it('requires exactly one structured memory response and never retries a malformed result', async () => {
+it('requires exactly one structured memory response and never retries malformed cue extraction', async () => {
   const call = { name: 'submit_cues', arguments: empty };
   for (const toolCalls of [
     [],
@@ -308,6 +309,20 @@ it.each(['history', 'index'])(
 
 describe('Memory document', () => {
   const wrap = (body: string) => ({ patch: '*** Begin Patch\n' + body + '\n*** End Patch' });
+  it('uses SDK anchors, normalizes typography and preserves the original context', () => {
+    expect(
+      applyMemoryPatch(
+        'Intro\nTopic\n“A”  \nold',
+        wrap('*** Update File: memory.md\n@@\n Intro\n@@ Topic\n "A"\n-old\n+new')
+      )
+    ).toBe('Intro\nTopic\n“A”  \nnew');
+    expect(() => applyMemoryPatch(' A\n A', wrap('*** Update File: memory.md\n@@\n-A'))).toThrow(
+      'MEMORY_PATCH_AMBIGUOUS'
+    );
+    expect(() => applyMemoryPatch('A', wrap('*** Update File: memory.md\n@@\n-B'))).toThrow(
+      'MEMORY_PATCH_MISSING'
+    );
+  });
   it('requires matching hunks for updates, replacement and clearing', () => {
     expect(applyMemoryPatch('', wrap('*** Add File: memory.md\n+A'))).toBe('A');
     expect(applyMemoryPatch('A\nB', wrap('*** Update File: memory.md\n@@\n-A\n+C'))).toBe('C\nB');
@@ -413,6 +428,64 @@ it('uses only fresh evidence for patches, even when the cue index is full', asyn
   ).toThrow();
 });
 
+it('repairs a rejected update against the same snapshot without echoing private diagnostics', async () => {
+  const reply = (body: string) => ({
+    toolCalls: [
+      {
+        name: 'submit_patch',
+        arguments: {
+          patch: `*** Begin Patch\n*** Update File: memory.md\n@@\n${body}\n*** End Patch`
+        }
+      }
+    ]
+  });
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(reply('private-syntax'))
+    .mockResolvedValueOnce(reply('-private-mismatch\n+new'))
+    .mockResolvedValueOnce(reply('-old\n+new'));
+  const dream = new MemoryDreaming({ generate });
+  await expect(
+    dream.revise(1, 'm', new AbortController().signal, 'old', 'change', 'low')
+  ).resolves.toBe('new');
+  const [, second, third] = generate.mock.calls.map((call) => call[2]);
+  expect(second.system).toContain('MEMORY_PATCH_SYNTAX at line 4');
+  expect(third.system).toContain('MEMORY_PATCH_MISSING at hunk 1');
+  expect(JSON.stringify([second, third])).not.toContain('private-');
+  expect(third.messages).toEqual(generate.mock.calls[0]![2].messages);
+});
+
+it('shares the patch budget with transient retries and stops on cancellation or denial', async () => {
+  const transient = new AgentError('MAR_AGENT_MODEL_TIMEOUT', 'timeout', {
+    retryable: true,
+    details: { reason: 'MODEL_CONNECTION_TIMEOUT', retryAfter: '0' }
+  });
+  const generate = vi
+    .fn()
+    .mockRejectedValueOnce(transient)
+    .mockRejectedValueOnce(
+      new AgentError('MAR_AGENT_MODEL_PROTOCOL_ERROR', 'malformed', {
+        details: { reason: 'INVALID_TOOL_CALL' }
+      })
+    )
+    .mockRejectedValue(transient);
+  const revise = (signal: AbortSignal) =>
+    new MemoryDreaming({ generate }).revise(1, 'm', signal, 'old', 'change', 'low');
+  const controller = new AbortController();
+  await expect(revise(controller.signal)).rejects.toBe(transient);
+  expect(generate).toHaveBeenCalledTimes(3);
+  expect(generate.mock.calls[2]![2].system).toContain('MEMORY_PATCH_RESPONSE');
+  generate.mockReset().mockRejectedValue(new Error('MEMORY_MODEL_FORBIDDEN'));
+  await expect(revise(controller.signal)).rejects.toThrow('MEMORY_MODEL_FORBIDDEN');
+  expect(generate).toHaveBeenCalledOnce();
+  generate.mockReset().mockImplementation(async () => {
+    controller.abort();
+    return { toolCalls: [] };
+  });
+  await expect(revise(controller.signal)).rejects.toBe(controller.signal.reason);
+  expect(generate).toHaveBeenCalledOnce();
+});
+
 it('does not submit a partial batch when the profile stage returns a raw replacement', async () => {
   const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
   const generate = vi
@@ -422,7 +495,7 @@ it('does not submit a partial batch when the profile stage returns a raw replace
         { name: 'submit_cues', arguments: { cues: [{ ...add, updateSummary: true }], retire: [] } }
       ]
     })
-    .mockResolvedValueOnce({
+    .mockResolvedValue({
       toolCalls: [{ name: 'submit_patch', arguments: { summary: 'replacement' } }]
     });
   const dream = new MemoryDreaming({ generate });
@@ -453,8 +526,14 @@ it('does not submit a partial batch when the profile stage returns a raw replace
       memory.signal,
       'low'
     )
-  ).rejects.toThrow();
-  expect(generate).toHaveBeenCalledTimes(2);
+  ).rejects.toThrow('MEMORY_PATCH_RESPONSE');
+  expect(generate).toHaveBeenCalledTimes(4);
+  expect(generate.mock.calls.map((call) => call[2].tools[0].name)).toEqual([
+    'submit_cues',
+    'submit_patch',
+    'submit_patch',
+    'submit_patch'
+  ]);
   expect(commit).not.toHaveBeenCalled();
 });
 

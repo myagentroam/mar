@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
+import ImagePreviewControls from '@myagentroam/file-preview/image-controls';
+import DecodedPreviewImage from './DecodedPreviewImage.vue';
 import { FilePreviewView, type PreviewKind, type PreviewStatus } from '@myagentroam/file-preview';
 import './file-preview.css';
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -16,22 +18,20 @@ import {
 } from '../../service/console-shortcut-keys.js';
 import { type FilePreviewKind } from '../../util/file-preview.js';
 import { fileSizeLabel } from '../../util/file-presentation.js';
-import ImagePreviewControls from '@myagentroam/file-preview/image-controls';
+
 import WorkspaceFilePageFrame from './WorkspaceFilePageFrame.vue';
 import FilePreviewState from './FilePreviewState.vue';
 
 interface FileContent {
   readonly path: string;
   readonly size?: number;
-  readonly encoding: 'utf-8' | 'base64';
-  readonly content: string;
-  readonly truncated: boolean;
-  readonly revision?: string;
 }
 
 const props = withDefaults(
   defineProps<{
     readonly file: FileContent;
+    readonly imageSource?: 'resource' | 'gif';
+    readonly canDownload?: boolean;
     readonly contentUrl: string | undefined;
     readonly kind: FilePreviewKind;
     readonly loading?: boolean;
@@ -41,20 +41,39 @@ const props = withDefaults(
     readonly downloading: boolean;
     readonly active?: boolean;
   }>(),
-  { active: true }
+  { active: true, canDownload: true }
 );
 
 const emit = defineEmits<{
   close: [];
   download: [];
   reload: [];
+  imageError: [source: string];
 }>();
 
 const root = ref<{ readonly root: HTMLElement | undefined }>();
 // The caller owns the authorized URL; this page owns window and download actions.
-// The preview service borrows the URL and owns renderer selection and teardown.
-const preview = ref<InstanceType<typeof FilePreviewView>>();
-const imageControls = computed(() => preview.value?.imageControls);
+const imagePage = ref<InstanceType<typeof DecodedPreviewImage>>();
+const imageControls = computed(() => imagePage.value?.controls);
+// Git blobs have no resize endpoint. Keep vector, animated and oversized originals native.
+const imageMode = computed(
+  () =>
+    props.imageSource ??
+    (!props.contentUrl?.startsWith('/api/') ||
+    props.contentUrl.includes('/git/commits/') ||
+    !/\.(?:png|jpe?g|webp|avif)$/iu.test(props.file.path) ||
+    (props.file.size ?? 0) > 32 * 1024 * 1024
+      ? 'native'
+      : 'file')
+);
+function focusClose(): void {
+  const buttons = root.value?.root?.querySelectorAll<HTMLButtonElement>('[data-file-close]');
+  for (const button of buttons ?? [])
+    if (button.getClientRects().length) {
+      button.focus({ preventScroll: true });
+      return;
+    }
+}
 const rendererStatus = ref<PreviewStatus>('idle');
 const closeChild = shallowRef<() => void>();
 const childHistory = createMobileLayerHistoryService({
@@ -62,12 +81,10 @@ const childHistory = createMobileLayerHistoryService({
   close: () => closeChild.value?.()
 });
 const metadata = computed(() => {
-  if (props.kind === 'text' || props.kind === 'unsupported') return undefined;
+  if (props.kind === 'text' || props.kind === 'unsupported' || props.kind === 'image')
+    return undefined;
   return {
-    name:
-      props.kind === 'image'
-        ? props.file.path
-        : (props.file.path.split('/').at(-1) ?? props.file.path),
+    name: props.file.path.split('/').at(-1) ?? props.file.path,
     kind: props.kind satisfies PreviewKind
   };
 });
@@ -98,7 +115,8 @@ const windowInteraction = createFilePreviewWindowInteractionService({
 });
 
 onMounted(() => {
-  if (props.active !== false) focus();
+  if (props.fullscreen && props.kind === 'image' && props.active) focusClose();
+  else if (props.active !== false) focus();
   if (props.fullscreen) windowInteraction.mount();
   if (props.kind === 'spreadsheet') childHistory.start();
 });
@@ -108,6 +126,7 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
+  focusClose,
   focus,
   openFind: () => false,
   selectAll: () => false,
@@ -126,6 +145,7 @@ defineExpose({
     @retry="emit('reload')"
     :fullscreen="fullscreen"
     :contained="contained"
+    :collapsible-actions="!!imageControls"
     tabindex="-1"
     :aria-hidden="active === false || undefined"
     :inert="active === false"
@@ -135,6 +155,16 @@ defineExpose({
       {{ fileSizeLabel(file.size) }}
     </template>
     <template v-if="imageControls" #leading-actions>
+      <MarButton
+        v-if="imagePage?.resized"
+        class="file-toolbar-control"
+        text
+        :disabled="imagePage.loading"
+        icon="image"
+        @click="imagePage.showOriginal()"
+        >{{ translate('generated.imagePreview.viewOriginal') }}</MarButton
+      >
+
       <ImagePreviewControls
         class="file-image-controls"
         labeled
@@ -145,6 +175,7 @@ defineExpose({
     </template>
     <template #secondary-actions>
       <MarButton
+        v-if="canDownload"
         class="file-toolbar-control"
         v-tooltip="translate('generated.filePreviewDialog.downloadFile')"
         :loading="downloading"
@@ -163,6 +194,7 @@ defineExpose({
           ])
         "
         v-if="fullscreen"
+        data-file-close
         :aria-label="translate('generated.filePreviewDialog.closePreview')"
         text
         icon="close"
@@ -170,7 +202,16 @@ defineExpose({
         >{{ translate('filePreviewDialog.tools.close') }}</MarButton
       >
     </template>
-    <template #mobile-actions>
+    <template v-if="imageControls || canDownload" #mobile-actions>
+      <MarButton
+        v-if="imagePage?.resized"
+        circle
+        :disabled="imagePage.loading"
+        v-tooltip="translate('generated.imagePreview.viewOriginal')"
+        :aria-label="translate('generated.imagePreview.viewOriginal')"
+        icon="image"
+        @click="imagePage.showOriginal()"
+      />
       <ImagePreviewControls
         v-if="imageControls"
         class="workspace-floating-actions-group"
@@ -188,7 +229,7 @@ defineExpose({
         @click="emit('download')"
       />
     </template>
-    <template v-if="imageControls" #mobile-menu>
+    <template v-if="imageControls && canDownload" #mobile-menu>
       <MarDropdownItem
         :icon="downloading ? 'loading-action' : 'download'"
         :disabled="downloading"
@@ -200,6 +241,7 @@ defineExpose({
     </template>
     <template v-if="fullscreen" #mobile-header-actions>
       <MarButton
+        data-file-close
         class="mar-icon-action"
         v-tooltip="
           shortcutTooltip(translate('generated.filePreviewDialog.closePreview'), [
@@ -214,15 +256,28 @@ defineExpose({
       />
     </template>
     <main class="mar-file-preview-content">
-      <template v-if="!loading">
+      <slot v-if="$slots.failure" name="failure" />
+      <DecodedPreviewImage
+        ref="imagePage"
+        v-else-if="!loading && kind === 'image' && contentUrl"
+        :source="contentUrl"
+        :name="file.path"
+        :mode="imageMode"
+        @error="emit('imageError', $event)"
+      >
+        <template v-if="canDownload" #failure-actions
+          ><MarButton :loading="downloading" @click="emit('download')">{{
+            translate('generated.filePreviewDialog.downloadFile')
+          }}</MarButton></template
+        >
+      </DecodedPreviewImage>
+      <template v-else-if="!loading && !imageSource">
         <FilePreviewView
           v-if="metadata && source && rendererStatus !== 'error'"
-          ref="preview"
           :metadata="metadata"
           :source="source"
           :locale="currentLocale()"
           :active="active"
-          external-image-controls
           @status-change="rendererStatus = $event"
           @embedded-keydown="onEmbeddedKeydown"
           @transient-layer-change="closeChild = $event"

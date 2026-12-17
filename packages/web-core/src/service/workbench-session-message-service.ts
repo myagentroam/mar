@@ -1,7 +1,7 @@
 import { createUuid } from '../util/uuid.js';
 import type { MessageFeedback } from '../model/message-feedback.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import type { ComposerReference } from '@myagentroam/protocol';
+import type { ComposerReference, SessionHistoryPruneResult } from '@myagentroam/protocol';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { getCurrentScope, type ComputedRef, type Ref } from 'vue';
 import { MarMessageBox } from './message-box-service.js';
@@ -16,7 +16,7 @@ import type {
   SessionMessageResult,
   Workspace
 } from '../model/workbench.js';
-import { translate } from './locale-preference-service.js';
+import { currentLocale, translate } from './locale-preference-service.js';
 import {
   hasUnavailableSkillToken,
   serializeComposerMessage
@@ -26,12 +26,39 @@ import { ApiError, errorCode } from '../util/api-error.js';
 import type { DraftSettlement } from './session-draft-service.js';
 import type { RecordComposerSend } from './composer-send-history-service.js';
 
+function historySize(bytes: number, number: Intl.NumberFormat): string {
+  let size = bytes;
+  for (const unit of ['B', 'KiB', 'MiB', 'GiB']) {
+    if (size < 1024) return `${number.format(size)} ${unit}`;
+    size /= 1024;
+  }
+  return `${number.format(size)} TiB`;
+}
+
+function pruneMessage(prune: SessionHistoryPruneResult): string {
+  const number = new Intl.NumberFormat(currentLocale(), { maximumFractionDigits: 1 });
+  const before = historySize(prune.previousBytes, number);
+  if (prune.pruned)
+    return translate('generated.workbenchSessionMessageService.pruneCompleted', {
+      before,
+      after: historySize(prune.retainedBytes, number),
+      count: number.format(prune.removedResourceCount)
+    });
+  if (prune.reason === 'below_threshold')
+    return translate('generated.workbenchSessionMessageService.pruneBelowThreshold', { before });
+  if (prune.reason === 'no_eligible_boundary')
+    return translate('generated.workbenchSessionMessageService.pruneNoEligibleBoundary', {
+      before
+    });
+  return translate('generated.workbenchSessionMessageService.pruneSkipped', { before });
+}
+
 export type MessageSubmissionSource = 'composer-message' | 'composer-command' | 'action';
 
 interface CommandResult {
   readonly session?: Session;
   readonly run?: AgentRun;
-  readonly prune?: import('@myagentroam/protocol').SessionHistoryPruneResult;
+  readonly prune?: SessionHistoryPruneResult;
 }
 
 export interface WorkbenchSessionMessageOptions {
@@ -243,32 +270,32 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       }
       return;
     }
-    if (command?.interaction === 'DESTRUCTIVE_ACTION') {
+    if (command?.id === 'prune' || command?.interaction === 'DESTRUCTIVE_ACTION') {
+      const pruning = command.id === 'prune';
       const confirmedSessionId = options.selectedSessionId.value;
       try {
         await MarMessageBox.confirm(
           translate(
-            command.id === 'prune'
+            pruning
               ? 'generated.workbenchSessionMessageService.pruneSessionConfirmation'
               : 'generated.workbenchSessionMessageService.clearSessionConfirmation'
           ),
           translate(
-            command.id === 'prune'
+            pruning
               ? 'generated.workbenchSessionMessageService.pruneSession'
               : 'generated.workbenchSessionMessageService.clearSession'
           ),
           {
-            icon: marIcon('warning'),
-            type: 'warning',
+            ...(pruning ? {} : { icon: marIcon('warning'), type: 'warning' as const }),
             confirmButtonText: translate(
-              command.id === 'prune'
+              pruning
                 ? 'generated.workbenchSessionMessageService.confirmPruneSession'
                 : 'generated.workbenchSessionMessageService.confirmClearSession'
             ),
             cancelButtonText: translate(
               'generated.workbenchSessionMessageService.cancelClearSession'
             ),
-            confirmButtonType: 'danger'
+            confirmButtonType: pruning ? 'primary' : 'danger'
           }
         );
       } catch {
@@ -365,25 +392,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       if (command !== undefined) {
         const result = await options.executeCommand(session, command, commandInput);
         if (command.id === 'prune' && result.prune !== undefined) {
-          const prune = result.prune;
-          options.notice(
-            translate(
-              prune.pruned
-                ? 'generated.workbenchSessionMessageService.pruneCompleted'
-                : 'generated.workbenchSessionMessageService.pruneNotNeeded',
-              {
-                value0: prune.previousBytes,
-                value1: prune.retainedBytes,
-                value2: prune.removedResourceCount,
-                value3: translate(
-                  prune.reason === 'no_eligible_boundary'
-                    ? 'generated.workbenchSessionMessageService.pruneNoEligibleBoundary'
-                    : 'generated.workbenchSessionMessageService.pruneBelowThreshold'
-                )
-              }
-            ),
-            prune.pruned ? 'success' : 'info'
-          );
+          options.notice(pruneMessage(result.prune), result.prune.pruned ? 'success' : 'info');
         }
         if (finishSubmission()) {
           if (

@@ -46,7 +46,7 @@ vi.mock('../../src/view/conversation/AgentMarkdown.vue', () => ({
 }));
 
 // Dialog tests verify preview inputs; loading and decoding have dedicated component/browser tests.
-vi.mock('../../src/view/conversation/DecodedPreviewImage.vue', () => ({
+vi.mock('../../src/view/workspace/DecodedPreviewImage.vue', () => ({
   default: {
     name: 'DecodedPreviewImageStub',
     props: ['source', 'name', 'original'],
@@ -3197,6 +3197,18 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       receivedBytes: 1,
       status: 'COMPLETED'
     };
+    const upload = await render(ImagePreviewDialogs, {
+      attachmentOpen: true,
+      attachment,
+      conversationOpen: false,
+      conversation: undefined
+    });
+    const emptyUpload = await render(ImagePreviewDialogs, {
+      attachmentOpen: true,
+      attachment: undefined,
+      conversationOpen: false,
+      conversation: undefined
+    });
     const previews = await render(ImagePreviewDialogs, {
       attachmentOpen: true,
       attachment,
@@ -3210,11 +3222,12 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       conversation: undefined
     });
 
-    expect(previews).toContain('data-dialog-title="upload.png"');
-    expect(previews).toContain('data-source="/uploads/upload.png" data-name="upload.png"');
+    expect(previews.match(/data-dialog-title=/gu)).toHaveLength(1);
+    expect(upload).toContain('data-dialog-title="upload.png"');
+    expect(upload).toContain('data-source="/uploads/upload.png" data-name="upload.png"');
     expect(previews).toContain('data-dialog-title="generated.png"');
     expect(previews).toContain('data-source="/runs/generated.png" data-name="generated.png"');
-    expect(empty).toContain(
+    expect(emptyUpload).toContain(
       `data-dialog-title="${i18n.global.t('generated.imagePreviewDialogs.attachmentPreview')}"`
     );
     expect(empty).toContain(

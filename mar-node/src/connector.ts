@@ -229,6 +229,7 @@ const CONVERSATION_OPERATIONS = [
   'conversation.runtime.unwatch',
   'conversation.runtime.message',
   'conversation.runtime.rollback',
+  'conversation.runtime.queue',
   'conversation.runtime.interrupt',
   'conversation.runtime.approval',
   'conversation.runtime.config.update',
@@ -678,6 +679,8 @@ export class NodeConnector {
           supportsNotification: () => this.notificationChannelControl.supportsConversation(),
           wake: () => this.wakeAutomationScheduler(),
           beginConversation: (...args) => this.automationAdmission.beginConversation(...args),
+          removeConversationQueueItem: (...args) =>
+            this.automationAdmission.removeConversationQueueItem(...args),
           observeConversation: (...args) => this.automationAdmission.observeConversation(...args)
         },
         acquireConnectors,

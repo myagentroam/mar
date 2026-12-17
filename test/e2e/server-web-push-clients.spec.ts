@@ -87,6 +87,62 @@ test('Server notifications persist without browser clients and retain occurrence
       [unread[0]!.id, userId]
     );
     expect(rows.map((row) => ({ ...row }))).toEqual([{ created_at: occurredAt, read_at: now }]);
+
+    // A committed source is dispatched once, even after the user clears the inbox.
+    await pool.execute(
+      'INSERT INTO personal_agents (user_id,revision,node_id,conversation_id,auto_handle,auto_revision) VALUES (?,3,?,?,TRUE,5)',
+      [userId, 'assistant', 'chat']
+    );
+    const events: unknown[] = [];
+    const reminders: unknown[] = [];
+    const service = new WorkbenchNotificationService(
+      store,
+      store.userCanRequestNode,
+      () => undefined,
+      () => now,
+      undefined,
+      (_id, _notice, _authorize, context) => reminders.push(context.previewDeadline),
+      undefined,
+      (event, target) => events.push({ event, target })
+    );
+    const request = {
+      notificationId: randomUUID(),
+      userId,
+      kind: 'APPROVAL_REQUIRED',
+      workspaceId: 'workspace-1',
+      sessionId: 'session-1',
+      sessionTitle: 'Work',
+      sessionGroup: 'MAIN',
+      runId: 'run',
+      attentionId: 'approval',
+      attentionExpiresAt: now + 60000,
+      occurredAt: now
+    };
+    await service.consume('node-1', request);
+    const created = (await service.list(userId)).find((n) => n.kind === 'approval')!;
+    await service.remove(userId, created.id);
+    await service.consume('node-1', request);
+    expect(events).toEqual([
+      {
+        event: expect.objectContaining({
+          notificationId: created.id,
+          attention: expect.objectContaining({ id: 'approval', runId: 'run' })
+        }),
+        target: { nodeId: 'assistant', conversationId: 'chat', revision: 3, autoRevision: 5 }
+      }
+    ]);
+    expect(reminders).toEqual([now + 15000]);
+    await pool.execute(
+      'UPDATE personal_agents SET auto_handle=FALSE,auto_revision=6 WHERE user_id=?',
+      [userId]
+    );
+    await service.consume('node-1', {
+      ...request,
+      notificationId: randomUUID(),
+      attentionId: 'other'
+    });
+    expect(reminders).toEqual([now + 15000, undefined]);
+    expect(events).toHaveLength(1);
   } finally {
     await pool?.end();
     await dropPlaywrightTestDatabase(database);

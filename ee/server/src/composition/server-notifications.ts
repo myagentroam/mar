@@ -40,6 +40,7 @@ export function composeServerNotifications(input: {
   webPushSubject?: string | undefined;
   now: () => number;
   transport: WebPushTransport | undefined;
+  onWorkEvent: import('@myagentroam/server-core/personal-agent-wake').PersonalAgentWake['notify'];
 }) {
   const {
     app,
@@ -67,7 +68,8 @@ export function composeServerNotifications(input: {
     now,
     authorizeConversation,
     (...args) => delivery.created(...args),
-    input.conversationTitle
+    input.conversationTitle,
+    input.onWorkEvent
   );
   const dispatcher = new WebPushDispatcher({
     configuration,
@@ -83,6 +85,7 @@ export function composeServerNotifications(input: {
     preferences,
     notifications,
     pending: (nodeId, request) => nodeControl.notificationAttentionPending(nodeId, request),
+    preview: (userId, message) => nodeControl.pushUserWorkbench(userId, message),
     push: dispatcher,
     mail: new MailNotificationService(database, input.smtp, input.mailTemplates, publicOrigin),
     audit: database,

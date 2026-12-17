@@ -1,14 +1,7 @@
-const LONG_PASTE_LINES = 100;
-const LONG_PASTE_CHARACTERS = 10_000;
+const LONG_PASTE_CHARACTERS = 3_000;
 
 export function isLongComposerPaste(text: string): boolean {
-  if (text.length >= LONG_PASTE_CHARACTERS) return true;
-  let lines = 1;
-  for (let index = 0; index < text.length; index += 1) {
-    if (text[index] === '\n' || (text[index] === '\r' && text[index + 1] !== '\n')) lines += 1;
-    if (lines >= LONG_PASTE_LINES) return true;
-  }
-  return false;
+  return text.length >= LONG_PASTE_CHARACTERS;
 }
 
 export function createLongTextAttachment(text: string, now = new Date()): File {

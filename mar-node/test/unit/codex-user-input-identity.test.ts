@@ -8,6 +8,11 @@ import {
 import { RunnerInteractionService } from '../../src/service/runner-interaction-service.js';
 
 describe('Codex user-input identities', () => {
+  it('accepts free text for native questions without choices', () => {
+    expect(
+      codexUserInputQuestions([{ id: 'q', question: 'Why?', options: [], isOther: false }])
+    ).toMatchObject([{ allowOther: true, options: [] }]);
+  });
   it.each([
     { name: 'short and boundary-length IDs', ids: ['direction', 'q'.repeat(128)] },
     { name: 'IDs matching object prototype properties', ids: ['__proto__', 'constructor'] },

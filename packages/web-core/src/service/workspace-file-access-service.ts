@@ -19,6 +19,7 @@ import {
 } from './workspace-direct-file-read-service.js';
 
 export interface WorkspaceFileAttachmentAccess {
+  download(path: string): Promise<void>;
   revalidate(file: { readonly path: string }): Promise<unknown>;
   sourceUrl(file: { readonly path: string }, revision?: number): string;
 }
@@ -64,6 +65,9 @@ export function createWorkspaceFileAccessService(input: {
       return signal === undefined ? input.http.request(path) : input.http.request(path, { signal });
     }
     const attachments: WorkspaceFileAttachmentAccess = {
+      download: async (path) => {
+        await directWorkspaceFileDownload(path);
+      },
       revalidate: (file) => input.request(readUrl(file, 1), { cache: 'no-store' }),
       sourceUrl: (file, revision) => {
         const url = contentUrl(file);
