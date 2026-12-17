@@ -29,7 +29,7 @@ export const personalGitZhCN = {
   clearPassphrase: '移除已保存的私钥口令',
   secretNotice: '密码、Token、私钥和口令保存后不可读取。',
   sshNotice:
-    'SSH 私钥可使用 OpenSSH 或 PEM 格式；SSH 主机密钥须已受信任，未知或变化的主机密钥会被拒绝。',
+    'SSH 私钥可使用 OpenSSH 或 PEM 格式。Git 使用此凭据时不校验服务器主机密钥，请只在可信网络中使用。',
   empty: '尚未配置个人 Git 凭据，仍可使用当前环境已有的认证方式。',
   add: '新增凭据',
   detail: '凭据详情',

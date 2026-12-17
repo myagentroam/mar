@@ -67,14 +67,6 @@ describe('GitExecutionService real Git integration', () => {
         for (const name of ['files', 'work']) await mkdir(join(workspaceDirectory, name));
         if (!https.certificateAuthority) throw new Error('Missing test CA');
         await copyFile(https.certificateAuthority, join(filesDirectory, 'ca.pem'));
-        const trust = (await readFile(ssh.knownHosts, 'utf8')).trim();
-        await writeFile(
-          ssh.knownHosts,
-          trust.replace(' ', ',alias.invalid ') +
-            ' private-comment\n' +
-            trust.replace(/^\S+/u, 'unrelated.invalid') +
-            '\n'
-        );
         const run = async (
           git: Awaited<ReturnType<typeof acquireSandboxGit>>,
           networkMode: 'UNRESTRICTED' | 'NONE',
@@ -109,12 +101,10 @@ describe('GitExecutionService real Git integration', () => {
           12,
           config,
           { DEMO: 'personal', GIT_SSL_CAINFO: '/workspace/files/ca.pem' },
-          root,
-          ssh.knownHosts
+          root
         );
         try {
           assertNoSecretInEnvironment(git.environment, [secret, key.privateKey, key.passphrase!]);
-          await writeFile(ssh.knownHosts, '');
           const online = await run(
             git,
             'UNRESTRICTED',
@@ -126,10 +116,7 @@ describe('GitExecutionService real Git integration', () => {
           const trustFiles = (await readdir(git.profile.mount.source, { recursive: true })).filter(
             (name) => name.endsWith('.hosts')
           );
-          expect(trustFiles).toHaveLength(1);
-          expect(await readFile(join(git.profile.mount.source, trustFiles[0]!), 'utf8')).toBe(
-            trust + '\n'
-          );
+          expect(trustFiles).toEqual([]);
           expect(existsSync(join(git.profile.mount.source, 'known_hosts'))).toBe(false);
           const offline = await run(
             git,
@@ -142,18 +129,6 @@ describe('GitExecutionService real Git integration', () => {
           await git.close();
         }
         expect(existsSync(git.profile.mount.source)).toBe(false);
-        // The next Run must not reuse the previous trust snapshot, even for the same user.
-        for (const record of ['', trust + '\n@revoked ' + trust + '\n']) {
-          await writeFile(ssh.knownHosts, record);
-          const next = await acquireSandboxGit(12, config, {}, root, ssh.knownHosts);
-          try {
-            const denied = await run(next, 'UNRESTRICTED', `git ls-remote ${sshRemote}`);
-            expect(denied.code).toBe(128);
-            expect(denied.errors).toContain('Host key verification failed');
-          } finally {
-            await next.close();
-          }
-        }
         expect((await readdir(root)).filter((name) => name.startsWith('git-'))).toEqual([]);
       } finally {
         await Promise.all([ssh.close(), https.close(), removeDirectory(root)]);
@@ -654,16 +629,14 @@ describe('GitExecutionService real Git integration', () => {
     }
   });
 
-  it('uses unencrypted and encrypted SSH keys without exposing them, and rejects an untrusted host key', async () => {
+  it('accepts unknown SSH hosts with plain and encrypted keys but rejects unauthorized client keys', async () => {
     const root = await temporaryDirectory();
     const ssh = await GitSshTestServer.create();
     const runtimeDirectory = join(root, 'runtime');
     const service = new GitExecutionService({
       idleTimeoutMs: 10,
-      directory: runtimeDirectory,
-      knownHostsFile: ssh.knownHosts
+      directory: runtimeDirectory
     });
-    let untrustedService: GitExecutionService | undefined;
     let closed = false;
     try {
       const remote = await ssh.createRepository('team/private');
@@ -715,32 +688,25 @@ describe('GitExecutionService real Git integration', () => {
         encryptedLease.release();
       }
 
-      const incorrectKnownHosts = await ssh.incorrectKnownHosts();
-      const untrustedEnvironment = await createGitEnvironment(join(root, 'untrusted-home'));
-      untrustedService = new GitExecutionService({
-        idleTimeoutMs: 10,
-        directory: join(root, 'untrusted-runtime'),
-        knownHostsFile: incorrectKnownHosts
-      });
-      const untrustedLease = await untrustedService.acquire(
+      const unauthorizedKey = await ssh.createUnauthorizedKey();
+      const denied = await service.acquire(
         909,
-        encryptedRuntime,
-        untrustedEnvironment
+        runtime('Denied', 'denied@example.invalid', sshCredential('denied', ssh, unauthorizedKey)),
+        baseEnvironment
       );
       try {
         await expect(
           runGit(
             root,
-            ['clone', remote, join(root, 'untrusted')],
-            executionEnvironment(untrustedEnvironment, untrustedLease.environment)
+            ['ls-remote', remote],
+            executionEnvironment(baseEnvironment, denied.environment)
           )
-        ).rejects.toThrow('The fixture command failed');
+        ).rejects.toThrow('SSH_PUBLIC_KEY_REJECTED');
       } finally {
-        untrustedLease.release();
+        denied.release();
       }
 
       await service.close();
-      await untrustedService.close();
       closed = true;
       const runtimeContents = await contentsUnder(runtimeDirectory);
       expect(runtimeContents).not.toContain(plainKey.privateKey);
@@ -748,7 +714,6 @@ describe('GitExecutionService real Git integration', () => {
       expect(runtimeContents).not.toContain(passphrase);
     } finally {
       if (!closed) await service.close();
-      if (!closed) await untrustedService?.close();
       await ssh.close();
       await removeDirectory(root);
     }
