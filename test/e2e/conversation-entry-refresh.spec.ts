@@ -921,6 +921,14 @@ test('Related files fetch one visible directory page, retry inline and refresh e
   const pending = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let removed = false;
+  const deletes: unknown[] = [];
+  await page.route('**/conversations/conversation-1/directories', async (route) => {
+    expect(route.request().method()).toBe('DELETE');
+    deletes.push(route.request().postDataJSON());
+    removed = true;
+    await route.fulfill({ json: { deletedPath: 'reports' } });
+  });
   let failRefresh = true;
   let finishRefresh!: () => void;
   const refreshing = new Promise<void>((resolve) => {
@@ -941,17 +949,7 @@ test('Related files fetch one visible directory page, retry inline and refresh e
   await page.route('**/conversations/conversation-1/files?*', async (route) => {
     const params = new URL(route.request().url()).searchParams;
     const path = params.get('path')!;
-    if (params.get('view') === 'branch' && !params.has('cursor'))
-      return route.fulfill({
-        json: { files: [], directories: ['reports/nested'], nextCursor: 'branch-files' }
-      });
-    if (params.get('view') === 'branch')
-      return route.fulfill({
-        json:
-          params.get('cursor') === 'branch-next'
-            ? { files: [file('nested/another.txt')] }
-            : { files: [file('first.txt')], nextCursor: 'branch-next' }
-      });
+    if (params.get('view') === 'branch') throw new Error('Unexpected folder enumeration');
     reads.push(path);
     if (params.get('refresh') === '1') {
       await refreshing;
@@ -960,7 +958,16 @@ test('Related files fetch one visible directory page, retry inline and refresh e
         return route.fulfill({ status: 500, json: {} });
       }
     }
-    if (!path) return route.fulfill({ json: { directories: ['reports', 'closed'], files: [] } });
+    if (!path)
+      return route.fulfill({
+        json: {
+          directoryRevision: 'dir-rev',
+          directories: removed ? ['closed'] : ['reports', 'closed'],
+          files: []
+        }
+      });
+    if (path === 'closed')
+      return route.fulfill({ json: { directories: ['closed/legacy'], files: [] } });
     if (reads.length === 2) {
       await pending;
       return route.fulfill({ status: 500, json: {} });
@@ -976,8 +983,11 @@ test('Related files fetch one visible directory page, retry inline and refresh e
   expect(reads).toEqual(['']);
   await panel.getByRole('button', { name: 'Delete folder “reports”' }).click();
   const dialog = page.locator('.mar-message-box');
-  await expect(dialog).toContainText('Files to delete: 2');
+  await expect(dialog).toContainText('“reports”');
+  await expect(dialog).not.toContainText('Files to delete');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(deletes).toEqual([]);
+  expect(reads).toEqual(['']);
   await folder.click();
   try {
     const spinner = folder.locator('[data-mar-icon="loading-action"]');
@@ -1015,6 +1025,12 @@ test('Related files fetch one visible directory page, retry inline and refresh e
   await retry.click();
   await expect.poll(() => reads.slice(6)).toEqual(['', '', 'reports']);
   await expect(panel.getByText('first.txt')).toBeVisible();
+  await panel.getByRole('button', { name: 'Delete folder “reports”' }).click();
+  await dialog.getByRole('button', { name: 'Delete folder', exact: true }).click();
+  await expect(folder).toHaveCount(0);
+  expect(deletes).toEqual([{ path: 'reports', expectedRevision: 'dir-rev' }]);
+  await panel.getByRole('button', { name: 'Expand folder “closed”' }).click();
+  await expect(panel.getByRole('button', { name: 'Delete folder “closed/legacy”' })).toBeDisabled();
 });
 
 async function openHostedSend(

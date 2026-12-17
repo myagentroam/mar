@@ -3,6 +3,7 @@ import type { ConversationFileProjection } from '@myagentroam/protocol';
 export type ConversationFileTreeNode =
   | {
       readonly kind: 'DIRECTORY';
+      readonly directoryRevision?: string | undefined;
       readonly name: string;
       readonly path: string;
       readonly children: readonly ConversationFileTreeNode[];
@@ -13,11 +14,6 @@ export type ConversationFileTreeNode =
       readonly path: string;
       readonly file: ConversationFileProjection;
     };
-
-/** Capture only the published descendants, including collapsed branches. */
-export function filesInBranch(node: ConversationFileTreeNode): ConversationFileProjection[] {
-  return node.kind === 'FILE' ? [node.file] : node.children.flatMap(filesInBranch);
-}
 
 export function matchesFileRevision(
   file: ConversationFileProjection,

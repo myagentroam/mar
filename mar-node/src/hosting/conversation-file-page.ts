@@ -135,10 +135,24 @@ export class ConversationFileView {
     for (const file of page.files) this.publish(file);
     return parsed;
   }
+  private scope(path: string) {
+    return 'dir_' + createHash('sha256').update(this.generation).update(path).digest('base64url');
+  }
+  async assertDirectoryRevision(parent: string, dir: string, expected: string) {
+    if (expected !== this.scope(parent) + '.' + (await stat(dir, { bigint: true })).ctimeNs)
+      throw conflict();
+  }
+  forgetDirectory(path: string) {
+    for (const [parent, children] of this.publishedByParent) {
+      if (parent !== path && !parent.startsWith(path + '/')) continue;
+      for (const id of children.values()) this.published.delete(id);
+      this.publishedByParent.delete(parent);
+    }
+  }
   private async directory(path: string, cursor?: string) {
     // Bind continuations to this conversation, directory and publication before
     // opening a caller-supplied path. A directory replacement also retires them.
-    const scope = createHash('sha256').update(this.generation).update(path).digest('base64url');
+    const scope = this.scope(path);
     if (cursor && !cursor.startsWith(scope + '.')) throw conflict();
     return withPinnedDirectory(join(this.root, path), async (dir) => {
       const stamp = await stat(dir, { bigint: true });
@@ -172,6 +186,7 @@ export class ConversationFileView {
         if (typeof item === 'string') (page.directories ??= []).push(item);
         else page.files.push(item);
       }
+      if (page.directories?.length) page.directoryRevision = id;
       // Forget deleted siblings without walking cached descendants or touching
       // unopened directories. Keep revisions for files on subsequent pages.
       const siblings = this.publishedByParent.get(path || '.');

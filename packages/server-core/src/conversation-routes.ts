@@ -17,6 +17,8 @@ import {
   conversationRuntimeTemplateSwitchResultSchema,
   conversationCreateInputSchema,
   conversationDeleteResultSchema,
+  conversationDirectoryDeleteInputSchema,
+  conversationDirectoryDeleteResultSchema,
   conversationFileDeleteInputSchema,
   conversationFileDeleteResultSchema,
   conversationFileReadInputSchema,
@@ -871,6 +873,33 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         if (file.id !== fileId || file.conversationId !== conversationId)
           throw new Error('NODE_RESPONSE_INVALID');
         return reply.header('cache-control', 'private, no-store').send(file);
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
+
+  app.delete<{ Params: { nodeId: string; conversationId: string }; Body: unknown }>(
+    '/api/nodes/:nodeId/conversations/:conversationId/directories',
+    async (request, reply) => {
+      const actor = writableActor(database, request, reply, publicOrigin);
+      if (actor === undefined) return;
+      try {
+        const data = parseBodyWithPath(conversationDirectoryDeleteInputSchema, request.body, {
+          conversationId: request.params.conversationId
+        });
+        await authorizeExistingConversation(input, actor, request.params);
+        return reply.send(
+          conversationDirectoryDeleteResultSchema.parse(
+            await requestConversationNode(
+              nodeControl,
+              actor,
+              request.params.nodeId,
+              'conversation.runtime.directory.delete',
+              data
+            )
+          )
+        );
       } catch (error) {
         return databaseError(reply, error);
       }

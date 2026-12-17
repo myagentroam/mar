@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-18
 ---
 
 # Choose an Environment and Start a Chat
@@ -62,7 +62,7 @@ Expand a folder and select **Load more** to see the next page. If loading fails,
 
 If a new file is missing, select **Refresh files** beside **Related files**. Expanded folders stay open.
 
-**File deletion can't be undone.** Select the delete button beside a file or folder. For a folder, check the path and file count before confirming. The count includes files in collapsed subfolders and on pages you haven’t loaded. Files are deleted one at a time. If deletion stops on an error, previously deleted files are not restored. Check what remains before retrying. Uploads and deletions are possible while a task runs. If the Agent is editing the same file, wait for it to finish. If the file changed or is missing, check the refreshed list before trying again.
+**Deletion can’t be undone.** Select the delete button beside a file or folder. Check the folder path before confirming. Deleting a folder removes it and everything inside it, including collapsed subfolders and files you haven’t loaded. If the Agent is writing files, wait for it to finish. If deletion fails or the result is unclear, refresh **Related files** and check before retrying. If the original path was already in use during recovery, look for a folder starting with `recovered-` in the same parent folder and check it for your original files.
 
 ## Switch environments in a conversation
 

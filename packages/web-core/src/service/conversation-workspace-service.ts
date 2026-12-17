@@ -1020,6 +1020,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
 
   const {
     listFiles,
+    deleteDirectory,
     deleteFile,
     readFile,
     contentUrl,
@@ -1147,6 +1148,11 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     refreshFiles,
     readFilePage: (page: Omit<ConversationFilesInput, 'conversationId'>, signal: AbortSignal) =>
       listFiles(requireSelectedContext(), page, signal),
+    async deleteDirectory(path: string, expectedRevision: string) {
+      const context = await deleteDirectory(path, expectedRevision);
+      if (sameSelectedContext(context) && snapshot.value?.fileListing)
+        replaceSnapshot({ ...snapshot.value, files: [] });
+    },
     deleteFile,
     readFile,
     downloadFile,

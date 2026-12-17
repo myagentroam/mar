@@ -1,4 +1,5 @@
 import {
+  conversationDirectoryDeleteResultSchema,
   conversationFileDeleteResultSchema,
   conversationFilesSchema,
   conversationUploadPreflightResultSchema,
@@ -64,6 +65,17 @@ export function createConversationFileService(options: {
     )
       throw responseInvalid();
     return parsed.data;
+  }
+  async function deleteDirectory(path: string, expectedRevision: string) {
+    const context = options.requireWriteContext();
+    const result = conversationDirectoryDeleteResultSchema.safeParse(
+      await options.request<unknown>(`${conversationBasePath(context)}/directories`, {
+        method: 'DELETE',
+        body: JSON.stringify({ path, expectedRevision })
+      })
+    );
+    if (!result.success || result.data.deletedPath !== path) throw responseInvalid();
+    return context;
   }
   async function deleteFile(
     file: ConversationFileProjection
@@ -213,6 +225,7 @@ export function createConversationFileService(options: {
 
   return {
     listFiles,
+    deleteDirectory,
     deleteFile,
     readFile,
     contentUrl,

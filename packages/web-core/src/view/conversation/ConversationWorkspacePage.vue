@@ -54,7 +54,6 @@ import { createConversationScrollService } from '../../service/conversation-scro
 import {
   buildConversationFileTree,
   matchesFileRevision,
-  filesInBranch,
   type ConversationFileTreeNode
 } from '../../service/conversation-file-tree-service.js';
 import { createConversationFilePreviewService } from '../../service/conversation-file-preview-service.js';
@@ -1370,31 +1369,16 @@ async function refreshFiles(): Promise<void> {
   }
 }
 
-async function captureFolder(path: string, current: () => boolean, selected: () => boolean) {
-  deletingFiles.value = true;
-  try {
-    return await filePages.branch(path, current);
-  } catch (error) {
-    if (current()) showMessage(conversationErrorMessage(error), 'error', error);
-  } finally {
-    if (selected()) deletingFiles.value = false;
-  }
-}
 async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   if (!filesWritable.value || deletingFiles.value) return;
   const { current, selected } = fileOperation();
   const folder = node.kind === 'DIRECTORY';
-  const files =
-    folder && pagedFiles.value
-      ? await captureFolder(node.path, current, selected)
-      : filesInBranch(node);
-  if (!files?.length || !current() || !filesWritable.value) return;
   const name = folder ? node.path : node.file.displayName;
-  const count = files.length;
+  if (folder && !node.directoryRevision) return;
   try {
     await MarMessageBox.confirm(
       folder
-        ? translate('conversations.folderDeleteConfirmation', { name, count })
+        ? translate('conversations.folderDeleteConfirmation', { name })
         : translate('conversations.fileDeleteConfirmation', { name }),
       translate(folder ? 'conversations.folderDeleteTitle' : 'conversations.fileDeleteTitle'),
       {
@@ -1412,32 +1396,25 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   }
   if (!current() || deletingFiles.value) return;
   deletingFiles.value = true;
-  let deleted = 0;
   try {
-    for (const file of files) {
+    if (!filesWritable.value) throw new Error('CONVERSATION_STATE_INVALID');
+    if (folder) {
+      const preview = filePreview.file.value;
+      await props.workspace.deleteDirectory(name, node.directoryRevision!);
       if (!current()) return;
-      if (!filesWritable.value) throw new Error('CONVERSATION_STATE_INVALID');
-      // Paged branches use the captured delete revision, checked atomically by Node.
-      if (!pagedFiles.value) {
-        // A Watch update during a delete can invalidate any remaining target, not just the next one.
-        const published = new Map(
-          props.workspace.snapshot.value?.files.map((item) => [item.id, item])
-        );
-        if (
-          files.some(
-            (item, index) => index >= deleted && !matchesFileRevision(item, published.get(item.id))
-          )
-        )
-          throw new Error('CONVERSATION_FILE_CONFLICT');
-      }
-      await props.workspace.deleteFile(file);
+      if (
+        preview?.relativePath.startsWith(name + '/') &&
+        matchesFileRevision(preview, filePreview.file.value)
+      )
+        filePreview.close();
+    } else {
+      await props.workspace.deleteFile(node.file);
       if (!current()) return;
-      deleted++;
-      if (matchesFileRevision(file, filePreview.file.value)) filePreview.close();
+      if (matchesFileRevision(node.file, filePreview.file.value)) filePreview.close();
     }
     showMessage(
       folder
-        ? translate('conversations.folderDeleted', { name, count })
+        ? translate('conversations.folderDeleted', { name })
         : translate('conversations.fileDeleted', { name }),
       'success'
     );
@@ -1446,8 +1423,6 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
       showMessage(
         folder
           ? translate('conversations.folderDeleteStopped', {
-              deleted,
-              count,
               reason: conversationErrorMessage(error)
             })
           : conversationErrorMessage(error),

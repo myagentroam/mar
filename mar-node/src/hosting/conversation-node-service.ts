@@ -55,6 +55,7 @@ import {
   conversationCreateInputSchema,
   type ConversationCreateInput,
   conversationDeleteResultSchema,
+  conversationDirectoryDeleteInputSchema,
   conversationFileDeleteInputSchema,
   conversationFileDeleteResultSchema,
   conversationFileReadInputSchema,
@@ -292,6 +293,27 @@ export class ConversationNodeService {
       'conversation.runtime.file.read': (raw) => this.readFile(raw),
       'conversation.runtime.file.describe': (raw) => this.describeFile(raw),
       'conversation.runtime.file.stream.prepare': (raw) => this.prepareFileDownload(raw),
+      'conversation.runtime.directory.delete': (raw) =>
+        this.fileWrite(
+          raw,
+          conversationDirectoryDeleteInputSchema,
+          async ({ conversationId, path, expectedRevision }, userId) => {
+            await this.options.store.deleteDirectory(
+              userId,
+              conversationId,
+              path,
+              expectedRevision,
+              this.now()
+            );
+            this.conversationWatch.publishEvent(conversationId, {
+              conversationId,
+              kind: 'files',
+              files: [],
+              error: null
+            });
+            return { deletedPath: path };
+          }
+        ),
       'conversation.runtime.file.delete': (raw) =>
         this.fileWrite(raw, conversationFileDeleteInputSchema, () => this.deleteFile(raw)),
       'conversation.runtime.files.upload.preflight': (raw) =>
@@ -780,16 +802,18 @@ export class ConversationNodeService {
     return this.closing;
   }
 
-  private async fileWrite(
+  private async fileWrite<T extends { conversationId: string; uploadId?: string }>(
     raw: unknown,
-    schema: { parse(value: unknown): { conversationId: string; uploadId?: string } },
-    operation: () => Promise<unknown>
+    schema: { parse(value: unknown): T },
+    operation: (input: T, userId: number) => Promise<unknown>
   ): Promise<unknown> {
     const payload = conversationRequest(raw);
     const input = schema.parse(payload.data);
     if (this.closing) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
     this.requireWritableConversation(payload.userId, input.conversationId);
-    return this.fileOperations.write(input.conversationId, input.uploadId, operation);
+    return this.fileOperations.write(input.conversationId, input.uploadId, () =>
+      operation(input, payload.userId)
+    );
   }
 
   consumeFileStream(kind: string, grant: string): NodeStreamHandler | undefined {

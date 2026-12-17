@@ -1,7 +1,4 @@
-import {
-  buildConversationFileTree,
-  filesInBranch
-} from '../../src/service/conversation-file-tree-service.js';
+import { buildConversationFileTree } from '../../src/service/conversation-file-tree-service.js';
 
 import { describe, expect, it } from 'vitest';
 type ConversationFileProjection = Parameters<typeof buildConversationFileTree>[0][number];
@@ -33,19 +30,18 @@ describe('Hosted conversation file tree', () => {
       ['DIRECTORY', 'reports'],
       ['FILE', 'notes.txt']
     ]);
-    expect(filesInBranch(tree[1]!).map((file) => file.id)).toEqual(['q1', 'q2', 'summary']);
-    expect(filesInBranch(tree[2]!).map((file) => file.id)).toEqual(['root']);
+    expect(tree[2]).toMatchObject({ file: { id: 'root' } });
     expect(tree[1]).toMatchObject({
       children: [
         {
           kind: 'DIRECTORY',
           path: 'reports/2026',
           children: [
-            { kind: 'FILE', path: 'reports/2026/q1.txt' },
-            { kind: 'FILE', path: 'reports/2026/q2.txt' }
+            { kind: 'FILE', path: 'reports/2026/q1.txt', file: { id: 'q1' } },
+            { kind: 'FILE', path: 'reports/2026/q2.txt', file: { id: 'q2' } }
           ]
         },
-        { kind: 'FILE', path: 'reports/summary.txt' }
+        { kind: 'FILE', path: 'reports/summary.txt', file: { id: 'summary' } }
       ]
     });
   });

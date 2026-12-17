@@ -888,6 +888,50 @@ export class ConversationStore {
     return safeRelativePath(paths.filesDirectory, file.relativePath);
   }
 
+  async deleteDirectory(
+    userId: number,
+    conversationId: string,
+    path: string,
+    expectedRevision: string,
+    deletedAt: number
+  ) {
+    const staged = await this.withConversationMutation(conversationId, async () => {
+      const manifest = this.requireConversation(userId, conversationId);
+      const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
+      await this.assertConversationLayout(paths);
+      const target = safeRelativePath(paths.filesDirectory, path);
+      const view = this.fileView(manifest, paths);
+      return withPinnedDirectory(dirname(target), async (dir) => {
+        const source = join(dir, basename(target));
+        const parent = dirname(path);
+        // Keep the target open across rename. The parent stamp alone cannot
+        // detect another directory swapped in after the revision check.
+        return withPinnedDirectory(target, async (pinned) => {
+          await view.assertDirectoryRevision(parent === '.' ? '' : parent, dir, expectedRevision);
+          // Detach the whole directory in one rename. Cleanup must never revisit the
+          // original path: the running Agent can already have recreated it.
+          const tombstone = join(paths.temporaryRootDirectory, `.deleted-${randomUUID()}`);
+          await rename(source, tombstone);
+          try {
+            if ((await realpath(pinned).catch(() => undefined)) !== tombstone)
+              throw new Error('CONVERSATION_FILE_CONFLICT');
+            await this.commitFileChange(manifest, paths, undefined, deletedAt);
+          } catch (error) {
+            // A writer can recreate the name during the manifest transaction.
+            // Do not leave the original in tmp for restart cleanup on a collision.
+            await restoreDeletedDirectory(tombstone, source);
+            throw error;
+          }
+          view.forgetDirectory(path);
+          return tombstone;
+        });
+      });
+    });
+    // Startup also removes unfinished temporary entries. Do not hold the
+    // conversation mutation lock while reclaiming a large directory.
+    await rm(staged, { recursive: true, force: true }).catch(() => undefined);
+  }
+
   async deleteFile(
     userId: number,
     conversationId: string,
@@ -1797,6 +1841,26 @@ function childPath(parent: string, key: string): string {
 
 function opaqueStorageKey(prefix: string, domain: string, value: string): string {
   return `${prefix}_${createHash('sha256').update(`${domain}\0${value}`).digest('base64url')}`;
+}
+
+async function restoreDeletedDirectory(staged: string, source: string) {
+  const occupied = await lstat(source).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw new Error('CONVERSATION_STORAGE_INVALID');
+    return undefined;
+  });
+  if (!occupied) {
+    try {
+      await rename(staged, source);
+      return;
+    } catch (error) {
+      // The destination may have appeared since lstat.
+      if (!['EEXIST', 'ENOTEMPTY', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        throw new Error('CONVERSATION_STORAGE_INVALID');
+    }
+  }
+  await rename(staged, join(dirname(source), 'recovered-' + randomUUID())).catch(() => {
+    throw new Error('CONVERSATION_STORAGE_INVALID');
+  });
 }
 
 function safeRelativePath(root: string, relativePath: string): string {

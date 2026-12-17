@@ -835,7 +835,14 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       listUrl + '?path=paged%2F12.txt&view=lookup'
     );
     expect(exact.files.map((f) => f.relativePath)).toEqual(['paged/12.txt']);
-    await rm(folder, { recursive: true });
+    const deletedFolder = await writeJson<{ deletedPath: string }>(
+      admin,
+      'DELETE',
+      `/api/nodes/${nodeId}/conversations/${adminConversation.id}/directories`,
+      { path: 'paged', expectedRevision: rootPage.directoryRevision }
+    );
+    expect(deletedFolder).toEqual({ deletedPath: 'paged' });
+    await expect(readFile(join(folder, '12.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
     await readJson<ConversationFiles>(admin.context, listUrl + '?path=&refresh=1');
     const projectedImageResponse = await admin.context.get(
       `/api/nodes/${nodeId}/conversations/${adminConversation.id}/files/${projectedImage.id}/content`

@@ -3901,6 +3901,7 @@ export const conversationFilesSchema = z
   .object({
     files: z.array(conversationFileProjectionSchema).max(conversationFilePageSize),
     directories: z.array(conversationRelativePathSchema).max(conversationFilePageSize).optional(),
+    directoryRevision: protocolIdSchema.optional(),
     nextCursor: z.string().min(1).max(160).optional()
   })
   .refine(
@@ -3936,6 +3937,18 @@ export const conversationFileStreamInputSchema = conversationFileTargetInputSche
   })
   .strict();
 export type ConversationFileStreamInput = z.infer<typeof conversationFileStreamInputSchema>;
+
+const conversationDirectoryPathSchema = conversationRelativePathSchema.refine(
+  (path) => !path.includes('\0') && path.split('/', 1)[0] !== 'AGENTS.md'
+);
+export const conversationDirectoryDeleteInputSchema = z.object({
+  conversationId: protocolIdSchema,
+  path: conversationDirectoryPathSchema,
+  expectedRevision: protocolIdSchema
+});
+export const conversationDirectoryDeleteResultSchema = z.object({
+  deletedPath: conversationDirectoryPathSchema
+});
 
 export const conversationFileDeleteInputSchema = conversationFileTargetInputSchema.extend({
   expectedRevision: protocolIdSchema
@@ -4795,6 +4808,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'conversation.runtime.file.describe',
   'conversation.runtime.file.stream.prepare',
   'conversation.runtime.file.delete',
+  'conversation.runtime.directory.delete',
   'conversation.runtime.files.upload.preflight',
   'conversation.runtime.files.upload.create',
   'conversation.runtime.files.upload.status',

@@ -124,10 +124,9 @@ export const conversationsEnUS = {
     folderDeleteNamed: 'Delete folder “{name}”',
     folderDeleteTitle: 'Delete folder?',
     folderDeleteConfirmation:
-      'Delete “{name}” and all listed files in its subfolders? Files to delete: {count}. This cannot be undone.',
-    folderDeleted: 'Deleted the selected files from “{name}”. Total: {count}.',
-    folderDeleteStopped:
-      'Deletion stopped. Files deleted: {deleted} of {count}. {reason} Check the remaining files.',
+      'Permanently delete the folder “{name}” and all its contents? This cannot be undone.',
+    folderDeleted: 'Deleted folder “{name}”.',
+    folderDeleteStopped: 'Could not delete the folder. {reason} Refresh to check what remains.',
     fileDelete: 'Delete file',
     fileDeleteNamed: 'Delete file “{name}”',
     fileDeleteTitle: 'Delete file?',

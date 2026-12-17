@@ -242,6 +242,7 @@ const CONVERSATION_OPERATIONS = [
   'conversation.runtime.file.describe',
   'conversation.runtime.file.stream.prepare',
   'conversation.runtime.file.delete',
+  'conversation.runtime.directory.delete',
   'conversation.runtime.files.upload.preflight',
   'conversation.runtime.files.upload.create',
   'conversation.runtime.files.upload.status',

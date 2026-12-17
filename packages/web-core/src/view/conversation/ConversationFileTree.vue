@@ -67,7 +67,7 @@ function deleteLabel(node: ConversationFileTreeNode): string {
         v-tooltip="deleteLabel(node)"
         class="file-delete mar-icon-action mar-icon-action--inline"
         type="button"
-        :disabled="deleteDisabled"
+        :disabled="deleteDisabled || (node.kind === 'DIRECTORY' && !node.directoryRevision)"
         :aria-label="deleteLabel(node)"
         @click="deleteBranch(node)"
       >

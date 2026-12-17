@@ -1,3 +1,4 @@
+import { ConversationFileView } from '../../src/hosting/conversation-file-page.js';
 import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
 import { readConversationPreferences } from '../../src/hosting/conversation-preferences.js';
 import { createHash } from 'node:crypto';
@@ -9,6 +10,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   symlink,
   truncate,
@@ -1237,6 +1239,7 @@ describe('Node hosted conversation files', () => {
         files: [{ relativePath: 'root.txt' }]
       });
     await expect(list('node_modules')).resolves.toEqual({
+      directoryRevision: expect.any(String),
       files: [],
       directories: ['node_modules/package']
     });
@@ -1268,7 +1271,7 @@ describe('Node hosted conversation files', () => {
       await writeFile(join(dir, 'index.js'), 'module');
     }
     const root = await fixture.store.filePage(7, { conversationId, path: '' });
-    expect(root).toEqual({ files: [], directories: [path] });
+    expect(root).toEqual({ directoryRevision: expect.any(String), files: [], directories: [path] });
     const first = await fixture.store.filePage(7, { conversationId, path });
     expect(first.directories).toEqual(packages.slice(0, 100));
     const second = await fixture.store.filePage(7, {
@@ -1282,7 +1285,11 @@ describe('Node hosted conversation files', () => {
       path,
       cursor: second.nextCursor
     });
-    expect(last).toEqual({ files: [], directories: packages.slice(200) });
+    expect(last).toEqual({
+      directoryRevision: expect.any(String),
+      files: [],
+      directories: packages.slice(200)
+    });
     expect(fixture.store.publishedFiles(7, conversationId)).toEqual([]);
     await fixture.store.filePage(7, { conversationId, path: packages[204]! });
     expect(fixture.store.publishedFiles(7, conversationId).map((f) => f.relativePath)).toEqual([
@@ -1292,6 +1299,131 @@ describe('Node hosted conversation files', () => {
     await expect(
       fixture.store.filePage(7, { conversationId, path, cursor: first.nextCursor })
     ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    await fixture.service.dispose();
+  });
+
+  it('restores a directory swapped after the parent revision check', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const { filesDirectory: root } = fixture.store.pathsForConversation(7, conversationId);
+    const target = join(root, 'assets');
+    await mkdir(target);
+    const page = await fixture.store.filePage(7, { conversationId, path: '' });
+    const check = ConversationFileView.prototype.assertDirectoryRevision;
+    const swap = vi
+      .spyOn(ConversationFileView.prototype, 'assertDirectoryRevision')
+      .mockImplementationOnce(async function (this: ConversationFileView, ...args) {
+        await check.apply(this, args);
+        await rename(target, join(root, 'original'));
+        await mkdir(target);
+        await writeFile(join(target, 'keep'), 'new');
+      });
+    try {
+      await expect(
+        fixture.store.deleteDirectory(
+          7,
+          conversationId,
+          'assets',
+          page.directoryRevision!,
+          Date.now()
+        )
+      ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+      expect(await readFile(join(target, 'keep'), 'utf8')).toBe('new');
+      expect((await lstat(join(root, 'original'))).isDirectory()).toBe(true);
+    } finally {
+      swap.mockRestore();
+      await fixture.service.dispose();
+    }
+  });
+
+  it('keeps both directories when a writer recreates the name before rollback', async () => {
+    const fixture = await fileFixture();
+    try {
+      const conversationId = await createConversation(fixture);
+      const { filesDirectory: root, temporaryRootDirectory: tmp } =
+        fixture.store.pathsForConversation(7, conversationId);
+      const target = join(root, 'assets');
+      await mkdir(target);
+      await writeFile(join(target, 'old.txt'), 'old');
+      const page = await fixture.store.filePage(7, { conversationId, path: '' });
+      const internals = fixture.store as unknown as { commitFileChange(): Promise<void> };
+      vi.spyOn(internals, 'commitFileChange').mockImplementationOnce(async () => {
+        await mkdir(target);
+        await writeFile(join(target, 'new.txt'), 'new');
+        throw new Error('STORAGE_FAILED');
+      });
+      await expect(
+        fixture.store.deleteDirectory(
+          7,
+          conversationId,
+          'assets',
+          page.directoryRevision!,
+          Date.now()
+        )
+      ).rejects.toThrow();
+      expect(await readFile(join(target, 'new.txt'), 'utf8')).toBe('new');
+      const refreshed = await fixture.store.filePage(7, { conversationId, path: '' });
+      const recovered = refreshed.directories?.find((name) => name.startsWith('recovered-'));
+      expect(recovered).toBeDefined();
+      expect(await readFile(join(root, recovered!, 'old.txt'), 'utf8')).toBe('old');
+      expect((await readdir(tmp)).filter((name) => name.startsWith('.deleted-'))).toEqual([]);
+    } finally {
+      await fixture.service.dispose();
+    }
+  });
+
+  it('deletes a listed directory in one operation, including empty folders, without following links', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const { filesDirectory: root } = fixture.store.pathsForConversation(7, conversationId);
+    const path = 'assets';
+    await mkdir(join(root, path, 'deep'), { recursive: true });
+    await mkdir(join(root, 'assets-old'));
+    await writeFile(join(root, path, 'deep', 'data'), 'test');
+    await writeFile(join(root, 'assets-old', 'keep'), 'keep');
+    await symlink(join(root, 'assets-old'), join(root, path, 'link'));
+    const ops = fixture.service.operations();
+    const list = () => fixture.store.filePage(7, { conversationId, path: '' });
+    const remove = (expectedRevision: string, userId = 7, target = path) =>
+      ops['conversation.runtime.directory.delete']!({
+        conversationId,
+        __requestUserId: userId,
+        path: target,
+        expectedRevision
+      });
+    const file = (await fixture.store.filePage(7, { conversationId, path: 'assets/deep' }))
+      .files[0]!;
+    const revision = (await list()).directoryRevision!;
+    expect(revision).toBeTruthy();
+    await expect(remove(revision, 7, 'assets/deep')).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    await expect(remove(revision, 7, 'AGENTS.md')).rejects.toThrow();
+    await expect(remove(revision, 8)).rejects.toThrow('CONVERSATION_NOT_AUTHORIZED');
+    await fixture.store.invalidateFilePages(7, conversationId);
+    await expect(remove(revision)).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    await symlink(join(root, 'assets-old'), join(root, 'redirect'));
+    await expect(remove(revision, 7, 'redirect')).rejects.toThrow('CONVERSATION_FILE_INVALID');
+    await rm(join(root, 'redirect'));
+    const internals = fixture.store as unknown as { commitFileChange(): Promise<void> };
+    vi.spyOn(internals, 'commitFileChange').mockRejectedValueOnce(new Error('STORAGE_FAILED'));
+    await expect(remove((await list()).directoryRevision!)).rejects.toThrow('STORAGE_FAILED');
+    expect(await readFile(join(root, path, 'deep', 'data'), 'utf8')).toBe('test');
+    await expect(fixture.store.requireFile(7, conversationId, file.id)).resolves.toMatchObject({
+      deleteRevision: file.deleteRevision
+    });
+    const read = vi.spyOn(fixture.store, 'filePage');
+    const current = (await list()).directoryRevision!;
+    read.mockClear();
+    await expect(remove(current)).resolves.toEqual({ deletedPath: path });
+    expect(read).not.toHaveBeenCalled();
+    await expect(lstat(join(root, path))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fixture.store.requireFile(7, conversationId, file.id)).rejects.toThrow(
+      'CONVERSATION_FILE_NOT_FOUND'
+    );
+    expect(await readFile(join(root, 'assets-old', 'keep'), 'utf8')).toBe('keep');
+    await mkdir(join(root, path));
+    await expect(remove(current)).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    await remove((await list()).directoryRevision!);
+    await expect(lstat(join(root, path))).rejects.toMatchObject({ code: 'ENOENT' });
     await fixture.service.dispose();
   });
 
