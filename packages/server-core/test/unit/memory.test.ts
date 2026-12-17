@@ -333,6 +333,48 @@ describe('Memory document', () => {
   });
 });
 
+it.each(['', 'The user is building an offline map for hikers.\nPrefers detailed explanations.'])(
+  'provides executable topic grouping examples for manual and automatic patches (current: %j)',
+  async (current) => {
+    const request = current
+      ? 'I now prefer short explanations with one example.'
+      : 'I am building an offline map for hikers. I prefer short explanations with one example.';
+    const profileCue = {
+      ...add,
+      content: request,
+      keywords: ['explanations'],
+      updateSummary: true
+    };
+    const generate = vi.fn().mockImplementation(async (_user, _model, { system, tools }) => {
+      if (tools[0].name === 'submit_cues') {
+        const args = { cues: [profileCue], retire: [] };
+        return { toolCalls: [{ name: 'submit_cues', arguments: args }] };
+      }
+      const examples: string[] =
+        system.match(/\*\*\* Begin Patch\n[\s\S]*?\*\*\* End Patch/gu) ?? [];
+      const patch = examples.find((example) =>
+        example.includes(current ? '*** Update File:' : '*** Add File:')
+      );
+      return { toolCalls: [{ name: 'submit_patch', arguments: { patch } }] };
+    });
+    const dream = new MemoryDreaming({ generate });
+    const signal = new AbortController().signal;
+    const manual = await dream.revise(1, 'm', signal, current, request, 'low');
+    const automatic = await dream.learn(
+      1,
+      'm',
+      signal,
+      current,
+      { ...batch, messages: [{ id: 'm', role: 'user', text: request, time: 42 }] },
+      'low'
+    );
+    expect(automatic.summary).toBe(manual);
+    expect(manual).toMatch(
+      /^[^\n]+:\nThe user is building an offline map for hikers\.\n\n[^\n]+:\nPrefers short explanations with one example\.$/u
+    );
+  }
+);
+
 it('uses only fresh evidence for patches, even when the cue index is full', async () => {
   const generate = vi
     .fn()
