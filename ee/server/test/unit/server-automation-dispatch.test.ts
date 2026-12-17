@@ -111,6 +111,7 @@ test(
           readConversationItem: async () => null,
           conversationChange: async () => undefined,
           conversationActivity: async () => false,
+          clearConversationActivity: () => undefined,
           recentRuns: async () => true,
           recentRunDisconnected: async () => undefined,
           sessionGroupChanged: async () => undefined,
