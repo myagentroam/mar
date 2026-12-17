@@ -105,7 +105,7 @@ test.describe('Touch input typography', () => {
     await expect(action).toHaveCSS('font-size', '13px');
     for (const name of ['Query', 'Notes', 'Search terms']) {
       const field = page.getByRole('textbox', { name });
-      const size = name === 'Notes' ? '15px' : '13px';
+      const size = name === 'Notes' ? '14px' : '13px';
       await expect(field).toHaveCSS('font-size', size);
       await field.tap();
       await expect(field).toBeFocused();
@@ -118,7 +118,7 @@ test.describe('Touch input typography', () => {
     await page.setViewportSize({ width: 915, height: 412 });
     await expect(action).toHaveCSS('font-size', '12px');
     await expect(page.getByRole('textbox', { name: 'Query' })).toHaveCSS('font-size', '12px');
-    await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveCSS('font-size', '17.6px');
+    await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveCSS('font-size', '14px');
   });
 });
 

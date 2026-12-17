@@ -2973,10 +2973,7 @@ for (const theme of ['daylight', 'dark']) {
         tokens.composerSurface
       );
       await expect(page.locator('.composer-shell')).toHaveCSS('border-top-width', '1px');
-      await expect(page.locator('.composer textarea')).toHaveCSS(
-        'font-size',
-        width < 768 ? '15px' : '14px'
-      );
+      await expect(page.locator('.composer textarea')).toHaveCSS('font-size', '14px');
       await expect(page.locator('.composer textarea')).toHaveCSS('color', tokens.primary);
       const placeholder = await page.locator('.composer textarea').evaluate((element) => {
         const style = getComputedStyle(element, '::placeholder');

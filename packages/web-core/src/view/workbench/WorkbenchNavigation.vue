@@ -375,13 +375,16 @@ function runBlankMenuCommand(command: string): void {
           @remove-upload="emit('removeUpload', $event)"
         />
         <span v-if="!mobileViewport" class="activity-rail-divider" aria-hidden="true" />
-        <template v-for="item in mobileViewport ? [] : navigationItems" :key="item.id">
+        <template v-for="item in navigationItems" :key="item.id">
+          <!-- Teleport retains its target while disabled, including on a mobile-first mount. -->
           <div
             v-if="$slots.notes && item.id === 'management'"
+            v-show="!mobileViewport"
             :id="desktopNotesId"
             class="utility"
           />
           <button
+            v-if="!mobileViewport"
             v-tooltip="{ content: item.label, placement: 'right' }"
             :class="[
               'nav-menu-button',

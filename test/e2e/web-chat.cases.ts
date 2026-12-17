@@ -2445,7 +2445,11 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     breadcrumb.boundingBox()
   ]);
   const hostedMobileHeaderHeight = mobileHeaderBox?.height;
-  await expect(page.locator('textarea.composer-input')).toHaveCSS('font-size', '15px');
+  const mobileComposer = page.locator('textarea.composer-input');
+  await expect(mobileComposer).toHaveCSS('font-size', '14px');
+  expect(
+    await mobileComposer.evaluate((field) => getComputedStyle(field, '::placeholder').fontSize)
+  ).toBe('14px');
   const hostedMobileBreadcrumbInset = (mobileBreadcrumbBox?.x ?? 0) - (mobileHeaderBox?.x ?? 0);
   await expect(workbenchHeader.locator('.workbench-tree-toggle')).toHaveAttribute(
     'aria-expanded',

@@ -946,10 +946,10 @@ for (const width of [1280, 390]) {
       if (width < 768) {
         for (const input of [queueInput, goalInput]) {
           await input.blur();
-          await expect(input).toHaveCSS('font-size', input === queueInput ? '11px' : '15px');
+          await expect(input).toHaveCSS('font-size', input === queueInput ? '11px' : '14px');
           await input.tap();
           await expect(input).toBeFocused();
-          await expect(input).toHaveCSS('font-size', input === queueInput ? '11px' : '15px');
+          await expect(input).toHaveCSS('font-size', input === queueInput ? '11px' : '14px');
           await expect(input).toBeInViewport();
         }
       }
@@ -1103,7 +1103,7 @@ for (const theme of ['daylight', 'dark']) {
             );
             await expect(input).toHaveCSS(
               'font-size',
-              kind === 'goal' && width < 768 ? (custom ? '18px' : '15px') : typography.size
+              kind === 'goal' && width < 768 ? (custom ? '18px' : '14px') : typography.size
             );
             await expect(input).toHaveCSS('font-family', typography.family);
             await expect(input).toHaveCSS('font-weight', typography.weight);

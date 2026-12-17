@@ -94,6 +94,10 @@
         --mar-conversation-border: #d6e1ef;
         --mar-conversation-process-border: #d6e1ef;
         --mar-conversation-code: #f3f7fe;
+        --mar-reply-heading: #15243b;
+        --mar-reply-emphasis: #385b80;
+        --mar-reply-meta: #64748b;
+        --mar-reply-code-bg: #f0f4f9;
         --mar-palette-blue-activity: #005fd6;
         --mar-conversation-activity-fg: var(--mar-palette-blue-activity);
         --mar-conversation-activity-fill: var(--mar-palette-blue-activity);
@@ -241,6 +245,10 @@
         --mar-conversation-border: #383838;
         --mar-conversation-process-border: #2c2c2c;
         --mar-conversation-code: #1e1e1e;
+        --mar-reply-heading: #edf1f6;
+        --mar-reply-emphasis: #c3d5e8;
+        --mar-reply-meta: #a3a3a3;
+        --mar-reply-code-bg: #222222;
         --mar-palette-blue-activity: #4da3ff;
         --mar-conversation-activity-fg: var(--mar-palette-blue-activity);
         --mar-conversation-activity-fill: #2472d4;
@@ -324,6 +332,14 @@
         --mar-scrollbar-thumb: #707070;
       }
 
+      /* Custom palettes own their text and surfaces; derive accents without new preference fields. */
+      html.console-ui[data-custom-theme] {
+        --mar-reply-heading: var(--mar-text-primary);
+        --mar-reply-emphasis: color-mix(in srgb, var(--mar-link-text) 40%, var(--mar-text-primary));
+        --mar-reply-meta: var(--mar-text-muted);
+        --mar-reply-code-bg: var(--mar-fill-subtle);
+      }
+
       /* Keep anchored overlays readable over any workspace surface without changing the palette. */
       :root,
       .mar-theme-preview {
@@ -393,15 +409,6 @@
           --mar-compact-row-size: 26px;
           --mar-session-row-min-height: 34px;
           --mar-settings-row-height: 36px;
-          --mar-font-size-input: max(15px, 0.9375rem);
-        }
-      }
-
-      /* Size before focus; a touch device can also use the wide layout in landscape. */
-      @media (min-width: 768px) and (pointer: coarse) {
-        :root,
-        .mar-theme-preview {
-          --mar-font-size-input: max(16px, 1rem);
         }
       }
       * {

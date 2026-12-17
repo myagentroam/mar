@@ -389,14 +389,5 @@ html.console-ui[data-theme='dark'] .mar-runner-brand-icon[data-runner='codex'] {
     --mar-compact-row-size: 26px;
     --mar-session-row-min-height: 34px;
     --mar-settings-row-height: 36px;
-    --mar-font-size-input: max(15px, 0.9375rem);
-  }
-}
-
-/* Size before focus; a touch device can also use the wide layout in landscape. */
-@media (min-width: 768px) and (pointer: coarse) {
-  :root,
-  .mar-theme-preview {
-    --mar-font-size-input: max(16px, 1rem);
   }
 }

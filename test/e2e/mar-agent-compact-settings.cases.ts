@@ -857,7 +857,7 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(box).toBeVisible();
   await box.click();
-  await expectInputSize('15px');
+  await expectInputSize('14px');
   await expect(send).toHaveCSS('width', '36px');
   await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-mobile.png') });
   // The write succeeded but the client must recover the actual switch state via GET.

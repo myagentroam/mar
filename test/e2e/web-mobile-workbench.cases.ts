@@ -1305,7 +1305,12 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   ).toBeLessThan(3);
   expect(mobileGoalLayout.kindFontSize).toBe(mobileGoalLayout.objectiveFontSize);
   expect(mobileGoalLayout.itemHeight).toBeLessThanOrEqual(32);
+  const notesEntry = page.getByRole('button', { name: '便签', exact: true });
+  await expect(notesEntry).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(
+    page.locator('.activity-rail nav').getByRole('button', { name: '便签' })
+  ).toBeVisible();
   await expectQueueBottomAligned();
   const desktopQueueLayout = await pendingWork.locator('.queue-item').evaluate((item) => {
     const kind = item.querySelector('.work-item-kind');
@@ -1348,10 +1353,13 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   expect(desktopGoalLayout.kindFontSize).toBe(desktopGoalLayout.objectiveFontSize);
   expect(desktopGoalLayout.itemHeight).toBeLessThanOrEqual(32);
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(
+    page.locator('.activity-rail-notes').getByRole('button', { name: '便签' })
+  ).toBeVisible();
   const goalCard = pendingWork.locator('.goal-card');
   await goalCard.getByRole('button', { name: '编辑', exact: true }).click();
   const goalEditor = goalCard.locator('.goal-objective-input textarea');
-  await expect(goalEditor).toHaveCSS('font-size', '15px');
+  await expect(goalEditor).toHaveCSS('font-size', '14px');
   await expect(goalEditor).toHaveValue('持续处理当前目标');
   await goalCard.getByRole('button', { name: '取消', exact: true }).click();
   await expect(goalCard.locator('.goal-objective')).toHaveText('持续处理当前目标');
@@ -1408,6 +1416,7 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
     session: { ...activeGoalSession, activity: 'IDLE', commandStates: [] }
   });
   await expect(pendingWork.locator('.goal-card')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '停止运行' })).toHaveCount(0);
   await emitMockSessionEvent(page, 'session', { session: activeGoalSession });
   await expect(pendingWork.locator('.goal-card')).toBeVisible();
   await page.route('**/api/agent-sessions/session-1/commands', (route) =>
