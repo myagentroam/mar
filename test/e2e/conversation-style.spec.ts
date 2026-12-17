@@ -511,6 +511,71 @@ for (const pin of ['selection', 'focus'] as const) {
   });
 }
 
+for (const [height, reverseAtTop] of [
+  [900, false],
+  [9000, false],
+  [600, true]
+] as const) {
+  test(`Upward reading past tall virtual rows preserves the reader: height=${height}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    await page.addStyleTag({
+      content: (reverseAtTop ? [72, 60, 48, 36] : [240, 228, 216, 204])
+        .map((i) => `[data-entry-key$=":live-${i}"] {height: ${height}px}`)
+        .join(' ')
+    });
+    await wheelToTop(page);
+    await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
+    const metrics = await region.evaluate(async (el, reverseAtTop) => {
+      el.scrollTop = el.scrollHeight * (reverseAtTop ? 0.2 : 0.54);
+      const frame = () => new Promise(requestAnimationFrame);
+      for (let i = 0; i < 6; i++) await frame();
+      const thumb = () => (el.clientHeight * el.scrollTop) / el.scrollHeight;
+      let reached = false;
+      let prev = thumb(),
+        reverse = 0,
+        jump = 0,
+        blank = 0;
+      for (let i = 0; i < (reverseAtTop ? 125 : 96); i++) {
+        const step = reverseAtTop
+          ? reached
+            ? -100
+            : Math.min(100, el.scrollTop)
+          : i < 88
+            ? 80
+            : 0;
+        const bounds = el.getBoundingClientRect();
+        const row = document
+          .elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+          ?.closest('[data-window-block]');
+        const y = row?.getBoundingClientRect().top;
+        el.scrollTop -= step;
+        await frame();
+        const now = thumb();
+        reverse = Math.max(reverse, reached ? prev - now : now - prev);
+        if (el.scrollTop === 0) reached = true;
+        prev = now;
+        if (row?.isConnected && y !== undefined)
+          jump = Math.max(jump, Math.abs(row.getBoundingClientRect().top - y - step));
+        else blank++;
+      }
+      return { reverse, jump, blank, reached };
+    }, reverseAtTop);
+    // A row larger than the remaining estimate budget must still preserve the reader.
+    expect(metrics.blank).toBe(0);
+    expect(metrics.jump).toBeLessThanOrEqual(1);
+    if (reverseAtTop) {
+      expect(metrics.reached).toBe(true);
+      expect(metrics.reverse).toBe(0);
+    } else if (height === 900) expect(metrics.reverse).toBeLessThan(0.1);
+  });
+}
+
 test('Window measurement keeps the reading position when a row above grows and shrinks', async ({
   page
 }) => {

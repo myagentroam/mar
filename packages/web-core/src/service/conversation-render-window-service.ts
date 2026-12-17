@@ -38,6 +38,8 @@ export function createConversationRenderWindow(options: {
   const trackStyle = shallowRef<Record<string, string>>();
   const mounted = shallowRef<MountedBlock[]>([]);
   const heights = new Map<string, number>();
+  const estimates = new Map<string, number>();
+  let entering: { first: number; end: number; top: number; travel: number } | undefined;
   let index: ConversationRowIndex | undefined;
   let viewport: HTMLElement | undefined;
   let observer: ResizeObserver | undefined;
@@ -103,8 +105,16 @@ export function createConversationRenderWindow(options: {
       first = Math.min(first, Math.max(0, last - reserve));
     }
     const range = JSON.stringify([first, last, keep]);
-    if (!force && lastRange === range) return;
+    const travel = renderedTop - top;
+    const readingUp =
+      compensate && !following && !dragging && travel > 0 && travel < size && !keep.length;
+    if (!force && lastRange === range && !(estimates.size && readingUp)) {
+      renderedTop = top;
+      return;
+    }
     lastRange = range;
+    // Only a continuous upward swap has an existing reader to preserve.
+    entering = readingUp ? { first, end: index.at(top), top, travel } : undefined;
     renderedTop = top;
     const restore = compensate ? options.capture() : undefined;
     const { blocks, height, before, extent } = conversationRowWindow(
@@ -130,6 +140,7 @@ export function createConversationRenderWindow(options: {
   function measureWidth(root: HTMLElement) {
     width = root.clientWidth;
     heights.clear();
+    estimates.clear();
     const style = getComputedStyle(root);
     blockGap = parseFloat(style.rowGap);
     recordGap = parseFloat(style.getPropertyValue('--conversation-record-gap'));
@@ -145,6 +156,7 @@ export function createConversationRenderWindow(options: {
     const root = options.root.value;
     const blocks = options.blocks.value;
     const next = indexConversationRows(blocks, options.expanded);
+    for (const key of estimates.keys()) if (!next.positions.has(key)) estimates.delete(key);
     for (const key of heights.keys()) if (!next.positions.has(key)) heights.delete(key);
     if (
       next.rows.length <= WINDOW_THRESHOLD ||
@@ -158,7 +170,7 @@ export function createConversationRenderWindow(options: {
       return;
     }
     if (root && (!index || width !== root.clientWidth)) measureWidth(root);
-    next.layout(heights, blockGap, recordGap, estimate);
+    next.layout(heights, blockGap, recordGap, estimate, 0, estimates);
     // Rebase before a prepend so its owner can restore the same DOM anchor after patching.
     const oldTop =
       root && viewport
@@ -183,6 +195,11 @@ export function createConversationRenderWindow(options: {
     render(restore === undefined ? top : next.rows[restore]!.top, true, false);
   }
 
+  function rowHeight(element: HTMLElement) {
+    const body = element.dataset.processId ? element.querySelector('.process-body') : null;
+    const bounds = element.getBoundingClientRect();
+    return body ? body.getBoundingClientRect().top - bounds.top : bounds.height;
+  }
   const dirty = new Set<HTMLElement>();
   function update() {
     frame = undefined;
@@ -196,9 +213,7 @@ export function createConversationRenderWindow(options: {
     let from = resized ? 0 : index.rows.length;
     for (const element of resized ? observed : dirty) {
       const key = element.dataset.windowBlock ?? element.dataset.entryKey!;
-      const body = element.dataset.processId ? element.querySelector('.process-body') : null;
-      const bounds = element.getBoundingClientRect();
-      const height = body ? body.getBoundingClientRect().top - bounds.top : bounds.height;
+      const height = rowHeight(element);
       if (height > 0 && heights.get(key) !== height) {
         heights.set(key, height);
         from = Math.min(from, index.positions.get(key) ?? from);
@@ -209,7 +224,7 @@ export function createConversationRenderWindow(options: {
     if (changed) {
       const row = index.rows[index.at(top)]!;
       const offset = top - row.top;
-      index.layout(heights, blockGap, recordGap, estimate, from);
+      index.layout(heights, blockGap, recordGap, estimate, from, estimates);
       top = row.top + offset;
     }
     // Rebase against the corrected end, not a row picked from stale estimates.
@@ -234,6 +249,42 @@ export function createConversationRenderWindow(options: {
   function schedule() {
     if (!dragging && index && frame === undefined) frame = requestAnimationFrame(update);
   }
+  // Measure newly mounted overscan before the queued anchor restore. Waiting
+  // for ResizeObserver would expose the full scroll range change for a frame.
+  function settlePrefix(next: Set<HTMLElement>) {
+    const range = entering;
+    entering = undefined;
+    if (!range || !index) return;
+    let delta = 0;
+    for (const element of next) {
+      if (observed.has(element)) continue;
+      const key = element.dataset.windowBlock ?? element.dataset.entryKey!;
+      const i = index.positions.get(key);
+      if (i === undefined || i < range.first || i >= range.end || heights.has(key)) continue;
+      const row = index.rows[i]!;
+      const height = rowHeight(element);
+      if (height <= 0) continue;
+      heights.set(key, height);
+      estimates.delete(key);
+      delta += height - (row.end - row.top);
+    }
+    if (!delta && !estimates.size) return;
+    const reader = index.rows[range.end]!;
+    const offset = range.top - reader.top;
+    const from = index.balancePrefix(
+      range.first,
+      delta,
+      heights,
+      estimates,
+      estimate,
+      range.travel
+    );
+    if (!delta && from === range.first) return;
+    index.layout(heights, blockGap, recordGap, estimate, from, estimates);
+    // Leave any residual displacement to the existing reading-anchor restore.
+    render(reader.top + offset, true, false);
+  }
+
   function observe() {
     const root = options.root.value;
     if (!root || !observer || (!index && !observed.size)) return;
@@ -244,6 +295,7 @@ export function createConversationRenderWindow(options: {
           )
         : []
     );
+    settlePrefix(next);
     for (const element of observed)
       if (!next.has(element)) {
         observer.unobserve(element);
@@ -267,6 +319,8 @@ export function createConversationRenderWindow(options: {
     viewport?.ownerDocument.removeEventListener('selectionchange', schedule);
     viewport = undefined;
     heights.clear();
+    estimates.clear();
+    entering = undefined;
     index = undefined;
   }
   watch(options.root, (root) => {
