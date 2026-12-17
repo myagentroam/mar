@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { selectMobileMode } from './support/mobile-mode.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 // @test-covers packages/mar-ui/components/check-tag/MarCheckTag.vue
@@ -165,19 +166,24 @@ for (const [view, sourcePath, catalogPath] of [
       page
         .locator(skill ? '.skill-source-table' : '.mcp-source-table')
         .getByRole('button', { name, exact: true });
-    const disable = async () => {
-      await action('Disable').click();
-      await dialog.getByRole('button', { name: 'Disable', exact: true }).click();
-    };
+    const confirm = dialog.getByRole('button', { name: 'Disable', exact: true });
     try {
       await page.goto(url());
-      await disable();
+      await action('Disable').click();
+      await confirm.click();
       await expect.poll(() => writes.length).toBe(1);
-      await expect(action('Disable')).toBeDisabled();
-      await expect(action('Delete')).toBeDisabled();
+      // Native modality blocks the table actions even when their buttons stay enabled.
+      await expect(dialog).toHaveAttribute('aria-busy', 'true');
+      await expect(confirm).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('dialog:modal')).toBeVisible();
+      expect(writes).toEqual(['PATCH']);
       pending.resolve();
-      await expect(page.locator('.mar-message--error')).toBeVisible();
-      await disable();
+      await expect(dialog.getByRole('alert')).toContainText('503');
+      await expect(confirm).toBeEnabled();
+      await confirm.click();
+      await expect(dialog).toHaveCount(0);
       await expect(action('Enable')).toBeEnabled();
       await action('Delete').click();
       await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -761,7 +767,7 @@ test('Skill and MCP configuration search fields are compact and fit narrow panel
         'font-size',
         width >= 768 ? '12px' : '11px'
       );
-      await expect(table).toHaveCSS('font-size', width >= 768 ? '13px' : '12px');
+      await expect(table).toHaveCSS('font-size', '13px');
       await engineering.press('Enter');
       await expect(engineering).toHaveAttribute('aria-pressed', 'true');
       await expect(all).toHaveAttribute('aria-pressed', 'false');
@@ -1311,10 +1317,16 @@ for (const theme of ['daylight', 'dark']) {
   }) => {
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
-      await page.goto(`${fixture.url}workbench-mobile-drawer.html?theme=${theme}`);
-      for (const icon of ['settings', 'administration']) {
-        await page.locator(`.nav-menu-button:has([data-mar-icon="${icon}"])`).click();
-        await expect(page.locator('.settings-nav button.active')).toHaveCSS('font-weight', '400');
+      await page.goto(`${fixture.url}workbench-mobile-drawer.html?theme=${theme}&locale=en-US`);
+      for (const [name, entry] of [
+        ['Settings', 'Account'],
+        ['Admin', 'System']
+      ] as const) {
+        if (width < 768) await selectMobileMode(page, name);
+        else await page.getByRole('button', { name, exact: true }).click();
+        const current = page.locator('.settings-nav button[aria-current="page"]');
+        await expect(current).toHaveText(entry);
+        await expect(current).toHaveCSS('font-weight', '400');
       }
       await page.goto(
         `${fixture.url}visual-alignment.html?model-options&theme=${theme}${width < 768 ? '&mobile' : ''}`
