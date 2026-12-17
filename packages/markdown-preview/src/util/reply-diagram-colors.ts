@@ -27,19 +27,24 @@ export function applyReplyDiagramColors(holder: HTMLElement): void {
   );
   const pairs: [SVGElement, SVGTextElement][] = [];
   for (const node of nodes) {
-    const shapes = node.querySelectorAll<SVGElement>(':scope > .label-container');
-    const text = node.querySelector<SVGTextElement>('.label text');
-    if (shapes.length !== 1 || !text) continue;
+    const shapes = node.querySelectorAll<SVGElement>(
+      ':scope > :is(rect, circle, ellipse, polygon, path)'
+    );
+    const texts = node.querySelectorAll<SVGTextElement>('text');
+    if (shapes.length !== 1 || !texts.length) continue;
     const shape = shapes[0]!;
     const role = roles.find(([key]) => node.classList.contains(key));
     // Existing diagrams may use the same class names with explicit author styles.
-    if (role && !shape.style.fill && !text.style.fill) {
+    if (role && shape.getAttribute('fill')?.startsWith('var(') && !shape.style.fill) {
       const [fg, bg] = role[1];
       shape.style.fill = `var(${bg}, var(--mar-bg-panel, Canvas))`;
-      text.style.fill = `var(${fg}, var(--mar-text-primary, CanvasText))`;
-      if (!shape.style.stroke) shape.style.stroke = text.style.fill;
+      const ink = `var(${fg}, var(--mar-text-primary, CanvasText))`;
+      for (const text of texts)
+        if (!text.hasAttribute('fill') && !text.style.fill) text.style.fill = ink;
+      if (shape.getAttribute('stroke')?.startsWith('var(') && !shape.style.stroke)
+        shape.style.stroke = ink;
     }
-    pairs.push([shape, text]);
+    for (const text of texts) pairs.push([shape, text]);
   }
   // Batch style reads before writes so large diagrams don't force layout per label.
   const corrections = new Map<SVGElement, string>();

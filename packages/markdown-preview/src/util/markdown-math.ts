@@ -18,8 +18,10 @@ export function renderMarkdownMath(source: string): DocumentFragment {
     trust: false,
     maxSize: 50
   });
-  return DOMPurify.sanitize(html, {
+  const fragment = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true, mathMl: true, svg: true },
     RETURN_DOM_FRAGMENT: true
   });
+  if (!fragment?.firstElementChild) throw new Error('Missing sanitized formula');
+  return fragment;
 }
