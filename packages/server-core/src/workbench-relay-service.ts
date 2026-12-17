@@ -50,6 +50,7 @@ export interface RelayedWorkbenchEvent extends WorkbenchEvent {
 
 export interface WorkbenchRelayOptions {
   readonly authorizeNodeRequest: NodeRequestAuthorization;
+  readonly status?: import('./system-status/system-status-sink.js').SystemStatusSink;
   readonly traffic?: {
     record(channel: 'workbench', direction: 'in' | 'out', bytes: number): void;
     backpressure(channel: 'workbench', bytes: number): void;
@@ -527,6 +528,7 @@ export class WorkbenchRelayService {
       this.socketConnections.delete(previous);
       previous.close(4000, 'WORKBENCH_CONNECTION_REPLACED');
     }
+    this.options.status?.record('workbench', 'success');
     this.send(socket, {
       type: 'workbench.ready',
       workbenchConnectionId: connection.id,

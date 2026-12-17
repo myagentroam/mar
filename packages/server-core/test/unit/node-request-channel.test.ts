@@ -13,6 +13,51 @@ function fixture() {
 }
 
 describe('common authorized Node request channel', () => {
+  it('counts one settlement per RPC and excludes active cancellation', async () => {
+    const socket = { send: vi.fn(), readyState: 1, OPEN: 1 };
+    const record = vi.fn();
+    const channel = new NodeRequestChannel(
+      () => socket as unknown as WebSocket,
+      undefined,
+      undefined,
+      undefined,
+      { record, gauge: vi.fn() }
+    );
+    const respond = (payload: unknown) =>
+      channel.resolve(
+        'node-1',
+        createEnvelope('node.response', payload, {
+          replyTo: JSON.parse(socket.send.mock.calls.at(-1)![0]).id
+        })
+      );
+    try {
+      const start = channel.request('node-1', 'session.start', {}, user);
+      respond({ result: {} });
+      respond({ result: {} });
+      await start;
+      const denied = channel.request('node-1', 'session.message', {}, user);
+      respond({ error: 'WORKSPACE_NOT_FOUND', message: 'Workspace was not found.' });
+      await expect(denied).rejects.toMatchObject({ source: 'node' });
+      const abort = new AbortController();
+      const cancelled = channel.request(
+        'node-1',
+        'session.message',
+        {},
+        user,
+        5000,
+        undefined,
+        abort.signal
+      );
+      abort.abort();
+      await expect(cancelled).rejects.toMatchObject({ code: 'NODE_REQUEST_CANCELLED' });
+      expect(record.mock.calls).toEqual([
+        ['sessionStart', 'success', undefined, expect.any(Number)],
+        ['sessionMessage', 'unknown', 'rejected']
+      ]);
+    } finally {
+      channel.close();
+    }
+  });
   it('binds a Server-authored automation dispatch and cancellation to the selected connection', async () => {
     const { channel, socket, request } = fixture();
     const controller = new AbortController();

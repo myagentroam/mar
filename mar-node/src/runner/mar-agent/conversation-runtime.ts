@@ -36,6 +36,11 @@ import {
 import { projectConversationWorkProcesses } from '../../session/runtime/work-process.js';
 import { conversationChangePath } from '../../hosting/conversation-file-projection.js';
 import { projectMarAgentHistory } from './history-projection.js';
+import {
+  observeMarAgentCompactEvent,
+  startMarAgentTitleObservation,
+  type MarAgentStatusRecorder
+} from './system-status-events.js';
 import type {
   ConversationRuntime,
   ConversationRuntimeEvent,
@@ -97,6 +102,7 @@ export interface HostedLocalAgentHostInput {
 }
 
 interface MarAgentConversationRuntimeOptions {
+  readonly recordSystemStatus?: MarAgentStatusRecorder;
   readonly publishModelResource?: (
     image: Parameters<NonNullable<AgentHost['publishModelResource']>>[0],
     context: Parameters<NonNullable<AgentHost['publishModelResource']>>[1] & {
@@ -161,6 +167,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         images: readonly NativeTranscriptImageAttachment[]
       ) => readonly Record<string, unknown>[])
     | undefined;
+  readonly #recordSystemStatus: MarAgentStatusRecorder | undefined;
+  readonly #compactStarts = new Map<string, number>();
 
   constructor(options: MarAgentConversationRuntimeOptions = {}) {
     this.#publishModelResource = options.publishModelResource;
@@ -182,6 +190,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     this.#webFetch = options.webFetch;
     this.#invalidateWebSession = options.invalidateWebSession;
     this.#registerNativeImages = options.registerNativeImages;
+    this.#recordSystemStatus = options.recordSystemStatus;
     this.#modelFactory =
       options.modelFactory ??
       new MarAgentRuntimeModelFactory({
@@ -422,36 +431,58 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     const titleInputCommitted = Promise.withResolvers<boolean>();
     const automaticTitle = titleInputCommitted.promise
       .then(async (committed) => {
-        if (committed && metadata?.automaticTitlePending && !titleController.signal.aborted) {
-          const title = await this.#generateTitle({
-            models: sdkModelConfigurations(
-              models.filter((model) => input.models.some((candidate) => candidate.id === model.id))
-            ),
-            currentModelId: input.modelId,
-            prompt: input.userPrompt,
-            ...(input.onModelUsage === undefined
-              ? {}
-              : {
-                  onModelUsage: (usage: import('@myagentroam/agent').ModelRequestUsage) =>
-                    input.onModelUsage!({
-                      ...usage,
-                      sessionId: input.sessionId,
-                      executionId: execution.executionId,
-                      purpose: 'title',
-                      agentRole: 'root'
-                    })
-                }),
-            signal: titleController.signal
-          }).catch(() => undefined);
-          if (title && !titleController.signal.aborted) {
-            const saved = await agent
-              .setSessionTitle(input.sessionId, title, {
+        if (committed && metadata?.automaticTitlePending) {
+          const record = startMarAgentTitleObservation(this.#recordSystemStatus);
+          if (titleController.signal.aborted) {
+            record('cancelled');
+            return undefined;
+          }
+          let title: string | undefined;
+          try {
+            title = await this.#generateTitle({
+              models: sdkModelConfigurations(
+                models.filter((model) =>
+                  input.models.some((candidate) => candidate.id === model.id)
+                )
+              ),
+              currentModelId: input.modelId,
+              prompt: input.userPrompt,
+              ...(input.onModelUsage === undefined
+                ? {}
+                : {
+                    onModelUsage: (usage: import('@myagentroam/agent').ModelRequestUsage) =>
+                      input.onModelUsage!({
+                        ...usage,
+                        sessionId: input.sessionId,
+                        executionId: execution.executionId,
+                        purpose: 'title',
+                        agentRole: 'root'
+                      })
+                  }),
+              signal: titleController.signal
+            });
+          } catch {
+            record(titleController.signal.aborted ? 'cancelled' : 'generation');
+            if (titleController.signal.aborted) return undefined;
+            return this.#readGeneratedTitle(input.homeDirectory, input.sessionId);
+          }
+          if (titleController.signal.aborted) {
+            record('cancelled');
+            return undefined;
+          }
+          if (!title) record('invalid_title');
+          else {
+            try {
+              const saved = await agent.setSessionTitle(input.sessionId, title, {
                 automatic: true,
                 expectedTitle: metadata.title,
                 executionId: execution.executionId
-              })
-              .catch(() => false);
-            if (saved && !titleController.signal.aborted) return title;
+              });
+              record(saved ? 'saved' : 'condition_miss');
+              if (saved && !titleController.signal.aborted) return title;
+            } catch {
+              record('persistence');
+            }
           }
         }
         if (titleController.signal.aborted) return undefined;
@@ -462,6 +493,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     const completion = (async () => {
       try {
         for await (const event of execution) {
+          if (this.#recordSystemStatus !== undefined)
+            observeMarAgentCompactEvent(event, this.#compactStarts, this.#recordSystemStatus);
           if (event.type === 'input.committed' && input.userPrompt.trim().length > 0)
             titleInputCommitted.resolve(true);
           await this.#onEvent?.(input.conversationId, event);

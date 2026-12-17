@@ -71,7 +71,9 @@ function fixture() {
   );
   const ownsConnection = vi.fn(() => true);
   const canUseModel = vi.fn(async () => true);
+  const record = vi.fn();
   const service = new PromptCompletionRelayService({
+    status: { record, gauge: vi.fn() },
     settings: {
       readConfiguration: async () => configuration
     },
@@ -105,6 +107,7 @@ function fixture() {
     service,
     actor,
     input,
+    record,
     prepare,
     authorize,
     forward,
@@ -233,6 +236,7 @@ describe('PromptCompletionRelayService', () => {
   it('coalesces exact transport replay but not conflicting draft reuse', async () => {
     const f = fixture();
     const first = f.service.generate(f.actor, 'node', f.input);
+    f.setNow(500);
     expect(f.service.generate(f.actor, 'node', f.input)).toBe(first);
     expect(
       await f.service.generate(f.actor, 'node', {
@@ -241,6 +245,13 @@ describe('PromptCompletionRelayService', () => {
       })
     ).toMatchObject({ status: 'cancelled' });
     await first;
+    expect(f.record).toHaveBeenCalledExactlyOnceWith(
+      'prediction',
+      'success',
+      undefined,
+      expect.any(Number)
+    );
+    expect(f.record.mock.calls[0]![3]).toBeGreaterThanOrEqual(0);
     expect(f.prepare).toHaveBeenCalledOnce();
   });
 

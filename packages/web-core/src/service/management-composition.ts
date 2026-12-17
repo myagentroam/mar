@@ -23,6 +23,8 @@ export interface ManagementPageProps {
   readonly onlineNodeCount?: number;
   readonly nodeCount?: number;
   readonly isAdmin?: boolean;
+  readonly canReadSystemStatus?: boolean;
+  readonly role?: 'ADMIN' | 'ORG_ADMIN' | 'MEMBER' | null;
   readonly serverVersion?: string;
   readonly extension?: Component;
   readonly logoUrl?: string;

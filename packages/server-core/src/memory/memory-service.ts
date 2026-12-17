@@ -1,4 +1,4 @@
-import { MemoryError } from './memory-error.js';
+import { MemoryError, memorySkipReason } from './memory-error.js';
 import {
   memoryConfigurationSchema as config,
   resolveMarAgentDefaultReasoningEffort
@@ -20,6 +20,7 @@ import { withMysqlTransaction } from '../mysql-reference-store.js';
 import { MemoryStore } from './memory-store.js';
 import { MemoryDreaming } from './memory-dreaming.js';
 import { MemoryModel, type MemoryModelAccess } from './memory-model.js';
+import type { SystemStatusSink } from '../system-status/system-status-sink.js';
 
 const setting = 'conversation_memory';
 const change = z
@@ -32,6 +33,7 @@ type MemoryRouteOptions = {
   key: Buffer;
   models: MemoryModelAccess;
   canManage: (userId: number, id: string) => Promise<void>;
+  status?: SystemStatusSink;
 };
 
 /** One cancellation boundary for all work admitted under the current configuration. */
@@ -40,13 +42,34 @@ export class MemoryService {
   readonly dream: MemoryDreaming;
   private readonly personal = new Map<number, AbortController>();
   private controller = new AbortController();
+  private retries = 0;
   constructor(
     private readonly pool: Pool,
     key: Buffer,
-    models: MemoryModelAccess
+    models: MemoryModelAccess,
+    private readonly status?: SystemStatusSink
   ) {
     this.store = new MemoryStore(pool, key);
-    this.dream = new MemoryDreaming(new MemoryModel(models));
+    this.dream = new MemoryDreaming(
+      new MemoryModel(models),
+      () => {
+        this.retries++;
+        this.status?.gauge('memory', { retries: this.retries });
+      },
+      (stage, outcome, ms) =>
+        this.status?.record(
+          stage === 'extract' ? 'memoryExtract' : 'memorySummary',
+          outcome,
+          outcome === 'skip'
+            ? 'MEMORY_CANCELLED'
+            : outcome === 'failure'
+              ? stage === 'extract'
+                ? 'MEMORY_EXTRACTION_FAILED'
+                : 'MEMORY_SUMMARY_FAILED'
+              : undefined,
+          ms
+        )
+    );
   }
   get signal() {
     return this.controller.signal;
@@ -100,29 +123,50 @@ export class MemoryService {
     });
     this.stop();
     this.controller = new AbortController();
+    this.status?.gauge('memory', {
+      enabled: Number(value.enabled),
+      configured: Number(!!value.modelId),
+      tickAt: Date.now(),
+      retries: this.retries
+    });
   }
   async revise(user: number, revision: number, request: string) {
-    const signal = AbortSignal.any([this.userSignal(user), AbortSignal.timeout(90000)]);
-    const cfg = await this.configuration();
-    if (!cfg.enabled || !cfg.modelId) throw new MemoryError('MEMORY_DISABLED');
-    const before = await this.store.read(user);
-    if (!before.personalEnabled) throw new MemoryError('MEMORY_DISABLED');
-    if (before.revision !== revision) throw new MemoryError('MEMORY_CONFLICT');
-    const next = await this.dream.revise(
-      user,
-      cfg.modelId,
-      signal,
-      before.summary,
-      request,
-      cfg.reasoningEffort
-    );
-    return this.store.commit(user, before, next, signal);
+    const started = performance.now();
+    const owner = this.userSignal(user);
+    const signal = AbortSignal.any([owner, AbortSignal.timeout(90000)]);
+    try {
+      const cfg = await this.configuration();
+      if (!cfg.enabled || !cfg.modelId) throw new MemoryError('MEMORY_DISABLED');
+      const before = await this.store.read(user);
+      if (!before.personalEnabled) throw new MemoryError('MEMORY_DISABLED');
+      if (before.revision !== revision) throw new MemoryError('MEMORY_CONFLICT');
+      const next = await this.dream.revise(
+        user,
+        cfg.modelId,
+        signal,
+        before.summary,
+        request,
+        cfg.reasoningEffort
+      );
+      const result = await this.store.commit(user, before, next, signal);
+      this.status?.record('memoryManual', 'success', undefined, performance.now() - started);
+      return result;
+    } catch (error) {
+      const skip = memorySkipReason(error, owner);
+      this.status?.record(
+        'memoryManual',
+        skip ? 'skip' : 'failure',
+        skip ?? 'MEMORY_MANUAL_FAILED',
+        performance.now() - started
+      );
+      throw error;
+    }
   }
 }
 
 export function registerMemoryRoutes(input: MemoryRouteOptions) {
   const { app, database } = input;
-  const memory = new MemoryService(database.raw, input.key, input.models);
+  const memory = new MemoryService(database.raw, input.key, input.models, input.status);
   app.addHook('onClose', async () => memory.stop());
   function actor(request: FastifyRequest, reply: FastifyReply, admin = false) {
     reply.header('Cache-Control', 'private, no-store');

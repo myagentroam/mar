@@ -1,74 +1,91 @@
 <script setup lang="ts">
+import { MarTabPane, MarTabs } from '@myagentroam/mar-ui/tabs';
 import { MarTag } from '@myagentroam/mar-ui/tag';
+import { computed, ref, type Component } from 'vue';
 import { translate } from '../service/locale-preference-service.js';
-import type { Component } from 'vue';
+import SystemStatusDashboard from './SystemStatusDashboard.vue';
 
-defineProps<{
+import { createSystemStatusService } from '../service/system-status-service.js';
+const props = defineProps<{
   readonly authenticated: boolean;
   readonly logoUrl: string;
   readonly onlineNodeCount: number;
   readonly nodeCount: number;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly isAdmin: boolean;
+  readonly canReadSystemStatus: boolean;
   readonly serverVersion?: string;
   readonly extension?: Component;
 }>();
 const emit = defineEmits<{ extensionChanged: [] }>();
+const activeTab = ref<'status' | 'version'>('status');
+const statusService = computed(() =>
+  createSystemStatusService(props.request, props.canReadSystemStatus)
+);
+function msg(key: string): string {
+  return translate(`systemInformation.status.${key}`);
+}
 </script>
 
 <template>
   <section class="system-information">
-    <div
-      class="system-brand"
-      :aria-label="translate('generated.settingsContent.myAgentRoamVersion')"
-    >
-      <img :src="logoUrl" alt="" />
-      <div>
-        <strong>{{ translate('common.productName') }}</strong
-        ><code>{{ serverVersion ?? translate('generated.settingsContent.unknown') }}</code>
-      </div>
-    </div>
-    <section
-      class="system-status"
-      :aria-label="translate('generated.settingsContent.systemStatus')"
-    >
-      <h2>{{ translate('generated.settingsContent.systemStatus2') }}</h2>
-      <dl>
-        <div>
-          <dt>{{ translate('common.webConsole') }}</dt>
-          <dd>
-            <MarTag effect="light" type="success">{{
-              translate('generated.settingsContent.running')
-            }}</MarTag>
-          </dd>
+    <MarTabs v-model="activeTab" activation-mode="manual" :label="msg('tabsLabel')">
+      <MarTabPane name="status" :label="msg('tabStatus')">
+        <div v-if="statusService && activeTab === 'status'" class="system-information__panel">
+          <SystemStatusDashboard :service="statusService" />
         </div>
-        <div>
-          <dt>{{ translate('generated.settingsContent.serverConnection') }}</dt>
-          <dd>
-            <MarTag :type="authenticated ? 'success' : 'info'" effect="light">{{
-              authenticated
-                ? translate('generated.settingsContent.connected')
-                : translate('generated.settingsContent.disconnected')
-            }}</MarTag>
-          </dd>
+        <div v-else class="system-information__panel">
+          <section class="system-information__legacy-status" :aria-label="msg('overviewLabel')">
+            <h2>{{ msg('overview') }}</h2>
+            <dl>
+              <div>
+                <dt>{{ msg('webConsole') }}</dt>
+                <dd>
+                  <MarTag type="success" effect="light">{{ msg('state.normal') }}</MarTag>
+                </dd>
+              </div>
+              <div>
+                <dt>{{ msg('serverConnection') }}</dt>
+                <dd>
+                  <MarTag :type="authenticated ? 'success' : 'info'" effect="light">{{
+                    authenticated ? msg('connected') : msg('disconnected')
+                  }}</MarTag>
+                </dd>
+              </div>
+              <div>
+                <dt>{{ msg('nodeConnections') }}</dt>
+                <dd>
+                  <MarTag :type="onlineNodeCount > 0 ? 'success' : 'info'" effect="light"
+                    >{{ onlineNodeCount }}/{{ nodeCount }}</MarTag
+                  >
+                </dd>
+              </div>
+            </dl>
+          </section>
         </div>
-        <div>
-          <dt>{{ translate('generated.settingsContent.nodeConnections') }}</dt>
-          <dd>
-            <MarTag :type="onlineNodeCount > 0 ? 'success' : 'info'" effect="light"
-              >{{ onlineNodeCount }}/{{ nodeCount }}</MarTag
-            >
-          </dd>
-        </div>
-      </dl>
-    </section>
-    <component
-      :is="extension"
-      v-if="isAdmin && extension"
-      embedded
-      :request="request"
-      @imported="emit('extensionChanged')"
-    />
+      </MarTabPane>
+      <MarTabPane name="version" :label="msg('tabVersion')">
+        <section class="system-information__panel">
+          <div
+            class="system-brand"
+            :aria-label="translate('generated.settingsContent.myAgentRoamVersion')"
+          >
+            <img :src="logoUrl" alt="" />
+            <div>
+              <strong>{{ translate('common.productName') }}</strong>
+              <code>{{ serverVersion ?? translate('generated.settingsContent.unknown') }}</code>
+            </div>
+          </div>
+          <component
+            v-if="activeTab === 'version' && isAdmin && extension"
+            :is="extension"
+            embedded
+            :request="request"
+            @imported="emit('extensionChanged')"
+          />
+        </section>
+      </MarTabPane>
+    </MarTabs>
   </section>
 </template>
 
@@ -81,6 +98,9 @@ const emit = defineEmits<{ extensionChanged: [] }>();
   padding: 20px 24px;
   overflow: auto;
   background: var(--mar-bg-panel);
+}
+.system-information__panel {
+  padding-top: 12px;
 }
 .system-brand {
   display: flex;
@@ -105,20 +125,16 @@ const emit = defineEmits<{ extensionChanged: [] }>();
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
 }
-.system-status {
-  padding-top: 0.65rem;
-}
-.system-status h2 {
-  margin-bottom: 0.55rem;
+.system-information__legacy-status h2 {
   font-size: var(--mar-font-size-body);
 }
-.system-status dl {
+.system-information__legacy-status dl {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.75rem;
   margin: 0;
 }
-.system-status dl > div {
+.system-information__legacy-status dl > div {
   display: grid;
   gap: 0.25rem;
   padding: 0.625rem 0.75rem;
@@ -126,21 +142,18 @@ const emit = defineEmits<{ extensionChanged: [] }>();
   border-radius: var(--mar-radius-surface);
   background: var(--mar-bg-subtle);
 }
-.system-status dt {
-  color: var(--mar-text-secondary);
-}
-.system-status dd {
+.system-information__legacy-status dd {
   margin: 0;
 }
 @media (max-width: 767px) {
   .system-information {
     padding: 16px;
   }
-  .system-status dl {
+  .system-information__legacy-status dl {
     grid-template-columns: 1fr;
     gap: 0.5rem;
   }
-  .system-status dl > div {
+  .system-information__legacy-status dl > div {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 0.5rem;

@@ -128,6 +128,7 @@ export interface NodeControlComponents {
 }
 
 export interface NodeControlConsumers extends NodeMessageConsumers {
+  readonly status?: import('@myagentroam/server-core/system-status').SystemStatus;
   readonly readConversationItem: NonNullable<
     import('@myagentroam/server-core/workbench-relay-service').WorkbenchRelayOptions['readConversationItem']
   >;
@@ -260,7 +261,11 @@ export class NodeControl extends NodeIdentityControl {
     private readonly consumers: NodeControlConsumers,
     private readonly traffic?: ServerTrafficMetrics
   ) {
-    super(database, (direction, bytes) => traffic?.record('node', direction, bytes));
+    super(
+      database,
+      (direction, bytes) => traffic?.record('node', direction, bytes),
+      consumers.status
+    );
     this.runtimeCredentials = consumers.runtimeCredentials;
     this.dataRelay = new NodeRelayChannel({
       canWaitForNode: (nodeId) => {
@@ -907,6 +912,7 @@ export class NodeControl extends NodeIdentityControl {
   async revokeNode(nodeId: string, actorUserId: number): Promise<boolean> {
     const revoked = await this.database.revokeNode(nodeId, actorUserId);
     if (!revoked) return false;
+    this.consumers.status?.revoke(nodeId);
     this.closeNode(nodeId, 4003, 'NODE_DISABLED');
     return true;
   }
@@ -920,6 +926,7 @@ export class NodeControl extends NodeIdentityControl {
 
   closeManagedNode(nodeId: string): void {
     this.closeNode(nodeId, 4003, 'NODE_DELETED');
+    this.consumers.status?.remove(nodeId);
   }
 
   onWorkbenchEvent(listener: (event: RelayedWorkbenchEvent) => void): () => void {

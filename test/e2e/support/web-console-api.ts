@@ -478,6 +478,21 @@ export async function mockConsoleApi(
     activity,
     control: { level, capabilities }
   };
+  await routing.route('**/api/admin/system-status?**', (route) =>
+    json(route, {
+      days: 90,
+      startDay: '2026-01-01',
+      timeZone: 'UTC',
+      asOf: Date.UTC(2026, 2, 31),
+      enabled: false,
+      historyAvailable: false,
+      online: 0,
+      nodes: 0,
+      reporting: 0,
+      rows: [],
+      incidents: []
+    })
+  );
   await routing.route('**/api/auth/me', (route) =>
     json(
       route,

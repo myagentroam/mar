@@ -13,6 +13,7 @@ export interface MemorySource extends MemoryOwner {
   progressId: string;
   position: string;
   upper: string;
+  updatedAt?: number;
 }
 const owner = 'user_id=? AND node_id=? AND conversation_id=?';
 function args(s: MemoryOwner) {
@@ -30,7 +31,7 @@ export class MemoryStore {
   }
   async prepareSource(userId: number, s: Omit<MemoryOwner, 'userId'>) {
     const owner = [userId, s.nodeId, s.conversationId];
-    await this.pool.execute(
+    const [result] = await this.pool.execute<ResultSetHeader>(
       'INSERT INTO conversation_memory_sources (user_id,node_id,conversation_id,progress_id,updated_at) SELECT user_id,node_id,conversation_id,?,? FROM conversation_directory WHERE user_id=? AND node_id=? AND conversation_id=? ON DUPLICATE KEY UPDATE updated_at=conversation_memory_sources.updated_at',
       [randomUUID(), Date.now(), ...owner]
     );
@@ -52,7 +53,7 @@ export class MemoryStore {
     // upper bound. Later reports extend the batch without moving a partial cursor.
     // PA reports settle normally for history retirement, but never schedule learning.
     const { progressId, clientMessageId } = change.memory;
-    await this.pool.execute(
+    const [result] = await this.pool.execute<ResultSetHeader>(
       `UPDATE conversation_memory_sources s LEFT JOIN personal_agents pa
        ON pa.user_id=s.user_id AND pa.node_id=s.node_id AND pa.conversation_id=s.conversation_id
        SET s.position=IF(pa.user_id IS NOT NULL,NULL,IF(s.position IS NULL OR s.position=s.upper_bound,?,s.position)),
@@ -70,10 +71,11 @@ export class MemoryStore {
         change.version
       ]
     );
+    return result.affectedRows === 1;
   }
   async pendingSources(before: number): Promise<MemorySource[]> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT user_id userId,node_id nodeId,conversation_id conversationId,progress_id progressId,position,upper_bound AS high FROM conversation_memory_sources WHERE pending=1 AND updated_at<=? ORDER BY updated_at LIMIT 12`,
+      `SELECT user_id userId,node_id nodeId,conversation_id conversationId,progress_id progressId,position,upper_bound AS high,updated_at updatedAt FROM conversation_memory_sources WHERE pending=1 AND updated_at<=? ORDER BY updated_at LIMIT 12`,
       [before]
     );
     return rows.map((row) => ({
@@ -82,14 +84,16 @@ export class MemoryStore {
       conversationId: row.conversationId,
       progressId: row.progressId,
       position: row.position,
-      upper: row.high
+      upper: row.high,
+      updatedAt: Number(row.updatedAt)
     }));
   }
   async deferSource(s: MemorySource) {
-    await this.pool.execute(
+    const [result] = await this.pool.execute<ResultSetHeader>(
       `UPDATE conversation_memory_sources SET updated_at=? WHERE ${owner} AND progress_id=? AND pending=1 AND position=? AND upper_bound=?`,
       [Date.now(), ...args(s), s.progressId, s.position, s.upper]
     );
+    return result.affectedRows === 1;
   }
   // Consume scheduling eligibility, not the read position. Failed inference is not retried until new input.
   async claimSource(s: MemorySource) {

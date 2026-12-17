@@ -174,6 +174,7 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
         authenticated: admin.authenticated,
         logoUrl,
         isAdmin: admin.isAdmin === true,
+        canReadSystemStatus: admin.isAdmin === true,
         onlineNodeCount,
         nodeCount: nodes.length,
         ...(serverVersion === undefined ? {} : { serverVersion })

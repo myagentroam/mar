@@ -57,7 +57,15 @@ Use exact complete lines; prefix unchanged context lines with a space for unique
 
 /** Extract and review first. Only newly evidenced profile changes may trigger an automatic patch. */
 export class MemoryDreaming {
-  constructor(private readonly model: Pick<MemoryModel, 'generate'>) {}
+  constructor(
+    private readonly model: Pick<MemoryModel, 'generate'>,
+    private readonly onRetry?: () => void,
+    private readonly onStage?: (
+      stage: 'extract' | 'profile',
+      outcome: 'success' | 'failure' | 'skip',
+      ms: number
+    ) => void
+  ) {}
   // A stage shares one attempt budget across transport recovery and output repair.
   // Never restart extraction for a bad summary or include the rejected patch in feedback.
   async #call<T>(
@@ -69,29 +77,42 @@ export class MemoryDreaming {
     effort: MemoryReasoningEffort,
     validate: (value: unknown) => T
   ): Promise<T> {
+    const started = performance.now();
     const maxAttempts = 3;
     let feedback = '';
-    for (let attempts = 1; ; attempts++) {
-      signal.throwIfAborted();
-      try {
-        const value = await this.#generate(user, modelId, signal, data, stage, effort, feedback);
+    try {
+      for (let attempts = 1; ; attempts++) {
         signal.throwIfAborted();
-        return validate(value);
-      } catch (error) {
-        signal.throwIfAborted();
-        const failure =
-          stage !== 'extract' &&
-          error instanceof AgentError &&
-          error.code === 'MAR_AGENT_MODEL_PROTOCOL_ERROR' &&
-          error.details?.reason === 'INVALID_TOOL_CALL'
-            ? new MemoryPatchError('MEMORY_PATCH_RESPONSE')
-            : error;
-        if (attempts >= maxAttempts) throw failure;
-        if (failure instanceof MemoryPatchError) {
-          feedback = ` Previous attempt rejected. Regenerate from current. ${failure.feedback}`;
-        } else if (!(await recoverModelStream(error, { attempts, maxAttempts }, signal)))
-          throw error;
+        if (attempts > 1) this.onRetry?.();
+        try {
+          const value = await this.#generate(user, modelId, signal, data, stage, effort, feedback);
+          signal.throwIfAborted();
+          const validated = validate(value);
+          if (stage !== 'manual') this.onStage?.(stage, 'success', performance.now() - started);
+          return validated;
+        } catch (error) {
+          signal.throwIfAborted();
+          const failure =
+            stage !== 'extract' &&
+            error instanceof AgentError &&
+            error.code === 'MAR_AGENT_MODEL_PROTOCOL_ERROR' &&
+            error.details?.reason === 'INVALID_TOOL_CALL'
+              ? new MemoryPatchError('MEMORY_PATCH_RESPONSE')
+              : error;
+          if (attempts >= maxAttempts) throw failure;
+          if (failure instanceof MemoryPatchError) {
+            feedback = ` Previous attempt rejected. Regenerate from current. ${failure.feedback}`;
+          } else if (!(await recoverModelStream(error, { attempts, maxAttempts }, signal)))
+            throw error;
+        }
       }
+    } catch (error) {
+      if (stage !== 'manual') {
+        const cancelled =
+          signal.aborted && (signal.reason as Error | undefined)?.name !== 'TimeoutError';
+        this.onStage?.(stage, cancelled ? 'skip' : 'failure', performance.now() - started);
+      }
+      throw error;
     }
   }
   async #generate(

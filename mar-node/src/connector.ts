@@ -39,6 +39,7 @@ import {
   type NodeConfig
 } from './config.js';
 import { NodeMetrics, nodeLog } from './operational.js';
+import { SystemStatusReporter } from './service/system-status-reporter.js';
 import { assertLocalSqlitePath } from './storage.js';
 import { resolveWorkspaceExecutionDirectory } from './workspace/path-access.js';
 import { detectCapabilitiesAsync, unavailableCapabilities } from './capabilities.js';
@@ -349,6 +350,7 @@ export class NodeConnector {
   private config: NodeConfig | undefined;
   private readonly capabilitiesProvided: boolean;
   private capabilities: NodeCapabilities;
+  private readonly systemStatus = new SystemStatusReporter();
   private readonly capabilityDetector: () => NodeCapabilities | Promise<NodeCapabilities>;
   private readonly conversationHostingProbe: ConversationHostingProbe;
   private readonly conversationHosting: ConversationHostingLifecycleService;
@@ -607,6 +609,7 @@ export class NodeConnector {
       (removal) => this.send('automation.session.removed', removal)
     );
     this.config = options.config;
+    this.systemStatus.staggerByNode(this.config?.nodeId);
     this.configPath = options.configPath;
     this.connectorSync = new ConnectorSyncService({
       config: () => this.config,
@@ -633,7 +636,8 @@ export class NodeConnector {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
       },
       workSignals: 1,
-      durableExecutionInput: true
+      durableExecutionInput: true,
+      systemStatus: { apiVersion: 1 }
     };
     this.conversationHostingProbe = options.conversationHostingProbe ?? probeBubblewrap;
     this.conversationHosting = new ConversationHostingLifecycleService({
@@ -643,6 +647,7 @@ export class NodeConnector {
       capabilities: () => this.capabilities,
       probe: this.conversationHostingProbe,
       runtime: {
+        recordSystemStatus: (...args) => this.systemStatus.record(...args),
         publishModelResource: (image, context) =>
           this.modelResourcePublicationService.publish(
             {
@@ -880,7 +885,10 @@ export class NodeConnector {
     this.computerUseEnablement = new ComputerUseEnablementService({
       mutations: this.configMutations,
       config: () => this.config,
-      setConfig: (config) => (this.config = config),
+      setConfig: (config) => {
+        this.config = config;
+        this.systemStatus.staggerByNode(config.nodeId);
+      },
       configPath: this.configPath,
       provider: this.computerUseProvider,
       publish: (capability) => {
@@ -918,6 +926,7 @@ export class NodeConnector {
             status,
             uncommittedClientMessageId
           ),
+        recordSystemStatus: (...args) => this.systemStatus.record(...args),
         emitItem: (executionId, item) => {
           if (item.sourceExecutionId === undefined)
             return this.emitConversationItem(executionId, item);
@@ -1901,7 +1910,9 @@ export class NodeConnector {
       },
       onReconnectScheduled: () => this.metrics.reconnectScheduled(),
       onMessage: (raw) => this.handleMessage(raw),
+      onCapabilitiesReport: () => this.systemStatus.setEnabled(false),
       onClose: (code, reason) => {
+        this.systemStatus.resetConnection();
         this.connectorSync.disconnected();
         this.conversationHosting.controlDisconnected();
         this.nodeRequests.disconnect();
@@ -1987,10 +1998,13 @@ export class NodeConnector {
       },
       connected: (payload) =>
         this.connectionLifecycle.connected(undefined, () => onControlReady(payload)),
-      dataBindingAck: (requestId, bindings) => {
-        // A second socket can reach the Server before the capability report on control.
+      capabilitiesAck: (requestId, bindings) => {
+        // An empty legacy ACK must not consume a pending binding. Reporting is already paused.
+        const hasBinding = bindings.file !== undefined || bindings.relay !== undefined;
+        if (!hasBinding && !bindings.systemStatus) return;
         if (!this.controlChannel.acceptCapabilitiesAck(requestId)) return;
-        this.automationSessionRemovals.flush(true);
+        this.systemStatus.setEnabled(bindings.systemStatus?.apiVersion === 1);
+        if (hasBinding) this.automationSessionRemovals.flush(true);
         if (bindings.file !== undefined) this.fileChannel.connect(bindings.file);
         if (bindings.relay !== undefined) this.dataChannel.connect(bindings.relay);
       },
@@ -2186,7 +2200,8 @@ export class NodeConnector {
         })),
       mergeCapabilities: (detected) => ({
         ...detected,
-        connectors: this.connectorSync.capability()
+        connectors: this.connectorSync.capability(),
+        systemStatus: { apiVersion: 1 }
       }),
       control: this.controlChannel,
       metrics: this.metrics,
@@ -2209,7 +2224,12 @@ export class NodeConnector {
         this.notificationChannelControl.connected();
         this.marctlExecutionCredentials.connected();
       },
-      onHeartbeat: () => this.automationSessionRemovals.flush(true)
+      onHeartbeat: () => {
+        this.automationSessionRemovals.flush(true);
+        this.systemStatus.flush((delta) =>
+          this.controlChannel.sendNormalIfDirect('system.status.delta', delta)
+        );
+      }
     });
     const requireDatabase = () => {
       if (this.database === undefined) throw new Error('NODE_DATABASE_UNAVAILABLE');

@@ -219,7 +219,13 @@ test('Hidden management URLs fall back safely without requesting enterprise page
     })
   );
   const forbiddenRequests: string[] = [];
-  for (const endpoint of ['organizations', 'enterprise/users', 'oauth-providers', 'license']) {
+  for (const endpoint of [
+    'organizations',
+    'enterprise/users',
+    'oauth-providers',
+    'license',
+    'admin/system-status'
+  ]) {
     await page.route(`**/api/${endpoint}**`, (route) => {
       forbiddenRequests.push(route.request().url());
       return json(route, {});
@@ -273,6 +279,7 @@ test('Linux Quick Start shows Community status without requesting or displaying 
     if (path.startsWith('/api/license/')) activationRequests.push(path);
   });
   await page.goto('/console?view=management&management=system');
+  await page.getByRole('tab', { name: '版本与授权' }).click();
   await expect(page.locator('.license-version')).toContainText('社区版');
   await expect(page.locator('.license-request')).toHaveCount(0);
   await expect(page.locator('.license-import')).toHaveCount(0);
@@ -321,6 +328,7 @@ test('Importing a License refreshes product capabilities and enterprise menus', 
   });
   await page.goto('/console?view=management&management=system');
   const menu = page.getByRole('navigation', { name: '管理菜单' });
+  await page.getByRole('tab', { name: '版本与授权' }).click();
   await expect(page.locator('.license-management')).toBeVisible();
   await expect(menu.getByRole('button', { name: '用户管理', exact: true })).toHaveCount(0);
   const beforeImportReads = capabilityReads;
@@ -364,7 +372,9 @@ test('System Information keeps License import reachable in a short mobile viewpo
   );
 
   await page.goto('/console?view=management&management=system');
-  await expect(page.getByRole('heading', { name: '系统运行情况' })).toBeInViewport();
+  await expect(page.getByRole('heading', { name: '运行状态' })).toBeInViewport();
+  await page.getByRole('tab', { name: '版本与授权' }).click();
+
   const importLicense = page.getByRole('button', { name: '导入 License', exact: true });
   await importLicense.scrollIntoViewIfNeeded();
   await expect(importLicense).toBeInViewport({ ratio: 1 });
@@ -1409,7 +1419,7 @@ test('Branding stays on the rail while settings panels switch on the right', asy
   await expect(mobileSettingsMenu).toBeVisible();
   const changePassword = page.getByRole('button', { name: '修改密码', exact: true });
   await expect(changePassword).toBeVisible();
-  await expect(changePassword).toHaveCSS('min-block-size', '26px');
+  await expect(changePassword).toHaveCSS('min-block-size', '32px');
   // Measure the resting inset, not the drawer content's entrance translation.
   const menuTopInset = (menu: Element) => {
     const drawer = menu.closest('.workspace-tree');
@@ -1441,9 +1451,212 @@ test('Branding stays on the rail while settings panels switch on the right', asy
   await selectMobileMode(page, '管理');
   await page.getByRole('button', { name: '系统信息' }).click();
   await expect(page.locator('.workbench')).toHaveClass(/settings/);
+  await page.getByRole('tab', { name: '版本与授权' }).click();
   await expect(page.locator('.license-management')).toBeVisible();
   const importLicenseButton = page.getByRole('button', { name: '导入 License' });
   await importLicenseButton.scrollIntoViewIfNeeded();
   await expect(importLicenseButton).toBeInViewport();
   expect(writes).toEqual([]);
+});
+
+test('Organization administrators see their node overview without deployment diagnostics', async ({
+  page
+}) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, {
+      authenticated: true,
+      userId: 2,
+      username: 'org',
+      isAdmin: false,
+      mustChangePassword: false,
+      role: 'ORG_ADMIN',
+      organizationId: 1,
+      edition: 'ENTERPRISE',
+      licenseState: 'ENTERPRISE_VALID',
+      managementWritable: true
+    })
+  );
+  const requests: string[] = [];
+  await page.route('**/api/admin/system-status**', (route) => {
+    requests.push(route.request().url());
+    return json(route, {});
+  });
+  await page.goto('/console?view=management&management=system');
+  await expect(page.locator('.system-information__legacy-status')).toBeVisible();
+  await page.getByRole('tab', { name: '版本与授权' }).click();
+  await expect(page.locator('.license-management')).toHaveCount(0);
+  await page.getByRole('tab', { name: '运行状态' }).click();
+  await expect(page.locator('.system-status')).toHaveCount(0);
+  expect(requests).toEqual([]);
+});
+
+test('System status reads a window once and loads daily evidence only on activation', async ({
+  page
+}) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, {
+      authenticated: true,
+      userId: 1,
+      username: 'admin',
+      mustChangePassword: false,
+      isAdmin: true,
+      csrfToken: 'csrf',
+      role: 'ADMIN',
+      edition: 'COMMUNITY',
+      managementWritable: true
+    })
+  );
+  const asOf = Date.UTC(2026, 11, 17, 4, 30);
+  const timeZone = 'America/New_York';
+  const calls: string[] = [];
+  const { statusKeys } = await import('../../packages/protocol/src/system-status.js');
+  await page.route('**/api/admin/system-status**', (route) => {
+    const url = new URL(route.request().url());
+    calls.push(url.pathname);
+    const days = Number(url.searchParams.get('days'));
+    const dates = Array.from({ length: days }, (_, i) =>
+      new Date(Date.UTC(2026, 11, 16 - days + i + 1)).toISOString().slice(0, 10)
+    );
+    const totals = {
+      success: 99,
+      failure: 1,
+      timed: 100,
+      totalMs: 1500,
+      maxMs: 25,
+      partial: 0,
+      skip: 0,
+      unknown: 0
+    };
+    if (url.pathname.endsWith('/nodes'))
+      return json(route, {
+        asOf,
+        total: 1,
+        page: 1,
+        items: [
+          {
+            id: 'n',
+            name: 'Builder',
+            online: true,
+            changedAt: asOf,
+            days: [
+              {
+                day: '2026-11-01',
+                onlineMs: 90000000,
+                observedMs: 90000000,
+                disconnects: 0,
+                gap: false
+              }
+            ]
+          }
+        ]
+      });
+    if (url.searchParams.get('key') === 'login' && calls.length === 3)
+      return route.fulfill({ status: 503, json: { code: 'INTERNAL_ERROR' } });
+    if (url.pathname.endsWith('/detail'))
+      return json(route, {
+        asOf,
+        key: url.searchParams.get('key'),
+        incidents: [
+          {
+            key: 'api',
+            reason: 'http5xx',
+            count: 1,
+            start: asOf - 60000,
+            last: asOf,
+            peak: 'degraded'
+          }
+        ],
+        gauges: {},
+        days: dates.map((day) => ({
+          ...totals,
+          day,
+          state: 'degraded',
+          gap: false,
+          reasons: { http5xx: 1 }
+        }))
+      });
+    return json(route, {
+      asOf,
+      days,
+      timeZone,
+      startDay: dates[0],
+      online: 1,
+      nodes: 1,
+      reporting: 1,
+      enabled: true,
+      historyAvailable: true,
+      incidents: [],
+      rows: statusKeys.map((key, i) => ({
+        ...totals,
+        key,
+        state: i === 0 ? 'degraded' : 'normal',
+        states: dates.map((_, j) => (j === i ? 'degraded' : 'normal')),
+        gaps: dates.map(() => false)
+      }))
+    });
+  });
+  await page.goto('/console?view=management&management=system');
+  const tab = page.getByRole('tab', { name: '运行状态' });
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  const bars = page.locator('.system-status__days').first().getByRole('button');
+  await expect(bars).toHaveCount(90);
+  await expect(page.locator('.system-status__header')).toContainText(
+    '每日历史（90 天 · America/New_York）'
+  );
+  await expect(page.locator('.system-status__header')).toContainText('23:30');
+  await bars.last().hover();
+  await bars.first().focus();
+  await expect(bars.first()).toBeFocused();
+  const colors = await bars.evaluateAll((items) =>
+    items.slice(0, 2).map((item) => getComputedStyle(item).backgroundColor)
+  );
+  expect(colors[0]).not.toEqual(colors[1]);
+  await bars.first().press('ArrowRight');
+  await expect(bars.nth(1)).toBeFocused();
+  await bars.nth(1).press('Home');
+  await expect(bars.first()).toBeFocused();
+  expect(calls).toHaveLength(1);
+  await bars.first().press('Enter');
+  await expect(page.getByText(/服务器错误响应/).first()).toBeVisible();
+  await bars.last().click();
+  await expect(page.getByText(/所选日期.*16/)).toBeVisible();
+  await expect(page.locator('.system-status__detail .system-status__incidents')).toContainText(
+    '23:29'
+  );
+  expect(calls).toHaveLength(2);
+  const login = page.locator('.system-status__days').nth(1).getByRole('button').first();
+  await login.hover();
+  expect(calls).toHaveLength(2);
+  await login.click();
+  await page.getByRole('button', { name: '重试' }).click();
+  await expect(page.getByText(/服务器错误响应/).first()).toBeVisible();
+  await bars.last().click();
+  await expect(page.getByText(/所选日期.*16/)).toBeVisible();
+  expect(calls).toHaveLength(4);
+  await page.locator('.system-status__row--nodes button').click();
+  const history = page.getByRole('table', { name: '在线历史' });
+  await expect(history).toContainText('Builder');
+  await expect(history).toContainText('23:30');
+  await history.locator('summary').click();
+  await expect(history.locator('li')).toContainText('25 h 0 min');
+  await page.getByRole('button', { name: '7 天', exact: true }).click();
+  await expect(bars).toHaveCount(7);
+  await expect(bars.first()).toHaveAttribute('tabindex', '0');
+  await expect(page.locator('.system-status__days').first().locator('[tabindex="0"]')).toHaveCount(
+    1
+  );
+  expect(calls).toHaveLength(6);
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.getByRole('button', { name: '90 天', exact: true }).click();
+  await expect(bars).toHaveCount(30);
+  await bars.first().press('ArrowLeft');
+  await expect(bars.last()).toBeFocused();
+  await expect(bars.last()).toHaveAttribute('data-day-index', '59');
+  expect(calls).toHaveLength(7);
+  await expect(page.locator('.system-status')).toBeInViewport();
+  expect(
+    await page.locator('.system-status').evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBeLessThanOrEqual(1);
 });

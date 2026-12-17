@@ -1,6 +1,6 @@
 ---
 title: Community and Enterprise Licenses
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # Community and Enterprise Licenses
@@ -9,7 +9,7 @@ New deployments start in Community, managed by the fixed `admin` account, with n
 
 The fixed Community administrator can also manage deployment settings under **Admin → System Configuration** without an Enterprise license. Configuring audit retention does not grant access to audit queries or exports. A frozen Enterprise license still blocks system configuration changes.
 
-For formal deployments, a System Administrator opens **Admin → System Information**, copies the request code, and sends it privately to the issuer. Paste the complete returned License document into **License Authorization**, import it, and verify enterprise name and expiry before creating enterprise resources. Linux Quick Start uses the administrator APIs below instead of displaying activation controls.
+For formal deployments, a System Administrator opens **Admin → System Information → Version and License**, copies the request code, and sends it privately to the issuer. Paste the complete returned License document into **License Authorization**, import it, and verify enterprise name and expiry before creating enterprise resources. Linux Quick Start uses the administrator APIs below instead of displaying activation controls.
 
 An expired or invalid License enters the frozen state. Existing configured sign-ins, Node reconnections, registered Workspaces, Agent sessions, files, Git, terminals, conversations, and audit remain available. Management writes for users, organizations, roles, resource ownership and sharing, SSO, Node or Workspace registration, and system settings are blocked. Import a valid License to restore management. Keep request codes and License documents private.
 

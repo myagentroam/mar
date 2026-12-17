@@ -97,17 +97,35 @@ function setup() {
   const dispatch = vi.fn<ConstructorParameters<typeof AutomationScheduler>[0]['dispatch']>();
   const onError = vi.fn();
   const observe = vi.fn();
+  const status = { record: vi.fn(), gauge: vi.fn() };
   const channels = new InboundChannel({ dispatch, observe });
-  const scheduler = new AutomationScheduler({ store, dispatch, onError, channels });
-  return { store, dispatch, scheduler, onError, observe };
+  const scheduler = new AutomationScheduler({ store, dispatch, onError, channels, status });
+  return { store, dispatch, scheduler, onError, observe, status };
 }
 
 describe('Server automation scheduler', () => {
   beforeEach(() => vi.useFakeTimers({ now: dueAt }));
   afterEach(() => vi.useRealTimers());
 
+  it('keeps storage errors out of the dispatch denominator and leaves unobserved delay absent', async () => {
+    const { store, scheduler, status } = setup();
+    store.waiting.mockRejectedValueOnce(new Error('scan failed'));
+    try {
+      await scheduler.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(status.record).not.toHaveBeenCalled();
+      expect(status.gauge).toHaveBeenCalledWith('automation', { storeFailures: 1 });
+      expect(status.gauge).not.toHaveBeenCalledWith(
+        'automation',
+        expect.objectContaining({ claimDelayMs: expect.any(Number) })
+      );
+    } finally {
+      scheduler.stop();
+      await scheduler.drain();
+    }
+  });
   it('observes a queued chat webhook without letting the observer change acceptance', async () => {
-    const { store, dispatch, scheduler, observe } = setup();
+    const { store, dispatch, scheduler, observe, status } = setup();
     store.claimWebhook.mockResolvedValue({
       ...webhook,
       task: { ...task, conversation: { id: 'chat', templateId: 'template' } }
@@ -129,17 +147,22 @@ describe('Server automation scheduler', () => {
       queueItemId: 'queue',
       sessionId: 'chat'
     });
+    expect(status.record).toHaveBeenCalledWith('webhook', 'success', undefined, 0);
+    expect(status.record.mock.calls.map(([key]) => key)).toEqual(['webhook']);
     scheduler.stop();
     await scheduler.drain();
   });
   it('skips a recurring occurrence when the Node is unavailable', async () => {
-    const { store, dispatch, scheduler } = setup();
+    const { store, dispatch, scheduler, status } = setup();
     store.due.mockResolvedValueOnce([task]);
     dispatch.mockRejectedValueOnce(new Error('NODE_OFFLINE'));
     await scheduler.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(store.closeUnaccepted).toHaveBeenCalledWith(timed, 'SKIPPED', 'NODE_OFFLINE');
     expect(store.defer).not.toHaveBeenCalled();
+    expect(status.gauge).toHaveBeenCalledWith('automation', { claimDelayMs: 0 });
+    expect(status.gauge).toHaveBeenCalledWith('automation', { inFlight: 1 });
+    expect(status.gauge).toHaveBeenCalledWith('automation', { inFlight: 0 });
     scheduler.stop();
     await scheduler.drain();
   });

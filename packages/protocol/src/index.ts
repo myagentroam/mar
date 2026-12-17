@@ -1,5 +1,6 @@
 import { conversationWorkSourceSchema } from './personal-agent.js';
 export * from './personal-agent.js';
+export * from './system-status-delta.js';
 import { memorySettlementSchema } from './memory.js';
 export * from './memory.js';
 import { runtimeCredentialTicketSchema } from './runtime-credential-ticket.js';
@@ -493,7 +494,8 @@ export const nodeCapabilitiesSchema = z
     sessionAside: sessionAsideCapabilitySchema.optional(),
     sessionCollaboration: z.literal(true).optional(),
     automationExecution: automationExecutionCapabilitySchema.optional(),
-    sessionGroups: z.object({ apiVersion: z.literal(1) }).optional()
+    sessionGroups: z.object({ apiVersion: z.literal(1) }).optional(),
+    systemStatus: z.object({ apiVersion: z.literal(1) }).optional()
   })
   .superRefine((capabilities, context) => {
     if (
@@ -5156,3 +5158,4 @@ export function createEnvelope(
     payload
   };
 }
+export * from './system-status.js';

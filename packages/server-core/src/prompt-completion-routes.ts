@@ -12,6 +12,7 @@ import {
 import { isAllowedOrigin } from './auth.js';
 import { protectedAdmin, validCsrf, type SessionLookup } from './session.js';
 import { sendError } from './http-errors.js';
+import type { SystemStatusSink } from './system-status/system-status-sink.js';
 import type { WorkspaceNodeControl } from './workspace-route-contracts.js';
 import type { MarAgentModelService } from './mar-agent-model-service.js';
 import type { MarAgentRuntimeModelService } from './mar-agent-runtime-model-service.js';
@@ -48,9 +49,11 @@ export function registerPromptCompletionRoutes(input: {
     listNodes(): readonly CompletionNode[] | Promise<readonly CompletionNode[]>;
   };
   readonly publicOrigin?: string;
+  readonly status?: SystemStatusSink;
 }): void {
   const { app, database, nodeControl, models, runtimeModels, resources } = input;
   const service = new PromptCompletionRelayService({
+    ...(input.status ? { status: input.status } : {}),
     settings: new PromptCompletionSettings(database.raw, models),
     runtimeModels,
     ownsConnection: (sessionHash, connectionId) =>

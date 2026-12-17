@@ -31,6 +31,8 @@ describe('Node control authentication', () => {
     const owners = connector as unknown as {
       controlChannel: NodeControlChannel;
       fileChannel: { connect(binding: string): void };
+      systemStatus: { setEnabled(enabled: boolean): void };
+      automationSessionRemovals: { flush(force: boolean): void };
     };
     const openFile = vi.spyOn(owners.fileChannel, 'connect');
     const fileHandshake = vi.fn();
@@ -75,6 +77,29 @@ describe('Node control authentication', () => {
           controlBinding: 'current-binding'
         })
       );
+      const enable = vi.spyOn(owners.systemStatus, 'setEnabled');
+      const flush = vi.spyOn(owners.automationSessionRemovals, 'flush');
+      const oldReport = report!.id;
+      const latest = owners.controlChannel.send('capabilities', report!.payload)!;
+      const confirm = (replyTo: string) =>
+        control!.send(
+          JSON.stringify(
+            createEnvelope(
+              'ack',
+              { type: 'capabilities', systemStatus: { apiVersion: 1 } },
+              { replyTo }
+            )
+          )
+        );
+      confirm(oldReport);
+      const barrier = once(control!, 'pong');
+      control!.ping();
+      await barrier;
+      expect(enable).not.toHaveBeenCalledWith(true);
+      confirm(latest);
+      await vi.waitFor(() => expect(enable).toHaveBeenCalledWith(true));
+      expect(flush).not.toHaveBeenCalled();
+      expect(openFile).toHaveBeenCalledOnce();
     } finally {
       await connector.stop();
       for (const socket of server.clients) socket.terminate();

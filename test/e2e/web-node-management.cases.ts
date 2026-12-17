@@ -1718,6 +1718,11 @@ test('Enterprise management exposes role-based sections and disables writes when
   await expect(page.getByText(/企业 License 已冻结/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'License', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '系统信息' }).click();
+  await expect(page.getByRole('tab', { name: '运行状态' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await page.getByRole('tab', { name: '版本与授权' }).click();
   await expect(page.getByLabel('MyAgentRoam 版本')).toContainText('MyAgentRoam');
   await expect(page.locator('.system-brand img')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'License 授权' })).toBeVisible();

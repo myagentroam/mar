@@ -161,7 +161,10 @@ export function createCommonManagementPages(
         request,
         authenticated: admin.authenticated,
         logoUrl,
-        isAdmin: admin.isAdmin === true,
+        isAdmin: admin.isAdmin === true || admin.role === 'ADMIN',
+        canReadSystemStatus:
+          admin.role !== 'ORG_ADMIN' &&
+          (admin.isAdmin === true || (admin.edition === 'ENTERPRISE' && admin.role === 'ADMIN')),
         onlineNodeCount,
         nodeCount: nodes.length,
         ...(serverVersion === undefined ? {} : { serverVersion }),

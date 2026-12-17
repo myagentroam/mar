@@ -12,6 +12,7 @@ const SERVER_STARTUP_TIMEOUT_MS = 180_000;
 /** Own the HTTP boundary and request instrumentation, independent of product storage. */
 export function createServerHttp(options: {
   readonly dataDirectory: string;
+  readonly status?: import('@myagentroam/server-core/system-status').SystemStatusSink;
   readonly webRoot?: string;
   readonly logger?: boolean;
 }) {
@@ -69,6 +70,19 @@ export function createServerHttp(options: {
   });
   app.addHook('onResponse', async (request, reply) => {
     traffic.record('http', 'in', numericHeader(request.headers['content-length']));
+    const route = request.routeOptions.url;
+    if (
+      options.status &&
+      route?.startsWith('/api/') &&
+      !route.startsWith('/api/admin/system-status') &&
+      request.method !== 'OPTIONS'
+    ) {
+      const key = route === '/api/auth/login' ? 'login' : 'api';
+      if (reply.statusCode >= 500)
+        options.status.record(key, 'failure', 'http5xx', reply.elapsedTime);
+      else if (reply.statusCode >= 200 && reply.statusCode < 300)
+        options.status.record(key, 'success', undefined, reply.elapsedTime);
+    }
     app.log.info(
       {
         requestId: request.id,

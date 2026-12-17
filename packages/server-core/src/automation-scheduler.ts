@@ -1,12 +1,13 @@
 import type { InboundChannel } from './inbound-channel.js';
 import type { AutomationDispatchInput } from './automation-dispatch-bridge.js';
-import type { AutomationWebhookDelivery } from '@myagentroam/protocol';
+import type { AutomationWebhookDelivery, StatusKey } from '@myagentroam/protocol';
 import type { AutomationWebhookScope } from './automation-webhook-store.js';
 import type {
   AutomationClaim,
   AutomationStore,
   AutomationSubmissionReceipt
 } from './automation-store.js';
+import type { SystemStatusOutcome, SystemStatusSink } from './system-status/system-status-sink.js';
 
 type TriggerStore = Pick<
   AutomationStore,
@@ -31,6 +32,7 @@ interface AutomationSchedulerOptions {
   readonly onChanged?: (scope: { nodeId: string; workspaceId: string }) => void;
   readonly onError: () => void;
   readonly now?: () => number;
+  readonly status?: SystemStatusSink;
 }
 
 interface TimedCandidate {
@@ -81,6 +83,10 @@ export class AutomationScheduler {
   #active: Promise<void> | undefined;
   #wake = false;
   #storeRetryAt = 0;
+  #storeFailures = 0;
+  #wakeAt = 0;
+  #scanStartedAt = 0;
+  #fullSince = 0;
 
   constructor(private readonly options: AutomationSchedulerOptions) {
     this.#now = options.now ?? Date.now;
@@ -89,6 +95,7 @@ export class AutomationScheduler {
   async start(): Promise<void> {
     if (this.#startedAt !== undefined || this.#stopSignal.signal.aborted) return;
     this.#startedAt = this.#now();
+    this.#gauge({ inFlight: 0 });
     // Join recovery at shutdown; never recover while this scheduler accepts new deliveries.
     const recovery = this.options.store.recoverInterrupted();
     const startup = recovery.then(() => undefined);
@@ -123,6 +130,9 @@ export class AutomationScheduler {
     this.#stopSignal.abort();
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    this.#wakeAt = 0;
+    this.#fullSince = 0;
+    this.#gauge({ wakeAt: 0, scanStartedAt: 0, fullSince: 0, inFlight: 0 });
   }
 
   async drain(): Promise<void> {
@@ -134,17 +144,35 @@ export class AutomationScheduler {
   }
 
   webhook(scope: AutomationWebhookScope, delivery: AutomationWebhookDelivery) {
-    if (!this.#ready || this.#stopSignal.signal.aborted)
+    if (!this.#ready || this.#stopSignal.signal.aborted) {
+      const stopped = this.#stopSignal.signal.aborted;
+      this.#record(
+        stopped ? 'skip' : 'failure',
+        stopped ? 'AUTOMATION_WEBHOOK_SKIPPED' : 'AUTOMATION_WEBHOOK_FAILED',
+        'webhook'
+      );
       return Promise.reject(new Error('AUTOMATION_WEBHOOK_UNAVAILABLE'));
+    }
     const request = this.#admitWebhook(scope, delivery);
     this.#webhooks.add(request);
     return request.finally(() => this.#webhooks.delete(request));
   }
 
   async #admitWebhook(scope: AutomationWebhookScope, delivery: AutomationWebhookDelivery) {
-    const claim = await this.options.store.claimWebhook(scope, delivery);
-    if (claim === 'pending') throw new Error('AUTOMATION_WEBHOOK_UNAVAILABLE');
-    if (claim !== 'verified' && claim !== 'duplicate') await this.#submit(claim);
+    let claim: Awaited<ReturnType<TriggerStore['claimWebhook']>>;
+    try {
+      claim = await this.options.store.claimWebhook(scope, delivery);
+    } catch (error) {
+      this.#record('failure', 'AUTOMATION_WEBHOOK_FAILED', 'webhook');
+      throw error;
+    }
+    if (claim === 'pending') {
+      this.#record('failure', 'AUTOMATION_WEBHOOK_FAILED', 'webhook');
+      throw new Error('AUTOMATION_WEBHOOK_UNAVAILABLE');
+    }
+    if (claim === 'verified' || claim === 'duplicate')
+      this.#record('skip', 'AUTOMATION_WEBHOOK_SKIPPED', 'webhook');
+    else await this.#submit(claim);
     return { accepted: true } as const;
   }
 
@@ -159,11 +187,17 @@ export class AutomationScheduler {
       this.#timer = undefined;
       this.#tick();
     }, delay);
+    this.#wakeAt = this.#now() + delay;
+    this.#gauge({ wakeAt: this.#wakeAt });
     this.#timer.unref();
   }
 
   #tick(): void {
     this.#wake = false;
+    this.#scanStartedAt = this.#now();
+    const wakeDelayMs = Math.max(0, this.#scanStartedAt - this.#wakeAt);
+    this.#wakeAt = 0;
+    this.#gauge({ wakeDelayMs, wakeAt: 0, scanStartedAt: this.#scanStartedAt });
     const task = this.#runDue();
     this.#active = task.then(
       (next) => this.#settled(next),
@@ -176,6 +210,8 @@ export class AutomationScheduler {
 
   #settled(next: number | null): void {
     this.#active = undefined;
+    this.#scanStartedAt = 0;
+    this.#gauge({ scanStartedAt: 0 });
     if (this.#wake) this.#arm(this.#now());
     else if (next !== null) this.#arm(next);
   }
@@ -183,12 +219,19 @@ export class AutomationScheduler {
   #storeFailed(): void {
     this.#storeRetryAt = this.#now() + STORE_RETRY_MS;
     this.options.onError();
+    // Store errors and lane saturation are not additional dispatch outcomes.
+    this.#gauge({ storeFailures: ++this.#storeFailures });
   }
 
   async #runDue(): Promise<number | null> {
     const { store } = this.options;
     const signal = this.#stopSignal.signal;
-    if (signal.aborted || this.#timed.size === MAX_TIMED_NODES) return null;
+    if (signal.aborted) return null;
+    if (this.#timed.size === MAX_TIMED_NODES) {
+      if (!this.#fullSince) this.#fullSince = this.#now();
+      this.#gauge({ fullSince: this.#fullSince });
+      return null;
+    }
     // Keep this snapshot for both reads. A lane that finishes during selection
     // requests another pass; its older tasks must not be overtaken by this pass.
     const activeNodes = [...this.#timed.keys()];
@@ -237,6 +280,11 @@ export class AutomationScheduler {
           )
       };
       this.#timed.set(nodeId, lane);
+      this.#gauge({ inFlight: this.#timed.size });
+      if (this.#timed.size === MAX_TIMED_NODES) {
+        this.#fullSince ||= this.#now();
+        this.#gauge({ fullSince: this.#fullSince });
+      }
     }
     if (signal.aborted || this.#timed.size === MAX_TIMED_NODES) return null;
     if (boundary !== undefined) return this.#now();
@@ -253,12 +301,19 @@ export class AutomationScheduler {
     if (this.#stopSignal.signal.aborted) return;
     const claim =
       waiting ?? (await this.options.store.claimTimed(task, task.id, task.revision, dueAt));
+    if (!waiting && claim !== undefined)
+      this.#gauge({ claimDelayMs: Math.max(0, this.#now() - dueAt) });
     lane.changed = false;
     if (claim !== undefined) await this.#submit(claim, lane);
   }
 
   #releaseNode(nodeId: string): void {
     this.#timed.delete(nodeId);
+    this.#gauge({ inFlight: this.#timed.size });
+    if (this.#timed.size < MAX_TIMED_NODES && this.#fullSince) {
+      this.#fullSince = 0;
+      this.#gauge({ fullSince: 0 });
+    }
     if (!this.#stopSignal.signal.aborted) this.#requestPass();
   }
 
@@ -266,6 +321,7 @@ export class AutomationScheduler {
     const { store } = this.options;
     const signal = this.#stopSignal.signal;
     const isWebhook = claim.delivery !== undefined;
+    const startedAt = performance.now();
     const grace =
       claim.expiresAt !== null && claim.expiresAt > claim.dueAt ? claim.expiresAt : null;
     const deadline = grace ?? claim.dueAt + MINUTE;
@@ -293,11 +349,37 @@ export class AutomationScheduler {
         : await this.options.dispatch(input);
       if (!began) throw new Error('SCHEDULE_RECEIPT_INVALID');
       await store.accepted(claim, receipt);
+      this.#record(
+        'success',
+        undefined,
+        isWebhook ? 'webhook' : 'automation',
+        performance.now() - startedAt
+      );
     } catch (error) {
-      if (began)
+      if (began) {
+        this.#record(
+          'unknown',
+          'AUTOMATION_SUBMISSION_UNKNOWN',
+          isWebhook ? 'webhook' : 'automation',
+          performance.now() - startedAt
+        );
         await store.closeUnaccepted(claim, 'FAILED', 'SCHEDULE_SUBMISSION_OUTCOME_UNKNOWN');
-      else if (isWebhook) await store.releaseWebhook(claim);
-      else {
+      } else if (isWebhook) {
+        await store.releaseWebhook(claim);
+        const failure = failureCode(error);
+        const skip = [
+          'SCHEDULE_EXPIRED',
+          'SCHEDULE_TASK_CHANGED',
+          'SCHEDULE_SERVER_STOPPED',
+          'SCHEDULE_SERVER_RESTARTED'
+        ].includes(failure);
+        this.#record(
+          skip ? 'skip' : 'failure',
+          skip ? 'AUTOMATION_WEBHOOK_SKIPPED' : 'AUTOMATION_WEBHOOK_FAILED',
+          'webhook',
+          performance.now() - startedAt
+        );
+      } else {
         const failure = failureCode(error);
         const code =
           signal.aborted && failure === 'NODE_REQUEST_CANCELLED'
@@ -314,12 +396,42 @@ export class AutomationScheduler {
               until:
                 code === 'NODE_REQUEST_TIMEOUT' ? Math.min(grace, now + DISPATCH_RETRY_MS) : grace
             });
-        } else await store.closeUnaccepted(claim, 'SKIPPED', code);
+        } else {
+          await store.closeUnaccepted(claim, 'SKIPPED', code);
+          const skip = [
+            'SCHEDULE_EXPIRED',
+            'SCHEDULE_TASK_CHANGED',
+            'SCHEDULE_SERVER_STOPPED',
+            'SCHEDULE_SERVER_RESTARTED'
+          ].includes(code);
+          this.#record(
+            skip ? 'skip' : 'failure',
+            skip
+              ? code === 'SCHEDULE_EXPIRED'
+                ? 'AUTOMATION_EXPIRED'
+                : 'AUTOMATION_SKIPPED'
+              : 'AUTOMATION_DISPATCH_FAILED',
+            isWebhook ? 'webhook' : 'automation',
+            performance.now() - startedAt
+          );
+        }
       }
       if (isWebhook) throw error;
     } finally {
       this.options.onChanged?.(claim.task);
     }
+  }
+
+  #gauge(values: Record<string, number>): void {
+    this.options.status?.gauge('automation', values);
+  }
+  #record(
+    outcome: SystemStatusOutcome,
+    reason?: string,
+    key: StatusKey = 'automation',
+    ms?: number
+  ): void {
+    this.options.status?.record(key, outcome, reason, ms);
   }
 }
 

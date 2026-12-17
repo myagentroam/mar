@@ -1,7 +1,8 @@
 import type {
   NotificationAttentionRequest,
   NotificationPreview,
-  ServerNotification
+  ServerNotification,
+  StatusKey
 } from '@myagentroam/protocol';
 import type { MailNotificationService } from './mail-notification-service.js';
 import type { NotificationPreferenceStore } from './notification-preferences.js';
@@ -11,6 +12,7 @@ import type {
   WorkbenchNotificationService
 } from './workbench-notification-service.js';
 import { emitAudit, type AuditObserver } from './audit.js';
+import type { SystemStatusSink, SystemStatusOutcome } from './system-status/system-status-sink.js';
 
 // Reserve only the final second of the reminder window for one pending-state check.
 const ATTENTION_RECHECK_BUDGET_MS = 1_000;
@@ -37,6 +39,7 @@ export class NotificationDeliveryService {
       readonly mail: Pick<MailNotificationService, 'send'>;
       readonly report: (channel: 'email' | 'push' | 'policy', code: string) => void;
       readonly audit?: AuditObserver;
+      readonly status?: SystemStatusSink;
     }
   ) {}
 
@@ -136,16 +139,42 @@ export class NotificationDeliveryService {
       return selected && !this.closed && !this.input.online(userId);
     };
     if (preferences.push) {
+      const started = performance.now();
       const result = this.input.push.enqueue(
         userId,
         notification.id,
         eligible('push'),
         (result) => {
+          this.#record(
+            'push',
+            result.status === 'accepted'
+              ? 'success'
+              : result.status === 'partial'
+                ? 'partial'
+                : result.status === 'uncertain'
+                  ? 'unknown'
+                  : result.status === 'failed'
+                    ? 'failure'
+                    : 'skip',
+            result.status === 'partial'
+              ? 'NOTIFICATION_PUSH_PARTIAL'
+              : result.status === 'uncertain'
+                ? 'NOTIFICATION_PUSH_UNCERTAIN'
+                : result.status === 'failed'
+                  ? 'NOTIFICATION_PUSH_FAILED'
+                  : undefined,
+            performance.now() - started
+          );
           if (result.attempted === 0 && result.status !== 'uncertain') return;
           this.audit(userId, notification, 'push', result.status, result.reason);
         }
       );
-      if (result === 'queue_full') this.input.report('push', 'NOTIFICATION_DELIVERY_QUEUE_FULL');
+      if (result === 'queue_full') {
+        this.input.report('push', 'NOTIFICATION_DELIVERY_QUEUE_FULL');
+        this.#record('push', 'failure', 'NOTIFICATION_QUEUE_FULL', 0);
+      } else if (result === 'closed' || result === 'duplicate' || result === 'skipped_online') {
+        this.#record('push', 'skip', 'NOTIFICATION_SKIPPED');
+      }
     } else if (mayEmail && preferences.email)
       this.enqueueMail(userId, notification, () =>
         this.input.mail.send(userId, context.runId, notification, eligible('email'))
@@ -180,18 +209,31 @@ export class NotificationDeliveryService {
   ): void {
     if (this.pendingMail >= 128) {
       this.input.report('email', 'NOTIFICATION_DELIVERY_QUEUE_FULL');
+      this.#record('mail', 'failure', 'NOTIFICATION_QUEUE_FULL');
       return;
     }
     this.pendingMail++;
     this.mailTail = this.mailTail.then(async () => {
+      const started = performance.now();
       try {
-        if (!this.closed && (await send())) this.audit(userId, notification, 'email', 'accepted');
+        if (!this.closed && (await send())) {
+          this.audit(userId, notification, 'email', 'accepted');
+          this.#record('mail', 'success', undefined, performance.now() - started);
+        } else this.#record('mail', 'skip', 'NOTIFICATION_SKIPPED', performance.now() - started);
       } catch (error) {
         const code =
           error instanceof Error && /^MAIL_[A-Z_]+$/u.test(error.message)
             ? error.message
             : 'NOTIFICATION_DELIVERY_FAILED';
         this.input.report('email', code);
+        this.#record(
+          'mail',
+          code === 'MAIL_DELIVERY_UNCERTAIN' ? 'unknown' : 'failure',
+          code === 'MAIL_DELIVERY_UNCERTAIN'
+            ? 'NOTIFICATION_EMAIL_UNCERTAIN'
+            : 'NOTIFICATION_EMAIL_FAILED',
+          performance.now() - started
+        );
         this.audit(
           userId,
           notification,
@@ -224,6 +266,10 @@ export class NotificationDeliveryService {
       ...(errorCode === undefined ? {} : { errorCode }),
       metadata: JSON.stringify({ notificationChannel: channel, notificationOutcome: outcome })
     });
+  }
+
+  #record(key: StatusKey, outcome: SystemStatusOutcome, reason?: string, ms?: number): void {
+    this.input.status?.record(key, outcome, reason, ms);
   }
 
   stop(): void {

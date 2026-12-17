@@ -15,9 +15,13 @@ interface NodeControlMessageServiceOptions {
   readonly config: () => NodeConfig | undefined;
   readonly register: (nodeId: string, credential: string, payload?: unknown) => Promise<void>;
   readonly connected: (payload?: unknown) => void;
-  readonly dataBindingAck?: (
+  readonly capabilitiesAck?: (
     requestId: string,
-    bindings: { file?: string; relay?: string }
+    bindings: {
+      file?: string;
+      relay?: string;
+      systemStatus?: { apiVersion: number };
+    }
   ) => void;
   readonly usageAck?: (payload: unknown) => void;
   readonly conversationDirectoryAck?: (payload: unknown, replyTo: string | undefined) => void;
@@ -137,11 +141,18 @@ export class NodeControlMessageService {
         const payload = envelope.payload as Record<string, unknown>;
         const file = controlBinding(payload.fileControlBinding);
         const relay = controlBinding(payload.dataControlBinding);
-        if (file !== undefined || relay !== undefined)
-          this.options.dataBindingAck?.(envelope.replyTo, {
-            ...(file === undefined ? {} : { file }),
-            ...(relay === undefined ? {} : { relay })
-          });
+        const status =
+          typeof payload.systemStatus === 'object' &&
+          payload.systemStatus !== null &&
+          'apiVersion' in payload.systemStatus &&
+          payload.systemStatus.apiVersion === 1
+            ? { apiVersion: 1 }
+            : undefined;
+        this.options.capabilitiesAck?.(envelope.replyTo, {
+          ...(file === undefined ? {} : { file }),
+          ...(relay === undefined ? {} : { relay }),
+          ...(status === undefined ? {} : { systemStatus: status })
+        });
       }
       return;
     }

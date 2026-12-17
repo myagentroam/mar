@@ -117,6 +117,7 @@ export const enSidebar = [
       },
       { text: 'Configure OAuth 2.0 SSO', link: '/en-US/administration/oauth' },
       { text: 'Audit Events and Export', link: '/en-US/administration/audit' },
+      { text: 'View System Status', link: '/en-US/administration/system-status' },
       { text: 'Community and Enterprise Licenses', link: '/en-US/administration/license' }
     ]
   },
