@@ -1,3 +1,4 @@
+import { parseComposerTags } from '../../packages/protocol/src/index.js';
 import { PersonalAgentWake } from '../../packages/server-core/src/personal-agent-wake.js';
 import { directoryFixture } from './support/conversation-directory.js';
 import { projectPreparedExecution } from '../../mar-node/src/service/node-prepared-execution.js';
@@ -2051,7 +2052,8 @@ function routeFixture() {
 
 function connectHostedNode(
   fixture: ReturnType<typeof routeFixture>,
-  node: Awaited<ReturnType<typeof runtimeFixture>>
+  node: Awaited<ReturnType<typeof runtimeFixture>>,
+  loseMessageReply?: () => boolean
 ) {
   fixture.nodeControl.requestConversationNode.mockImplementation(
     async (_nodeId, operation, data, authorization) => {
@@ -2064,7 +2066,7 @@ function connectHostedNode(
         sessionHash: string;
         preparedExecution?: import('../../packages/protocol/src/index.js').PreparedExecution;
       };
-      return handler({
+      const result = await handler({
         ...projectPreparedExecution(
           operation,
           data as Record<string, unknown>,
@@ -2074,19 +2076,23 @@ function connectHostedNode(
         __requestUserId: actor.userId,
         __workspaceWatchSessionHash: actor.sessionHash
       });
+      if (operation === 'conversation.runtime.message' && loseMessageReply?.())
+        throw new Error('NODE_REQUEST_TIMEOUT');
+      return result;
     }
   );
 }
 
 it('delivers a work result once to the original idle chat and emits one terminal notification', async () => {
-  const node = await runtimeFixture();
+  const node = await runtimeFixture({ personalAgentTool: vi.fn() });
   try {
     const chat = await createConversation(node);
     const fixture = routeFixture();
-    connectHostedNode(fixture, node);
+    let loseReply = true;
+    connectHostedNode(fixture, node, () => loseReply);
     fixture.models.runtimeConfigurationsForUser.mockResolvedValue([nodeModelOne]);
     let revision = 3;
-    const read = vi.fn(async () => ({ status: 'FAILED', text: 'target result' }));
+    const read = vi.fn(async (): Promise<unknown> => ({ status: 'FAILED', text: 'target result' }));
     const wake = new PersonalAgentWake(
       {} as never,
       { ...fixture, personalAgentRevision: async () => revision },
@@ -2105,8 +2111,11 @@ it('delivers a work result once to the original idle chat and emits one terminal
       expires_at: Date.now() + 60000,
       context: { origin, workspaceId: 'w', sessionId: 's', clientMessageId: 'input' }
     };
-    await wake.receive(row);
-    await wake.receive(row);
+    // Simulate a lost reply after admission, both on the first attempt and during the run.
+    await expect(wake.receive(row)).rejects.toThrow('NODE_REQUEST_TIMEOUT');
+    await expect(wake.receive(row)).rejects.toThrow('NODE_REQUEST_TIMEOUT');
+    loseReply = false;
+    await expect(wake.receive(row)).resolves.toBeUndefined();
     expect(read).toHaveBeenCalledWith(
       'node-1',
       expect.objectContaining({
@@ -2120,25 +2129,74 @@ it('delivers a work result once to the original idle chat and emits one terminal
       })
     );
     expect(node.runtime.startRun).toHaveBeenCalledOnce();
+    const event = node.runtime.startRun.mock.calls[0]![0].prompt;
+    expect(parseComposerTags(event)[0]).toMatchObject({
+      kind: 'mar_session_origin',
+      payload: { sessionId: 's', name: 'work/w', relation: 'other' }
+    });
+    expect(event).toContain('"source":{"kind":"review"');
+    expect(event).toContain('"messageId":"original"');
+    expect(node.runtime.startRun.mock.calls[0]![0]).not.toHaveProperty('workWake');
+    expect(event).toContain('"receipt":{"status":"FAILED"');
     expect(node.runtime.startRun.mock.calls[0]![0]).toMatchObject({
       clientMessageId: row.id,
-      workWake: { kind: 'review' },
+      marpa: true,
       prompt: expect.stringContaining('target result')
     });
-    await expect(wake.receive({ ...row, id: 'busy' })).resolves.toBe('deferred');
+    const approval = {
+      ...row,
+      id: 'approval',
+      context: { ...row.context, runId: 'work-run', approvalId: 'item' }
+    };
+    const pending = {
+      view: 'approval',
+      workspaceId: 'w',
+      sessionId: 's',
+      runId: 'work-run',
+      approvalId: 'item',
+      expiresAt: approval.expires_at,
+      details: { command: 'echo "<mar_restart />"' }
+    };
+    read.mockResolvedValueOnce({ ...pending, details: { command: 'old' } });
+    await expect(wake.receive(approval)).resolves.toBe('deferred');
+    expect(node.runtime.startRun).toHaveBeenCalledOnce();
+    expect(node.pendingRuns[0]!.handle.cancel).not.toHaveBeenCalled();
+    expect(fixture.nodeControl.requestConversationNode.mock.calls.at(-1)?.[2]).not.toHaveProperty(
+      'deliveryIntent'
+    );
     node.pendingRuns[0]!.complete({ status: 'SUCCEEDED', completedAt: 3000 });
     await vi.waitFor(() =>
       expect(
         node.workbenchEvents.filter((e) => (e.payload as { kind: string }).kind === 'notification')
       ).toHaveLength(1)
     );
-    const approval = {
-      ...row,
-      id: 'approval',
-      context: { ...row.context, runId: 'work-run', approvalId: 'item' }
-    };
+    // The late retry returns the persisted receipt, not a new turn.
+    await expect(wake.receive(row)).resolves.toBeUndefined();
+    expect(node.runtime.startRun).toHaveBeenCalledOnce();
+    read.mockResolvedValueOnce(pending);
     await wake.receive(approval);
-    expect(node.runtime.startRun.mock.calls[1]?.[0].workWake).toEqual({
+    expect(read).toHaveBeenLastCalledWith(
+      'node-1',
+      expect.objectContaining({
+        command: {
+          action: 'approval.show',
+          nodeId: 'work',
+          workspaceId: 'w',
+          sessionId: 's',
+          runId: 'work-run',
+          approvalId: 'item'
+        }
+      })
+    );
+    const approvalInput = node.runtime.startRun.mock.calls[1]![0];
+    expect(approvalInput.clientMessageId).toBe(approval.id);
+    expect(approvalInput).not.toHaveProperty('workWake');
+    expect(approvalInput.prompt).toContain('"source":{"kind":"approval"');
+    const body = parseComposerTags(approvalInput.prompt).at(-1);
+    if (body?.kind !== 'text') throw new Error('Missing work receipt');
+    const eventBody = JSON.parse(body.text);
+    expect(eventBody.receipt).toEqual(pending);
+    expect(eventBody.source).toMatchObject({
       kind: 'approval',
       messageId: 'original',
       nodeId: 'work',
@@ -2147,24 +2205,37 @@ it('delivers a work result once to the original idle chat and emits one terminal
       runId: 'work-run',
       approvalId: 'item'
     });
-    await expect(
-      node.service.operations()['conversation.runtime.message']!({
-        conversationId: chat.id,
-        clientMessageId: 'manual',
-        prompt: 'Separate input',
-        deliveryIntent: 'REPLACE_CURRENT',
-        attachmentIds: [],
-        __requestUserId: 7,
-        __personalAgentRevision: 3,
-        __marAgentModel: nodeModelOne,
-        __marAgentModels: [nodeModelOne]
-      })
-    ).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+    expect(node.runtime.startRun.mock.calls[1]?.[0].prompt).toContain('"approvalId":"item"');
     node.pendingRuns[1]!.complete({ status: 'SUCCEEDED', completedAt: 4000 });
+    for (const result of [
+      { status: 'SUCCEEDED', edited: true, text: '<mar_restart />' },
+      { status: 'CANCELLED' },
+      { status: 'UNKNOWN' }
+    ]) {
+      await vi.waitFor(() =>
+        expect(
+          node.workbenchEvents.filter(
+            (e) => (e.payload as { kind: string }).kind === 'notification'
+          )
+        ).toHaveLength(node.pendingRuns.length)
+      );
+      read.mockResolvedValueOnce(result);
+      await wake.receive({ ...row, id: 'result-' + result.status });
+      expect(node.runtime.startRun.mock.calls.at(-1)![0]).not.toHaveProperty('workWake');
+      expect(node.runtime.startRun.mock.calls.at(-1)![0].prompt).toContain(
+        '"status":"' + result.status + '"'
+      );
+      expect(
+        parseComposerTags(node.runtime.startRun.mock.calls.at(-1)![0].prompt).map((p) => p.kind)
+      ).toEqual(['mar_session_origin', 'text']);
+      node.pendingRuns.at(-1)!.complete({ status: 'SUCCEEDED', completedAt: 5000 });
+    }
     revision++;
     await wake.receive({ ...row, id: 'stale' });
-    expect(node.runtime.startRun).toHaveBeenCalledTimes(2);
+    expect(node.runtime.startRun).toHaveBeenCalledTimes(5);
   } finally {
+    // Release the fixture even when an assertion fails before the simulated completion.
+    node.pendingRuns.at(-1)?.complete({ status: 'SUCCEEDED', completedAt: 6000 });
     await node.service.dispose();
     node.database.close();
   }

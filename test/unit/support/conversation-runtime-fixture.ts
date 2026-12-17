@@ -124,6 +124,9 @@ export const httpMcpSnapshot = {
 
 export async function runtimeFixture(
   options: {
+    readonly personalAgentTool?: ConstructorParameters<
+      typeof ConversationNodeService
+    >[0]['personalAgentTool'];
     readonly assertCanCreate?: () => Promise<void>;
     readonly acquireConnectors?: ConstructorParameters<
       typeof ConversationNodeService
@@ -188,6 +191,7 @@ export async function runtimeFixture(
     now: () => now,
     id: () => `conversation-${++id}`,
     ...(options.assertCanCreate === undefined ? {} : { assertCanCreate: options.assertCanCreate }),
+    ...(options.personalAgentTool ? { personalAgentTool: options.personalAgentTool } : {}),
     ...(options.acquireConnectors ? { acquireConnectors: options.acquireConnectors } : {}),
     readImage: options.readImage ?? (async () => undefined),
     emitWatchEvent: (payload) => watchFrames.push(payload),

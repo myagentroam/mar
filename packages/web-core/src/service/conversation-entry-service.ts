@@ -375,7 +375,7 @@ export function createConversationEntryService(
     selectedTemplateId.value =
       templateIdIn(nextTemplates, currentTemplateId) ??
       templateIdIn(nextTemplates, preferredTemplateId) ??
-      (nextTemplates.length === 1 ? nextTemplates[0]?.id : undefined);
+      nextTemplates.find((template) => template.available)?.id;
     if (selectedTemplateId.value !== currentTemplateId) {
       resetModelOptions();
       resetCreationIntent();
@@ -426,7 +426,7 @@ export function createConversationEntryService(
   }
 
   function selectTemplate(templateId: string): void {
-    if (!templates.value.some((template) => template.id === templateId))
+    if (templateIdIn(templates.value, templateId) === undefined)
       throw new Error('CONVERSATION_TEMPLATE_NOT_AVAILABLE');
     if (selectedTemplateId.value !== templateId) {
       resetCreationIntent();
@@ -566,7 +566,8 @@ function templateIdIn(
   templates: readonly ConversationTemplateSummary[],
   templateId: string | undefined
 ): string | undefined {
-  return templateId !== undefined && templates.some((template) => template.id === templateId)
+  return templateId !== undefined &&
+    templates.some((template) => template.available && template.id === templateId)
     ? templateId
     : undefined;
 }

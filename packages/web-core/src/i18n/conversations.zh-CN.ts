@@ -31,7 +31,7 @@ export const conversationsZhCN = {
     summary: '每个对话相互隔离。所选环境决定可用的文件、模型和工具。',
     chooseTemplate: '选择环境',
     chooseTemplateLabel: '选择环境：',
-    chooseTemplateHint: '选择环境，然后发送消息或附件，开始这次对话。',
+    chooseTemplateHint: '确认环境后，发送消息或附件即可开始对话。',
     singleTemplatePreselected: '唯一环境已预选',
     noTemplates: '当前没有可使用的环境。',
     noTemplateSelected: '尚未选择环境',

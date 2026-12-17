@@ -10,7 +10,7 @@ Use **Chat** to work on documents or analyze attachments with a published enviro
 ## Create a conversation
 
 1. Open **Chat**. If you're reading a conversation, select the **New chat** bubble with a plus next to **Chats**.
-2. Check the environment below the message box on the right, then choose a model and reasoning effort on the left. The only available environment may already be selected. In Enterprise, you can use authorized organization models selected for this environment or your own enabled personal chat models. **Check the selection before sending.** A personal provider may receive conversation history, environment instructions and file contents used in the request.
+2. Check the environment below the message box on the right, then choose a model and reasoning effort on the left. New chats start with the environment you last chose. If you haven’t chosen one or it’s no longer available, the first available environment in the list is selected. In Enterprise, you can use authorized organization models selected for this environment or your own enabled personal chat models. **Check the selection before sending.** A personal provider may receive conversation history, environment instructions and file contents used in the request.
 3. Write a request or add attachments. For example, attach meeting notes and ask, “Group the action items by owner and create a spreadsheet I can download.” On desktop, press `Enter` to send or `Shift+Enter` for a new line. On mobile, tap **Send**. `Enter` adds a new line.
 4. The first send creates the conversation, uploads the attachments, then sends the message. **A new title alone doesn't confirm delivery.** Check that your message appears in the conversation. **Related files** becomes available after creation.
 
@@ -79,7 +79,9 @@ Switching doesn't move your conversation or change the environment preference fo
 
 For example, ask “Start a session in the development workspace to review recent changes and tell me when it finishes.” Messages to existing sessions queue by default. Ask explicitly to steer an active task. If the task cannot accept the update or you ask for a separate report on it, the assistant queues the update without interrupting the task. Acceptance does not mean completion.
 
-You can also ask to follow a running task once or cancel the follow-up without stopping the task. Follow-ups expire after 24 hours at most. Even with the page closed, the assistant reviews the result when the original chat is idle and uses its notification settings. Reviews consume model usage. If you switch assistants, lose access or the follow-up expires, check the work session for the result.
+**The assistant can keep working and using model credits even after you close the page.** Work results and approval requests arrive in the original chat when it is idle, along with their source. The assistant uses your instructions to decide what to do next. For a report only, say “Report the findings without making changes.” For follow-up work, try “If the review finds issues, have the work session fix them and rerun the tests, then tell me the outcome.”
+
+You can also ask to follow a running task once or cancel the follow-up without stopping the task. Each follow-up lasts up to 24 hours. Alerts use the chat’s notification settings. If you switch assistants, lose access or the follow-up expires, check the work session for the result.
 
 **Remote commands and file transfers require permission to use the target Node.** Specify the Node, workspace, transfer direction and relative path. Uploads copy files from the chat environment to the workspace; downloads do the reverse. Explicitly authorize any overwrite. Commands start in the workspace directory but can affect resources outside it. If the connection drops or the outcome is unclear, check the work session and destination files before trying again.
 

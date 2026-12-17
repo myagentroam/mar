@@ -469,10 +469,9 @@ it('uses the trusted work channel and never replays a missing start receipt or d
   expect(cancel).not.toHaveBeenCalled();
 });
 
-it('denies scheduled writes and prevents an approval wake from switching targets or using remote capabilities', async () => {
+it('denies scheduled writes and remote capabilities', async () => {
   const { service, directory } = fixture();
   const ref = { nodeId: 'n', workspaceId: 'w', sessionId: 's', runId: 'r', approvalId: 'a' };
-  const wake = { kind: 'approval' as const, ...ref, messageId: 'original' };
   for (const command of [
     { action: 'exec', nodeId: 'n', workspaceId: 'w', content: 'pwd' },
     {
@@ -486,10 +485,9 @@ it('denies scheduled writes and prevents an approval wake from switching targets
     { action: 'approval.show', ...ref, approvalId: 'other' },
     { action: 'approval.decide', ...ref, runId: 'other', decision: 'approve' }
   ] as const) {
-    for (const actor of [{ source: 'SCHEDULED' as const }, { source: 'APPROVAL' as const, wake }])
-      await expect(service.invoke('host', { ...source, ...actor, command })).rejects.toThrow(
-        'RESOURCE_ACCESS_DENIED'
-      );
+    await expect(
+      service.invoke('host', { ...source, source: 'SCHEDULED', command })
+    ).rejects.toThrow('RESOURCE_ACCESS_DENIED');
   }
   expect(directory.requestNode).not.toHaveBeenCalled();
 });
@@ -754,5 +752,65 @@ it.each([
       expect(cancel).toHaveBeenCalledExactlyOnceWith(source.userId, 'pending');
     }
     expect(directory.requestNode).toHaveBeenCalledTimes(2);
+  }
+);
+
+it.each(['MANUAL', 'APPROVAL'] as const)(
+  'uses ordinary dispatch and follow-up watches after %s',
+  async (kind) => {
+    const { service, directory } = fixture();
+    const target = { nodeId: 'n', workspaceId: 'w', sessionId: 's' };
+    const actor = {
+      ...source,
+      source: kind,
+      messageId: 'original',
+      wake:
+        kind === 'MANUAL'
+          ? undefined
+          : {
+              kind: 'approval' as const,
+              ...target,
+              sessionId: 'other',
+              runId: 'r',
+              approvalId: 'a',
+              messageId: 'original'
+            }
+    };
+    const command = {
+      ...target,
+      action: 'send' as const,
+      content: 'Fix findings',
+      deliveryIntent: 'QUEUE' as const,
+      clientMessageId: 'fix',
+      wake: true as const
+    };
+    const register = vi.fn().mockResolvedValue({
+      created: true,
+      bound: false,
+      notifyId: 'next',
+      expiresAt: Date.now() + 60000
+    });
+    directory.wake.mockReturnValue({
+      register,
+      bind: async () => ({ subscriptionId: 'next', bound: true })
+    });
+    directory.inputs.submitMessage.mockResolvedValue({
+      session: { id: 's', workspaceId: 'w' },
+      delivery: 'QUEUED',
+      queueItemId: 'q'
+    });
+    await expect(service.invoke('host', { ...actor, command })).resolves.toMatchObject({
+      bound: true,
+      subscriptionId: 'next',
+      delivery: 'QUEUED'
+    });
+    expect(register).toHaveBeenCalledWith(
+      'n',
+      expect.objectContaining({
+        origin: expect.objectContaining({ messageId: 'original' }),
+        clientMessageId: 'fix'
+      })
+    );
+    expect(directory.inputs.submitMessage).toHaveBeenCalledOnce();
   }
 );

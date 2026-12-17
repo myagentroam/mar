@@ -84,7 +84,6 @@ export type HostedProcessResources = Pick<
 >;
 
 interface HostedRunAdmission {
-  readonly workWake?: import('@myagentroam/protocol').WorkWake;
   readonly personalAgentRevision: number | undefined;
   readonly automation?: ConversationAutomation;
   readonly consumedMemoryVersion?: number;
@@ -198,7 +197,7 @@ export class ConversationRuns {
 
   adopt(input: HostedRunAdmission): void {
     const { conversation, handle, userId } = input;
-    this.accept(conversation.id, handle, input.personalAgentRevision, input.workWake);
+    this.accept(conversation.id, handle, input.personalAgentRevision);
     this.options.conversationWatch.publishEvent(conversation.id, {
       conversationId: conversation.id,
       kind: 'run',
@@ -397,7 +396,7 @@ export class ConversationRuns {
     try {
       const { personalAgentRevision: revision } = payload;
       const { personalAgentTool, automationTool, notify, scheduling } = this.options;
-      if (revision && personalAgentTool && payload.workWake?.kind !== 'review') {
+      if (revision && personalAgentTool) {
         marpa = await acquireSandboxMarpa(paths.temporaryRootDirectory, (command, signal) => {
           if (payload.automation && !personalAgentReadOnly(command))
             throw new AgentError(
@@ -408,9 +407,8 @@ export class ConversationRuns {
             {
               userId: payload.userId,
               conversationId: conversation.id,
-              source: payload.workWake ? 'APPROVAL' : payload.automation ? 'SCHEDULED' : 'MANUAL',
-              messageId: input.clientMessageId,
-              ...(payload.workWake ? { wake: payload.workWake } : {}),
+              source: payload.automation ? 'SCHEDULED' : 'MANUAL',
+              messageId: payload.workWake?.messageId ?? input.clientMessageId,
               revision,
               command
             },
@@ -423,8 +421,7 @@ export class ConversationRuns {
       assertRuntimeAdmission();
       const runInput: ConversationRuntimeRunInput = {
         ...(marpa ? { marpa: true } : {}),
-        ...(payload.workWake ? { workWake: payload.workWake } : {}),
-        ...(!payload.workWake && notify && scheduling?.supportsNotification()
+        ...(notify && scheduling?.supportsNotification()
           ? {
               notify: (request) =>
                 notify({
@@ -436,10 +433,7 @@ export class ConversationRuns {
                 })
             }
           : {}),
-        ...(!payload.workWake &&
-        !payload.automation &&
-        scheduling?.supportsAutomation() &&
-        automationTool
+        ...(!payload.automation && scheduling?.supportsAutomation() && automationTool
           ? {
               automationTool: (command, signal) =>
                 automationTool(
@@ -661,7 +655,6 @@ export class ConversationRuns {
       );
     this.adopt({
       personalAgentRevision: payload.personalAgentRevision,
-      ...(payload.workWake ? { workWake: payload.workWake } : {}),
       ...(payload.automation ? { automation: payload.automation } : {}),
       ...(payload.consumedMemoryVersion !== undefined
         ? { consumedMemoryVersion: payload.consumedMemoryVersion }
@@ -726,7 +719,7 @@ export class ConversationRuns {
   private readonly startingRuns = new Map<string, StartingRun>();
   private readonly activeRuns = new Map<
     string,
-    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision' | 'workWake'>
+    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision'>
   >();
   private readonly settlements = new Map<string, Promise<void>>();
   private readonly nativeAdmissions = new Map<ConversationRuntimeHandle, Promise<void>>();
@@ -770,7 +763,6 @@ export class ConversationRuns {
 
   async replaceMessage(
     payload: {
-      readonly workWake?: import('@myagentroam/protocol').WorkWake;
       readonly personalAgentRevision?: number;
       readonly memory?: import('@myagentroam/protocol').PreparedMemory;
       readonly userId: number;
@@ -794,11 +786,7 @@ export class ConversationRuns {
     }
     // A native steer inherits the original tool snapshot and shares its transcript.
     // A role switch must neither append to that Run nor silently cancel it.
-    if (
-      active.workWake ||
-      payload.workWake ||
-      active.personalAgentRevision !== payload.personalAgentRevision
-    )
+    if (active.personalAgentRevision !== payload.personalAgentRevision)
       throw new Error('CONVERSATION_RUN_ACTIVE');
     const { handle } = active;
     const steerPrompt = steerComposerMessage(input.prompt);
@@ -949,13 +937,11 @@ export class ConversationRuns {
   accept(
     conversationId: string,
     handle: ConversationRuntimeHandle,
-    personalAgentRevision?: number,
-    workWake?: import('@myagentroam/protocol').WorkWake
+    personalAgentRevision?: number
   ): void {
     this.activeRuns.set(conversationId, {
       handle,
-      personalAgentRevision,
-      ...(workWake ? { workWake } : {})
+      personalAgentRevision
     });
   }
 

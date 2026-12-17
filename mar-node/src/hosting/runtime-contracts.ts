@@ -113,7 +113,6 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   readonly notify?: Parameters<
     typeof import('../runner/mar-agent/conversation-automation-tools.js').conversationAutomationTools
   >[2];
-  readonly workWake?: import('@myagentroam/protocol').WorkWake;
   readonly marpa?: boolean;
   readonly automationTool?: Parameters<
     typeof import('../runner/mar-agent/conversation-automation-tools.js').conversationAutomationTools

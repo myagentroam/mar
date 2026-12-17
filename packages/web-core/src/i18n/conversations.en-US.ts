@@ -34,7 +34,7 @@ export const conversationsEnUS = {
     chooseTemplate: 'Choose environment',
     chooseTemplateLabel: 'Choose environment:',
     chooseTemplateHint:
-      'Choose an environment, then send a message or attachment to start the conversation.',
+      'Check the environment, then send a message or attachment to start the conversation.',
     singleTemplatePreselected: 'Only environment preselected',
     noTemplates: 'No environments are currently available.',
     noTemplateSelected: 'No environment selected',
