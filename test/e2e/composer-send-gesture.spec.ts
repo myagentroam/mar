@@ -461,9 +461,14 @@ test('Hosted queued feedback stays with the submitting chat', async ({ page }) =
     await page.locator('textarea.composer-input').fill('Queue this');
     await page.getByRole('button', { name: 'Send', exact: true }).tap();
     await expect(page.getByRole('status', { name: 'Submitted intents' })).toHaveText('SEND');
-    const feedback = page.getByText('Queued', { exact: true });
-    if (switchChat) expect(await feedback.count()).toBe(0);
-    else await expect(feedback).toBeVisible();
+    const feedback = page.locator('[data-queue-item-id="item-a"]');
+    if (switchChat) {
+      await expect(feedback).toHaveCount(0);
+      await expect(page.getByText('Queued', { exact: true })).toHaveCount(0);
+    } else {
+      await expect(feedback).toBeVisible();
+      await expect(feedback).toContainText('Queue this');
+    }
   }
 });
 test('Hosted startup offers normal send before the active Run can steer', async ({ page }) => {

@@ -191,6 +191,8 @@ export const conversationsEnUS = {
       'First-message submission paused. Submitted creation or uploads were not cancelled. Return to conversation history to continue.',
     firstMessageWatchRequired:
       'Wait for the conversation connection to recover, then send the draft again.',
+    attachmentUploadPaused:
+      'The connection changed before upload. Retry the attachment after reconnecting.',
     retryAttachment: 'Retry',
     retryAttachmentNamed: 'Upload attachment “{name}” again',
     removeAttachment: 'Remove attachment “{name}”',

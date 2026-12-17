@@ -172,6 +172,7 @@ export const conversationsZhCN = {
     firstMessagePaused: '首条消息草稿已保留。返回“新建对话”后可继续发送。',
     firstMessageDisposed: '首发已暂停；已提交的创建或上传不会撤销。返回对话历史可继续处理。',
     firstMessageWatchRequired: '等待对话连接恢复后，请再次发送草稿。',
+    attachmentUploadPaused: '连接已变化，附件未上传。请在连接恢复后重试。',
     retryAttachment: '重试',
     retryAttachmentNamed: '重新上传附件“{name}”',
     removeAttachment: '移除附件“{name}”',

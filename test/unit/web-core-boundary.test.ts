@@ -212,12 +212,22 @@ describe('single shared Web implementation', () => {
       expect(existsSync(`ee/web/src/${file}.ts`)).toBe(false);
       expect(manifest.exports[`./${entry}`]).toBe(`./src/${file}.ts`);
     }
-    for (const [file, prefix] of [
-      ['packages/web-core/src/view/workbench/WorkspaceSessionPane.vue', '../conversation/'],
-      [`${root}/src/view/conversation/ConversationWorkspacePage.vue`, './']
+    const window = read(`${root}/src/view/conversation/ConversationWindow.vue`);
+    expect(window).toContain('./ConversationTimeline.vue');
+    expect(window).toContain('./ConversationScroll.vue');
+    expect(window).not.toContain('ConversationHeader');
+    expect(read(`${root}/src/view/conversation/ConversationWorkspacePage.vue`)).toContain(
+      '<ConversationMessageComposer'
+    );
+    for (const adapter of [
+      'workbench/WorkspaceSessionPane',
+      'conversation/ConversationMessageComposer'
     ]) {
-      expect(read(file!)).toContain(`${prefix}ConversationTimeline.vue`);
-      expect(read(file!)).toContain(`${prefix}ConversationScroll.vue`);
+      const source = read(`${root}/src/view/${adapter}.vue`);
+      expect(source).toContain('<ConversationWindow');
+      expect(source).not.toMatch(
+        /<(ConversationTimeline|ConversationScroll|ConversationComposer)\b/u
+      );
     }
     expect(read(`${root}/src/util/workbench-presentation.ts`)).toContain(
       "export { absoluteMessageTime } from './conversation-presentation.js'"
@@ -345,12 +355,16 @@ describe('single shared Web implementation', () => {
     for (const name of components) {
       expect(existsSync(`ee/web/src/view/composer/${name}.vue`)).toBe(false);
       expect(manifest.exports[`./${name}.vue`]).toBe(`./src/view/composer/${name}.vue`);
-      expect(pane).toContain(`../composer/${name}.vue`);
+      const owner =
+        name === 'ConversationComposer'
+          ? read(`${root}/src/view/conversation/ConversationWindow.vue`)
+          : pane;
+      expect(owner).toContain(`../composer/${name}.vue`);
       const source = read(`${root}/src/view/composer/${name}.vue`);
       expect(source).not.toMatch(/PageController|fetch\(|new WebSocket|from ['"]@\//u);
     }
     expect(read(`${root}/src/view/conversation/ConversationMessageComposer.vue`)).toContain(
-      '../composer/ConversationComposer.vue'
+      './ConversationWindow.vue'
     );
   });
 

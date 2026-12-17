@@ -4410,7 +4410,10 @@ test('Switching from a paginated session to a new draft hides history backfill',
   await expect(historyTrigger).toBeVisible();
   await expect(historyTrigger.locator('button')).toHaveCount(0);
 
-  await page.getByRole('button', { name: '新建会话', exact: true }).click();
+  await page
+    .getByLabel('工作区会话', { exact: true })
+    .getByRole('button', { name: '新建会话', exact: true })
+    .click();
 
   await expect(page.getByRole('heading', { name: '新建会话' })).toBeVisible();
   await expect(historyTrigger).toHaveCount(0);

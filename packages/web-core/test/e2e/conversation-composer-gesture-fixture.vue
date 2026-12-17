@@ -30,6 +30,7 @@ const snapshot = shallowRef({
     idleComposer || new URL(location.href).searchParams.has('starting')
       ? undefined
       : { id: 'run-a', status: 'RUNNING', startedAt: Date.now() },
+  queue: { version: 0, paused: false, items: [] as { queueItemId: string; content: string }[] },
   models: [{ id: 'model-a', name: 'Default model' }]
 });
 const workspace = {
@@ -43,12 +44,24 @@ const workspace = {
   watchReady: ref(true),
   messageSubmitting: ref(false),
   messageSubmissionContext: ref(conversationSubmissionContext('node-a', 'conversation-a')),
-  sendMessage: async (message: { deliveryIntent?: string }) => {
+  sendMessage: async (message: { deliveryIntent?: string; prompt: string }) => {
     intents.value.push(message.deliveryIntent ?? 'SEND');
+    // Watch may publish the original queue before the send acknowledgment arrives.
+    if (!idleComposer && message.deliveryIntent === 'SEND') {
+      snapshot.value = {
+        ...snapshot.value,
+        queue: {
+          version: 1,
+          paused: false,
+          items: [{ queueItemId: 'item-a', content: message.prompt }]
+        }
+      };
+    }
     if (new URL(location.href).searchParams.has('switch-on-send')) {
       workspace.selectedConversationId.value = 'conversation-b';
       snapshot.value = {
         ...snapshot.value,
+        queue: { version: 0, paused: false, items: [] },
         conversation: { ...snapshot.value.conversation, id: 'conversation-b' }
       };
     }

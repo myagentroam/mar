@@ -74,9 +74,8 @@ import '../session/session-list-title.css';
 import { errorMessage, filePreviewErrorSummary } from '../../util/error-presentation.js';
 import { isMarkdownFile } from '../../util/file-preview.js';
 import { conversationTitle } from '../../util/conversation-title.js';
-import ConversationScroll from './ConversationScroll.vue';
+import type { WindowHistory, WindowTimeline } from './ConversationWindow.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
-import ConversationTimeline from './ConversationTimeline.vue';
 import ToolChangeReviewWindow from '../workspace/ToolChangeReviewWindow.vue';
 import { createToolChangeReviewService } from '../../service/tool-change-review-service.js';
 import type { FileChangeEntry } from '../../util/conversation-presentation.js';
@@ -297,6 +296,12 @@ const waitingForSnapshot = computed(
     (props.workspace.watchLoading.value ||
       (props.workspace.watchFailureCode.value === undefined &&
         (openingConversationKey.value !== undefined || props.restoringRoute)))
+);
+const selectedConversationKey = computed(() =>
+  conversationKey({
+    nodeId: props.workspace.selectedNodeId.value ?? '',
+    id: props.workspace.selectedConversationId.value ?? ''
+  })
 );
 const conversationLoadFailed = computed(
   () =>
@@ -541,14 +546,17 @@ const draftProjectUnavailable = computed(() => {
     (projectId !== null && props.workspace.isProjectDeleted(projectId))
   );
 });
-const interactionReady = computed(() => {
+// Cached content can accept local text without admitting actions against an unconfirmed Watch.
+const draftEditable = computed(() => {
   const conversation = props.workspace.snapshot.value?.conversation;
   return (
-    props.workspace.watchFailureCode.value === undefined &&
+    props.connected !== false &&
+    !conversationLoadFailed.value &&
     conversation !== undefined &&
     conversation.status === 'ACTIVE'
   );
 });
+const interactionReady = computed(() => draftEditable.value && props.workspace.watchReady.value);
 const historyEnabled = computed(
   () =>
     interactionReady.value &&
@@ -569,7 +577,7 @@ const readonlyVisible = computed(() => {
   if (props.workspace.selectedConversationId.value === undefined || draftingNewConversation.value)
     return false;
   if (props.workspace.watchFailureCode.value !== undefined) return true;
-  return props.workspace.snapshot.value !== undefined && !interactionReady.value;
+  return props.workspace.snapshot.value !== undefined && !draftEditable.value;
 });
 const readonlyReason = computed(() => {
   if (props.workspace.watchFailureCode.value !== undefined) {
@@ -605,10 +613,6 @@ async function decideApproval(
   }
 }
 const timelineTurns = computed(() => props.workspace.turns.value);
-const selectedConversationKey = computed(
-  () =>
-    `${props.workspace.selectedNodeId.value ?? ''}:${props.workspace.selectedConversationId.value ?? ''}`
-);
 const conversationScrollService = createConversationScrollService();
 const conversationImages = createConversationImageService(props.workspace.selectedNodeId, {
   sourceUrl: ({ nodeId, runId, imageSelector }) => {
@@ -852,15 +856,16 @@ async function openConversation(
   if (openingConversationKey.value === key) return;
   const sequence = ++openingConversationSequence;
   openingConversationKey.value = key;
-  openingFailure.value = undefined;
+  // Keep the inline error mounted during an explicit retry, even with a cached timeline.
+  if (openingFailure.value?.key !== key) openingFailure.value = undefined;
   entry.suspend();
   draftingNewConversation.value = false;
   if (closePanels) closeMobilePanels();
   try {
     await props.selectConversation(conversation);
+    if (sequence === openingConversationSequence) openingFailure.value = undefined;
   } catch (error) {
-    if (sequence === openingConversationSequence)
-      openingFailure.value = { key: `${conversation.nodeId}:${conversation.id}`, error };
+    if (sequence === openingConversationSequence) openingFailure.value = { key, error };
   } finally {
     if (sequence === openingConversationSequence) openingConversationKey.value = undefined;
   }
@@ -1267,11 +1272,19 @@ async function uploadRelatedFiles(selectedFiles: Iterable<File>): Promise<void> 
   if (!filesWritable.value || uploadingDroppedFiles.value) return;
   const files = Array.from(selectedFiles);
   if (files.length === 0) return;
+  // Each file starts a separate write against the current selection. Never carry the
+  // remainder of a batch into a replacement conversation or Watch.
+  const epoch = fileSelectionEpoch;
+  const watchId = props.workspace.selectedWatchId();
+  const current = () =>
+    epoch === fileSelectionEpoch &&
+    !relatedFilesController.signal.aborted &&
+    watchId === props.workspace.selectedWatchId();
   uploadingDroppedFiles.value = true;
   let uploaded = 0;
   try {
     for (const file of files) {
-      if (relatedFilesController.signal.aborted) break;
+      if (!current() || !filesWritable.value) break;
       try {
         await props.workspace.uploadFile(
           file,
@@ -1281,7 +1294,7 @@ async function uploadRelatedFiles(selectedFiles: Iterable<File>): Promise<void> 
         );
         uploaded += 1;
       } catch (error) {
-        if (relatedFilesController.signal.aborted) break;
+        if (!current()) break;
         showMessage(
           translate('conversations.fileUploadFailed', {
             name: file.name,
@@ -1293,9 +1306,9 @@ async function uploadRelatedFiles(selectedFiles: Iterable<File>): Promise<void> 
       }
     }
   } finally {
-    uploadingDroppedFiles.value = false;
+    if (epoch === fileSelectionEpoch) uploadingDroppedFiles.value = false;
   }
-  if (uploaded > 0 && !relatedFilesController.signal.aborted)
+  if (uploaded > 0 && current())
     showMessage(
       translate('conversations.filesUploaded', {
         count: uploaded
@@ -1533,6 +1546,7 @@ watch(
   selectedConversationKey,
   () => {
     fileSelectionEpoch++;
+    uploadingDroppedFiles.value = false;
     deletingFiles.value = false;
     refreshingFiles.value = false;
     closePreview();
@@ -1606,6 +1620,60 @@ onBeforeUnmount(() => {
   relatedFilesController.abort();
   conversationResizeObserver?.disconnect();
   filePreview.dispose();
+});
+const history = computed<WindowHistory>(() => {
+  const { workspace } = props;
+  return {
+    contextKey: selectedConversationKey.value,
+    historyPruned: workspace.historyPruned.value,
+    hasOlder: workspace.historyNextCursor.value !== null,
+    initialLoadFailed: conversationLoadFailed.value,
+    initialError: conversationLoadError.value,
+    loadingOlder: workspace.loadingOlderHistory.value,
+    olderError:
+      workspace.olderHistoryError.value === undefined
+        ? ''
+        : conversationErrorMessage(workspace.olderHistoryError.value),
+    hasTurns: timelineTurns.value.length > 0,
+    following: conversationScrollService.following.value,
+    emptyPrompt: draftEditable.value && !workspace.snapshot.value?.run ? 'conversation' : undefined,
+    onScrollElement: setConversationScrollElement,
+    onScroll: handleConversationScroll,
+    onScrollIntent: conversationScrollService.stopFollowing,
+    onLoadOlder: loadOlderConversationHistory,
+    onReload: retryConversation,
+    onLatest: conversationScrollService.jumpToLatest
+  };
+});
+const timeline = computed<WindowTimeline | undefined>(() => {
+  const snapshot = props.workspace.snapshot.value;
+  if (!snapshot) return;
+  return {
+    runs: snapshot.run ? [snapshot.run] : [],
+    turns: timelineTurns.value,
+    workspaceRoot: undefined,
+    loading: historyPending.value || !!deciding.value,
+    onDecideApproval: decideApproval,
+    initialRenderVersion: 0,
+    captureRenderAnchor: conversationScrollService.captureRenderAnchor,
+    imageAttachments: conversationImages.attachments,
+    imageResourceUrl: markdownResourceUrl,
+    userInputQuestions: () => [],
+    userInputAnswer: () => '',
+    userInputSubmitted: () => false,
+    planContinuation: undefined,
+    nodeReady: interactionReady.value,
+    toolChangeEnabled: toolChangeEnabled.value,
+    rewindEnabled: historyEnabled.value && snapshot.template.available,
+    rollbackEnabled: historyEnabled.value,
+    onRewind: (turn, item) => changeHistory('fork', turn, item),
+    onRollback: (turn, item) => changeHistory('rollback', turn, item),
+    onCopy: copyMessage,
+    onOpenImage: conversationImages.open,
+    onImageUnavailable: conversationImages.markUnavailable,
+    onOpenFile: openLinkedFile,
+    onOpenFileChange: openFileChange
+  };
 });
 </script>
 
@@ -2379,78 +2447,20 @@ onBeforeUnmount(() => {
           @started="firstMessageStarted"
         />
       </section>
-      <template v-else-if="workspace.selectedConversationId.value !== undefined">
-        <ConversationScroll
-          class="conversation-timeline-scroll"
-          :context-key="selectedConversationKey"
-          :history-pruned="workspace.historyPruned.value"
-          :has-older="workspace.historyNextCursor.value !== null"
-          :loading-initial="waitingForSnapshot"
-          :initial-sync-pending="waitingForSnapshot"
-          :initial-load-failed="conversationLoadFailed"
-          :initial-error="conversationLoadError"
-          :loading-older="workspace.loadingOlderHistory.value"
-          :older-error="
-            workspace.olderHistoryError.value === undefined
-              ? ''
-              : conversationErrorMessage(workspace.olderHistoryError.value)
-          "
-          :has-turns="timelineTurns.length > 0"
-          :following="conversationScrollService.following.value"
-          :empty-prompt="
-            interactionReady && !workspace.snapshot.value?.run ? 'conversation' : undefined
-          "
-          @scroll-element="setConversationScrollElement"
-          @scroll="handleConversationScroll"
-          @scroll-intent="conversationScrollService.stopFollowing"
-          @load-older="loadOlderConversationHistory"
-          @reload="retryConversation"
-          @latest="conversationScrollService.jumpToLatest"
-        >
-          <ConversationTimeline
-            :quote-target="composer?.quoteTarget"
-            v-if="workspace.snapshot.value !== undefined"
-            :runs="workspace.snapshot.value?.run ? [workspace.snapshot.value.run] : []"
-            :turns="timelineTurns"
-            :workspace-root="undefined"
-            :loading="historyPending || !!deciding"
-            @decide-approval="decideApproval"
-            :initializing="openingConversationKey !== undefined"
-            :initial-render-version="0"
-            :capture-render-anchor="conversationScrollService.captureRenderAnchor"
-            :image-attachments="conversationImages.attachments"
-            :image-resource-url="markdownResourceUrl"
-            :user-input-questions="() => []"
-            :user-input-answer="() => ''"
-            :user-input-submitted="() => false"
-            :plan-continuation="undefined"
-            :node-ready="interactionReady"
-            :synchronized="connected !== false && workspace.watchReady.value"
-            :tool-change-enabled="toolChangeEnabled"
-            hosted
-            :rewind-enabled="historyEnabled && workspace.snapshot.value.template.available"
-            @rewind="(turn, item) => changeHistory('fork', turn, item)"
-            :rollback-enabled="historyEnabled"
-            @copy="copyMessage"
-            @rollback="(turn, item) => changeHistory('rollback', turn, item)"
-            @open-image="conversationImages.open"
-            @image-unavailable="conversationImages.markUnavailable"
-            @open-file="openLinkedFile"
-            @open-file-change="openFileChange"
-          />
-        </ConversationScroll>
-        <ConversationMessageComposer
-          v-if="workspace.snapshot.value !== undefined"
-          :connected="connected"
-          ref="composer"
-          :key="selectedConversationKey"
-          :workspace="workspace"
-          :mobile-viewport="mobileViewport"
-          :readonly="!interactionReady || historyPending"
-          :readonly-reason="readonlyReason"
-          :template-change-blocked="historyPending || uploadingDroppedFiles"
-        />
-      </template>
+      <ConversationMessageComposer
+        v-else-if="workspace.selectedConversationId.value !== undefined"
+        :history="history"
+        :timeline="timeline"
+        :pending="waitingForSnapshot"
+        :connected="connected"
+        ref="composer"
+        :key="selectedConversationKey"
+        :workspace="workspace"
+        :mobile-viewport="mobileViewport"
+        :readonly="!draftEditable || historyPending"
+        :readonly-reason="readonlyReason"
+        :template-change-blocked="historyPending || uploadingDroppedFiles"
+      />
     </main>
 
     <aside
@@ -2482,6 +2492,7 @@ onBeforeUnmount(() => {
       </header>
       <template v-if="selectedSummary !== undefined">
         <input
+          :key="selectedConversationKey"
           ref="relatedFilesInput"
           class="related-files-input"
           type="file"
@@ -2864,26 +2875,6 @@ p.history-empty-text {
   margin: 10px 14px 0;
 }
 
-.conversation-timeline-scroll {
-  min-height: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-}
-
-.conversation-timeline-scroll :deep(.conversation-scroll) {
-  padding-block: 0;
-}
-
-.conversation-timeline-scroll :deep(.conversation-history-control),
-.conversation-timeline-scroll :deep(.conversation-reload:not(.is-centered)),
-.conversation-timeline-scroll :deep(.conversation-loading-initial:not(.is-centered)) {
-  margin-block-start: 0.75rem;
-}
-
-.conversation-timeline-scroll :deep(.conversation-timeline) {
-  padding-block: 18px 30px;
-}
-
 .conversation-empty {
   display: grid;
   min-height: 0;
@@ -3050,10 +3041,6 @@ p.history-empty-text {
     transition:
       transform 0.16s ease,
       visibility 0s;
-  }
-
-  .conversation-timeline-scroll :deep(.conversation-scroll) {
-    padding-block-start: 50px;
   }
 }
 

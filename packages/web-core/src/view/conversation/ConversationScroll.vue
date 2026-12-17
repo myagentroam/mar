@@ -26,7 +26,6 @@ const props = defineProps<{
   readonly loadingNewer?: boolean;
   readonly newerError?: string;
   readonly loadingInitial: boolean;
-  readonly initialSyncPending?: boolean;
   readonly initialLoadFailed: boolean;
   readonly allowPagingOnReadError?: boolean;
   readonly initialError?: string | undefined;
@@ -90,7 +89,6 @@ function scheduleInitialHistoryCheck(): void {
       current === undefined ||
       current.clientHeight === 0 ||
       props.loadingInitial ||
-      props.initialSyncPending ||
       (props.initialLoadFailed && !props.allowPagingOnReadError) ||
       props.loadingOlder ||
       !props.hasTurns
@@ -269,12 +267,6 @@ watch(
         element.value?.focus({ preventScroll: true });
       reloading.value = false;
     }
-  }
-);
-watch(
-  () => props.initialSyncPending,
-  (pending) => {
-    if (pending) initialLayoutChecked = false;
   }
 );
 watch(
