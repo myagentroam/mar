@@ -162,11 +162,14 @@ export function createConversationEntryService(
     if (!active || generation !== expectedGeneration) throw new Error('CONVERSATION_DRAFT_PAUSED');
   }
 
-  // Bind the first-send chain after selection. An upload already started may settle,
-  // but only this draft and Watch may start the next upload or send the message.
-  function bindSubmission(expectedGeneration: number) {
-    const workspace = options.submission!.workspace;
+  async function bindSubmission(snapshot: ConversationSnapshot, expectedGeneration: number) {
+    requireActive(expectedGeneration);
+    const { workspace, select } = options.submission!;
+    // Selection installs its Watch synchronously. Capture it before awaiting the ACK:
+    // a reconnect can publish another ready Watch for the same conversation meanwhile.
+    const opening = sameTarget() ? undefined : select(snapshot);
     const watchId = workspace.selectedWatchId();
+    if (opening) await opening;
     return () => {
       requireActive(expectedGeneration);
       if (!sameTarget() || !workspace.watchReady.value || workspace.selectedWatchId() !== watchId)
@@ -258,9 +261,8 @@ export function createConversationEntryService(
     const expectedGeneration = generation;
     submitting.value = true;
     try {
-      requireActive(expectedGeneration);
-      if (!sameTarget()) await submission.select(target.value);
-      await uploadAttachment(attachment, bindSubmission(expectedGeneration));
+      const requireCurrent = await bindSubmission(target.value, expectedGeneration);
+      await uploadAttachment(attachment, requireCurrent);
     } finally {
       submitting.value = false;
       if (disposed) releaseAttachments();
@@ -295,9 +297,7 @@ export function createConversationEntryService(
         if (!disposed && requestedProject !== null && projectId.value === null)
           submission.onProjectFallback();
       }
-      requireActive(expectedGeneration);
-      if (!sameTarget()) await submission.select(target.value);
-      const requireCurrent = bindSubmission(expectedGeneration);
+      const requireCurrent = await bindSubmission(target.value, expectedGeneration);
       for (const attachment of attachments.value) {
         if (attachment.status !== 'COMPLETED') await uploadAttachment(attachment, requireCurrent);
       }
