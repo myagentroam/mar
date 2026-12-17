@@ -148,46 +148,11 @@ const filter = ref('');
 const loadingDirectory = ref(false);
 const historyList = ref<HTMLElement>();
 const ungroupedScope: ConversationDirectoryScope = { kind: 'ungrouped' };
-const expandedProjectsStorageKey = 'mar.conversations.expanded-project-ids.v1';
-const projectDirectoryExpandedStorageKey = 'mar.conversations.project-directory-expanded.v1';
-const ungroupedExpandedStorageKey = 'mar.conversations.ungrouped-expanded.v1';
-const projectPreferenceStorage = inject(
-  ACCOUNT_STORAGE_KEY,
-  shallowRef(unboundAccountStorage)
-).value;
-function readExpandedPreference(key: string, fallback: boolean): boolean {
-  try {
-    const value = projectPreferenceStorage.getItem(key);
-    return value === null ? fallback : value === 'true';
-  } catch {
-    return fallback;
-  }
-}
-function readExpandedProjects(): Set<string> {
-  try {
-    const parsed: unknown = JSON.parse(
-      projectPreferenceStorage.getItem(expandedProjectsStorageKey) ?? '[]'
-    );
-    return Array.isArray(parsed)
-      ? new Set(parsed.filter((value): value is string => typeof value === 'string'))
-      : new Set();
-  } catch {
-    return new Set();
-  }
-}
-const expandedProjectIds = ref(readExpandedProjects());
-const projectDirectoryExpanded = ref(
-  readExpandedPreference(projectDirectoryExpandedStorageKey, true)
-);
-const ungroupedExpanded = ref(readExpandedPreference(ungroupedExpandedStorageKey, true));
+// Expansion belongs to this history view, not to the account's saved preferences.
+const expandedProjectIds = ref(new Set<string>());
+const projectDirectoryExpanded = ref(true);
+const ungroupedExpanded = ref(true);
 const dropTargetProjectId = ref<string | null>();
-watch(expandedProjectIds, (ids) => {
-  try {
-    projectPreferenceStorage.setItem(expandedProjectsStorageKey, JSON.stringify([...ids]));
-  } catch {
-    // Expanded groups are an account-local convenience only.
-  }
-});
 watch(
   () => [...expandedProjectIds.value].filter((id) => props.workspace.isProjectDeleted(id)),
   (deleted) => {
@@ -198,25 +163,18 @@ watch(
   },
   { immediate: true }
 );
-watch(projectDirectoryExpanded, (expanded) => {
-  try {
-    projectPreferenceStorage.setItem(projectDirectoryExpandedStorageKey, String(expanded));
-  } catch {
-    // Expanded groups are an account-local convenience only.
-  }
-});
-watch(ungroupedExpanded, (expanded) => {
-  try {
-    projectPreferenceStorage.setItem(ungroupedExpandedStorageKey, String(expanded));
-  } catch {
-    // Expanded groups are an account-local convenience only.
-  }
-});
 function projectScope(projectId: string): ConversationDirectoryScope {
   return { kind: 'project', projectId };
 }
 function projectExpanded(projectId: string): boolean {
   return expandedProjectIds.value.has(projectId);
+}
+function expandHistoryBranch(projectId: string | null): void {
+  if (projectId === null) ungroupedExpanded.value = true;
+  else if (!props.workspace.isProjectDeleted(projectId)) {
+    projectDirectoryExpanded.value = true;
+    if (!projectExpanded(projectId)) setProjectExpanded(projectId, true);
+  }
 }
 function setProjectExpanded(projectId: string, expanded: boolean): void {
   const next = new Set(expandedProjectIds.value);
@@ -347,7 +305,7 @@ const hoveredConversationKey = ref<string>();
 const focusedConversationKey = ref<string>();
 const draftingNewConversation = ref(false);
 const entry = createConversationEntryService(props.request, {
-  storage: projectPreferenceStorage,
+  storage: inject(ACCOUNT_STORAGE_KEY, shallowRef(unboundAccountStorage)).value,
   submission: {
     workspace: props.workspace,
     onProjectFallback: () => showMessage(translate('conversations.projectFallback'), 'warning'),
@@ -392,6 +350,33 @@ const assistantVisible = computed(() => {
       (assistant.value && conversationTitle(assistant.value).toLocaleLowerCase().includes(query)))
   );
 });
+const selectedSummary = computed(
+  () =>
+    props.workspace.snapshot.value?.conversation ??
+    (props.workspace.selectedNodeId.value === undefined ||
+    props.workspace.selectedConversationId.value === undefined
+      ? undefined
+      : props.workspace.findConversation(
+          props.workspace.selectedNodeId.value,
+          props.workspace.selectedConversationId.value
+        ))
+);
+// A located selection can precede its directory page. Keep it out of the page's keys and cursor.
+const selectedHistoryItem = computed(() => {
+  const item = selectedSummary.value;
+  return item && !isAssistant(item) ? item : undefined;
+});
+function historyItems(scope: ConversationDirectoryScope): readonly Conversation[] {
+  const items = props.workspace.directoryItems(scope).filter((item) => !isAssistant(item));
+  const selected = selectedHistoryItem.value;
+  if (
+    selected &&
+    selected.projectId === (scope.kind === 'project' ? scope.projectId : null) &&
+    !items.some((item) => conversationKey(item) === conversationKey(selected))
+  )
+    items.push(selected);
+  return items;
+}
 const historySections = computed<readonly ConversationHistorySection[]>(() => {
   const query = filter.value.trim().toLocaleLowerCase();
   if (query !== '') {
@@ -430,8 +415,14 @@ const historySections = computed<readonly ConversationHistorySection[]>(() => {
     });
   }
   const sections: ConversationHistorySection[] = [];
-  if (projectDirectoryExpanded.value)
-    for (const project of props.workspace.projects.value) {
+  const selected = selectedHistoryItem.value;
+  if (projectDirectoryExpanded.value) {
+    const projects = props.workspace.projects.value;
+    const located = selected?.projectId
+      ? props.workspace.findProject(selected.projectId)
+      : undefined;
+    const includeLocated = located && !projects.some((project) => project.id === located.id);
+    for (const project of includeLocated ? [...projects, located] : projects) {
       const expanded = projectExpanded(project.id);
       const scope = projectScope(project.id);
       const range = expanded
@@ -441,11 +432,12 @@ const historySections = computed<readonly ConversationHistorySection[]>(() => {
         key: conversationDirectoryScopeKey(scope),
         scope,
         project,
-        items: expanded && range ? props.workspace.directoryItems(scope) : [],
+        items: expanded ? historyItems(scope) : [],
         expanded,
         ...(range === undefined ? {} : { range })
       });
     }
+  }
   if (showUngrouped.value) {
     const expanded = ungroupedExpanded.value;
     const range = expanded
@@ -454,12 +446,17 @@ const historySections = computed<readonly ConversationHistorySection[]>(() => {
     sections.push({
       key: conversationDirectoryScopeKey(ungroupedScope),
       scope: ungroupedScope,
-      items:
-        expanded && range
-          ? props.workspace.directoryItems(ungroupedScope).filter((item) => !isAssistant(item))
-          : [],
+      items: expanded ? historyItems(ungroupedScope) : [],
       expanded,
       ...(range === undefined ? {} : { range })
+    });
+  } else if (selected?.projectId === null) {
+    // Show only the selection until project pagination reaches the ungrouped list.
+    sections.push({
+      key: conversationDirectoryScopeKey(ungroupedScope),
+      scope: ungroupedScope,
+      items: ungroupedExpanded.value ? [selected] : [],
+      expanded: ungroupedExpanded.value
     });
   }
   return sections;
@@ -515,17 +512,6 @@ const directoryFirstRead = computed(
     !assistantVisible.value &&
     !props.workspace.projectsLoaded.value &&
     !ungroupedRange.value?.loaded
-);
-const selectedSummary = computed(
-  () =>
-    props.workspace.snapshot.value?.conversation ??
-    (props.workspace.selectedNodeId.value === undefined ||
-    props.workspace.selectedConversationId.value === undefined
-      ? undefined
-      : props.workspace.findConversation(
-          props.workspace.selectedNodeId.value,
-          props.workspace.selectedConversationId.value
-        ))
 );
 const draftProject = computed(() => {
   const projectId = entry.projectId.value;
@@ -820,10 +806,7 @@ function beginNewConversation(projectId: string | null = null): void {
     showMessage(conversationErrorMessage(error), 'error', error);
     return;
   }
-  if (projectId !== null) {
-    projectDirectoryExpanded.value = true;
-    setProjectExpanded(projectId, true);
-  }
+  if (projectId !== null) expandHistoryBranch(projectId);
   entry.resume();
   draftingNewConversation.value = true;
   props.clearConversation();
@@ -890,11 +873,7 @@ async function moveConversationToProject(
   mutatingConversationKey.value = key;
   try {
     await props.workspace.updateMetadata({ projectId }, conversation.nodeId, conversation.id);
-    if (projectId === null) ungroupedExpanded.value = true;
-    else if (!props.workspace.isProjectDeleted(projectId)) {
-      projectDirectoryExpanded.value = true;
-      setProjectExpanded(projectId, true);
-    }
+    expandHistoryBranch(projectId);
     scheduleVisibleDirectoryRefresh();
     showMessage(translate('conversations.movedToProject'), 'success');
   } catch (error) {
@@ -1073,6 +1052,8 @@ function clearConversationFocus(event: FocusEvent): void {
 }
 
 function openConversationFromList(conversation: Conversation): void {
+  // Search can expose the current chat even when its normal branch is collapsed.
+  if (!isAssistant(conversation)) expandHistoryBranch(conversation.projectId);
   void openConversation(conversation);
 }
 
@@ -1453,6 +1434,14 @@ watch(
   },
   { flush: 'sync' }
 );
+// Watch identity and membership only: a manual collapse survives activity and title updates.
+watch(
+  [selectedConversationKey, () => selectedHistoryItem.value?.projectId],
+  ([, projectId]) => {
+    if (projectId !== undefined) expandHistoryBranch(projectId);
+  },
+  { immediate: true }
+);
 watch(selectedConversationKey, toolReview.clear);
 watch(timelineTurns, (turns) => conversationImages.retain(turns), { immediate: true });
 watch(selectedConversationKey, () => {
@@ -1663,7 +1652,7 @@ onBeforeUnmount(() => {
                 workspace.projectsLoaded.value &&
                 !workspace.projectsStale.value &&
                 !workspace.projectsError.value &&
-                workspace.projects.value.length === 0 &&
+                group.sections.length === 0 &&
                 !filter.trim()
               "
               class="history-empty-text"

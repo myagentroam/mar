@@ -133,7 +133,7 @@ A project is a private group that syncs across your devices. Conversations in it
 2. Hover over the project row or focus it with the keyboard to reveal **New chat** and **…**. Both are always visible on touchscreens. Select the **New chat** bubble with a plus on the project row to start a conversation there. The **New chat** button beside **Chats** starts one outside any project. In both cases, send the first message to create the conversation.
 3. To file an existing conversation, use **… → Move to project**. Choose **Remove from project** to return it to the list below the projects. On desktop, you can also drag it to another project.
 
-When no chat is selected, the newest chat opens, whether it belongs to a project or not. Its project stays collapsed.
+When no chat is selected, the newest chat opens. Opening a chat in a project expands **Projects** and the project itself. Opening an ungrouped chat expands **Chats**. Reloading the page reveals the current chat’s group again without restoring which groups you manually expanded or collapsed.
 
 Projects appear above chats outside projects. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned items appear in creation order, newest first. Replies don’t change that order.
 
