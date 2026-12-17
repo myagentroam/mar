@@ -2595,11 +2595,18 @@ onBeforeUnmount(() => {
 
 .history-empty-text {
   margin: 0;
-  padding: 8px 12px;
+  padding: 6px 10px;
+  text-wrap: pretty;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   line-height: 1.6;
   text-align: center;
+}
+
+p.history-empty-text {
+  /* Include the row border so empty groups align with their first item. */
+  padding-inline-start: calc(11px + var(--history-item-indent, 0px));
+  text-align: start;
 }
 
 .history-list article {
@@ -2608,7 +2615,7 @@ onBeforeUnmount(() => {
   align-items: center;
   border: 1px solid transparent;
   border-radius: 8px;
-  margin: 2px 0;
+  margin: 1px 0;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -2631,10 +2638,11 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
   flex: 1 1 auto;
-  gap: 5px;
+  gap: 3px;
   border: 0;
   background: transparent;
-  padding: 9px 10px;
+  padding: 6px 10px;
+  padding-inline-start: calc(10px + var(--history-item-indent, 0px));
   text-align: left;
   cursor: pointer;
 }

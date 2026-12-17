@@ -705,6 +705,11 @@ for (const theme of ['daylight', 'dark']) {
     const row = history.locator('.conversation-project-group article');
     await row.hover();
     const normal = history.locator('.conversation-ungrouped-group article').first();
+    const projectTitle = row.locator('.history-title-row');
+    const normalTitle = normal.locator('.history-title-row');
+    expect((await projectTitle.boundingBox())!.x - (await normalTitle.boundingBox())!.x).toBe(16);
+    await expect(row.locator('.history-open')).toHaveCSS('row-gap', '3px');
+    await expect(normal.locator('.history-open')).toHaveCSS('padding-block-start', '6px');
     expect((await row.boundingBox())!.x).toBe((await normal.boundingBox())!.x);
     expect((await row.boundingBox())!.width).toBe((await normal.boundingBox())!.width);
     await expect(row).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
