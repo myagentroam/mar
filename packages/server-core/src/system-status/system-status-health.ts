@@ -17,20 +17,30 @@ export interface SystemStatusCondition {
 export type SystemStatusGauges = Record<string, number>;
 
 function slice() {
-  return { success: 0, failure: 0, partial: 0, firstFailures: 0, tail: 0, triggered: false };
+  return {
+    success: 0,
+    failure: 0,
+    partial: 0,
+    firstFailures: 0,
+    tail: 0,
+    triggered: false,
+    sampledAt: undefined as number | undefined,
+    startsIssue: false
+  };
 }
 
 /** Signed suffixes preserve order across the rolling boundary without retaining samples. */
 export class SystemStatusRequestWindow {
   private readonly completed: ReturnType<typeof slice>[] = [];
   private active = slice();
-  observed = false;
+  observedAt: number | undefined;
   condition: SystemStatusCondition = { state: 'unknown' };
   constructor(private readonly ordered: boolean) {}
-  add(outcome: SystemStatusOutcome, count: number) {
+  add(outcome: SystemStatusOutcome, count: number, at: number) {
     if (!count || outcome === 'unknown' || outcome === 'skip') return;
     const bucket = this.active;
     bucket[outcome] += count;
+    bucket.sampledAt = at;
     if (!this.ordered || outcome === 'partial') return;
     if (outcome === 'failure' && !bucket.success) bucket.firstFailures++;
     bucket.tail =
@@ -39,7 +49,7 @@ export class SystemStatusRequestWindow {
   }
   finish() {
     const fresh = this.active;
-    this.observed = fresh.failure + fresh.success + fresh.partial > 0;
+    this.observedAt = fresh.sampledAt;
     this.completed.push(fresh);
     this.active = slice();
     if (this.completed.length > 15) this.completed.shift();
@@ -58,12 +68,15 @@ export class SystemStatusRequestWindow {
       if (item.tail === item.success + item.failure) streak = Math.max(0, streak) + item.tail;
       else if (-item.tail === item.success + item.failure) streak = Math.min(0, streak) + item.tail;
       else streak = item.tail;
+      // Only later minutes can prove recovery. Keep any trailing failures for escalation.
+      if (item.startsIssue) streak = Math.min(0, streak);
     }
     const n = ok + bad;
     if (n + partial === 0) {
       this.condition = { state: 'unknown' };
       return;
     }
+    const previousIssue = this.condition.issue;
     if (triggered || (!this.ordered && fresh.failure > 0 && n >= 20 && ok === 0)) {
       this.condition = { state: 'failed', issue: 'errors' };
     } else if (fresh.failure + fresh.success > 0 && n >= 20 && bad / n >= 0.05) {
@@ -80,6 +93,7 @@ export class SystemStatusRequestWindow {
     ) {
       this.condition = { state: n >= 20 ? 'normal' : 'limited' };
     }
+    fresh.startsIssue = !!this.condition.issue && this.condition.issue !== previousIssue;
   }
 }
 

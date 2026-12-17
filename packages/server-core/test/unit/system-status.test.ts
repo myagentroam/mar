@@ -23,7 +23,7 @@ describe('completed minute status windows', () => {
     m.advance(start + 3 * minute);
     expect(m.current('login').state).toBe('normal');
     expect(m.incidents).toHaveLength(1);
-    expect(m.incidents[0]?.end).toBe(start + 2 * minute);
+    expect(m.incidents[0]?.end).toBe(start + minute);
   });
   it('does not infer a stalled scan while a healthy inference is in flight', () => {
     const m = new SystemStatusMetrics(start);
@@ -125,7 +125,7 @@ it('retains the last observed error time at midnight without painting an idle da
   for (let i = 0; i < 5; i++) m.record('api', 'failure');
   m.advance(start + 2 * minute);
   expect(m.current('api').state).toBe('failed');
-  expect(m.incidents[0]?.last).toBe(start + minute);
+  expect(m.incidents[0]).toMatchObject({ start, last: start });
   expect(m.days().filter((r) => r.key === 'api')).toHaveLength(1);
 });
 
@@ -166,4 +166,41 @@ it('preserves the unobserved tail through a multi-day pause and a failed checkpo
   m.advance(new Date(2027, 2, 16).getTime());
   expect(m.takeDirty()).toEqual([]);
   expect(m.days()).toEqual([]);
+});
+
+it('requires three successes after the completed minute that first signals degradation', () => {
+  const m = new SystemStatusMetrics(start);
+  m.record('api', 'failure');
+  m.advance(start + minute);
+  for (let i = 0; i < 19; i++) m.record('api', 'success');
+  m.advance(start + 2 * minute);
+  expect(m.current('api').state).toBe('degraded');
+  for (let i = 1; i <= 3; i++) {
+    m.record('api', 'success');
+    m.advance(start + (2 + i) * minute);
+    expect(m.current('api').state).toBe(i < 3 ? 'degraded' : 'normal');
+    expect(m.incidents[0]?.end).toBe(i < 3 ? undefined : start + 4 * minute);
+  }
+});
+
+it('keeps trailing failures from the opening minute when a degradation escalates', () => {
+  const m = new SystemStatusMetrics(start);
+  for (let i = 0; i < 19; i++) m.record('api', 'success');
+  m.record('api', 'failure');
+  m.advance(start + minute);
+  expect(m.current('api').state).toBe('degraded');
+  for (let i = 0; i < 4; i++) m.record('api', 'failure');
+  m.advance(start + 2 * minute);
+  expect(m.current('api').state).toBe('failed');
+  expect(m.incidents).toMatchObject([{ peak: 'failed', start }]);
+});
+
+it('links a midnight settlement to the actual pre-midnight request evidence', () => {
+  const m = new SystemStatusMetrics(start);
+  const sample = start + minute - 250;
+  m.advance(sample);
+  for (let i = 0; i < 5; i++) m.record('api', 'failure');
+  m.advance(start + minute);
+  expect(m.days()).toMatchObject([{ day: '2026-12-16', failure: 5, state: 'failed' }]);
+  expect(m.incidents).toMatchObject([{ start: sample, last: sample }]);
 });

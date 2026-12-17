@@ -384,6 +384,43 @@ test('System status restores absolute counts and excludes a restart across midni
       "SELECT status_day FROM system_status_days WHERE status_day='2000-01-01'"
     );
     expect(stale).toEqual([]);
+
+    const live = status();
+    await live.start();
+    try {
+      await pool.query(`INSERT INTO nodes(id,owner_type,owner_user_id,registered_by_user_id,display_name,registered_address,metadata,created_at,updated_at)
+ VALUES ('node-new','PERSONAL',1,1,'New worker','127.0.0.1',JSON_OBJECT(),1,1)`);
+      live.connected('node-new', true);
+      clock += minute;
+      const page = await live.page(7, 1);
+      expect(page.items.find((n) => n.id === 'node-new')?.name).toBe('New worker');
+      await pool.query("UPDATE nodes SET display_name='Renamed worker' WHERE id='node-new'");
+      clock += 20 * minute;
+      live.connected('node-new', false);
+      const renamed = (await live.page(7, 1)).items.find((n) => n.id === 'node-new')!;
+      expect(renamed.name).toBe('Renamed worker');
+      expect(renamed.days.at(-1)).toMatchObject({
+        onlineMs: minute,
+        observedMs: minute,
+        gap: true,
+        disconnects: 1
+      });
+    } finally {
+      await live.close();
+    }
+    const restarted = status();
+    await restarted.start();
+    try {
+      const node = (await restarted.page(7, 1)).items.find((n) => n.id === 'node-new')!;
+      expect(node.days.at(-1)).toMatchObject({
+        onlineMs: minute,
+        observedMs: minute,
+        gap: true,
+        disconnects: 1
+      });
+    } finally {
+      await restarted.close();
+    }
   } finally {
     await pool.end();
     await dropPlaywrightTestDatabase(target);

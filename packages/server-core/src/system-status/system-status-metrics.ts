@@ -148,7 +148,7 @@ export class SystemStatusMetrics implements SystemStatusSink {
       row.lastFailure = this.at;
       if (severity[row.state] < severity.degraded) row.state = 'degraded';
     }
-    if (row.key !== 'workbench') this.windows.get(row.key)?.add(outcome, n);
+    if (row.key !== 'workbench') this.windows.get(row.key)?.add(outcome, n, this.at);
   }
   gapForNode() {
     for (const key of ['compact', 'title'] as const) this.bucket(key).gap = true;
@@ -170,12 +170,14 @@ export class SystemStatusMetrics implements SystemStatusSink {
       }
     }
   }
-  advance(at: number) {
+  /** Return the last reliable observation only when a suspension breaks continuity. */
+  advance(at: number): number | undefined {
     if (at <= this.at) return;
+    const previous = this.at;
     this.at = at;
     if (at < this.cursor + minute) return;
     // A suspended process cannot attest to uninterrupted monitoring. Do not replay idle days.
-    if (at - this.cursor >= 17 * minute) {
+    if (at - previous >= 17 * minute) {
       for (const [key, event] of this.open) {
         event.interrupted = true;
         this.open.delete(key);
@@ -184,7 +186,7 @@ export class SystemStatusMetrics implements SystemStatusSink {
       this.resetWindows();
       this.cursor = floor(at);
       this.switchDay(true);
-      return;
+      return previous;
     }
     while (this.cursor + minute <= at) {
       this.cursor += minute;
@@ -192,7 +194,7 @@ export class SystemStatusMetrics implements SystemStatusSink {
         window.finish();
         const state =
           evaluateProgress(key, this.values.get(key) ?? {}, this.cursor) ?? window.condition;
-        this.update(key, state);
+        this.update(key, state, window.observedAt);
       }
       if (dayOf(this.cursor) !== this.day) this.switchDay(false);
     }
@@ -218,32 +220,30 @@ export class SystemStatusMetrics implements SystemStatusSink {
       this.buckets.delete(date);
     }
   }
-  private update(key: StatusKey, next: SystemStatusCondition) {
+  private update(key: StatusKey, next: SystemStatusCondition, sampledAt?: number) {
     this.conditions.set(key, next);
     const row = this.buckets.get(this.day)?.get(key);
     const requestIssue = next.issue === 'errors' || next.issue === 'partial';
     if (
-      (this.windows.get(key)?.observed ||
-        next.state === 'disabled' ||
-        (next.issue && !requestIssue)) &&
+      (sampledAt !== undefined || next.state === 'disabled' || (next.issue && !requestIssue)) &&
       severity[next.state] > severity[row?.state ?? 'unknown']
     )
       this.bucket(key).state = next.state;
+    // The completed minute can settle at the next midnight. Attribute request
+    // incidents to their evidence, not to the time the window was evaluated.
     let event = this.open.get(key);
+    const requestEvent = event?.reason === 'errors' || event?.reason === 'partial';
     if (event && next.issue !== event.reason) {
-      if (
-        (next.state === 'unknown' && (event.reason === 'errors' || event.reason === 'partial')) ||
-        next.state === 'disabled' ||
-        next.issue
-      )
+      if ((next.state === 'unknown' && requestEvent) || next.state === 'disabled' || next.issue)
         event.interrupted = true;
-      else event.end = this.cursor;
+      else event.end = requestEvent ? (sampledAt ?? this.cursor) : this.cursor;
       this.open.delete(key);
       event = undefined;
     }
     if (!next.issue) return;
     // An idle rolling window is not a new observation of the fault.
-    if (event && requestIssue && !this.windows.get(key)?.observed) return;
+    const evidenceAt = requestIssue ? sampledAt : this.cursor;
+    if (evidenceAt === undefined) return;
     if (!event) {
       const reason = next.issue;
       const recent = this.incidents.find(
@@ -251,14 +251,14 @@ export class SystemStatusMetrics implements SystemStatusSink {
           e.key === key &&
           e.reason === reason &&
           !e.interrupted &&
-          Math.floor(e.last / (5 * minute)) === Math.floor(this.cursor / (5 * minute))
+          Math.floor(e.last / (5 * minute)) === Math.floor(evidenceAt / (5 * minute))
       );
       if (recent) {
         event = recent;
         event.count++;
         delete event.end;
       } else {
-        event = { key, reason, start: this.cursor, last: this.cursor, peak: next.state, count: 1 };
+        event = { key, reason, start: evidenceAt, last: evidenceAt, peak: next.state, count: 1 };
         this.incidents.unshift(event);
         if (this.incidents.length > 500) {
           const index = this.incidents.findLastIndex((e) => e.end !== undefined || !!e.interrupted);
@@ -268,6 +268,6 @@ export class SystemStatusMetrics implements SystemStatusSink {
       this.open.set(key, event);
     }
     if (severity[next.state] > severity[event.peak]) event.peak = next.state;
-    event.last = this.cursor;
+    event.last = evidenceAt;
   }
 }

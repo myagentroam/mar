@@ -407,3 +407,85 @@ it('excludes already settled expired totals while keeping a concurrent disconnec
   expect(values).not.toContain('2026-12-14');
   expect(values).toContain('2026-12-17');
 });
+
+it('excludes a suspended server from online and offline time starting at the last exact observation', async () => {
+  const { pool } = fixture();
+  const minute = 60000;
+  const start = new Date(2026, 11, 17).getTime();
+  let now = start;
+  const status = new SystemStatus(pool, () => now);
+  await status.start();
+  try {
+    status.connected('node-1', true);
+    now += minute + 123;
+    status.record('api', 'success');
+    now += 20 * minute;
+    status.connected('node-1', false);
+    expect((await status.page(7, 1)).items[0]?.days.at(-1)).toMatchObject({
+      onlineMs: minute + 123,
+      observedMs: minute + 123,
+      gap: true,
+      disconnects: 1
+    });
+    expect((await status.detail(7, 'api')).days.at(-1)?.gap).toBe(true);
+    now += minute;
+    await status.summary(7);
+    now += 20 * minute;
+    expect((await status.page(7, 1)).items[0]?.days.at(-1)).toMatchObject({
+      onlineMs: minute + 123,
+      observedMs: 2 * minute + 123,
+      gap: true,
+      disconnects: 1
+    });
+  } finally {
+    await status.close();
+  }
+});
+
+it('excludes a pause across midnight on a node-only read and resumes the same connection', async () => {
+  const { pool } = fixture();
+  const minute = 60000;
+  let now = new Date(2026, 11, 16, 23, 50).getTime();
+  const status = new SystemStatus(pool, () => now);
+  await status.start();
+  try {
+    status.connected('node-1', true);
+    now += minute;
+    await status.page(7, 1);
+    now += 20 * minute;
+    await status.page(7, 1);
+    now += 2 * minute;
+    expect((await status.page(7, 1)).items[0]?.days.slice(-2)).toMatchObject([
+      { onlineMs: minute, observedMs: minute, gap: true, disconnects: 0 },
+      { onlineMs: 2 * minute, observedMs: 2 * minute, gap: true, disconnects: 0 }
+    ]);
+  } finally {
+    await status.close();
+  }
+});
+
+it('reads current names in one query limited to the selected node page', async () => {
+  const { pool, query } = fixture();
+  const store = new SystemStatusStore(pool);
+  const now = Date.now();
+  await store.recover(now);
+  for (let i = 10; i <= 30; i++) store.transition('node-' + i, true, now);
+  query.mockClear();
+  query.mockResolvedValueOnce([
+    [
+      { id: 'node-1', display_name: 'Renamed' },
+      { id: 'node-10', display_name: 'New' }
+    ],
+    []
+  ]);
+  const page = await store.page(1, 1, now);
+  expect(page.items.slice(0, 2).map((item) => item.name)).toEqual(['Renamed', 'New']);
+  expect(query).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining('FROM nodes'),
+    page.items.map((item) => item.id)
+  );
+  expect(page.items).toHaveLength(20);
+  query.mockClear();
+  expect((await store.page(1, 3, now)).items).toEqual([]);
+  expect(query).not.toHaveBeenCalled();
+});

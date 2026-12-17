@@ -3,7 +3,6 @@ import type { NodeStatusDay } from '@myagentroam/protocol';
 
 export interface NodePresenceState {
   readonly id: string;
-  name: string | null;
   enabled: boolean;
   online: boolean;
   changedAt: number;

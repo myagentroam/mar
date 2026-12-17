@@ -59,8 +59,7 @@ export class SystemStatus implements SystemStatusSink, SystemStatusNodeSink {
     this.metrics = new SystemStatusMetrics(now, days, incidents, checkpoint);
     this.lastFlush = now;
     this.timer = setInterval(() => {
-      const at = this.now();
-      this.observe(() => {
+      this.observe((_, at) => {
         if (at - this.lastFlush >= 5 * minute && !this.writing) void this.flush(at);
       });
     }, minute);
@@ -69,16 +68,18 @@ export class SystemStatus implements SystemStatusSink, SystemStatusNodeSink {
   get enabled() {
     return !!this.metrics && !this.stopping;
   }
-  private active(at = this.now()) {
+  private active(at: number) {
     if (!this.enabled) return;
-    this.metrics?.advance(at);
+    const interruptedAt = this.metrics?.advance(at);
+    if (interruptedAt !== undefined) this.store.interrupt(interruptedAt, at);
     return this.metrics;
   }
   // Isolate observer failures at the single production boundary, never in business catch paths.
-  private observe(sample: (metrics: SystemStatusMetrics) => void) {
+  private observe(sample: (metrics: SystemStatusMetrics, at: number) => void) {
     try {
-      const metrics = this.active();
-      if (metrics) sample(metrics);
+      const at = this.now();
+      const metrics = this.active(at);
+      if (metrics) sample(metrics, at);
     } catch {
       clearInterval(this.timer);
       this.metrics = undefined;
@@ -99,13 +100,13 @@ export class SystemStatus implements SystemStatusSink, SystemStatusNodeSink {
     else this.reporting.delete(id);
   }
   connected(id: string, online: boolean) {
-    this.observe((m) => {
+    this.observe((m, at) => {
       if (this.reporting.delete(id)) m.gapForNode();
-      this.store.transition(id, online, this.now());
+      this.store.transition(id, online, at);
     });
   }
   revoke(id: string) {
-    this.observe(() => this.store.setEnabled(id, false, this.now()));
+    this.observe((_, at) => this.store.setEnabled(id, false, at));
   }
   remove(id: string) {
     this.observe(() => this.store.remove(id));
@@ -136,7 +137,7 @@ export class SystemStatus implements SystemStatusSink, SystemStatusNodeSink {
   stop() {
     if (this.stopping) return;
     this.stoppedAt = this.now();
-    this.metrics?.advance(this.stoppedAt);
+    this.active(this.stoppedAt);
     this.stopping = true;
     clearInterval(this.timer);
   }
@@ -261,6 +262,8 @@ export class SystemStatus implements SystemStatusSink, SystemStatusNodeSink {
     };
   }
   page(days: number, page: number): Promise<NodeStatusPage> {
-    return this.store.page(days, page, this.now());
+    const at = this.now();
+    this.active(at);
+    return this.store.page(days, page, at);
   }
 }

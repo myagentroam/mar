@@ -10,7 +10,6 @@ describe('system status node presence intervals', () => {
   it('splits known intervals at server midnight and counts a disconnect once', () => {
     const state: NodePresenceState = {
       id: 'node-1',
-      name: 'Node 1',
       enabled: true,
       online: true,
       changedAt: Date.parse('2026-12-17T23:55:00.000'),
@@ -38,7 +37,6 @@ describe('system status node presence intervals', () => {
   it('clears a closed-day gap when the observed-time denominator is complete', () => {
     const state: NodePresenceState = {
       id: 'node-1',
-      name: 'Node 1',
       enabled: true,
       online: true,
       changedAt: Date.parse('2026-12-17T00:00:00.000'),
@@ -61,7 +59,6 @@ describe('system status node presence intervals', () => {
   it('marks time before monitoring began as a gap, not offline observation', () => {
     const state: NodePresenceState = {
       id: 'node-1',
-      name: null,
       enabled: true,
       online: false,
       changedAt: Date.parse('2026-12-17T12:00:00.000'),
@@ -87,7 +84,6 @@ describe('system status node presence intervals', () => {
       '2026-12-17',
       {
         id: 'node-1',
-        name: null,
         enabled: true,
         online: false,
         changedAt: start,
@@ -112,7 +108,6 @@ it.each([
     const end = start + hours * 3600000;
     const state = {
       id: 'n',
-      name: null,
       enabled: true,
       online: true,
       changedAt: start,

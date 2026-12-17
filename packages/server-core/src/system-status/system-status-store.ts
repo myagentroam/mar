@@ -59,7 +59,6 @@ interface IncidentRow extends RowDataPacket {
 
 interface PresenceRow extends RowDataPacket {
   node_id: string;
-  display_name: string | null;
   enabled: number;
   online: number;
   changed_at: number | string;
@@ -156,7 +155,6 @@ function serializeIncident(incident: StatusIncident): string {
 function serializePresence(state: NodePresenceState): string {
   return JSON.stringify({
     id: state.id,
-    name: state.name,
     enabled: state.enabled,
     online: state.online,
     changedAt: state.changedAt,
@@ -234,10 +232,10 @@ export class SystemStatusStore {
       [MAX_INCIDENTS]
     );
     const [presenceRows] = await this.pool.query<PresenceRow[]>(
-      'SELECT node_id,display_name,enabled,online,changed_at,observed_at FROM system_status_nodes'
+      'SELECT node_id,enabled,online,changed_at,observed_at FROM system_status_nodes'
     );
     const [enabledNodes] = await this.pool.query<NodeRow[]>(
-      'SELECT id,display_name FROM nodes WHERE disabled=0'
+      'SELECT id FROM nodes WHERE disabled=0'
     );
 
     this.daySnapshots.clear();
@@ -278,7 +276,6 @@ export class SystemStatusStore {
     for (const row of presenceRows) {
       const state: NodePresenceState = {
         id: row.node_id,
-        name: row.display_name,
         enabled: Boolean(row.enabled),
         online: Boolean(row.online),
         changedAt: asNumber(row.changed_at),
@@ -293,27 +290,15 @@ export class SystemStatusStore {
     for (const node of enabledNodes) {
       const existing = this.presence.get(node.id);
       if (existing && checkpoint !== null && checkpoint > existing.intervalAt)
-        for (const key of settlePresenceInterval(node.id, existing, checkpoint, this.nodeDays))
-          this.dirtyNodeDays.add(key);
-      const state: NodePresenceState = existing
-        ? {
-            ...existing,
-            name: node.display_name,
-            enabled: true,
-            online: false,
-            changedAt: now,
-            intervalAt: now,
-            version: existing.version + 1
-          }
-        : {
-            id: node.id,
-            name: node.display_name,
-            enabled: true,
-            online: false,
-            changedAt: now,
-            intervalAt: now,
-            version: 0
-          };
+        this.settle(existing, checkpoint);
+      const state: NodePresenceState = {
+        id: node.id,
+        enabled: true,
+        online: false,
+        changedAt: now,
+        intervalAt: now,
+        version: 0
+      };
       this.presence.set(node.id, state);
       this.dirtyPresence.add(node.id);
     }
@@ -491,16 +476,15 @@ export class SystemStatusStore {
       for (const batch of batches(presenceWrites)) {
         const values = batch.flatMap((state) => [
           state.id,
-          state.name,
           Number(state.enabled),
           Number(state.online),
           state.changedAt,
           state.intervalAt
         ]);
-        const placeholders = batch.map(() => '(?,?,?,?,?,?)').join(',');
+        const placeholders = batch.map(() => '(?,?,?,?,?)').join(',');
         await connection.execute(
-          `INSERT INTO system_status_nodes (node_id,display_name,enabled,online,changed_at,observed_at)
-           VALUES ${placeholders} ON DUPLICATE KEY UPDATE display_name=VALUES(display_name),
+          `INSERT INTO system_status_nodes (node_id,enabled,online,changed_at,observed_at)
+           VALUES ${placeholders} ON DUPLICATE KEY UPDATE
            enabled=VALUES(enabled),online=VALUES(online),changed_at=VALUES(changed_at),observed_at=VALUES(observed_at)`,
           values
         );
@@ -600,13 +584,28 @@ export class SystemStatusStore {
     return rows.map(decodeDay);
   }
 
+  private settle(state: NodePresenceState, until: number, disconnected = false) {
+    for (const key of settlePresenceInterval(state.id, state, until, this.nodeDays, disconnected))
+      this.dirtyNodeDays.add(key);
+  }
+
+  /** Leave the unobserved range empty without inventing a disconnect or reconnect. */
+  interrupt(lastObserved: number, resumedAt: number): void {
+    this.currentTime = resumedAt;
+    for (const state of this.presence.values()) {
+      this.settle(state, lastObserved);
+      state.intervalAt = resumedAt;
+      state.version++;
+      this.dirtyPresence.add(state.id);
+    }
+  }
+
   transition(nodeId: string, online: boolean, atMs: number): void {
     this.currentTime = atMs;
     const existing = this.presence.get(nodeId);
     if (!existing && !online) return;
     const state = existing ?? {
       id: nodeId,
-      name: null,
       enabled: true,
       online: false,
       changedAt: atMs,
@@ -615,14 +614,7 @@ export class SystemStatusStore {
     };
     if (state.online === online && state.enabled) return;
     const transitionAt = Math.max(state.intervalAt, atMs);
-    for (const key of settlePresenceInterval(
-      nodeId,
-      state,
-      transitionAt,
-      this.nodeDays,
-      state.enabled && state.online && !online
-    ))
-      this.dirtyNodeDays.add(key);
+    this.settle(state, transitionAt, state.online && !online);
     state.intervalAt = transitionAt;
     state.changedAt = transitionAt;
     state.enabled = true;
@@ -671,6 +663,14 @@ export class SystemStatusStore {
             gap: Boolean(row.gap)
           });
     }
+    // Registration owns display names. Resolve only this page, never cache names on reads.
+    const [nodes] = ids.length
+      ? await this.pool.query<NodeRow[]>(
+          `SELECT id,display_name FROM nodes WHERE id IN (${ids.map(() => '?').join(',')})`,
+          ids
+        )
+      : [[]];
+    const names = new Map(nodes.map((node) => [node.id, node.display_name]));
     const items = selected.map((state) => {
       const history: NodeStatusDay[] = [];
       for (let index = 0; index < count; index++) {
@@ -688,7 +688,7 @@ export class SystemStatusStore {
       }
       return {
         id: state.id,
-        name: state.name ?? state.id,
+        name: names.get(state.id) ?? state.id,
         online: state.online,
         changedAt: state.changedAt,
         days: history
@@ -721,7 +721,6 @@ export class SystemStatusStore {
     if (!state && !enabled) return;
     const current = state ?? {
       id: nodeId,
-      name: null,
       enabled: false,
       online: false,
       changedAt: atMs,
@@ -730,14 +729,7 @@ export class SystemStatusStore {
     };
     if (current.enabled === enabled) return;
     const transitionAt = Math.max(current.intervalAt, atMs);
-    for (const key of settlePresenceInterval(
-      nodeId,
-      current,
-      transitionAt,
-      this.nodeDays,
-      current.enabled && current.online && !enabled
-    ))
-      this.dirtyNodeDays.add(key);
+    this.settle(current, transitionAt, current.online && !enabled);
     current.intervalAt = transitionAt;
     current.changedAt = transitionAt;
     current.enabled = enabled;
