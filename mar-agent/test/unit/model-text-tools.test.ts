@@ -231,7 +231,10 @@ describe('standalone declarative tools', () => {
       ]);
       await expect(
         generateModelText({ ...f.input, ...(kind === 'disabled' ? {} : { tools: [tool] }) })
-      ).rejects.toMatchObject({ code: 'MAR_AGENT_MODEL_PROTOCOL_ERROR' });
+      ).rejects.toMatchObject({
+        code: 'MAR_AGENT_MODEL_PROTOCOL_ERROR',
+        details: { reason: 'INVALID_TOOL_CALL' }
+      });
       expect(f.closed()).toBe(true);
     }
   );

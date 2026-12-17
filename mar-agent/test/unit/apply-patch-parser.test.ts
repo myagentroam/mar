@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalAgentHost } from '../../src/host.js';
-import { AgentError, SecretValue, parsePatch } from '../../src/index.js';
+import { AgentError, SecretValue, parsePatch, applyPatchHunks } from '../../src/index.js';
 import type { AgentModelConfiguration } from '../../src/index.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import type { ModelAdapter, ModelRequest } from '../../src/model/contracts.js';
@@ -352,4 +352,52 @@ it('parses an in-memory patch without invoking workspace tools', () => {
   expect(
     parsePatch('*** Begin Patch\n*** Update File: doc.md\n@@\n-before\n+after\n*** End Patch')
   ).toMatchObject([{ kind: 'update', path: 'doc.md', hunks: [{ oldLines: ['before'] }] }]);
+});
+
+it('shares ordered anchors and tolerant matching while allowing virtual documents to reject ties', () => {
+  const [change] = parsePatch(
+    '*** Begin Patch\n*** Update File: doc.md\n@@\n intro\n@@ Section\n - item\n-old\n+new\n*** End Patch'
+  );
+  if (change?.kind !== 'update') throw Error('Expected update');
+  const original = ['intro', 'Section', '  – item  ', 'old'];
+  expect(applyPatchHunks(original, change.hunks, change.path, 'unique')).toEqual([
+    ...original.slice(0, 3),
+    'new'
+  ]);
+  const repeated = [...original, '– item', 'old'];
+  expect(applyPatchHunks(repeated, change.hunks, change.path, 'first')).toEqual([
+    'intro',
+    'Section',
+    '  – item  ',
+    'new',
+    '– item',
+    'old'
+  ]);
+  expect(() => applyPatchHunks(repeated, change.hunks, change.path, 'unique')).toThrow(
+    expect.objectContaining({ details: { reason: 'ambiguous', hunk: 2 } })
+  );
+  expect(() => applyPatchHunks(['intro'], change.hunks, change.path, 'unique')).toThrow(
+    expect.objectContaining({ details: { reason: 'missing', hunk: 2 } })
+  );
+});
+
+it('prefers an exact hunk over earlier normalized candidates in both modes', () => {
+  const [change] = parsePatch(
+    '*** Begin Patch\n*** Update File: doc.md\n@@\n-"A"\n+B\n*** End Patch'
+  );
+  if (change?.kind !== 'update') throw Error('Expected update');
+  const original = ['“A”', ' "A"', '"A"  ', '"A"'];
+  for (const mode of ['first', 'unique'] as const) {
+    expect(applyPatchHunks(original, change.hunks, change.path, mode)).toEqual([
+      '“A”',
+      ' "A"',
+      '"A"  ',
+      'B'
+    ]);
+    expect(applyPatchHunks(original.slice(0, 3), change.hunks, change.path, mode)).toEqual([
+      '“A”',
+      ' "A"',
+      'B'
+    ]);
+  }
 });

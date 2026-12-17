@@ -9,6 +9,7 @@ import type { ApplyPatchFileResult, ApplyPatchResult } from '../contracts.js';
 import { TOOL_EXECUTION_LIMITS } from '../execution-limits.js';
 import { captureFileChange, reserveFileChangePaths } from '../result-extensions.js';
 import { WorkspacePathResolver } from '../shared/path-resolver.js';
+import { applyPatchHunks } from './apply-patch-lines.js';
 import { textToolInputError } from '../shared/text-input.js';
 import {
   parsePatch,
@@ -411,84 +412,8 @@ function applyHunks(original: Buffer, hunks: Hunk[], path: string) {
   const finalNewline = normalized.endsWith('\n');
   let lines = (finalNewline ? normalized.slice(0, -1) : normalized).split('\n');
   if (lines.length === 1 && lines[0] === '') lines = [];
-  let searchStart = 0;
-  for (const [hunkIndex, hunk] of hunks.entries()) {
-    if (hunk.changeContext !== undefined) {
-      const contextPosition = seekSequence(lines, [hunk.changeContext], searchStart);
-      if (contextPosition === undefined)
-        throw new AgentError(
-          'MAR_AGENT_PATCH_CONFLICT',
-          `Patch hunk ${hunkIndex + 1} could not find change context in ${path}:\n${summarizePatchLines([hunk.changeContext])}`
-        );
-      searchStart = contextPosition + 1;
-    }
-    const position = seekSequence(lines, hunk.oldLines, searchStart);
-    if (position === undefined)
-      throw new AgentError(
-        'MAR_AGENT_PATCH_CONFLICT',
-        `Patch hunk ${hunkIndex + 1} could not find expected lines in ${path}:\n${summarizePatchLines(hunk.oldLines)}`
-      );
-    if (hunk.anchor) {
-      searchStart = position + hunk.oldLines.length;
-      continue;
-    }
-    const replacement = materializeHunk(lines, position, hunk.patchLines);
-    lines.splice(position, hunk.oldLines.length, ...replacement);
-    searchStart = position + replacement.length;
-  }
+  lines = applyPatchHunks(lines, hunks, path, 'first');
   return Buffer.from(`${lines.join(newline)}${finalNewline ? newline : ''}`);
-}
-
-function materializeHunk(
-  source: readonly string[],
-  position: number,
-  patchLines: readonly Hunk['patchLines'][number][]
-) {
-  const replacement: string[] = [];
-  let sourceOffset = 0;
-  for (const line of patchLines) {
-    if (line.kind === 'addition') {
-      replacement.push(line.value);
-      continue;
-    }
-    if (line.kind === 'context') replacement.push(source[position + sourceOffset]!);
-    sourceOffset++;
-  }
-  return replacement;
-}
-
-function seekSequence(lines: readonly string[], pattern: readonly string[], start: number) {
-  if (!pattern.length) return start;
-  if (pattern.length > lines.length) return undefined;
-  const comparators = [
-    (actual: string, expected: string) => actual === expected,
-    (actual: string, expected: string) => actual.trimEnd() === expected.trimEnd(),
-    (actual: string, expected: string) => actual.trim() === expected.trim(),
-    (actual: string, expected: string) =>
-      normalizePatchContext(actual) === normalizePatchContext(expected)
-  ];
-  for (const matches of comparators)
-    for (let position = start; position <= lines.length - pattern.length; position++)
-      if (pattern.every((line, offset) => matches(lines[position + offset]!, line)))
-        return position;
-  return undefined;
-}
-
-function normalizePatchContext(value: string) {
-  return [...value.trim()]
-    .map((character) => {
-      if ('‐‑‒–—―−'.includes(character)) return '-';
-      if ('‘’‚‛'.includes(character)) return "'";
-      if ('“”„‟'.includes(character)) return '"';
-      if ('            　'.includes(character)) return ' ';
-      return character;
-    })
-    .join('');
-}
-
-function summarizePatchLines(lines: readonly string[]) {
-  const value = lines.join('\n');
-  return value.length <= 1_000 ? value : `${[...value].slice(0, 1_000).join('')}…`;
 }
 
 function logicalLineCount(content: Buffer) {

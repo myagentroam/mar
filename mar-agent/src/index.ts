@@ -5,7 +5,9 @@ export type {
   FrameSelection
 } from './host/media.js';
 // Hosts can validate virtual documents without executing local file tools.
+export { applyPatchHunks } from './tools/local/apply-patch-lines.js';
 export { parsePatch } from './tools/local/apply-patch-parser.js';
+export { recoverModelStream } from './model/recovery.js';
 export { AgentError } from './error.js';
 export type {
   AgentModelConfiguration,

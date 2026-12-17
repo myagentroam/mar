@@ -34,12 +34,13 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
   );
   await createPlaywrightTestDatabase(target);
   const pool = mysql.createPool(target.databaseUrl);
-  let calls = 0;
+  const calls: string[] = [];
   const upstream = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
+    calls.push(JSON.parse(body).tools[0].name);
     const change =
-      ++calls === 1
+      calls.length === 1
         ? {
             cues: [
               {
@@ -53,9 +54,11 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
           }
         : {
             patch:
-              calls === 2
-                ? '*** Begin Patch\n*** Add File: memory.md\n+Private summary\n*** End Patch'
-                : '*** Begin Patch\n*** Update File: memory.md\n@@\n-Private summary\n+Updated summary\n*** End Patch'
+              calls.length === 2
+                ? '*** Begin Patch\n*** Add File: other.md\n+wrong target\n*** End Patch'
+                : calls.length === 3
+                  ? '*** Begin Patch\n*** Add File: memory.md\n+Private summary\n*** End Patch'
+                  : '*** Begin Patch\n*** Update File: memory.md\n@@\n-Private summary\n+Updated summary\n*** End Patch'
           };
     const events = [
       { type: 'message_start', message: { id: randomUUID(), usage: { input_tokens: 30 } } },
@@ -254,7 +257,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await runtime.learn(source, 'model', memory.signal, 'low');
     await runtime.report('a', change);
     await runtime.learn(source, 'model', memory.signal, 'low');
-    expect(calls).toBe(2);
+    expect(calls).toEqual(['submit_cues', 'submit_patch', 'submit_patch']);
     await entries.updateConversation(1, 'a', 'origin', { projectId: null }, 4, 'first');
     await projects.deleteProject(1, 'project', 5);
     const second = await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' });
@@ -276,11 +279,11 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       revision: 2
     });
     await expect(memory.revise(2, 0, 'not allowed')).rejects.toThrow('MEMORY_MODEL_FORBIDDEN');
-    expect(calls).toBe(3);
+    expect(calls).toHaveLength(4);
     const [usage] = await pool.query<mysql.RowDataPacket[]>(
       'SELECT user_id,source_node_id,record FROM model_usage_records'
     );
-    expect(usage).toHaveLength(3);
+    expect(usage).toHaveLength(4);
     for (const u of usage) {
       expect(u.source_node_id).toBeNull();
       expect(Number(u.user_id)).toBe(1);
@@ -296,7 +299,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       to: Date.now() + 1000,
       timeZone: 'UTC'
     };
-    expect((await queryService.records(1, filter)).records).toHaveLength(3);
+    expect((await queryService.records(1, filter)).records).toHaveLength(4);
     expect((await queryService.records(2, filter)).records).toHaveLength(0);
     // Two sources reviewed the same cue. A cue-only rewrite does not bump the
     // summary revision, but must invalidate the other source's stale batch.
@@ -410,7 +413,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     expect(resumed?.summary).toBe('Updated summary');
     expect(resumed?.progressId).not.toBe(run.progressId);
     await expect(runtime.recall('b', query)).rejects.toThrow('MEMORY_DISABLED');
-    expect(calls).toBe(3);
+    expect(calls).toHaveLength(4);
     await memory.configure({ enabled: false, modelId: null, reasoningEffort: null });
     expect(await memory.snapshot(1)).toMatchObject({
       personalEnabled: true,
