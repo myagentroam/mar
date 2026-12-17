@@ -385,6 +385,30 @@ describe('Hosted first message ownership', () => {
     expect(f.writes.at(-1)?.body).toMatchObject({ prompt: 'Original draft', attachmentIds: ['f'] });
   });
 
+  it.each([false, true])(
+    'does not continue first-send writes on a replacement Watch (another file: %s)',
+    async (more) => {
+      const f = fixture();
+      if (more) f.entry.addFiles([new File(['draft'], 'second.txt')]);
+      const gate = deferred();
+      f.setUploadGate(gate.promise);
+      const pending = f.entry.submit();
+      await vi.waitFor(() => expect(f.bodyStreams).toHaveLength(1));
+      const watchId = f.workspace.selectedWatchId();
+      await f.workspace.restartSelectedConversationWatch();
+      expect(f.workspace.selectedWatchId()).not.toBe(watchId);
+      expect(f.workspace.watchReady.value).toBe(true);
+      gate.resolve();
+      await expect(pending).rejects.toThrow('CONVERSATION_WATCH_NOT_READY');
+      expect(f.writes.filter((w) => w.path.endsWith('/complete'))).toHaveLength(1);
+      expect(f.writes.some((w) => w.path.endsWith('/messages'))).toBe(false);
+      expect(f.entry.prompt.value).toBe('Original draft');
+      await f.entry.submit();
+      expect(f.writes.filter((w) => w.path.endsWith('/uploads'))).toHaveLength(more ? 2 : 1);
+      expect(f.writes.filter((w) => w.path.endsWith('/messages'))).toHaveLength(1);
+    }
+  );
+
   it.each(['create', 'upload'] as const)(
     'retains the original target at the %s gate without aborting writes or taking back a newer selection',
     async (gateName) => {

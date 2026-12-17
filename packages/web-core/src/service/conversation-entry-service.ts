@@ -34,6 +34,7 @@ interface FirstMessageSubmission {
     readonly selectedNodeId: Readonly<Ref<string | undefined>>;
     readonly selectedConversationId: Readonly<Ref<string | undefined>>;
     readonly watchReady: Readonly<Ref<boolean>>;
+    selectedWatchId(): string | undefined;
     readonly snapshot: Readonly<
       Ref<Pick<ConversationSnapshot, 'conversation' | 'models'> | undefined>
     >;
@@ -161,9 +162,16 @@ export function createConversationEntryService(
     if (!active || generation !== expectedGeneration) throw new Error('CONVERSATION_DRAFT_PAUSED');
   }
 
-  function requireReady(): void {
-    if (!sameTarget() || options.submission?.workspace.watchReady.value !== true)
-      throw new Error('CONVERSATION_WATCH_NOT_READY');
+  // Bind the first-send chain after selection. An upload already started may settle,
+  // but only this draft and Watch may start the next upload or send the message.
+  function bindSubmission(expectedGeneration: number) {
+    const workspace = options.submission!.workspace;
+    const watchId = workspace.selectedWatchId();
+    return () => {
+      requireActive(expectedGeneration);
+      if (!sameTarget() || !workspace.watchReady.value || workspace.selectedWatchId() !== watchId)
+        throw new Error('CONVERSATION_WATCH_NOT_READY');
+    };
   }
 
   function addFiles(files: Iterable<File>): void {
@@ -197,10 +205,12 @@ export function createConversationEntryService(
     attachments.value = attachments.value.filter((candidate) => candidate.id !== id);
   }
 
-  async function uploadAttachment(attachment: ConversationAttachment): Promise<void> {
+  async function uploadAttachment(
+    attachment: ConversationAttachment,
+    requireCurrent: () => void
+  ): Promise<void> {
     const workspace = options.submission!.workspace;
-    const expectedGeneration = generation;
-    requireReady();
+    requireCurrent();
     if (
       attachment.status === 'FAILED' &&
       attachment.error !== undefined &&
@@ -217,8 +227,7 @@ export function createConversationEntryService(
       if (isBmpAttachment(attachment.file)) {
         const file = await normalizeComposerImage(attachment.file);
         attachment.controller.signal.throwIfAborted();
-        requireActive(expectedGeneration);
-        requireReady();
+        requireCurrent();
         attachment.file = file;
         attachment.name = file.name;
       }
@@ -251,8 +260,7 @@ export function createConversationEntryService(
     try {
       requireActive(expectedGeneration);
       if (!sameTarget()) await submission.select(target.value);
-      requireActive(expectedGeneration);
-      await uploadAttachment(attachment);
+      await uploadAttachment(attachment, bindSubmission(expectedGeneration));
     } finally {
       submitting.value = false;
       if (disposed) releaseAttachments();
@@ -289,16 +297,11 @@ export function createConversationEntryService(
       }
       requireActive(expectedGeneration);
       if (!sameTarget()) await submission.select(target.value);
-      requireActive(expectedGeneration);
-      requireReady();
+      const requireCurrent = bindSubmission(expectedGeneration);
       for (const attachment of attachments.value) {
-        if (attachment.status !== 'COMPLETED') {
-          requireActive(expectedGeneration);
-          await uploadAttachment(attachment);
-        }
+        if (attachment.status !== 'COMPLETED') await uploadAttachment(attachment, requireCurrent);
       }
-      requireActive(expectedGeneration);
-      requireReady();
+      requireCurrent();
       const current = submission.workspace.snapshot.value!;
       if (current.models.length === 0) throw new Error('CONVERSATION_MODEL_REQUIRED');
       const input = {

@@ -101,7 +101,7 @@ defineExpose({ openModelMenu: () => modelSelect.value?.openModelMenu() ?? false 
 
 function selectFiles(event: Event): void {
   const input = event.target as HTMLInputElement;
-  if (input.files !== null) emit('files', input.files);
+  if (input === fileInput.value && input.files !== null) emit('files', input.files);
   input.value = '';
 }
 </script>
@@ -109,6 +109,7 @@ function selectFiles(event: Event): void {
 <template>
   <div class="composer-toolbar mar-composer-toolbar" :class="{ 'is-mobile': mobileViewport }">
     <input
+      :key="contextKey"
       ref="fileInput"
       class="attachment-file-input"
       type="file"

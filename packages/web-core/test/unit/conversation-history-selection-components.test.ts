@@ -426,7 +426,7 @@ describe('Hosted history selection during initial opening', () => {
     }
   );
   it.each(
-    ['account change', 'node switch', 'watch loss'].flatMap((change) =>
+    ['account change', 'node switch', 'watch loss', 'watch replacement'].flatMap((change) =>
       ['success', 'failure'].map((outcome) => ({ change, outcome }))
     )
   )('retires the file batch on $change after $outcome', async ({ change, outcome }) => {
@@ -434,6 +434,7 @@ describe('Hosted history selection during initial opening', () => {
     const snapshot = cachedSnapshot();
     f.workspace.selectConversation(first.nodeId, first.id, snapshot as never);
     const pending = deferred();
+    const watchId = vi.spyOn(f.workspace, 'selectedWatchId');
     const ready = ref(true);
     vi.spyOn(f.workspace.watchReady, 'value', 'get').mockImplementation(() => ready.value);
     const upload = vi.spyOn(f.workspace, 'uploadFile').mockImplementation(async () => {
@@ -461,7 +462,8 @@ describe('Hosted history selection during initial opening', () => {
         template: { ...snapshot.template, nodeId: second.nodeId }
       } as never);
     } else {
-      ready.value = false;
+      if (change === 'watch replacement') watchId.mockReturnValue('replacement');
+      else ready.value = false;
     }
     vi.mocked(showMessage).mockClear();
     pending.resolve();
@@ -469,6 +471,21 @@ describe('Hosted history selection during initial opening', () => {
     expect(upload).toHaveBeenCalledTimes(1);
     if (change !== 'watch loss') expect(showMessage).not.toHaveBeenCalled();
     if (change !== 'account change') f.view.unmount();
+  });
+
+  it('discards a file picker result opened before Watch replacement', async () => {
+    const f = await fixture();
+    f.workspace.selectConversation(first.nodeId, first.id, cachedSnapshot() as never);
+    vi.spyOn(f.workspace.watchReady, 'value', 'get').mockReturnValue(true);
+    const upload = vi.spyOn(f.workspace, 'uploadFile');
+    await flushComponent();
+    const input = f.view
+      .findAll('input')
+      .find((node) => node.props.class === 'related-files-input')!;
+    vi.spyOn(f.workspace, 'selectedWatchId').mockReturnValue('replacement');
+    await trigger(input, 'onChange', { target: { value: 'files', files: [{ name: 'late.txt' }] } });
+    expect(upload).not.toHaveBeenCalled();
+    f.view.unmount();
   });
 
   it('replaces the refresh icon with a loading icon while reloading history', async () => {

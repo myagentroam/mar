@@ -172,16 +172,17 @@ const selectedSubmissionContext = computed(() => {
     : conversationSubmissionContext(conversation.nodeId, conversation.id);
 });
 // A draft can change projects or templates without replacing the entry service.
-const attachmentTarget = computed(() => {
+function attachmentTarget() {
   if (props.draft && props.entry) {
     return JSON.stringify([
       props.entry.projectId.value,
       props.entry.selectedTemplateId.value,
-      selectedSubmissionContext.value
+      selectedSubmissionContext.value,
+      props.entry.target.value ? props.workspace.selectedWatchId() : undefined
     ]);
   }
-  return selectedSubmissionContext.value;
-});
+  return JSON.stringify([selectedSubmissionContext.value, props.workspace.selectedWatchId()]);
+}
 const submitting = computed(
   () =>
     (props.draft === true && props.entry?.submitting.value === true) ||
@@ -429,7 +430,8 @@ const loadedTemplateLabel = computed(() =>
     : translate('conversations.loadedTemplateNamed', { name: templateName.value })
 );
 const attachmentInput = createComposerAttachmentInputService({
-  canAcceptFiles: () => !composerReadonly.value,
+  canAcceptFiles: () => !disposed && !composerReadonly.value,
+  targetKey: attachmentTarget,
   addFiles: queueFiles,
   confirmDrop: confirmDroppedAttachments,
   rejectDirectory: () =>
@@ -441,6 +443,7 @@ watch(input, () => {
   messageIntent = undefined;
 });
 
+const attachmentBindings = computed(attachmentInput.bindings);
 function chooseFiles(): void {
   if (composerReadonly.value) return;
   fileInput.value?.click();
@@ -448,13 +451,12 @@ function chooseFiles(): void {
 
 function selectedFiles(event: Event): void {
   const element = event.target as HTMLInputElement;
-  if (element.files !== null) queueFiles(element.files);
+  if (element === fileInput.value && element.files !== null)
+    attachmentBindings.value.onAttachText(element.files);
   element.value = '';
 }
 
 function queueFiles(files: Iterable<File>): void {
-  // A picker or drop confirmation may outlive its composer or Watch.
-  if (disposed || composerReadonly.value) return;
   if (props.draft && props.entry) {
     props.entry.addFiles(files);
     return;
@@ -484,12 +486,12 @@ async function uploadAttachment(attachment: ConversationAttachment): Promise<voi
   try {
     if (isBmpAttachment(attachment.file)) {
       // Conversion is local. A replacement Watch must not inherit the pending upload.
-      const watchId = props.workspace.selectedWatchId();
+      const owner = attachmentInput.target();
       const file = await normalizeComposerImage(attachment.file);
       attachment.controller.signal.throwIfAborted();
       attachment.file = file;
       attachment.name = file.name;
-      if (actionsBlocked.value || watchId !== props.workspace.selectedWatchId()) {
+      if (!attachmentInput.isCurrent(owner)) {
         updateAttachment(attachment.id, {
           status: 'FAILED',
           error: translate('conversations.attachmentUploadPaused')
@@ -940,12 +942,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
         (reference) => composerReferenceKey(reference) !== key
       )),
     onSubmit: send,
-    attachmentTarget: composerReadonly.value ? undefined : attachmentTarget.value,
-    onAttachText: queueFiles,
-    onPaste: attachmentInput.onPaste,
-    onDragenter: attachmentInput.onDragEnter,
-    onDragleave: attachmentInput.onDragLeave,
-    onDrop: attachmentInput.onDrop
+    ...attachmentBindings.value
   };
 });
 </script>
@@ -1047,6 +1044,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
         :class="{ 'is-mobile': mobileViewport }"
       >
         <input
+          :key="attachmentBindings.attachmentTarget"
           ref="fileInput"
           class="conversation-file-input"
           type="file"

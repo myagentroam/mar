@@ -40,7 +40,7 @@ export function createConversationWatchService(options: {
   const watchFailureCode = ref<string>();
   const watchFailure = shallowRef<unknown>();
   const watchLoading = ref(false);
-  let watchId: string | undefined;
+  const watchId = ref<string>();
   let acceptingWatchEvents = false;
   let watchedNodeId: string | undefined;
   let watchedConversationId: string | undefined;
@@ -118,7 +118,7 @@ export function createConversationWatchService(options: {
       watchReady.value = false;
       watchLoading.value = true;
       acceptingWatchEvents = true;
-      watchId = randomWatchId();
+      watchId.value = randomWatchId();
       watchedNodeId = nodeId;
       watchedConversationId = conversationId;
       watchedConnectionId = connectionId;
@@ -126,8 +126,8 @@ export function createConversationWatchService(options: {
       lastSnapshotSequence = 0;
       lastEventSequence = 0;
     }
-    const currentWatchId = watchId ?? randomWatchId();
-    watchId = currentWatchId;
+    const currentWatchId = watchId.value ?? randomWatchId();
+    watchId.value = currentWatchId;
     const initialSnapshot =
       mode === 'initial'
         ? waitForInitialSnapshot(nodeId, conversationId, currentWatchId, signal)
@@ -149,7 +149,7 @@ export function createConversationWatchService(options: {
       if (
         selectedTarget() !== target ||
         watchedConnectionId !== connectionId ||
-        watchId !== currentWatchId
+        watchId.value !== currentWatchId
       ) {
         if (pendingInitial?.watchId === currentWatchId) cancelPendingInitial();
         return;
@@ -171,7 +171,7 @@ export function createConversationWatchService(options: {
       if (pendingInitial?.watchId === currentWatchId) cancelPendingInitial();
       await initialSnapshot?.catch(() => undefined);
       if (
-        watchId === currentWatchId &&
+        watchId.value === currentWatchId &&
         watchedConnectionId === connectionId &&
         selectedTarget() === target &&
         eligible(target) &&
@@ -250,11 +250,11 @@ export function createConversationWatchService(options: {
     const nodeId = watchedNodeId;
     const conversationId = watchedConversationId;
     const connectionId = watchedConnectionId;
-    const currentWatchId = watchId;
+    const currentWatchId = watchId.value;
     watchedNodeId = undefined;
     watchedConversationId = undefined;
     watchedConnectionId = undefined;
-    watchId = undefined;
+    watchId.value = undefined;
     acceptingWatchEvents = false;
     nodeGeneration = undefined;
     lastSnapshotSequence = 0;
@@ -335,7 +335,7 @@ export function createConversationWatchService(options: {
       if (
         pending?.nodeId === watchedNodeId &&
         pending.conversationId === watchedConversationId &&
-        pending.watchId === watchId
+        pending.watchId === watchId.value
       ) {
         pendingInitial = undefined;
         clearTimeout(pending.timer);
@@ -367,7 +367,7 @@ export function createConversationWatchService(options: {
       acceptingWatchEvents &&
       event.workbenchConnectionId === options.workbenchConnectionId() &&
       event.workbenchConnectionId === watchedConnectionId &&
-      event.watchId === watchId &&
+      event.watchId === watchId.value &&
       event.nodeId === watchedNodeId &&
       event.conversationId === watchedConversationId &&
       typeof event.nodeGeneration === 'string' &&
@@ -412,7 +412,7 @@ export function createConversationWatchService(options: {
       watchFailureCode.value = undefined;
       watchFailure.value = undefined;
     },
-    selectedWatchId: () => watchId,
+    selectedWatchId: () => watchId.value,
     beginSelectedConversationWatch,
     restartSelectedConversationWatch,
     pauseSelectedConversationWatch,

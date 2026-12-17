@@ -487,8 +487,24 @@ export function createWorkspaceSessionPaneController(
   );
   watchRef(state.conversation.turns, (turns) => images.retain(turns), { immediate: true });
   if (getCurrentScope() !== undefined) onScopeDispose(images.dispose);
+  const selectedSessionId = computed(
+    () => state.sessionId.value ?? presentationOptions.provisionalSessionId.value
+  );
+  const submitting = computed(
+    () =>
+      state.submission.pending.value &&
+      state.submission.context.value === sessionSubmissionContext(selectedSessionId.value)
+  );
+  const sessionContextKey = computed(() =>
+    JSON.stringify([
+      state.workspaceTarget.value?.nodeId,
+      state.workspaceTarget.value?.workspaceId,
+      selectedSessionId.value
+    ])
+  );
   const attachmentInput = createComposerAttachmentInputService({
-    canAcceptFiles: () => true,
+    targetKey: () => sessionContextKey.value,
+    canAcceptFiles: () => presentation.canUseComposer.value && !submitting.value,
     addFiles: state.attachments.add,
     rejectDirectory: () =>
       common.notice(
@@ -1141,9 +1157,6 @@ export function createWorkspaceSessionPaneController(
     ready: () => filesReady.value,
     sessionsReady: () => presentation.nodeReady.value
   });
-  const selectedSessionId = computed(
-    () => state.sessionId.value ?? presentationOptions.provisionalSessionId.value
-  );
   const automaticCompletion = computed(() =>
     Boolean(
       options.completion.automaticSupported() &&
@@ -1194,11 +1207,6 @@ export function createWorkspaceSessionPaneController(
   });
   const conversationRuns = computed(() =>
     state.run.runs.value.filter((run) => run.sessionId === selectedSessionId.value)
-  );
-  const submitting = computed(
-    () =>
-      state.submission.pending.value &&
-      state.submission.context.value === sessionSubmissionContext(selectedSessionId.value)
   );
   const canInterrupt = computed(
     () => presentation.canInterruptTurn.value && !runControl.pending.value
@@ -1313,6 +1321,7 @@ export function createWorkspaceSessionPaneController(
     interactions,
     canQuote,
     quoteTarget,
+    sessionContextKey,
     attachmentInput,
     images,
     completion,
@@ -1399,6 +1408,7 @@ export function createWorkspaceSessionPaneController(
     activeGoal: controller.activeGoal,
     activePlanContinuation: controller.activePlanContinuation,
     approvals: controller.approvals,
+    sessionContextKey: controller.sessionContextKey,
     attachmentInput: controller.attachmentInput,
     canInterrupt: controller.canInterrupt,
     clearGoal: controller.clearGoal,

@@ -130,6 +130,7 @@ const conversationWorkspace = {
   ),
   turns: ref([]),
   watchReady: ref(true),
+  selectedWatchId: () => 'alignment-watch',
   watchFailureCode: ref(undefined),
   updateConfiguration: async ({ modelId }: { modelId: string }) => {
     conversationSnapshot.value.conversation.modelId = modelId;

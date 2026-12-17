@@ -142,6 +142,28 @@ describe('Web Composer Attachment Input', () => {
     expect(addFiles).toHaveBeenCalledWith([file]);
   });
 
+  it('rejects stale file input and clipboard results through the same receiver as delayed drops', async () => {
+    let key = 'first';
+    const addFiles = vi.fn();
+    const service = createComposerAttachmentInputService({
+      canAcceptFiles: () => true,
+      targetKey: () => key,
+      addFiles,
+      confirmDrop: async () => true,
+      rejectDirectory: vi.fn(),
+      setDragging: vi.fn()
+    });
+    const files = [new File(['report'], 'report.txt')];
+    const original = service.bindings();
+    const drop = original.onDrop(dragEvent({ files }));
+    key = 'second';
+    original.onAttachText(files);
+    await drop;
+    expect(addFiles).not.toHaveBeenCalled();
+    service.bindings().onAttachText(files);
+    expect(addFiles).toHaveBeenCalledExactlyOnceWith(files);
+  });
+
   it('Leave clipboard and file drag-and-drop handling untouched when editing is disabled', async () => {
     const addFiles = vi.fn();
     const setDragging = vi.fn();

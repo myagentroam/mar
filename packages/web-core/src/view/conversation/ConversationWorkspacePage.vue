@@ -1167,11 +1167,13 @@ async function changeHistory(
   const fork = action === 'fork';
   const user = item.kind === 'user_message';
   const key = selectedConversationKey.value;
+  const watchId = props.workspace.selectedWatchId();
   const boundary = turn.rewind;
   function available() {
     if (
       !historyEnabled.value ||
       selectedConversationKey.value !== key ||
+      props.workspace.selectedWatchId() !== watchId ||
       draftingNewConversation.value ||
       !boundary ||
       (fork && !props.workspace.snapshot.value?.template.available)
@@ -1256,30 +1258,43 @@ async function handleFilesDrop(event: DragEvent): Promise<void> {
   await uploadRelatedFiles(event.dataTransfer?.files ?? []);
 }
 
+// A pending picker, confirmation or batch belongs to one selection and subscription.
+function fileOperation() {
+  const epoch = fileSelectionEpoch;
+  const watchId = props.workspace.selectedWatchId();
+  return {
+    key: JSON.stringify([selectedConversationKey.value, watchId]),
+    current: () =>
+      epoch === fileSelectionEpoch &&
+      !relatedFilesController.signal.aborted &&
+      watchId === props.workspace.selectedWatchId(),
+    selected: () => epoch === fileSelectionEpoch
+  };
+}
+const filePicker = computed(() => {
+  const { key, current } = fileOperation();
+  return {
+    key,
+    change(event: Event) {
+      if (!current()) return;
+      const input = event.target as HTMLInputElement;
+      const files = Array.from(input.files ?? []);
+      input.value = '';
+      void uploadRelatedFiles(files);
+    }
+  };
+});
+
 function chooseRelatedFiles(): void {
   if (!filesWritable.value || uploadingDroppedFiles.value) return;
   relatedFilesInput.value?.click();
-}
-
-function handleRelatedFilesSelected(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  const files = Array.from(input.files ?? []);
-  input.value = '';
-  void uploadRelatedFiles(files);
 }
 
 async function uploadRelatedFiles(selectedFiles: Iterable<File>): Promise<void> {
   if (!filesWritable.value || uploadingDroppedFiles.value) return;
   const files = Array.from(selectedFiles);
   if (files.length === 0) return;
-  // Each file starts a separate write against the current selection. Never carry the
-  // remainder of a batch into a replacement conversation or Watch.
-  const epoch = fileSelectionEpoch;
-  const watchId = props.workspace.selectedWatchId();
-  const current = () =>
-    epoch === fileSelectionEpoch &&
-    !relatedFilesController.signal.aborted &&
-    watchId === props.workspace.selectedWatchId();
+  const { current, selected } = fileOperation();
   uploadingDroppedFiles.value = true;
   let uploaded = 0;
   try {
@@ -1306,7 +1321,7 @@ async function uploadRelatedFiles(selectedFiles: Iterable<File>): Promise<void> 
       }
     }
   } finally {
-    if (epoch === fileSelectionEpoch) uploadingDroppedFiles.value = false;
+    if (selected()) uploadingDroppedFiles.value = false;
   }
   if (uploaded > 0 && current())
     showMessage(
@@ -1336,7 +1351,7 @@ async function refreshFiles(): Promise<void> {
 
 async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   if (!filesWritable.value || deletingFiles.value) return;
-  const epoch = fileSelectionEpoch;
+  const { current, selected } = fileOperation();
   const files = filesInBranch(node);
   const folder = node.kind === 'DIRECTORY';
   const name = folder ? node.path : node.file.displayName;
@@ -1360,7 +1375,6 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   } catch {
     return;
   }
-  const current = () => epoch === fileSelectionEpoch && !relatedFilesController.signal.aborted;
   if (!current() || deletingFiles.value) return;
   deletingFiles.value = true;
   let deleted = 0;
@@ -1403,7 +1417,7 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
         error
       );
   } finally {
-    if (current()) deletingFiles.value = false;
+    if (selected()) deletingFiles.value = false;
   }
 }
 
@@ -2492,13 +2506,13 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       </header>
       <template v-if="selectedSummary !== undefined">
         <input
-          :key="selectedConversationKey"
+          :key="filePicker.key"
           ref="relatedFilesInput"
           class="related-files-input"
           type="file"
           multiple
           :disabled="!filesWritable || uploadingDroppedFiles"
-          @change="handleRelatedFilesSelected"
+          @change="filePicker.change"
         />
         <button
           class="files-drop-target"

@@ -1,4 +1,5 @@
 import * as composerImages from '../../src/util/composer-image-compatibility.js';
+import { createConversationEntryService } from '../../src/service/conversation-entry-service.js';
 import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
 import {
   createRenderer,
@@ -237,6 +238,7 @@ interface ConversationBindings {
   selectTemplate(id: string): Promise<void>;
   retryAttachment(id: string): void;
   queueFiles(files: Iterable<File>): void;
+  readonly attachmentInput: { onDrop(event: DragEvent): Promise<void> };
   handleTemplateMenuVisibility(visible: boolean): Promise<void>;
 }
 
@@ -415,6 +417,54 @@ describe('hosted message draft preservation', () => {
     responses[1]!.resolve();
     await second;
   });
+
+  it.each(['unchanged', 'paused', 'replaced', 'unmounted'])(
+    'keeps a pending attachment drop with its original conversation Watch: %s',
+    async (change) => {
+      const { composer, workspace } = conversationFixture();
+      const confirmation = deferred<Awaited<ReturnType<typeof MarMessageBox.confirm>>>();
+      vi.mocked(MarMessageBox.confirm).mockReturnValueOnce(confirmation.promise);
+      const file = new File(['report'], 'report.txt');
+      const drop = composer.attachmentInput.onDrop({
+        dataTransfer: { files: [file] }
+      } as unknown as DragEvent);
+      expect(MarMessageBox.confirm).toHaveBeenCalledOnce();
+      if (change === 'paused') workspace.watchReady.value = false;
+      if (change === 'replaced') workspace.selectedWatchId.mockReturnValue('watch-2');
+      if (change === 'unmounted') apps.pop()!.unmount();
+      confirmation.resolve('confirm');
+      await drop;
+      expect(workspace.uploadFile).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0);
+      expect(composer.attachments.value).toHaveLength(change === 'unchanged' ? 1 : 0);
+    }
+  );
+
+  it.each(['unchanged', 'project', 'template'])(
+    'applies a confirmed first-message drop only to the original draft: %s',
+    async (change) => {
+      const { workspace } = conversationFixture();
+      const entry = createConversationEntryService(vi.fn());
+      entry.selectedTemplateId.value = 'template-1';
+      const addFiles = vi.spyOn(entry, 'addFiles');
+      const composer = mountBindings<ConversationBindings>(ConversationMessageComposer, {
+        workspace,
+        entry,
+        draft: true,
+        mobileViewport: false,
+        readonly: false,
+        readonlyReason: ''
+      });
+      const file = new File(['report'], 'report.txt');
+      const drop = composer.attachmentInput.onDrop({
+        dataTransfer: { files: [file] }
+      } as unknown as DragEvent);
+      expect(MarMessageBox.confirm).toHaveBeenCalledOnce();
+      if (change === 'project') entry.setProjectTarget('project-2');
+      if (change === 'template') entry.selectedTemplateId.value = 'template-2';
+      await drop;
+      expect(addFiles).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0);
+    }
+  );
 
   it.each(['paused', 'replaced'])(
     'waits for explicit retry when Watch is %s during image conversion',

@@ -115,13 +115,8 @@ const initialLoadFailed = computed(
 const loadingContent = computed(
   () => !readingHistory.value && props.controller.status.initialContentLoading()
 );
-const sessionContextKey = computed(() =>
-  JSON.stringify([
-    state.workspaceTarget.value?.nodeId,
-    state.workspaceTarget.value?.workspaceId,
-    props.controller.selectedSessionId.value
-  ])
-);
+const sessionContextKey = props.controller.sessionContextKey;
+const attachmentBindings = computed(props.controller.attachmentInput.bindings);
 const emit = defineEmits<{
   openCollaboration: [sessionId: string, title: string];
   openSurface: [surface: 'sessions' | 'inspector' | 'terminal'];
@@ -277,12 +272,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     onInput: interactions.onComposerInput,
     onKeydown: interactions.onComposerKeydown,
     onCursor: interactions.onComposerCursor,
-    attachmentTarget: sessionContextKey.value,
-    onAttachText: state.attachments.add,
-    onPaste: controller.attachmentInput.onPaste,
-    onDragenter: controller.attachmentInput.onDragEnter,
-    onDragleave: controller.attachmentInput.onDragLeave,
-    onDrop: controller.attachmentInput.onDrop,
+    ...attachmentBindings.value,
     onCloseCommand: controller.closeCommandState,
     onRemoveSkill: state.skillTokens.remove,
     onRemoveReference: controller.references.remove
@@ -459,7 +449,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
             :loading="controller.composerSendBlocked.value"
             :attachments-pending="presentation.composerAttachmentsPending"
             :effort-label="controller.effortLabel"
-            @files="state.attachments.add"
+            @files="attachmentBindings.onAttachText"
             @update-model-effort="selectComposerModelEffort"
             @update-access="controller.selectAccess"
             @compact="controller.context.compactCurrentContext"

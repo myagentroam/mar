@@ -149,6 +149,7 @@ describe('Web Hosted Conversation Portal', () => {
             selectedNodeId: ref(template.nodeId),
             selectedConversationId: ref(created.conversation.id),
             watchReady: ref(true),
+            selectedWatchId: () => 'watch-1',
             snapshot: ref(created),
             rememberConversation: vi.fn(),
             uploadFile: vi.fn(),
