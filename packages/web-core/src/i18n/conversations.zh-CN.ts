@@ -16,10 +16,10 @@ export const conversationsZhCN = {
     assistantUnavailable: '暂不可用',
     setAssistant: '设为个人助理',
     unsetAssistant: '取消个人助理',
-    enableAutoHandle: '启用自动处理',
-    disableAutoHandle: '停用自动处理',
-    autoHandleConfirm:
-      '开启后，工作审批、待回答、紧急通知和审阅请求可能唤醒个人助理，并消耗模型额度。个人助理仅依据你的明确规则处理；此开关不授予审批、作答或其他操作权限。',
+    assistantSettings: '个人助理配置',
+    autoHandle: '自动处理',
+    saveSettings: '保存',
+    autoHandleDescription: '按你的规则处理审批、问题、紧急通知和审阅请求。',
     setAssistantConfirm:
       '助理可在你的权限内查看、派发和关注任务，审批操作、执行命令和传输文件。工作内容可能发送给当前模型。',
     replaceAssistantConfirm:

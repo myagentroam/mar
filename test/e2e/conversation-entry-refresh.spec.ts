@@ -66,6 +66,7 @@ for (const [width, theme, createColor] of [
     let bound = false;
     let autoHandle = false;
     let autoRevision = 0;
+    let rejectSave = true;
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/api/personal-agent') {
@@ -78,6 +79,15 @@ for (const [width, theme, createColor] of [
               autoHandle: !autoHandle,
               autoRevision
             });
+            if (rejectSave) {
+              rejectSave = false;
+              return route.fulfill({
+                status: 503,
+                json: {
+                  error: { code: 'SERVICE_UNAVAILABLE', message: 'Temporarily unavailable.' }
+                }
+              });
+            }
             autoHandle = body.autoHandle;
             autoRevision++;
           } else {
@@ -145,23 +155,40 @@ for (const [width, theme, createColor] of [
 
         await row.hover();
         await more.click();
-        const enable = page.getByRole('menuitem', {
-          name: 'Enable automatic handling',
+        const settings = page.getByRole('menuitem', {
+          name: 'Personal Agent settings',
           exact: true
         });
-        await expect(enable).toBeVisible();
-        await expect(enable.locator('[data-mar-icon="agent-session"]')).toBeVisible();
-        const enableBox = await enable.boundingBox();
-        expect(enableBox!.x).toBeGreaterThanOrEqual(0);
-        expect(enableBox!.x + enableBox!.width).toBeLessThanOrEqual(width);
-        await enable.click();
-        const confirmation = page.locator('.mar-message-box');
-        await expect(confirmation).toContainText(
-          'Work approvals, questions, urgent alerts, and review requests'
+        await expect(settings.locator('[data-mar-icon="agent-settings"]')).toBeVisible();
+        const box = await settings.boundingBox();
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+        await settings.click();
+        const dialog = page.getByRole('dialog', { name: 'Personal Agent settings' });
+        const toggle = dialog.getByRole('switch', { name: 'Automatic handling' });
+        const save = dialog.getByRole('button', { name: 'Save', exact: true });
+        await expect(dialog).toContainText(
+          'work approvals, questions, urgent alerts, and review requests'
         );
-        await expect(confirmation).toContainText('model credits');
-        await expect(confirmation).toContainText('explicit rules');
-        await page.getByRole('button', { name: 'Enable automatic handling', exact: true }).click();
+        await expect(toggle).toHaveAccessibleDescription(/according to your rules/);
+        await expect(save).toBeDisabled();
+        await toggle.click();
+        await expect(save).toBeEnabled();
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+        expect(autoRevision).toBe(0);
+        await row.hover();
+        await more.click();
+        await settings.click();
+        await expect(toggle).not.toBeChecked();
+        await toggle.click();
+        await save.click();
+        await expect(dialog.getByRole('alert')).toBeVisible();
+        expect(autoRevision).toBe(0);
+        await expect(toggle).toBeChecked();
+        await expect(save).toBeEnabled();
+        await save.click();
+        await expect(dialog).toHaveCount(0);
         expect({ revision, autoHandle, autoRevision }).toEqual({
           revision: 1,
           autoHandle: true,
@@ -170,13 +197,12 @@ for (const [width, theme, createColor] of [
 
         await row.hover();
         await more.click();
-        const disable = page.getByRole('menuitem', {
-          name: 'Disable automatic handling',
-          exact: true
-        });
-        await expect(disable).toBeVisible();
-        await expect(disable.locator('[data-mar-icon="agent-session-off"]')).toBeVisible();
-        await disable.click();
+        await expect(settings.locator('[data-mar-icon="agent-settings"]')).toBeVisible();
+        await settings.click();
+        await expect(toggle).toBeChecked();
+        await toggle.click();
+        await save.click();
+        await expect(dialog).toHaveCount(0);
         expect({ revision, autoHandle, autoRevision }).toEqual({
           revision: 1,
           autoHandle: false,
@@ -193,6 +219,7 @@ for (const [width, theme, createColor] of [
   }) => {
     await page.setViewportSize({ width, height: 850 });
     let accessible = true;
+    let rejectRefresh = false;
     let removed = false;
     const chat = {
       nodeId: 'node',
@@ -216,8 +243,14 @@ for (const [width, theme, createColor] of [
           expect(route.request().postDataJSON()).toEqual({ revision: 2, target: null });
           removed = true;
         }
+        if (rejectRefresh) return route.abort();
         return route.fulfill({
-          json: { revision: removed ? 3 : 2, bound: !removed, item: accessible ? chat : null }
+          json: {
+            revision: removed ? 3 : 2,
+            bound: !removed,
+            item: accessible ? chat : null,
+            ...(width === 1280 ? { autoHandle: false, autoRevision: 0 } : {})
+          }
         });
       }
       if (path === '/api/conversations' || path === '/api/conversation-projects')
@@ -226,12 +259,43 @@ for (const [width, theme, createColor] of [
       return route.abort();
     });
     await page.goto(
-      `${fixture.url}conversation-entry.html?workspace-page=1&history-open=1&theme=${theme}`
+      `${fixture.url}conversation-entry.html?workspace-page=1&history-open=1&watch-events=1&theme=${theme}`
     );
     const history = page.locator('#conversation-pane-history');
     const row = history.locator('.personal-agent-row');
     await expect(row).toContainText(chat.title);
+    await row.hover();
+    await row.locator('.history-more-button').click();
+    const settings = page.getByRole('menuitem', { name: 'Personal Agent settings' });
     accessible = false;
+    if (width === 1280) {
+      await settings.click();
+      const dialog = page.getByRole('dialog', { name: 'Personal Agent settings' });
+      await dialog.getByRole('switch').click();
+      // Directory removal must invalidate the draft even if the binding refresh fails.
+      rejectRefresh = true;
+      const failed = page.waitForEvent('requestfailed', (request) =>
+        request.url().endsWith('/api/personal-agent')
+      );
+      await page.evaluate(
+        (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
+        {
+          type: 'conversation.directory',
+          nodeId: chat.nodeId,
+          conversationId: chat.id,
+          directoryVersion: 2,
+          item: null
+        }
+      );
+      await failed;
+      await expect(dialog).toHaveCount(0, { timeout: 2000 });
+      rejectRefresh = false;
+    } else {
+      // A legacy server can expose the binding without supporting preferences.
+      await expect(page.getByRole('menuitem', { name: 'Remove Personal Agent' })).toBeVisible();
+      await expect(settings).toHaveCount(0);
+      await page.keyboard.press('Escape');
+    }
     await history.getByRole('button', { name: 'Refresh history' }).click();
     await expect(row.locator('.history-title-row')).toHaveText('Unavailable');
     await expect(row.locator('[data-mar-icon="agent-session"]')).toBeVisible();
@@ -244,7 +308,7 @@ for (const [width, theme, createColor] of [
     expect(Math.abs(box!.y + box!.height / 2 - action!.y - action!.height / 2)).toBeLessThan(1);
     await more.click({ timeout: 3000 });
     await expect(
-      page.getByRole('menuitem', { name: 'Enable automatic handling', exact: true })
+      page.getByRole('menuitem', { name: 'Personal Agent settings', exact: true })
     ).toHaveCount(0);
     const remove = page.getByRole('menuitem', { name: 'Remove Personal Agent' });
     await expect(remove.locator('[data-mar-icon="agent-session-off"]')).toBeVisible();

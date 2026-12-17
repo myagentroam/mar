@@ -146,6 +146,8 @@ export const iconShapes = {
     '<path d="M9.85 7.5c.75 4.45 2.15 5.85 6.6 6.6-4.45.75-5.85 2.15-6.6 6.6-.75-4.45-2.15-5.85-6.6-6.6 4.45-.75 5.85-2.15 6.6-6.6Z"/><path d="M18 3c.38 1.83 1.02 2.47 2.85 2.85-1.83.38-2.47 1.02-2.85 2.85-.38-1.83-1.02-2.47-2.85-2.85C16.98 5.47 17.62 4.83 18 3Z"/>',
   'agent-session':
     '<rect x="4" y="7.25" width="16" height="12.25" rx="3.75"/><path d="M12 4v3.25"/><circle cx="9.15" cy="13.25" r="1.19" fill="currentColor" stroke="none"/><circle cx="14.85" cy="13.25" r="1.19" fill="currentColor" stroke="none"/>',
+  'agent-settings':
+    '<path d="M12 7H7a4 4 0 0 0-4 4v5a4 4 0 0 0 4 4h8a4 4 0 0 0 4-4v-4"/><path fill="currentColor" stroke="none" d="M18 1q.85 4.15 5 5-4.15.85-5 5-.85-4.15-5-5 4.15-.85 5-5Z"/><circle cx="8.1" cy="13.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="13.9" cy="13.5" r="1.2" fill="currentColor" stroke="none"/>',
   'agent-session-off':
     '<path d="M3.5 3.5l17 17M12 4v3.25h4.25A3.75 3.75 0 0 1 20 11v4.75M6.25 7.56A3.75 3.75 0 0 0 4 11v4.75a3.75 3.75 0 0 0 3.75 3.75h8.5q.9 0 1.65-.38"/><circle cx="8.7" cy="13.75" r="1.19" fill="currentColor" stroke="none"/>',
   'agent-collaboration':
