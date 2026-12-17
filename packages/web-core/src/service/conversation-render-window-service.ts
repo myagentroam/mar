@@ -256,6 +256,7 @@ export function createConversationRenderWindow(options: {
     entering = undefined;
     if (!range || !index) return;
     let delta = 0;
+    let firstChanged = index.rows.length;
     for (const element of next) {
       if (observed.has(element)) continue;
       const key = element.dataset.windowBlock ?? element.dataset.entryKey!;
@@ -266,21 +267,26 @@ export function createConversationRenderWindow(options: {
       if (height <= 0) continue;
       heights.set(key, height);
       estimates.delete(key);
-      delta += height - (row.end - row.top);
+      const error = height - (row.end - row.top);
+      if (error !== 0) firstChanged = Math.min(firstChanged, i);
+      delta += error;
     }
-    if (!delta && !estimates.size) return;
+    // Opposite errors can leave the total unchanged but move an internal boundary.
+    if (delta || estimates.size) {
+      const from = index.balancePrefix(
+        range.first,
+        delta,
+        heights,
+        estimates,
+        estimate,
+        range.travel
+      );
+      if (from < range.first) firstChanged = from;
+    }
+    if (firstChanged === index.rows.length) return;
     const reader = index.rows[range.end]!;
     const offset = range.top - reader.top;
-    const from = index.balancePrefix(
-      range.first,
-      delta,
-      heights,
-      estimates,
-      estimate,
-      range.travel
-    );
-    if (!delta && from === range.first) return;
-    index.layout(heights, blockGap, recordGap, estimate, from, estimates);
+    index.layout(heights, blockGap, recordGap, estimate, firstChanged, estimates);
     // Leave any residual displacement to the existing reading-anchor restore.
     render(reader.top + offset, true, false);
   }

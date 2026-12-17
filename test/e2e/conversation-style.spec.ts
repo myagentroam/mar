@@ -511,6 +511,63 @@ for (const pin of ['selection', 'focus'] as const) {
   });
 }
 
+for (const { name, heights, edges, expected } of [
+  {
+    name: 'adjacent rows',
+    heights: [96, 32],
+    edges: [768, 640, 720, 736],
+    expected: [12, 10, 10, 11]
+  },
+  // Row 16 releases 32px into rows 0..15, so each now estimates 66px.
+  {
+    name: 'previously adjusted rows',
+    heights: [98, 34, 66, 66, 66, 66, 32],
+    edges: [1088, 1024, 660, 750, 758],
+    expected: [17, 15, 10, 10, 11]
+  },
+  {
+    name: 'separated rows',
+    heights: [64, 32, 64, 96],
+    edges: [896, 640, 736, 800, 896],
+    expected: [14, 10, 12, 13, 14]
+  }
+]) {
+  test(`Opposite virtual row errors still update the internal row boundary: ${name}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    // Reseed estimates at a new width before bringing the unseen rows into overscan.
+    await page.addStyleTag({
+      content: `
+    .conversation-timeline { width: 80% !important; max-width: none !important; }
+    [data-window-block] { height: 64px; overflow: hidden; }
+    ${heights.map((height, i) => `[data-window-block]:has([data-entry-key$=":live-${10 + i}"]) { height: ${height}px; }`).join(' ')}
+  `
+    });
+    const firstRows = await region.evaluate(async (el, edges) => {
+      const timeline = el.querySelector('.conversation-timeline')!;
+      const settle = async () => {
+        for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      };
+      await settle();
+      const rows = [];
+      // The leading overscan edge is two viewport heights above the reader.
+      for (const edge of edges) {
+        const top = el.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
+        el.scrollTop += edge + 2 * el.clientHeight - top;
+        await settle();
+        rows.push(timeline.querySelector<HTMLElement>('[data-entry-key]')?.dataset.entryKey);
+      }
+      return rows;
+    }, edges);
+    expect(firstRows).toEqual(expected.map((i) => `previous-session:live-${i}`));
+  });
+}
+
 for (const [height, reverseAtTop] of [
   [900, false],
   [9000, false],
