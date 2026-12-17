@@ -32,7 +32,10 @@ export const workApprovalRegistrationSchema = z.object({
   expiresAt: z.number().int().positive()
 });
 export const workWakeSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('review') }),
+  z.object({
+    kind: z.literal('review'),
+    messageId: id.optional()
+  }),
   z.object({
     kind: z.literal('approval'),
     messageId: id,

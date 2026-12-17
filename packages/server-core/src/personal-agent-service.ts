@@ -57,7 +57,7 @@ export class PersonalAgentService {
   }
   async invoke(
     sourceNode: string,
-    { userId, revision, conversationId, command, source, messageId, wake }: PersonalAgentRequest
+    { userId, revision, conversationId, command, source, messageId }: PersonalAgentRequest
   ) {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT d.template_id FROM personal_agents p JOIN users u ON u.id=p.user_id AND u.enabled=TRUE
@@ -71,17 +71,6 @@ export class PersonalAgentService {
     )
       throw new Error('RESOURCE_ACCESS_DENIED');
     if (source === 'SCHEDULED' && !personalAgentReadOnly(command))
-      throw new Error('RESOURCE_ACCESS_DENIED');
-    if (
-      source === 'APPROVAL' &&
-      (wake?.kind !== 'approval' ||
-        (command.action !== 'approval.show' && command.action !== 'approval.decide') ||
-        command.nodeId !== wake.nodeId ||
-        command.workspaceId !== wake.workspaceId ||
-        command.sessionId !== wake.sessionId ||
-        command.runId !== wake.runId ||
-        command.approvalId !== wake.approvalId)
-    )
       throw new Error('RESOURCE_ACCESS_DENIED');
     const origin = { sourceNode, conversationId, userId, revision, messageId: messageId ?? '' };
     const sessionHash = createHash('sha256')

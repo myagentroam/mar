@@ -35,7 +35,7 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation watch', () => {
-  it.each(['ordinary', 'manual', 'scheduled'])(
+  it.each(['ordinary', 'manual', 'scheduled', 'review', 'approval'])(
     'limits the PA command source to the prepared chat: %s',
     async (mode) => {
       const f = await watchFixture();
@@ -43,6 +43,23 @@ describe('Node hosted conversation watch', () => {
         const conversationId = await createConversation(f);
         const id = randomUUID();
         const send = f.service.operations()['conversation.runtime.message']!;
+        const workWake =
+          mode === 'review'
+            ? {
+                kind: 'review' as const,
+                messageId: 'original'
+              }
+            : mode === 'approval'
+              ? {
+                  kind: 'approval' as const,
+                  messageId: 'original',
+                  nodeId: 'n',
+                  workspaceId: 'w',
+                  sessionId: 's',
+                  runId: 'r',
+                  approvalId: 'a'
+                }
+              : undefined;
         const data = projectPreparedExecution(
           'conversation.runtime.message',
           {
@@ -57,7 +74,9 @@ describe('Node hosted conversation watch', () => {
           },
           {
             model: { selected: model, catalog: [model] },
-            ...(mode === 'ordinary' ? {} : { dispatchHints: { personalAgentRevision: 3 } })
+            ...(mode === 'ordinary'
+              ? {}
+              : { dispatchHints: { personalAgentRevision: 3, ...(workWake ? { workWake } : {}) } })
           },
           undefined
         );
@@ -65,6 +84,11 @@ describe('Node hosted conversation watch', () => {
         const profile = f.processExecutorFactory.mock.calls
           .at(-1)![0]
           .mountedCommands?.find(({ command }) => command.name === 'marpa');
+        if (workWake)
+          expect(f.runtime.startRun.mock.calls[0]?.[0]).toMatchObject({
+            marpa: true,
+            automationTool: expect.any(Function)
+          });
         if (mode === 'ordinary') expect(profile).toBeUndefined();
         else {
           const call = (args: string[]) =>
@@ -74,7 +98,7 @@ describe('Node hosted conversation watch', () => {
             });
           const { stdout } = await call(['nodes']);
           expect(JSON.parse(stdout)).toEqual({
-            messageId: id,
+            messageId: workWake?.messageId ?? id,
             userId: 7,
             conversationId,
             revision: 3,
@@ -574,13 +598,14 @@ describe('Node hosted conversation watch', () => {
   });
 
   it.each([
-    [undefined, 3],
-    [3, undefined],
-    [3, 5],
-    [3, 3]
+    [undefined, 3, undefined],
+    [3, undefined, undefined],
+    [3, 5, undefined],
+    [3, 3, undefined],
+    [3, 3, { kind: 'review', messageId: 'original' }]
   ] as const)(
     'keeps native steering inside the same assistant binding (%s to %s)',
-    async (before, after) => {
+    async (before, after, workWake) => {
       const f = await watchFixture();
       const completion = Promise.withResolvers<{ status: 'SUCCEEDED'; completedAt: number }>();
       try {
@@ -601,7 +626,12 @@ describe('Node hosted conversation watch', () => {
           attachmentIds: [],
           prompt: 'Guidance'
         };
-        await send({ ...request, clientMessageId: 'first', __personalAgentRevision: before });
+        await send({
+          ...request,
+          clientMessageId: 'first',
+          __personalAgentRevision: before,
+          __workWake: workWake
+        });
         const next = send({
           ...request,
           clientMessageId: 'second',

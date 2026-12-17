@@ -394,26 +394,6 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       input.signal?.throwIfAborted();
       metadata = await agent.getSession(input.sessionId).catch(() => undefined);
       input.signal?.throwIfAborted();
-      let prompt = input.prompt;
-      if (input.workWake?.kind === 'approval') {
-        const { messageId } = input.workWake;
-        let cursor: string | undefined;
-        do {
-          const page = await agent.sessionHistory(input.sessionId, {
-            limit: 100,
-            ...(cursor ? { cursor } : {})
-          });
-          const intent = page.entries.find(
-            (item) => item.kind === 'user' && item.clientMessageId === messageId
-          );
-          if (intent?.kind === 'user') {
-            prompt += '\nOriginal user request: ' + JSON.stringify(intent.text);
-            break;
-          }
-          cursor = page.nextCursor ?? undefined;
-          if (!cursor) throw new Error('WORK_INTENT_UNAVAILABLE');
-        } while (cursor);
-      }
       session = await agent.openSession(input.sessionId);
       input.signal?.throwIfAborted();
       // A fence can still win while the SDK opens the session. Never yield after reservation.
@@ -421,8 +401,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       input.reserveExecution?.();
       execution = session.run({
         prompt: input.userPrompt,
-        ...(prompt === input.userPrompt ? {} : { modelText: prompt }),
-        ...(input.workWake?.kind === 'review' ? { toolsDisabled: true } : {}),
+        ...(input.prompt === input.userPrompt ? {} : { modelText: input.prompt }),
         clientMessageId: input.clientMessageId,
         modelId: input.modelId,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
