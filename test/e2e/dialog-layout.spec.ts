@@ -252,10 +252,7 @@ for (const [kind, title] of [
     const trigger = page.getByRole('button', { name: 'Open content' });
     const dialog = page.getByRole('dialog', { name: title });
 
-    const initial =
-      kind === 'message'
-        ? dialog.getByRole('button', { name: 'Confirm', exact: true })
-        : dialog.locator('[data-mar-dialog-panel]');
+    const initial = dialog.locator('[data-mar-dialog-panel]');
     await trigger.click();
     await expect(initial).toBeFocused();
     await page.keyboard.press('Escape');
@@ -292,13 +289,48 @@ for (const [kind, title] of [
     await page.keyboard.press('Enter');
     await expect(dialog).toBeVisible();
     await expect(initial).toBeFocused();
-    if (kind === 'message') await expect(initial).toHaveCSS('outline-style', 'solid');
+    await expect(initial).toHaveCSS('outline-style', 'none');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();
     await expect(trigger).not.toHaveCSS('outline-style', 'none');
   });
 }
+
+test('MessageBox accepts fresh Enter only on a normal panel and respects button navigation', async ({
+  page
+}) => {
+  await visit(page, 'message');
+  const trigger = page.getByRole('button', { name: 'Open content' });
+  await trigger.focus();
+  await page.keyboard.down('Enter');
+  const panel = page.locator('.mar-message-box');
+  await expect(panel).toBeFocused();
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await panel.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await page.keyboard.press('Shift+Enter');
+  await expect(panel).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveTitle('confirmed');
+
+  await trigger.click();
+  await expect(panel).toBeFocused();
+  const cancel = panel.getByRole('button', { name: 'Cancel' });
+  // Scrollable content can be a native tab stop between Close and Cancel.
+  for (let i = 0; i < 3 && !(await cancel.evaluate((button) => button.matches(':focus'))); i++)
+    await page.keyboard.press('Tab');
+  await expect(cancel).toBeFocused();
+  await expect(cancel).not.toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveTitle('cancelled');
+
+  await visit(page, 'danger');
+  await trigger.click();
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveTitle('cancelled');
+});
 
 test('Reopening a detail dialog after Escape keeps the focus ring on keyboard controls only', async ({
   page

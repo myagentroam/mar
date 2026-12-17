@@ -245,7 +245,7 @@ export function createWorkspaceSessionPresentationStateService(
     ) {
       if (sessionControlsBusy.value) return false;
       if (
-        command.interaction === 'DESTRUCTIVE_ACTION' &&
+        (command.interaction === 'DESTRUCTIVE_ACTION' || command.id === 'prune') &&
         currentSessionQueue.value.items.length > 0
       )
         return false;

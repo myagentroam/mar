@@ -412,9 +412,12 @@ describe('Workbench mutually exclusive controls', () => {
     expect(f.state.rollbackConversationEnabled.value).toBe(true);
     expect(f.state.rewindConversationEnabled.value).toBe(true);
     expect(f.state.canExecuteRunnerCommand(clear)).toBe(false);
+    const prune = { ...f.compact, id: 'prune', interaction: 'IMMEDIATE_ACTION' as const };
+    expect(f.state.canExecuteRunnerCommand(prune)).toBe(false);
     f.queue.value = { ...f.queue.value, items: [{ ...item, sessionId: 'session-2' }] };
     expect(f.state.rollbackConversationEnabled.value).toBe(true);
     expect(f.state.canExecuteRunnerCommand(clear)).toBe(true);
+    expect(f.state.canExecuteRunnerCommand(prune)).toBe(true);
   });
 
   it('keeps state commands available while hiding idle-only commands during Working', () => {

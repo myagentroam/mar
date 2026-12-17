@@ -283,7 +283,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
           description: 'Prune older session history while retaining recent context.',
           inputHint: '/prune',
           source: 'MAR_RUNTIME' as const,
-          interaction: 'DESTRUCTIVE_ACTION' as const,
+          interaction: 'IMMEDIATE_ACTION' as const,
           available: true,
           reasonCode: null
         },

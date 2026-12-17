@@ -92,9 +92,8 @@ export function createWorkbenchRunnerCommandService(options: {
         if (stillSelected()) options.configure(result.session);
       }
     }
-    const refreshHistoryAfterDestructiveCommand =
-      destructive && (commandId !== 'prune' || result.prune?.pruned === true);
-    if (refreshHistoryAfterDestructiveCommand && nodeId !== undefined && stillSelected()) {
+    const refreshHistory = commandId === 'prune' ? result.prune?.pruned === true : destructive;
+    if (refreshHistory && nodeId !== undefined && stillSelected()) {
       const reset = options.resetHistory(nodeId, session);
       const afterReset = options.currentSelectionRevision();
       // The synchronous reset may reopen this Session once. Any additional revision means the
@@ -102,7 +101,7 @@ export function createWorkbenchRunnerCommandService(options: {
       if (afterReset === selectionRevision || afterReset === selectionRevision + 1)
         selectionRevision = afterReset;
       await reset;
-    } else if (refreshHistoryAfterDestructiveCommand) {
+    } else if (refreshHistory) {
       // The source Watch may already be gone. Invalidate its snapshot without reloading another Pane.
       cache?.clearReadingHistory(session.id);
     }

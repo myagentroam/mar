@@ -53,7 +53,6 @@ const error = ref('');
 const unknown = ref(false);
 const id = useId();
 const input = useTemplateRef<InstanceType<typeof MarInput>>('input');
-const confirmAction = useTemplateRef<InstanceType<typeof MarButton>>('confirmAction');
 const cancelAction = useTemplateRef<InstanceType<typeof MarButton>>('cancelAction');
 const dialog = useTemplateRef<InstanceType<typeof MarDialog>>('dialog');
 const history = createMobileLayerHistoryService({
@@ -65,12 +64,26 @@ onBeforeUnmount(() => {
   history.dispose();
 });
 
+// MarDialog focuses the reading panel. Only a fresh Enter on that panel may
+// accept a normal action; Tab-selected buttons keep their native behavior.
+function confirmFromPanel(event: KeyboardEvent) {
+  if (
+    props.variant === 'prompt' ||
+    props.options.confirmButtonType === 'danger' ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.repeat
+  )
+    return;
+  event.preventDefault();
+  void submit();
+}
+
 function show(options: FocusOptions) {
   history.start();
   if (props.variant === 'prompt') input.value?.focus({ preventScroll: true });
   else if (props.variant === 'confirm' && props.options.confirmButtonType === 'danger')
     cancelAction.value?.focus(options);
-  else confirmAction.value?.focus(options);
 }
 
 function settle(action: MarMessageBoxAction) {
@@ -135,6 +148,7 @@ const MessageBody = () => props.message;
     :class="options.customClass"
     width="min(420px, calc(100vw - 32px))"
     @focus="show"
+    @keydown.enter.self.exact="confirmFromPanel"
     @close="closing = true"
     @keydown.esc="options.mountTarget && $event.stopPropagation()"
     @update:model-value="settle('close')"
@@ -184,7 +198,6 @@ const MessageBody = () => props.message;
         {{ options.cancelButtonText ?? locales[locale].messageBox.cancel }}
       </MarButton>
       <MarButton
-        ref="confirmAction"
         :disabled="unknown"
         :loading="doing"
         :type="options.confirmButtonType ?? 'primary'"

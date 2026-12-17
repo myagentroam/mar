@@ -70,7 +70,7 @@ describe('Workbench runner command', () => {
         notifyGoalAlreadyActive: vi.fn()
       });
 
-      await service.execute(session, 'prune', '/prune', true);
+      await service.execute(session, 'prune', '/prune');
 
       expect(resetHistory).toHaveBeenCalledTimes(pruned ? 1 : 0);
       expect(cache.detail('node-1', session.workspaceId, session.id)?.readingHistory).toBe(

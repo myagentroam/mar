@@ -196,8 +196,19 @@ function showMessageBox(): void {
       entries.map((entry) => h('p', entry.description))
     ),
     'Long confirmation',
-    { confirmButtonText: 'Confirm', cancelButtonText: 'Cancel' }
-  ).catch(() => undefined);
+    {
+      confirmButtonText: 'Confirm',
+      cancelButtonText: 'Cancel',
+      confirmButtonType: kind === 'danger' ? 'danger' : 'primary'
+    }
+  ).then(
+    () => {
+      document.title = 'confirmed';
+    },
+    () => {
+      document.title = 'cancelled';
+    }
+  );
 }
 </script>
 
@@ -226,7 +237,9 @@ function showMessageBox(): void {
     :mobile-viewport="false"
     @refresh="files.requestRefresh()"
   />
-  <button v-else-if="kind === 'message'" @click="showMessageBox">Open content</button>
+  <button v-else-if="kind === 'message' || kind === 'danger'" @click="showMessageBox">
+    Open content
+  </button>
   <button v-else @click="open = true">Open content</button>
   <button v-if="kind === 'focus-return'" ref="focusDestination">Continue workflow</button>
 
