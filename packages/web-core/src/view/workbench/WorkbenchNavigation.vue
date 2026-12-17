@@ -927,8 +927,6 @@ function runBlankMenuCommand(command: string): void {
   }
 
   .brand-menu-trigger img {
-    width: 32px;
-    height: 32px;
     margin-inline-end: 1px;
   }
 
