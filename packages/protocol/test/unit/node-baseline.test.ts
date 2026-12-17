@@ -33,7 +33,7 @@ const item = {
   completedAt: 2
 };
 
-describe('Node 0.11.39 protocol baseline', () => {
+describe('Node 0.16.0 protocol baseline', () => {
   it('continues writing wire v3', () => {
     expect(createEnvelope('heartbeat', {}).version).toBe(3);
   });

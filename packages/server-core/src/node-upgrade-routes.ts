@@ -51,8 +51,7 @@ export function registerNodeUpgradeRoutes(input: {
   app: FastifyInstance;
   database: SessionLookup;
   nodeControl: Pick<SessionRunNodeControl, 'requestNode'> & {
-    isNodeUpgradeOnly(nodeId: string): boolean;
-    upgradeCapabilities?(nodeId: string): NodeCapabilities | undefined;
+    nodeCapabilities?(nodeId: string): NodeCapabilities | undefined;
     listNodes():
       | readonly Parameters<typeof publicNode>[0][]
       | Promise<readonly Parameters<typeof publicNode>[0][]>;
@@ -144,8 +143,7 @@ export function registerNodeUpgradeRoutes(input: {
           };
           const availability = await nodeUpgrades.availability(
             projection.nodeAppVersion,
-            projection.metadata?.supervisedUpgrade === true,
-            nodeControl.isNodeUpgradeOnly(node.id)
+            projection.metadata?.supervisedUpgrade === true
           );
           if (availability.state !== 'AVAILABLE')
             return sendError(reply, 409, `NODE_UPGRADE_${availability.state}`);
@@ -165,7 +163,7 @@ export function registerNodeUpgradeRoutes(input: {
             });
           }
           const supportsProgress =
-            nodeControl.upgradeCapabilities?.(node.id)?.metadata?.upgradeProgress?.apiVersion === 1;
+            nodeControl.nodeCapabilities?.(node.id)?.metadata?.upgradeProgress?.apiVersion === 1;
           const attempt = supportsProgress
             ? await input.progress?.begin(
                 node.id,

@@ -12,7 +12,10 @@ import {
   removeResourceAutomations
 } from '../../packages/server-core/src/automation-store.js';
 import { AutomationWebhookStore } from '../../packages/server-core/src/automation-webhook-store.js';
-import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
+import {
+  CORE_MYSQL_MIGRATIONS,
+  CORE_MYSQL_SCHEMA_V46
+} from '../../packages/server-core/src/mysql-schema.js';
 import { withMysqlTransaction } from '../../packages/server-core/src/mysql-reference-store.js';
 import {
   createPlaywrightTestDatabase,
@@ -40,7 +43,7 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       await connection.query(
         "INSERT INTO workspaces VALUES ('workspace','node'),('other-workspace','independent')"
       );
-      await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 41)!.up(connection);
+      await connection.query(CORE_MYSQL_SCHEMA_V46.scheduled_task_index!);
       await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 49)!.up(connection);
       await connection.query(`INSERT INTO scheduled_task_index
         (node_id,workspace_id,task_id,owner_user_id,name,runner,target_kind,enabled,next_run_at,synced_at)

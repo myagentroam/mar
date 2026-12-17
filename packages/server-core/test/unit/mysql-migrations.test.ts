@@ -41,6 +41,7 @@ interface DatabaseFixtureOptions {
   readonly lockReleased?: number;
   readonly releaseLockError?: Error;
   readonly ledgerDefinition?: string;
+  readonly failCompaction?: boolean;
 }
 
 interface DatabaseFixture {
@@ -132,10 +133,6 @@ function createDatabase(options: DatabaseFixtureOptions): DatabaseFixture {
       mutations.push({ type: 'ledger-create' });
       return [[], []];
     }
-    if (sql === 'DELETE FROM schema_migrations') {
-      events.push('ledger:clear');
-      return [[], []];
-    }
     throw new Error('UNEXPECTED_QUERY');
   });
 
@@ -150,6 +147,14 @@ function createDatabase(options: DatabaseFixtureOptions): DatabaseFixture {
         events.push('lock:release');
         if (options.releaseLockError) throw options.releaseLockError;
         return [[{ released: options.lockReleased ?? 1 }], []];
+      }
+      if (sql.startsWith('DELETE FROM schema_migrations WHERE')) {
+        events.push('ledger:compact:' + values?.join(':'));
+        return [[], []];
+      }
+      if (sql.startsWith('UPDATE schema_migrations SET name=')) {
+        if (options.failCompaction) throw new Error('COMPACTION_FAILED');
+        return [[], []];
       }
       if (sql.includes('INSERT INTO schema_migrations')) {
         const [namespace, version, name, migrationChecksum] = values ?? [];
@@ -232,80 +237,6 @@ function historyRow(
     checksum: item.checksum,
     status
   };
-}
-
-const legacyBaselineHistory = [
-  ['core', 1, 'core_schema_v1', 'b3f50db152bd1d24ea4a48a91a1667ab7061a12da7b10fc3d947134a1bd34dfd'],
-  [
-    'core',
-    2,
-    'core_hosted_notifications_v2',
-    'b93fcebbfb6ffd454cfcaad85fc0e92f24f7c6511084299aad0edfa97dc9a261'
-  ],
-  [
-    'core',
-    3,
-    'core_personal_git_v3',
-    'b58d8dca38e4971c95a9f97c626b91ff6bb74d7d18200c4d9c10efc40dd41c3a'
-  ],
-  [
-    'core',
-    4,
-    'workspace_groups',
-    '61dc0da6e14ed5000609abf848574ff37b78d406b40f60e87d12934e45d8e002'
-  ],
-  [
-    'core',
-    5,
-    'mar_agent_high_density_compaction',
-    '2574bd9669864f063a403d9846e296be605acc4d1dc12d0756f5901fb982ede3'
-  ],
-  [
-    'core',
-    6,
-    'core_mar_agent_model_order_v6',
-    '94ce00c5d579a8001fb57ac58134220b3cecf1bc16caa61d284ea0e4799021c5'
-  ],
-  [
-    'core',
-    7,
-    'mar_agent_fast_mode',
-    'd0b8d93511a7c9496722ef3bf8c155d7ec065c7b19ceb44b388216dec896de9c'
-  ],
-  [
-    'core',
-    8,
-    'mar_agent_model_resources',
-    '5e906aa868ecdb52e91b0e6ee5bb87ed1f59f26e3766505f9ca1644238cb4bbf'
-  ],
-  [
-    'enterprise',
-    1,
-    'enterprise_schema_v1',
-    '42b22a256743a9990969abc2919e086f925335862a5edbb6c967422133f405ff'
-  ],
-  [
-    'enterprise',
-    2,
-    'enterprise_shared_hosted_v2',
-    'cc32e1003ad1efd9a784baffc2a09703de4b080ae2f8445718d51be3c1d82c71'
-  ],
-  [
-    'enterprise',
-    3,
-    'enterprise_model_resource_ownership',
-    'd9db3e7df4596bd65789f402d3c1d4ce43f67e6d0ee71060a55f7e5a2a9477ea'
-  ]
-] as const satisfies readonly (readonly [string, number, string, string])[];
-
-function legacyHistory(): HistoryInput[] {
-  return legacyBaselineHistory.map(([namespace, version, name, checksum]) => ({
-    namespace,
-    version,
-    name,
-    checksum,
-    status: 'COMPLETED'
-  }));
 }
 
 describe('server MySQL migration contract', () => {
@@ -452,43 +383,55 @@ describe('server MySQL migration contract', () => {
     ]);
   });
 
-  it('validates and atomically compacts the recognized pre-baseline ledger without running DDL', async () => {
-    const database = createDatabase({ tables: ['schema_migrations'], history: legacyHistory() });
-    const coreV9 = migration(9, 'core_schema_v9');
-    const enterpriseV4 = migration(4, 'enterprise_schema_v4', { minimumCoreVersion: 9 });
-
-    await expect(
-      runServerMysqlMigrations(
-        database.pool,
-        createPlan(database, { core: [coreV9], enterprise: [enterpriseV4] })
-      )
-    ).resolves.toBeUndefined();
-
-    expect(database.events).toContain('plan:validate');
-    expect(database.events).toContain('ledger:clear');
-    expect(database.events).toContain('transaction:begin');
-    expect(database.events).toContain('transaction:commit');
-    expect(database.events.filter((event) => event.startsWith('up:'))).toEqual([]);
-  });
-
-  it('validates the released baseline before compacting and the current schema only after upgrades', async () => {
-    const database = createDatabase({ tables: ['schema_migrations'], history: legacyHistory() });
-    const coreV9 = migration(9, 'core_schema_v9');
-    const enterpriseV4 = migration(4, 'enterprise_schema_v4', { minimumCoreVersion: 9 });
-    const plan = createPlan(database, { core: [coreV9], enterprise: [enterpriseV4] });
-    const validateBaseline = vi.fn(async () => {
-      database.events.push('baseline:validate');
-    });
-    await runServerMysqlMigrations(database.pool, { ...plan, validateBaseline });
-    expect(validateBaseline).toHaveBeenCalledTimes(1);
-    expect(database.events.indexOf('baseline:validate')).toBeLessThan(
-      database.events.indexOf('ledger:clear')
-    );
-    expect(database.events.indexOf('plan:validate')).toBeGreaterThan(
-      database.events.indexOf('transaction:commit')
-    );
-  });
-
+  it.each(['success', 'checksum', 'incomplete', 'retry', 'rollback'] as const)(
+    'compacts only complete released prefixes: %s',
+    async (scenario) => {
+      const released = [migration(3, 'old_core'), migration(4, 'old_step')];
+      const core = { ...migration(4, 'core_baseline'), releasedHistory: released };
+      const next = migration(5, 'next_step', {
+        up: async () => {
+          database.events.push('up:core:5');
+        }
+      });
+      const history = released.map((step) => historyRow('core', step, 'COMPLETED'));
+      if (scenario === 'checksum') history[0] = { ...history[0]!, checksum: 'f'.repeat(64) };
+      if (scenario === 'incomplete') history.pop();
+      if (scenario === 'retry') history.push(historyRow('core', next, 'FAILED'));
+      const database = createDatabase({
+        tables: ['schema_migrations'],
+        history,
+        failCompaction: scenario === 'rollback'
+      });
+      const plan = createPlan(database, { edition: 'personal', core: [core, next] });
+      const validateBaseline = vi.fn(async () => {
+        database.events.push('baseline:validate');
+      });
+      const run = runServerMysqlMigrations(database.pool, { ...plan, validateBaseline });
+      if (scenario === 'incomplete' || scenario === 'checksum') {
+        await expect(run).rejects.toThrow('SERVER_DATABASE_MIGRATION_');
+        expect(database.mutations).toEqual([]);
+        expect(database.events).not.toContain('transaction:begin');
+        return;
+      }
+      if (scenario === 'rollback') {
+        await expect(run).rejects.toThrow('COMPACTION_FAILED');
+        expect(database.events).toContain('transaction:rollback');
+        expect(database.events).not.toContain('transaction:commit');
+        return;
+      }
+      await run;
+      expect(database.mutations.filter((m) => m.type === 'started').map((m) => m.version)).toEqual([
+        5
+      ]);
+      expect(database.events).toContain('up:core:5');
+      expect(validateBaseline).toHaveBeenCalledTimes(scenario === 'retry' ? 0 : 1);
+      expect(database.events.indexOf('plan:validate')).toBeLessThan(
+        database.events.indexOf('transaction:begin')
+      );
+      expect(database.events).toContain('ledger:compact:core:4');
+      expect(database.events).toContain('transaction:commit');
+    }
+  );
   it.each([
     ['missing', undefined],
     ['zero', 0],

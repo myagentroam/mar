@@ -2,9 +2,8 @@ import { hourlyTriggers } from './scheduled-task-fixtures.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { migrate, NodeDatabase, NODE_SCHEMA_MIGRATIONS } from '../../src/database.js';
+import { NodeDatabase } from '../../src/database.js';
 import { NodeConnector } from '../../src/connector.js';
 import { ScheduledSessionCoordinator } from '../support/legacy-scheduled-session-coordinator.js';
 import { ScheduledSessionStore } from '../support/legacy-scheduled-session-store.js';
@@ -436,96 +435,6 @@ describe('scheduled session restart recovery', () => {
       );
     } finally {
       f.database.close();
-    }
-  });
-
-  it('migrates v19 transactionally, preserves records and reopens without recreating the partial index', async () => {
-    const f = await fixture();
-    const task = f.tasks[0]!;
-    const occurrenceId = f.store.claim(task.id, task.nextRunAt!, task.revision)!;
-    f.store.finish(occurrenceId, 'SUBMITTED', undefined, 'existing-run');
-    f.database.close();
-    const legacyPath = f.path + '.v19';
-    const raw = new DatabaseSync(legacyPath);
-    try {
-      // Build the actual legacy schema; changing only the latest ledger is not a downgrade.
-      migrate(
-        raw,
-        NODE_SCHEMA_MIGRATIONS.filter((entry) => entry.version < 20)
-      );
-      raw.prepare('ATTACH DATABASE ? AS source').run(f.path);
-      for (const table of [
-        'workspaces',
-        'agent_sessions',
-        'scheduled_session_tasks',
-        'scheduled_session_occurrences'
-      ]) {
-        const sourceColumns = new Set(
-          raw
-            .prepare(`PRAGMA source.table_info('${table}')`)
-            .all()
-            .map((column) => column.name)
-        );
-        const columns = raw
-          .prepare(`PRAGMA table_info('${table}')`)
-          .all()
-          .map((column) => String(column.name))
-          .filter((name) => sourceColumns.has(name))
-          .join(',');
-        if (table === 'scheduled_session_tasks')
-          raw.exec(
-            `INSERT INTO ${table} (${columns},cron) SELECT ${columns},'0 * * * *' FROM source.${table}`
-          );
-        else raw.exec(`INSERT INTO ${table} (${columns}) SELECT ${columns} FROM source.${table}`);
-      }
-      raw.exec('DETACH DATABASE source');
-      const migration = NODE_SCHEMA_MIGRATIONS.find((entry) => entry.version === 20)!;
-      expect(migration).toBeDefined();
-      expect(() =>
-        migrate(raw, [
-          ...NODE_SCHEMA_MIGRATIONS.filter((entry) => entry.version < 20),
-          {
-            ...migration,
-            assert: () => {
-              throw new Error('migration-injected');
-            }
-          }
-        ])
-      ).toThrow('migration-injected');
-      expect(
-        raw.prepare('SELECT MAX(version) AS version FROM node_schema_migrations').get()
-      ).toMatchObject({ version: 19 });
-      expect(
-        raw
-          .prepare(
-            "SELECT name FROM sqlite_master WHERE name='scheduled_session_occurrences_unfinished'"
-          )
-          .get()
-      ).toBeUndefined();
-      migrate(raw);
-      const schemaVersion = raw.prepare('PRAGMA schema_version').get();
-      migrate(raw);
-      expect(raw.prepare('PRAGMA schema_version').get()).toEqual(schemaVersion);
-    } finally {
-      raw.close();
-    }
-    const reopened = new NodeDatabase(legacyPath, 'node-a', f.clock);
-    try {
-      expect(new ScheduledSessionStore(reopened.raw).recent(task.id)[0]).toMatchObject({
-        id: occurrenceId,
-        status: 'SUBMITTED',
-        run_id: 'existing-run'
-      });
-      expect(
-        reopened.raw.prepare('SELECT MAX(version) AS version FROM node_schema_migrations').get()
-      ).toMatchObject({ version: NODE_SCHEMA_MIGRATIONS.at(-1)!.version });
-      expect(
-        reopened.raw.prepare("PRAGMA index_list('scheduled_session_occurrences')").all()
-      ).toContainEqual(
-        expect.objectContaining({ name: 'scheduled_session_occurrences_unfinished', partial: 1 })
-      );
-    } finally {
-      reopened.close();
     }
   });
 });

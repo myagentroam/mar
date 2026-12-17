@@ -9,6 +9,8 @@ export interface MysqlMigration {
   readonly version: number;
   readonly name: string;
   readonly checksum: string;
+  /** Only an installation baseline owns a frozen, already completed history. */
+  readonly releasedHistory?: readonly Pick<MysqlMigration, 'version' | 'name' | 'checksum'>[];
   readonly minimumCoreVersion?: number;
   readonly up: (
     connection: MysqlMigrationConnection,
@@ -22,5 +24,9 @@ export interface MysqlMigrationPlan {
   readonly core: readonly MysqlMigration[];
   readonly enterprise?: readonly MysqlMigration[];
   readonly validate: (connection: MysqlMigrationConnection) => Promise<void>;
-  readonly validateBaseline?: (connection: MysqlMigrationConnection) => Promise<void>;
+  readonly validateBaseline?: (
+    connection: MysqlMigrationConnection,
+    coreVersion: number,
+    enterpriseVersion?: number
+  ) => Promise<void>;
 }

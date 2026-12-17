@@ -236,8 +236,7 @@ export function registerManagementRoutes(input: {
                   : ((await input.nodeUpgradeProgress?.snapshot(node.id)) ?? null),
                 upgradeAvailability: await nodeUpgrades.availability(
                   node.nodeAppVersion,
-                  node.metadata['supervisedUpgrade'] === true,
-                  nodeControl.isNodeUpgradeOnly(node.id)
+                  node.metadata['supervisedUpgrade'] === true
                 )
               }))
             )
@@ -275,8 +274,7 @@ export function registerManagementRoutes(input: {
               ownerUsername: users.get(node.ownerUserId) ?? null,
               upgradeAvailability: await nodeUpgrades.availability(
                 projection.nodeAppVersion,
-                projection.metadata?.supervisedUpgrade === true,
-                nodeControl.isNodeUpgradeOnly(node.id)
+                projection.metadata?.supervisedUpgrade === true
               )
             };
           }
@@ -341,8 +339,7 @@ export function registerManagementRoutes(input: {
         };
         const availability = await nodeUpgrades.availability(
           projection.nodeAppVersion,
-          projection.metadata?.supervisedUpgrade === true,
-          nodeControl.isNodeUpgradeOnly(node.id)
+          projection.metadata?.supervisedUpgrade === true
         );
         if (availability.state !== 'AVAILABLE')
           return sendError(reply, 409, `NODE_UPGRADE_${availability.state}`);
@@ -357,7 +354,7 @@ export function registerManagementRoutes(input: {
           });
         }
         const supportsProgress =
-          nodeControl.upgradeCapabilities(node.id)?.metadata?.upgradeProgress?.apiVersion === 1;
+          nodeControl.nodeCapabilities(node.id)?.metadata?.upgradeProgress?.apiVersion === 1;
         const attempt = supportsProgress
           ? await input.nodeUpgradeProgress?.begin(node.id, availability.targetVersion, {
               userId: admin.userId,

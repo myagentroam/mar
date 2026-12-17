@@ -2,10 +2,6 @@ import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import type { FastifyReply } from '../../ee/server/node_modules/fastify/fastify.js';
 import { hashOpaque } from '../../ee/server/src/database.js';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  CORE_MYSQL_MIGRATIONS,
-  CORE_MYSQL_SCHEMA
-} from '../../packages/server-core/src/mysql-schema.js';
 import { PromptCompletionSettings } from '../../packages/server-core/src/prompt-completion-settings.js';
 import { registerPromptCompletionSettingsRoutes } from '../../packages/server-core/src/prompt-completion-settings-routes.js';
 
@@ -190,49 +186,7 @@ describe('Server prompt completion settings', () => {
     expect(database.findCurrentUserSession).toHaveBeenCalledWith('admin-session');
     await app.close();
   });
-
-  it('keeps the Core v24 table migration idempotent and validates the installed shape', async () => {
-    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 24);
-    expect(CORE_MYSQL_SCHEMA).toHaveProperty('user_prompt_completion_preferences');
-    expect(migration?.name).toBe('user_prompt_completion_preferences');
-
-    const definitions = new Map<string, string>();
-    const query = vi.fn(async (sql: string) => {
-      const create = /^CREATE TABLE IF NOT EXISTS `([^`]+)`/u.exec(sql);
-      if (create) definitions.set(create[1]!, sql.replace(' IF NOT EXISTS', ''));
-      const name = /^SHOW CREATE TABLE `([^`]+)`/u.exec(sql)?.[1];
-      return name === undefined ? [[], []] : [[{ 'Create Table': definitions.get(name) }], []];
-    });
-    const connection = { query };
-
-    await migration!.up(connection as never);
-    await migration!.up(connection as never);
-
-    expect(definitions.size).toBe(1);
-    expect(definitions.get('user_prompt_completion_preferences')).toContain(
-      '`work_enabled` tinyint(1) NOT NULL'
-    );
-    expect(
-      query.mock.calls.filter(([sql]) => sql.startsWith('CREATE TABLE IF NOT EXISTS'))
-    ).toHaveLength(2);
-    expect(query.mock.calls.filter(([sql]) => sql.startsWith('SHOW CREATE TABLE'))).toHaveLength(2);
-  });
-
-  it('rejects an incompatible pre-existing preferences table during v24 migration', async () => {
-    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 24)!;
-    const expected = CORE_MYSQL_SCHEMA.user_prompt_completion_preferences!;
-    const query = vi.fn(async (sql: string) =>
-      sql.startsWith('SHOW CREATE TABLE')
-        ? [[{ 'Create Table': expected.replace('work_enabled', 'other_column') }], []]
-        : [[], []]
-    );
-
-    await expect(migration.up({ query } as never)).rejects.toThrow(
-      'SERVER_DATABASE_SCHEMA_MISMATCH'
-    );
-  });
 });
-
 function settingsPool() {
   const execute = vi.fn(async (sql: string) => {
     if (sql.includes('FROM system_settings')) return [[], []];

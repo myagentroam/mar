@@ -270,12 +270,7 @@ export class NodeControl extends NodeIdentityControl {
     this.dataRelay = new NodeRelayChannel({
       canWaitForNode: (nodeId) => {
         const control = this.sockets.get(nodeId);
-        // A fresh control socket can still report compatible capabilities; a known upgrade-only one cannot admit Relay.
-        return (
-          control !== undefined &&
-          control.readyState === control.OPEN &&
-          (this.allowsNodeBusiness(control) || this.upgradeCapabilities(nodeId) === undefined)
-        );
+        return control !== undefined && control.readyState === control.OPEN;
       },
       admitNode: async ({ nodeId, credential, controlBinding }) => {
         const control = this.currentDataControl(nodeId, controlBinding);
@@ -502,8 +497,6 @@ export class NodeControl extends NodeIdentityControl {
     capabilities: NodeCapabilities,
     firstReconciliation: boolean
   ): Promise<void> {
-    // Pending Relay handshakes may predate the first capability report.
-    if (this.isNodeUpgradeOnly(nodeId)) this.dataRelay.disconnectNode(nodeId);
     this.consumers.automationAvailabilityChanged?.(nodeId);
     const generation = this.nodeCapabilities(nodeId)?.remoteDesktop?.nodeGeneration;
     if (generation) {
@@ -583,21 +576,6 @@ export class NodeControl extends NodeIdentityControl {
     void this.messageProjector
       .enqueueSessionProjection(nodeId, () => this.consumers.recentRunDisconnected(nodeId))
       .catch(() => undefined);
-  }
-
-  protected override onBusinessAdmissionRevoked(nodeId: string): void {
-    const control = this.sockets.get(nodeId);
-    if (control) this.dataControlBindings.delete(control);
-    this.dataRelay.disconnectNode(nodeId);
-    this.fileRelay.disconnectNode(nodeId);
-    this.browser?.revokeNode(nodeId);
-    this.directTransfers.revokeNode(nodeId, 'DIRECT_NODE_OFFLINE');
-    this.terminalDirect.revokeNode(nodeId, 'NODE_OFFLINE');
-    this.desktopDirect.revokeNode(nodeId, 'NODE_OFFLINE');
-    this.desktopRelay.revokeNode(nodeId);
-    this.runtimeCredentials.deactivateNodeConnection(nodeId);
-    this.requestBroker.rejectNode(nodeId, new Error('NODE_UPGRADE_REQUIRED'));
-    this.terminalRelay.disconnectNode(nodeId);
   }
 
   attachFileRelay(socket: WebSocket): void {
@@ -1149,7 +1127,7 @@ export class NodeControl extends NodeIdentityControl {
     }
     if (envelope.type === 'node.upgrade.credential.request') {
       const payload = envelope.payload as { attemptId?: unknown; legacy?: unknown } | null;
-      const metadata = this.upgradeCapabilities(nodeId)?.metadata;
+      const metadata = this.nodeCapabilities(nodeId)?.metadata;
       const legacy = payload?.legacy === true;
       let response: unknown = {
         error: {

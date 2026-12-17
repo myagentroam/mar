@@ -8,14 +8,13 @@ import { NodeModelUsageService } from '../../mar-node/src/service/model-usage-se
 import { normalizeMarAgentUsage } from '../../mar-node/src/runner/mar-agent/conversation-normalizer.js';
 import { observeModelRequestUsage } from '../../mar-agent/src/model/usage-observer.js';
 import { ModelUsageGrants } from '../../packages/server-core/src/model-usage-grant.js';
-import { ModelUsageStore } from '../../packages/server-core/src/model-usage-store.js';
+import {
+  ModelUsageStore,
+  usageModelKey
+} from '../../packages/server-core/src/model-usage-store.js';
 import { ModelUsageQueryService } from '../../packages/server-core/src/model-usage-query.js';
 import { registerModelUsageRoutes } from '../../packages/server-core/src/model-usage-routes.js';
-import {
-  MODEL_USAGE_MIGRATION,
-  MODEL_USAGE_CONFIGURATION_MIGRATION,
-  MODEL_USAGE_QUERY_INDEX_MIGRATION
-} from '../../packages/server-core/src/model-usage-schema.js';
+import { CORE_MYSQL_SCHEMA_V46 } from '../../packages/server-core/src/mysql-schema.js';
 import { SESSION_COOKIE_NAME } from '../../packages/server-core/src/auth.js';
 import {
   MODEL_USAGE_RETENTION_MS,
@@ -45,7 +44,7 @@ test('Personal usage retention removes a multi-batch backlog without deleting re
   try {
     const connection = await pool.getConnection();
     try {
-      await MODEL_USAGE_MIGRATION.up(connection);
+      await connection.query(CORE_MYSQL_SCHEMA_V46.model_usage_records!);
     } finally {
       connection.release();
     }
@@ -100,7 +99,7 @@ test('Personal usage retention removes a multi-batch backlog without deleting re
   }
 });
 
-test('Personal usage configuration migration preserves boundary totals and covers metadata and paging counts', async () => {
+test('Personal usage baseline preserves boundary totals and covers metadata and paging counts', async () => {
   const database = resolvePlaywrightTestDatabase(`usage_query_${randomUUID()}`);
   await createPlaywrightTestDatabase(database);
   const pool = mysql.createPool(database.databaseUrl);
@@ -138,14 +137,14 @@ test('Personal usage configuration migration preserves boundary totals and cover
     options: Partial<ModelUsageRecord> & {
       userId?: number;
       receivedAt?: number;
-      modelKey?: string;
+
       mode?: 'work' | 'conversation';
     } = {}
   ) {
     const {
       userId = 1,
       receivedAt = now - 5,
-      modelKey = 'ordinary',
+
       mode = 'work',
       ...fields
     } = options;
@@ -188,7 +187,7 @@ test('Personal usage configuration migration preserves boundary totals and cover
         record.runner,
         mode,
         record.purpose,
-        modelKey,
+        usageModelKey(record),
         record.modelName!,
         record.startedAt,
         endedAt ?? null,
@@ -202,8 +201,7 @@ test('Personal usage configuration migration preserves boundary totals and cover
   try {
     const connection = await pool.getConnection();
     try {
-      await MODEL_USAGE_MIGRATION.up(connection);
-      await MODEL_USAGE_QUERY_INDEX_MIGRATION.up(connection);
+      await connection.query(CORE_MYSQL_SCHEMA_V46.model_usage_records!);
     } finally {
       connection.release();
     }
@@ -213,7 +211,7 @@ test('Personal usage configuration migration preserves boundary totals and cover
     await insert(now - day - 1, '30');
     await insert(now - 1, '9007199254740993', {
       runner: 'codex',
-      modelKey: 'selected',
+
       actualModel: 'selected',
       mode: 'conversation'
     });
@@ -225,13 +223,6 @@ test('Personal usage configuration migration preserves boundary totals and cover
     await insert(undefined, '0', { startedAt: now });
     await insert(now - 1, '100', { purpose: 'compact' });
     await insert(now - 1, '1000', { userId: 2 });
-    const connectionAfter = await pool.getConnection();
-    try {
-      await MODEL_USAGE_CONFIGURATION_MIGRATION.up(connectionAfter);
-      await MODEL_USAGE_CONFIGURATION_MIGRATION.up(connectionAfter);
-    } finally {
-      connectionAfter.release();
-    }
     calls.length = 0;
     const afterOverview = await service.overview(1, filtered);
     const afterRecords = await service.records(1, query);
@@ -385,8 +376,7 @@ test('Personal usage separates model configurations while preserving native Runn
     try {
       await connection.query('CREATE TABLE users (id bigint unsigned PRIMARY KEY)');
       await connection.query('INSERT INTO users VALUES (1),(2)');
-      await MODEL_USAGE_MIGRATION.up(connection);
-      await MODEL_USAGE_QUERY_INDEX_MIGRATION.up(connection);
+      await connection.query(CORE_MYSQL_SCHEMA_V46.model_usage_records!);
     } finally {
       connection.release();
     }
@@ -395,50 +385,6 @@ test('Personal usage separates model configurations while preserving native Runn
       entries: records.map((record) => ({ grant, record }))
     });
     expect(ack.results.every((result) => result.status === 'accepted')).toBe(true);
-    // Simulate the released native-model key without touching recorded payloads or hashes.
-    for (const record of records) {
-      await pool.execute('UPDATE model_usage_records SET model_key=? WHERE record_id=?', [
-        JSON.stringify([
-          record.runner,
-          record.provider ?? '',
-          record.actualModel ?? record.requestedModel ?? ''
-        ]),
-        record.recordId
-      ]);
-    }
-    const [before] = await pool.query<mysql.RowDataPacket[]>(
-      'SELECT source_key,payload_hash,identity_hash,record FROM model_usage_records ORDER BY source_key'
-    );
-    const migrationConnection = await pool.getConnection();
-    try {
-      const [oldKeys] = await pool.query<mysql.RowDataPacket[]>(
-        'SELECT source_key,model_key FROM model_usage_records ORDER BY source_key'
-      );
-      await expect(
-        MODEL_USAGE_CONFIGURATION_MIGRATION.up({
-          query: async (sql: string) => {
-            const result = await migrationConnection.query(sql);
-            if (sql.startsWith('UPDATE model_usage_records SET model_key='))
-              throw new Error('injected failure');
-            return result;
-          },
-          execute: migrationConnection.execute.bind(migrationConnection),
-          release: () => {}
-        })
-      ).rejects.toThrow('injected failure');
-      const [rolledBack] = await pool.query<mysql.RowDataPacket[]>(
-        'SELECT source_key,model_key FROM model_usage_records ORDER BY source_key'
-      );
-      expect(rolledBack).toEqual(oldKeys);
-      await MODEL_USAGE_CONFIGURATION_MIGRATION.up(migrationConnection);
-      await MODEL_USAGE_CONFIGURATION_MIGRATION.up(migrationConnection);
-    } finally {
-      migrationConnection.release();
-    }
-    const [after] = await pool.query<mysql.RowDataPacket[]>(
-      'SELECT source_key,payload_hash,identity_hash,record FROM model_usage_records ORDER BY source_key'
-    );
-    expect(after).toEqual(before);
     expect(
       (
         await store.consume('usage-node', {
@@ -644,12 +590,7 @@ test('Personal usage carries SDK facts through durable delivery, MySQL revisions
     try {
       await connection.query('CREATE TABLE users (id bigint unsigned PRIMARY KEY)');
       await connection.query('INSERT INTO users VALUES (1),(2)');
-      await MODEL_USAGE_MIGRATION.up(connection);
-      await MODEL_USAGE_MIGRATION.up(connection);
-      await MODEL_USAGE_QUERY_INDEX_MIGRATION.up(connection);
-      await MODEL_USAGE_QUERY_INDEX_MIGRATION.up(connection);
-      await MODEL_USAGE_CONFIGURATION_MIGRATION.up(connection);
-      await MODEL_USAGE_CONFIGURATION_MIGRATION.up(connection);
+      await connection.query(CORE_MYSQL_SCHEMA_V46.model_usage_records!);
     } finally {
       connection.release();
     }

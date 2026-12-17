@@ -6,12 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NodeConnector } from '../../src/connector.js';
-import {
-  migrate,
-  NODE_SCHEMA_MIGRATIONS,
-  NodeDatabase,
-  type NodeWorkspace
-} from '../../src/database.js';
+import { migrate, NodeDatabase, type NodeWorkspace } from '../../src/database.js';
 import { NodeWorkspaceCoordinator } from '../../src/service/node-workspace-coordinator.js';
 import { updateWorkspaceSkillGitExclude } from '../../src/workspace/workspace-git-exclude-service.js';
 import * as gitExclude from '../../src/workspace/workspace-git-exclude-service.js';
@@ -469,15 +464,12 @@ describe('Workspace parent Git repository support', () => {
     const legacyPath = join(temporaryRoot, 'legacy-workspace');
     const legacyDatabase = new DatabaseSync(databasePath);
     try {
-      migrate(
-        legacyDatabase,
-        NODE_SCHEMA_MIGRATIONS.filter((migration) => migration.version <= 20)
-      );
+      migrate(legacyDatabase, []);
       legacyDatabase
         .prepare(
           `INSERT INTO workspaces
-            (id, path, kind, git_summary, created_at, updated_at, preserve_git_config)
-           VALUES (?, ?, 'DIRECTORY', NULL, 1, 1, 1)`
+            (id, path, kind, git_summary, created_at, updated_at, settings)
+           VALUES (?, ?, 'DIRECTORY', NULL, 1, 1, '{"git":{"preserveGitConfig":true,"includeParentRepository":true}}')`
         )
         .run('legacy-workspace', legacyPath);
     } finally {

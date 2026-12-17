@@ -6,7 +6,6 @@ import {
   suggestedScheduleDate
 } from '@myagentroam/protocol';
 import { describe, expect, it } from 'vitest';
-import { legacyCronTimeGroups } from '../../src/migrations/v024-cron.js';
 import { dailyTriggers } from './scheduled-task-fixtures.js';
 
 const at = (iso: string) => Date.parse(iso);
@@ -134,29 +133,5 @@ describe('scheduled triggers', () => {
     [['09:00'], 'Asia/Kathmandu', '2025-01-01T03:14:00Z', '2025-01-01T03:15:00Z']
   ])('resolves wall-clock times %j in %s after %s', (clock, zone, after, expected) => {
     expect(times(dailyTriggers(...clock), zone, after, 1)[0]?.dueAt).toBe(at(expected));
-  });
-});
-
-describe('immutable v24 cron migration input', () => {
-  it('preserves field sets until the following version decides which tasks must pause', () => {
-    expect(legacyCronTimeGroups('0 8 * * 1')).toEqual([
-      {
-        days: { kind: 'weekdays', weekdays: [1] },
-        times: { kind: 'grid', hours: [8], minutes: [0] }
-      }
-    ]);
-    expect(legacyCronTimeGroups('0 0 1,15 */2 *')).toEqual([
-      {
-        days: { kind: 'monthDays', monthDays: [1, 15], months: [1, 3, 5, 7, 9, 11] },
-        times: { kind: 'grid', hours: [0], minutes: [0] }
-      }
-    ]);
-    expect(legacyCronTimeGroups('0 10 1,29 2,3 7').map(({ days }) => days)).toEqual([
-      { kind: 'monthDays', monthDays: [1, 29], months: [2, 3] },
-      { kind: 'weekdays', weekdays: [0], months: [2, 3] }
-    ]);
-    for (const value of ['*/0 * * * *', '0 0 * * 8', `${'0,'.repeat(33)}0 * * * *`]) {
-      expect(() => legacyCronTimeGroups(value)).toThrow('SCHEDULE_CRON_INVALID');
-    }
   });
 });

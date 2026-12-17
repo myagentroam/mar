@@ -128,9 +128,7 @@ import {
   QUICK_OPEN_SESSION_SEARCH,
   SESSION_HISTORY_SEARCH,
   SCOPED_SESSION_HISTORY_SEARCH,
-  supportsBrowserElementPick,
-  supportsNodeFeature,
-  supportsSessionAside
+  supportsNodeFeature
 } from '../util/node-features.js';
 import { createWorkbenchSessionIdentity } from './workbench-session-identity.js';
 import { createWorkbenchSubmissionOwner } from './workbench-submission-service.js';
@@ -990,16 +988,14 @@ export function createWorkbenchPageController<
     replaceSession
   });
   const asideLoading = asidePane.conversation.loadingInitial;
+  const sessionAsideSupported = computed(() => nodeManifest.value?.sessionAside?.apiVersion === 1);
   const asideVisible = computed(
     () =>
       asideSurfaceVisible.value &&
       asideTarget.value !== undefined &&
       view.value === 'nodes' &&
       (!mobileViewport.value || mobileWorkspaceSurface.value === 'inspector') &&
-      supportsSessionAside(
-        nodes.value.find((node) => node.id === asideTarget.value?.nodeId)?.nodeAppVersion,
-        nodeManifest.value?.sessionAside
-      )
+      sessionAsideSupported.value
   );
   const visibleSessions = createWorkbenchVisibleSessions({
     workspaceTarget,
@@ -1782,12 +1778,6 @@ export function createWorkbenchPageController<
     normalize: normalizeNewSessionOptions
   } = composerController;
 
-  const sessionAsideSupported = computed(() =>
-    supportsSessionAside(
-      nodes.value.find((node) => node.id === workspaceNodeId.value)?.nodeAppVersion,
-      nodeManifest.value?.sessionAside
-    )
-  );
   const collaborationEnabled = computed(
     () => sessionAsideSupported.value && nodeManifest.value?.sessionCollaboration === true
   );
@@ -1980,11 +1970,7 @@ export function createWorkbenchPageController<
     },
     pane: mainPaneController.opening!,
     aside: workbenchAsideService,
-    canOpenAside: () =>
-      supportsSessionAside(
-        nodes.value.find((node) => node.id === workspaceNodeId.value)?.nodeAppVersion,
-        nodeManifest.value?.sessionAside
-      ),
+    canOpenAside: () => sessionAsideSupported.value,
     canRevealAside: () => mobileViewport.value || asideLayoutFit.value?.content !== false,
     saveAside: () => saveAsideContext(),
     sessions,
@@ -2456,9 +2442,6 @@ export function createWorkbenchPageController<
     browserQuoteTarget: () => browserQuoteTarget.value,
     browserCapability: () => {
       const manifest = nodeManifest.value;
-      const version = nodes.value.find(
-        (node) => node.id === workspaceTarget.value?.nodeId
-      )?.nodeAppVersion;
       if (manifest?.browser)
         return {
           ...manifest.browser,
@@ -2471,7 +2454,7 @@ export function createWorkbenchPageController<
           nativeTouch: manifest.browserNativeTouch === true,
           contextMenu: manifest.browserContextMenu === true,
           find: manifest.browserFind === true,
-          elementPick: supportsBrowserElementPick(version, manifest.browserElementPick),
+          elementPick: manifest.browserElementPick === true,
           tabControls: manifest.browserTabControls === true,
           downloadWorkspace: manifest.browserDownloadWorkspace === true,
           downloadProgress: manifest.browserDownloadProgress === true

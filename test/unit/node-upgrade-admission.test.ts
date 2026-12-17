@@ -24,7 +24,7 @@ import { NodeUpgradeCredentialControl } from '../../mar-node/src/service/node-up
 import { ServerDatabase } from '../../ee/server/src/database.js';
 import { createTestNodeControl, testNodeConsumers } from '../support/create-test-node-control.js';
 
-describe('upgrade-only Node connection admission', () => {
+describe('Node connection capability and upgrade admission', () => {
   const legacyHandoffOutcomes = [
     'installed',
     'interrupted',
@@ -348,7 +348,7 @@ describe('upgrade-only Node connection admission', () => {
       await vi.waitFor(() => expect(reply()?.type).toBe('registered'));
       const { nodeId } = reply().payload;
       expect(consider).not.toHaveBeenCalled();
-      expect(control.upgradeCapabilities(nodeId)?.metadata?.upgradeProgress).toEqual({
+      expect(control.nodeCapabilities(nodeId)?.metadata?.upgradeProgress).toEqual({
         apiVersion: 1
       });
       expect(await control.idleUpgradeCandidate(nodeId)).toMatchObject({
@@ -541,7 +541,7 @@ describe('upgrade-only Node connection admission', () => {
           idleOnlySupported: false
         });
         // Reconciliation gates auto-upgrade only, not the existing manual capability path.
-        expect(control.upgradeCapabilities(identity.nodeId)?.metadata?.upgradeProgress).toEqual({
+        expect(control.nodeCapabilities(identity.nodeId)?.metadata?.upgradeProgress).toEqual({
           apiVersion: 1
         });
         if (outcome === 'failure') {
@@ -695,7 +695,7 @@ describe('upgrade-only Node connection admission', () => {
     }
   );
 
-  it('stops waiting for Relay as soon as the current control connection reports an old version', async () => {
+  it('keeps Relay negotiation open regardless of the reported application version', async () => {
     const database = new ServerDatabase(':memory:');
     const user = { userId: database.getAdmin().id, sessionHash: 'test-session' };
     const token = database.createNodeRegistrationToken(user.userId).token;
@@ -722,12 +722,12 @@ describe('upgrade-only Node connection admission', () => {
       });
       await vi.waitFor(() => expect(node.send).toHaveBeenCalledTimes(2));
       expect(control.isNodeConnected(identity.nodeId)).toBe(true);
-      expect(control.isNodeUpgradeOnly(identity.nodeId)).toBe(true);
-      expect(control.upgradeCapabilities(identity.nodeId)?.nodeAppVersion).toBe('0.11.37');
-      expect(pending.close).toHaveBeenCalledExactlyOnceWith(4004, 'NODE_OFFLINE');
+      expect(control.nodeCapabilities(identity.nodeId)).toBeDefined();
+      expect(control.nodeCapabilities(identity.nodeId)?.nodeAppVersion).toBe('0.11.37');
+      expect(pending.close).not.toHaveBeenCalled();
 
       control.attachClientRelay(after.websocket, identity.nodeId, user);
-      expect(after.close).toHaveBeenCalledExactlyOnceWith(4004, 'NODE_OFFLINE');
+      expect(after.close).not.toHaveBeenCalled();
       expect(after.send).not.toHaveBeenCalled();
     } finally {
       control.close();
@@ -795,7 +795,7 @@ describe('upgrade-only Node connection admission', () => {
         expect(nodeId).toBe(identity.nodeId);
         await expect(
           control.requestNode(identity.nodeId, 'workspace.list', {}, user)
-        ).rejects.toThrow('NODE_UPGRADE_REQUIRED');
+        ).rejects.toThrow('NODE_CAPABILITIES_PENDING');
         expect(authorize).not.toHaveBeenCalled();
         const upgrade = control.requestNode(
           identity.nodeId,

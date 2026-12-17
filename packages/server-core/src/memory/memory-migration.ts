@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MODEL_USAGE_CURRENT_SQL } from '../model-usage-schema.js';
+import baseline from '../mysql-core-schema-v46.json' with { type: 'json' };
 import type { MysqlMigration } from '../mysql-migration-contracts.js';
 import { normalizeMysqlTableDefinition, validateMysqlSchema } from '../mysql-schema-support.js';
 
@@ -43,7 +43,7 @@ ${end}`,
   KEY \`memory_term_owner\` (\`user_id\`,\`cue_id\`)
 ${end}`
 };
-export const usageWithServer = MODEL_USAGE_CURRENT_SQL.replace(
+export const usageWithServer = baseline.model_usage_records.replace(
   '`source_node_id` varchar(256) NOT NULL',
   '`source_node_id` varchar(256) DEFAULT NULL'
 );
@@ -64,7 +64,8 @@ export const memoryMigration: MysqlMigration = {
     const ddl = (rows as { 'Create Table': string }[])[0]?.['Create Table'];
     if (
       ddl &&
-      normalizeMysqlTableDefinition(ddl) === normalizeMysqlTableDefinition(MODEL_USAGE_CURRENT_SQL)
+      normalizeMysqlTableDefinition(ddl) ===
+        normalizeMysqlTableDefinition(baseline.model_usage_records)
     )
       await connection.query(alter);
     await validateMysqlSchema(connection, { model_usage_records: usageWithServer });

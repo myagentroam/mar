@@ -1,7 +1,5 @@
+import { assertNodeSchemaV26 } from './v026.js';
 import type { NodeSchemaMigration } from './types.js';
-import { assertNodeSchemaV24 } from './v024.js';
-import { NODE_SCHEMA_MIGRATION_V25 } from './v025.js';
-import { NODE_SCHEMA_MIGRATION_V26 } from './v026.js';
 import { NODE_SCHEMA_MIGRATION_V27 } from './v027.js';
 import { NODE_SCHEMA_MIGRATION_V28 } from './v028.js';
 import { NODE_SCHEMA_MIGRATION_V29 } from './v029.js';
@@ -20,10 +18,8 @@ export const NODE_SCHEMA_MIGRATION_V32: NodeSchemaMigration = {
   sql,
   preflight: NODE_SCHEMA_MIGRATION_V31.assert,
   assert(database) {
-    assertNodeSchemaV24(database, (reference) => {
+    assertNodeSchemaV26(database, (reference) => {
       for (const migration of [
-        NODE_SCHEMA_MIGRATION_V25,
-        NODE_SCHEMA_MIGRATION_V26,
         NODE_SCHEMA_MIGRATION_V27,
         NODE_SCHEMA_MIGRATION_V28,
         NODE_SCHEMA_MIGRATION_V29,

@@ -6,12 +6,9 @@ import {
   FEATURE_DEMO,
   QUICK_OPEN_SESSION_SEARCH,
   SCOPED_SESSION_HISTORY_SEARCH,
-  SESSION_ASIDE,
   SESSION_HISTORY_SEARCH,
   NODE_FEATURES,
   isNodeVersionInFeatureRange,
-  supportsBrowserElementPick,
-  supportsSessionAside,
   supportsNodeFeature
 } from '../../src/util/node-features.js';
 
@@ -42,22 +39,11 @@ describe('Public Node Feature Gating', () => {
       expect(supportsNodeFeature(version, QUICK_OPEN_SESSION_SEARCH)).toBe(false);
   });
 
-  it('requires both a supported version and the complete session Aside capability', () => {
-    expect(NODE_FEATURES[SESSION_ASIDE]).toEqual({ introducedIn: '0.11.69' });
-    expect(supportsSessionAside('0.11.69', { apiVersion: 1 })).toBe(true);
-    expect(supportsSessionAside('0.11.68', { apiVersion: 1 })).toBe(false);
-    expect(supportsSessionAside('unknown', { apiVersion: 1 })).toBe(false);
-    expect(supportsSessionAside('0.11.69-beta', { apiVersion: 1 })).toBe(false);
-    expect(supportsSessionAside('0.11.69', undefined)).toBe(false);
+  it('keeps baseline capabilities out of the version catalog', () => {
+    expect(NODE_FEATURES).not.toHaveProperty('sessionAside');
+    expect(NODE_FEATURES).not.toHaveProperty('browserElementPick');
+    expect(supportsNodeFeature('0.16.0', SESSION_HISTORY_SEARCH)).toBe(false);
   });
-
-  it('only sends browser element queries to Nodes advertising the supported feature', () => {
-    expect(supportsBrowserElementPick('0.15.36', true)).toBe(true);
-    expect(supportsBrowserElementPick('0.15.36', undefined)).toBe(false);
-    for (const version of [undefined, '0.15.35', '0.15.36-beta', 'unknown'])
-      expect(supportsBrowserElementPick(version, true)).toBe(false);
-  });
-
   it('gates Workspace session history search by the first Node package version that supports it', () => {
     expect(NODE_FEATURES[SESSION_HISTORY_SEARCH]).toEqual({ introducedIn: '0.16.25' });
     expect(supportsNodeFeature('0.16.24', SESSION_HISTORY_SEARCH)).toBe(false);

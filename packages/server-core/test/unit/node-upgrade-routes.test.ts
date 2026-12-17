@@ -78,9 +78,8 @@ describe('Node upgrade reporting endpoint', () => {
               metadata: JSON.stringify({ nodeAppVersion: '1.0.0', supervisedUpgrade: true })
             }
           ],
-          isNodeUpgradeOnly: () => false,
           requestNode,
-          upgradeCapabilities: () => ({ metadata: { upgradeProgress: { apiVersion: 1 } } })
+          nodeCapabilities: () => ({ metadata: { upgradeProgress: { apiVersion: 1 } } })
         } as never,
         nodeUpgrades: {
           availability: async () => ({ state: 'AVAILABLE', targetVersion: '1.2.3' })

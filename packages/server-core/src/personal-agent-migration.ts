@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { MysqlMigration } from './mysql-migration-contracts.js';
 import { validateMysqlSchema } from './mysql-schema-support.js';
 
-const personalAgentTableV59 = `CREATE TABLE \`personal_agents\` (
+export const personalAgentTableV59 = `CREATE TABLE \`personal_agents\` (
   \`user_id\` bigint unsigned NOT NULL,
   \`revision\` bigint unsigned NOT NULL,
   \`node_id\` varchar(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin DEFAULT NULL,

@@ -66,22 +66,16 @@ function validateRecord(
 }
 
 export const credentialRecordSchema = credentialRecordObjectSchema.superRefine(validateRecord);
-const legacyOwnershipSchema = z.union([
-  codexCredentialOwnershipSchema,
-  z.object({ ownerType: z.literal('ENTERPRISE') }).strict()
-]);
-type LegacyOwnership = z.infer<typeof legacyOwnershipSchema>;
-const legacyRecordSchema = credentialRecordObjectSchema
-  .extend({ ownership: legacyOwnershipSchema })
-  .superRefine(validateRecord);
-
 function validateDocument(
-  document: { credentials: readonly { id: string; name: string; ownership: LegacyOwnership }[] },
+  document: {
+    credentials: readonly { id: string; name: string; ownership: CodexCredentialOwnership }[];
+  },
   context: z.RefinementCtx
 ): void {
   const ids = document.credentials.map((record) => record.id);
   const names = document.credentials.map(
-    (record) => `${legacyOwnershipKey(record.ownership)}\0${normalizeCredentialName(record.name)}`
+    (record) =>
+      `${credentialOwnershipKey(record.ownership)}\0${normalizeCredentialName(record.name)}`
   );
   if (new Set(ids).size !== ids.length)
     context.addIssue({ code: 'custom', path: ['credentials'], message: 'duplicate credential ID' });
@@ -96,13 +90,6 @@ export const credentialDocumentSchema = z
   .object({
     version: z.literal(CODEX_CREDENTIAL_DOCUMENT_VERSION),
     credentials: z.array(credentialRecordSchema).max(CODEX_MAX_CREDENTIALS)
-  })
-  .strict()
-  .superRefine(validateDocument);
-const legacyDocumentSchema = z
-  .object({
-    version: z.literal(2),
-    credentials: z.array(legacyRecordSchema).max(CODEX_MAX_CREDENTIALS)
   })
   .strict()
   .superRefine(validateDocument);
@@ -121,9 +108,6 @@ export function credentialOwnershipKey(ownership: CodexCredentialOwnership): str
   return ownership.ownerType === 'PERSONAL'
     ? `PERSONAL:${ownership.ownerUserId}`
     : `ORGANIZATION:${ownership.ownerOrganizationId}`;
-}
-function legacyOwnershipKey(ownership: LegacyOwnership): string {
-  return ownership.ownerType === 'ENTERPRISE' ? 'ENTERPRISE' : credentialOwnershipKey(ownership);
 }
 export function normalizeCredentialName(value: string): string {
   return value.normalize('NFKC').toLocaleLowerCase('en-US');
@@ -151,59 +135,6 @@ export function parseCredentialDocument(raw: unknown): CredentialDocument {
   try {
     return credentialDocumentSchema.parse(rawDocument(raw));
   } catch {
-    throw new CredentialDocumentError('CODEX_CREDENTIAL_STORE_INVALID');
-  }
-}
-
-/** Only startup migrations may project historical ownership. */
-export function projectCredentialDocument(
-  raw: unknown,
-  target: CodexCredentialOwnership | undefined,
-  now: number
-): { document: CredentialDocument; changed: boolean } {
-  try {
-    const value = rawDocument(raw);
-    if (value === null || typeof value !== 'object' || Array.isArray(value))
-      throw new CredentialDocumentError('CODEX_CREDENTIAL_STORE_INVALID');
-    const input = value as Record<string, unknown>;
-    if (input['version'] === CODEX_CREDENTIAL_DOCUMENT_VERSION)
-      return { document: parseCredentialDocument(value), changed: false };
-    let legacy: unknown = value;
-    if (input['version'] === 1 && Array.isArray(input['credentials'])) {
-      legacy = {
-        ...input,
-        version: 2,
-        credentials: input['credentials'].map((entry: unknown) => {
-          if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
-          const record = { ...(entry as Record<string, unknown>) };
-          delete record['fedramp'];
-          delete record['custom'];
-          return { ...record, ownership: { ownerType: 'ENTERPRISE' } };
-        })
-      };
-    }
-    const document = legacyDocumentSchema.parse(legacy);
-    const credentials = document.credentials.map((record) => {
-      if (record.ownership.ownerType !== 'ENTERPRISE') return record;
-      if (target === undefined)
-        throw new CredentialDocumentError('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
-      return { ...record, ownership: target, revision: record.revision + 1, updatedAt: now };
-    });
-    const names = credentials.map(
-      (record) =>
-        `${credentialOwnershipKey(record.ownership as CodexCredentialOwnership)}\0${normalizeCredentialName(record.name)}`
-    );
-    if (new Set(names).size !== names.length)
-      throw new CredentialDocumentError('CODEX_CREDENTIAL_NAME_CONFLICT');
-    return {
-      document: parseCredentialDocument({
-        version: CODEX_CREDENTIAL_DOCUMENT_VERSION,
-        credentials
-      }),
-      changed: true
-    };
-  } catch (error) {
-    if (error instanceof CredentialDocumentError) throw error;
     throw new CredentialDocumentError('CODEX_CREDENTIAL_STORE_INVALID');
   }
 }

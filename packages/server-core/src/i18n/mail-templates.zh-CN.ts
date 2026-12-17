@@ -11,11 +11,6 @@ export const mailTemplatesZhCN = {
     subject: 'MyAgentRoam通知：{{title}}',
     body: '{{message}}'
   },
-  legacyNotification: {
-    name: '通知邮件',
-    subject: 'MyAgentRoam 工作区通知',
-    body: '{{userName}}，\n\n来自 {{workspaceName}} 的通知：\n{{message}}'
-  },
   presentation: {
     footer: '由 MyAgentRoam 发送'
   }

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { compareStableVersions, MIN_NODE_BUSINESS_VERSION } from './node-version.js';
+import { compareStableVersions } from './node-version.js';
 
 const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const execFileAsync = promisify(execFile);
@@ -28,23 +28,17 @@ export class NodeUpgradeService {
 
   async availability(
     nodeVersion: string,
-    supervisedUpgrade = false,
-    upgradeOnly = false
+    supervisedUpgrade = false
   ): Promise<NodeUpgradeAvailability> {
     if (!STABLE_VERSION.test(nodeVersion))
       return { state: 'VERSION_INVALID', targetVersion: nodeVersion };
     const targetVersion = await this.selectedPublishedVersion();
-    if (
-      targetVersion === undefined ||
-      compareStableVersions(targetVersion, MIN_NODE_BUSINESS_VERSION)! < 0
-    )
+    if (targetVersion === undefined || compareStableVersions(targetVersion, '0.16.0')! < 0)
       return { state: 'PACKAGE_UNAVAILABLE', targetVersion: nodeVersion };
     const targetComparison = compareStableVersions(nodeVersion, targetVersion);
     if (targetComparison === undefined) return { state: 'VERSION_INVALID', targetVersion };
-    if (targetComparison >= 0)
-      return { state: upgradeOnly ? 'PACKAGE_UNAVAILABLE' : 'CURRENT', targetVersion };
-    if (!supervisedUpgrade || !supportsSupervisedUpgrade(nodeVersion))
-      return { state: 'NODE_UNSUPPORTED', targetVersion };
+    if (targetComparison >= 0) return { state: 'CURRENT', targetVersion };
+    if (!supervisedUpgrade) return { state: 'NODE_UNSUPPORTED', targetVersion };
     return { state: 'AVAILABLE', targetVersion };
   }
 
@@ -111,9 +105,4 @@ export function npmViewInvocation(
   return platform === 'win32'
     ? { command: comspec, args: ['/d', '/s', '/c', `npm.cmd ${args.join(' ')}`] }
     : { command: 'npm', args };
-}
-
-export function supportsSupervisedUpgrade(version: string): boolean {
-  const comparison = compareStableVersions(version, '0.1.6');
-  return comparison !== undefined && comparison >= 0;
 }

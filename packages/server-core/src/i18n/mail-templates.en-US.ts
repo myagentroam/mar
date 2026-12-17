@@ -11,11 +11,6 @@ export const mailTemplatesEnUS = {
     subject: 'MyAgentRoam notification: {{title}}',
     body: '{{message}}'
   },
-  legacyNotification: {
-    name: 'Notification email',
-    subject: 'MyAgentRoam Workspace notification',
-    body: '{{userName}},\n\nNotification from {{workspaceName}}:\n{{message}}'
-  },
   presentation: {
     footer: 'Sent by MyAgentRoam'
   }

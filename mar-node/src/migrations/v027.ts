@@ -1,7 +1,5 @@
+import { assertNodeSchemaV26 } from './v026.js';
 import type { NodeSchemaMigration } from './types.js';
-import { assertNodeSchemaV24 } from './v024.js';
-import { NODE_SCHEMA_MIGRATION_V25 } from './v025.js';
-import { NODE_SCHEMA_MIGRATION_V26 } from './v026.js';
 
 // Only timed occurrences have a unique scheduled minute. Webhooks may arrive together;
 // their delivery identities outlive the bounded execution history.
@@ -38,11 +36,9 @@ END;`;
 export const NODE_SCHEMA_MIGRATION_V27: NodeSchemaMigration = {
   version: 27,
   sql,
-  preflight: NODE_SCHEMA_MIGRATION_V26.assert,
+  preflight: assertNodeSchemaV26,
   assert(database) {
-    assertNodeSchemaV24(database, (reference) => {
-      reference.exec(NODE_SCHEMA_MIGRATION_V25.sql);
-      reference.exec(NODE_SCHEMA_MIGRATION_V26.sql);
+    assertNodeSchemaV26(database, (reference) => {
       reference.exec(sql);
     });
   }

@@ -10,7 +10,6 @@ import {
 } from '@myagentroam/protocol';
 import type { NodeIdentityStore } from './node-identity.js';
 import { safePublicError } from './http-errors.js';
-import { compareStableVersions, MIN_NODE_BUSINESS_VERSION } from './node-version.js';
 const NODE_HEARTBEAT_TIMEOUT_MS = 45_000;
 const NODE_HEARTBEAT_SWEEP_MS = 15_000;
 
@@ -26,10 +25,8 @@ export class NodeIdentityControl {
   private readonly identityWrites = new Map<string, Promise<void>>();
   private readonly controlMessages = new Set<Promise<void>>();
   private readonly handshakes = new WeakSet<WebSocket>();
-  private readonly businessAdmission = new WeakSet<WebSocket>();
   private readonly freshCapabilities = new WeakSet<WebSocket>();
   private readonly reconciledCapabilities = new WeakSet<WebSocket>();
-  private readonly revokedBusinessAdmission = new WeakSet<WebSocket>();
   private readonly heartbeatSweep: NodeJS.Timeout;
   constructor(
     private readonly identityStore: NodeIdentityStore,
@@ -60,9 +57,6 @@ export class NodeIdentityControl {
     void nodeId;
     void capabilities;
     void firstReconciliation;
-  }
-  protected onBusinessAdmissionRevoked(nodeId: string): void {
-    void nodeId;
   }
   /** Synchronous notification after the current connection's first capabilities are reconciled. */
   protected onFirstReconciledCapabilities(nodeId: string, capabilities: NodeCapabilities): void {
@@ -187,19 +181,7 @@ export class NodeIdentityControl {
     return this.sockets.has(nodeId);
   }
 
-  isNodeUpgradeOnly(nodeId: string): boolean {
-    const socket = this.sockets.get(nodeId);
-    return socket !== undefined && !this.businessAdmission.has(socket);
-  }
-
   nodeCapabilities(nodeId: string): NodeCapabilities | undefined {
-    const socket = this.sockets.get(nodeId);
-    return socket !== undefined && this.businessAdmission.has(socket)
-      ? this.capabilities.get(nodeId)
-      : undefined;
-  }
-
-  upgradeCapabilities(nodeId: string): NodeCapabilities | undefined {
     const socket = this.sockets.get(nodeId);
     return socket !== undefined && this.freshCapabilities.has(socket)
       ? this.capabilities.get(nodeId)
@@ -214,13 +196,13 @@ export class NodeIdentityControl {
   }
 
   protected allowsNodeBusiness(socket: WebSocket): boolean {
-    return this.businessAdmission.has(socket);
+    return this.freshCapabilities.has(socket);
   }
 
   sendAuthenticatedNode(nodeId: string, type: string, payload: unknown): boolean {
     const socket = this.sockets.get(nodeId);
     if (socket === undefined || socket.readyState !== socket.OPEN) return false;
-    if (!this.businessAdmission.has(socket)) return false;
+    if (!this.freshCapabilities.has(socket)) return false;
     this.send(socket, type, payload);
     return true;
   }
@@ -295,18 +277,6 @@ export class NodeIdentityControl {
           if (this.closed || this.sockets.get(currentNodeId) !== socket) return;
           const capabilities = this.parseCapabilities(socket, envelope);
           if (capabilities !== undefined) {
-            const admitted = this.businessAdmission.has(socket);
-            this.setBusinessAdmission(socket, capabilities.nodeAppVersion);
-            if (admitted && !this.businessAdmission.has(socket)) {
-              this.revokedBusinessAdmission.add(socket);
-              this.onBusinessAdmissionRevoked(currentNodeId);
-            } else if (
-              !admitted &&
-              this.businessAdmission.has(socket) &&
-              this.revokedBusinessAdmission.delete(socket)
-            ) {
-              this.onNodeConnected(currentNodeId, false);
-            }
             this.capabilities.set(currentNodeId, capabilities);
             this.freshCapabilities.add(socket);
             const firstReconciled = !this.reconciledCapabilities.has(socket);
@@ -323,7 +293,6 @@ export class NodeIdentityControl {
             const ack = this.capabilityAckPayload(socket);
             if (
               this.reports.get(socket) === negotiation &&
-              this.businessAdmission.has(socket) &&
               capabilities.systemStatus?.apiVersion === 1
             ) {
               this.send(socket, 'ack', { ...ack, systemStatus: { apiVersion: 1 } }, envelope.id);
@@ -335,17 +304,8 @@ export class NodeIdentityControl {
         });
         return;
       }
-      if (
-        !this.businessAdmission.has(socket) &&
-        envelope.type !== 'node.response' &&
-        !(
-          envelope.type === 'node.upgrade.credential.request' &&
-          this.freshCapabilities.has(socket) &&
-          (this.capabilities.get(currentNodeId)?.metadata?.upgradeProgress?.apiVersion === 1 ||
-            this.capabilities.get(currentNodeId)?.metadata?.idleOnlyUpgrade === true)
-        )
-      ) {
-        this.sendError(socket, 'NODE_UPGRADE_REQUIRED', envelope.id);
+      if (!this.freshCapabilities.has(socket) && envelope.type !== 'node.response') {
+        this.sendError(socket, 'NODE_CAPABILITIES_PENDING', envelope.id);
         return;
       }
       if (envelope.type === 'system.status.delta') {
@@ -381,11 +341,6 @@ export class NodeIdentityControl {
     }
     const capabilities = this.parseCapabilities(socket, envelope, payload.capabilities);
     if (capabilities === undefined) return undefined;
-    this.setBusinessAdmission(socket, capabilities.nodeAppVersion);
-    if (!this.businessAdmission.has(socket)) {
-      this.sendError(socket, 'NODE_UPGRADE_REQUIRED', envelope.id);
-      return undefined;
-    }
     const result = await this.identityStore.registerNode(
       payload.registrationToken,
       toStoredCapabilities(capabilities),
@@ -447,8 +402,8 @@ export class NodeIdentityControl {
         if (capabilities === undefined) this.capabilities.delete(node.id);
         else this.capabilities.set(node.id, capabilities);
         // Persisted capabilities describe the previous connection, not this binary.
-        // Admit business only after this connection reports its own version.
-        this.businessAdmission.delete(socket);
+        // Wait for this socket’s own capability report, independent of application version.
+        this.freshCapabilities.delete(socket);
 
         const replaced = previous !== undefined && previous !== socket;
         if (replaced) previous.close(4000, 'NODE_CONNECTION_REPLACED');
@@ -478,12 +433,6 @@ export class NodeIdentityControl {
       return undefined;
     }
     return parsed.data;
-  }
-
-  private setBusinessAdmission(socket: WebSocket, version: string | undefined): void {
-    const comparison = compareStableVersions(version ?? '', MIN_NODE_BUSINESS_VERSION);
-    if (comparison !== undefined && comparison >= 0) this.businessAdmission.add(socket);
-    else this.businessAdmission.delete(socket);
   }
 
   protected send(socket: WebSocket, type: string, payload: unknown, replyTo?: string): void {

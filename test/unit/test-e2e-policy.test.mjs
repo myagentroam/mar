@@ -268,10 +268,10 @@ test('listing pure integration tests does not require database credentials or ge
         'tsx',
         'scripts/test-e2e.mjs',
         '--integration',
+        'test/e2e/model-settings-migration.spec.ts',
         '--list',
-        'test/e2e/server-service-tier-migration.spec.ts',
         '--grep',
-        'Conversation model migration backfills legacy models and preserves auxiliary use on retry$'
+        'model GC settings fold with_thought into Automatic without changing other settings$'
       ],
       { cwd: root, env, encoding: 'utf8', timeout: 30_000 }
     );

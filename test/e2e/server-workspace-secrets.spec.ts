@@ -1,15 +1,13 @@
 import { expect, test } from '@playwright/test';
 import mysql, { type Pool, type PoolConnection, type RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
-import {
-  CORE_MYSQL_MIGRATIONS,
-  CORE_MYSQL_SCHEMA_V17
-} from '../../packages/server-core/src/mysql-schema.js';
-import { validateMysqlSchema } from '../../packages/server-core/src/mysql-schema-support.js';
+import { prepareMysqlDatabase } from '../../ee/server/src/mysql/connection.js';
 import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
+import { AuthorizationService } from '../../ee/server/src/rbac/authorization-service.js';
+import { ResourceAccessService } from '../../ee/server/src/rbac/resource-access-service.js';
+import { ResourceMutationService } from '../../ee/server/src/rbac/resource-mutation-service.js';
 import { createTestMysqlEnvironmentSecretService } from '../support/mysql-environment-secret-service.js';
 import type { MysqlEnvironmentSecretService } from '../../ee/server/src/mysql/environment-secret-service.js';
-import { ENTERPRISE_MYSQL_MIGRATIONS } from '../../ee/server/src/mysql/enterprise-migrations.js';
 import {
   createPlaywrightTestDatabase,
   dropPlaywrightTestDatabase,
@@ -21,7 +19,7 @@ const member = { userId: 7, isAdmin: false } as const;
 
 async function withWorkspaceDatabase(
   suffix: string,
-  options: { readonly legacySecret?: boolean; readonly connectionLimit?: number } = {},
+  options: { readonly connectionLimit?: number } = {},
   run: (pool: Pool, auditPool: Pool) => Promise<void>
 ): Promise<void> {
   const runId = process.env['MAR_TEST_RUN_ID'];
@@ -35,14 +33,10 @@ async function withWorkspaceDatabase(
   });
   const auditPool = mysql.createPool({ uri: target.databaseUrl, connectionLimit: 1 });
   try {
+    await prepareMysqlDatabase(pool);
     const connection = await pool.getConnection();
     try {
-      await CORE_MYSQL_MIGRATIONS[0]!.up(connection as never);
-      await ENTERPRISE_MYSQL_MIGRATIONS[0]!.up(connection as never);
-      await seedDatabase(connection, options.legacySecret ?? false);
-      const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 17)!;
-      await migration.up(connection as never);
-      await migration.up(connection as never);
+      await seedDatabase(connection);
     } finally {
       connection.release();
     }
@@ -54,16 +48,16 @@ async function withWorkspaceDatabase(
   }
 }
 
-async function seedDatabase(pool: Pool | PoolConnection, legacySecret: boolean): Promise<void> {
+async function seedDatabase(pool: Pool | PoolConnection): Promise<void> {
   await pool.execute(
     `INSERT INTO users
       (id,username,password_hash,must_change_password,enabled,role,organization_id,is_fixed_admin,created_at,updated_at)
      VALUES
-      (1,'admin',NULL,FALSE,TRUE,'ADMIN',NULL,TRUE,1,1),
+      (1,'admin',NULL,FALSE,TRUE,'ADMIN',1,TRUE,1,1),
       (7,'member',NULL,FALSE,TRUE,'MEMBER',11,FALSE,1,1)`
   );
   await pool.execute(
-    "INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at) VALUES (11,'Root',NULL,1,1)"
+    "INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at) VALUES (11,'Team',1,1,1)"
   );
   await pool.execute(
     `INSERT INTO nodes
@@ -81,12 +75,6 @@ async function seedDatabase(pool: Pool | PoolConnection, legacySecret: boolean):
       ('enterprise-ws-a','Enterprise A','enterprise-node','ORGANIZATION',NULL,11,1),
       ('enterprise-ws-b','Enterprise B','enterprise-node','ORGANIZATION',NULL,11,1)`
   );
-  if (legacySecret)
-    await pool.execute(
-      `INSERT INTO environment_secrets
-        (id,name,secret_value,scope,owner_user_id,organization_id,visibility,node_id,created_at,updated_at,owner_key)
-       VALUES ('legacy-secret','LEGACY_VALUE','legacy-value','PERSONAL',1,NULL,NULL,NULL,1,1,'PERSONAL:1::')`
-    );
 }
 
 function createPersonalService(pool: Pool): MysqlEnvironmentSecretService {
@@ -123,74 +111,11 @@ function createEnterpriseService(pool: Pool): MysqlEnvironmentSecretService {
   );
 }
 
-test('Core v17 preserves existing MySQL data, verifies SHOW CREATE structure, and applies Workspace foreign-key cascades', async ({
-  browserName
-}) => {
-  test.skip(browserName !== 'chromium', 'Chromium-only MySQL schema coverage');
-  await withWorkspaceDatabase('schema', { legacySecret: true }, async (pool) => {
-    // This fixture stops at v17, before v18 removes physical foreign keys.
-    await validateMysqlSchema(pool, {
-      environment_secrets: CORE_MYSQL_SCHEMA_V17.environment_secrets!
-    });
-    const [definitionRows] = await pool.query<RowDataPacket[]>(
-      'SHOW CREATE TABLE environment_secrets'
-    );
-    const definition = String(definitionRows[0]?.['Create Table']);
-    expect(definition).toContain("enum('PERSONAL','ORGANIZATION','NODE','WORKSPACE')");
-    expect(definition).toContain('`workspace_id` varchar(128) DEFAULT NULL');
-    expect(definition).toContain('environment_secrets_workspace_fk');
-    expect(definition).toContain('ON DELETE CASCADE');
-    expect(definition).toContain('environment_secrets_exact_owner');
-
-    const [legacyRows] = await pool.query<RowDataPacket[]>(
-      "SELECT scope,name,secret_value,workspace_id FROM environment_secrets WHERE id='legacy-secret'"
-    );
-    expect(legacyRows[0]).toMatchObject({
-      scope: 'PERSONAL',
-      name: 'LEGACY_VALUE',
-      secret_value: 'legacy-value',
-      workspace_id: null
-    });
-
-    await pool.execute(
-      `INSERT INTO environment_secrets
-        (id,name,secret_value,scope,owner_user_id,organization_id,visibility,node_id,workspace_id,owner_key,created_at,updated_at)
-       VALUES
-        ('workspace-a-secret','SAME_NAME','a','WORKSPACE',NULL,NULL,NULL,'personal-node','personal-ws-a','WORKSPACE:personal-ws-a',1,1),
-        ('workspace-b-secret','SAME_NAME','b','WORKSPACE',NULL,NULL,NULL,'personal-node','personal-ws-b','WORKSPACE:personal-ws-b',1,1)`
-    );
-    await expect(
-      pool.execute(
-        `INSERT INTO environment_secrets
-          (id,name,secret_value,scope,owner_user_id,organization_id,visibility,node_id,workspace_id,owner_key,created_at,updated_at)
-         VALUES ('missing-workspace','BAD','x','WORKSPACE',NULL,NULL,NULL,'personal-node','missing-workspace','WORKSPACE:missing-workspace',1,1)`
-      )
-    ).rejects.toBeTruthy();
-    await expect(
-      pool.execute(
-        `INSERT INTO environment_secrets
-          (id,name,secret_value,scope,owner_user_id,organization_id,visibility,node_id,workspace_id,owner_key,created_at,updated_at)
-         VALUES ('invalid-owner','BAD_OWNER','x','WORKSPACE',1,NULL,NULL,'personal-node','personal-ws-b','WORKSPACE:invalid-owner',1,1)`
-      )
-    ).rejects.toBeTruthy();
-
-    await pool.execute("DELETE FROM workspaces WHERE workspace_id='personal-ws-a'");
-    const [deletedRows] = await pool.query<RowDataPacket[]>(
-      "SELECT id FROM environment_secrets WHERE id='workspace-a-secret'"
-    );
-    const [retainedRows] = await pool.query<RowDataPacket[]>(
-      "SELECT id,secret_value FROM environment_secrets WHERE id='workspace-b-secret'"
-    );
-    expect(deletedRows).toEqual([]);
-    expect(retainedRows).toEqual([{ id: 'workspace-b-secret', secret_value: 'b' }]);
-  });
-});
-
 test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissions, and scope precedence', async ({
   browserName
 }) => {
   test.skip(browserName !== 'chromium', 'Chromium-only MySQL schema coverage');
-  await withWorkspaceDatabase('services', {}, async (pool) => {
+  await withWorkspaceDatabase('services', {}, async (pool, auditPool) => {
     const personal = createPersonalService(pool);
     const personalNodeOverride = await personal.create(admin, {
       scope: 'NODE',
@@ -420,11 +345,27 @@ test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissio
       'workspace-b-replaced'
     );
     expect(await enterprise.remove(admin, enterpriseOtherWorkspace.id)).toBe(true);
-    await pool.execute("DELETE FROM workspaces WHERE workspace_id='enterprise-ws-a'");
+    const database = new MysqlServerDatabase(pool, undefined, auditPool);
+    const authorization = new AuthorizationService(database);
+    const resources = new ResourceAccessService(database, authorization);
+    await new ResourceMutationService(database, authorization, resources).unregisterWorkspace(
+      1,
+      'enterprise-node',
+      'enterprise-ws-a'
+    );
     const [workspaceRows] = await pool.query<RowDataPacket[]>(
       "SELECT id FROM environment_secrets WHERE workspace_id='enterprise-ws-a'"
     );
     expect(workspaceRows).toEqual([]);
+    // Wait for the asynchronous audit before closing the fixture's pool.
+    await expect
+      .poll(async () => {
+        const [events] = await auditPool.query<RowDataPacket[]>(
+          "SELECT event_type FROM audit_events WHERE event_type='workspace.unregistered'"
+        );
+        return events.length;
+      })
+      .toBe(1);
     expect(enterpriseWorkspace.workspaceId).toBe('enterprise-ws-a');
   });
 });

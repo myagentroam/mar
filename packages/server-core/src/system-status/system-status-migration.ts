@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { validateMysqlSchema } from '../mysql-schema-support.js';
 import type { MysqlMigration, MysqlMigrationConnection } from '../mysql-migration-contracts.js';
 
-const UTC_STATUS_SCHEMA = {
+export const UTC_STATUS_SCHEMA = {
   system_status_days: `CREATE TABLE \`system_status_days\` (
     \`component\` varchar(64) NOT NULL,
     \`node_id\` varchar(128) NOT NULL DEFAULT '',
