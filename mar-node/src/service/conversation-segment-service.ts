@@ -39,7 +39,11 @@ function* segmentItemPositions(turn: NodeConversationTurn) {
   let index = 0;
   let previousKind: string | undefined;
   for (const item of turn.items) {
-    if (item.kind !== 'context_compaction' && !isAgentCollaborationMessage(item, turn.userItemId)) {
+    if (
+      item.kind !== 'context_compaction' &&
+      item.kind !== 'fork_boundary' &&
+      !isAgentCollaborationMessage(item, turn.userItemId)
+    ) {
       if (previousKind === 'assistant_message' && item.kind !== 'assistant_message') index++;
       previousKind = item.kind;
     }

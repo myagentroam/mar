@@ -78,6 +78,7 @@ interface ConversationTitleChange {
 type ConversationDirectoryChangeDetails =
   | {
       readonly kind: 'created';
+      readonly forkSourceId?: string;
       readonly clientRequestId: string;
       readonly createdAt: number;
       readonly templateName: string;
@@ -489,7 +490,8 @@ export class ConversationStore {
 
   async createConversation(
     manifest: ConversationManifest,
-    userId?: number
+    userId?: number,
+    forkSourceId?: string
   ): Promise<ConversationManifest> {
     const parsed = conversationManifestSchema.parse(manifest);
     if (parsed.nodeId !== this.options.nodeId) throw new Error('CONVERSATION_STORAGE_INVALID');
@@ -520,6 +522,7 @@ export class ConversationStore {
             .run(parsed.id, userId);
           queued = this.appendDirectoryChange(database, parsed.id, parsed.templateId, {
             kind: 'created',
+            ...(forkSourceId ? { forkSourceId } : {}),
             clientRequestId: parsed.clientRequestId,
             createdAt: parsed.createdAt,
             templateName: parsed.templateName

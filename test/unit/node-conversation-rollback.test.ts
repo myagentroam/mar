@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   cleanupConversationRuntimeFixtures,
   createConversation,
+  createRequest,
   deferredRun,
   conversationHistoryPage,
   modelOne,
@@ -14,6 +15,64 @@ import {
 afterEach(cleanupConversationRuntimeFixtures);
 
 describe('Node hosted conversation runtime', () => {
+  it.each(['user_message', 'assistant_message'] as const)(
+    'branches at a verified %s into an isolated home with only preferences',
+    async (kind) => {
+      const fixture = await runtimeFixture();
+      const source = await createConversation(fixture);
+      const paths = fixture.store.pathsForConversation(7, source.id);
+      await writeFile(join(paths.filesDirectory, 'AGENTS.md'), 'Remember this.\n');
+      await writeFile(join(paths.filesDirectory, 'result.txt'), 'private output');
+      const turn = conversationTurn('turn-2', 'Branch here', 'turn-1');
+      const item = {
+        ...turn.items[0]!,
+        id: 'answer',
+        kind: 'assistant_message',
+        payload: { text: 'Done', format: 'markdown', model: 'model-1' }
+      };
+      fixture.runtime.history.mockResolvedValueOnce(
+        conversationHistoryPage([{ ...turn, items: [...turn.items, item] }])
+      );
+      fixture.runtime.createSession.mockResolvedValueOnce({ sessionId: 'branch-session' });
+      const request = {
+        ...createRequest(),
+        clientRequestId: 'branch-request',
+        fork: {
+          conversationId: source.id,
+          turnId: turn.id,
+          itemId: kind === 'user_message' ? turn.userItemId : item.id
+        }
+      };
+      const create = fixture.service.operations()['conversation.runtime.create']!;
+      const { conversation: branch } = (await create(request)) as { conversation: typeof source };
+      const destination = fixture.store.pathsForConversation(7, branch.id);
+      expect(branch.id).not.toBe(source.id);
+      expect(fixture.runtime.createSession).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          homeDirectory: destination.homeDirectory,
+          fork: {
+            homeDirectory: paths.homeDirectory,
+            sessionId: source.sessionId,
+            boundaryTurnId: turn.id,
+            beforeTurn: kind === 'user_message'
+          }
+        })
+      );
+      expect(await readFile(join(destination.filesDirectory, 'AGENTS.md'), 'utf8')).toBe(
+        'Remember this.\n'
+      );
+      await expect(readFile(join(destination.filesDirectory, 'result.txt'))).rejects.toMatchObject({
+        code: 'ENOENT'
+      });
+      await expect(create(request)).resolves.toMatchObject({ conversation: { id: branch.id } });
+      expect(fixture.runtime.createSession).toHaveBeenCalledTimes(2);
+      await expect(create({ ...request, clientRequestId: 'stale' })).rejects.toThrow(
+        'CONVERSATION_INPUT_INVALID'
+      );
+      expect(fixture.runtime.createSession).toHaveBeenCalledTimes(2);
+    }
+  );
+
   it('validates the authoritative terminal user turn and atomically rolls back the assigned Session', async () => {
     const fixture = await runtimeFixture();
     const conversation = await createConversation(fixture);

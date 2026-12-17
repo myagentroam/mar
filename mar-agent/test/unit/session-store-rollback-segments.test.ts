@@ -118,6 +118,27 @@ async function fixture(groups: SessionRecordInput[][]) {
   return value;
 }
 
+it.each([
+  { boundaryTurnId: null },
+  { beforeUserInput: { turn: { id: 'first' }, previousTurnId: null } }
+] as const)(
+  'keeps the initial branch notice when rolling back the first input: %j',
+  async (input) => {
+    const { store, session, records } = await fixture([
+      [
+        {
+          type: 'model.context',
+          payload: { role: 'user', forkBoundary: true, content: '<mar_fork>Inherited</mar_fork>' }
+        },
+        { ...user('first'), executionId: 'first' },
+        event('first')
+      ]
+    ]);
+    await store.rollbackSession(session.id, input);
+    expect(await store.read(session.id)).toEqual(records.slice(0, 2));
+  }
+);
+
 it('locates a guarded user message from the same stored prefix used to commit', async () => {
   const { store, session, records } = await fixture([
     [{ ...user('first'), executionId: 'first' }, event('first')],

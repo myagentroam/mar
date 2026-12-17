@@ -2,6 +2,18 @@ import type { ModelInputMetadata } from '../model/contracts.js';
 import type { AgentEvent } from '../runtime/events.js';
 import type { CompactHistoryMessage, SessionRecord } from './record-contract.js';
 
+/** Structural marker only: ordinary messages containing XML are never boundaries. */
+export function isForkBoundary(record: SessionRecord | undefined): boolean {
+  if (record?.type !== 'model.context') return false;
+  const payload = record.payload;
+  return (
+    typeof payload === 'object' &&
+    payload !== null &&
+    'forkBoundary' in payload &&
+    payload.forkBoundary === true
+  );
+}
+
 export function isAgentEvent(value: unknown): value is AgentEvent {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const event = value as Record<string, unknown>;

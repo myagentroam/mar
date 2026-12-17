@@ -9,6 +9,7 @@ import { toolPresentation } from './tool-presentation.js';
 type ConversationItem = ConversationTurn['items'][number];
 
 export function displayConversationItem(item: ConversationItem, runId?: string | null): boolean {
+  if (item.kind === 'fork_boundary') return true;
   if (item.kind === 'tool_call' && toolPresentation(item.payload)) return true;
   if (item.kind === 'user_input_request' && item.status === 'PENDING' && !runId) return false;
   if (item.kind === 'user_message') {

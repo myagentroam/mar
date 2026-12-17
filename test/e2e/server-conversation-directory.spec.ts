@@ -548,6 +548,49 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
   });
 });
 
+test('Fork titles are numbered once across retries, nested copies and automatic title events', async () => {
+  await withIsolatedDatabase(async (pool) => {
+    const db = await pool.getConnection();
+    try {
+      await CORE_MYSQL_MIGRATIONS.find((m) => m.version === 56)!.up(db);
+    } finally {
+      db.release();
+    }
+    const directory = new ConversationDirectoryService(
+      pool,
+      async () => true,
+      () => {}
+    );
+    const actor = { userId: 71 };
+    const node = 'Node-A';
+    async function create(id: string, source?: string) {
+      await directory.prepareCreate(actor, node, { clientRequestId: id, templateId: 'template-a' });
+      return directory.applyNodeChange(node, {
+        ...created(id, id, 'template-a', 1),
+        ...(source ? { forkSourceId: source } : {})
+      });
+    }
+    await create('original');
+    await directory.updateConversation(actor, node, 'original', { title: 'Research' });
+    expect((await create('one', 'original'))?.title).toBe('Research (Copy 1)');
+    expect((await create('one', 'original'))?.title).toBe('Research (Copy 1)');
+    expect((await create('two', 'one'))?.title).toBe('Research (Copy 2)');
+    expect(
+      (
+        await directory.applyNodeChange(node, {
+          kind: 'title',
+          userId: 71,
+          templateId: 'template-a',
+          conversationId: 'two',
+          version: 2,
+          title: 'Override',
+          final: true
+        })
+      )?.title
+    ).toBe('Research (Copy 2)');
+  });
+});
+
 test('Pin moves persist across pages, respect scope and access, and break timestamp ties', async () => {
   await withIsolatedDatabase(async (pool) => {
     const db = await pool.getConnection();

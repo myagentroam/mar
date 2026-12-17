@@ -1,3 +1,4 @@
+import { createUuid } from '../util/uuid.js';
 import { createConversationDraftService } from './conversation-draft-service.js';
 import {
   createConversationDirectoryService,
@@ -764,6 +765,32 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     return next.conversation;
   }
 
+  async function fork(turnId: string, itemId: string): Promise<ConversationSnapshot> {
+    const { nodeId, conversationId, snapshot } = requireSelectedContext();
+    const { templateId, modelId, projectId } = snapshot.conversation;
+    const result = conversationSnapshotSchema.safeParse(
+      await options.request<unknown>(`/api/nodes/${encodeURIComponent(nodeId)}/conversations`, {
+        method: 'POST',
+        body: JSON.stringify({
+          templateId,
+          modelId,
+          clientRequestId: createUuid(),
+          ...(projectId === null ? {} : { projectId }),
+          fork: { conversationId, turnId, itemId }
+        })
+      })
+    );
+    if (
+      !result.success ||
+      result.data.conversation.nodeId !== nodeId ||
+      result.data.conversation.id === conversationId ||
+      result.data.conversation.templateId !== templateId ||
+      result.data.conversation.sessionId === snapshot.conversation.sessionId
+    )
+      throw responseInvalid();
+    return result.data;
+  }
+
   async function rollback(
     turnId: string,
     boundary: string | null,
@@ -1103,6 +1130,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     loadOlderHistory,
     changeQueue,
     sendMessage,
+    fork,
     rollback,
     updateConfiguration,
     updateMetadata,

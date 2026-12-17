@@ -39,6 +39,7 @@ export interface ConversationProcessBlock {
     'running' | 'executing' | 'stopping' | 'completed' | 'stopped' | 'incomplete' | 'history';
   preview?: ReasoningPreview;
   readonly footerTurnId?: string;
+  readonly forkMarker?: true;
 }
 
 /** Consume authoritative membership; never infer a group from text, time, or Item type. */
@@ -146,6 +147,18 @@ export function conversationWorkProcessProjection(
       if (compaction && !showsContextCompaction(conversationPayload(item.payload), item.status))
         continue;
       const mounted = visibleItems.has(item);
+      if (item.kind === 'fork_boundary') {
+        if (mounted)
+          blocks.push({
+            id: turn.sessionId + ':' + item.id,
+            forkMarker: true,
+            entries: [],
+            partial: false,
+            sealed: true,
+            active: false
+          });
+        continue;
+      }
       const itemFacts = conversationProcessItemFacts(item, mounted);
       if (!itemFacts.visible) continue;
       const displayItem = mounted

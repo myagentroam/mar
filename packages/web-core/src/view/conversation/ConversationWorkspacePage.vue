@@ -337,7 +337,7 @@ const relatedFilesController = new AbortController();
 const deletingFiles = ref(false);
 const refreshingFiles = ref(false);
 let fileSelectionEpoch = 0;
-const rollbackPending = ref(false);
+const historyPending = ref(false);
 const composer = ref<{
   restoreMessage(text: string): void;
   readonly quoteTarget: import('../../model/composer-quote.js').ComposerQuoteTarget;
@@ -549,9 +549,13 @@ const interactionReady = computed(() => {
     conversation.status === 'ACTIVE'
   );
 });
-const rollbackEnabled = computed(
+const historyEnabled = computed(
   () =>
     interactionReady.value &&
+    !historyPending.value &&
+    !props.workspace.templateChanging.value &&
+    !props.workspace.messageSubmitting.value &&
+    !uploadingDroppedFiles.value &&
     props.workspace.snapshot.value?.conversation.activity.status === 'IDLE' &&
     props.workspace.snapshot.value !== undefined
 );
@@ -1150,53 +1154,81 @@ async function copyMessage(text: string, onSuccess: () => void): Promise<void> {
   }
 }
 
-async function rollbackConversation(turn: ConversationTurn, item: ConversationItem): Promise<void> {
-  if (
-    rollbackPending.value ||
-    !rollbackEnabled.value ||
-    item.kind !== 'user_message' ||
-    item.status !== 'COMPLETED' ||
-    !['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LOST'].includes(turn.status) ||
-    turn.rewind === undefined
-  )
-    return;
-  const text = conversationItemText(item.kind, item.payload);
-  const boundary = turn.rewind.before;
-  const conversationKeyAtConfirmation = selectedConversationKey.value;
+async function changeHistory(
+  action: 'fork' | 'rollback',
+  turn: ConversationTurn,
+  item: ConversationItem
+): Promise<void> {
+  const fork = action === 'fork';
+  const user = item.kind === 'user_message';
+  const key = selectedConversationKey.value;
+  const boundary = turn.rewind;
+  function available() {
+    if (
+      !historyEnabled.value ||
+      selectedConversationKey.value !== key ||
+      draftingNewConversation.value ||
+      !boundary ||
+      (fork && !props.workspace.snapshot.value?.template.available)
+    )
+      return false;
+    const current = timelineTurns.value.find((candidate) => candidate.id === turn.id);
+    return (
+      current?.rewind?.before === boundary.before &&
+      current.rewind.after === boundary.after &&
+      ['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LOST'].includes(current.status) &&
+      current.items.some(
+        (candidate) =>
+          candidate.id === item.id &&
+          candidate.kind === item.kind &&
+          candidate.status === 'COMPLETED'
+      )
+    );
+  }
+  if (!boundary || (!user && (!fork || item.kind !== 'assistant_message')) || !available()) return;
+  const text = user ? conversationItemText(item.kind, item.payload) : '';
   try {
     await MarMessageBox.confirm(
-      translate('conversations.rollbackConfirmation'),
-      translate('conversations.rollbackTitle'),
+      translate(
+        fork
+          ? user
+            ? 'conversations.forkBefore'
+            : 'conversations.forkAfter'
+          : 'conversations.rollbackConfirmation'
+      ),
+      translate(fork ? 'conversations.forkTitle' : 'conversations.rollbackTitle'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonText: translate('conversations.rollback'),
+        ...(fork ? {} : { icon: marIcon('warning'), type: 'warning' as const }),
+        confirmButtonText: translate(fork ? 'conversations.fork' : 'conversations.rollback'),
         cancelButtonText: translate('common.cancel')
       }
     );
   } catch {
     return;
   }
-  const currentTurn = timelineTurns.value.find((candidate) => candidate.id === turn.id);
-  const currentItem = currentTurn?.items.find((candidate) => candidate.id === item.id);
-  if (
-    rollbackPending.value ||
-    !rollbackEnabled.value ||
-    selectedConversationKey.value !== conversationKeyAtConfirmation ||
-    currentTurn?.rewind?.before !== boundary ||
-    currentItem?.kind !== 'user_message' ||
-    currentItem.status !== 'COMPLETED'
-  )
-    return;
-  rollbackPending.value = true;
+  if (!available()) return;
+  historyPending.value = true;
   try {
-    await props.workspace.rollback(turn.id, boundary, item.id);
-    if (selectedConversationKey.value === conversationKeyAtConfirmation)
-      composer.value?.restoreMessage(text);
+    if (fork) {
+      const branch = await props.workspace.fork(turn.id, item.id);
+      if (selectedConversationKey.value !== key || draftingNewConversation.value) return;
+      await props.selectConversation(branch.conversation, branch);
+      await nextTick();
+      if (
+        props.workspace.selectedConversationId.value !== branch.conversation.id ||
+        props.workspace.selectedNodeId.value !== branch.conversation.nodeId ||
+        draftingNewConversation.value
+      )
+        return;
+    } else {
+      await props.workspace.rollback(turn.id, boundary.before, item.id);
+      if (selectedConversationKey.value !== key) return;
+    }
+    composer.value?.restoreMessage(text);
   } catch (error) {
     showMessage(conversationErrorMessage(error), 'error', error);
   } finally {
-    rollbackPending.value = false;
+    historyPending.value = false;
   }
 }
 
@@ -2381,7 +2413,7 @@ onBeforeUnmount(() => {
             :runs="workspace.snapshot.value?.run ? [workspace.snapshot.value.run] : []"
             :turns="timelineTurns"
             :workspace-root="undefined"
-            :loading="rollbackPending || !!deciding"
+            :loading="historyPending || !!deciding"
             @decide-approval="decideApproval"
             :initializing="openingConversationKey !== undefined"
             :initial-render-version="0"
@@ -2395,10 +2427,12 @@ onBeforeUnmount(() => {
             :node-ready="interactionReady"
             :synchronized="connected !== false && workspace.watchReady.value"
             :tool-change-enabled="toolChangeEnabled"
-            :rewind-enabled="false"
-            :rollback-enabled="rollbackEnabled"
+            hosted
+            :rewind-enabled="historyEnabled && workspace.snapshot.value.template.available"
+            @rewind="(turn, item) => changeHistory('fork', turn, item)"
+            :rollback-enabled="historyEnabled"
             @copy="copyMessage"
-            @rollback="rollbackConversation"
+            @rollback="(turn, item) => changeHistory('rollback', turn, item)"
             @open-image="conversationImages.open"
             @image-unavailable="conversationImages.markUnavailable"
             @open-file="openLinkedFile"
@@ -2412,9 +2446,9 @@ onBeforeUnmount(() => {
           :key="selectedConversationKey"
           :workspace="workspace"
           :mobile-viewport="mobileViewport"
-          :readonly="!interactionReady || rollbackPending"
+          :readonly="!interactionReady || historyPending"
           :readonly-reason="readonlyReason"
-          :template-change-blocked="rollbackPending || uploadingDroppedFiles"
+          :template-change-blocked="historyPending || uploadingDroppedFiles"
         />
       </template>
     </main>

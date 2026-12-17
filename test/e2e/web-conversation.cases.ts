@@ -3313,6 +3313,17 @@ for (const outcome of [
                 text: session.id === source.id ? 'Original user text' : 'Branch history'
               }
             },
+            ...(running && session === branch
+              ? [
+                  {
+                    sessionId: branch.id,
+                    id: 'boundary',
+                    kind: 'fork_boundary',
+                    status: 'COMPLETED',
+                    payload: {}
+                  }
+                ]
+              : []),
             ...(reply && session === source
               ? [
                   {
@@ -3456,6 +3467,7 @@ for (const outcome of [
       await expect(composer).toHaveValue('Unsent source draft');
       await expect(page.locator('.session-link', { hasText: 'New branch' })).toBeVisible();
     }
+    if (running) await expect(page.getByText('已从原会话创建分支', { exact: true })).toBeVisible();
     expect(posts).toBe(1);
     expect(body).toEqual({
       nodeId: 'node-1',

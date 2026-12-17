@@ -1,7 +1,7 @@
 import { parseComposerTags } from '../../packages/protocol/src/index.js';
 import { InboundChannel } from '../../packages/server-core/src/inbound-channel.js';
 import { PersonalAgentWake } from '../../packages/server-core/src/personal-agent-wake.js';
-import { directoryFixture } from './support/conversation-directory.js';
+import { directoryFixture, directoryItem } from './support/conversation-directory.js';
 import { projectPreparedExecution } from '../../mar-node/src/service/node-prepared-execution.js';
 import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -214,6 +214,53 @@ describe('Server conversation routes', () => {
       expect(directory.applyNodeChange).not.toHaveBeenCalled();
     }
   );
+
+  it('binds a fork to its owned source and admitted template before creating', async () => {
+    const fixture = routeFixture();
+    const app = Fastify();
+    const directory = directoryFixture();
+    directory.applyNodeChange.mockResolvedValue(directoryItem('node-1', 'branch'));
+    registerConversationRoutes({
+      directory,
+      app,
+      database: fixture.database,
+      templates: fixture.templates,
+      models: fixture.models,
+      nodeControl: fixture.nodeControl,
+      publicOrigin: undefined
+    });
+    const fork = { conversationId: 'conversation-1', turnId: 'turn-1', itemId: 'item-1' };
+    const request = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/nodes/node-1/conversations',
+        headers,
+        payload: { templateId: 'template-1', clientRequestId: 'fork-1', fork }
+      });
+    const relay = fixture.nodeControl.requestConversationNode;
+    relay.mockResolvedValueOnce(conversationSnapshot({ conversation: { templateId: 'other' } }));
+    expect((await request()).statusCode).not.toBe(201);
+    expect(relay.mock.calls.map((call) => call[1])).toEqual(['conversation.runtime.get']);
+    expect(directory.prepareCreate).not.toHaveBeenCalled();
+    for (const same of ['id', 'sessionId']) {
+      const bad = conversationSnapshot();
+      if (same === 'id') bad.conversation.sessionId = 'branch-session';
+      else bad.conversation.id = 'branch';
+      relay.mockResolvedValueOnce(conversationSnapshot()).mockResolvedValueOnce(bad);
+      expect((await request()).statusCode).not.toBe(201);
+      expect(directory.applyNodeChange).not.toHaveBeenCalled();
+    }
+    const branch = conversationSnapshot({ conversation: { sessionId: 'branch-session' } });
+    branch.conversation.id = 'branch';
+    relay.mockResolvedValueOnce(conversationSnapshot()).mockResolvedValueOnce(branch);
+    const response = await request();
+    expect(response.statusCode, response.body).toBe(201);
+    expect(relay.mock.calls.at(-1)?.slice(1, 3)).toMatchObject([
+      'conversation.runtime.create',
+      { fork }
+    ]);
+    await app.close();
+  });
 
   it('injects the authorized template snapshot and model runtime catalog when creating', async () => {
     const fixture = routeFixture();

@@ -1513,6 +1513,111 @@ describe('MAR Agent hosted conversation runtime', () => {
     expect(delta.itemId).toBe(item.item.itemId);
   });
 
+  it('forks isolated hosted history and delivers a user context boundary only on continuation', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-fork-'));
+    const rounds: (readonly { role: string; content: string }[])[] = [];
+    const runtime = new MarAgentConversationRuntime({
+      generateTitle: async () => undefined,
+      createAgent: (options) =>
+        createAgentWithAdapter(options, (configuration) => ({
+          configuration,
+          async *start(request): AsyncIterable<ModelEvent> {
+            rounds.push(request.messages);
+            yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
+            yield { type: 'completed', reason: 'completed' };
+          }
+        }))
+    });
+    try {
+      const workspaceDirectory = join(root, 'workspace');
+      await mkdir(workspaceDirectory);
+      const base = {
+        conversationId: 'chat',
+        workspaceDirectory,
+        homeDirectory: join(root, 'home'),
+        systemInstruction: 'Hosted.',
+        models: [{ ...model, codeMode: true }],
+        pathMounts: [],
+        processExecutor: directLocalProcessExecutor
+      };
+      const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
+      const send = async (
+        clientMessageId: string,
+        prompt: string,
+        target = { ...base, sessionId }
+      ) => {
+        const handle = await runtime.startRun({
+          ...target,
+          clientMessageId,
+          prompt,
+          userPrompt: prompt,
+          attachmentIds: [],
+          access: 'auto',
+          modelId: model.id,
+          temporaryDirectory: root,
+          webAccess: false
+        });
+        await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
+      };
+      await send('original', 'First question');
+      const source = { ...base, sessionId };
+      const page = await runtime.history(source);
+      const first = conversationTurnSchema.parse(page.turns[0]);
+      const branchBase = { ...base, conversationId: 'branch', homeDirectory: join(root, 'branch') };
+      const branch = await runtime.createSession({
+        ...branchBase,
+        defaultModelId: model.id,
+        fork: {
+          homeDirectory: base.homeDirectory,
+          sessionId,
+          boundaryTurnId: first.id,
+          beforeTurn: false
+        }
+      });
+      const target = { ...branchBase, ...branch };
+      const forkedTurn = conversationTurnSchema.parse((await runtime.history(target)).turns[0]);
+      expect(forkedTurn.id).toBe(first.id);
+      expect(forkedTurn.items.at(-1)?.kind).toBe('fork_boundary');
+      expect(rounds).toHaveLength(1);
+      await send('follow-up', 'Continue here', target);
+      const messages = rounds[1]!;
+      const marker = messages.findIndex((message) => message.content.startsWith('<mar_fork>'));
+      expect(marker).toBeGreaterThan(0);
+      expect(messages[marker]?.role).toBe('user');
+      expect(messages[marker]?.content).toContain('Uploaded and generated files were not copied.');
+      expect(
+        messages.slice(marker + 1).some((message) => message.content.includes('Continue here'))
+      ).toBe(true);
+      expect((await runtime.history(source)).turns).toHaveLength(1);
+      expect((await runtime.history(target)).turns).toHaveLength(2);
+      const blankBase = { ...base, conversationId: 'blank', homeDirectory: join(root, 'blank') };
+      const blank = await runtime.createSession({
+        ...blankBase,
+        defaultModelId: model.id,
+        fork: {
+          homeDirectory: base.homeDirectory,
+          sessionId,
+          boundaryTurnId: first.id,
+          beforeTurn: true
+        }
+      });
+      const emptyTarget = { ...blankBase, ...blank };
+      const origin = conversationTurnSchema.parse((await runtime.history(emptyTarget)).turns[0]);
+      expect(origin).toMatchObject({ userItemId: null, items: [{ kind: 'fork_boundary' }] });
+      await send('first-in-branch', 'New question', emptyTarget);
+      expect(rounds[2]!.some((message) => message.content.includes('First question'))).toBe(false);
+      expect(rounds[2]!.some((message) => message.content.startsWith('<mar_fork>'))).toBe(true);
+      const recent = await runtime.history({ ...emptyTarget, limit: 1 });
+      expect(recent.nextCursor).toBeTruthy();
+      const older = await runtime.history({ ...emptyTarget, limit: 1, cursor: recent.nextCursor! });
+      expect(older.turns).toEqual([origin]);
+      await runtime.rollback({ ...emptyTarget, boundaryTurnId: null });
+      expect((await runtime.history(emptyTarget)).turns).toEqual([origin]);
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('uses the ordinary tool set for work events even when the original message is unavailable', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-review-'));
     const rounds: { tools: string[]; messages: string }[] = [];

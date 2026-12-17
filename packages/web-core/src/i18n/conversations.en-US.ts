@@ -206,6 +206,14 @@ export const conversationsEnUS = {
     runActive: 'A task is already in progress.',
     replaceCurrentHint: 'While working, press {keys} to steer with this message.',
     replaceCurrentUnsupported: 'This host does not support steering an in-progress task.',
+    forkTitle: 'Create a chat branch?',
+    fork: 'Create branch',
+    forkBefore:
+      'Start a new chat before this turn and put the message text in the composer. The original chat stays unchanged. Uploads and generated files are not copied.',
+    forkAfter:
+      'Keep the history through the end of this turn in a new chat. The original chat stays unchanged. Uploads and generated files are not copied.',
+    sessionForkMarker: 'Branched from the original session',
+    forkMarker: 'Branched from the original chat',
     rollbackTitle: 'Roll back conversation?',
     rollbackConfirmation:
       'Rollback permanently removes this message and all later conversation history and cannot be undone. Continue?',

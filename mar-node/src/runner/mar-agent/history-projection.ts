@@ -19,6 +19,7 @@ import {
 import { installsBlockedCompaction } from '../../session/runtime/work-process.js';
 
 interface MarAgentHistoryProjectionOptions {
+  readonly forkAfterTurnIds?: ReadonlySet<string | null>;
   readonly projectChangePath?: (path: string) => string | undefined;
   readonly registerInputImages?: (
     entry: Extract<AgentSessionHistoryEntry, { readonly kind: 'user' }>
@@ -56,7 +57,7 @@ export function projectMarAgentHistoryMatch({
 
 /** Folds SDK history for both ordinary and Hosted conversations into one request-local snapshot. */
 export function projectMarAgentHistory(
-  session: NodeAgentSession,
+  session: Pick<NodeAgentSession, 'id' | 'modelId' | 'effort' | 'access'>,
   entries: readonly AgentSessionHistoryEntry[],
   options: MarAgentHistoryProjectionOptions = {}
 ): NodeConversationTurn[] {
@@ -201,10 +202,42 @@ export function projectMarAgentHistory(
       );
     }
   }
-  return Array.from(turns.values(), ({ itemsById, ...turn }) => ({
+  const result = Array.from(turns.values(), ({ itemsById, ...turn }) => ({
     ...turn,
     items: [...itemsById.values()]
   }));
+  // A fork before the first input has no owner yet. Keep it out of rewind targets.
+  if (options.forkAfterTurnIds?.has(null)) {
+    result.unshift({
+      id: 'fork-origin',
+      sessionId: session.id,
+      runId: null,
+      userItemId: null,
+      status: 'SUCCEEDED',
+      startedAt: null,
+      completedAt: null,
+      model: null,
+      effort: null,
+      access: null,
+      items: []
+    });
+  }
+  for (const turn of result) {
+    if (options.forkAfterTurnIds?.has(turn.id === 'fork-origin' ? null : turn.id)) {
+      turn.items.push(
+        historyItem(
+          session,
+          turn,
+          boundedConversationItemId('fork', turn.id),
+          'fork_boundary',
+          'COMPLETED',
+          {},
+          turn.completedAt ?? turn.startedAt
+        )
+      );
+    }
+  }
+  return result;
 }
 
 export function marAgentHistoryUserItemId(
@@ -246,13 +279,13 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 function historyItem(
-  session: NodeAgentSession,
+  session: Pick<NodeAgentSession, 'id'>,
   turn: Pick<NodeConversationTurn, 'id' | 'runId'>,
   id: string,
   kind: string,
   status: string,
   payload: unknown,
-  at: number,
+  at: number | null,
   permissionStop?: MarAgentPermissionStop,
   historyRecordId?: string
 ): MarAgentHistoryItem {

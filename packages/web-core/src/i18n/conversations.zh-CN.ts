@@ -187,6 +187,13 @@ export const conversationsZhCN = {
     runActive: '当前任务仍在进行中。',
     replaceCurrentHint: '任务进行中，按 {keys} 可插入消息。',
     replaceCurrentUnsupported: '当前节点暂不支持在任务进行中发送替换消息。',
+    forkTitle: '创建对话分支？',
+    fork: '创建分支',
+    forkBefore:
+      '从这一轮之前创建新对话，并把消息文字放入输入框。原对话不变，上传文件和产物不会复制。',
+    forkAfter: '新对话将保留到这一轮结束。原对话不变，上传文件和产物不会复制。',
+    sessionForkMarker: '已从原会话创建分支',
+    forkMarker: '已从原对话创建分支',
     rollbackTitle: '回滚对话？',
     rollbackConfirmation: '回滚会永久移除此消息及其后的对话历史，且无法撤销。是否继续？',
     rollback: '回滚',

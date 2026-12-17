@@ -1,5 +1,5 @@
 import { pauseConversationTasks } from './conversation-automation-store.js';
-import type { Pool } from 'mysql2/promise';
+import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { withMysqlTransaction } from './mysql-reference-store.js';
 import {
   asSafeNumber,
@@ -15,6 +15,27 @@ import {
   type DirectoryMutation,
   type IntentRow
 } from './conversation-directory-store-common.js';
+
+// The create response and the durable outbox must assign the same title, exactly once.
+async function forkTitle(
+  connection: PoolConnection,
+  userId: number,
+  nodeId: string,
+  sourceId: string
+) {
+  const source = await lockDirectory(connection, userId, nodeId, sourceId);
+  const base = (source?.item.title ?? 'New conversation').replace(/ \(Copy \d+\)$/u, '');
+  const [rows] = await connection.execute<(RowDataPacket & { title: string })[]>(
+    `SELECT title FROM conversation_directory WHERE user_id=? AND node_id=? AND title LIKE '% (Copy %)'`,
+    [userId, nodeId]
+  );
+  const taken = new Set(rows.map((row) => row.title));
+  for (let n = 1; ; n++) {
+    const suffix = ` (Copy ${n})`;
+    const title = base.slice(0, 160 - suffix.length).replace(/[\uD800-\uDBFF]$/u, '') + suffix;
+    if (!taken.has(title)) return title;
+  }
+}
 
 /** Applies the ordered Node change stream and retains minimal deletion version tombstones. */
 export class ConversationChangeStore {
@@ -79,17 +100,23 @@ export class ConversationChangeStore {
           (await lockProject(connection, userId, intent.project_id, 'SHARE')) !== null
             ? intent.project_id
             : null;
+        const title = change.forkSourceId
+          ? await forkTitle(connection, userId, nodeId, change.forkSourceId)
+          : undefined;
         await connection.execute(
           `INSERT INTO conversation_directory
            (user_id,node_id,conversation_id,template_id,template_name,title,title_source,title_final,
             pinned_at,created_at,last_activity_at,updated_at,project_id,source_version,directory_version)
-           VALUES (?,?,?,?,?,'New conversation','DEFAULT',0,NULL,?,?,?, ?,1,1)`,
+           VALUES (?,?,?,?,?,?,?,?,NULL,?,?,?, ?,1,1)`,
           [
             userId,
             nodeId,
             change.conversationId,
             change.templateId,
             change.templateName,
+            title ?? 'New conversation',
+            title ? 'AUTO' : 'DEFAULT',
+            title ? 1 : 0,
             change.createdAt,
             change.createdAt,
             now,

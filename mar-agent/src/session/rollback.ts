@@ -1,5 +1,5 @@
 import { AgentError } from '../error.js';
-import { isAgentEvent } from './record-projection.js';
+import { isAgentEvent, isForkBoundary } from './record-projection.js';
 import type { SessionRecord } from './store/types.js';
 import { isHistoryUserInput } from './user-history.js';
 
@@ -38,6 +38,13 @@ function invalidTarget(): AgentError {
     'MAR_AGENT_ROLLBACK_TARGET_INVALID',
     'Session rollback target was not found or is ambiguous.'
   );
+}
+
+// A branch created before any user input has an origin notice outside all turns.
+// Rollback removes turns, unlike clear; never retain a notice attached to a removed turn.
+function initialBoundary(records: readonly SessionRecord[]): number {
+  const origin = records[1];
+  return origin?.turnId === undefined && isForkBoundary(origin) ? 1 : 0;
 }
 
 /** Resolve the retained prefix only from records read under the Session maintenance lease. */
@@ -81,7 +88,7 @@ export function rollbackBoundaryIndex(
         : selected) - 1
     );
   }
-  if (input.boundaryTurnId === null) return 0;
+  if (input.boundaryTurnId === null) return initialBoundary(records);
   if (typeof input.boundaryTurnId !== 'string' || !input.boundaryTurnId.trim())
     throw invalidTarget();
   const index = records.findLastIndex((record) => record.turnId === input.boundaryTurnId);
@@ -126,7 +133,7 @@ function userMessageBoundaryIndex(
   if (turnId === undefined || previousByTurn.get(turnId) !== target.previousTurnId)
     throw invalidTarget();
 
-  let predecessorEnd = target.previousTurnId === null ? 0 : -1;
+  let predecessorEnd = target.previousTurnId === null ? initialBoundary(records) : -1;
   let reachedTurn = false;
   let selected: { index: number; first: boolean; clientMessageId?: string } | undefined;
   let first = true;
