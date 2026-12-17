@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile, readFile, symlink } from 'node:fs/promises';
 import { test } from 'node:test';
 import { installWebBrowser } from '../../scripts/install-web-browser.mjs';
 
@@ -108,24 +108,26 @@ test('the no-argument Supervisor entry prepares the staged SDK even when Chromiu
   await writeFile(join(sdk, 'index.js'), '');
   await writeFile(
     join(media, 'index.js'),
-    "module.exports = require('node:path').join(__dirname,'ffmpeg.exe');"
+    "module.exports = process.env.FFMPEG_BIN || require('node:path').join(__dirname,'ffmpeg.exe');"
   );
   const install = join(media, 'install.js');
   const require = createRequire(import.meta.url);
   const binary = createRequire(require.resolve('@myagentroam/agent'))('ffmpeg-static');
-  const run = (...args) =>
+  const run = (override = '', ...args) =>
     spawnSync(process.execPath, [entry, ...args], {
       env: {
         ...process.env,
         PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
-        FFMPEG_BIN: '',
+        FFMPEG_BIN: override,
         TEST_FFMPEG: binary
       },
       encoding: 'utf8'
     });
   await writeFile(install, 'process.exit(1)');
-  assert.equal(run('--browser-only').status, 0);
+  assert.equal(run('', '--browser-only').status, 0);
   assert.equal(run().status, 1);
+  // A working external decoder must not mask a missing bundled command.
+  assert.equal(run(binary).status, 1);
   await writeFile(install, '');
   assert.equal(run().status, 1);
   await writeFile(install, "require('node:fs').writeFileSync(require('.'), 'not an executable');");
@@ -137,6 +139,26 @@ test('the no-argument Supervisor entry prepares the staged SDK even when Chromiu
   );
   const result = run();
   assert.equal(result.status, 0, result.stderr);
+  await writeFile(install, 'process.exit(1)');
+  assert.equal(run().status, 0);
+  assert.equal(run(join(root, 'missing-override')).status, 1);
+  await rm(join(media, 'ffmpeg.exe'));
+  await writeFile(
+    install,
+    `
+    if (process.env.FFMPEG_BIN) process.exit(1);
+    require('node:fs').copyFileSync(process.env.TEST_FFMPEG, require('.'));
+  `
+  );
+  if (process.platform !== 'win32') {
+    const target = join(root, 'absent-target');
+    await symlink(target, join(media, 'ffmpeg.exe'));
+    assert.equal(run(binary).status, 1);
+    await assert.rejects(readFile(target), { code: 'ENOENT' });
+    await rm(join(media, 'ffmpeg.exe'));
+  }
+  const upgraded = run(binary);
+  assert.equal(upgraded.status, 0, upgraded.stderr);
   await writeFile(install, 'process.exit(1)');
   assert.equal(run().status, 0);
 });
