@@ -160,6 +160,17 @@ const selectedSubmissionContext = computed(() => {
     ? undefined
     : conversationSubmissionContext(conversation.nodeId, conversation.id);
 });
+// A draft can change projects or templates without replacing the entry service.
+const attachmentTarget = computed(() => {
+  if (props.draft && props.entry) {
+    return JSON.stringify([
+      props.entry.projectId.value,
+      props.entry.selectedTemplateId.value,
+      selectedSubmissionContext.value
+    ]);
+  }
+  return selectedSubmissionContext.value;
+});
 const submitting = computed(
   () =>
     (props.draft === true && props.entry?.submitting.value === true) ||
@@ -848,6 +859,8 @@ onBeforeUnmount(() => {
       references = references.filter((reference) => composerReferenceKey(reference) !== $event)
     "
     @submit="send"
+    :attachment-target="attachmentTarget"
+    @attach-text="queueFiles"
     @paste="attachmentInput.onPaste"
     @dragenter="attachmentInput.onDragEnter"
     @dragleave="attachmentInput.onDragLeave"

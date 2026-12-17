@@ -763,6 +763,33 @@ async function refreshCatalog(page: Page, f: Awaited<ReturnType<typeof openEntry
   await expect(f.modelControl).not.toHaveAttribute('aria-busy', 'true');
 }
 
+test('Hosted attachment paste discards a late clipboard read after switching templates', async ({
+  page
+}) => {
+  const f = await openEntry(page);
+  const editor = page.locator('.conversation-create-panel textarea');
+  const attachment = page.getByText(/^pasted-text-.*\.txt$/);
+  const read = await page.evaluateHandle(() => {
+    let resolve!: (text: string) => void;
+    navigator.clipboard.readText = () => new Promise<string>((done) => (resolve = done));
+    return () => resolve('short text');
+  });
+  await editor.fill('Keep this draft');
+  await editor.press('Control+Alt+KeyV');
+  f.state.alternateAvailable = true;
+  await refreshCatalog(page, f);
+  await page.getByRole('menuitem', { name: alternate.name, exact: true }).click();
+  await expect(page.locator('.conversation-template-trigger')).toHaveText(alternate.name);
+  await read.evaluate((resolve) => resolve());
+  await expect(attachment).toHaveCount(0);
+
+  await editor.press('Control+Alt+KeyV');
+  await read.evaluate((resolve) => resolve());
+  await expect(attachment).toBeVisible();
+  await expect(editor).toHaveValue('Keep this draft');
+  expect(f.creations).toHaveLength(0);
+});
+
 async function sendDraft(page: Page, f: Awaited<ReturnType<typeof openEntry>>) {
   await page.keyboard.press('Escape');
   await page.locator('.conversation-create-panel textarea').fill('Use the selected model');

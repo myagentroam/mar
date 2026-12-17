@@ -110,6 +110,8 @@ export const composerZhCN = {
     quoteToolChange: '当次修改',
     quoteWorkingTree: '工作区版本',
     quoteUnsaved: '未保存编辑',
+    clipboardReadFailed: '无法读取剪贴板，请检查浏览器权限。',
+    clipboardEmpty: '剪贴板中没有可添加的文本。',
     quoteTooLarge: '无法加入引用，请缩小选区或移除部分引用。',
     skillUnavailableToken: '技能 {name} 已不可用，点击删除',
     removeSkill: '移除技能 {name}',

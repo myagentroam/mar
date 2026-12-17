@@ -5,16 +5,16 @@ import {
 } from '../../src/service/composer-paste-service.js';
 
 describe('Web Composer Paste', () => {
-  it('Recognizes long text when it reaches 100 lines or 10,000 characters', () => {
-    expect(isLongComposerPaste(Array.from({ length: 99 }, () => 'line').join('\n'))).toBe(false);
-    expect(isLongComposerPaste(Array.from({ length: 100 }, () => 'line').join('\n'))).toBe(true);
-    expect(isLongComposerPaste('x'.repeat(9_999))).toBe(false);
-    expect(isLongComposerPaste('x'.repeat(10_000))).toBe(true);
+  it('Converts a single paste at 3,000 characters or more', () => {
+    expect(isLongComposerPaste('x'.repeat(2_999))).toBe(false);
+    expect(isLongComposerPaste('x'.repeat(3_000))).toBe(true);
+    expect(isLongComposerPaste('x'.repeat(3_001))).toBe(true);
   });
 
-  it('Supports CRLF and lone CR line breaks', () => {
-    expect(isLongComposerPaste(Array.from({ length: 100 }, () => 'line').join('\r\n'))).toBe(true);
-    expect(isLongComposerPaste(Array.from({ length: 100 }, () => 'line').join('\r'))).toBe(true);
+  it('Keeps short multiline text inline regardless of line endings', () => {
+    for (const separator of ['\n', '\r\n', '\r']) {
+      expect(isLongComposerPaste('line'.concat(separator).repeat(100))).toBe(false);
+    }
   });
 
   it('Creates a timestamped UTF-8 TXT attachment from long text', async () => {

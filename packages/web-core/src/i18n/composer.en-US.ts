@@ -113,6 +113,8 @@ export const composerEnUS = {
     quoteToolChange: 'This change',
     quoteWorkingTree: 'Working tree',
     quoteUnsaved: 'Unsaved edits',
+    clipboardReadFailed: 'Cannot read the clipboard. Check your browser permissions.',
+    clipboardEmpty: 'No text on the clipboard to attach.',
     quoteTooLarge: 'Cannot add this quote. Select less text or remove some references.',
     skillUnavailableToken: 'Skill {name} is unavailable; click to remove it',
     removeSkill: 'Remove skill {name}',

@@ -1,6 +1,6 @@
 ---
 title: References, Folders, and Attachments
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # References, Folders, and Attachments
@@ -19,7 +19,9 @@ A Session reference retains the Session ID and name as they were when selected, 
 
 Use the attachment action for files outside the Workspace, images, or standalone text. In **Work**, each message accepts up to five files. Each must be larger than zero and no larger than 5 MiB, with a combined limit of 10 MiB. Wait for every upload to finish before sending. Review the attachment list and do not upload credentials or secret files. In [Chat](hosted-conversations.md), you can attach up to 32 files per message, subject to the template’s per-file upload limit.
 
-When pasted text reaches 100 lines or 10,000 characters, Composer automatically adds it as a TXT attachment and leaves the existing message body unchanged.
+If a single paste contains at least 3,000 characters, Composer automatically adds it as a TXT attachment and leaves the existing message body unchanged.
+
+On desktop, focus the message field in **Work** or **Chat** and press `Ctrl+Alt+V` to attach clipboard text as a TXT file, even if it has fewer than 3,000 characters. This keeps your message and selection intact and does not send the message. Allow clipboard access if your browser prompts you.
 
 In regular Workspaces and conversations, BMP images are converted to PNG in the browser without changing their resolution. The attachment name changes to `.png`; the local original is unchanged. Both the source and converted file must be no larger than 5 MiB, and the image must not exceed 16 megapixels. Images are not resized automatically. If conversion fails or exceeds a limit, save a smaller PNG and try again. PNG, JPEG, GIF, and WebP are not converted.
 

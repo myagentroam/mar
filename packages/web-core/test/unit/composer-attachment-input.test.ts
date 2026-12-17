@@ -77,10 +77,9 @@ describe('Web Composer Attachment Input', () => {
       rejectDirectory: vi.fn(),
       setDragging: vi.fn()
     });
-    const longEvent = clipboardEvent({
-      text: Array.from({ length: 100 }, (_, index) => `line-${index}`).join('\n')
-    });
-    const shortEvent = clipboardEvent({ text: 'normal text' });
+    const text = 'line\n'.repeat(600);
+    const longEvent = clipboardEvent({ text });
+    const shortEvent = clipboardEvent({ text: 'line\n'.repeat(100) });
     const externalEvent = clipboardEvent({ text: 'external text', fileHint: true });
 
     service.onPaste(longEvent);
@@ -91,7 +90,7 @@ describe('Web Composer Attachment Input', () => {
     expect(addFiles).toHaveBeenCalledOnce();
     const pastedFile = addFiles.mock.calls[0]?.[0][0] as File;
     expect(pastedFile.name).toMatch(/^pasted-text-\d{8}-\d{6}\.txt$/);
-    expect(await pastedFile.text()).toContain('line-99');
+    expect(await pastedFile.text()).toBe(text);
     expect(shortEvent.preventDefault).not.toHaveBeenCalled();
     expect(externalEvent.preventDefault).not.toHaveBeenCalled();
   });
