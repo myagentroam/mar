@@ -1754,6 +1754,8 @@ onBeforeUnmount(() => {
                     pins.classes(section.project),
                     { 'is-drop-target': dropTargetProjectId === historyProjectId(section) }
                   ]"
+                  @contextmenu="section.project && contextMenus.open(section.key, $event)"
+                  @keydown="section.project && contextMenus.open(section.key, $event)"
                   @dragover="overHistoryHeading($event, section)"
                   @dragleave="clearProjectDropTarget"
                   @drop="dropOnHistoryHeading($event, section)"
@@ -1785,7 +1787,7 @@ onBeforeUnmount(() => {
                       />
                       <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
                     </button>
-                    <h3 v-else>
+                    <h3 v-else tabindex="-1">
                       <MarIcon
                         v-if="section.project && section.project.pinnedAt !== null"
                         name="pin"
@@ -1810,6 +1812,7 @@ onBeforeUnmount(() => {
                     </button>
                     <MarDropdown
                       v-if="section.project"
+                      :ref="contextMenus.bind(section.key)"
                       class="conversation-project-actions"
                       placement="bottom-end"
                       popper-class="conversation-project-action-menu"
