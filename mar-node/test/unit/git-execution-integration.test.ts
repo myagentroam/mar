@@ -97,12 +97,9 @@ describe('GitExecutionService real Git integration', () => {
           const [code] = await once(child, 'close');
           return { code, errors };
         };
-        const git = await acquireSandboxGit(
-          12,
-          config,
-          { DEMO: 'personal', GIT_SSL_CAINFO: '/workspace/files/ca.pem' },
-          root
-        );
+        const environment = { DEMO: 'personal', GIT_SSL_CAINFO: '/workspace/files/ca.pem' };
+        const fetchOrigin = 'git -C /workspace/work/two fetch origin';
+        const git = await acquireSandboxGit(12, config, environment, root);
         try {
           assertNoSecretInEnvironment(git.environment, [secret, key.privateKey, key.passphrase!]);
           const online = await run(
@@ -110,7 +107,8 @@ describe('GitExecutionService real Git integration', () => {
             'UNRESTRICTED',
             `test "$DEMO" = personal
           git clone ${httpsRemote} /workspace/work/one
-          git clone ${sshRemote} /workspace/work/two`
+          git clone ${sshRemote} /workspace/work/two
+          ${fetchOrigin}`
           );
           expect(online.code, online.errors).toBe(0);
           const trustFiles = (await readdir(git.profile.mount.source, { recursive: true })).filter(
@@ -129,6 +127,26 @@ describe('GitExecutionService real Git integration', () => {
           await git.close();
         }
         expect(existsSync(git.profile.mount.source)).toBe(false);
+        // Keep the account, credential ID and remote unchanged across a key rotation.
+        const replacement = await ssh.createUnauthorizedKey();
+        const rotated = runtime(
+          'Hosted Fixture',
+          'hosted@example.invalid',
+          httpsCredential('fixture', secret, https, ''),
+          sshCredential('hosted', ssh, replacement)
+        );
+        const next = await acquireSandboxGit(12, rotated, environment, root);
+        try {
+          const denied = await run(next, 'UNRESTRICTED', fetchOrigin);
+          expect(denied.code).toBe(128);
+          expect(denied.errors).toContain('Permission denied (publickey');
+          // A missing key can produce the same SSH error. Keep key bytes out of failure output.
+          const mounted = await contentsUnder(next.profile.mount.source);
+          expect(mounted.includes(replacement.trim())).toBe(true);
+          expect(mounted.includes(key.privateKey.trim())).toBe(false);
+        } finally {
+          await next.close();
+        }
         expect((await readdir(root)).filter((name) => name.startsWith('git-'))).toEqual([]);
       } finally {
         await Promise.all([ssh.close(), https.close(), removeDirectory(root)]);
