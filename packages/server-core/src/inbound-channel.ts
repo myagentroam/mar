@@ -17,6 +17,7 @@ type ShareInput = {
   message: SessionMessageInput;
 };
 type WorkInput = HostedInput & {
+  sourceNodeId: string;
   revision: number;
   expiresAt: number;
   valid?: () => Promise<boolean>;
@@ -108,7 +109,19 @@ export class InboundChannel {
             conversationId,
             messageId
           },
-          () => sendHostedInput(this.ports.conversations!, input)
+          () =>
+            sendHostedInput(this.ports.conversations!, {
+              ...input,
+              queueSource: {
+                nodeId: input.sourceNodeId,
+                kind:
+                  input.channel === 'WORKBENCH'
+                    ? input.event
+                    : input.wake.kind === 'approval'
+                      ? 'approval'
+                      : 'receipt'
+              }
+            })
         );
         return result === 'busy' ? result : Boolean(result);
       }

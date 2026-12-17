@@ -430,6 +430,7 @@ describe('Node hosted conversation watch', () => {
           })
         ).rejects.toThrow('QUEUE_VERSION_CONFLICT');
         expect((await read()).paused).toBe(true);
+        expect((await read()).items[0]).toEqual({ ...queue.items[1], content: 'edited' });
         f.runtime.startRun.mockImplementation(async () => ({
           run: { id: randomUUID(), status: 'RUNNING', startedAt: 2400, completedAt: null },
           completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2500 }),
@@ -547,6 +548,110 @@ describe('Node hosted conversation watch', () => {
       }
     }
   );
+  it.each(['manual', 'webhook', 'both', 'failed then accepted'])(
+    'keeps the backlog paused until a post-stop input starts (%s)',
+    async (source) => {
+      const f = await watchFixture();
+      const conversationId = await createConversation(f);
+      const ops = f.service.operations();
+      const target = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
+      const send = (prompt: string, hook = false) => {
+        const clientMessageId = randomUUID();
+        return ops['conversation.runtime.message']!({
+          ...target,
+          prompt,
+          clientMessageId,
+          ...(hook
+            ? {
+                __automation: {
+                  executionId: clientMessageId,
+                  source: 'webhook',
+                  notifyOnTerminal: false
+                }
+              }
+            : {})
+        });
+      };
+      const read = async () =>
+        (
+          (await ops['conversation.runtime.get']!(
+            target
+          )) as import('@myagentroam/protocol').ConversationRuntimeSnapshot
+        ).queue!;
+      const gate = Promise.withResolvers<never>();
+      try {
+        await send('active');
+        await send('old');
+        await ops['conversation.runtime.interrupt']!(target);
+        if (source !== 'webhook') await send('correction');
+        if (source !== 'manual') await send('hook', true);
+        const before = await read();
+        const allowSecond = Promise.withResolvers<void>();
+        f.runtime.startRun.mockImplementationOnce(() => gate.promise);
+        if (source === 'failed then accepted')
+          f.runtime.startRun.mockImplementationOnce(async () => {
+            await allowSecond.promise;
+            return {
+              run: { id: randomUUID(), status: 'RUNNING', startedAt: 2350, completedAt: null },
+              completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2390 }),
+              cancel: vi.fn(() => true)
+            };
+          });
+        if (source === 'both') f.runtime.startRun.mockRejectedValueOnce(new Error('START_FAILED'));
+        f.runtime.startRun.mockImplementation(async () => ({
+          run: { id: randomUUID(), status: 'RUNNING', startedAt: 2400, completedAt: null },
+          completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2500 }),
+          cancel: vi.fn(() => true)
+        }));
+        f.completeRun({ status: 'INTERRUPTED', completedAt: 2300 });
+        await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(2));
+        const during = await read();
+        gate.reject(new Error('START_FAILED'));
+        if (source === 'failed then accepted') {
+          try {
+            await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(3));
+            expect(f.runtime.startRun.mock.calls[2]![0].prompt).toContain('hook');
+            expect(await read()).toMatchObject({
+              paused: true,
+              items: [{ content: 'old' }, { content: 'correction', failed: true }]
+            });
+          } finally {
+            allowSecond.resolve();
+          }
+          await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(4));
+          expect(f.runtime.startRun.mock.calls[3]![0].prompt).toBe('old');
+          expect(await read()).toMatchObject({
+            paused: false,
+            items: [{ ...before.items[1], failed: true }]
+          });
+          return;
+        }
+        const attempts = source === 'both' ? 2 : 1;
+        await vi.waitFor(async () =>
+          expect((await read()).version).toBeGreaterThanOrEqual(before.version + 2 * attempts)
+        );
+        expect(during.paused).toBe(true);
+        expect(await read()).toMatchObject({
+          paused: true,
+          items: [
+            { content: 'old' },
+            ...(source === 'webhook' ? [] : [{ content: 'correction', failed: true }])
+          ]
+        });
+        expect(f.runtime.startRun).toHaveBeenCalledTimes(1 + attempts);
+        await send('resume');
+        await vi.waitFor(() =>
+          expect(
+            f.runtime.startRun.mock.calls.slice(1 + attempts).map(([input]) => input.prompt)
+          ).toEqual(['resume', 'old'])
+        );
+        expect((await read()).paused).toBe(false);
+      } finally {
+        await f.service.dispose();
+      }
+    }
+  );
+
   it('accepts an external input during cancellation without racing the stopping Run', async () => {
     const f = await watchFixture();
     const conversationId = await createConversation(f);
@@ -666,6 +771,10 @@ describe('Node hosted conversation watch', () => {
       __automation: {
         executionId: hook.clientMessageId,
         notifyOnTerminal: false,
+        webhookContext: {
+          provider: 'github',
+          target: { event: 'push', repository: 'owner/project', sha: 'a831bd2' + '0'.repeat(33) }
+        },
         source: 'webhook'
       }
     };
@@ -677,6 +786,16 @@ describe('Node hosted conversation watch', () => {
     expect(receipt).toMatchObject({ queueItemId: expect.any(String) });
     expect(duplicate).toEqual(receipt);
     expect(last).toHaveProperty('queueItemId');
+    const snapshot = (await f.service.operations()['conversation.runtime.get']!({
+      conversationId,
+      __requestUserId: 7,
+      __marAgentModels: [model]
+    })) as import('@myagentroam/protocol').ConversationRuntimeSnapshot;
+    expect(snapshot.queue?.items.map(({ source }) => source)).toEqual([
+      { kind: 'webhook', provider: 'github', sha: 'a831bd2' },
+      { kind: 'user' }
+    ]);
+    expect(snapshot.queue?.items[0]?.createdAt).toEqual(expect.any(Number));
     expect(f.runtime.startRun).toHaveBeenCalledOnce();
     expect(f.scheduling.beginConversation).toHaveBeenCalledOnce();
     let i = 1;
@@ -1396,7 +1515,12 @@ describe('Node hosted conversation watch', () => {
           )) as import('@myagentroam/protocol').ConversationRuntimeSnapshot;
           expect(snapshot.queue?.paused).toBe(true);
           expect(snapshot.queue?.items).toEqual([
-            { queueItemId: queued.queueItemId, content: 'Guidance' }
+            {
+              queueItemId: queued.queueItemId,
+              content: 'Guidance',
+              source: { kind: 'user' },
+              createdAt: expect.any(Number)
+            }
           ]);
         }
         completion.resolve({ status: 'INTERRUPTED', completedAt: 2200 });

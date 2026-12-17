@@ -32,6 +32,11 @@ export const workApprovalRegistrationSchema = z.object({
   approvalId: id,
   expiresAt: z.number().int().positive()
 });
+export const conversationWorkSourceSchema = z.object({
+  kind: z.enum(['approval', 'user-input', 'urgent', 'review_requested', 'receipt']),
+  nodeId: id
+});
+export type ConversationWorkSource = z.infer<typeof conversationWorkSourceSchema>;
 export const workWakeSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('review'),

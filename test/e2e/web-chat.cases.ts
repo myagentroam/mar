@@ -768,7 +768,12 @@ test('Hosted queue restores paused items and saves edits before immediate execut
     version: 1,
     paused: true,
     items: [
-      { queueItemId: 'first', content: 'First item' },
+      {
+        queueItemId: 'first',
+        content: 'First item',
+        source: { kind: 'webhook', provider: 'gitlab', number: 128, sha: 'a831bd2' },
+        createdAt: Date.UTC(2026, 8, 10, 12)
+      },
       { queueItemId: 'second', content: 'Retry item', failed: true }
     ]
   };
@@ -784,6 +789,14 @@ test('Hosted queue restores paused items and saves edits before immediate execut
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '对话', exact: true }).click();
   await expect(page.locator('.composer-queue-paused')).toBeVisible();
+  const first = page.locator('[data-queue-item-id="first"]');
+  await expect(first).not.toContainText('GitLab');
+  await first.locator('.work-item-content').hover();
+  const tip = page.getByRole('tooltip').filter({ hasText: 'GitLab' });
+  await expect(tip).toContainText('!128');
+  await expect(tip).toContainText('a831bd2');
+  await expect(tip).toContainText('2026');
+  await expect(tip).toContainText('First item');
   const row = page.locator('[data-queue-item-id="second"]');
   await expect(row).toContainText('启动失败');
   await row.getByRole('button', { name: '编辑' }).click();

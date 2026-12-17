@@ -2166,6 +2166,19 @@ it('admits a work event as an ordinary assistant message without a source-specif
       clientMessageId: expect.stringMatching(/^notice-/)
     });
     expect(input).not.toHaveProperty('workWake');
+    const call = fixture.nodeControl.requestConversationNode.mock.calls.at(-1)!;
+    expect(call[2]).not.toHaveProperty('__queueSource');
+    expect(call[3]).toMatchObject({
+      preparedExecution: { dispatchHints: { queueSource: { kind: 'user-input', nodeId: 'work' } } }
+    });
+    expect(
+      projectPreparedExecution(
+        'conversation.runtime.message',
+        { __queueSource: { kind: 'approval', nodeId: 'forged' } },
+        undefined,
+        undefined
+      )
+    ).not.toHaveProperty('__queueSource');
     expect(report).not.toHaveBeenCalled();
     wake.close();
   } finally {
@@ -2261,6 +2274,13 @@ it('delivers work once, queues a busy approval and preserves its accepted snapsh
     await expect(wake.receive(approval)).resolves.toBeUndefined();
     expect(node.runtime.startRun).toHaveBeenCalledOnce();
     expect(node.pendingRuns[0]!.handle.cancel).not.toHaveBeenCalled();
+    expect(
+      await node.service.operations()['conversation.runtime.get']!({
+        conversationId: chat.id,
+        __requestUserId: 7,
+        __marAgentModels: [nodeModelOne]
+      })
+    ).toMatchObject({ queue: { items: [{ source: { kind: 'approval', nodeId: 'work' } }] } });
     expect(fixture.nodeControl.requestConversationNode.mock.calls.at(-1)?.[2]).not.toHaveProperty(
       'deliveryIntent'
     );

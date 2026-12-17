@@ -22,6 +22,7 @@ export function projectPreparedExecution(
   const {
     __delegatedWork: _delegated,
     __workWake: _wake,
+    __queueSource: _queueSource,
     __hostedProcess: _process,
     __memory: _memory,
     __personalAgentRevision: _personalAgentRevision,
@@ -85,6 +86,9 @@ export function projectPreparedExecution(
     return {
       ...input,
       ...replyGuidance,
+      ...(operation === 'conversation.runtime.message' && prepared?.dispatchHints?.queueSource
+        ? { __queueSource: prepared.dispatchHints.queueSource }
+        : {}),
       ...(operation === 'conversation.runtime.message' && prepared?.dispatchHints?.workWake
         ? { __workWake: prepared.dispatchHints.workWake }
         : {}),

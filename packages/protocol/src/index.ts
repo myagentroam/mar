@@ -1,3 +1,4 @@
+import { conversationWorkSourceSchema } from './personal-agent.js';
 export * from './personal-agent.js';
 import { memorySettlementSchema } from './memory.js';
 export * from './memory.js';
@@ -25,6 +26,7 @@ export const XAI_SUBSCRIPTION_PROXY_BASE_URL = 'https://cli-chat-proxy.grok.com/
 export const XAI_SUBSCRIPTION_BASE_URL = XAI_SUBSCRIPTION_PROXY_BASE_URL;
 export * from './composer-tags.js';
 export * from './session-shares.js';
+import { automationWebhookChannelSchema } from './scheduled-time.js';
 export * from './scheduled-time.js';
 export * from './automation-dispatch.js';
 export * from './scheduled-recurrence.js';
@@ -3348,6 +3350,20 @@ export const conversationFileProjectionSchema = z.object({
 });
 export type ConversationFileProjection = z.infer<typeof conversationFileProjectionSchema>;
 
+const conversationQueueSourceSchema = z.union([
+  z.object({ kind: z.literal('user') }),
+  conversationWorkSourceSchema,
+  z.object({
+    kind: z.literal('webhook'),
+    provider: automationWebhookChannelSchema.optional(),
+    sha: z
+      .string()
+      .regex(/^[a-fA-F0-9]{7}$/)
+      .optional(),
+    number: z.number().int().positive().safe().optional()
+  })
+]);
+export type ConversationQueueSource = z.infer<typeof conversationQueueSourceSchema>;
 export const conversationQueueSchema = z.object({
   version: z.number().int().nonnegative(),
   paused: z.boolean(),
@@ -3355,6 +3371,8 @@ export const conversationQueueSchema = z.object({
     z.object({
       queueItemId: protocolIdSchema,
       content: z.string().max(100_000),
+      source: conversationQueueSourceSchema.optional(),
+      createdAt: z.number().int().nonnegative().optional(),
       failed: z.boolean().optional()
     })
   )

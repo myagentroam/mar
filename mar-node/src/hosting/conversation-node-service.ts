@@ -66,6 +66,8 @@ import {
   conversationImageReadInputSchema,
   conversationMessageInputSchema,
   conversationQueueCommandSchema,
+  conversationWorkSourceSchema,
+  type ConversationWorkSource,
   conversationModelOptionsInputSchema,
   conversationModelOptionsSchema,
   conversationRollbackInputSchema,
@@ -858,7 +860,8 @@ export class ConversationNodeService {
           await Promise.allSettled(connectorReferences.map((reference) => reference.release()));
           throw error;
         }
-      }
+      },
+      payload.queueSource
     );
   }
 
@@ -1424,6 +1427,7 @@ interface SnapshotContext {
 
 interface ConversationRequestPayload extends SnapshotContext {
   readonly queuedExecution?: boolean;
+  readonly queueSource?: ConversationWorkSource;
   readonly automation?: ConversationAutomation;
   readonly workWake?: import('@myagentroam/protocol').WorkWake;
   readonly personalAgentRevision?: number;
@@ -1450,6 +1454,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
   if (!record(raw)) throw new Error('CONVERSATION_NOT_AUTHORIZED');
   const {
     __automation,
+    __queueSource,
     __usageGrant,
     __requestUserId,
     __template,
@@ -1499,6 +1504,9 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
   return {
     data,
     ...(__workWake ? { workWake: __workWake as import('@myagentroam/protocol').WorkWake } : {}),
+    ...(__queueSource === undefined
+      ? {}
+      : { queueSource: conversationWorkSourceSchema.parse(__queueSource) }),
     ...(__automation === undefined
       ? {}
       : { automation: conversationAutomationSchema.parse(__automation) }),

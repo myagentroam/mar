@@ -245,6 +245,7 @@ export class PersonalAgentWake {
       const prompt = tag + '\n' + receipt;
       await this.channels.submit({
         channel: 'WORK_SUBSCRIPTION',
+        sourceNodeId: row.producer,
         userId: origin.userId,
         nodeId: origin.sourceNode,
         conversationId: origin.conversationId,
@@ -428,6 +429,7 @@ export class PersonalAgentWake {
     if (!current()) return false;
     return this.channels.submit({
       channel: 'WORKBENCH',
+      sourceNodeId: event.nodeId,
       event: event.attention?.kind ?? event.label!,
       userId: event.userId,
       ...target,

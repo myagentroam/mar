@@ -112,7 +112,8 @@ it('drains three sources serially across idle transitions, ignoring read state a
   expect(messages[4]).toEqual(messages[2]);
   expect(messages[0].prompt).not.toContain(note.message);
   expect(send.mock.calls[0]![3].preparedExecution.dispatchHints).toEqual({
-    personalAgentRevision: 1
+    personalAgentRevision: 1,
+    queueSource: { kind: 'approval', nodeId: 'a' }
   });
 });
 it('latches idle during admission and never retries ambiguous writes', async () => {

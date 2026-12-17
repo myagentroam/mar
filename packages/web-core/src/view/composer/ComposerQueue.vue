@@ -1,9 +1,19 @@
 <script
   setup
   lang="ts"
-  generic="T extends { queueItemId: string; content: string; failed?: boolean | undefined }"
+  generic="
+    T extends {
+      queueItemId: string;
+      content: string;
+      failed?: boolean | undefined;
+      source?: ConversationQueueSource | undefined;
+      createdAt?: number | undefined;
+    }
+  "
 >
 // Presents queued work and owns local drag and menu feedback; parents handle queue mutations.
+import type { ConversationQueueSource } from '@myagentroam/protocol';
+import { formatDateTime } from '../../util/time-presentation.js';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import {
@@ -29,7 +39,37 @@ import {
   conversationItemText
 } from '../../util/conversation-presentation.js';
 
+function queueDetails({ source, createdAt }: T) {
+  if (!source) return;
+  let label: string;
+  if (source.kind === 'webhook') {
+    const provider =
+      source.provider === 'github' ? 'GitHub' : source.provider === 'gitlab' ? 'GitLab' : 'Webhook';
+    const request =
+      source.number === undefined
+        ? undefined
+        : (source.provider === 'gitlab' ? '!' : '#') + source.number;
+    label = [provider, request, source.sha].filter(Boolean).join(' · ');
+  } else if (source.kind === 'user') label = translate('generated.sessionPresentation.queueUser');
+  else {
+    const keys = {
+      approval: 'queueApproval',
+      'user-input': 'queueQuestion',
+      urgent: 'queueUrgent',
+      review_requested: 'queueReview',
+      receipt: 'queueReceipt'
+    } as const;
+    label = source.nodeId + ' · ' + translate(`generated.sessionPresentation.${keys[source.kind]}`);
+  }
+  return createdAt === undefined ? label : label + ' · ' + formatDateTime(createdAt);
+}
+function queueTooltip(item: T, text: string) {
+  return [queueDetails(item), text].filter(Boolean).join('\n');
+}
+
 function messageSource(item: T) {
+  // Structured provenance takes precedence over editable inline tags.
+  if (item.source) return;
   return composerMessageSource(composerMessagePresentation({ text: item.content }));
 }
 
@@ -489,7 +529,9 @@ onMounted(() => {
             />
             <template v-else>
               <p
-                v-tooltip="conversationItemText('user_message', { text: item.content })"
+                v-tooltip="
+                  queueTooltip(item, conversationItemText('user_message', { text: item.content }))
+                "
                 v-if="conversationItemText('user_message', { text: item.content })"
                 class="work-item-content"
               >
@@ -523,7 +565,8 @@ onMounted(() => {
               }}</span>
             </button>
             <button
-              v-tooltip="translate('generated.composerQueue.runNow')"
+              v-tooltip="queueTooltip(item, translate('generated.composerQueue.runNow'))"
+              :aria-description="queueDetails(item)"
               class="mar-text-action work-item-primary-action"
               type="button"
               :disabled="loading"

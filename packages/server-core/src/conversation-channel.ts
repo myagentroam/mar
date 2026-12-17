@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { ConversationAutomation, WorkWake } from '@myagentroam/protocol';
+import type {
+  ConversationAutomation,
+  ConversationWorkSource,
+  WorkWake
+} from '@myagentroam/protocol';
 import {
   prepareConversationMessageContext,
   type ConversationContextDependencies
@@ -23,7 +27,13 @@ type Admission = HostedInput &
         signal: AbortSignal;
         authorize: () => void;
       }
-    | { revision: number; expiresAt: number; wake?: WorkWake; valid?: () => Promise<boolean> }
+    | {
+        queueSource: ConversationWorkSource;
+        revision: number;
+        expiresAt: number;
+        wake?: WorkWake;
+        valid?: () => Promise<boolean>;
+      }
   );
 
 /** Shared hosted target adapter. Preparation errors are never busy admission receipts. */
@@ -55,6 +65,8 @@ export async function sendHostedInput(runtime: ConversationContextDependencies, 
       Date.now() >= input.expiresAt
     )
       return false;
+    // Optional metadata belongs in extensible dispatch hints, not the strict message body.
+    hints.queueSource = input.queueSource;
     if (input.wake) hints.workWake = input.wake;
   }
   const result = await requestConversationNode(

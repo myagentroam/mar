@@ -1,4 +1,9 @@
-import type { ConversationQueue, ConversationQueueCommand } from '@myagentroam/protocol';
+import type {
+  ConversationQueue,
+  ConversationQueueCommand,
+  ConversationQueueSource,
+  ConversationWorkSource
+} from '@myagentroam/protocol';
 import { randomUUID } from 'node:crypto';
 import { SessionInputQueue } from '../session/runtime/input-queue.js';
 import { nodeLog } from '../operational.js';
@@ -141,7 +146,25 @@ interface ConversationRunsOptions {
 
 type InterruptionCause = 'interrupt' | 'replace' | 'shutdown';
 
+// Keep only the locator authorized by the automation context setting, never the delivery.
+function queueSource(
+  automation?: ConversationAutomation,
+  work?: ConversationWorkSource
+): ConversationQueueSource {
+  if (!automation) return work ?? { kind: 'user' };
+  const context = automation.webhookContext;
+  if (!context) return { kind: 'webhook' };
+  const { provider, target } = context;
+  return {
+    kind: 'webhook',
+    provider,
+    ...(target ? { sha: target.sha.slice(0, 7) } : {}),
+    ...(target && target.event !== 'push' ? { number: target.number } : {})
+  };
+}
 interface HostedInput {
+  readonly source: ConversationQueueSource;
+  readonly createdAt: number;
   id: string;
   sessionId: string;
   clientMessageId: string;
@@ -903,7 +926,15 @@ export class ConversationRuns {
         const item = this.inputs.get(queueItemId)!;
         return this.inputs.isReceiving(queueItemId)
           ? []
-          : [{ queueItemId, content: item.content, ...(item.failed ? { failed: true } : {}) }];
+          : [
+              {
+                queueItemId,
+                source: item.source,
+                createdAt: item.createdAt,
+                content: item.content,
+                ...(item.failed ? { failed: true } : {})
+              }
+            ];
       })
     };
   }
@@ -962,21 +993,13 @@ export class ConversationRuns {
       throw new Error('CONVERSATION_RUN_ACTIVE');
     await this.startQueued(item, true);
   }
-  // A new input can resume a cancelling Run only after release. Deletion of that
-  // input or a newer pause invalidates the request, just as in Work.
-  private pendingResumer(id: string, epoch: number) {
-    return this.inputs.ids(id).find((key) => this.inputs.get(key)?.resumeAfterStop === epoch);
-  }
-  private resumeAfterStop(id: string, epoch: number) {
-    // Only a permit belonging to this pause can hold the priority slot. Its
-    // settlement drains again, whether it succeeds or removes the item.
-    const key = this.pendingResumer(id, epoch);
-    if (!key || this.inputs.isReceiving(key)) return false;
-    const ids = this.inputs.ids(id);
-    this.inputs.reorder(id, [key, ...ids.filter((other) => other !== key)]);
-    this.inputs.resume(id, epoch);
-    this.publishQueue(id, ids[0] !== key);
-    return true;
+  // A post-stop input can claim the next start, not release the paused backlog.
+  // A pending permit holds its place; a failed start only retries on explicit execution.
+  private nextInput(id: string, epoch: number | undefined) {
+    return this.inputs.ids(id).find((key) => {
+      const item = this.inputs.get(key)!;
+      return !item.failed && (epoch === undefined || item.resumeAfterStop === epoch);
+    });
   }
   private drain(conversationId: string) {
     if (
@@ -988,9 +1011,7 @@ export class ConversationRuns {
     )
       return;
     const epoch = this.inputs.pauseVersion(conversationId);
-    if (epoch !== undefined && !this.resumeAfterStop(conversationId, epoch)) return;
-    // Failed starts stay editable, but only an explicit execution can retry one.
-    const key = this.inputs.ids(conversationId).find((id) => !this.inputs.get(id)?.failed);
+    const key = this.nextInput(conversationId, epoch);
     if (key && !this.inputs.isReceiving(key)) void this.startQueued(this.inputs.get(key)!, false);
   }
   private startQueued(item: HostedInput, immediate: boolean) {
@@ -1002,7 +1023,7 @@ export class ConversationRuns {
       .begin(true, item.content, immediate)
       .then((result) => {
         this.inputs.remove(item);
-        if (immediate) this.resume(id, epoch);
+        this.resume(id, epoch);
         return result;
       })
       .catch((error: unknown) => {
@@ -1051,7 +1072,8 @@ export class ConversationRuns {
     automation: ConversationAutomation | undefined,
     replace: boolean,
     content: string,
-    begin: HostedInput['begin']
+    begin: HostedInput['begin'],
+    workSource?: ConversationWorkSource
   ): Promise<unknown> {
     const pending = this.pendingMessages.get(conversationId)?.get(clientMessageId);
     if (pending !== undefined) return pending;
@@ -1079,10 +1101,7 @@ export class ConversationRuns {
       !this.current(conversationId) &&
       !this.settlement(conversationId) &&
       !this.pendingStarts.has(conversationId);
-    const waiting =
-      epoch === undefined
-        ? this.inputs.ids(conversationId).some((id) => !this.inputs.get(id)?.failed)
-        : this.pendingResumer(conversationId, epoch) !== undefined;
+    const waiting = this.nextInput(conversationId, epoch) !== undefined;
     if (!replace && (!idle || waiting)) {
       if (automation && automation.source !== 'webhook')
         return Promise.reject(new Error('CONVERSATION_RUN_ACTIVE'));
@@ -1092,6 +1111,8 @@ export class ConversationRuns {
       if (this.inputs.ids(conversationId).length >= 32 || this.inputs.size >= 1024)
         return Promise.reject(new Error('CONVERSATION_QUEUE_FULL'));
       const item: HostedInput = {
+        source: queueSource(automation, workSource),
+        createdAt: this.options.now(),
         content,
         ...(epoch === undefined ? {} : { resumeAfterStop: epoch }),
         sessionId: conversationId,
