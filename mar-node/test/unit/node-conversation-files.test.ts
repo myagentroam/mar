@@ -1,3 +1,4 @@
+import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
 import { readConversationPreferences } from '../../src/hosting/conversation-preferences.js';
 import { createHash } from 'node:crypto';
 import {
@@ -369,7 +370,7 @@ describe('Node hosted conversation files', () => {
             await gate.promise;
             if (failure === 'registration') throw new Error('REGISTRATION_FAILED');
             const file = await register(...args);
-            vi.spyOn(fixture.store, 'listFiles').mockImplementationOnce(() => {
+            vi.spyOn(ConversationWatch.prototype, 'publishEvent').mockImplementationOnce(() => {
               throw new Error('EVENT_UNAVAILABLE');
             });
             return file;
@@ -1065,8 +1066,9 @@ describe('Node hosted conversation files', () => {
       })
     ).resolves.toEqual({
       deletedFileId: output!.id,
-      files: [upload]
+      files: []
     });
+    expect(fixture.store.listFiles(7, conversationId)).toEqual([upload]);
     await expect(lstat(join(paths.filesDirectory, 'result.txt'))).rejects.toMatchObject({
       code: 'ENOENT'
     });
@@ -1208,6 +1210,64 @@ describe('Node hosted conversation files', () => {
       'CONVERSATION_FILE_INVALID'
     );
     expect(await readFile(path, 'utf8')).toBe('existing');
+    await fixture.service.dispose();
+  });
+
+  it('pages only direct children and rejects stale or cross-folder continuations', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const { filesDirectory } = fixture.store.pathsForConversation(7, conversationId);
+    await mkdir(join(filesDirectory, 'reports', 'nested'), { recursive: true });
+    await writeFile(join(filesDirectory, 'reports', 'nested', 'private.txt'), 'nested');
+    await Promise.all(
+      Array.from({ length: 105 }, (_, i) =>
+        writeFile(join(filesDirectory, 'reports', String(i) + '.txt'), '1')
+      )
+    );
+    await mkdir(join(filesDirectory, 'previous-output-2', 'reports'), { recursive: true });
+    await writeFile(join(filesDirectory, 'previous-output-2', 'reports', '1.txt'), 'old');
+    const list = async (path: string, cursor?: string, view?: string) =>
+      (await fixture.service.operations()['conversation.runtime.files.list']!({
+        conversationId,
+        __requestUserId: 7,
+        path,
+        cursor,
+        view
+      })) as { files: { relativePath: string }[]; directories: string[]; nextCursor: string };
+    const root = await list('');
+    expect(root.files).toEqual([]);
+    expect(root.directories).toEqual(['previous-output-2', 'reports']);
+    expect((await list('output/reports/1.txt', undefined, 'lookup')).files).toEqual([]);
+    expect((await list('inbox/reports/1.txt', undefined, 'lookup')).files).toMatchObject([
+      { relativePath: 'reports/1.txt' }
+    ]);
+    const branch = await list('reports', undefined, 'branch');
+    const remaining = await list('reports', branch.nextCursor, 'branch');
+    const paths = [...branch.files, ...remaining.files].map((item) => item.relativePath);
+    expect(new Set(paths).size).toBe(106);
+    expect(paths).toContain('reports/nested/private.txt');
+    expect(paths.every((path) => path.startsWith('reports/'))).toBe(true);
+    await expect(list('reports', branch.nextCursor)).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    const page = await list('reports');
+    expect(page.directories).toEqual(['reports/nested']);
+    expect(page.files).toHaveLength(99);
+    expect(JSON.stringify(page)).not.toContain('private.txt');
+    const rest = await list('reports', page.nextCursor);
+    expect(rest.nextCursor).toBeUndefined();
+    expect(new Set([...page.files, ...rest.files].map((file) => file.relativePath)).size).toBe(105);
+    await expect(list('', page.nextCursor)).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    const other = await createConversation(fixture, 'other-pages');
+    await expect(
+      fixture.service.operations()['conversation.runtime.files.list']!({
+        conversationId: other,
+        __requestUserId: 7,
+        path: 'reports',
+        cursor: page.nextCursor
+      })
+    ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    await writeFile(join(filesDirectory, 'reports', 'added.txt'), '2');
+    await fixture.store.reconcileFiles(7, conversationId);
+    await expect(list('reports', page.nextCursor)).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
     await fixture.service.dispose();
   });
 
@@ -1453,12 +1513,19 @@ describe('Node hosted conversation files', () => {
       expect(projected.files).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ category: 'FILE', relativePath: 'notes.md' }),
-          expect.objectContaining({ category: 'FILE', relativePath: 'nested/data.json' }),
-          expect.objectContaining({ category: 'FILE', relativePath: 'report.txt' }),
-          expect.objectContaining({ category: 'FILE', relativePath: 'tmp/progress.txt' })
+
+          expect.objectContaining({ category: 'FILE', relativePath: 'report.txt' })
         ])
       );
     });
+    for (const relativePath of ['nested/data.json', 'tmp/progress.txt'])
+      await expect(
+        fixture.service.operations()['conversation.runtime.files.list']!({
+          conversationId,
+          path: relativePath.split('/')[0],
+          __requestUserId: 7
+        })
+      ).resolves.toMatchObject({ files: [{ category: 'FILE', relativePath }] });
     const beforeRestart = fixture.store.listFiles(7, conversationId);
     const stableIds = new Map(
       beforeRestart.map((file) => [`${file.category}:${file.relativePath}`, file.id])

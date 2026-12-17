@@ -67,15 +67,15 @@ Supported Nodes save a read-only Diff for MAR Agent `apply_patch` operations. Ex
 
 ## Create a non-destructive branch from a message
 
-MAR Agent, Codex, Claude Code, and OpenCode show **Rewind** beside completed user and Agent messages when a usable history boundary exists. After confirmation, Rewind creates a new Session branch at that boundary. Rewinding a user message branches before its turn and restores the text to Composer; selecting an Agent reply in a finished turn keeps that entire turn. Rewind does not change the original Session or roll back Workspace files.
+MAR Agent, Codex, Claude Code, and OpenCode show **Rewind** beside completed user and Agent messages when a usable history boundary exists. After confirmation, Rewind creates a new Session branch at that boundary. Rewinding a user message branches before its turn; selecting an Agent reply in a finished turn keeps that entire turn. Rewind does not change the original Session or roll back Workspace files.
 
 In a new MAR Agent branch, “Branched from the original session” marks the end of inherited history. The Agent also receives that boundary. Creating a branch does not send a new message automatically.
 
-On supported Nodes, **you can branch while MAR Agent is running**. Select Rewind beside a finished reply in the current turn to keep everything through that reply, without waiting for the task to finish. Selecting a confirmed user message keeps the conversation up to but not including that message, even if you inserted it mid-turn. Composer restores your text without sending it. Selecting the first user message starts an empty Session.
+On supported Nodes, **you can branch while MAR Agent is running**. Select Rewind beside a finished reply in the current turn to keep everything through that reply, without waiting for the task to finish. Selecting a confirmed user message keeps the conversation up to but not including that message, even if you inserted it mid-turn. Selecting the first user message starts an empty Session.
 
 On desktop, a branch from the main pane opens alongside it when possible. On mobile, the branch opens in the current pane. The original task keeps running. Both Sessions share Workspace files, so avoid editing the same file at the same time.
 
-If the side pane already has a draft, the branch keeps it instead of inserting the original message. You can copy the message from the original Session.
+Either way, the composer keeps your draft and does not insert the selected message. You can copy the message from the original Session.
 
 You cannot branch from a reply that is still in progress. For other Agents, wait for the task to finish before branching. Rewind and Rollback are unavailable while submitting a message or changing Session history. If the Agent does not support branching or another client holds a blocking lock, the operation fails without changing the original Session or draft and shows the actual error. A timeout does not prove failure; Node may still be creating the branch. Check the Session list before retrying to avoid a duplicate. Loading history in the background does not by itself hide an available action.
 

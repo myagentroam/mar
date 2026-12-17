@@ -327,7 +327,7 @@ export class ConversationUploads {
         this.options.publish(upload.conversationId, {
           conversationId: upload.conversationId,
           kind: 'files',
-          files: this.options.store.listFiles(payload.userId, upload.conversationId),
+          files: [],
           error: null
         });
       } catch {

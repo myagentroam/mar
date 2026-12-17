@@ -58,10 +58,6 @@ function fixture(initialDraft = 'Unsent source draft') {
     beginSubmission: submission.beginUntilSettled,
     draft: {
       isEmpty: () => draft.length === 0,
-      read: () => draft,
-      restore: (text) => {
-        draft = text;
-      },
       fill
     },
     replaceSession: replace,
@@ -112,7 +108,8 @@ describe('Session history mutations', () => {
       position: 'AFTER',
       boundary: 'after:turn:event'
     });
-    expect(f.draft()).toBe('');
+    expect(f.fill).not.toHaveBeenCalled();
+    expect(f.draft()).toBe('Unsent source draft');
   });
   it('uses a live before-only input without allowing a partial assistant turn', async () => {
     const f = fixture();
@@ -127,7 +124,8 @@ describe('Session history mutations', () => {
       position: 'BEFORE',
       boundary: 'before:live'
     });
-    expect(f.draft()).toBe('Live');
+    expect(f.fill).not.toHaveBeenCalled();
+    expect(f.draft()).toBe('Unsent source draft');
   });
   it.each(['rewind', 'rollback'] as const)(
     '%s revalidates after confirmation and cancels without POST',
@@ -149,7 +147,7 @@ describe('Session history mutations', () => {
   );
 
   it.each(['BEFORE', 'AFTER'] as const)(
-    'creates exactly one %s branch and fills the correct draft',
+    'creates exactly one %s branch without editing the composer',
     async (position) => {
       const f = fixture();
       const item = position === 'BEFORE' ? user : { ...user, kind: 'assistant_message' as const };
@@ -165,7 +163,8 @@ describe('Session history mutations', () => {
         boundary: position === 'BEFORE' ? 'previous' : 'current'
       });
       expect(f.selected().session.id).toBe('branch');
-      expect(f.draft()).toBe(position === 'BEFORE' ? 'Original user text' : '');
+      expect(f.fill).not.toHaveBeenCalled();
+      expect(f.draft()).toBe('Unsent source draft');
       expect(f.submission.pending.value).toBe(false);
     }
   );
@@ -241,7 +240,7 @@ describe('Session history mutations', () => {
     }
   );
 
-  it('restores the source draft after a created branch fails to open without creating it again', async () => {
+  it('keeps the source draft after a created branch fails to open without creating it again', async () => {
     const f = fixture();
     f.open.mockImplementationOnce(async () => {
       f.select(branch);
@@ -258,6 +257,24 @@ describe('Session history mutations', () => {
     expect(f.draft()).toBe('Unsent source draft');
     expect(f.submission.pending.value).toBe(false);
   });
+
+  it.each(['Edited while opening', ''])(
+    'preserves the latest draft %j when branch navigation fails',
+    async (text) => {
+      const f = fixture();
+      f.open.mockImplementationOnce(async () => {
+        f.select(branch);
+        f.edit(text);
+        throw new Error('OPEN_FAILED');
+      });
+      await expect(f.service.rewind(turn, user)).resolves.toMatchObject({
+        status: 'FAILED',
+        phase: 'APPLY'
+      });
+      expect(f.selected().session.id).toBe(source.id);
+      expect(f.draft()).toBe(text);
+    }
+  );
 
   it('fills only an empty Composer after rollback and successful history reload', async () => {
     const f = fixture('');

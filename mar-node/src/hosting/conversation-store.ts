@@ -830,6 +830,9 @@ export class ConversationStore {
       paths,
       this.existingFiles(manifest.id)
     );
+    const previous = this.fileViews.get(manifest.id);
+    if (previous?.length === files.length && files.every((file, index) => file === previous[index]))
+      return previous;
     this.fileViews.set(manifest.id, files);
     return files;
   }

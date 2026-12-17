@@ -2967,9 +2967,9 @@ export type ConversationTurn = z.infer<typeof conversationTurnSchema>;
 
 const stableStorageKeySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{7,159}$/);
 const contentHashSchema = z.string().regex(/^[a-f0-9]{64}$/);
+// A directory segment may end in whitespace. Never normalize it into a sibling.
 const conversationRelativePathSchema = z
   .string()
-  .trim()
   .min(1)
   .max(4096)
   .refine(
@@ -3357,7 +3357,7 @@ export const conversationFileProjectionSchema = z.object({
   id: protocolIdSchema,
   conversationId: protocolIdSchema,
   category: z.enum(['FILE', 'ATTACHMENT', 'UPLOAD', 'OUTPUT']),
-  relativePath: conversationRelativePathSchema,
+  relativePath: z.string().trim().pipe(conversationRelativePathSchema),
   displayName: z.string().trim().min(1).max(512),
   mimeType: z.string().trim().min(1).max(255),
   size: z.number().int().nonnegative(),
@@ -3444,6 +3444,7 @@ function makeConversationSnapshot<
       pruned: z.literal(true).optional(),
       historyNextCursor: z.string().min(1).max(2048).nullable(),
       historyVersion: z.string().min(1).max(160).optional(),
+      fileListing: z.literal('paged').optional(),
       files: z.array(conversationFileProjectionSchema),
       models: z.array(marAgentNodeModelSummarySchema),
       error: z
@@ -3881,11 +3882,30 @@ const conversationUploadFileSchema = z
   })
   .strict();
 
+export const conversationFilePageSize = 100;
+export const conversationFilesInputSchema = z
+  .object({
+    conversationId: protocolIdSchema,
+    path: z.union([z.literal(''), conversationRelativePathSchema]).optional(),
+    cursor: z.string().min(1).max(160).optional(),
+    view: z.enum(['directory', 'branch', 'lookup']).optional(),
+    refresh: z.boolean().optional()
+  })
+  .refine(
+    (q) =>
+      (!q.refresh || (!q.cursor && !q.path && (!q.view || q.view === 'directory'))) &&
+      (!q.view || q.view === 'directory' || (!!q.path && (q.view !== 'lookup' || !q.cursor)))
+  );
+export type ConversationFilesInput = z.infer<typeof conversationFilesInputSchema>;
 export const conversationFilesSchema = z
   .object({
-    files: z.array(conversationFileProjectionSchema)
+    files: z.array(conversationFileProjectionSchema).max(conversationFilePageSize),
+    directories: z.array(conversationRelativePathSchema).max(conversationFilePageSize).optional(),
+    nextCursor: z.string().min(1).max(160).optional()
   })
-  .strict();
+  .refine(
+    (page) => page.files.length + (page.directories?.length ?? 0) <= conversationFilePageSize
+  );
 export type ConversationFiles = z.infer<typeof conversationFilesSchema>;
 
 export const conversationFileTargetInputSchema = conversationIdInputSchema

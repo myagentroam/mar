@@ -30,6 +30,7 @@ import {
   conversationFileReadInputSchema,
   conversationFileReadResultSchema,
   conversationFilesSchema,
+  conversationFilesInputSchema,
   conversationHistoryInputSchema,
   conversationHistoryPageSchema,
   sessionHistoryPruneResultSchema,
@@ -1282,6 +1283,29 @@ describe('conversation hosting protocol', () => {
       createdAt: 2,
       updatedAt: 2
     } as const;
+    const query = { conversationId: file.conversationId, path: 'reports' };
+    expect(conversationFilesInputSchema.parse({ ...query, extra: 1 })).toEqual(query);
+    // Whitespace can distinguish siblings on disk, including in delete previews.
+    const siblings = ['reports', 'reports '];
+    expect(conversationFilesSchema.parse({ files: [], directories: siblings }).directories).toEqual(
+      siblings
+    );
+    expect(
+      conversationFilesInputSchema.parse({ ...query, path: 'reports ', view: 'branch' }).path
+    ).toBe('reports ');
+    for (const path of ['../x', '/root', 'docs//photo'])
+      expect(conversationFilesInputSchema.safeParse({ ...query, path }).success).toBe(false);
+    expect(
+      conversationFilesInputSchema.safeParse({ ...query, cursor: 'x', refresh: true }).success
+    ).toBe(false);
+    expect(conversationFilesSchema.parse({ files: [], directories: ['a'], extra: 1 })).toEqual({
+      files: [],
+      directories: ['a']
+    });
+    expect(
+      conversationFilesSchema.safeParse({ files: Array(100).fill(file), directories: ['a'] })
+        .success
+    ).toBe(false);
     expect(conversationFilesSchema.parse({ files: [file] })).toEqual({ files: [file] });
     expect(
       conversationFileDeleteResultSchema.parse({

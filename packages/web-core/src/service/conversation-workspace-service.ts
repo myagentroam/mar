@@ -18,6 +18,7 @@ import {
   conversationSummarySchema,
   conversationTemplateSwitchResultSchema,
   type ConversationFileProjection,
+  type ConversationFilesInput,
   type Conversation,
   type ConversationSnapshot,
   type ConversationSummary
@@ -1037,10 +1038,15 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       if (!current || !sameSelectedContext(context)) return;
       // A Watch or refresh may already have published a replacement under the same ID.
       const files = current.files.filter((file) => !matchesFileRevision(deleted, file));
-      if (files.length !== current.files.length) replaceSnapshot({ ...current, files });
+      if (current.fileListing || files.length !== current.files.length)
+        replaceSnapshot({ ...current, files });
     },
     acceptFile: (context, file) => {
       if (sameSelectedContext(context) && snapshot.value !== undefined) {
+        if (snapshot.value.fileListing) {
+          replaceSnapshot({ ...snapshot.value, files: [] });
+          return;
+        }
         const files = new Map(snapshot.value.files.map((candidate) => [candidate.id, candidate]));
         files.set(file.id, file);
         replaceSnapshot({ ...snapshot.value, files: [...files.values()] });
@@ -1050,7 +1056,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
 
   async function refreshFiles(): Promise<void> {
     const context = requireSelectedContext();
-    const files = await listFiles(context);
+    const { files } = await listFiles(context);
     const current = snapshot.value;
     // Watch and local file mutations replace the array; never overwrite a newer list.
     if (current && sameSelectedContext(context) && current.files === context.snapshot.files)
@@ -1139,6 +1145,8 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     decideApproval,
     deleteConversation,
     refreshFiles,
+    readFilePage: (page: Omit<ConversationFilesInput, 'conversationId'>, signal: AbortSignal) =>
+      listFiles(requireSelectedContext(), page, signal),
     deleteFile,
     readFile,
     downloadFile,

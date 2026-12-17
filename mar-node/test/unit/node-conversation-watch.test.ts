@@ -862,7 +862,7 @@ describe('Node hosted conversation watch', () => {
       }
     }
   );
-  it('skips history and file loading only for the trusted owner probe, not an empty model catalog', async () => {
+  it('loads history outside the owner probe but leaves files to directory pages', async () => {
     const f = await watchFixture();
     try {
       const conversationId = await createConversation(f);
@@ -893,7 +893,7 @@ describe('Node hosted conversation watch', () => {
       expect(files).not.toHaveBeenCalled();
       await read(false);
       expect(f.runtime.history).toHaveBeenCalledOnce();
-      expect(files).toHaveBeenCalledOnce();
+      expect(files).not.toHaveBeenCalled();
     } finally {
       await f.service.dispose();
       f.database.close();
@@ -2461,13 +2461,7 @@ describe('Node hosted conversation watch', () => {
               category: 'conversation',
               payload: expect.objectContaining({
                 kind: 'files',
-                files: [
-                  expect.objectContaining({
-                    category: 'FILE',
-                    relativePath: 'result.txt',
-                    displayName: 'result.txt'
-                  })
-                ]
+                files: []
               })
             })
           })
@@ -2486,6 +2480,22 @@ describe('Node hosted conversation watch', () => {
       conversation: { id: conversationId },
       run: null,
       turns: [expect.objectContaining({ id: completedTurn.id, status: 'SUCCEEDED' })]
+    });
+    expect(terminalSnapshot).toMatchObject({ fileListing: 'paged', files: [] });
+    await expect(
+      fixture.service.operations()['conversation.runtime.files.list']!({
+        conversationId,
+        path: '',
+        __requestUserId: 7
+      })
+    ).resolves.toMatchObject({
+      files: expect.arrayContaining([
+        expect.objectContaining({
+          category: 'FILE',
+          relativePath: 'result.txt',
+          displayName: 'result.txt'
+        })
+      ])
     });
     expect(terminalSnapshot.conversation).not.toHaveProperty('title');
     expect(terminalSnapshot.conversation).not.toHaveProperty('titleSource');

@@ -1202,17 +1202,23 @@ test('Conversation entry aligns compact controls across languages and viewport s
   });
 });
 
-test('Hosted reply images appear inline and open previews only for projected files', async ({
-  page
-}) => {
+for (const paged of [false, true]) {
+  test(
+    'Hosted reply images appear inline and open previews only for projected files' +
+      (paged ? ' (paged)' : ''),
+    async ({ page }) => checkHostedReplyImages(page, paged)
+  );
+}
+
+async function checkHostedReplyImages(page: Page, paged: boolean) {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   const turn = snapshot.turns[0]!;
   const reply = {
     ...turn.items[1]!,
     payload: {
       text: [
-        '![Output chart](/workspace/files/chart.svg)',
-        '![Relative chart](chart.svg)',
+        '![Output chart](/workspace/files/plots/chart.svg)',
+        '![Relative chart](plots/chart.svg)',
         '![Template chart](/workspace/chart.svg)',
         '![Private chart](/tmp/private.svg)'
       ].join('\n\n'),
@@ -1223,12 +1229,28 @@ test('Hosted reply images appear inline and open previews only for projected fil
   const chart = {
     ...snapshot.files[0]!,
     id: 'file-chart',
-    relativePath: 'chart.svg',
+    relativePath: 'plots/chart.svg',
     displayName: 'chart.svg',
     mimeType: 'image/svg+xml'
   };
   const contentPath = '/api/nodes/node-1/conversations/conversation-1/files/file-chart/content';
   let imageWidth = 16;
+  let published = false;
+  const lookups: string[] = [];
+  if (paged)
+    await page.route('**/conversations/conversation-1/files?*', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('view') !== 'lookup')
+        return json(route, { files: [], directories: ['plots'] });
+      const path = params.get('path')!;
+      lookups.push(path);
+      return json(route, {
+        files:
+          published && ['files/plots/chart.svg', 'plots/chart.svg'].includes(path)
+            ? [{ ...chart, updatedAt: chart.updatedAt + (imageWidth === 32 ? 1 : 0) }]
+            : []
+      });
+    });
   await page.route('**/api/nodes/node-1/conversation-templates/template-1/model-options', (route) =>
     json(route, { models: snapshot.models, defaultModelId: 'model-1' })
   );
@@ -1243,6 +1265,7 @@ test('Hosted reply images appear inline and open previews only for projected fil
       ...snapshot,
       historyNextCursor: null,
       turns: [{ ...turn, items: [reply] }],
+      ...(paged ? { fileListing: 'paged' } : {}),
       files: []
     })
   );
@@ -1267,10 +1290,15 @@ test('Hosted reply images appear inline and open previews only for projected fil
   await expect(markdown).toContainText('Private chart');
   await expect(markdown.locator('img')).toHaveCount(0);
 
+  if (paged)
+    await expect
+      .poll(() => [...new Set(lookups)].sort())
+      .toEqual(['files/plots/chart.svg', 'plots/chart.svg']);
+  published = true;
   await emitMockConversationEvent(page, {
     conversationId: conversation.id,
     kind: 'files',
-    files: [chart],
+    files: paged ? [] : [chart],
     error: null
   });
   const thumbnail = markdown.getByRole('img', { name: 'Output chart' });
@@ -1305,14 +1333,14 @@ test('Hosted reply images appear inline and open previews only for projected fil
   await emitMockConversationEvent(page, {
     conversationId: conversation.id,
     kind: 'files',
-    files: [{ ...chart, updatedAt: chart.updatedAt + 1 }],
+    files: paged ? [] : [{ ...chart, updatedAt: chart.updatedAt + 1 }],
     error: null
   });
   await expect
     .poll(() => thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBe(32);
   expect(rawRequests).toEqual([]);
-});
+}
 
 test('Hosted file deletion preserves files published by Watch before the HTTP response', async ({
   page
@@ -3115,6 +3143,7 @@ test('Running hosted chats synchronize automatic titles before interruption and 
     fulfillMockConversationWatch(page, route, 'branch-1', branch)
   );
   const fork = page.getByRole('button', { name: '从此轮结束处创建会话分支' });
+  await composer.fill('保留我的草稿');
   await fork.click();
   await page
     .locator('.mar-message-box')
@@ -3127,7 +3156,8 @@ test('Running hosted chats synchronize automatic titles before interruption and 
     modelId: 'model-1',
     fork: { conversationId: conversation.id, turnId: retainedTurn.id, itemId: 'retained-assistant' }
   });
-  await expect(composer).toHaveValue('');
+  await expect(composer).toHaveValue('保留我的草稿');
+  await composer.fill('');
   await page.screenshot({
     animations: 'disabled',
     path: test.info().outputPath('fork-desktop.png')
@@ -3182,11 +3212,12 @@ test('Running hosted chats synchronize automatic titles before interruption and 
     fulfillMockConversationWatch(page, route, 'branch-2', empty)
   );
   await page.getByRole('button', { name: '从此消息之前创建会话分支' }).click();
+  await expect(page.locator('.mar-message-box')).not.toContainText('放入输入框');
   await page
     .locator('.mar-message-box')
     .getByRole('button', { name: '创建分支', exact: true })
     .click();
-  await expect(composer).toHaveValue('请检查第一份报告');
+  await expect(composer).toHaveValue('');
   expect(body).toMatchObject({
     fork: { conversationId: 'branch-1', turnId: retainedTurn.id, itemId: 'retained-user' }
   });

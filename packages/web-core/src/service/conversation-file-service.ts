@@ -4,6 +4,7 @@ import {
   conversationUploadPreflightResultSchema,
   conversationUploadSchema,
   type ConversationFileProjection,
+  type ConversationFilesInput,
   type ConversationFileDeleteResult,
   type ConversationFileReadResult,
   type ConversationUploadPurpose,
@@ -39,16 +40,30 @@ export function createConversationFileService(options: {
   function conversationBasePath(target: FileTarget): string {
     return `/api/nodes/${encodeURIComponent(target.nodeId)}/conversations/${encodeURIComponent(target.conversationId)}`;
   }
-  async function listFiles(context: FileTarget): Promise<ConversationFileProjection[]> {
+  async function listFiles(
+    context: FileTarget,
+    page?: Omit<ConversationFilesInput, 'conversationId'>,
+    signal?: AbortSignal
+  ) {
+    const query = new URLSearchParams();
+    if (page) {
+      query.set('path', page.path ?? '');
+      if (page.cursor) query.set('cursor', page.cursor);
+      if (page.view) query.set('view', page.view);
+      if (page.refresh) query.set('refresh', '1');
+    }
     const parsed = conversationFilesSchema.safeParse(
-      await options.request<unknown>(`${conversationBasePath(context)}/files`)
+      await options.request<unknown>(
+        `${conversationBasePath(context)}/files${page ? '?' + query.toString() : ''}`,
+        signal ? { signal } : undefined
+      )
     );
     if (
       !parsed.success ||
       parsed.data.files.some((file) => file.conversationId !== context.conversationId)
     )
       throw responseInvalid();
-    return parsed.data.files;
+    return parsed.data;
   }
   async function deleteFile(
     file: ConversationFileProjection

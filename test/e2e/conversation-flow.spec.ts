@@ -799,6 +799,29 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       relativePath: 'copied-previous.png',
       size: previousImageBytes.length
     });
+    const folder = join(adminDiskSession.homeDirectory, '..', 'data', 'files', 'paged');
+    await mkdir(folder);
+    await Promise.all(
+      Array.from({ length: 101 }, (_, i) => writeFile(join(folder, `${i}.txt`), 'x'))
+    );
+    const listUrl = `/api/nodes/${nodeId}/conversations/${adminConversation.id}/files`;
+    const rootPage = await readJson<ConversationFiles>(admin.context, listUrl + '?path=&refresh=1');
+    expect(rootPage.directories).toContain('paged');
+    expect(rootPage.files.some((f) => f.relativePath.startsWith('paged/'))).toBe(false);
+    const firstPage = await readJson<ConversationFiles>(admin.context, listUrl + '?path=paged');
+    expect(firstPage.files).toHaveLength(100);
+    const lastPage = await readJson<ConversationFiles>(
+      admin.context,
+      listUrl + '?path=paged&cursor=' + encodeURIComponent(firstPage.nextCursor!)
+    );
+    expect(lastPage.files).toHaveLength(1);
+    const exact = await readJson<ConversationFiles>(
+      admin.context,
+      listUrl + '?path=paged%2F12.txt&view=lookup'
+    );
+    expect(exact.files.map((f) => f.relativePath)).toEqual(['paged/12.txt']);
+    await rm(folder, { recursive: true });
+    await readJson<ConversationFiles>(admin.context, listUrl + '?path=&refresh=1');
     const projectedImageResponse = await admin.context.get(
       `/api/nodes/${nodeId}/conversations/${adminConversation.id}/files/${projectedImage.id}/content`
     );
@@ -880,6 +903,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       admin.context,
       `/api/nodes/${nodeId}/conversations/${adminConversation.id}`
     );
+    expect(beforeUpgrade).toMatchObject({ fileListing: 'paged', files: [] });
     expect(beforeUpgrade.conversation.activeVersionId).toBe(versionOne);
 
     await sendMessage(
