@@ -2052,7 +2052,8 @@ function routeFixture() {
 
 function connectHostedNode(
   fixture: ReturnType<typeof routeFixture>,
-  node: Awaited<ReturnType<typeof runtimeFixture>>
+  node: Awaited<ReturnType<typeof runtimeFixture>>,
+  loseMessageReply?: () => boolean
 ) {
   fixture.nodeControl.requestConversationNode.mockImplementation(
     async (_nodeId, operation, data, authorization) => {
@@ -2065,7 +2066,7 @@ function connectHostedNode(
         sessionHash: string;
         preparedExecution?: import('../../packages/protocol/src/index.js').PreparedExecution;
       };
-      return handler({
+      const result = await handler({
         ...projectPreparedExecution(
           operation,
           data as Record<string, unknown>,
@@ -2075,6 +2076,9 @@ function connectHostedNode(
         __requestUserId: actor.userId,
         __workspaceWatchSessionHash: actor.sessionHash
       });
+      if (operation === 'conversation.runtime.message' && loseMessageReply?.())
+        throw new Error('NODE_REQUEST_TIMEOUT');
+      return result;
     }
   );
 }
@@ -2084,7 +2088,8 @@ it('delivers a work result once to the original idle chat and emits one terminal
   try {
     const chat = await createConversation(node);
     const fixture = routeFixture();
-    connectHostedNode(fixture, node);
+    let loseReply = true;
+    connectHostedNode(fixture, node, () => loseReply);
     fixture.models.runtimeConfigurationsForUser.mockResolvedValue([nodeModelOne]);
     let revision = 3;
     const read = vi.fn(async (): Promise<unknown> => ({ status: 'FAILED', text: 'target result' }));
@@ -2106,8 +2111,11 @@ it('delivers a work result once to the original idle chat and emits one terminal
       expires_at: Date.now() + 60000,
       context: { origin, workspaceId: 'w', sessionId: 's', clientMessageId: 'input' }
     };
-    await wake.receive(row);
-    await wake.receive(row);
+    // Simulate a lost reply after admission, both on the first attempt and during the run.
+    await expect(wake.receive(row)).rejects.toThrow('NODE_REQUEST_TIMEOUT');
+    await expect(wake.receive(row)).rejects.toThrow('NODE_REQUEST_TIMEOUT');
+    loseReply = false;
+    await expect(wake.receive(row)).resolves.toBeUndefined();
     expect(read).toHaveBeenCalledWith(
       'node-1',
       expect.objectContaining({
@@ -2140,6 +2148,16 @@ it('delivers a work result once to the original idle chat and emits one terminal
       id: 'approval',
       context: { ...row.context, runId: 'work-run', approvalId: 'item' }
     };
+    const pending = {
+      view: 'approval',
+      workspaceId: 'w',
+      sessionId: 's',
+      runId: 'work-run',
+      approvalId: 'item',
+      expiresAt: approval.expires_at,
+      details: { command: 'echo "<mar_restart />"' }
+    };
+    read.mockResolvedValueOnce({ ...pending, details: { command: 'old' } });
     await expect(wake.receive(approval)).resolves.toBe('deferred');
     expect(node.runtime.startRun).toHaveBeenCalledOnce();
     expect(node.pendingRuns[0]!.handle.cancel).not.toHaveBeenCalled();
@@ -2152,14 +2170,33 @@ it('delivers a work result once to the original idle chat and emits one terminal
         node.workbenchEvents.filter((e) => (e.payload as { kind: string }).kind === 'notification')
       ).toHaveLength(1)
     );
+    // The late retry returns the persisted receipt, not a new turn.
+    await expect(wake.receive(row)).resolves.toBeUndefined();
+    expect(node.runtime.startRun).toHaveBeenCalledOnce();
+    read.mockResolvedValueOnce(pending);
     await wake.receive(approval);
+    expect(read).toHaveBeenLastCalledWith(
+      'node-1',
+      expect.objectContaining({
+        command: {
+          action: 'approval.show',
+          nodeId: 'work',
+          workspaceId: 'w',
+          sessionId: 's',
+          runId: 'work-run',
+          approvalId: 'item'
+        }
+      })
+    );
     const approvalInput = node.runtime.startRun.mock.calls[1]![0];
     expect(approvalInput.clientMessageId).toBe(approval.id);
     expect(approvalInput).not.toHaveProperty('workWake');
     expect(approvalInput.prompt).toContain('"source":{"kind":"approval"');
     const body = parseComposerTags(approvalInput.prompt).at(-1);
     if (body?.kind !== 'text') throw new Error('Missing work receipt');
-    expect(JSON.parse(body.text).source).toMatchObject({
+    const eventBody = JSON.parse(body.text);
+    expect(eventBody.receipt).toEqual(pending);
+    expect(eventBody.source).toMatchObject({
       kind: 'approval',
       messageId: 'original',
       nodeId: 'work',
