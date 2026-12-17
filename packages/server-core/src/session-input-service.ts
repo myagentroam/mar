@@ -1,6 +1,5 @@
 import { prepareRunnerProfileContext } from './runner-profile-context.js';
 import { randomUUID } from 'node:crypto';
-import { publicErrorMessage } from '@myagentroam/protocol';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 import type {
   SessionRunNodeControl,
@@ -103,15 +102,7 @@ function rethrowInputReceiptFailure(error: unknown): never {
     error.source === 'transport' &&
     error.code !== 'NODE_REQUEST_TIMEOUT'
   )
-    throw new NodeRequestError(
-      {
-        error: 'MESSAGE_INPUT_NOT_CONFIRMED',
-        message: publicErrorMessage('MESSAGE_INPUT_NOT_CONFIRMED'),
-        details: [error.publicMessage, error.publicDetails].filter(Boolean).join('\n'),
-        ...(error.publicParameters === undefined ? {} : { parameters: error.publicParameters })
-      },
-      error.upstreamRequestId
-    );
+    throw error.unconfirmedWrite('MESSAGE_INPUT_NOT_CONFIRMED');
   throw error;
 }
 

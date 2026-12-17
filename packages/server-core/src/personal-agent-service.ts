@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import {
-  publicErrorMessage,
   personalAgentReadOnly,
   personalAgentViewSchema,
   personalAgentListSchema,
@@ -15,6 +14,7 @@ import { NodeRequestError } from './node-request-error.js';
 import { relayHistorySearch, relayHistoryWindow } from './marctl-history.js';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 
+import { watchReceipt } from './personal-agent-wake.js';
 import { personalAgentWork, type WorkInputs } from './personal-agent-work.js';
 interface Directory {
   inputs: WorkInputs;
@@ -172,15 +172,8 @@ export class PersonalAgentService {
             { userId, workspaceId, sessionHash }
           )
           .catch((error: unknown) => {
-            if (writing && error instanceof NodeRequestError && error.source === 'transport')
-              throw new NodeRequestError(
-                {
-                  error: unknownOutcome,
-                  message: publicErrorMessage(unknownOutcome),
-                  details: error.publicMessage
-                },
-                error.upstreamRequestId
-              );
+            if (writing && error instanceof NodeRequestError)
+              throw error.unconfirmedWrite(unknownOutcome);
             throw error;
           });
         if (command.action === 'exec')
@@ -273,17 +266,13 @@ export class PersonalAgentService {
             }
             if (!z.object({ bound: z.literal(true) }).safeParse(result).success)
               throw new Error('NODE_RESPONSE_INVALID');
-            await receiver.bind(binding.notifyId, nodeId, target);
+            return await receiver.bind(binding, nodeId, target);
           } catch (error) {
             await receiver.subscriptions.cancel(userId, binding.notifyId);
             throw error;
           }
         }
-        return {
-          subscriptionId: binding.notifyId,
-          expiresAt: binding.expiresAt,
-          bound: binding.created || binding.bound
-        };
+        return watchReceipt(binding);
       }
       case 'approval.show':
       case 'approval.decide': {
@@ -303,16 +292,8 @@ export class PersonalAgentService {
           approvalId,
           decision
         }).catch((error: unknown) => {
-          if (error instanceof NodeRequestError && error.source === 'transport')
-            throw new NodeRequestError(
-              {
-                error: 'APPROVAL_DECISION_OUTCOME_UNKNOWN',
-                message:
-                  'The approval decision could not be confirmed. Check work history before taking further action.',
-                details: error.publicMessage
-              },
-              error.upstreamRequestId
-            );
+          if (error instanceof NodeRequestError)
+            throw error.unconfirmedWrite('APPROVAL_DECISION_OUTCOME_UNKNOWN');
           throw error;
         });
         const result = z

@@ -1,4 +1,4 @@
-import type { PersonalAgentWake } from './personal-agent-wake.js';
+import { watchReceipt, type PersonalAgentWake } from './personal-agent-wake.js';
 import type { PersonalAgentCommand, WorkOrigin } from '@myagentroam/protocol';
 import { z } from 'zod';
 import type { SessionInputService, SessionExecutionContext } from './session-input-service.js';
@@ -108,9 +108,7 @@ export async function personalAgentWork(
     if (binding && !binding.created)
       return {
         clientMessageId,
-        subscriptionId: binding.notifyId,
-        bound: binding.bound,
-        settled: binding.settled,
+        ...watchReceipt(binding),
         duplicate: true
       };
     const delegatedWork = {
@@ -156,9 +154,10 @@ export async function personalAgentWork(
       await wake.subscriptions.cancel(origin.userId, binding.notifyId);
       throw new Error('RUN_STATE_CONFLICT');
     }
+    let watch;
     if (binding) {
       try {
-        await wake.bind(binding.notifyId, context.nodeId, { ...targetRef, sessionId: target.id });
+        watch = await wake.bind(binding, context.nodeId, { ...targetRef, sessionId: target.id });
       } catch {
         throw new Error('MESSAGE_INPUT_NOT_CONFIRMED');
       }
@@ -167,13 +166,13 @@ export async function personalAgentWork(
       workspaceId,
       sessionId: target.id,
       clientMessageId,
-      ...(binding ? { subscriptionId: binding.notifyId } : {}),
+      ...watch,
       ...publicResult,
       ...(run && result.data.delivery !== 'QUEUED' ? { runId: run.id } : {})
     };
   } catch (error) {
     if (error instanceof NodeRequestError && error.source === 'transport')
-      throw new Error('MESSAGE_INPUT_NOT_CONFIRMED');
+      throw error.unconfirmedWrite('MESSAGE_INPUT_NOT_CONFIRMED');
     throw error;
   }
 }

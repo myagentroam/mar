@@ -251,7 +251,12 @@ it('distinguishes a lost write receipt from a definite rejection or a failed rea
       command: { ...target, nodeId: 'n', action: 'approval.decide', decision: 'approve' }
     });
   const lost = new NodeRequestError(
-    { error: 'NODE_OFFLINE', message: 'Connection closed.' },
+    {
+      error: 'NODE_OFFLINE',
+      message: 'Connection closed.',
+      details: 'No reply.',
+      parameters: { count: 1 }
+    },
     'relay-1'
   );
   const expired = new NodeRequestError(
@@ -269,7 +274,9 @@ it('distinguishes a lost write receipt from a definite rejection or a failed rea
   await expect(decide()).rejects.toBe(expired);
   await expect(decide()).rejects.toMatchObject({
     code: 'APPROVAL_DECISION_OUTCOME_UNKNOWN',
-    upstreamRequestId: 'relay-1'
+    upstreamRequestId: 'relay-1',
+    publicDetails: 'Connection closed.\nNo reply.',
+    publicParameters: { count: 1 }
   });
   expect(directory.requestNode).toHaveBeenCalledTimes(5);
 });
@@ -445,7 +452,11 @@ it('uses the trusted work channel and never replays a missing start receipt or d
       'transport'
     )
   );
-  await expect(service.invoke('host', request)).rejects.toThrow('MESSAGE_INPUT_NOT_CONFIRMED');
+  await expect(service.invoke('host', request)).rejects.toMatchObject({
+    code: 'MESSAGE_INPUT_NOT_CONFIRMED',
+    upstreamRequestId: 'relay',
+    publicDetails: 'No receipt.'
+  });
   expect(directory.inputs.startSession).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ user: expect.objectContaining({ userId: 3, channel: true }) }),
     expect.objectContaining({ cwd: '/project', modelId: 'default', clientMessageId: 'key' }),
@@ -496,11 +507,21 @@ it('distinguishes uncertain remote writes from explicit failures without replay'
   for (const command of [exec, complete]) {
     const send = () => service.invoke('host', { ...source, command });
     directory.requestNode.mockRejectedValueOnce(
-      new NodeRequestError({ error: 'NODE_REQUEST_TIMEOUT', message: 'Lost reply.' }, 'relay')
+      new NodeRequestError(
+        {
+          error: 'NODE_REQUEST_TIMEOUT',
+          message: 'Lost reply.',
+          details: 'No receipt.',
+          parameters: { count: 1 }
+        },
+        'relay'
+      )
     );
     await expect(send()).rejects.toMatchObject({
       code: 'REMOTE_OPERATION_OUTCOME_UNKNOWN',
-      upstreamRequestId: 'relay'
+      upstreamRequestId: 'relay',
+      publicDetails: 'Lost reply.\nNo receipt.',
+      publicParameters: { count: 1 }
     });
     directory.requestNode.mockResolvedValueOnce({
       uploadId: 'b1caf9ca-b8b1-40fe-9b7a-5af8517ac032',
@@ -601,4 +622,85 @@ it('does not reserve a wake or report an ambiguous submission when runner discov
   ).rejects.toBe(error);
   expect(register).not.toHaveBeenCalled();
   expect(directory.inputs.startSession).not.toHaveBeenCalled();
+});
+
+it('returns a current watch receipt only after binding and never redispatches a duplicate', async () => {
+  const { service, directory } = fixture();
+  const expiresAt = Date.now() + 60000;
+  const binding = { notifyId: 'subscription', expiresAt };
+  const bind = vi
+    .fn()
+    .mockResolvedValue({ subscriptionId: binding.notifyId, expiresAt, bound: true });
+  const register = vi
+    .fn()
+    .mockResolvedValueOnce({ ...binding, created: true, bound: false })
+    .mockResolvedValueOnce({ ...binding, created: false, bound: false, settled: false })
+    .mockResolvedValueOnce({ ...binding, created: false, bound: true, settled: true });
+  directory.wake.mockReturnValue({ register, bind });
+  directory.inputs.submitMessage.mockResolvedValue({
+    session: { id: 's', workspaceId: 'w' },
+    queueItemId: 'queued',
+    delivery: 'QUEUED'
+  });
+  const send = () =>
+    service.invoke('host', {
+      ...source,
+      messageId: 'original',
+      command: {
+        action: 'send',
+        nodeId: 'n',
+        workspaceId: 'w',
+        sessionId: 's',
+        content: 'test',
+        deliveryIntent: 'QUEUE',
+        clientMessageId: 'input',
+        wake: true
+      }
+    });
+  const expected = { subscriptionId: 'subscription', expiresAt, clientMessageId: 'input' };
+  await expect(send()).resolves.toMatchObject({ ...expected, bound: true, delivery: 'QUEUED' });
+  await expect(send()).resolves.toMatchObject({ ...expected, bound: false, duplicate: true });
+  await expect(send()).resolves.toMatchObject({
+    ...expected,
+    bound: false,
+    settled: true,
+    duplicate: true
+  });
+  expect(bind).toHaveBeenCalledOnce();
+  expect(directory.inputs.submitMessage).toHaveBeenCalledOnce();
+});
+it('does not report a consumed subscription as active when a turn settles between lookup and registration', async () => {
+  const { service, directory } = fixture();
+  directory.requestNode.mockResolvedValueOnce({
+    view: 'turn',
+    workspaceId: 'w',
+    sessionId: 's',
+    turnId: 'turn',
+    clientMessageId: 'input',
+    status: 'RUNNING',
+    text: '',
+    truncated: false
+  });
+  directory.wake.mockReturnValue({
+    register: async () => ({
+      notifyId: 'existing',
+      bound: true,
+      settled: true,
+      created: false,
+      expiresAt: Date.now() + 10000
+    })
+  });
+  await expect(
+    service.invoke('host', {
+      ...source,
+      command: {
+        action: 'subscribe',
+        nodeId: 'n',
+        workspaceId: 'w',
+        sessionId: 's',
+        turnId: 'turn'
+      }
+    })
+  ).resolves.toMatchObject({ settled: true, bound: false, subscriptionId: 'existing' });
+  expect(directory.requestNode).toHaveBeenCalledOnce();
 });

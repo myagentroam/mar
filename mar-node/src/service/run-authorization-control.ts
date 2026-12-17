@@ -23,7 +23,7 @@ import {
 function unconfirmedDecision(requestId: string) {
   return new AgentError(
     'APPROVAL_DECISION_OUTCOME_UNKNOWN',
-    'The approval decision could not be confirmed. Check work history instead of retrying.',
+    publicErrorMessage('APPROVAL_DECISION_OUTCOME_UNKNOWN'),
     { details: { requestId } }
   );
 }

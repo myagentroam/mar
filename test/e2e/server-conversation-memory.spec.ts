@@ -461,6 +461,7 @@ test('work signals: durable early event, producer identity, cancellation, and on
     await Promise.all([service.close(), restart.close()]);
     expect(await service.list(1, 'completion')).toHaveLength(0);
     expect(seen).toEqual([id]);
+    expect(await service.bind(id, input.context, ['session', 'input'])).toEqual({ settled: true });
     // A signal arriving inside a receiver cannot wait for the periodic recovery pass.
     const nested: string[] = [];
     const pair = new WorkSubscriptions(pool, {
@@ -522,8 +523,16 @@ test('work signals: durable early event, producer identity, cancellation, and on
     const binding = await wake.register('node', start);
     const session = { ...start, sessionId: 's' };
     await expect(wake.register('node', session)).rejects.toThrow('MESSAGE_INPUT_NOT_CONFIRMED');
-    await wake.bind(binding.notifyId, 'node', session);
-    await wake.bind(binding.notifyId, 'node', session);
+    const confirmed = await wake.bind(binding, 'node', session);
+    expect(confirmed).toEqual({
+      subscriptionId: binding.notifyId,
+      expiresAt: binding.expiresAt,
+      bound: true
+    });
+    expect(await wake.bind(binding, 'node', session)).toEqual(confirmed);
+    expect((await wake.list(origin, async () => [{ id: 'w' }])).subscriptions).toEqual([
+      expect.objectContaining(confirmed)
+    ]);
     for (const same of [start, session])
       expect(await wake.register('node', same)).toMatchObject({
         created: false,

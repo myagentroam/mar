@@ -133,6 +133,8 @@ describe('execution resource control', () => {
       else
         await expect(pending).rejects.toMatchObject({
           code: 'APPROVAL_DECISION_OUTCOME_UNKNOWN',
+          publicMessage:
+            'The approval decision could not be confirmed. Check work history instead of retrying.',
           details: { requestId: id }
         });
       expect(sent).toHaveLength(1);

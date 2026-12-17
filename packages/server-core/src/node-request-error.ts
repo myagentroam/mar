@@ -21,6 +21,24 @@ export class NodeRequestError extends Error {
     this.publicParameters = failure.parameters;
     this.upstreamRequestId = upstreamRequestId;
   }
+  /** Preserve the upstream diagnostic when a dispatched write loses its receipt. */
+  unconfirmedWrite(
+    code:
+      | 'MESSAGE_INPUT_NOT_CONFIRMED'
+      | 'REMOTE_OPERATION_OUTCOME_UNKNOWN'
+      | 'APPROVAL_DECISION_OUTCOME_UNKNOWN'
+  ) {
+    if (this.source !== 'transport' || this.code === code) return this;
+    return new NodeRequestError(
+      {
+        error: code,
+        message: publicErrorMessage(code),
+        details: [this.publicMessage, this.publicDetails].filter(Boolean).join('\n'),
+        ...(this.publicParameters === undefined ? {} : { parameters: this.publicParameters })
+      },
+      this.upstreamRequestId
+    );
+  }
 }
 
 /** A request rejected before it was dispatched to the Node. */

@@ -102,12 +102,14 @@ export class WorkSubscriptions {
     );
     if (!result.affectedRows) {
       const [rows] = await this.pool.execute<Subscription[]>(
-        'SELECT id FROM work_subscriptions WHERE id=? AND identity_key=? AND bound<>0 AND expires_at>?',
+        'SELECT bound FROM work_subscriptions WHERE id=? AND identity_key=? AND bound<>0 AND expires_at>?',
         [id, key(identity), Date.now()]
       );
       if (!rows.length) throw new Error('SUBSCRIPTION_EXPIRED');
+      if (rows[0]!.bound === 2) return { settled: true };
     }
     this.kick();
+    return { settled: false };
   }
   async signal(producer: string, id: string) {
     await this.pool.execute(

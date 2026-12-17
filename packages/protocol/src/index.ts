@@ -4788,6 +4788,8 @@ const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'This native session is currently active in another client. Try again later.',
   RUNNER_RESUME_FAILED: 'The native session could not be activated. Try again later.',
   MESSAGE_SEND_CANCELLED: 'The message was stopped before it was saved.',
+  APPROVAL_DECISION_OUTCOME_UNKNOWN:
+    'The approval decision could not be confirmed. Check work history instead of retrying.',
   REMOTE_OPERATION_OUTCOME_UNKNOWN:
     'The remote operation could not be confirmed. Check the target before retrying.',
   MESSAGE_INPUT_NOT_CONFIRMED:

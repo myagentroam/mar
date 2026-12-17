@@ -327,7 +327,11 @@ test(
           wake: () =>
             ({
               register: async () => ({ notifyId, created: true, expiresAt: Date.now() + 60000 }),
-              bind: async () => {},
+              bind: async ({ notifyId, expiresAt }: { notifyId: string; expiresAt: number }) => ({
+                subscriptionId: notifyId,
+                expiresAt,
+                bound: true
+              }),
               subscriptions: { cancel: async () => true }
             }) as never
         }
@@ -347,6 +351,8 @@ test(
       })) as { sessionId: string };
       expect(created).toMatchObject({
         delivery: 'STARTED',
+        bound: true,
+        expiresAt: expect.any(Number),
         clientMessageId,
         subscriptionId: notifyId
       });

@@ -46,6 +46,21 @@ const actor = (origin: WorkOrigin) => ({
   conversationId: origin.conversationId,
   source: 'MANUAL' as const
 });
+/** A registration alone is not a confirmed watch. Consumed rows are never active. */
+type WatchBinding = {
+  notifyId: string;
+  expiresAt: number;
+  bound: boolean;
+  settled?: boolean;
+};
+export function watchReceipt(binding: WatchBinding) {
+  return {
+    subscriptionId: binding.notifyId,
+    expiresAt: binding.expiresAt,
+    bound: binding.bound && !binding.settled,
+    ...(binding.settled ? { settled: true } : {})
+  };
+}
 /** PA-specific receiver. Subscription storage never sees model input or work output. */
 export class PersonalAgentWake {
   readonly subscriptions: WorkSubscriptions;
@@ -81,8 +96,13 @@ export class PersonalAgentWake {
       context: target
     });
   }
-  bind(id: string, producer: string, target: Target) {
-    return this.subscriptions.bind(id, target, identity(producer, target));
+  async bind(binding: WatchBinding, producer: string, target: Target) {
+    const { settled } = await this.subscriptions.bind(
+      binding.notifyId,
+      target,
+      identity(producer, target)
+    );
+    return watchReceipt({ ...binding, bound: true, settled });
   }
   async approval(producer: string, registration: WorkApprovalRegistration) {
     const { origin, expiresAt, ...address } = registration;
@@ -122,9 +142,11 @@ export class PersonalAgentWake {
       subscriptions: rows.map((row) => {
         const { workspaceId, sessionId, clientMessageId } = context(row);
         return {
-          subscriptionId: row.id,
-          bound: !!row.bound,
-          expiresAt: Number(row.expires_at),
+          ...watchReceipt({
+            notifyId: row.id,
+            bound: row.bound === 1,
+            expiresAt: Number(row.expires_at)
+          }),
           ...(visible.get(row.producer)?.has(workspaceId)
             ? { nodeId: row.producer, workspaceId, sessionId, clientMessageId }
             : {})
