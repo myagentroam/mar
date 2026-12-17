@@ -585,9 +585,11 @@ for (const width of [1280, 390]) {
     const changeScroller = gitChanges.locator('.current-changes');
     await changeScroller.evaluate((element) => (element.scrollTop = 0));
     await expectStatusToScrollWithRows(gitChanges.locator('.changes-read-state'), changeRow);
-    await expect(gitChanges.locator('.change-entry')).toHaveCount(200);
-    await changeScroller.evaluate((element) => (element.scrollTop = element.scrollHeight));
-    await expect(gitChanges.locator('.change-entry')).toHaveCount(205);
+    await expect(gitChanges.locator('.change-entry')).toHaveCount(100);
+    for (const count of [200, 205]) {
+      await changeScroller.evaluate((element) => (element.scrollTop = element.scrollHeight));
+      await expect(gitChanges.locator('.change-entry')).toHaveCount(count);
+    }
 
     const history = page.getByTestId('Git History');
     await expectStatusToScrollWithRows(

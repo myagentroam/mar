@@ -107,7 +107,7 @@ function retryRead(): void {
   if (props.watchStatus === 'failed') emit('retryWatch');
   else if (props.service.changesError.value) void props.service.retryChanges();
 }
-const CHANGE_RENDER_BATCH = 200;
+const CHANGE_RENDER_BATCH = 100;
 const changeRenderLimit = ref(CHANGE_RENDER_BATCH);
 const changesContainer = ref<HTMLElement>();
 const loadMoreElements = ref<HTMLElement[]>([]);

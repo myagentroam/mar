@@ -146,7 +146,7 @@ test('Git changes append at the repository boundary and refresh in place', async
       const refresh = changes.getByRole('button', { name: 'Refresh Git changes', exact: true });
       await expect(refresh).toHaveCSS('width', width < 768 ? '32px' : '30px');
       await expect(refresh).toHaveCSS('height', width < 768 ? '32px' : '30px');
-      await expect(entries).toHaveCount(200);
+      await expect(entries).toHaveCount(100);
       await expect(marker).not.toBeInViewport();
       const emptyRepository = changes.locator('[data-repository-path="empty"]');
       await expect(emptyRepository).toHaveCount(1);
@@ -161,8 +161,10 @@ test('Git changes append at the repository boundary and refresh in place', async
       expect(await changes.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
         true
       );
-      await marker.scrollIntoViewIfNeeded();
-      await expect(entries).toHaveCount(400);
+      for (const count of [200, 300, 400]) {
+        await marker.scrollIntoViewIfNeeded();
+        await expect(entries).toHaveCount(count);
+      }
       await expect(changes.locator('[data-repository-path="child"]')).toHaveCount(1);
       expect(await changes.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
       await changes.evaluate((element) => {
@@ -171,12 +173,12 @@ test('Git changes append at the repository boundary and refresh in place', async
       expect(await changes.evaluate((element) => element.scrollTop)).toBe(0);
       await refresh.click();
       await page.getByRole('button', { name: 'Finish Changes refresh', exact: true }).click();
-      await expect(entries).toHaveCount(200);
+      await expect(entries).toHaveCount(100);
       await expect(marker).not.toBeInViewport();
-      await marker.scrollIntoViewIfNeeded();
-      await expect(entries).toHaveCount(400);
-      await marker.scrollIntoViewIfNeeded();
-      await expect(entries).toHaveCount(450);
+      for (const count of [200, 300, 400, 450]) {
+        await marker.scrollIntoViewIfNeeded();
+        await expect(entries).toHaveCount(count);
+      }
       await expect(marker).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Load more', exact: true })).toHaveCount(0);
 
@@ -221,7 +223,7 @@ test('Git changes append at the repository boundary and refresh in place', async
       await page.getByRole('button', { name: 'Finish Changes refresh', exact: true }).click();
       await expect(refresh).toBeEnabled();
       await expect(refresh.locator('[data-mar-icon="refresh"]')).toBeVisible();
-      await expect(entries).toHaveCount(200);
+      await expect(entries).toHaveCount(100);
       await expect(marker).not.toBeInViewport();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true

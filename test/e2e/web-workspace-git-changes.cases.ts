@@ -453,17 +453,17 @@ test('Git Changes progressively renders large result sets without losing reposit
 
   const entries = page.locator('.change-entry:not(.change-tree-folder)');
   const loadMore = page.locator('.change-list > .change-append-state');
-  await expect(entries).toHaveCount(199); // The root's src folder occupies one rendered row.
+  await expect(entries).toHaveCount(99); // The root's src folder occupies one rendered row.
   await expect(page.locator('[data-repository-path="empty"]')).toHaveCount(1);
   await expect(loadMore).not.toBeInViewport();
-  await loadMore.scrollIntoViewIfNeeded();
-  await expect(entries).toHaveCount(398); // Each of the two rendered repos has one folder row.
-  await loadMore.scrollIntoViewIfNeeded();
-  await expect(entries).toHaveCount(450);
+  for (const count of [199, 299, 398, 450]) {
+    await loadMore.scrollIntoViewIfNeeded();
+    await expect(entries).toHaveCount(count);
+  }
   await expect(loadMore).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Refresh Git changes', exact: true }).click();
-  await expect(entries).toHaveCount(199);
+  await expect(entries).toHaveCount(99);
   await expect(loadMore).toHaveCount(1);
   await expect(loadMore).not.toBeInViewport();
 });

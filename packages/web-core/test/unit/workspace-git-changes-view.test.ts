@@ -119,7 +119,7 @@ it('appends only at the repository boundary inside the scroll root without a loa
         .filter((node) => String(node.props.class).split(/\s+/u).includes('change-entry'));
     const boundary = () =>
       view.findAll('li').find((node) => node.props.class === 'change-append-state');
-    expect(rows()).toHaveLength(200);
+    expect(rows()).toHaveLength(100);
     expect(boundary()?.parent).toBe(view.findAll('ul')[0]);
     expect(toRaw(observers[0]?.options?.root)).toBe(view.findAll('section')[0]);
     const intersect = (index: number, isIntersecting = true) =>
@@ -128,34 +128,33 @@ it('appends only at the repository boundary inside the scroll root without a loa
         {} as IntersectionObserver
       );
     intersect(0, false);
-    expect(rows()).toHaveLength(200);
+    expect(rows()).toHaveLength(100);
     intersect(0);
     await nextTick();
-    expect(rows()).toHaveLength(400);
+    expect(rows()).toHaveLength(200);
     expect(observers[0]?.disconnect).toHaveBeenCalled();
     intersect(0);
     await nextTick();
-    expect(rows()).toHaveLength(400);
+    expect(rows()).toHaveLength(200);
     service.repositories.value = [...service.repositories.value];
     await nextTick();
-    expect(rows()).toHaveLength(200);
+    expect(rows()).toHaveLength(100);
     expect(observers[1]?.disconnect).toHaveBeenCalled();
     intersect(1);
     await nextTick();
-    expect(rows()).toHaveLength(200);
-    intersect(observers.length - 1);
-    await nextTick();
-    expect(rows()).toHaveLength(400);
-    intersect(observers.length - 1);
-    await nextTick();
-    expect(rows()).toHaveLength(450);
+    expect(rows()).toHaveLength(100);
+    for (const count of [200, 300, 400, 450]) {
+      intersect(observers.length - 1);
+      await nextTick();
+      expect(rows()).toHaveLength(count);
+    }
     expect(boundary()).toBeUndefined();
     expect(
       view.findAll('svg').some((node) => node.props['data-mar-icon'] === 'loading-action')
     ).toBe(false);
     service.repositories.value = [...service.repositories.value];
     await nextTick();
-    expect(rows()).toHaveLength(200);
+    expect(rows()).toHaveLength(100);
   } finally {
     view.unmount();
   }
@@ -459,7 +458,7 @@ describe.each(['zh-CN', 'en-US'] as const)('Git changes in %s', (locale) => {
     expect(html).toContain('feature/test');
     expect(html).toContain(i18n.global.t('gitWorktrees.title'));
     expect(html).toContain(i18n.global.t('gitWorktrees.clean'));
-    expect(html.match(/class="(?:[^"]*\s)?change-entry(?:\s[^"]*)?"/gu)).toHaveLength(200);
+    expect(html.match(/class="(?:[^"]*\s)?change-entry(?:\s[^"]*)?"/gu)).toHaveLength(100);
     expect(html).toContain('class="change-append-state"');
     expect(html).not.toContain(i18n.global.t('generated.workspaceInspector.loadMore'));
     expect(html).toContain(i18n.global.t('gitWorktrees.changesTruncated'));
