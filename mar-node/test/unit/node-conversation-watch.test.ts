@@ -348,6 +348,304 @@ describe('Node hosted conversation watch', () => {
       await f.service.dispose();
     }
   });
+  it.each(['manual', 'webhook'])(
+    'pauses on Stop and resumes with a new %s input first',
+    async (source) => {
+      const f = await watchFixture();
+      const conversationId = await createConversation(f);
+      const ops = f.service.operations();
+      const target = { conversationId, __requestUserId: 7 };
+      const send = (prompt: string, hook = false) => {
+        const clientMessageId = randomUUID();
+        return ops['conversation.runtime.message']!({
+          ...target,
+          clientMessageId,
+          prompt,
+          attachmentIds: [],
+          __marAgentModel: model,
+          __marAgentModels: [model],
+          ...(hook
+            ? {
+                __automation: {
+                  executionId: clientMessageId,
+                  notifyOnTerminal: false,
+                  source: 'webhook'
+                }
+              }
+            : {})
+        });
+      };
+      const read = async () =>
+        (
+          (await ops['conversation.runtime.get']!({
+            ...target,
+            __marAgentModels: [model]
+          })) as import('@myagentroam/protocol').ConversationRuntimeSnapshot
+        ).queue!;
+      try {
+        await send('active');
+        await send('second');
+        await send('third');
+        await send('remove');
+        await ops['conversation.runtime.interrupt']!(target);
+        const stopping = await read();
+        // A second client can still see Execute before its Stop event arrives.
+        await expect(
+          ops['conversation.runtime.queue']!({
+            ...target,
+            command: { action: 'execute', queueItemId: stopping.items[0]!.queueItemId }
+          })
+        ).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+        const afterRejectedExecution = await read();
+        f.completeRun({ status: 'INTERRUPTED', completedAt: 2300 });
+        await vi.waitFor(async () =>
+          expect(
+            (
+              (await ops['conversation.runtime.get']!({
+                ...target,
+                __marAgentModels: [model]
+              })) as { run: unknown }
+            ).run
+          ).toBeNull()
+        );
+        expect(afterRejectedExecution).toEqual(stopping);
+        const queue = await read();
+        expect(queue.paused).toBe(true);
+        expect(f.runtime.startRun).toHaveBeenCalledOnce();
+        const [second, third, remove] = queue.items.map((i) => i.queueItemId);
+        const change = (command: object) =>
+          ops['conversation.runtime.queue']!({ ...target, command });
+        await change({ action: 'edit', queueItemId: third, content: 'edited' });
+        await change({
+          action: 'reorder',
+          expectedVersion: queue.version,
+          queueItemIds: [third, second, remove]
+        });
+        await change({ action: 'delete', queueItemId: remove });
+        await expect(async () =>
+          change({
+            action: 'reorder',
+            expectedVersion: queue.version,
+            queueItemIds: [second, third]
+          })
+        ).rejects.toThrow('QUEUE_VERSION_CONFLICT');
+        expect((await read()).paused).toBe(true);
+        f.runtime.startRun.mockImplementation(async () => ({
+          run: { id: randomUUID(), status: 'RUNNING', startedAt: 2400, completedAt: null },
+          completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2500 }),
+          cancel: vi.fn(() => true)
+        }));
+        await send('new', source === 'webhook');
+        await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(4));
+        expect(f.runtime.startRun.mock.calls[1]![0].prompt).toContain('new');
+        expect(f.runtime.startRun.mock.calls.slice(2).map(([input]) => input.prompt)).toEqual([
+          'edited',
+          'second'
+        ]);
+      } finally {
+        await f.service.dispose();
+      }
+    }
+  );
+
+  it.each(['granted', 'denied', 'older pause'])(
+    'respects arrival order when a post-stop webhook permit is delayed (%s)',
+    async (scenario) => {
+      const granted = scenario !== 'denied';
+      const f = await watchFixture();
+      const conversationId = await createConversation(f);
+      const ops = f.service.operations();
+      const target = { conversationId, __requestUserId: 7 };
+      const send = (prompt: string, hook = false) => {
+        const clientMessageId = randomUUID();
+        return ops['conversation.runtime.message']!({
+          ...target,
+          prompt,
+          clientMessageId,
+          __marAgentModels: [model],
+          __marAgentModel: model,
+          ...(hook
+            ? {
+                __automation: {
+                  executionId: clientMessageId,
+                  source: 'webhook',
+                  notifyOnTerminal: false
+                }
+              }
+            : {})
+        });
+      };
+      const gate = Promise.withResolvers<void>();
+      try {
+        await send('active');
+        await send('old');
+        await ops['conversation.runtime.interrupt']!(target);
+        f.scheduling.beginConversation.mockImplementationOnce(async () => {
+          await gate.promise;
+          if (!granted) throw new Error('denied');
+          return vi.fn();
+        });
+        const pending = send('hook', true);
+        const result = granted
+          ? expect(pending).resolves.toHaveProperty('queueItemId')
+          : expect(pending).rejects.toThrow('denied');
+        if (scenario === 'older pause') {
+          f.completeRun({ status: 'INTERRUPTED', completedAt: 2300 });
+          await vi.waitFor(() => expect(f.scheduling.wake).toHaveBeenCalled());
+          const next = Promise.withResolvers<{ status: 'INTERRUPTED'; completedAt: number }>();
+          f.runtime.startRun.mockImplementationOnce(async () => ({
+            run: { id: 'next', status: 'RUNNING', startedAt: 2400, completedAt: null },
+            completion: next.promise,
+            cancel: vi.fn(() => true)
+          }));
+          await ops['conversation.runtime.message']!({
+            ...target,
+            clientMessageId: randomUUID(),
+            prompt: 'priority',
+            deliveryIntent: 'REPLACE_CURRENT',
+            __marAgentModels: [model]
+          });
+          await ops['conversation.runtime.interrupt']!(target);
+          await send('new');
+          f.runtime.startRun.mockImplementation(async () => ({
+            run: { id: randomUUID(), status: 'RUNNING', startedAt: 2600, completedAt: null },
+            completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2700 }),
+            cancel: vi.fn(() => true)
+          }));
+          next.resolve({ status: 'INTERRUPTED', completedAt: 2500 });
+          try {
+            await vi.waitFor(() =>
+              expect(f.runtime.startRun.mock.calls[2]?.[0].prompt).toBe('new')
+            );
+          } finally {
+            gate.resolve();
+            await result;
+          }
+          await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(5));
+          expect(f.runtime.startRun.mock.calls[3]![0].prompt).toBe('old');
+          expect(f.runtime.startRun.mock.calls[4]![0].prompt).toContain('hook');
+          return;
+        }
+        await send('new');
+        f.runtime.startRun.mockImplementation(async () => ({
+          run: { id: randomUUID(), status: 'RUNNING', startedAt: 2400, completedAt: null },
+          completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2500 }),
+          cancel: vi.fn(() => true)
+        }));
+        f.completeRun({ status: 'INTERRUPTED', completedAt: 2300 });
+        await vi.waitFor(() => expect(f.scheduling.wake).toHaveBeenCalled());
+        const startsBeforePermit = f.runtime.startRun.mock.calls.length;
+        gate.resolve();
+        await result;
+        expect(startsBeforePermit).toBe(1);
+        await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(granted ? 4 : 3));
+        expect(f.runtime.startRun.mock.calls[1]![0].prompt).toContain(granted ? 'hook' : 'new');
+        expect(f.runtime.startRun.mock.calls[2]![0].prompt).toBe('old');
+      } finally {
+        gate.resolve();
+        await f.service.dispose();
+      }
+    }
+  );
+  it('accepts an external input during cancellation without racing the stopping Run', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    const ops = f.service.operations();
+    const target = { conversationId, __requestUserId: 7 };
+    const send = (prompt: string) =>
+      ops['conversation.runtime.message']!({
+        ...target,
+        prompt,
+        clientMessageId: prompt,
+        __marAgentModels: [model],
+        __marAgentModel: model
+      });
+    try {
+      await send('active');
+      await send('old');
+      await ops['conversation.runtime.interrupt']!(target);
+      const executionId = randomUUID();
+      await ops['conversation.runtime.message']!({
+        ...target,
+        prompt: 'hook',
+        clientMessageId: executionId,
+        __marAgentModels: [model],
+        __marAgentModel: model,
+        __automation: { executionId, source: 'webhook', notifyOnTerminal: false }
+      });
+      expect(f.runtime.startRun).toHaveBeenCalledOnce();
+      expect(
+        await ops['conversation.runtime.get']!({ ...target, __marAgentModels: [model] })
+      ).toMatchObject({
+        queue: { paused: true, items: [{ content: 'old' }, { content: 'hook' }] }
+      });
+      f.runtime.startRun.mockImplementation(async () => ({
+        run: { id: randomUUID(), status: 'RUNNING', startedAt: 2400, completedAt: null },
+        completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2500 }),
+        cancel: vi.fn(() => true)
+      }));
+      f.completeRun({ status: 'INTERRUPTED', completedAt: 2300 });
+      await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(3));
+      expect(f.runtime.startRun.mock.calls[1]![0].prompt).toContain('hook');
+      expect(f.runtime.startRun.mock.calls[2]![0].prompt).toBe('old');
+    } finally {
+      await f.service.dispose();
+    }
+  });
+  it('retains failed input for explicit execution, advances later messages and bounds admission', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    const ops = f.service.operations();
+    const target = { conversationId, __requestUserId: 7 };
+    const send = (prompt: string) =>
+      ops['conversation.runtime.message']!({
+        ...target,
+        prompt,
+        clientMessageId: prompt,
+        __marAgentModels: [model],
+        __marAgentModel: model
+      });
+    const change = (command: object) => ops['conversation.runtime.queue']!({ ...target, command });
+    try {
+      await send('active');
+      const { queueItemId } = (await send('retry')) as { queueItemId: string };
+      await send('third');
+      const extras = (await Promise.all(
+        Array.from({ length: 30 }, (_, i) => send('extra-' + i))
+      )) as { queueItemId: string }[];
+      await expect(send('overflow')).rejects.toThrow('CONVERSATION_QUEUE_FULL');
+      await expect(send('retry')).resolves.toMatchObject({ queueItemId });
+      for (const item of extras) await change({ action: 'delete', queueItemId: item.queueItemId });
+      f.runtime.startRun
+        .mockRejectedValueOnce(new Error('START_FAILED'))
+        .mockImplementation(async () => ({
+          run: { id: randomUUID(), status: 'RUNNING', startedAt: 2400, completedAt: null },
+          completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2500 }),
+          cancel: vi.fn(() => true)
+        }));
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(3));
+      expect(f.runtime.startRun.mock.calls[2]![0].prompt).toBe('third');
+      await vi.waitFor(async () =>
+        expect(
+          await ops['conversation.runtime.get']!({ ...target, __marAgentModels: [model] })
+        ).toMatchObject({
+          run: null,
+          queue: { items: [{ queueItemId, failed: true, content: 'retry' }] }
+        })
+      );
+      await change({ action: 'edit', queueItemId, content: 'fixed' });
+      await Promise.all([
+        change({ action: 'execute', queueItemId }),
+        change({ action: 'execute', queueItemId })
+      ]);
+      expect(f.runtime.startRun.mock.calls[3]![0].prompt).toBe('fixed');
+      expect(f.runtime.startRun).toHaveBeenCalledTimes(4);
+    } finally {
+      await f.service.dispose();
+    }
+  });
+
   it('queues a webhook and normal input once in FIFO order behind an active chat', async () => {
     const f = await watchFixture();
     const conversationId = await createConversation(f);
@@ -1023,69 +1321,96 @@ describe('Node hosted conversation watch', () => {
       }
     }
   );
-  it.each([true, false])('blocks steer or restart after Stop (sent: %s)', async (steerSent) => {
-    const f = await watchFixture();
-    const completion = Promise.withResolvers<{ status: 'INTERRUPTED'; completedAt: number }>();
-    const admission = Promise.withResolvers<import('@myagentroam/agent').SteerResult>();
-    try {
-      const conversationId = await createConversation(f);
-      const cancel = vi.fn(() => true);
-      const steer = vi.fn(() => admission.promise);
-      f.runtime.startRun
-        .mockImplementationOnce(async () => ({
-          run: { id: 'starting-run', status: 'RUNNING', startedAt: 2000, completedAt: null },
-          completion: completion.promise,
-          cancel,
-          steer
-        }))
-        .mockImplementationOnce(async () => ({
-          run: { id: 'restarted-run', status: 'RUNNING', startedAt: 2300, completedAt: null },
-          completion: Promise.resolve({ status: 'SUCCEEDED', completedAt: 2400 }),
-          cancel: vi.fn(() => false)
-        }));
-      const operations = f.service.operations();
-      const request = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
-      await operations['conversation.runtime.message']!({
-        ...request,
-        clientMessageId: 'original',
-        prompt: 'Original message',
-        attachmentIds: []
-      });
-      const stop = () => operations['conversation.runtime.interrupt']!(request);
-      if (!steerSent) expect(await stop()).toEqual({ interrupted: true });
-      const pending = Promise.resolve(
-        operations['conversation.runtime.message']!({
+  it.each(['before', 'during', 'queued'])(
+    'blocks steer or restart after Stop (%s)',
+    async (scenario) => {
+      const steerSent = scenario !== 'before';
+      const f = await watchFixture();
+      const completion = Promise.withResolvers<{ status: 'INTERRUPTED'; completedAt: number }>();
+      const admission = Promise.withResolvers<import('@myagentroam/agent').SteerResult>();
+      try {
+        const conversationId = await createConversation(f);
+        const cancel = vi.fn(() => true);
+        const steer = vi.fn(() => admission.promise);
+        f.runtime.startRun
+          .mockImplementationOnce(async () => ({
+            run: { id: 'starting-run', status: 'RUNNING', startedAt: 2000, completedAt: null },
+            completion: completion.promise,
+            cancel,
+            steer
+          }))
+          .mockImplementationOnce(async () => ({
+            run: { id: 'restarted-run', status: 'RUNNING', startedAt: 2300, completedAt: null },
+            completion: Promise.resolve({ status: 'SUCCEEDED', completedAt: 2400 }),
+            cancel: vi.fn(() => false)
+          }));
+        const operations = f.service.operations();
+        const request = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
+        await operations['conversation.runtime.message']!({
+          ...request,
+          clientMessageId: 'original',
+          prompt: 'Original message',
+          attachmentIds: []
+        });
+        const stop = () => operations['conversation.runtime.interrupt']!(request);
+        if (!steerSent) expect(await stop()).toEqual({ interrupted: true });
+        const guidance = {
           ...request,
           clientMessageId: 'guidance',
           prompt: 'Guidance',
-          attachmentIds: [],
-          deliveryIntent: 'REPLACE_CURRENT'
-        })
-      ).then(
-        () => ({ status: 'sent' }),
-        (error: Error) => ({ status: 'rejected', code: error.message })
-      );
-      if (steerSent) {
-        await vi.waitFor(() => expect(steer).toHaveBeenCalledOnce());
-        expect(await stop()).toEqual({ interrupted: true });
+          attachmentIds: []
+        };
+        const queued =
+          scenario === 'queued'
+            ? ((await operations['conversation.runtime.message']!(guidance)) as {
+                queueItemId: string;
+              })
+            : undefined;
+        const pending = Promise.resolve(
+          queued
+            ? operations['conversation.runtime.queue']!({
+                ...request,
+                command: { action: 'execute', queueItemId: queued.queueItemId }
+              })
+            : operations['conversation.runtime.message']!({
+                ...guidance,
+                deliveryIntent: 'REPLACE_CURRENT'
+              })
+        ).then(
+          () => ({ status: 'sent' }),
+          (error: Error) => ({ status: 'rejected', code: error.message })
+        );
+        if (steerSent) {
+          await vi.waitFor(() => expect(steer).toHaveBeenCalledOnce());
+          expect(await stop()).toEqual({ interrupted: true });
+        }
+        admission.resolve({ status: 'notAccepted' });
+        expect(await pending).toEqual({
+          status: 'rejected',
+          code: 'CONVERSATION_RUN_ACTIVE'
+        });
+        expect(steer).toHaveBeenCalledTimes(steerSent ? 1 : 0);
+        if (queued) {
+          const snapshot = (await operations['conversation.runtime.get']!(
+            request
+          )) as import('@myagentroam/protocol').ConversationRuntimeSnapshot;
+          expect(snapshot.queue?.paused).toBe(true);
+          expect(snapshot.queue?.items).toEqual([
+            { queueItemId: queued.queueItemId, content: 'Guidance' }
+          ]);
+        }
+        completion.resolve({ status: 'INTERRUPTED', completedAt: 2200 });
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(f.runtime.startRun).toHaveBeenCalledOnce();
+        expect(f.store.findMessage(7, conversationId, 'guidance')).toBeUndefined();
+      } finally {
+        admission.resolve({ status: 'notAccepted' });
+        completion.resolve({ status: 'INTERRUPTED', completedAt: 2200 });
+        await f.service.dispose();
+        f.database.close();
       }
-      admission.resolve({ status: 'notAccepted' });
-      expect(await pending).toEqual({
-        status: 'rejected',
-        code: 'CONVERSATION_RUN_ACTIVE'
-      });
-      expect(steer).toHaveBeenCalledTimes(steerSent ? 1 : 0);
-      completion.resolve({ status: 'INTERRUPTED', completedAt: 2200 });
-      expect(cancel).toHaveBeenCalledOnce();
-      expect(f.runtime.startRun).toHaveBeenCalledOnce();
-      expect(f.store.findMessage(7, conversationId, 'guidance')).toBeUndefined();
-    } finally {
-      admission.resolve({ status: 'notAccepted' });
-      completion.resolve({ status: 'INTERRUPTED', completedAt: 2200 });
-      await f.service.dispose();
-      f.database.close();
     }
-  });
+  );
   it.runIf(process.platform === 'linux')(
     'keeps the native handle cancellable and retires hosted Git after interruption',
     async () => {

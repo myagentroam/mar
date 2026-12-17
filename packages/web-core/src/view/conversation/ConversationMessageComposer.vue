@@ -15,6 +15,9 @@ import { showMessage } from '../../service/message-feedback-service.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import ComposerQueue from '../composer/ComposerQueue.vue';
+import { createComposerQueueService } from '../../service/composer-queue-service.js';
+import type { ConversationQueueCommand } from '@myagentroam/protocol';
 import ComposerSendButton from '../composer/ComposerSendButton.vue';
 import '../composer/composer-toolbar.css';
 import {
@@ -685,7 +688,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
     if (messageIntent?.fingerprint !== fingerprint)
       messageIntent = { fingerprint, clientMessageId: createUuid() };
     submittedIntent = messageIntent;
-    const receipt = await props.workspace.sendMessage({
+    await props.workspace.sendMessage({
       prompt: serializeComposerMessage([], input.value, references.value),
       attachmentIds: completedAttachmentIds.value,
       clientMessageId: submittedIntent.clientMessageId,
@@ -697,8 +700,6 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
       clearSubmittedText();
       return;
     }
-    if (receipt && 'queueItemId' in receipt)
-      showMessage(translate('generated.sessionPresentation.queued'), 'success');
     if (
       messageIntent !== submittedIntent ||
       messageFingerprint() !== submittedMessage ||
@@ -769,6 +770,78 @@ async function stop(): Promise<void> {
   }
 }
 
+const queue = computed(() => (props.draft ? undefined : snapshot.value?.queue));
+const editor = createComposerQueueService();
+const { editingContent, editingQueueItemId, draggingQueueItemId } = editor;
+watch(
+  selectedSubmissionContext,
+  () => {
+    editor.finishEditing();
+    draggingQueueItemId.value = undefined;
+  },
+  { flush: 'sync' }
+);
+watch(queue, (value) => {
+  if (!value?.items.some((item) => item.queueItemId === editingQueueItemId.value))
+    editor.finishEditing();
+});
+async function mutateQueue(
+  command: ConversationQueueCommand,
+  edit?: { content: string; saved: () => boolean }
+) {
+  const context = selectedSubmissionContext.value;
+  if (composerReadonly.value || !context) return false;
+  try {
+    await props.workspace.changeQueue(command, edit);
+    return !disposed && context === selectedSubmissionContext.value;
+  } catch (error) {
+    if (!disposed && context === selectedSubmissionContext.value)
+      showMessage(conversationErrorMessage(error), 'error', error);
+    return false;
+  }
+}
+function reorderQueue(target: string) {
+  const current = queue.value;
+  const source = draggingQueueItemId.value;
+  draggingQueueItemId.value = undefined;
+  if (!current || !source || source === target) return;
+  const ids = current.items.map((item) => item.queueItemId);
+  const from = ids.indexOf(source),
+    to = ids.indexOf(target);
+  if (from < 0 || to < 0) return;
+  ids.splice(from, 1);
+  ids.splice(to, 0, source);
+  void mutateQueue({ action: 'reorder', expectedVersion: current.version, queueItemIds: ids });
+}
+function captureQueueEdit(queueItemId: string, text: string) {
+  if (!text.trim() || editingQueueItemId.value !== queueItemId) return;
+  return {
+    content: editor.serializeEditedContent(text),
+    saved: () => {
+      if (
+        disposed ||
+        inputReadonly.value ||
+        editingQueueItemId.value !== queueItemId ||
+        editingContent.value !== text
+      )
+        return false;
+      editor.finishEditing();
+      return true;
+    }
+  };
+}
+async function saveQueue(queueItemId: string) {
+  const edit = captureQueueEdit(queueItemId, editingContent.value);
+  if (edit && (await mutateQueue({ action: 'edit', queueItemId, content: edit.content })))
+    edit.saved();
+}
+async function executeQueue({ queueItemId }: { queueItemId: string }, text?: string) {
+  const edit = text === undefined ? undefined : captureQueueEdit(queueItemId, text);
+  if (text !== undefined && !edit) return;
+  if (queue.value?.items.some((item) => item.queueItemId === queueItemId))
+    await mutateQueue({ action: 'execute', queueItemId }, edit);
+}
+
 function attachmentError(attachment: ConversationAttachment): string | undefined {
   return props.draft && attachment.error !== undefined
     ? conversationErrorMessage(new Error(attachment.error))
@@ -780,6 +853,12 @@ function conversationErrorMessage(error: unknown): string {
     case 'COMPOSER_IMAGE_CONVERSION_FAILED':
     case 'COMPOSER_IMAGE_LIMIT_EXCEEDED':
       return errorMessage(error);
+    case 'CONVERSATION_QUEUE_FULL':
+      return translate('generated.sessionPresentation.queueFull');
+    case 'QUEUE_VERSION_CONFLICT':
+      return translate('generated.workspaceQueueService.theQueueOrderChangedTryAgain', {
+        value0: errorMessage(error)
+      });
     case 'CONVERSATION_DRAFT_PAUSED':
       return translate('conversations.firstMessagePaused');
     case 'CONVERSATION_DRAFT_DISPOSED':
@@ -863,6 +942,26 @@ onBeforeUnmount(() => {
     @dragleave="attachmentInput.onDragLeave"
     @drop="attachmentInput.onDrop"
   >
+    <template #queue>
+      <ComposerQueue
+        v-if="queue?.items.length"
+        :key="selectedSubmissionContext ?? ''"
+        :items="queue.items"
+        :paused="queue.paused"
+        :loading="composerReadonly"
+        :goal="undefined"
+        :editing-queue-item-id="editingQueueItemId"
+        :editing-content="editingContent"
+        @drag-start="draggingQueueItemId = $event"
+        @reorder="reorderQueue"
+        @edit="editor.startEditing"
+        @cancel-edit="editor.finishEditing"
+        @update-content="editingContent = $event"
+        @save="saveQueue"
+        @execute="executeQueue"
+        @delete-item="mutateQueue({ action: 'delete', queueItemId: $event })"
+      />
+    </template>
     <template #attachments>
       <ul v-if="attachments.length" class="conversation-attachments">
         <li v-for="attachment in attachments" :key="attachment.id">

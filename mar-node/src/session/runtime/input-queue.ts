@@ -6,6 +6,72 @@ export class SessionInputQueue<
   private readonly items = new Map<string, T>();
   private readonly order = new Map<string, string[]>();
   private readonly receiving = new Set<string>();
+  // Content changes advance snapshots without invalidating an outstanding sort.
+  private readonly revisions = new Map<
+    string,
+    { version: number; orderVersion: number; paused: boolean; controlVersion?: number }
+  >();
+  private revision(id: string) {
+    let state = this.revisions.get(id);
+    if (!state) {
+      state = { version: 0, orderVersion: 0, paused: false };
+      this.revisions.set(id, state);
+    }
+    return state;
+  }
+  version(id: string) {
+    return this.revisions.get(id)?.version ?? 0;
+  }
+  paused(id: string) {
+    return this.revisions.get(id)?.paused ?? false;
+  }
+  controlVersion(id: string) {
+    return this.revisions.get(id)?.controlVersion;
+  }
+  pauseVersion(id: string) {
+    return this.paused(id) ? this.controlVersion(id) : undefined;
+  }
+  bump(id: string, orderChanged = true) {
+    const state = this.revision(id);
+    state.version++;
+    if (orderChanged) state.orderVersion = state.version;
+    return state.version;
+  }
+  pause(id: string) {
+    const state = this.revision(id);
+    state.paused = true;
+    state.controlVersion = this.bump(id, false);
+  }
+  resume(id: string, expected = this.pauseVersion(id)) {
+    const state = this.revisions.get(id);
+    if (!state?.paused || state.controlVersion !== expected) return false;
+    state.paused = false;
+    state.controlVersion = this.bump(id, false);
+    return true;
+  }
+  reorderAtVersion(id: string, expected: number, ids: readonly string[]) {
+    const current = this.ids(id);
+    if (current.some((key) => this.isReceiving(key))) throw new Error('QUEUE_ITEM_RECEIVING');
+    const members = new Set(ids);
+    if (
+      !Number.isInteger(expected) ||
+      expected < (this.revisions.get(id)?.orderVersion ?? 0) ||
+      expected > this.version(id) ||
+      current.length !== ids.length ||
+      members.size !== ids.length ||
+      current.some((key) => !members.has(key))
+    )
+      throw new Error('QUEUE_VERSION_CONFLICT');
+    if (ids.some((key) => this.get(key)?.sessionId !== id)) throw new Error('QUEUE_ITEM_INVALID');
+    this.reorder(id, ids);
+    this.bump(
+      id,
+      current.some((key, index) => key !== ids[index])
+    );
+  }
+  get size() {
+    return this.items.size;
+  }
   get pendingCount() {
     return this.items.size + this.receiving.size;
   }
@@ -34,6 +100,11 @@ export class SessionInputQueue<
     this.items.set(item.id, item);
   }
   rekey(from: string, to: string) {
+    const revision = this.revisions.get(from);
+    if (revision) {
+      this.revisions.delete(from);
+      this.revisions.set(to, revision);
+    }
     const ids = this.order.get(from);
     if (!ids) return;
     this.order.delete(from);
@@ -42,6 +113,7 @@ export class SessionInputQueue<
   }
   clear(sessionId: string, onRemoved?: (item: T) => void) {
     const ids = this.ids(sessionId);
+    this.revisions.delete(sessionId);
     this.order.delete(sessionId);
     for (const id of ids) {
       const item = this.items.get(id)!;

@@ -68,7 +68,8 @@ describe('Node automation execution flow', () => {
         messagePreparationFailure: () => undefined,
         findMessageSubmission: () => undefined,
         activeSessionRun: () => undefined,
-        sessionQueue: () => ({ itemIds: [] }),
+        sessionQueue: () =>
+          plan ? { paused: true, itemIds: ['stopped-backlog'] } : { paused: false, itemIds: [] },
         sessionQueuePauseVersion: () => 0
       };
       const messages = new SessionMessageService({

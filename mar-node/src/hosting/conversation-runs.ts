@@ -1,3 +1,4 @@
+import type { ConversationQueue, ConversationQueueCommand } from '@myagentroam/protocol';
 import { randomUUID } from 'node:crypto';
 import { SessionInputQueue } from '../session/runtime/input-queue.js';
 import { nodeLog } from '../operational.js';
@@ -140,6 +141,17 @@ interface ConversationRunsOptions {
 
 type InterruptionCause = 'interrupt' | 'replace' | 'shutdown';
 
+interface HostedInput {
+  id: string;
+  sessionId: string;
+  clientMessageId: string;
+  userId: number;
+  automation: ConversationAutomation | undefined;
+  content: string;
+  failed?: boolean;
+  resumeAfterStop?: number;
+  begin: (queued: boolean, prompt: string, immediate?: boolean) => Promise<unknown>;
+}
 interface StartingRun {
   readonly controller: AbortController;
   handle?: ConversationRuntimeHandle;
@@ -203,7 +215,7 @@ export class ConversationRuns {
 
   adopt(input: HostedRunAdmission): void {
     const { conversation, handle, userId } = input;
-    this.accept(conversation.id, handle, input.personalAgentRevision);
+    this.accept(conversation.id, handle, input.personalAgentRevision, input.automation);
     this.options.conversationWatch.publishEvent(conversation.id, {
       conversationId: conversation.id,
       kind: 'run',
@@ -737,7 +749,7 @@ export class ConversationRuns {
   private readonly startingRuns = new Map<string, StartingRun>();
   private readonly activeRuns = new Map<
     string,
-    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision'>
+    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision' | 'automation'>
   >();
   private readonly settlements = new Map<string, Promise<void>>();
   private readonly nativeAdmissions = new Map<ConversationRuntimeHandle, Promise<void>>();
@@ -881,15 +893,91 @@ export class ConversationRuns {
     return start(steerPrompt);
   }
 
-  private readonly inputs = new SessionInputQueue<{
-    id: string;
-    sessionId: string;
-    clientMessageId: string;
-    userId: number;
-    automation: ConversationAutomation | undefined;
-    begin: (queued: boolean) => Promise<unknown>;
-  }>();
+  private readonly inputs = new SessionInputQueue<HostedInput>();
   private readonly queueLifetime = new AbortController();
+  queue(id: string): ConversationQueue {
+    return {
+      version: this.inputs.version(id),
+      paused: this.inputs.paused(id),
+      items: this.inputs.ids(id).flatMap((queueItemId) => {
+        const item = this.inputs.get(queueItemId)!;
+        return this.inputs.isReceiving(queueItemId)
+          ? []
+          : [{ queueItemId, content: item.content, ...(item.failed ? { failed: true } : {}) }];
+      })
+    };
+  }
+  private publishQueue(id: string, orderChanged?: boolean) {
+    if (orderChanged !== undefined) this.inputs.bump(id, orderChanged);
+    this.options.conversationWatch.publishEvent(id, {
+      conversationId: id,
+      kind: 'queue',
+      queue: this.queue(id)
+    });
+  }
+  private pause(id: string) {
+    this.inputs.pause(id);
+    this.publishQueue(id);
+  }
+  private resume(id: string, epoch: number | undefined) {
+    if (epoch !== undefined && this.inputs.resume(id, epoch)) this.publishQueue(id);
+  }
+  async changeQueue(id: string, command: ConversationQueueCommand) {
+    if (command.action === 'reorder') {
+      this.inputs.reorderAtVersion(id, command.expectedVersion, command.queueItemIds);
+      this.publishQueue(id);
+      return;
+    }
+    const item = this.inputs.get(command.queueItemId);
+    if (!item || item.sessionId !== id) throw new Error('QUEUE_ITEM_INVALID');
+    if (this.inputs.isReceiving(item.id)) {
+      const pending = this.pendingMessages.get(id)?.get(item.clientMessageId);
+      if (command.action === 'execute' && pending && this.pendingStarts.has(id)) {
+        await pending;
+        return;
+      }
+      throw new Error('QUEUE_ITEM_RECEIVING');
+    }
+    if (command.action === 'delete') {
+      this.inputs.remove(item);
+      this.removed(item);
+      this.publishQueue(id, true);
+      this.drain(id);
+      return;
+    }
+    if (command.action === 'edit') {
+      this.inputs.update({ ...item, content: command.content });
+      this.publishQueue(id, false);
+      return;
+    }
+    const active = this.activeRuns.get(id);
+    // Automation occurrences must retain their own execution and approval context.
+    if (
+      active &&
+      (active.automation || item.automation || this.expectsInterruption(id, active.handle.run.id))
+    ) {
+      throw new Error('CONVERSATION_RUN_ACTIVE');
+    }
+    if (this.pendingStarts.has(id) || (!active && this.settlement(id)))
+      throw new Error('CONVERSATION_RUN_ACTIVE');
+    await this.startQueued(item, true);
+  }
+  // A new input can resume a cancelling Run only after release. Deletion of that
+  // input or a newer pause invalidates the request, just as in Work.
+  private pendingResumer(id: string, epoch: number) {
+    return this.inputs.ids(id).find((key) => this.inputs.get(key)?.resumeAfterStop === epoch);
+  }
+  private resumeAfterStop(id: string, epoch: number) {
+    // Only a permit belonging to this pause can hold the priority slot. Its
+    // settlement drains again, whether it succeeds or removes the item.
+    const key = this.pendingResumer(id, epoch);
+    if (!key || this.inputs.isReceiving(key)) return false;
+    const ids = this.inputs.ids(id);
+    this.inputs.reorder(id, [key, ...ids.filter((other) => other !== key)]);
+    this.inputs.resume(id, epoch);
+    this.publishQueue(id, ids[0] !== key);
+    return true;
+  }
   private drain(conversationId: string) {
     if (
       this.closed ||
@@ -899,18 +987,50 @@ export class ConversationRuns {
       this.pendingStarts.has(conversationId)
     )
       return;
-    const item = this.inputs.head(conversationId);
-    if (!item) return;
-    this.inputs.take(item);
-    const operation = item.begin(true).catch((error: unknown) => {
-      this.removed(item);
-      nodeLog('conversation.queue.start.failed', {
-        conversationId,
-        errorCode: safeErrorCode(error, 'CONVERSATION_START_FAILED')
+    const epoch = this.inputs.pauseVersion(conversationId);
+    if (epoch !== undefined && !this.resumeAfterStop(conversationId, epoch)) return;
+    // Failed starts stay editable, but only an explicit execution can retry one.
+    const key = this.inputs.ids(conversationId).find((id) => !this.inputs.get(id)?.failed);
+    if (key && !this.inputs.isReceiving(key)) void this.startQueued(this.inputs.get(key)!, false);
+  }
+  private startQueued(item: HostedInput, immediate: boolean) {
+    const { sessionId: id, clientMessageId } = item;
+    const epoch = this.inputs.pauseVersion(id);
+    const release = this.inputs.reserve(item.id);
+    this.publishQueue(id, true);
+    const operation = item
+      .begin(true, item.content, immediate)
+      .then((result) => {
+        this.inputs.remove(item);
+        if (immediate) this.resume(id, epoch);
+        return result;
+      })
+      .catch((error: unknown) => {
+        if (this.inputs.get(item.id) === item) {
+          if (item.automation || this.options.store.findMessage(item.userId, id, clientMessageId)) {
+            this.inputs.remove(item);
+            this.removed(item);
+          } else {
+            // Stop can win after the item is reserved but before steer is accepted.
+            const stopped =
+              immediate &&
+              this.inputs.pauseVersion(id) !== epoch &&
+              safeErrorCode(error, 'CONVERSATION_START_FAILED') === 'CONVERSATION_RUN_ACTIVE';
+            if (!stopped) item.failed = true;
+          }
+        }
+        nodeLog('conversation.queue.start.failed', {
+          conversationId: id,
+          errorCode: safeErrorCode(error, 'CONVERSATION_START_FAILED')
+        });
+        throw error;
+      })
+      .finally(() => {
+        release();
+        if (!this.closed && !this.options.isDeleting(id)) this.publishQueue(id, true);
       });
-      throw error;
-    });
-    this.acceptMessage(conversationId, item.clientMessageId, operation);
+    this.acceptMessage(id, clientMessageId, operation);
+    return operation;
   }
   discardQueued(conversationId: string) {
     this.inputs.clear(conversationId, (item) => this.removed(item));
@@ -930,7 +1050,8 @@ export class ConversationRuns {
     clientMessageId: string,
     automation: ConversationAutomation | undefined,
     replace: boolean,
-    begin: (queued: boolean) => Promise<unknown>
+    content: string,
+    begin: HostedInput['begin']
   ): Promise<unknown> {
     const pending = this.pendingMessages.get(conversationId)?.get(clientMessageId);
     if (pending !== undefined) return pending;
@@ -953,13 +1074,26 @@ export class ConversationRuns {
         conversation: this.summary(this.options.store.requireConversation(userId, conversationId)),
         queueItemId: queued
       });
-    if (!replace && this.busy(conversationId)) {
+    const epoch = this.inputs.pauseVersion(conversationId);
+    const idle =
+      !this.current(conversationId) &&
+      !this.settlement(conversationId) &&
+      !this.pendingStarts.has(conversationId);
+    const waiting =
+      epoch === undefined
+        ? this.inputs.ids(conversationId).some((id) => !this.inputs.get(id)?.failed)
+        : this.pendingResumer(conversationId, epoch) !== undefined;
+    if (!replace && (!idle || waiting)) {
       if (automation && automation.source !== 'webhook')
         return Promise.reject(new Error('CONVERSATION_RUN_ACTIVE'));
       const conversation = this.options.store.requireConversation(userId, conversationId);
       if (this.closed || conversation.status !== 'ACTIVE')
         return Promise.reject(new Error('CONVERSATION_STATE_INVALID'));
-      const item = {
+      if (this.inputs.ids(conversationId).length >= 32 || this.inputs.size >= 1024)
+        return Promise.reject(new Error('CONVERSATION_QUEUE_FULL'));
+      const item: HostedInput = {
+        content,
+        ...(epoch === undefined ? {} : { resumeAfterStop: epoch }),
         sessionId: conversationId,
         id: randomUUID(),
         clientMessageId,
@@ -989,6 +1123,9 @@ export class ConversationRuns {
           throw error;
         } finally {
           release();
+          if (this.inputs.get(item.id)) {
+            this.publishQueue(conversationId, true);
+          }
         }
       })();
       this.acceptMessage(conversationId, clientMessageId, operation, 'queue');
@@ -996,7 +1133,10 @@ export class ConversationRuns {
     }
     if (this.pendingStarts.has(conversationId))
       return Promise.reject(new Error('CONVERSATION_RUN_ACTIVE'));
-    const operation = begin(false);
+    const operation = begin(false, content).then((result) => {
+      this.resume(conversationId, epoch);
+      return result;
+    });
     this.acceptMessage(conversationId, clientMessageId, operation);
     return operation;
   }
@@ -1058,10 +1198,12 @@ export class ConversationRuns {
   accept(
     conversationId: string,
     handle: ConversationRuntimeHandle,
-    personalAgentRevision?: number
+    personalAgentRevision?: number,
+    automation?: ConversationAutomation
   ): void {
     this.activeRuns.set(conversationId, {
       handle,
+      ...(automation ? { automation } : {}),
       personalAgentRevision
     });
   }
@@ -1114,6 +1256,7 @@ export class ConversationRuns {
     const handle = this.current(conversation.id) ?? startup?.handle;
     if (handle !== undefined) return this.interruptActiveRun(userId, conversation, handle);
     if (startup === undefined || startup.controller.signal.aborted) return false;
+    this.pause(conversation.id);
     abortStartup(startup);
     this.publishActivity(userId, conversation, 'CANCELLING', this.options.now());
     return true;
@@ -1134,6 +1277,11 @@ export class ConversationRuns {
         this.clearInterruption(conversation.id, handle.run.id);
         return false;
       }
+      if (
+        reason === 'interrupt' &&
+        !this.startingRuns.get(conversation.id)?.controller.signal.aborted
+      )
+        this.pause(conversation.id);
       if (this.activeRuns.has(conversation.id))
         this.projectActiveRun(userId, conversation.id, handle);
       if (this.activity(conversation.id).status !== 'CANCELLING')
@@ -1193,6 +1341,8 @@ export class ConversationRuns {
     automation?: ConversationAutomation
   ): Promise<void> {
     const expectedInterruption = this.expectedInterruptions.get(`${conversationId}\0${run.id}`);
+    if (completion.status === 'INTERRUPTED' && expectedInterruption === undefined)
+      this.pause(conversationId);
     let conversation: ConversationManifest | undefined;
     try {
       this.options.store.finishRunMessages(

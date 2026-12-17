@@ -31,10 +31,20 @@ describe('Hosted Conversation Run ownership', () => {
       modelUsage: undefined
     });
     const begin = vi.fn(() => gate);
-    const first = runs.admitMessage(1, 'conversation', 'message', undefined, false, begin);
-    expect(runs.admitMessage(1, 'conversation', 'message', undefined, false, begin)).toBe(first);
+    const first = runs.admitMessage(
+      1,
+      'conversation',
+      'message',
+      undefined,
+      false,
+      'message',
+      begin
+    );
+    expect(
+      runs.admitMessage(1, 'conversation', 'message', undefined, false, 'message', begin)
+    ).toBe(first);
     await expect(
-      runs.admitMessage(1, 'conversation', 'other', undefined, true, begin)
+      runs.admitMessage(1, 'conversation', 'other', undefined, true, 'other', begin)
     ).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
     expect(begin).toHaveBeenCalledOnce();
     release();

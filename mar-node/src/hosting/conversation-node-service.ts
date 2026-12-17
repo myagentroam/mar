@@ -65,6 +65,7 @@ import {
   conversationIdInputSchema,
   conversationImageReadInputSchema,
   conversationMessageInputSchema,
+  conversationQueueCommandSchema,
   conversationModelOptionsInputSchema,
   conversationModelOptionsSchema,
   conversationRollbackInputSchema,
@@ -268,6 +269,16 @@ export class ConversationNodeService {
       'conversation.runtime.message': (raw) => this.message(raw),
       'conversation.runtime.rollback': (raw) => this.rollback(raw),
       'conversation.runtime.approval': (raw) => this.decideApproval(raw),
+      'conversation.runtime.queue': async (raw) => {
+        const payload = conversationRequest(raw);
+        const { conversationId, command } = conversationQueueCommandSchema.parse(payload.data);
+        this.assertTemplateContext(
+          payload,
+          this.requireWritableConversation(payload.userId, conversationId)
+        );
+        await this.runs.changeQueue(conversationId, command);
+        return { accepted: true };
+      },
       'conversation.runtime.interrupt': (raw) => this.interrupt(raw),
       'conversation.runtime.config.update': (raw) => this.updateConfiguration(raw),
       'conversation.runtime.template.switch': (raw) => this.switchTemplate(raw),
@@ -614,6 +625,7 @@ export class ConversationNodeService {
       nodeAppVersion: this.options.nodeAppVersion?.() ?? 'unknown',
       // Always publish the current runtime summary after the history read.
       conversation: this.runs.summary(current),
+      ...(!ownerProbe ? { queue: this.runs.queue(current.id) } : {}),
       template: templateSummary(current, version.draft),
       run: this.runs.current(current.id)?.run ?? null,
       turns: history.turns,
@@ -821,7 +833,8 @@ export class ConversationNodeService {
       input.clientMessageId,
       payload.automation,
       input.deliveryIntent === 'REPLACE_CURRENT',
-      async (queuedExecution) => {
+      input.prompt,
+      async (queuedExecution, prompt, immediate) => {
         // Queued inputs cross another lifecycle boundary before acquiring resources.
         if (queuedExecution) this.options.assertCanStartWork?.();
         const connectors = connectorsForScene(payload.connectors ?? [], 'HOSTED');
@@ -837,9 +850,10 @@ export class ConversationNodeService {
         }
         const admittedPayload = { ...payload, connectors, connectorReferences, queuedExecution };
         try {
-          return input.deliveryIntent === 'REPLACE_CURRENT'
-            ? await this.replaceCurrentMessage(admittedPayload, input)
-            : await this.startMessage(admittedPayload, input);
+          const message = { ...input, prompt };
+          return immediate || input.deliveryIntent === 'REPLACE_CURRENT'
+            ? await this.replaceCurrentMessage(admittedPayload, message)
+            : await this.startMessage(admittedPayload, message);
         } catch (error) {
           await Promise.allSettled(connectorReferences.map((reference) => reference.release()));
           throw error;

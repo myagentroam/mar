@@ -1,4 +1,8 @@
-<script setup lang="ts">
+<script
+  setup
+  lang="ts"
+  generic="T extends { queueItemId: string; content: string; failed?: boolean | undefined }"
+>
 // Presents queued work and owns local drag and menu feedback; parents handle queue mutations.
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -18,19 +22,19 @@ import { consoleKeyboardShortcutService } from '../../service/console-keyboard-s
 import { MOBILE_WORKBENCH_VIEWPORT_QUERY } from '../../util/mobile-workbench.js';
 import { queueKeys } from '../../service/console-shortcut-keys.js';
 import { translate } from '../../service/locale-preference-service.js';
-import type { RunnerCommandState, WorkspaceQueueItem } from '../../model/workbench.js';
+import type { RunnerCommandState } from '../../model/workbench.js';
 import { composerMessagePresentation } from '../../util/composer-message.js';
 import {
   composerMessageSource,
   conversationItemText
 } from '../../util/conversation-presentation.js';
 
-function messageSource(item: WorkspaceQueueItem) {
+function messageSource(item: T) {
   return composerMessageSource(composerMessagePresentation({ text: item.content }));
 }
 
 const props = defineProps<{
-  readonly items: readonly WorkspaceQueueItem[];
+  readonly items: readonly T[];
   readonly paused: boolean;
   readonly loading: boolean;
   readonly editingQueueItemId: string | undefined;
@@ -41,11 +45,11 @@ const props = defineProps<{
 const emit = defineEmits<{
   dragStart: [queueItemId: string];
   reorder: [queueItemId: string];
-  edit: [item: WorkspaceQueueItem];
+  edit: [item: T];
   cancelEdit: [];
   updateContent: [value: string];
   save: [queueItemId: string];
-  execute: [item: WorkspaceQueueItem, editedContent?: string];
+  execute: [item: T, editedContent?: string];
   deleteItem: [queueItemId: string];
   saveGoal: [objective: string];
   clearGoal: [];
@@ -225,7 +229,7 @@ function updateGoal(): void {
   goalEditing.value = false;
 }
 
-function executeQueueItem(item: WorkspaceQueueItem): void {
+function executeQueueItem(item: T): void {
   emit(
     'execute',
     item,
@@ -461,6 +465,12 @@ onMounted(() => {
             }}</span>
           </div>
           <div class="queue-item-content">
+            <small v-if="item.failed" role="status">{{
+              translate('generated.sessionPresentation.queueFailed')
+            }}</small>
+            <small v-else-if="!item.content">{{
+              translate('generated.sessionPresentation.queueAttachment')
+            }}</small>
             <small
               v-tooltip="messageSource(item)?.title"
               v-if="messageSource(item)"

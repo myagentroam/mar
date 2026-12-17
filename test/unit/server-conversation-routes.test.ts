@@ -2086,6 +2086,39 @@ function connectHostedNode(
   );
 }
 
+it('authorizes hosted queue commands against the path owner and rejects injected identities', async () => {
+  const fixture = routeFixture();
+  const app = Fastify();
+  registerConversationRoutes({
+    ...fixture,
+    app,
+    directory: directoryFixture(),
+    publicOrigin: undefined
+  });
+  try {
+    const command = { action: 'delete', queueItemId: 'first' };
+    const post = (payload: object) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/nodes/node-1/conversations/conversation-1/queue',
+        headers,
+        payload
+      });
+    expect((await post({ ...command, __requestUserId: 8 })).statusCode).toBe(400);
+    expect(fixture.nodeControl.requestConversationNode).not.toHaveBeenCalled();
+    expect((await post(command)).statusCode).toBe(200);
+    expect(fixture.nodeControl.requestConversationNode).toHaveBeenLastCalledWith(
+      'node-1',
+      'conversation.runtime.queue',
+      { conversationId: 'conversation-1', command, __sourceTemplateId: 'template-1' },
+      expect.objectContaining({ userId: 7 }),
+      undefined
+    );
+  } finally {
+    await app.close();
+  }
+});
+
 it('admits a work event as an ordinary assistant message without a source-specific execution mode', async () => {
   const node = await runtimeFixture({ personalAgentTool: vi.fn() });
   try {

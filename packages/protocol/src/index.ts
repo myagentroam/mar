@@ -3348,6 +3348,43 @@ export const conversationFileProjectionSchema = z.object({
 });
 export type ConversationFileProjection = z.infer<typeof conversationFileProjectionSchema>;
 
+export const conversationQueueSchema = z.object({
+  version: z.number().int().nonnegative(),
+  paused: z.boolean(),
+  items: z.array(
+    z.object({
+      queueItemId: protocolIdSchema,
+      content: z.string().max(100_000),
+      failed: z.boolean().optional()
+    })
+  )
+});
+export type ConversationQueue = z.infer<typeof conversationQueueSchema>;
+export const conversationQueueCommandSchema = z
+  .object({
+    conversationId: protocolIdSchema,
+    command: z.discriminatedUnion('action', [
+      z
+        .object({
+          action: z.literal('edit'),
+          queueItemId: protocolIdSchema,
+          content: z.string().trim().min(1).max(100_000)
+        })
+        .strict(),
+      z.object({ action: z.literal('delete'), queueItemId: protocolIdSchema }).strict(),
+      z.object({ action: z.literal('execute'), queueItemId: protocolIdSchema }).strict(),
+      z
+        .object({
+          action: z.literal('reorder'),
+          expectedVersion: z.number().int().nonnegative(),
+          queueItemIds: z.array(protocolIdSchema).max(32)
+        })
+        .strict()
+    ])
+  })
+  .strict();
+export type ConversationQueueCommand = z.infer<typeof conversationQueueCommandSchema>['command'];
+
 function makeConversationSnapshot<
   T extends typeof conversationRuntimeSummarySchema | typeof conversationSummarySchema
 >(summary: T) {
@@ -3355,6 +3392,7 @@ function makeConversationSnapshot<
     .object({
       nodeAppVersion: z.string().trim().min(1).max(128).optional(),
       conversation: summary,
+      queue: conversationQueueSchema.optional(),
       template: conversationTemplateSummarySchema,
       run: z
         .object({
@@ -4636,6 +4674,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'conversation.runtime.unwatch',
   'conversation.runtime.message',
   'conversation.runtime.rollback',
+  'conversation.runtime.queue',
   'conversation.runtime.interrupt',
   'conversation.runtime.approval',
   'conversation.runtime.config.update',

@@ -219,6 +219,15 @@ export class SessionMessageService {
     });
   }
 
+  // Paused backlog is not running work. A new occurrence may start and resume it.
+  private scheduledBusy(sessionId: string) {
+    const queue = this.options.runtime.sessionQueue(sessionId);
+    return (
+      this.options.runtime.activeSessionRun(sessionId) !== undefined ||
+      (!queue.paused && queue.itemIds.length > 0)
+    );
+  }
+
   submitScheduled(input: {
     readonly sessionId: string;
     readonly occurrenceId: string;
@@ -396,11 +405,7 @@ export class SessionMessageService {
       const admission = input[SCHEDULE_ADMISSION];
       if (admission !== undefined) {
         const current = this.options.runtime.getAgentSession(acceptedSession.id) ?? acceptedSession;
-        if (
-          intent !== 'QUEUE' &&
-          (this.options.runtime.activeSessionRun(current.id) !== undefined ||
-            this.options.runtime.sessionQueue(current.id).itemIds.length > 0)
-        )
+        if (intent !== 'QUEUE' && this.scheduledBusy(current.id))
           throw new Error('SCHEDULE_SESSION_BUSY');
         await admission.permit();
       }
@@ -421,7 +426,8 @@ export class SessionMessageService {
       if (
         internalSchedule &&
         intent !== 'QUEUE' &&
-        (active !== undefined || queueBeforeCreate.itemIds.length > 0)
+        (active !== undefined ||
+          (!queueBeforeCreate.paused && queueBeforeCreate.itemIds.length > 0))
       )
         throw new Error('SCHEDULE_SESSION_BUSY');
       // A watched input needs its own Turn. Unwatched PA updates may join an execution,
@@ -504,11 +510,7 @@ export class SessionMessageService {
               this.options.commands.list(current.id).some((state) => state.commandId === 'plan')
             )
               throw new Error('SCHEDULE_SESSION_CHANGED');
-            if (
-              intent !== 'QUEUE' &&
-              (this.options.runtime.activeSessionRun(current.id) ||
-                this.options.runtime.sessionQueue(current.id).itemIds.length)
-            )
+            if (intent !== 'QUEUE' && this.scheduledBusy(current.id))
               throw new Error('SCHEDULE_SESSION_BUSY');
           }
           beginScheduledSubmission?.();
@@ -729,7 +731,7 @@ export class SessionMessageService {
                 },
                 submissionId,
                 intent,
-                externalInput: userMessage,
+                externalInput: userMessage || (internalSchedule && intent === 'QUEUE'),
                 ...(queuePauseVersion === undefined ? {} : { queuePauseVersion }),
                 queueBefore: queueBeforeCreate,
                 ...(steerTarget === undefined ? {} : { steerTarget }),

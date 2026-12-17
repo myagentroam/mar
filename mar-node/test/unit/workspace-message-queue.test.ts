@@ -698,6 +698,7 @@ describe('Node Session message FIFO', () => {
   it.each([
     'started',
     'queued',
+    'webhook',
     'stopped',
     'unconfirmed',
     'delegated',
@@ -708,7 +709,7 @@ describe('Node Session message FIFO', () => {
     async (outcome) => {
       const delegated = outcome === 'delegated' || outcome === 'steer' || outcome === 'watched';
       const admission = vi.fn();
-      const queued = outcome === 'queued' || delegated;
+      const queued = outcome === 'queued' || outcome === 'webhook' || delegated;
       const goalMessage = vi.fn(() => undefined);
       const delegate = vi.fn(() => () => {});
       let now = 100;
@@ -801,9 +802,32 @@ describe('Node Session message FIFO', () => {
         content: 'next message'
       };
       const send = service.operations()['session.message']!;
-      const response = send(message);
+      if (outcome === 'webhook') runtime.pauseSessionQueue(current.id);
+      const response =
+        outcome === 'webhook'
+          ? service.submitScheduled({
+              sessionId: current.id,
+              occurrenceId: 'hook',
+              webhook: true,
+              objective: 'new',
+              initiatedByUserId: 7,
+              begin: vi.fn(),
+              secretEnvironment: {},
+              executionContext: { runner: 'mar-agent' }
+            })
+          : send(message);
       void Promise.resolve(response).then(answered, answered);
       await started;
+      if (outcome === 'webhook') {
+        expect(admission).toHaveBeenCalledWith(
+          expect.objectContaining({
+            intent: 'QUEUE',
+            externalInput: true,
+            queueBefore: expect.objectContaining({ paused: true })
+          })
+        );
+        runtime.resumeSessionQueue(current.id);
+      }
       if (delegated) {
         expect(goalMessage).not.toHaveBeenCalled();
         if (outcome === 'steer')

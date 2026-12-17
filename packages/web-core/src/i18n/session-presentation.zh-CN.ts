@@ -11,6 +11,9 @@ export const sessionPresentationZhCN = {
       cancelled: '已取消',
       interrupted: '已中断',
       connectionLost: '连接已丢失',
+      queueFailed: '启动失败，点“执行”重试',
+      queueFull: '队列已满，请等消息开始执行或删除队列项后再发送。',
+      queueAttachment: '附件',
       queued: '排队中'
     }
   }

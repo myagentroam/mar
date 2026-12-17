@@ -750,6 +750,61 @@ test('Returning to a selected conversation reconciles only its unread notificati
   await expect(rows.filter({ hasText: 'Run completed' }).last()).not.toHaveClass(/unread/);
 });
 
+test('Hosted queue restores paused items and saves edits before immediate execution', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/nodes/node-1/conversation-templates/template-1/model-options', (route) =>
+    json(route, { models: snapshot.models, defaultModelId: 'model-1' })
+  );
+  await page.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
+    json(route, makeConversationDirectoryPage([conversation]))
+  );
+  await page.route('**/api/conversation-templates', (route) =>
+    json(route, { templates: [snapshot.template] })
+  );
+  const queue = {
+    version: 1,
+    paused: true,
+    items: [
+      { queueItemId: 'first', content: 'First item' },
+      { queueItemId: 'second', content: 'Retry item', failed: true }
+    ]
+  };
+  const commands: unknown[] = [];
+  await page.route('**/api/nodes/node-1/conversations/conversation-1/watch', (route) =>
+    fulfillMockConversationWatch(page, route, conversation.id, { ...snapshot, run: null, queue })
+  );
+  await page.route('**/api/nodes/node-1/conversations/conversation-1/queue', async (route) => {
+    commands.push(route.request().postDataJSON());
+    await json(route, { accepted: true });
+  });
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await expect(page.locator('.composer-queue-paused')).toBeVisible();
+  const row = page.locator('[data-queue-item-id="second"]');
+  await expect(row).toContainText('启动失败');
+  await row.getByRole('button', { name: '编辑' }).click();
+  const editor = row.locator('textarea');
+  await editor.fill('Changed');
+  await editor.press('Control+Enter');
+  await expect
+    .poll(() => commands)
+    .toEqual([
+      { action: 'edit', queueItemId: 'second', content: 'Changed' },
+      { action: 'execute', queueItemId: 'second' }
+    ]);
+  await emitMockConversationEvent(page, {
+    kind: 'queue',
+    conversationId: conversation.id,
+    queue: { ...queue, version: 2, paused: false, items: queue.items.slice(0, 1) }
+  });
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('.composer-queue-paused')).toHaveCount(0);
+});
+
 test('Hosted process activity stops on disconnect and resumes after synchronization', async ({
   page
 }, testInfo) => {

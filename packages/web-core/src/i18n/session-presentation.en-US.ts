@@ -11,6 +11,9 @@ export const sessionPresentationEnUS = {
       cancelled: 'Cancelled',
       interrupted: 'Interrupted',
       connectionLost: 'Connection lost',
+      queueFailed: 'Failed to start. Select Steer to retry.',
+      queueFull: 'Queue full. Try again after a message starts or is removed.',
+      queueAttachment: 'Attachment',
       queued: 'Queued'
     }
   }

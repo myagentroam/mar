@@ -229,6 +229,7 @@ const CONVERSATION_OPERATIONS = [
   'conversation.runtime.unwatch',
   'conversation.runtime.message',
   'conversation.runtime.rollback',
+  'conversation.runtime.queue',
   'conversation.runtime.interrupt',
   'conversation.runtime.approval',
   'conversation.runtime.config.update',
