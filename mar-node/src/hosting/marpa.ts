@@ -34,7 +34,7 @@ marpa agents approval decide --node ID --workspace ID --session ID --run ID --ap
   .trim()
   .split('\n');
 function help(args: string[]) {
-  if (args.at(-1) !== '--help') return;
+  if (args.at(-1) !== '--help' || args.slice(0, -1).some((arg) => arg.startsWith('--'))) return;
   const path = args.slice(0, -1).join(' ');
   const lines = usage.filter(
     (line) => !path || line === 'marpa ' + path || line.startsWith('marpa ' + path + ' ')

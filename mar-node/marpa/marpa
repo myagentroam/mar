@@ -28,7 +28,9 @@ async function main() {
       req.on('error', reject);
       req.end(body);
     });
-  if (argv.at(-1) !== '--help' && argv[0] === 'download') {
+  // Only a bare transfer help request bypasses binary I/O. Paths may be named '--help'.
+  const transferHelp = argv.length === 2 && argv[1] === '--help';
+  if (!transferHelp && argv[0] === 'download') {
     let offset = 0,
       revision;
     do {
@@ -42,7 +44,7 @@ async function main() {
     } while (offset !== null);
     return;
   }
-  if (argv.at(-1) !== '--help' && argv[0] === 'upload') {
+  if (!transferHelp && argv[0] === 'upload') {
     const { mkdtemp, rm, open } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
@@ -67,9 +69,15 @@ async function main() {
           });
           offset += bytesRead;
         }
-        const done = await part({ kind: 'complete', uploadId });
-        // Completion may already have published the file. Never cancel or retry it on a short receipt.
+        // After handoff only a definite rejection permits cancellation. Otherwise let staging expire.
+        const completing = uploadId;
         uploadId = undefined;
+        const done = await part({ kind: 'complete', uploadId: completing }).catch((error) => {
+          const code = error.response && JSON.parse(error.response)?.error;
+          if (typeof code === 'string' && code !== 'REMOTE_OPERATION_OUTCOME_UNKNOWN')
+            uploadId = completing;
+          throw error;
+        });
         if (done.receivedBytes !== size)
           throw {
             response:
@@ -86,7 +94,12 @@ async function main() {
     return;
   }
   let stdin;
-  if (argv.includes('--stdin') && argv.at(-1) !== '--help') {
+  // Only commands carrying text can consume stdin. A query or selector may equal '--stdin'.
+  const textInput =
+    argv[0] === 'exec' ||
+    (argv[0] === 'agents' &&
+      (argv[1] === 'start' || argv[1] === 'send' || (argv[1] === 'goal' && argv[2] === 'set')));
+  if (textInput && argv.includes('--stdin')) {
     process.stdin.setEncoding('utf8');
     stdin = '';
     for await (const chunk of process.stdin) {
