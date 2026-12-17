@@ -204,3 +204,21 @@ it('links a midnight settlement to the actual pre-midnight request evidence', ()
   expect(m.days()).toMatchObject([{ day: '2026-12-16', failure: 5, state: 'failed' }]);
   expect(m.incidents).toMatchObject([{ start: sample, last: sample }]);
 });
+
+it('attributes a progress threshold reached at midnight to the same day as its incident', () => {
+  const m = new SystemStatusMetrics(start);
+  m.gauge('automation', { fullSince: start - minute });
+  m.advance(start + minute);
+  expect(m.incidents).toMatchObject([{ start: start + minute, reason: 'saturated' }]);
+  expect(m.days()).toMatchObject([{ day: '2026-12-17', state: 'degraded', gap: false }]);
+});
+
+it('timestamps live configuration changes at observation rather than the minute floor', () => {
+  const m = new SystemStatusMetrics(start);
+  m.advance(start + 23000);
+  m.gauge('memory', { enabled: 1, configured: 0 });
+  expect(m.incidents).toMatchObject([{ start: start + 23000, last: start + 23000 }]);
+  m.advance(start + 41000);
+  m.gauge('memory', { enabled: 1, configured: 1, tickAt: start + 41000 });
+  expect(m.incidents[0]?.end).toBe(start + 41000);
+});

@@ -77,15 +77,15 @@ export class SystemStatusMetrics implements SystemStatusSink {
     }
     this.resetWindows();
   }
-  private bucket(key: StatusKey) {
-    let date = this.buckets.get(this.day);
+  private bucket(key: StatusKey, day = this.day) {
+    let date = this.buckets.get(day);
     if (!date) {
       date = new Map();
-      this.buckets.set(this.day, date);
+      this.buckets.set(day, date);
     }
     let row = date.get(key);
     if (!row) {
-      row = { ...emptyDay(this.day, this.gap), key };
+      row = { ...emptyDay(day, day === this.day && this.gap), key };
       date.set(key, row);
     }
     this.dirty.add(row);
@@ -122,7 +122,7 @@ export class SystemStatusMetrics implements SystemStatusSink {
       ) {
         this.values.set(key, { ...values, tickAt: values.tickAt || this.at });
         this.windows.set(key, new SystemStatusRequestWindow(true));
-        this.update(key, evaluateProgress(key, values, this.at) ?? { state: 'unknown' });
+        this.update(key, evaluateProgress(key, values, this.at) ?? { state: 'unknown' }, this.at);
         return;
       }
       if (values.scanAt && values.scanAt !== g.scanAt)
@@ -194,7 +194,7 @@ export class SystemStatusMetrics implements SystemStatusSink {
         window.finish();
         const state =
           evaluateProgress(key, this.values.get(key) ?? {}, this.cursor) ?? window.condition;
-        this.update(key, state, window.observedAt);
+        this.update(key, state, this.cursor, window.observedAt);
       }
       if (dayOf(this.cursor) !== this.day) this.switchDay(false);
     }
@@ -220,29 +220,35 @@ export class SystemStatusMetrics implements SystemStatusSink {
       this.buckets.delete(date);
     }
   }
-  private update(key: StatusKey, next: SystemStatusCondition, sampledAt?: number) {
+  private update(
+    key: StatusKey,
+    next: SystemStatusCondition,
+    evaluatedAt: number,
+    sampledAt?: number
+  ) {
     this.conditions.set(key, next);
-    const row = this.buckets.get(this.day)?.get(key);
     const requestIssue = next.issue === 'errors' || next.issue === 'partial';
-    if (
-      (sampledAt !== undefined || next.state === 'disabled' || (next.issue && !requestIssue)) &&
-      severity[next.state] > severity[row?.state ?? 'unknown']
-    )
-      this.bucket(key).state = next.state;
-    // The completed minute can settle at the next midnight. Attribute request
-    // incidents to their evidence, not to the time the window was evaluated.
+    // Requests belong to the completed minute. Progress thresholds describe the
+    // instant of evaluation, which can already be the next local day.
+    const progress = next.state === 'disabled' || (next.issue && !requestIssue);
+    const evidenceAt = progress ? evaluatedAt : sampledAt;
+    if (evidenceAt !== undefined) {
+      const day = dayOf(evidenceAt);
+      const row = this.buckets.get(day)?.get(key);
+      if (severity[next.state] > severity[row?.state ?? 'unknown'])
+        this.bucket(key, day).state = next.state;
+    }
     let event = this.open.get(key);
     const requestEvent = event?.reason === 'errors' || event?.reason === 'partial';
     if (event && next.issue !== event.reason) {
       if ((next.state === 'unknown' && requestEvent) || next.state === 'disabled' || next.issue)
         event.interrupted = true;
-      else event.end = requestEvent ? (sampledAt ?? this.cursor) : this.cursor;
+      else event.end = requestEvent ? (sampledAt ?? evaluatedAt) : evaluatedAt;
       this.open.delete(key);
       event = undefined;
     }
     if (!next.issue) return;
     // An idle rolling window is not a new observation of the fault.
-    const evidenceAt = requestIssue ? sampledAt : this.cursor;
     if (evidenceAt === undefined) return;
     if (!event) {
       const reason = next.issue;
