@@ -41,11 +41,15 @@ For Codex (legacy) and ChatGPT models, **Speed** offers **Default / Fast / Ultra
 
 ### Analyze recordings and videos
 
-When adding or editing a model that uses OpenAI Responses, select **Audio input** for recordings or **Video input** for visuals. Both options are off by default. Select both to hear the video soundtrack. Image input is not required. Save and use the model on the next run.
+[Upgrade the Node](../deployment/upgrade.md) first. When adding or editing a model, select only inputs the service supports. Save the changes for the next run.
 
-In the standalone CLI, replace `<id>` with the model configuration ID and run `maragent models edit <id> --audio --video` to enable both. Use `--no-audio` or `--no-video` to turn either one off. If you use an older node, upgrade it before enabling audio or video input.
+- **Watch the visuals:** Select **Image** and **Video**. The Node samples frames locally and sends timestamped images to the model. This works with OpenAI Responses and Anthropic Messages. Sampling can miss brief changes.
+- **Listen to audio:** For an OpenAI Responses model that accepts audio, select **Audio** to analyze recordings. With **Video** also enabled, the Agent can request the soundtrack alone or together with frames. Leave Audio off for visual analysis alone.
+- **Use native video:** Select **Video**, then **Use OpenAI native video tools** only if the service supports those tools. Image is not required in this mode. Existing Responses configurations with video enabled keep native mode. To switch to local sampling, clear the native option and select Image.
 
-Before sending, check that you can share the content with the model service. The model initially sees only file references for audio and video attachments. It receives media only after the Agent is allowed to use `audio_read` or `video_read`. A recording may be sent in full. The node extracts frames and audio on demand without uploading the original video to the model. Audio and video use lossy compression, not image resource URLs. Repeated reads increase traffic and usage.
+In the standalone CLI, run `maragent models edit <id> --image --video --no-responses-native-video` for local sampling, replacing `<id>` with the model configuration ID. Use `--video --responses-native-video` for native tools. Toggle audio with `--audio` or `--no-audio`, and turn off video with `--no-video`.
+
+Before sending, check that you can share the content with the model service. The model initially sees only file references for audio and video attachments. It receives media only after the Agent is allowed to use `audio_read`, `view_video` (local), or `video_read` (native). A recording may be sent in full. The node extracts frames and audio on demand without uploading the original video to the model. Audio and video use lossy compression, not image resource URLs. Repeated reads increase traffic and usage.
 
 Attach a short recording or video, or place a large file in an authorized workspace and give the Agent its path. For example: “Check one frame every two seconds to locate the error, then zoom in on the three seconds before and after it.” If a limit is reached, request a shorter interval or a lower frame rate. Keep the source file so you can ask the Agent to revisit an older interval after it leaves the context.
 

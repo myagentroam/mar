@@ -110,13 +110,13 @@ export class MarAgentRuntimeModelService {
     const available = await this.#models.storedConfigurationsForUser(context.userId, allowPersonal);
     const capability = this.#capability(context.nodeId);
     // Filter before issuing tickets: older Nodes reject the whole catalog on an unknown enum.
-    const stored = capability?.mediaInput
-      ? available
-      : available.filter((model) => !needsMediaInput(model));
+    const stored = available.filter((model) => supportsMedia(model, capability));
     if (
       stored.length !== available.length &&
       (stored.length === 0 ||
-        available.some((model) => model.id === context.selectedModelId && needsMediaInput(model)))
+        available.some(
+          (model) => model.id === context.selectedModelId && !supportsMedia(model, capability)
+        ))
     )
       throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
     const resourceUrlsEnabled = (await this.#models.resourceInputEnabled?.()) ?? true;
@@ -513,8 +513,17 @@ function assertContextGcCapability(
     });
 }
 
-function needsMediaInput(model: MarAgentStoredModelConfiguration) {
-  return model.inputCapabilities.includes('AUDIO') || model.inputCapabilities.includes('VIDEO');
+function supportsMedia(
+  model: MarAgentStoredModelConfiguration,
+  capability: MarAgentRuntimeCredentialCapability | undefined
+) {
+  const video = model.inputCapabilities.includes('VIDEO');
+  if (!capability?.mediaInput) return !video && !model.inputCapabilities.includes('AUDIO');
+  return (
+    !video ||
+    (model.responsesNativeVideo ?? model.protocol === 'OPENAI_RESPONSES') ||
+    capability.localVideoInput === true
+  );
 }
 function runtimeModel(
   model: MarAgentStoredModelConfiguration,
@@ -527,8 +536,7 @@ function runtimeModel(
     readonly contextGcMode?: ReturnType<typeof encodeMarAgentRuntimeContextGcMode>;
   }
 ): MarAgentRuntimeModelConfiguration {
-  if (!capability?.mediaInput && needsMediaInput(model))
-    throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
+  if (!supportsMedia(model, capability)) throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
   if (model.socks5Url !== undefined && capability?.modelSocks5Proxy !== true)
     throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
   if (model.inputCapabilities.includes('IMAGE') && capability?.resourceInput !== true)
@@ -610,6 +618,9 @@ function runtimeModel(
       : {}),
     ...(model.baseUrl === CHATGPT_RESOURCE && model.credential.type === 'CREDENTIAL_REF'
       ? { responsesToolNamespace: 'mar' }
+      : {}),
+    ...(capability?.localVideoInput && model.inputCapabilities.includes('VIDEO')
+      ? { responsesNativeVideo: model.responsesNativeVideo ?? responses }
       : {}),
     responsesPreviousResponseId: model.responsesPreviousResponseId,
     ...(imageGeneration === undefined ? {} : { imageGeneration }),

@@ -1,3 +1,4 @@
+import { localVideoResult } from './media.js';
 import { isRealUserMessage, uniqueModelImages } from './input-images.js';
 import { observeModelRequestUsage } from './usage-observer.js';
 import { jsonToolInput } from './tool-input.js';
@@ -864,18 +865,20 @@ export function anthropicMessages(
       continue;
     }
     if (message.role === 'tool') {
+      const observation = localVideoResult(message);
       const block = {
         type: 'tool_result',
         tool_use_id: message.callId,
         ...(message.isError === undefined ? {} : { is_error: message.isError }),
         content:
-          (message.textBlocks === undefined ? message.contentParts : undefined)?.map((part) =>
-            part.type === 'text'
-              ? { type: 'text', text: part.text }
-              : {
-                  type: 'image',
-                  source: anthropicImageSource(part.image)
-                }
+          (observation.textBlocks === undefined ? observation.contentParts : undefined)?.map(
+            (part) =>
+              part.type === 'text'
+                ? { type: 'text', text: part.text }
+                : {
+                    type: 'image',
+                    source: anthropicImageSource(part.image)
+                  }
           ) ??
           (message.textBlocks !== undefined
             ? [

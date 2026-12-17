@@ -1,4 +1,4 @@
-import { mediaEnabled } from '../model/tool-declarations.js';
+import { isMediaTool, mediaEnabled } from '../model/tool-declarations.js';
 import { createHash } from 'node:crypto';
 import { AgentError } from '../error.js';
 import { coreMcpCatalog } from '../extensions/mcp.js';
@@ -12,6 +12,7 @@ import type {
 import { assertMcpToolCatalog } from '../tools/mcp/catalog.js';
 import { DeferredMcpRegistry } from '../tools/mcp/tool-search.js';
 import { discoveredMcpToolNames, rebindMcpToolSearchOutputs } from '../tools/mcp/history.js';
+import { projectVideoDefinition } from '../tools/local/media.js';
 import { BUILTIN_TOOL_DEFINITIONS } from '../tools/registry.js';
 import { toolCallers } from '../tools/callers.js';
 import type { SessionModelMessage } from '../session/model-request.js';
@@ -26,7 +27,7 @@ export async function initializeExecutionToolCatalog(input: {
     'media' | 'listMcpToolCatalog' | 'listMcpTools' | 'listExecutionExtensions'
   >;
   context: McpToolCatalogContext;
-  models: ReadonlyMap<string, ResolvedModelConfiguration>;
+  model: ResolvedModelConfiguration;
   messages: SessionModelMessage[];
   supplemental(names: ReadonlySet<string>): readonly ExtensionToolBinding[];
 }) {
@@ -59,8 +60,8 @@ export async function initializeExecutionToolCatalog(input: {
       'Host tools cannot use the MCP namespace.'
     );
   const builtins = host.media
-    ? BUILTIN_TOOL_DEFINITIONS
-    : BUILTIN_TOOL_DEFINITIONS.filter((t) => t.name !== 'audio_read' && t.name !== 'video_read');
+    ? BUILTIN_TOOL_DEFINITIONS.map((t) => projectVideoDefinition(t, input.model))
+    : BUILTIN_TOOL_DEFINITIONS.filter((t) => !isMediaTool(t.name));
   const tools = [
     ...builtins,
     ...(extensions.tools ?? []),
@@ -105,7 +106,7 @@ export class ExecutionToolCatalog {
     toolCallers(tool);
     if (this.input.child && (tool.agentScope === 'ROOT_ONLY' || tool.name === 'question'))
       return false;
-    if (tool.name === 'audio_read' || tool.name === 'video_read')
+    if (isMediaTool(tool.name))
       return this.input.mode !== 'compact' && mediaEnabled(this.input.model, tool.name);
     if (tool.name === 'tool_search') return this.input.registry.hasDeferred;
     return tool.name === 'run_code' || tool.name === 'run_code_wait'

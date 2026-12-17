@@ -111,6 +111,7 @@ interface ModelDraft {
   hostedWebSearch: boolean;
   useResourceUrl: boolean;
   responsesTransport: MarAgentResponsesTransport | undefined;
+  responsesNativeVideo: boolean;
   responsesPreviousResponseId: boolean;
   enabled: boolean;
   sortOrder: number;
@@ -375,6 +376,19 @@ const defaultReasoningEffortOptions = computed<readonly ReasoningEffort[]>(() =>
     : marAgentReasoningEffortOptions
 );
 const rules = computed<FormRules>(() => ({
+  inputCapabilities: [
+    {
+      validator: (_rule, _value, callback) => {
+        if (
+          draft.inputCapabilities.includes('VIDEO') &&
+          !draft.responsesNativeVideo &&
+          !draft.inputCapabilities.includes('IMAGE')
+        )
+          return callback(new Error(translate('marAgentModels.videoNeedsImage')));
+        callback();
+      }
+    }
+  ],
   name: [{ required: true, whitespace: true, message: translate('marAgentModels.nameRequired') }],
   protocol: [{ required: true, message: translate('marAgentModels.protocolRequired') }],
   baseUrl: [
@@ -577,6 +591,7 @@ function emptyDraft(): ModelDraft {
     hostedWebSearch: false,
     useResourceUrl: false,
     responsesTransport: undefined,
+    responsesNativeVideo: false,
     responsesPreviousResponseId: false,
     enabled: true,
     sortOrder: 0
@@ -688,6 +703,7 @@ function changeProtocol(protocol: ProtocolChoice): void {
   if (protocol === 'ANTHROPIC_MESSAGES') {
     draft.hostedWebSearch = false;
     draft.responsesTransport = undefined;
+    draft.responsesNativeVideo = false;
     draft.responsesPreviousResponseId = false;
   } else {
     if (previous === 'ANTHROPIC_MESSAGES') {
@@ -803,6 +819,9 @@ async function openEdit(model: ModelSummary, duplicate = false) {
         : credentialType === 'CREDENTIAL_REF'
           ? (model.responsesTransport ?? { transport: 'WEBSOCKET' })
           : model.responsesTransport,
+    responsesNativeVideo:
+      model.responsesNativeVideo ??
+      (model.protocol === 'OPENAI_RESPONSES' && model.inputCapabilities.includes('VIDEO')),
     responsesPreviousResponseId: model.responsesPreviousResponseId ?? false,
     enabled: model.enabled,
     sortOrder: model.sortOrder
@@ -868,12 +887,13 @@ const effectiveProtocol = computed(() =>
 const inputOptions = computed(() =>
   effectiveProtocol.value === 'OPENAI_RESPONSES'
     ? (['IMAGE', 'AUDIO', 'VIDEO'] as const)
-    : (['IMAGE'] as const)
+    : (['IMAGE', 'VIDEO'] as const)
 );
 function toggleInput(capability: 'IMAGE' | 'AUDIO' | 'VIDEO', enabled: boolean) {
   const next = new Set(draft.inputCapabilities);
   if (enabled) next.add(capability);
   else next.delete(capability);
+  if (!next.has('VIDEO')) draft.responsesNativeVideo = false;
   draft.inputCapabilities = [...next];
 }
 function modelSaveBody(): Record<string, unknown> {
@@ -888,7 +908,7 @@ function modelSaveBody(): Record<string, unknown> {
     contextWindowTokens: draft.contextWindowTokens,
     maxOutputTokens: draft.maxOutputTokens,
     inputCapabilities: draft.inputCapabilities.filter(
-      (cap) => effectiveProtocol.value === 'OPENAI_RESPONSES' || cap === 'TEXT' || cap === 'IMAGE'
+      (cap) => effectiveProtocol.value === 'OPENAI_RESPONSES' || cap !== 'AUDIO'
     ),
     outputCapabilities: draft.outputCapabilities,
     reasoningEfforts: draft.reasoningEfforts,
@@ -902,6 +922,9 @@ function modelSaveBody(): Record<string, unknown> {
     ...(oauth && !grok ? { serviceTier: draft.serviceTier } : {}),
     hostedWebSearch: draft.hostedWebSearch,
     metadata: { useResourceUrl: draft.useResourceUrl },
+    ...(effectiveProtocol.value === 'OPENAI_RESPONSES' && draft.inputCapabilities.includes('VIDEO')
+      ? { responsesNativeVideo: draft.responsesNativeVideo }
+      : {}),
     responsesPreviousResponseId:
       draft.protocol === 'ANTHROPIC_MESSAGES' ? false : draft.responsesPreviousResponseId,
     enabled: draft.enabled,
@@ -2109,7 +2132,7 @@ onBeforeUnmount(() => {
             <MarOption :label="translate('marAgentModels.contextGcAuto')" value="auto" />
           </MarSelect>
         </MarFormItem>
-        <MarFormItem :label="translate('marAgentModels.inputTypes')">
+        <MarFormItem :label="translate('marAgentModels.inputTypes')" prop="inputCapabilities">
           <div class="model-input-types">
             <MarCheckbox :model-value="true" disabled>{{
               translate('marAgentModels.text')
@@ -2128,6 +2151,20 @@ onBeforeUnmount(() => {
                       : 'marAgentModels.video'
                 )
               }}</MarCheckbox
+            >
+            <MarCheckbox
+              v-if="
+                effectiveProtocol === 'OPENAI_RESPONSES' &&
+                draft.inputCapabilities.includes('VIDEO')
+              "
+              :model-value="draft.responsesNativeVideo"
+              @change="
+                (value) => {
+                  draft.responsesNativeVideo = Boolean(value);
+                  formRef?.clearValidate('inputCapabilities');
+                }
+              "
+              >{{ translate('marAgentModels.nativeVideo') }}</MarCheckbox
             >
           </div>
         </MarFormItem>

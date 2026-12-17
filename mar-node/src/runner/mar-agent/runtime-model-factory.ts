@@ -112,6 +112,13 @@ export class MarAgentRuntimeModelFactory {
             : {
                 responsesOptionalParameters: configuration.responsesOptionalParameters
               }),
+          ...(configuration.inputCapabilities.includes('VIDEO')
+            ? {
+                responsesNativeVideo:
+                  configuration.responsesNativeVideo ??
+                  configuration.protocol === 'OPENAI_RESPONSES'
+              }
+            : {}),
           responsesPreviousResponseId: configuration.responsesPreviousResponseId,
           ...(configuration.responsesConfigurationUpdates === undefined
             ? {}

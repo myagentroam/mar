@@ -1632,6 +1632,11 @@ function modelSummary(
     ...(model.responsesTransport === undefined
       ? {}
       : { responsesTransport: model.responsesTransport }),
+    ...(model.inputCapabilities.includes('VIDEO')
+      ? {
+          responsesNativeVideo: model.responsesNativeVideo ?? model.protocol === 'OPENAI_RESPONSES'
+        }
+      : {}),
     responsesPreviousResponseId: model.responsesPreviousResponseId,
     enabled: model.enabled,
     sortOrder: index

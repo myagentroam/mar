@@ -537,6 +537,7 @@ export function createSessionExecutionFactory(ports: {
             records: contextRecords,
             audio: mediaEnabled(selectedModel, 'audio_read'),
             video: mediaEnabled(selectedModel, 'video_read'),
+            localVideo: mediaEnabled(selectedModel, 'view_video'),
             persist: async (state) => {
               await withRecordProjection(() =>
                 store.append(sessionId, {
@@ -586,7 +587,7 @@ export function createSessionExecutionFactory(ports: {
         } = await initializeExecutionToolCatalog({
           host,
           context: catalogContext,
-          models: executionModels,
+          model: selectedModel,
           messages,
           supplemental: (names) =>
             extensionBaseTools?.(sessionId, { executionId })?.filter(

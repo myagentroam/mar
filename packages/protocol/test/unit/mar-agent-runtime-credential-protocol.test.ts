@@ -59,6 +59,25 @@ const ticket = {
   signature: 'a'.repeat(64)
 };
 
+it('requires IMAGE for local video and preserves implicit legacy Responses video', () => {
+  const { responsesTransport: _transport, ...base } = baseModel;
+  const runtime = {
+    ...base,
+    credential: { type: 'INLINE_API_KEY', value: 'key' },
+    inputCapabilities: ['TEXT', 'VIDEO'],
+    hostedWebSearch: false,
+    responsesPreviousResponseId: false
+  };
+  const messages = { ...runtime, protocol: 'ANTHROPIC_MESSAGES' };
+  const accepts = (input: unknown) =>
+    marAgentRuntimeModelConfigurationSchema.safeParse(input).success;
+  expect(accepts(messages)).toBe(false);
+  expect(accepts({ ...messages, inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO'] })).toBe(true);
+  expect(accepts({ ...messages, responsesNativeVideo: true })).toBe(false);
+  expect(accepts(runtime)).toBe(true);
+  expect(accepts({ ...runtime, responsesNativeVideo: false })).toBe(false);
+});
+
 describe('Hosted personal model projection', () => {
   it('preserves only an explicit trusted marker and ignores unknown extensions', () => {
     const runtime = { ...baseModel, credential: { type: 'INLINE_API_KEY', value: 'key' } };

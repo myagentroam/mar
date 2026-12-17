@@ -82,6 +82,14 @@ function parseCliModelCatalog(
 
   const externalCredentialModels = new Set<number>();
   const normalizedModels = input.models.map((model, index) => {
+    if (
+      isRecord(model) &&
+      model.protocol === 'OPENAI_RESPONSES' &&
+      model.responsesNativeVideo === undefined &&
+      Array.isArray(model.inputCapabilities) &&
+      model.inputCapabilities.includes('VIDEO')
+    )
+      model = { ...model, responsesNativeVideo: true };
     // Read existing catalogs without exposing the retired spelling in the SDK or new writes.
     if (isRecord(model) && model.contextGcMode === 'with_thought')
       model = { ...model, contextGcMode: 'auto' };

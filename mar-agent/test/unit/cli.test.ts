@@ -959,6 +959,7 @@ describe('maragent CLI', () => {
         '--responses-continuation',
         '--audio',
         '--video',
+        '--responses-native-video',
         '--api-key-stdin'
       ],
       'private-key\n',
@@ -975,6 +976,7 @@ describe('maragent CLI', () => {
           codeMode: true,
           contextGcMode: 'off',
           inputCapabilities: ['TEXT', 'AUDIO', 'VIDEO'],
+          responsesNativeVideo: true,
           responsesTransport: { transport: 'WEBSOCKET' },
           responsesPreviousResponseId: true
         })
@@ -984,6 +986,16 @@ describe('maragent CLI', () => {
     expect(JSON.parse(raw).models[0]).not.toHaveProperty('responsesEncoding');
     expect(JSON.parse(raw).models[0]).not.toHaveProperty('highDensityCompaction');
     const proxyCatalog = JSON.parse(raw);
+    // Old catalogs could enable images and video together before local sampling existed.
+    delete proxyCatalog.models[0].responsesNativeVideo;
+    proxyCatalog.models[0].inputCapabilities.push('IMAGE');
+    await writeFile(path, JSON.stringify(proxyCatalog));
+    await execute(
+      process.execPath,
+      ['dist/cli/main.js', '--home', home, 'models', 'edit', 'coding', '--name', 'Coding'],
+      { cwd: process.cwd() }
+    );
+    expect(JSON.parse(await readFile(path, 'utf8')).models[0].responsesNativeVideo).toBe(true);
     proxyCatalog.models[0].contextGcMode = 'with_thought';
     proxyCatalog.models[0].gcEnabled = false;
     proxyCatalog.models[0].socks5Url = 'socks5://fixture-user:fixture-password@proxy.invalid:1080';
@@ -1000,6 +1012,7 @@ describe('maragent CLI', () => {
         '--reasoning-efforts',
         'low',
         '--image',
+        '--no-responses-native-video',
         '--no-code-mode'
       ],
       { cwd: process.cwd() }
@@ -1013,6 +1026,7 @@ describe('maragent CLI', () => {
           codeMode: false,
           contextGcMode: 'auto',
           inputCapabilities: ['TEXT', 'IMAGE', 'AUDIO', 'VIDEO'],
+          responsesNativeVideo: false,
           socks5Url: proxyCatalog.models[0].socks5Url
         })
       ]

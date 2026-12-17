@@ -1164,7 +1164,11 @@ it('counts request-level images in a locked video prefix before saving a new rea
     },
     { persistMedia },
     's',
-    { protocol: 'OPENAI_RESPONSES', inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO'] }
+    {
+      protocol: 'OPENAI_RESPONSES',
+      responsesNativeVideo: true,
+      inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO']
+    }
   );
   const signal = new AbortController().signal;
   const binding = await media.execute('video_read', { action: 'bind', path: 'clip' }, signal);

@@ -561,12 +561,15 @@ describe('Model management component behavior', () => {
       await trigger(control(view, messages.protocol, 'MarSelect'), 'onChange', 'OPENAI_RESPONSES');
       const inputCheck = (key: string) =>
         view.findAll('MarCheckbox').find((node) => textContent(node).trim() === key);
-      for (const label of [messages.audio, messages.video, messages.image]) {
+      for (const label of [messages.image, messages.audio, messages.video]) {
         expect(inputCheck(label)?.props.modelValue).toBe(false);
         await trigger(inputCheck(label)!, 'onChange', true);
       }
       expect(inputCheck(messages.audio)?.props.modelValue).toBe(true);
       expect(inputCheck(messages.video)?.props.modelValue).toBe(true);
+      expect(inputCheck(messages.nativeVideo)?.props.modelValue).toBe(false);
+      await trigger(inputCheck(messages.nativeVideo)!, 'onChange', true);
+      expect(inputCheck(messages.nativeVideo)?.props.modelValue).toBe(true);
       await trigger(
         control(view, messages.transport, 'MarSelect'),
         'onUpdate:modelValue',
@@ -577,7 +580,8 @@ describe('Model management component behavior', () => {
         'onChange',
         'ANTHROPIC_MESSAGES'
       );
-      expect(inputCheck(messages.video)).toBeUndefined();
+      expect(inputCheck(messages.video)?.props.modelValue).toBe(true);
+      expect(inputCheck(messages.nativeVideo)).toBeUndefined();
       expect(inputCheck(messages.audio)).toBeUndefined();
       expect(control(view, messages.transport, 'MarSelect')).toBeUndefined();
       await trigger(control(view, messages.enabled, 'input'), 'onChange', {
@@ -614,7 +618,7 @@ describe('Model management component behavior', () => {
         contextWindowTokens: 256_000,
         maxOutputTokens: 32_000,
         protocol: 'ANTHROPIC_MESSAGES',
-        inputCapabilities: ['TEXT', 'IMAGE'],
+        inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO'],
         enabled: false,
         titleGeneration: true,
         codeMode: true,

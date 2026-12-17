@@ -31,6 +31,7 @@ describe('Node capability version reporting', () => {
         modelSocks5Proxy: true,
         resourceInput: true,
         mediaInput: true,
+        localVideoInput: true,
         serviceTiers: ['auto', 'default', 'flex', 'priority', 'fast', 'ultrafast']
       });
       expect(capabilities.workspaceDirectTransfer).toEqual({
@@ -250,6 +251,7 @@ describe('Node capability version reporting', () => {
           ...initial,
           durableExecutionInput: true,
           workSignals: 1,
+          systemStatus: { apiVersion: 1 },
           connectors: { apiVersion: 1, packages: [], unifiedExecution: true },
           automationExecution: {
             apiVersion: 1,

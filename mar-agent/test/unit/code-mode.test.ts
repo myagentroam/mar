@@ -824,7 +824,7 @@ HDOC_TEXT
       expect(tool.allowedCallers, tool.name).toEqual(
         controls.has(tool.name) ||
           legacyControls.has(tool.name) ||
-          ['audio_read', 'video_read'].includes(tool.name)
+          ['audio_read', 'video_read', 'view_video'].includes(tool.name)
           ? ['direct']
           : ['direct', 'programmatic']
       );
@@ -886,6 +886,7 @@ HDOC_TEXT
     expect(names).toEqual([
       'audio_read',
       'video_read',
+      'view_video',
       'run_code',
       'run_code_wait',
       'question',

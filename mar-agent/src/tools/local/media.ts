@@ -52,6 +52,71 @@ export const videoRead: ClientToolDefinition = {
     additionalProperties: false
   }
 };
+function localVideoDefinition(audio: boolean): ClientToolDefinition {
+  const dimension = { type: 'integer', minimum: 1 };
+  const dimensions = { width: dimension, height: dimension };
+  const offset = { type: 'integer', minimum: 0 };
+  return {
+    name: 'view_video',
+    allowedCallers: ['direct'],
+    parallelSafety: 'serial',
+    description:
+      'Inspect a local video by path. Use metadata for duration and dimensions, or read [startSeconds, endSeconds) in source time. Frame reads require frames.fps (max 64 frames per read). Preview long videos at low fps with a small frames.size. Revisit short intervals at higher fps or set frames.crop before resizing. ' +
+      (audio
+        ? 'Defaults to frames only. Request audio alone or alongside frames via modalities.'
+        : 'Visual samples only.'),
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action', 'path'],
+      properties: {
+        action: { type: 'string', enum: ['metadata', 'read'] },
+        path: text,
+        startSeconds: seconds,
+        endSeconds: seconds,
+        ...(audio
+          ? {
+              modalities: {
+                type: 'array',
+                items: { type: 'string', enum: ['frames', 'audio'] },
+                minItems: 1
+              }
+            }
+          : {}),
+        frames: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['fps'],
+          properties: {
+            fps: { type: 'number', exclusiveMinimum: 0 },
+            size: {
+              type: 'object',
+              additionalProperties: false,
+              properties: dimensions,
+              required: ['width', 'height']
+            },
+            crop: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { x: offset, y: offset, ...dimensions },
+              required: ['x', 'y', 'width', 'height']
+            }
+          }
+        }
+      }
+    }
+  };
+}
+export const viewVideo = localVideoDefinition(false);
+export const viewVideoWithAudio = localVideoDefinition(true);
+/** Input normalization uses the full definition; only model exposure narrows modalities. */
+export function projectVideoDefinition(
+  tool: ClientToolDefinition,
+  model: Parameters<typeof mediaEnabled>[0]
+) {
+  if (tool.name !== 'view_video') return tool;
+  return mediaEnabled(model, 'audio_read') ? viewVideoWithAudio : viewVideo;
+}
 const positive = z.number().int().positive();
 const size = z.object({ width: positive, height: positive });
 const audioInput = z
@@ -62,25 +127,33 @@ const audioInput = z
     endSeconds: z.number().positive().optional()
   })
   .refine((i) => !!i.path !== !!i.resourceId);
+const videoReadInput = z.object({
+  action: z.literal('read'),
+  videoId: z.string().min(1),
+  startSeconds: z.number().nonnegative(),
+  endSeconds: z.number().positive(),
+  modalities: z.array(z.enum(['frames', 'audio'])).nonempty(),
+  frames: z
+    .object({
+      fps: z.number().positive(),
+      size: size.nullish(),
+      crop: size
+        .extend({ x: z.number().int().nonnegative(), y: z.number().int().nonnegative() })
+        .nullish()
+    })
+    .nullish()
+});
 const videoInput = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bind'), path: z.string().min(1) }),
   z.object({ action: z.literal('metadata'), videoId: z.string().min(1) }),
-  z.object({
-    action: z.literal('read'),
-    videoId: z.string().min(1),
-    startSeconds: z.number().nonnegative(),
-    endSeconds: z.number().positive(),
-    modalities: z.array(z.enum(['frames', 'audio'])).nonempty(),
-    frames: z
-      .object({
-        fps: z.number().positive(),
-        size: size.nullish(),
-        crop: size
-          .extend({ x: z.number().int().nonnegative(), y: z.number().int().nonnegative() })
-          .nullish()
-      })
-      .nullish()
-  })
+  videoReadInput
+]);
+const pathInput = z.string().min(1);
+const viewInput = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('metadata'), path: pathInput }),
+  videoReadInput
+    .omit({ videoId: true })
+    .extend({ path: pathInput, modalities: videoReadInput.shape.modalities.default(['frames']) })
 ]);
 function invalid(text: string): never {
   throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', text);
@@ -92,7 +165,10 @@ export class ExecutionMedia {
     private host: HostMediaPort | undefined,
     private store: Pick<SessionStore, 'persistMedia' | 'readMedia'>,
     private sessionId: string,
-    private readonly model: Pick<AgentModelConfiguration, 'protocol' | 'inputCapabilities'>
+    private readonly model: Pick<
+      AgentModelConfiguration,
+      'protocol' | 'inputCapabilities' | 'responsesNativeVideo'
+    >
   ) {}
   #batch = { encoded: 0, decoded: 0 };
   startBatch(prefix?: import('../../model/contracts.js').ModelRequest) {
@@ -143,7 +219,7 @@ export class ExecutionMedia {
         media: [saved]
       };
     }
-    const parsed = videoInput.safeParse(args);
+    const parsed = name === 'view_video' ? viewInput.safeParse(args) : videoInput.safeParse(args);
     if (!parsed.success) invalid('Invalid video source or sampling request.');
     const input = parsed.data;
     if (input.action === 'bind') {
@@ -156,18 +232,32 @@ export class ExecutionMedia {
         media: [{ type: 'video_reference', videoId }]
       };
     }
-    const source = this.#videos.get(input.videoId);
+    if (
+      input.action === 'read' &&
+      input.modalities.includes('audio') &&
+      !mediaEnabled(this.model, 'audio_read')
+    )
+      invalid('Audio is disabled. Request frames only.');
+    const source =
+      'path' in input
+        ? await this.host.open({ path: input.path }, signal)
+        : this.#videos.get(input.videoId);
     if (!source) invalid('Video reference expired. Bind the file again.');
+    if (!source.width) invalid('No video track found.');
     const { width, height, durationSeconds, fps, hasAudio } = source;
     if (input.action === 'metadata')
       return {
         content: `${durationSeconds}s, ${width}×${height}, ${fps} fps, audio: ${hasAudio}`,
-        media: [{ type: 'video_metadata', width, height, durationSeconds, fps, hasAudio }]
+        ...(name === 'video_read'
+          ? {
+              media: [
+                { type: 'video_metadata' as const, width, height, durationSeconds, fps, hasAudio }
+              ]
+            }
+          : {})
       };
     const wantFrames = input.modalities.includes('frames'),
       audio = hasAudio && input.modalities.includes('audio');
-    if (audio && !mediaEnabled(this.model, 'audio_read'))
-      invalid('Audio is disabled. Request frames only.');
     if (!audio && !wantFrames) invalid('No audio available.');
     if (wantFrames && !input.frames) invalid('Specify a frame rate.');
     const { startSeconds } = input,
@@ -202,7 +292,7 @@ export function runMedia(name: MediaToolName, args: unknown, ctx: ToolRuntimeCon
     throw new AgentError('MAR_AGENT_TOOL_NOT_AVAILABLE', 'Media tool is unavailable.');
   if (
     ctx.outputsOnly &&
-    (name === 'audio_read' || (args as { action?: string })?.action === 'bind')
+    (name !== 'video_read' || (args as { action?: string })?.action === 'bind')
   )
     invalid('Request this observation separately from native video reads.');
   return ctx.media.execute(name, args, ctx.signal);

@@ -1128,6 +1128,12 @@ for (const english of [false, true]) {
       await dialog.getByText(name, { exact: true }).click();
       await expect(control).toBeChecked();
     }
+    const nativeLabel = english ? 'Use OpenAI native video tools' : '使用 OpenAI 原生视频工具';
+    const native = dialog.getByRole('checkbox', { name: nativeLabel, exact: true });
+    await expect(native).not.toBeChecked();
+    await native.focus();
+    await native.press('Space');
+    await expect(native).toBeChecked();
     const customUrl = 'https://gateway.example/custom';
     const apiKey = 'inline-test-key';
     await urlField.fill(customUrl);
@@ -1166,8 +1172,11 @@ for (const english of [false, true]) {
 
     await selectModelProtocol(page, dialog, strings, 'Anthropic Messages');
     await expect(urlField).toHaveValue(customUrl);
-    for (const name of mediaLabels)
-      await expect(dialog.getByText(name, { exact: true })).toHaveCount(0);
+    await expect(native).toHaveCount(0);
+    await expect(dialog.getByText(mediaLabels[0]!, { exact: true })).toHaveCount(0);
+    await expect(
+      dialog.getByRole('checkbox', { name: mediaLabels[1]!, exact: true })
+    ).toBeChecked();
     await selectModelProtocol(page, dialog, strings, 'ChatGPT');
     await expect(urlField).toHaveCount(0);
     for (const name of mediaLabels)
@@ -1195,7 +1204,7 @@ for (const english of [false, true]) {
       modelId: 'switch-model-id',
       contextWindowTokens: 262_144,
       maxOutputTokens: 32_768,
-      inputCapabilities: ['TEXT', 'IMAGE'],
+      inputCapabilities: ['TEXT', 'VIDEO', 'IMAGE'],
       defaultReasoningEffort: 'high',
       reasoningEfforts: ['high'],
       titleGeneration: true,

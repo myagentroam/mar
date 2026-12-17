@@ -1,3 +1,4 @@
+import type { ModelMessage, ModelContentPart } from './contracts.js';
 /** Media is attached to the original input/result, never duplicated as a user turn. */
 export interface MediaBytes {
   resourceInputVersion?: 1;
@@ -48,4 +49,26 @@ export async function mapMediaBytes(
     const { dataBase64: _discard, ...ref } = part;
     return { ...ref, ...(await map(part, internal)) } as T;
   }
+}
+
+/** Expand only at the wire boundary: storage and GC keep a single sampled observation. */
+export function localVideoResult(message: ModelMessage): ModelMessage {
+  if (message.role !== 'tool' || message.name !== 'view_video') return message;
+  const clip = message.media?.[0];
+  if (clip?.type !== 'video_segment') return message;
+  const content = `Video [${clip.startSeconds}, ${clip.endSeconds})s. Source timestamps in seconds. ${clip.audio ? `Audio starts at ${clip.audio.startSeconds}s.` : 'No audio included.'}`;
+  const contentParts: ModelContentPart[] = [{ type: 'text', text: content }];
+  for (const frame of clip.frames) {
+    contentParts.push(
+      { type: 'text', text: `Frame at ${frame.timestampSeconds}s:` },
+      { type: 'image', image: frame }
+    );
+  }
+  const { textBlocks: _blocks, ...rest } = message;
+  return {
+    ...rest,
+    content,
+    contentParts,
+    media: clip.audio ? [{ type: 'audio', audio: clip.audio }] : []
+  };
 }

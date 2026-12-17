@@ -104,6 +104,7 @@ export const marAgentRuntimeCredentialCapabilitySchema = z.object({
   conversationModels: z.boolean().optional(),
   resourceInput: z.boolean().optional(),
   mediaInput: z.boolean().optional(),
+  localVideoInput: z.boolean().optional(),
   httpVersions: z
     .array(runtimeCredentialHttpVersionSchema)
     .min(1)
@@ -953,6 +954,7 @@ const marAgentModelShape = {
   serviceTier: marAgentResponsesServiceTierSchema.optional(),
   hostedWebSearch: z.boolean(),
   responsesTransport: marAgentResponsesTransportSchema.optional(),
+  responsesNativeVideo: z.boolean().optional(),
   responsesPreviousResponseId: z.boolean().default(false),
   enabled: z.boolean()
 } as const;
@@ -982,6 +984,17 @@ function refineMarAgentModel<T extends z.AnyZodObject>(schema: T) {
         code: 'custom',
         message: 'Responses transport requires OpenAI Responses'
       });
+    if (
+      value.responsesNativeVideo &&
+      (value.protocol !== 'OPENAI_RESPONSES' || !value.inputCapabilities.includes('VIDEO'))
+    )
+      context.addIssue({ code: 'custom', message: 'Native video requires Responses and VIDEO' });
+    if (
+      (value.protocol !== 'OPENAI_RESPONSES' || value.responsesNativeVideo === false) &&
+      value.inputCapabilities.includes('VIDEO') &&
+      !value.inputCapabilities.includes('IMAGE')
+    )
+      context.addIssue({ code: 'custom', message: 'Local video requires IMAGE' });
     if (value.protocol !== 'OPENAI_RESPONSES' && value.responsesPreviousResponseId)
       context.addIssue({ code: 'custom', message: 'Responses continuation requires Responses' });
     if (value.protocol !== 'OPENAI_RESPONSES' && value.serviceTier !== undefined)
@@ -1044,6 +1057,7 @@ export interface MarAgentModelSummary {
   serviceTier?: MarAgentResponsesServiceTier;
   hostedWebSearch: boolean;
   responsesTransport?: MarAgentResponsesTransport;
+  responsesNativeVideo?: boolean;
   responsesPreviousResponseId?: boolean;
   enabled: boolean;
   sortOrder: number;

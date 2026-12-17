@@ -34,7 +34,7 @@ Usage:
   maragent run <prompt> [--permission-mode auto|full-access] [--reasoning-effort EFFORT] [--format text|json|stream-json] [--auto-title|--no-auto-title] [--codex-auth-file PATH]
   maragent resume [sessionId] [--reasoning-effort EFFORT] [--codex-auth-file PATH]
   maragent sessions list|delete <sessionId>
-  maragent models list|add|edit|remove|test [id] [--default-reasoning-effort EFFORT] [--conversation-model|--no-conversation-model] [--subagent-model|--no-subagent-model] [--code-mode|--no-code-mode] [--fast-mode|--no-fast-mode] [--codex-auth-file PATH]
+  maragent models list|add|edit|remove|test [id] [--default-reasoning-effort EFFORT] [--conversation-model|--no-conversation-model] [--subagent-model|--no-subagent-model] [--code-mode|--no-code-mode] [--fast-mode|--no-fast-mode] [--image] [--audio] [--video] [--responses-native-video|--no-responses-native-video] [--codex-auth-file PATH]
 `;
 
 function takeOption(arguments_: string[], name: string) {
@@ -171,6 +171,10 @@ async function modelsCommand(
     ) ?? 'api-key';
   if (credential !== 'api-key' && credential !== 'codex-auth-file')
     throw new AgentError('MAR_AGENT_CLI_ARGUMENT_INVALID', '--credential is invalid.');
+  const nativeVideoDefault =
+    protocol === 'OPENAI_RESPONSES' &&
+    !arguments_.includes('--no-video') &&
+    existing?.responsesNativeVideo === true;
   const hasFastModeOption =
     arguments_.includes('--fast-mode') || arguments_.includes('--no-fast-mode');
   const fastMode = booleanFlag(
@@ -273,6 +277,12 @@ async function modelsCommand(
       existing?.hostedWebSearch ?? false
     ),
     ...(responsesTransport === undefined ? {} : { responsesTransport }),
+    responsesNativeVideo: booleanFlag(
+      arguments_,
+      '--responses-native-video',
+      '--no-responses-native-video',
+      nativeVideoDefault
+    ),
     responsesPreviousResponseId: booleanFlag(
       arguments_,
       '--responses-continuation',

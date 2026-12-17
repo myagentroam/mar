@@ -42,6 +42,7 @@ const CHATGPT_BASE_URL = 'https://api.openai.com/v1';
 
 type ModelSettingsV1 = z.infer<typeof responses> | z.infer<typeof anthropic>;
 export type ModelSettings = ModelSettingsV1 & {
+  responsesNativeVideo?: boolean;
   contextGcMode?: MarAgentModelSummary['contextGcMode'];
   unifiedCompact?: boolean;
   socks5Url?: string;
@@ -100,7 +101,13 @@ export function parseModelSettings(
 ): ModelSettings {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
-  const { contextGcMode, unifiedCompact, socks5Url, ...legacy } = value as Record<string, unknown>;
+  const { responsesNativeVideo, contextGcMode, unifiedCompact, socks5Url, ...legacy } =
+    value as Record<string, unknown>;
+  if (
+    responsesNativeVideo !== undefined &&
+    (protocol !== 'OPENAI_RESPONSES' || typeof responsesNativeVideo !== 'boolean')
+  )
+    throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
   if (unifiedCompact !== undefined && typeof unifiedCompact !== 'boolean')
     throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
   const proxy = modelSocks5UrlSchema.optional().safeParse(socks5Url);
@@ -108,6 +115,7 @@ export function parseModelSettings(
   if (!proxy.success || !mode.success) throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
   return {
     ...parseModelSettingsV1(protocol, legacy),
+    ...(responsesNativeVideo === undefined ? {} : { responsesNativeVideo }),
     ...(mode.data === undefined ? {} : { contextGcMode: mode.data }),
     ...(unifiedCompact === undefined ? {} : { unifiedCompact }),
     ...(proxy.data === undefined ? {} : { socks5Url: proxy.data })
@@ -136,6 +144,7 @@ export function modelSettingsFromInput(model: {
   hostedWebSearch: boolean;
   serviceTier?: MarAgentModelSummary['serviceTier'] | undefined;
   responsesTransport?: MarAgentModelSummary['responsesTransport'] | undefined;
+  responsesNativeVideo?: boolean | undefined;
   responsesPreviousResponseId?: boolean | undefined;
   contextGcMode?: MarAgentModelSummary['contextGcMode'];
   unifiedCompact?: boolean | undefined;
@@ -147,6 +156,7 @@ export function modelSettingsFromInput(model: {
       model.hostedWebSearch ||
       model.serviceTier !== undefined ||
       model.responsesTransport !== undefined ||
+      model.responsesNativeVideo ||
       model.responsesPreviousResponseId
     )
       throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
@@ -167,6 +177,9 @@ export function modelSettingsFromInput(model: {
     ...(model.responsesTransport === undefined
       ? {}
       : { responsesTransport: model.responsesTransport }),
+    ...(model.responsesNativeVideo === undefined
+      ? {}
+      : { responsesNativeVideo: model.responsesNativeVideo }),
     responsesPreviousResponseId: model.responsesPreviousResponseId ?? false
   });
 }
