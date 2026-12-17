@@ -17,6 +17,12 @@ import {
   trigger
 } from './support/component-renderer.js';
 
+// The in-memory host supports lifecycle transitions, not browser CSS classes.
+vi.mock('vue', async (importOriginal) => {
+  const vue = await importOriginal<typeof import('vue')>();
+  return { ...vue, Transition: vue.BaseTransition };
+});
+
 vi.mock('../../src/service/message-feedback-service.js', () => ({ showMessage: vi.fn() }));
 
 function deferred() {
@@ -454,6 +460,11 @@ describe('Hosted history selection during initial opening', () => {
     try {
       await trigger(f.view.findAll('article')[0]!, 'onMouseenter');
       const items = f.view.findAll('button').filter((item) => item.props.role === 'menuitem');
+      expect(
+        items.some((item) =>
+          textContent(item).includes(translate('generated.automation.chatTitle'))
+        )
+      ).toBe(true);
       const deleteItem = items.find((item) => /delete|删除/iu.test(textContent(item)));
       expect(deleteItem).toBeDefined();
       expect(deleteItem!.props.class).toBe('mar-ui-dropdown-item mar-ui-dropdown-item--divided');

@@ -1,3 +1,4 @@
+export * from './personal-agent.js';
 import { memorySettlementSchema } from './memory.js';
 export * from './memory.js';
 import { runtimeCredentialTicketSchema } from './runtime-credential-ticket.js';
@@ -484,6 +485,7 @@ export const nodeCapabilitiesSchema = z
     terminalDirect: terminalDirectCapabilitySchema.optional(),
     browser: browserCapabilitySchema.optional(),
     browserSettings: z.literal(true).optional(),
+    workSignals: z.literal(1).optional(),
     durableExecutionInput: z.literal(true).optional(),
     remoteDesktop: remoteDesktopCapabilitySchema.optional(),
     sessionAside: sessionAsideCapabilitySchema.optional(),
@@ -997,6 +999,7 @@ export const marAgentNodeModelSummarySchema = refineMarAgentModel(
   z
     .object({
       ...marAgentModelSummaryShape,
+      hostedPersonal: z.literal(true).optional(),
       contextGcMode: runtimeContextGcModeSchema.optional(),
       access: z.never().optional(),
       apiKey: z.never().optional(),
@@ -1050,12 +1053,14 @@ export interface MarAgentModelSummary {
   ownership?: ResourceOwnership;
 }
 export type MarAgentNodeModelSummary = Omit<MarAgentModelSummary, 'access' | 'contextGcMode'> & {
+  hostedPersonal?: true;
   contextGcMode?: RuntimeContextGcMode;
 };
 export const marAgentRuntimeModelConfigurationSchema = refineMarAgentModel(
   z
     .object({
       ...marAgentModelShape,
+      hostedPersonal: z.literal(true).optional(),
       contextGcMode: runtimeContextGcModeSchema.optional(),
       baseUrl: z.string().url().max(2048),
       useResourceUrl: z.boolean().default(false),
@@ -2391,6 +2396,27 @@ const todoListItemSchema = conversationItemBaseSchema.extend({
     )
   })
 });
+const protocolIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/);
+export const conversationApprovalDecisionSchema = z.strictObject({
+  conversationId: protocolIdSchema,
+  runId: protocolIdSchema,
+  approvalId: protocolIdSchema,
+  decision: z.enum(['APPROVED', 'REJECTED'])
+});
+const toolApprovalItemSchema = conversationItemBaseSchema.extend({
+  kind: z.literal('approval_request'),
+  payload: z.object({
+    approvalId: protocolIdSchema,
+    approvalStatus: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'EXPIRED', 'WITHDRAWN']),
+    expiresAt: z.number().nonnegative().int(),
+    approval: z.object({
+      toolName: z.string(),
+      reason: z.string(),
+      input: z.unknown(),
+      source: z.unknown()
+    })
+  })
+});
 const approvalItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('approval'),
   payload: z.object({
@@ -2876,6 +2902,7 @@ export const conversationItemSchema = z.discriminatedUnion('kind', [
   commandExecutionItemSchema,
   fileChangeItemSchema,
   approvalItemSchema,
+  toolApprovalItemSchema,
   userInputRequestItemSchema,
   contextCompactionItemSchema,
   warningItemSchema,
@@ -2917,7 +2944,6 @@ export const conversationTurnSchema = z.object({
 });
 export type ConversationTurn = z.infer<typeof conversationTurnSchema>;
 
-const protocolIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/);
 const stableStorageKeySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{7,159}$/);
 const contentHashSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const conversationRelativePathSchema = z
@@ -3305,22 +3331,21 @@ export const conversationManifestSchema = conversationBaseObjectSchema
   });
 export type ConversationManifest = z.infer<typeof conversationManifestSchema>;
 
-export const conversationFileProjectionSchema = z
-  .object({
-    id: protocolIdSchema,
-    conversationId: protocolIdSchema,
-    category: z.enum(['FILE', 'ATTACHMENT', 'UPLOAD', 'OUTPUT']),
-    relativePath: conversationRelativePathSchema,
-    displayName: z.string().trim().min(1).max(512),
-    mimeType: z.string().trim().min(1).max(255),
-    size: z.number().int().nonnegative(),
-    source: z.enum(['USER', 'AGENT', 'SYSTEM']).optional(),
-    turnId: protocolIdSchema.optional(),
-    itemId: protocolIdSchema.optional(),
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
-  })
-  .strict();
+export const conversationFileProjectionSchema = z.object({
+  deleteRevision: protocolIdSchema.optional(),
+  id: protocolIdSchema,
+  conversationId: protocolIdSchema,
+  category: z.enum(['FILE', 'ATTACHMENT', 'UPLOAD', 'OUTPUT']),
+  relativePath: conversationRelativePathSchema,
+  displayName: z.string().trim().min(1).max(512),
+  mimeType: z.string().trim().min(1).max(255),
+  size: z.number().int().nonnegative(),
+  source: z.enum(['USER', 'AGENT', 'SYSTEM']).optional(),
+  turnId: protocolIdSchema.optional(),
+  itemId: protocolIdSchema.optional(),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative()
+});
 export type ConversationFileProjection = z.infer<typeof conversationFileProjectionSchema>;
 
 function makeConversationSnapshot<
@@ -3428,6 +3453,29 @@ export const conversationSchema = conversationRuntimeSummarySchema
   })
   .extend(directoryFields);
 export type Conversation = z.infer<typeof conversationSchema>;
+const pinTarget = z.object({ nodeId: protocolIdSchema, id: protocolIdSchema }).strict();
+const pinPosition = z.enum(['before', 'after']);
+export const conversationPinMoveSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('project'),
+      source: protocolIdSchema,
+      target: protocolIdSchema,
+      position: pinPosition
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('conversation'),
+      projectId: directoryFields.projectId,
+      source: pinTarget,
+      target: pinTarget,
+      position: pinPosition
+    })
+    .strict()
+]);
+export type ConversationPinMove = z.infer<typeof conversationPinMoveSchema>;
+
 export const conversationProjectSchema = z
   .object({
     id: protocolIdSchema,
@@ -3453,6 +3501,24 @@ export const conversationLocationSchema = z
   })
   .strict();
 export type ConversationLocation = z.infer<typeof conversationLocationSchema>;
+export const personalAgentTargetSchema = z
+  .object({ nodeId: protocolIdSchema, conversationId: protocolIdSchema })
+  .strict();
+export const personalAgentChangeSchema = z
+  .object({
+    revision: z.number().int().nonnegative().safe(),
+    target: personalAgentTargetSchema.nullable()
+  })
+  .strict();
+export const personalAgentBindingSchema = z
+  .object({
+    revision: personalAgentChangeSchema.shape.revision,
+    bound: z.boolean(),
+    item: conversationSchema.nullable()
+  })
+  .strict();
+export type PersonalAgentChange = z.infer<typeof personalAgentChangeSchema>;
+export type PersonalAgentBinding = z.infer<typeof personalAgentBindingSchema>;
 export const conversationDirectoryMessageSchema = z
   .object({
     type: z.literal('conversation.directory'),
@@ -3758,7 +3824,9 @@ export const conversationFileStreamInputSchema = conversationFileTargetInputSche
   .strict();
 export type ConversationFileStreamInput = z.infer<typeof conversationFileStreamInputSchema>;
 
-export const conversationFileDeleteInputSchema = conversationFileTargetInputSchema;
+export const conversationFileDeleteInputSchema = conversationFileTargetInputSchema.extend({
+  expectedRevision: protocolIdSchema
+});
 export type ConversationFileDeleteInput = z.infer<typeof conversationFileDeleteInputSchema>;
 
 export const conversationFileDeleteResultSchema = z
@@ -4463,6 +4531,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'workspace.unwatch',
   'session.unwatch',
   'session.metadata.update',
+  'session.work.subscribe',
   'session.cli.context',
   'session.graph',
   'session.goal.get',
@@ -4559,6 +4628,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'conversation.runtime.message',
   'conversation.runtime.rollback',
   'conversation.runtime.interrupt',
+  'conversation.runtime.approval',
   'conversation.runtime.config.update',
   'conversation.runtime.template.switch',
   'conversation.runtime.image.read',
@@ -4635,6 +4705,17 @@ export const httpErrorResponseSchema = z
   .strict();
 export type HttpErrorResponse = z.infer<typeof httpErrorResponseSchema>;
 
+// Neither branch may silently discard a conflicting acknowledgement.
+export const personalAgentResponseSchema = z.union([
+  z.object({ result: z.record(z.unknown()), error: z.never().optional() }),
+  z.object({
+    result: z.never().optional(),
+    error: publicErrorSchema
+      .strip()
+      .extend({ upstreamRequestId: z.string().min(1).max(128).optional() })
+  })
+]);
+
 const ERROR_SUBJECT_WORDS: Readonly<Record<string, string>> = {
   API: 'API',
   APP: 'app',
@@ -4707,6 +4788,10 @@ const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'This native session is currently active in another client. Try again later.',
   RUNNER_RESUME_FAILED: 'The native session could not be activated. Try again later.',
   MESSAGE_SEND_CANCELLED: 'The message was stopped before it was saved.',
+  APPROVAL_DECISION_OUTCOME_UNKNOWN:
+    'The approval decision could not be confirmed. Check work history instead of retrying.',
+  REMOTE_OPERATION_OUTCOME_UNKNOWN:
+    'The remote operation could not be confirmed. Check the target before retrying.',
   MESSAGE_INPUT_NOT_CONFIRMED:
     'Could not confirm whether the message was saved. Check the conversation before resending.',
   SESSION_ACTIVATION_REQUIRED: 'Send a regular message before using this session command.',
@@ -4933,6 +5018,7 @@ export const nodeErrorSchema = z.object({
     'CONVERSATION_PROJECT_NOT_FOUND',
     'CONVERSATION_PROJECT_NAME_CONFLICT',
     'CONVERSATION_CREATE_INTENT_CONFLICT',
+    'PERSONAL_AGENT_REVISION_CONFLICT',
     'CONVERSATION_CHANGE_VERSION_GAP',
     'CONVERSATION_NOT_AUTHORIZED',
     'CONVERSATION_UPGRADE_FAILED',

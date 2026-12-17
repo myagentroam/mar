@@ -6,7 +6,7 @@ import {
   type ConversationRuntimeSnapshot,
   type MarAgentRuntimeModelConfiguration
 } from '@myagentroam/protocol';
-import type { CurrentUserSession } from './session.js';
+
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 import type { ConversationNodeControl } from './conversation-contracts.js';
 import type { ConversationTemplateService } from './conversation-template-service.js';
@@ -21,7 +21,9 @@ export interface ConversationProcessResources {
   readonly personalEnvironment?: (userId: number) => Promise<Readonly<Record<string, string>>>;
   readonly git?: Pick<PersonalGitService, 'getRuntime'>;
 }
-interface ConversationContextDependencies extends ConversationProcessResources {
+export interface ConversationContextDependencies extends ConversationProcessResources {
+  readonly personalAgentRevision?: import('./personal-agent-service.js').PersonalAgentService['revision'];
+  readonly prepareMemory?: import('./memory/memory-runtime.js').MemoryRuntime['prepare'];
   readonly searchBackendAvailable?: () => boolean;
   readonly conversationInstructions?: (userId: number) => Promise<string>;
   readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
@@ -75,9 +77,9 @@ export async function conversationOwnerSnapshot(
 }
 
 /** Resolve the current owner and template grant without preparing execution credentials. */
-async function authorizeConversationBinding(
+export async function authorizeConversationBinding(
   input: ConversationContextDependencies,
-  actor: CurrentUserSession,
+  actor: UserNodeAuthorization,
   identifiers: { readonly nodeId: string; readonly conversationId: string }
 ): Promise<AuthorizedConversationBinding> {
   const probe = await conversationOwnerSnapshot(input.nodeControl, actor, identifiers);
@@ -102,7 +104,7 @@ async function authorizeConversationBinding(
 
 async function readBoundConversationSnapshot(
   nodeControl: ConversationContextDependencies['nodeControl'],
-  actor: CurrentUserSession,
+  actor: UserNodeAuthorization,
   { probe, template }: AuthorizedConversationBinding,
   preparedExecution: PreparedExecution
 ): Promise<ConversationRuntimeSnapshot> {
@@ -140,7 +142,7 @@ async function readBoundConversationSnapshot(
 
 export async function authorizeExistingConversation(
   input: ConversationContextDependencies,
-  actor: CurrentUserSession,
+  actor: UserNodeAuthorization,
   identifiers: { readonly nodeId: string; readonly conversationId: string }
 ): Promise<ExistingConversationAuthorization> {
   const binding = await authorizeConversationBinding(input, actor, identifiers);
@@ -160,11 +162,11 @@ export async function authorizeExistingConversation(
 
 export async function prepareConversationMessageContext(
   input: ConversationContextDependencies,
-  actor: CurrentUserSession,
+  actor: UserNodeAuthorization,
   identifiers: { readonly nodeId: string; readonly conversationId: string },
   modelId: string | undefined
 ) {
-  const { conversation, runtime } = await prepareConversationSessionContext(
+  const { conversation, runtime, template } = await prepareConversationSessionContext(
     input,
     actor,
     identifiers,
@@ -191,15 +193,27 @@ export async function prepareConversationMessageContext(
       intelligentUi
     };
   }
-  return {
-    templateId: conversation.templateId,
-    preparedExecution
-  };
+  // Bind last: a role change invalidates earlier memory progress, but a cursor created
+  // after unbinding must never be paired with the previous assistant's tool grant.
+  const memory = await input.prepareMemory?.(actor.userId, identifiers).catch(() => undefined);
+  const personalAgentRevision = await input.personalAgentRevision?.(actor.userId, identifiers);
+  if (personalAgentRevision !== undefined)
+    preparedExecution.dispatchHints = { ...preparedExecution.dispatchHints, personalAgentRevision };
+  if (memory) {
+    const { consumedMemoryVersion, ...snapshot } = memory;
+    preparedExecution.memory = snapshot;
+    if (consumedMemoryVersion !== undefined)
+      preparedExecution.dispatchHints = {
+        ...preparedExecution.dispatchHints,
+        consumedMemoryVersion
+      };
+  }
+  return { templateId: conversation.templateId, available: template.available, preparedExecution };
 }
 
 export async function prepareConversationWatchContext(
   input: ConversationContextDependencies,
-  actor: CurrentUserSession,
+  actor: UserNodeAuthorization,
   identifiers: { readonly nodeId: string; readonly conversationId: string }
 ) {
   const { conversation, runtime } = await prepareConversationSessionContext(
@@ -215,7 +229,7 @@ export async function prepareConversationWatchContext(
 
 async function prepareConversationSessionContext(
   input: ConversationContextDependencies,
-  actor: CurrentUserSession,
+  actor: UserNodeAuthorization,
   identifiers: { readonly nodeId: string; readonly conversationId: string },
   includeConnectors = false
 ) {
@@ -234,12 +248,12 @@ async function prepareConversationSessionContext(
     conversation.sessionId,
     includeConnectors
   );
-  return { conversation, runtime };
+  return { conversation, runtime, template: binding.template };
 }
 
 async function prepareConversationModels(
   input: ConversationContextDependencies,
-  actor: CurrentUserSession,
+  actor: UserNodeAuthorization,
   binding: AuthorizedConversationBinding,
   sessionId?: string,
   includeConnectors = false
@@ -316,7 +330,7 @@ export async function conversationRuntimeModels(input: {
       nodeId: input.nodeId,
       workspaceId: input.workspaceId,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
-      ...(input.scene === undefined ? {} : { scene: input.scene }),
+      scene: 'HOSTED',
       // Only a bound message can prepare conversation connectors. Creation, switching and Watch are catalog operations.
       connectorsEnabled: input.scene === 'HOSTED',
       ...(input.connectorIds === undefined ? {} : { connectorIds: input.connectorIds }),

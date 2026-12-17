@@ -60,6 +60,7 @@ const SESSION_TARGETS = new Set([
   'session.tool-resource.read',
   'session.goal.get',
   'session.graph',
+  'session.work.subscribe',
   'session.cli.context'
 ]);
 const RUN_TARGETS = new Set([

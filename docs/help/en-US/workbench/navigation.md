@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -9,11 +9,11 @@ To work on a project, open **Work**, expand a Node in the left sidebar, and sele
 
 When you reopen the workbench in the same browser with the same account, it returns to the last mode you used: **Work** or **Chat**. Visiting **Admin**, **Settings**, or **Automations** does not change that preference. Links to specific pages take priority.
 
-**Choose an entry by task:** select a Workspace from the Work resource tree; open a session in that Workspace to continue work; use **Sessions & notifications** for recent sessions and notifications; or choose **Automations** for schedules and execution records. In **My automations**, **Task scope** switches between **Only mine** and **All visible** (limited to tasks you can access). When creating an automation, choose its run target explicitly; the active Workspace is not assumed.
+**Choose an entry by task:** select a Workspace from the Work resource tree; open a session in that Workspace to continue work; use **Sessions & notifications** for recent runs and notifications; or choose **Automations** for schedules and execution records. In **My automations**, **Task scope** switches between **Only mine** and **All visible** (limited to tasks you can access). When creating an automation, choose its run target explicitly; the active Workspace is not assumed.
 
 On mobile, tap the logo and choose **Automations** to enter **My automations**, then tap the button beside the title to open the category menu. Switching between Work, Chat, and Automations does not automatically open a drawer. Refreshing the Automations page returns to **My automations**. Selecting a session from **Sessions & notifications** switches to Work or Chat; a notification linked to a scheduled execution still opens that record. Browser Back first closes an open secondary menu without also leaving Automations. See [Automations](sessions.md#automations).
 
-The **Sessions & notifications** icon beside the logo opens one panel for Recent Sessions and Notifications. Its upper-right number counts unread notifications; its lower-right dot indicates a main Workspace session or a chat that is running or stopping. These indicators are independent, and there is no separate bell in the upper-right corner. When opened, the panel starts on Notifications if there are unread items, or Recent Sessions otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to open it; click or tap again, repeat the shortcut, click outside, or press `Esc` to close. Hovering does not open or close it on desktop or mobile. See [Reading conversations](conversation.md) for colors, retention, and ordering.
+The **Sessions & notifications** icon beside the logo opens one panel for Recent Runs and Notifications. Its upper-right number counts unread notifications; its lower-right dot indicates a main Workspace session or a chat that is running or stopping. These indicators are independent, and there is no separate bell in the upper-right corner. When opened, the panel starts on Notifications if there are unread items, or Recent Runs otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to open it; click or tap again, repeat the shortcut, click outside, or press `Esc` to close. Hovering does not open or close it on desktop or mobile. See [Reading conversations](conversation.md) for colors, retention, and ordering.
 
 On desktop, select the info icon in the lower-left corner to view Web performance diagnostics for the current page. Click outside to close the panel; use its copy action to copy detailed diagnostics. On mobile, tap the MyAgentRoam logo in the upper-left corner to open the brand menu. Select **version vX.X.X** to reload the page, **Web performance** for diagnostics, or **Help** (when available) to open the docs in a new tab.
 

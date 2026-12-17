@@ -104,6 +104,7 @@ export function domainErrorStatus(code: string): number {
         code === 'CONVERSATION_QUOTA_EXCEEDED' ||
         code === 'CONVERSATION_STATE_INVALID' ||
         code === 'CONVERSATION_PROJECT_NAME_CONFLICT' ||
+        code === 'PERSONAL_AGENT_REVISION_CONFLICT' ||
         code === 'CONVERSATION_CREATE_INTENT_CONFLICT' ||
         code === 'CONVERSATION_CHANGE_VERSION_GAP' ||
         code === 'CONVERSATION_TEMPLATE_CONFLICT' ||

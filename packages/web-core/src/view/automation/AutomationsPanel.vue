@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isConversationAutomationScope } from '@myagentroam/protocol';
 import {
   computed,
   nextTick,
@@ -76,10 +77,16 @@ const sessionContext = computed(() => (props.section === 'history' ? undefined :
 const sessionScope = computed(() => sessionContext.value?.scope);
 // A fixed session includes all its authorized tasks regardless of the global ownership filter.
 const mineOnly = computed(() => !sessionScope.value && props.ownership !== 'all');
-const title = computed(() => msg(sessionContext.value ? 'sessionTitle' : props.section));
+const chatScope = computed(() =>
+  isConversationAutomationScope(sessionScope.value?.workspaceId ?? '')
+);
+const canCreateChat = ref(false);
+const title = computed(() =>
+  msg(chatScope.value ? 'chatTitle' : sessionContext.value ? 'sessionTitle' : props.section)
+);
 const summary = computed(() =>
   sessionContext.value
-    ? msg('currentSession', { name: sessionContext.value.title })
+    ? msg(chatScope.value ? 'currentChat' : 'currentSession', { name: sessionContext.value.title })
     : msg(
         props.section === 'history'
           ? 'historySummary'
@@ -97,8 +104,10 @@ const nodes = computed(() => {
   const confirmed = sessionNodes.value;
   return confirmed?.scope === scope ? confirmed.nodes : undefined;
 });
-const canCreate = computed(
-  () => nodes.value?.some((node) => node.connected && node.supported !== false) === true
+const canCreate = computed(() =>
+  chatScope.value
+    ? !!nodes.value && canCreateChat.value
+    : nodes.value?.some((node) => node.connected && node.supported !== false) === true
 );
 const workspace = shallowRef<AutomationScope>();
 const workspaces = shallowRef<AutomationWorkspaceOption[]>([]);
@@ -182,6 +191,7 @@ async function load(next: number, reset = false, incremental = props.mobile === 
       const seen = new Set(tasks.value.map(identity));
       tasks.value = [...tasks.value, ...result.items.filter((task) => !seen.has(identity(task)))];
     } else tasks.value = result.items;
+    canCreateChat.value = result.canCreateConversation === true;
     if (fixedSession) sessionNodes.value = { scope: fixedSession, nodes: result.nodes };
     else if (!target) globalNodes.value = result.nodes;
     if (result.workspaces) workspaces.value = result.workspaces;
@@ -338,7 +348,9 @@ async function openOccurrence(item: OccurrenceKey) {
     if (result.taskId !== item.taskId) throw new Error('SCHEDULE_NOT_FOUND');
     occurrence.value = result;
     if (result.run !== null) {
-      const receipt = await client.runReceipt(item, result.run, read.signal);
+      const receipt = isConversationAutomationScope(item.workspaceId)
+        ? { id: result.run.runId, status: result.state }
+        : await client.runReceipt(item, result.run, read.signal);
       if (!read.signal.aborted) runReceipt.value = receipt;
     }
   } catch (error) {
@@ -475,7 +487,7 @@ watch(
       </div>
       <template v-else>
         <p v-if="!tasks.length && listComplete" class="panel-empty">
-          {{ msg(sessionContext ? 'emptySessionTasks' : 'emptyTasks') }}
+          {{ msg(chatScope ? 'emptyChat' : sessionContext ? 'emptySessionTasks' : 'emptyTasks') }}
         </p>
         <ul v-else-if="tasks.length" class="cards" :aria-label="msg('tasks')" :aria-busy="loading">
           <AutomationCard
@@ -607,7 +619,11 @@ watch(
           msg('backToHistory')
         }}</MarButton>
         <MarButton v-if="runReceipt" type="primary" @click="openRunSession">{{
-          msg('openRun')
+          msg(
+            isConversationAutomationScope(selectedOccurrence?.workspaceId ?? '')
+              ? 'openChat'
+              : 'openRun'
+          )
         }}</MarButton>
         <MarButton @click="dismissDetail">{{ msg('close') }}</MarButton>
       </template>

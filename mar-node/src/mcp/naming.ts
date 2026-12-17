@@ -24,6 +24,11 @@ export const NODE_MCP = {
 const { version } = createRequire(import.meta.url)('../../package.json') as { version: string };
 export const NODE_MCP_VERSION = version;
 export const NODE_MCP_CLIENT_INFO = { name: 'mar-node', version };
+export const NODE_NOTIFICATION_TOOL_NAME = [
+  'mcp',
+  NODE_MCP.notification.name,
+  NODE_MCP.notification.tools.send
+].join('__');
 export const NODE_COMPUTER_TOOL_NAME = [
   'mcp',
   NODE_MCP.computer.name,

@@ -272,9 +272,11 @@ describe('Shared personal settings components', () => {
         ['composer', 10, 'saveQueuedMessage']
       ] as const;
       const sections = [
-        ...shortcuts.html.matchAll(
-          /<section class="shortcut-group" aria-labelledby="shortcut-([^"]+)"[^>]*>([\s\S]*?)<\/section>/g
-        )
+        ...shortcuts.html
+          .replaceAll('&amp;', '&')
+          .matchAll(
+            /<section class="shortcut-group" aria-labelledby="shortcut-([^"]+)"[^>]*>([\s\S]*?)<\/section>/g
+          )
       ];
       expect(sections).toHaveLength(groups.length);
       for (const [index, [group, count, example]] of groups.entries()) {

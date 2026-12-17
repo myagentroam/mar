@@ -15,6 +15,8 @@ export interface ToolResultResourceInput {
   resourceRef: string;
   cursor?: string;
   maxBytes?: number;
+  /** Optional host scope, evaluated against the committed change before reading its bytes. */
+  allowFileChange?: (path: string) => boolean;
 }
 export interface ToolResultResourcePage {
   type: 'file_changes';
@@ -61,6 +63,12 @@ export async function writeToolResultResource(
 export function recordToolResources(
   record: Pick<SessionRecord, 'type' | 'payload'>
 ): AvailableToolResultResource[] {
+  return recordFileChanges(record).flatMap(({ diff }) =>
+    diff.status === 'available' ? [diff] : []
+  );
+}
+
+function recordFileChanges(record: Pick<SessionRecord, 'type' | 'payload'>) {
   if (!['tool.completed', 'tool.failed'].includes(record.type)) return [];
   const payload = record.payload as {
     resultExtensions?: unknown;
@@ -73,9 +81,7 @@ export function recordToolResources(
       : [])
   ];
   return sources.flatMap((source) =>
-    (parseToolResultExtensions(source) ?? []).flatMap((extension) =>
-      extension.entries.flatMap((entry) => (entry.diff.status === 'available' ? [entry.diff] : []))
-    )
+    (parseToolResultExtensions(source) ?? []).flatMap((extension) => extension.entries)
   );
 }
 
@@ -376,12 +382,19 @@ export async function readToolResultResource(
   }
   if (locator === undefined) throw resourceError('NOT_FOUND', 'Tool resource is unavailable.');
   const record = await readRecord(locator.sequence);
-  const resource =
+  const change =
     record?.recordId === locator.recordId
-      ? recordToolResources(record).find((entry) => entry.resourceRef === input.resourceRef)
+      ? recordFileChanges(record).find(
+          ({ diff }) => diff.status === 'available' && diff.resourceRef === input.resourceRef
+        )
       : undefined;
-  if (!resource)
+  if (
+    !change ||
+    change.diff.status !== 'available' ||
+    (input.allowFileChange && !input.allowFileChange(change.path))
+  )
     throw resourceError('NOT_FOUND', 'Tool resource is not part of this session history.');
+  const resource = change.diff;
   const bytes = await readResourceBytes(directory, resource, readRecord, async () => locator);
   let offset = 0;
   if (input.cursor !== undefined) {

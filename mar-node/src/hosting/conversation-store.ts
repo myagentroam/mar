@@ -272,20 +272,20 @@ export class ConversationStore {
     return row === undefined ? undefined : conversationManifest(row);
   }
 
-  inactiveCleanupCandidates(cutoffAt: number): readonly ConversationManifest[] {
+  inactiveCleanupCandidates(cutoffAt: number) {
     if (!Number.isSafeInteger(cutoffAt) || cutoffAt < 0)
       throw new Error('CONVERSATION_INPUT_INVALID');
     return (
       this.options.database.raw
         .prepare(
-          `SELECT * FROM hosted_conversations
-           WHERE node_id=?
-             AND status='ACTIVE'
+          `SELECT h.*,d.user_id FROM hosted_conversations h JOIN conversation_directory_state d ON d.conversation_id=h.id AND d.deleted=0
+           WHERE h.node_id=?
+             AND h.status='ACTIVE'
              AND last_activity_at<?
            ORDER BY last_activity_at,id`
         )
         .all(this.options.nodeId, cutoffAt) as readonly SqlRow[]
-    ).map(conversationManifest);
+    ).map((row) => ({ manifest: conversationManifest(row), userId: numberColumn(row.user_id) }));
   }
 
   async conversationStorageBytes(manifest: ConversationManifest): Promise<number> {
@@ -874,12 +874,13 @@ export class ConversationStore {
     userId: number,
     conversationId: string,
     fileId: string,
+    expectedRevision: string,
     deletedAt: number
   ): Promise<readonly ConversationFileProjection[]> {
     if (!Number.isSafeInteger(deletedAt) || deletedAt < 0)
       throw new Error('CONVERSATION_INPUT_INVALID');
     return this.withConversationMutation(conversationId, () =>
-      this.deleteFileUnlocked(userId, conversationId, fileId, deletedAt)
+      this.deleteFileUnlocked(userId, conversationId, fileId, expectedRevision, deletedAt)
     );
   }
 
@@ -887,11 +888,13 @@ export class ConversationStore {
     userId: number,
     conversationId: string,
     fileId: string,
+    expectedRevision: string,
     deletedAt: number
   ): Promise<readonly ConversationFileProjection[]> {
     const manifest = this.requireConversation(userId, conversationId);
     // A delete must match a previously published revision, never a fresh self-confirming stat.
     const file = this.findProjectedFile(this.fileViews.get(conversationId) ?? [], fileId);
+    if (file.deleteRevision !== expectedRevision) throw new Error('CONVERSATION_FILE_CONFLICT');
     const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
     await this.assertConversationLayout(paths);
     const path = this.filePath(userId, file);
@@ -1020,6 +1023,20 @@ export class ConversationStore {
       parsed.updatedAt
     );
     return parsed;
+  }
+
+  // Rollback truncates SDK history, not the append-only admission records. Compare
+  // their insertion order locally: a run and its steers can share the same timestamp.
+  messageFollows(conversationId: string, clientMessageId: string, start: string): boolean {
+    return (
+      this.options.database.raw
+        .prepare(
+          `SELECT 1 FROM hosted_conversation_messages m JOIN hosted_conversation_messages anchor
+           ON anchor.conversation_id=m.conversation_id AND anchor.client_message_id=?
+           WHERE m.conversation_id=? AND m.client_message_id=? AND m.rowid>anchor.rowid`
+        )
+        .get(start, conversationId, clientMessageId) !== undefined
+    );
   }
 
   findMessage(

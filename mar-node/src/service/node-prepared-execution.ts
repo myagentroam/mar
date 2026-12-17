@@ -20,8 +20,11 @@ export function projectPreparedExecution(
   marctlCaller: unknown
 ): Record<PropertyKey, unknown> {
   const {
+    __delegatedWork: _delegated,
+    __workWake: _wake,
     __hostedProcess: _process,
     __memory: _memory,
+    __personalAgentRevision: _personalAgentRevision,
     __consumedMemoryVersion: _consumedMemoryVersion,
     __conversationOwnerProbe: _untrustedProbe,
     __intelligentUi: _untrustedIntelligentUi,
@@ -33,6 +36,21 @@ export function projectPreparedExecution(
   const workspace = isWorkspaceSessionExecution(operation);
   const hosted = HOSTED_RUNTIME_OPERATIONS.has(operation);
   const network = operation === 'agent.network';
+  // Only Server-prepared PA queries may reuse the bounded public CLI projection.
+  if (
+    prepared?.dispatchHints?.personalAgentRevision &&
+    [
+      'session.get',
+      'session.turns.list',
+      'session.work.subscribe',
+      'workspace.sessions.history.search',
+      'session.history.window'
+    ].includes(operation)
+  )
+    return {
+      ...operationInput,
+      __personalAgentRevision: prepared.dispatchHints.personalAgentRevision
+    };
   if (!workspace && !hosted && !network) return operationInput;
 
   // Flat resource names belong to domain inputs, never to untrusted operation data.
@@ -66,6 +84,13 @@ export function projectPreparedExecution(
     return {
       ...input,
       ...replyGuidance,
+      ...(operation === 'conversation.runtime.message' && prepared?.dispatchHints?.workWake
+        ? { __workWake: prepared.dispatchHints.workWake }
+        : {}),
+      ...(operation === 'conversation.runtime.message' &&
+      prepared?.dispatchHints?.personalAgentRevision
+        ? { __personalAgentRevision: prepared.dispatchHints.personalAgentRevision }
+        : {}),
       ...(operation === 'conversation.runtime.message' &&
       prepared?.dispatchHints?.consumedMemoryVersion !== undefined
         ? { __consumedMemoryVersion: prepared.dispatchHints.consumedMemoryVersion }
@@ -138,6 +163,10 @@ export function projectPreparedExecution(
     ...input,
     ...replyGuidance,
     ...modelResources,
+    ...((operation === 'session.start' || operation === 'session.message') &&
+    prepared?.dispatchHints?.delegatedWork
+      ? { __delegatedWork: prepared.dispatchHints.delegatedWork }
+      : {}),
     ...(operation === 'session.message' && prepared?.marctl !== undefined
       ? { [PREPARED_MARCTL_CREDENTIAL]: prepared.marctl }
       : {}),

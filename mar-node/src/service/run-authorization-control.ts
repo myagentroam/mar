@@ -1,18 +1,32 @@
+import { AgentError } from '@myagentroam/agent';
+import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import {
   createEnvelope,
   executionPrepareResponseSchema,
   executionPrepareRequestSchema,
+  publicErrorMessage,
+  personalAgentReadOnly,
+  personalAgentResponseSchema,
   automationPrepareSchema,
   automationBeginSchema,
   automationSessionPinCheckSchema,
+  conversationRetentionResultSchema,
   automationSessionPinStatusSchema,
-  automationToolRequestSchema,
+  scopedAutomationToolSchema,
   automationToolResponseSchema,
   type AutomationPrepare,
   type ExecutionPrepareRequest,
   type NodeEnvelope,
   type ExecutionPrepareResponse
 } from '@myagentroam/protocol';
+
+function unconfirmedDecision(requestId: string) {
+  return new AgentError(
+    'APPROVAL_DECISION_OUTCOME_UNKNOWN',
+    publicErrorMessage('APPROVAL_DECISION_OUTCOME_UNKNOWN'),
+    { details: { requestId } }
+  );
+}
 
 interface Pending {
   readonly generation: number;
@@ -29,6 +43,10 @@ export class RunAuthorizationControl {
   #connected = false;
   #closed = false;
   #sessionPin = false;
+  #conversation = false;
+  supportsConversation() {
+    return this.#connected && this.#conversation;
+  }
 
   constructor(private readonly send: (envelope: NodeEnvelope) => void) {}
 
@@ -38,6 +56,9 @@ export class RunAuthorizationControl {
   }
 
   setFeatures(payload: unknown): void {
+    this.#conversation =
+      (payload as { conversationAutomation?: { apiVersion?: unknown } } | null)
+        ?.conversationAutomation?.apiVersion === 1;
     this.#sessionPin =
       (payload as { automationSessionPin?: { apiVersion?: unknown } } | null)?.automationSessionPin
         ?.apiVersion === 1;
@@ -46,6 +67,7 @@ export class RunAuthorizationControl {
   disconnected(): void {
     this.#connected = false;
     this.#sessionPin = false;
+    this.#conversation = false;
     this.#generation++;
     for (const pending of [...this.#pending.values()])
       pending.reject(new Error(`${pending.prefix}_SERVER_UNAVAILABLE`));
@@ -60,7 +82,11 @@ export class RunAuthorizationControl {
     if (
       envelope.type !== 'automation.execution.prepare.response' &&
       envelope.type !== 'automation.execution.begin.response' &&
+      envelope.type !== 'work.signal.response' &&
+      envelope.type !== 'work.approval.register.response' &&
+      envelope.type !== 'personal-agent.call.response' &&
       envelope.type !== 'automation.tool.call.response' &&
+      envelope.type !== 'automation.conversation.cleanup.response' &&
       envelope.type !== 'automation.session.pin.status.response' &&
       envelope.type !== 'execution.prepare.response'
     )
@@ -105,6 +131,15 @@ export class RunAuthorizationControl {
     );
   }
 
+  allowedConversationCleanup(candidates: ConversationCleanupCandidate[]): Promise<string[]> {
+    return this.exchange(
+      'automation.conversation.cleanup',
+      { candidates },
+      'SCHEDULE',
+      (payload) => conversationRetentionResultSchema.parse(payload).allowedIds
+    );
+  }
+
   checkSessionPin(workspaceId: string, sessionId: string, receiptId?: string): Promise<boolean> {
     if (receiptId === undefined && !this.#sessionPin) return Promise.resolve(true);
     return this.exchange(
@@ -120,10 +155,77 @@ export class RunAuthorizationControl {
     );
   }
 
+  workSignal: import('./work-signals.js').WorkTransport = (type, data) =>
+    this.exchange(type, data, 'WORK_SIGNAL', (payload) => {
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        !('accepted' in payload) ||
+        payload.accepted !== true
+      )
+        throw new Error('NODE_RESPONSE_INVALID');
+      return payload;
+    });
+
+  invokePersonalAgent(
+    input: import('@myagentroam/protocol').PersonalAgentRequest,
+    signal: AbortSignal
+  ) {
+    const { command } = input;
+    const writing = command.action === 'approval.decide';
+    const remoteWrite = command.action === 'exec' || command.action === 'upload';
+    const missing = writing
+      ? unconfirmedDecision
+      : personalAgentReadOnly(command) ||
+          command.action === 'approval.show' ||
+          command.action === 'download'
+        ? undefined
+        : (requestId: string) =>
+            new AgentError(
+              remoteWrite ? 'REMOTE_OPERATION_OUTCOME_UNKNOWN' : 'MESSAGE_INPUT_NOT_CONFIRMED',
+              remoteWrite
+                ? publicErrorMessage('REMOTE_OPERATION_OUTCOME_UNKNOWN')
+                : 'The operation could not be confirmed. Check the target before retrying.',
+              { details: { requestId } }
+            );
+    return this.exchange(
+      'personal-agent.call',
+      input,
+      'PERSONAL_AGENT',
+      (payload, requestId) => {
+        const parsed = personalAgentResponseSchema.safeParse(payload);
+        if (!parsed.success) {
+          if (missing) throw missing(requestId);
+          throw new AgentError('NODE_RESPONSE_INVALID', 'Invalid Personal Agent response.', {
+            details: { requestId }
+          });
+        }
+        if (parsed.data.error) {
+          const { code, message, ...details } = parsed.data.error;
+          throw new AgentError(code, message, { details: { ...details, requestId } });
+        }
+        const { result } = parsed.data;
+        if (!writing) return result;
+        const { sessionId, runId, approvalId } = command;
+        const decision = command.decision === 'approve' ? 'APPROVED' : 'REJECTED';
+        if (
+          result.sessionId !== sessionId ||
+          result.runId !== runId ||
+          result.approvalId !== approvalId ||
+          result.decision !== decision
+        )
+          throw unconfirmedDecision(requestId);
+        return { sessionId, runId, approvalId, decision };
+      },
+      signal,
+      missing
+    );
+  }
+
   invokeAutomationTool(input: unknown, signal: AbortSignal) {
     return this.exchange(
       'automation.tool.call',
-      automationToolRequestSchema.parse(input),
+      scopedAutomationToolSchema.parse(input),
       'SCHEDULE',
       (payload) => {
         const parsed = automationToolResponseSchema.safeParse(payload);
@@ -159,8 +261,9 @@ export class RunAuthorizationControl {
     type: string,
     request: unknown,
     prefix: string,
-    decode: (payload: unknown) => T,
-    signal?: AbortSignal
+    decode: (payload: unknown, requestId: string) => T,
+    signal?: AbortSignal,
+    missingReceipt?: (requestId: string) => Error
   ): Promise<T> {
     if (!this.#connected || this.#closed)
       return Promise.reject(new Error(`${prefix}_SERVER_UNAVAILABLE`));
@@ -176,10 +279,9 @@ export class RunAuthorizationControl {
         action();
       };
       const abort = () => settle(() => reject(signal?.reason));
-      const timer = setTimeout(
-        () => settle(() => reject(new Error(`${prefix}_AUTH_TIMEOUT`))),
-        15_000
-      );
+      // Only an outstanding request may have taken effect; preflight failures remain definite.
+      const lost = (error: Error) => settle(() => reject(missingReceipt?.(envelope.id) ?? error));
+      const timer = setTimeout(() => lost(new Error(`${prefix}_AUTH_TIMEOUT`)), 15000);
       timer.unref();
       this.#pending.set(envelope.id, {
         generation: this.#generation,
@@ -189,12 +291,12 @@ export class RunAuthorizationControl {
         receive: (payload) =>
           settle(() => {
             try {
-              resolve(decode(payload));
+              resolve(decode(payload, envelope.id));
             } catch (error) {
               reject(error);
             }
           }),
-        reject: (error) => settle(() => reject(error))
+        reject: lost
       });
       signal?.addEventListener('abort', abort, { once: true });
       try {

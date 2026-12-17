@@ -1,6 +1,11 @@
+import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
 import { ApiError } from '../../src/util/api-error.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ConversationTemplateSummary } from '@myagentroam/protocol';
+import { ref } from 'vue';
+import {
+  conversationSnapshotSchema,
+  type ConversationTemplateSummary
+} from '@myagentroam/protocol';
 import { createConversationEntryService } from '../../src/service/conversation-entry-service.js';
 
 afterEach(() => {
@@ -121,6 +126,90 @@ describe('Web Hosted Conversation Portal', () => {
         }
       }
     ]);
+  });
+
+  it('keeps changes made during first-message recovery out of the next draft', async () => {
+    const model = { ...modelSummary('model-1', 'First'), reasoningEfforts: ['low', 'high'] };
+    const created = conversationSnapshotSchema.parse({ ...snapshot, models: [model] });
+    const sendMessage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(undefined);
+    const entry = createConversationEntryService(
+      async (path) =>
+        (path.endsWith('model-options')
+          ? { models: [model], defaultModelId: model.id }
+          : created) as never,
+      {
+        submission: {
+          select: vi.fn(),
+          onProjectFallback: vi.fn(),
+          workspace: {
+            composerDraft: createConversationDraftService(),
+            selectedNodeId: ref(template.nodeId),
+            selectedConversationId: ref(created.conversation.id),
+            watchReady: ref(true),
+            snapshot: ref(created),
+            rememberConversation: vi.fn(),
+            uploadFile: vi.fn(),
+            sendMessage
+          }
+        }
+      }
+    );
+    entry.setTemplates([template]);
+    await entry.loadModelOptions();
+    entry.selectEffort('low');
+    entry.prompt.value = 'first';
+    await expect(entry.submit(entry.selectedEffort.value)).rejects.toThrow('offline');
+    entry.selectEffort('high');
+    expect(entry.selectedEffort.value).toBe('high');
+    await entry.submit(entry.selectedEffort.value);
+    expect(sendMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ reasoningEffort: 'high' })
+    );
+    expect(entry.selectedEffort.value).toBe('low');
+  });
+
+  it('restores only valid local draft choices per environment and tolerates broken storage', async () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, v: string) => values.set(key, v)
+    };
+    const first = modelSummary('a', 'Same');
+    const personal = {
+      ...modelSummary('b', 'Same'),
+      hostedPersonal: true,
+      reasoningEfforts: ['low', 'high']
+    };
+    let models = [first, personal];
+    const open = async () => {
+      const entry = createConversationEntryService(
+        async () => ({ models, defaultModelId: 'a' }) as never,
+        { storage }
+      );
+      entry.setTemplates([template, { ...template, id: 'second' }]);
+      entry.selectTemplate(template.id);
+      await entry.loadModelOptions();
+      return entry;
+    };
+    const draft = await open();
+    draft.selectModel('b');
+    draft.selectEffort('low');
+    draft.selectTemplate('second');
+    await draft.loadModelOptions();
+    expect(draft.selectedModelId.value).toBe('a');
+    const restored = await open();
+    expect(restored.selectedModelId.value).toBe('b');
+    expect(restored.selectedEffort.value).toBe('low');
+    models = [first, { ...personal, reasoningEfforts: ['high'] }];
+    await restored.loadModelOptions();
+    expect(restored.selectedEffort.value).toBeUndefined();
+    models = [first];
+    expect((await open()).selectedModelId.value).toBe('a');
+    for (const key of values.keys()) values.set(key, '{');
+    expect((await open()).selectedModelId.value).toBe('a');
   });
 
   it('Loads the selected template models and creates with the chosen configuration', async () => {

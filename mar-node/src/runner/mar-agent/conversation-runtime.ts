@@ -1,4 +1,7 @@
-import { memoryTools, readMemoryPage } from './memory-tools.js';
+import { ConversationApprovals } from './conversation-approvals.js';
+import { conversationAutomationTools } from './conversation-automation-tools.js';
+import { readFile } from 'node:fs/promises';
+import { memoryTools, readMemoryPage, type MessageFollows } from './memory-tools.js';
 import { bundledCommands, commandVersions } from '../../bundled-commands.js';
 import { createHash } from 'node:crypto';
 import { isPlainRecord } from '../../util/records.js';
@@ -31,6 +34,7 @@ import {
   runConversationItemId
 } from '../../session/runtime/conversation-projection.js';
 import { projectConversationWorkProcesses } from '../../session/runtime/work-process.js';
+import { conversationChangePath } from '../../hosting/conversation-file-projection.js';
 import { projectMarAgentHistory } from './history-projection.js';
 import type {
   ConversationRuntime,
@@ -76,6 +80,7 @@ import type { LoadedConnectorExecution } from '../../connectors/execution-loader
 import { MAR_AGENT_HISTORY_PRUNE_POLICY } from './history-prune-policy.js';
 
 export interface HostedLocalAgentHostInput {
+  readonly approval?: AgentHost['requestToolApproval'];
   readonly publishModelResource?: AgentHost['publishModelResource'];
   readonly modelUsage?: import('@myagentroam/agent').ModelUsageObserver;
   readonly mode: 'node';
@@ -127,7 +132,7 @@ interface ActiveExecution {
 
 /**
  * Opens one short-lived MAR Agent Host per hosted Run so template mounts cannot leak across Run
- * boundaries. Hosted Runs use connector execution only; template snapshots never supply MCP tools.
+ * boundaries. Execution-local tools are provided by the Host; template snapshots never supply MCP tools.
  */
 export class MarAgentConversationRuntime implements ConversationRuntime {
   readonly #createAgent: typeof createAgent;
@@ -206,12 +211,15 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     input: {
       homeDirectory: string;
       sessionId: string;
+      sourceWorkspacePath?: string;
     } & import('@myagentroam/protocol').ToolResultResourceInput
   ) {
     const catalog = await this.#openCatalog({ homeDirectory: input.homeDirectory });
     try {
       return await catalog.readToolResultResource(input.sessionId, {
         resourceRef: input.resourceRef,
+        allowFileChange: (path) =>
+          conversationChangePath(path, input.sourceWorkspacePath) !== undefined,
         ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
         ...(input.maxBytes === undefined ? {} : { maxBytes: input.maxBytes })
       });
@@ -245,13 +253,15 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
 
   async memoryPage(
     input: ConversationRuntimeHistoryInput,
-    read: import('@myagentroam/protocol').MemoryRead
+    read: import('@myagentroam/protocol').MemoryRead,
+    messageFollows: MessageFollows
   ) {
     const catalog = await this.#openCatalog({ homeDirectory: input.homeDirectory });
     try {
       return await readMemoryPage(
         (cursor) => catalog.history(input.sessionId, { limit: 500, ...(cursor ? { cursor } : {}) }),
-        read
+        read,
+        messageFollows
       );
     } finally {
       await catalog.close();
@@ -292,6 +302,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       // Pages arrive newest-first. Materialize and normalize their history only once.
       const entries = pages.reverse().flat();
       const turns = projectMarAgentHistory(historySession(input), entries, {
+        projectChangePath: (path) => conversationChangePath(path, input.sourceWorkspacePath),
         registerInputImages: (entry) => this.#registerInputImages(input, entry),
         registerGeneratedImages: (sessionId, images) =>
           this.#registerGeneratedImages(input, sessionId, images)
@@ -357,7 +368,24 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
 
   async startRun(input: ConversationRuntimeRunInput): Promise<ConversationRuntimeHandle> {
     if (this.#active.has(input.sessionId)) throw new Error('CONVERSATION_RUN_ACTIVE');
-    const { agent, closeImages, models } = await this.#createRuntime(input, input.signal);
+    const projection = new HostedTurnProjection(input.sessionId);
+    const approvals = new ConversationApprovals((executionId, item) => {
+      const base = {
+        executionId,
+        turnId: projection.turn?.id ?? executionId,
+        sequence: projection.sequence,
+        createdAt: this.#now()
+      };
+      projection.apply(base, 'conversation.item', item);
+      void input.onEvent?.({ ...base, kind: 'ITEM', payload: { item } });
+      if (item.status === 'PENDING')
+        input.onApproval?.(executionId, String(item.payload.approvalId));
+    }, this.#now);
+    const { agent, closeImages, models } = await this.#createRuntime(
+      input,
+      input.signal,
+      approvals.request
+    );
     const titleController = new AbortController();
     let metadata: Awaited<ReturnType<Agent['getSession']>> | undefined;
     let execution: ReturnType<Awaited<ReturnType<Agent['openSession']>>['run']>;
@@ -366,15 +394,39 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       input.signal?.throwIfAborted();
       metadata = await agent.getSession(input.sessionId).catch(() => undefined);
       input.signal?.throwIfAborted();
+      let prompt = input.prompt;
+      if (input.workWake?.kind === 'approval') {
+        const { messageId } = input.workWake;
+        let cursor: string | undefined;
+        do {
+          const page = await agent.sessionHistory(input.sessionId, {
+            limit: 100,
+            ...(cursor ? { cursor } : {})
+          });
+          const intent = page.entries.find(
+            (item) => item.kind === 'user' && item.clientMessageId === messageId
+          );
+          if (intent?.kind === 'user') {
+            prompt += '\nOriginal user request: ' + JSON.stringify(intent.text);
+            break;
+          }
+          cursor = page.nextCursor ?? undefined;
+          if (!cursor) throw new Error('WORK_INTENT_UNAVAILABLE');
+        } while (cursor);
+      }
       session = await agent.openSession(input.sessionId);
       input.signal?.throwIfAborted();
+      // A fence can still win while the SDK opens the session. Never yield after reservation.
+      input.signal?.throwIfAborted();
+      input.reserveExecution?.();
       execution = session.run({
         prompt: input.userPrompt,
-        ...(input.prompt === input.userPrompt ? {} : { modelText: input.prompt }),
+        ...(prompt === input.userPrompt ? {} : { modelText: prompt }),
+        ...(input.workWake?.kind === 'review' ? { toolsDisabled: true } : {}),
         clientMessageId: input.clientMessageId,
         modelId: input.modelId,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
-        permissionMode: 'full-access',
+        permissionMode: 'auto',
         images: input.images ?? []
       });
     } catch (error) {
@@ -384,8 +436,10 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     }
     const startedAt = this.#now();
     let settled = false;
-    const normalizer = new MarAgentConversationNormalizer();
-    const projection = new HostedTurnProjection(input.sessionId);
+    const normalizer = new MarAgentConversationNormalizer((path) =>
+      conversationChangePath(path, input.sourceWorkspacePath)
+    );
+
     const titleInputCommitted = Promise.withResolvers<boolean>();
     const automaticTitle = titleInputCommitted.promise
       .then(async (committed) => {
@@ -473,6 +527,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     })();
     const bindings = connectorBindingsForScene(input.connectors ?? [], 'HOSTED');
     const handle: ConversationRuntimeHandle = {
+      approvals,
       acceptsImages: input.models.some(
         (m) => m.id === input.modelId && m.inputCapabilities.includes('IMAGE')
       ),
@@ -568,7 +623,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
 
   async #createRuntime(
     input: ConversationRuntimeSessionInput | ConversationRuntimeRunInput,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    approval?: AgentHost['requestToolApproval']
   ): Promise<{
     readonly agent: Agent;
     readonly closeImages: () => Promise<void>;
@@ -638,6 +694,31 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       }
       const webAccess = 'webAccess' in input && input.webAccess;
       const combinedExtensions = combineExecutionExtensions(
+        ...(runInput?.marpa
+          ? [
+              {
+                skills: [
+                  {
+                    name: 'marpa',
+                    description:
+                      'Use the Personal Agent CLI to query and dispatch work, manage goals, follow results, handle approvals, run commands and transfer files. Run marpa --help via run_command.',
+                    requiredTools: ['run_command'],
+                    load: () =>
+                      readFile(new URL('../../../marpa/SKILL.md', import.meta.url), 'utf8')
+                  }
+                ]
+              }
+            ]
+          : []),
+        ...(runInput
+          ? [
+              conversationAutomationTools(
+                runInput.sessionId,
+                runInput.automationTool,
+                runInput.notify
+              )
+            ]
+          : []),
         ...('memory' in input && input.memory && input.memoryRecall
           ? [memoryTools(input.sessionId, input.memory.recallId, input.memoryRecall)]
           : []),
@@ -674,6 +755,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         }
       };
       host = this.#createHost({
+        approval,
         ...(this.#publishModelResource === undefined
           ? {}
           : {
@@ -844,7 +926,7 @@ function historySession(input: ConversationRuntimeHistoryInput): NodeAgentSessio
     id: input.sessionId,
     modelId: input.modelId ?? null,
     effort: null,
-    access: 'full-access'
+    access: 'auto'
   } as NodeAgentSession;
 }
 
@@ -896,53 +978,63 @@ function activeHostedTurn(
     ...history,
     runId,
     status: 'RUNNING',
-    items: history.items.map((item) => {
-      const current = { ...item, runId };
-      if (!activeConversationItem(item.status)) return current;
-      const source = projected.get(runConversationItemId(runId, item.id, item.kind));
-      if (
-        source?.kind !== item.kind ||
-        !isPlainRecord(source.payload) ||
-        !isPlainRecord(item.payload)
-      )
-        return current;
-      const field = item.kind === 'assistant_message' ? 'text' : 'output';
-      if (source.payload[field] === undefined) return current;
-      return { ...current, payload: { ...item.payload, [field]: source.payload[field] } };
-    })
+    items: [
+      ...history.items.map((item) => {
+        const current = { ...item, runId };
+        if (!activeConversationItem(item.status)) return current;
+        const source = projected.get(runConversationItemId(runId, item.id, item.kind));
+        if (
+          source?.kind !== item.kind ||
+          !isPlainRecord(source.payload) ||
+          !isPlainRecord(item.payload)
+        )
+          return current;
+        const field = item.kind === 'assistant_message' ? 'text' : 'output';
+        if (source.payload[field] === undefined) return current;
+        return { ...current, payload: { ...item.payload, [field]: source.payload[field] } };
+      }),
+      ...[...projected.values()].filter((item) => item.kind === 'approval_request')
+    ]
   };
 }
 
 /** Adapt Hosted wire identities to the same immutable Turn projector used by Workspace Runs. */
 class HostedTurnProjection {
+  sequence = 1;
   turn: NodeConversationTurn | undefined;
   constructor(private readonly sessionId: string) {}
 
-  apply(
-    event: Pick<ConversationRuntimeEvent, 'executionId' | 'turnId' | 'sequence' | 'createdAt'>,
-    eventType: 'conversation.item' | 'text.delta',
-    payload: unknown
-  ): NodeConversationTurn {
-    const runId = event.executionId;
-    const id = event.turnId ?? runId;
-    const sessionId = this.sessionId;
-    if (this.turn?.id !== id) {
+  start(
+    event: Pick<ConversationRuntimeEvent, 'executionId' | 'turnId' | 'sequence' | 'createdAt'>
+  ) {
+    this.sequence = event.sequence;
+    const runId = event.executionId,
+      id = event.turnId ?? runId;
+    if (this.turn?.id !== id)
       this.turn = {
         id,
-        sessionId,
+        sessionId: this.sessionId,
         runId,
         userItemId: null,
         status: 'RUNNING',
         model: null,
         effort: null,
         access: null,
-        items: [],
         startedAt: event.createdAt,
-        completedAt: null
+        completedAt: null,
+        items: []
       };
-    }
+  }
+  apply(
+    event: Pick<ConversationRuntimeEvent, 'executionId' | 'turnId' | 'sequence' | 'createdAt'>,
+    eventType: 'conversation.item' | 'text.delta',
+    payload: unknown
+  ): NodeConversationTurn {
+    this.start(event);
+    const runId = event.executionId,
+      sessionId = this.sessionId;
     this.turn = projectConversationEvent(
-      this.turn,
+      this.turn!,
       { sessionId, status: 'RUNNING' },
       { runId, sequence: event.sequence, createdAt: event.createdAt, eventType, payload },
       false
@@ -971,7 +1063,8 @@ function projectHostedEvent(
     sequence: event.sequence,
     createdAt: Number.isFinite(createdAt) ? createdAt : 0
   };
-  if (event.type === 'execution.started')
+  if (event.type === 'execution.started') {
+    projection.start(base);
     return [
       { ...base, kind: 'RUN', payload: { status: 'RUNNING' } },
       ...(event.turnId === undefined
@@ -996,6 +1089,7 @@ function projectHostedEvent(
             }
           ])
     ];
+  }
   if (event.type === 'execution.completed')
     return [{ ...base, kind: 'RUN', payload: { status: 'SUCCEEDED' } }];
   if (event.type === 'execution.cancelled')

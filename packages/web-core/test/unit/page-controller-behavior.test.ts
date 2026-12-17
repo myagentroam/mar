@@ -3937,7 +3937,12 @@ describe('Workbench controller composition behavior', () => {
   it.each([true, false])(
     'refreshes restored Node state without duplicate workspace Watch (resumed=%s)',
     async (resumed) => {
-      controller();
+      const { page } = controller();
+      const chats = page.conversation.conversationWorkspace;
+      chats.personalAgentBinding.value = { revision: 1, bound: true, item: null };
+      const refreshBinding = vi
+        .spyOn(chats, 'refreshPersonalAgent')
+        .mockImplementation(() => undefined);
       captured.setTarget!({ nodeId: 'node-a', workspaceId: 'workspace-a' });
       await captured.seedNodes!([{ ...node, connected: false }]);
       vi.mocked(fetch).mockImplementation(
@@ -3949,6 +3954,7 @@ describe('Workbench controller composition behavior', () => {
       await flushComponent();
       expect(fetch).toHaveBeenCalledWith('/api/nodes', expect.anything());
       expect(recover).toHaveBeenCalledOnce();
+      expect(refreshBinding).toHaveBeenCalledOnce();
       expect(captured.startWorkspace).toHaveBeenCalledTimes(resumed ? 0 : 1);
       expect(captured.restartWorkspace).not.toHaveBeenCalled();
     }

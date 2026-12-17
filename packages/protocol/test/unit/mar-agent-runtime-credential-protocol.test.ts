@@ -59,6 +59,23 @@ const ticket = {
   signature: 'a'.repeat(64)
 };
 
+describe('Hosted personal model projection', () => {
+  it('preserves only an explicit trusted marker and ignores unknown extensions', () => {
+    const runtime = { ...baseModel, credential: { type: 'INLINE_API_KEY', value: 'key' } };
+    const summary = { ...baseModel, sortOrder: 0 };
+    for (const [schema, model] of [
+      [marAgentRuntimeModelConfigurationSchema, runtime],
+      [marAgentNodeModelSummarySchema, summary]
+    ] as const) {
+      const parsed = schema.parse({ ...model, hostedPersonal: true, futureField: 1 });
+      expect(parsed.hostedPersonal).toBe(true);
+      expect(parsed).not.toHaveProperty('futureField');
+      expect(schema.parse(model)).not.toHaveProperty('hostedPersonal');
+      expect(schema.safeParse({ ...model, hostedPersonal: 'true' }).success).toBe(false);
+    }
+  });
+});
+
 describe('Context GC public modes and Node wire compatibility', () => {
   it('exposes only Off and Automatic while preserving existing runtime encodings', () => {
     const model = { ...baseModel, sortOrder: 0, access: 'PUBLIC' };

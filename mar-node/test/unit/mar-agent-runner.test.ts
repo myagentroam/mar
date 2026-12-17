@@ -2151,7 +2151,7 @@ describe('MAR Agent Node Runner', () => {
         capabilities,
         { hasActiveRun: false, commandStates: [] }
       ).runtime.capabilities
-    ).toEqual(expect.arrayContaining(['turn.start', 'user-input.respond']));
+    ).toEqual(expect.arrayContaining(['turn.start', 'approval.respond', 'user-input.respond']));
   });
 
   it('filters child model candidates by both usage flags and rechecks current configuration', () => {

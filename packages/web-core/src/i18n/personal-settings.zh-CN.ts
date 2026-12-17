@@ -130,7 +130,7 @@ export const personalSettingsZhCN = {
     queueMessage: '排队消息',
     platformHint:
       '按键按当前平台显示。浏览器可能拦截新建窗口和关闭标签等按键，此时可使用列出的 Alt 或 Option 组合。',
-    openRecentSessions: '全局：打开或关闭最近会话',
+    openRecentSessions: '全局：打开或关闭会话与通知',
     cycleWorkspaceTabs: '工作区：切换到前一个或后一个标签（首尾循环）',
     cycleWorkspaceTabsWithCtrlTab: '工作区：切换到下一个或前一个标签（首尾循环）',
     selectWorkspaceTab: '工作区：按序号切换标签（0 表示第十个）',

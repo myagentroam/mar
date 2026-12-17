@@ -22,8 +22,11 @@ export function directoryFixture() {
   const project = { id: 'project-1', name: 'Work', createdAt: 1, pinnedAt: null };
   return {
     list: vi.fn(async () => ({ items: [directoryItem()], nextCursor: null })),
+    personalAgent: vi.fn(async () => ({ revision: 0, bound: false, item: null })),
+    setPersonalAgent: vi.fn(async () => ({ revision: 1, bound: true, item: directoryItem() })),
     listProjects: vi.fn(async () => ({ items: [project], nextCursor: null })),
     createProject: vi.fn(async () => project),
+    movePin: vi.fn(async () => ({ ok: true })),
     updateProject: vi.fn(async () => project),
     deleteProject: vi.fn(async () => {}),
     getLocation: vi.fn(async () => ({ conversation: directoryItem(), project: null })),

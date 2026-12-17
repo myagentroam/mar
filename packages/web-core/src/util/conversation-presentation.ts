@@ -5,7 +5,7 @@ import {
   selectReasoningPreview,
   type ReasoningPreview
 } from './conversation-reasoning.js';
-import { fileChangeDiffSchema } from '@myagentroam/protocol';
+import { fileChangeDiffSchema, notificationInputSchema } from '@myagentroam/protocol';
 import { conversationPayload } from './conversation-history.js';
 import { showsContextCompaction } from './conversation-compaction.js';
 import type { Approval, ConversationItem } from '../model/workbench.js';
@@ -30,7 +30,12 @@ import {
 } from './tool-presentation.js';
 
 export type ConversationDisplayItem =
-  | { readonly type: 'item'; readonly id: string; readonly item: ConversationItem }
+  | {
+      readonly type: 'item';
+      readonly id: string;
+      readonly item: ConversationItem;
+      readonly notification?: ReturnType<typeof notificationInputSchema.parse>;
+    }
   | {
       readonly type: 'image_generation';
       readonly id: string;
@@ -262,6 +267,13 @@ export function conversationDisplayItems(
       !stringField(conversationPayload(item.payload) ?? {}, 'text').trim()
     )
       return [];
+    if (item.kind === 'tool_call' && item.status === 'COMPLETED' && !item.permissionStop) {
+      const presentation = conversationPayload(conversationPayload(item.payload)?.toolPresentation);
+      if (presentation?.kind === 'EXTENSION' && presentation.name === 'sent_notification') {
+        const notice = notificationInputSchema.safeParse(presentation.data);
+        if (notice.success) return [{ type: 'item', id: item.id, item, notification: notice.data }];
+      }
+    }
     const type = groupType(item);
     if (type === 'reasoning_group') {
       const { text, preview } = reasoningData(item);

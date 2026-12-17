@@ -13,6 +13,7 @@ import {
 import { removeMemorySource } from '../../packages/server-core/src/memory/memory-store.js';
 import { ModelUsageQueryService } from '../../packages/server-core/src/model-usage-query.js';
 import { ConversationProjectStore } from '../../packages/server-core/src/conversation-project-store.js';
+import { ConversationDirectoryService } from '../../packages/server-core/src/conversation-directory-service.js';
 import { ConversationEntryStore } from '../../packages/server-core/src/conversation-entry-store.js';
 import { ModelUsageStore } from '../../packages/server-core/src/model-usage-store.js';
 import { ModelUsageGrants } from '../../packages/server-core/src/model-usage-grant.js';
@@ -149,7 +150,69 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     });
     await memory.configure({ enabled: true, modelId: 'model', reasoningEffort: 'low' });
     const origin = { nodeId: 'a', conversationId: 'origin', userId: 1 };
+    const directory = new ConversationDirectoryService(
+      pool,
+      async (id) => id === 1,
+      () => {}
+    );
+    const actor = { userId: 1 };
+    const targetAddress = { nodeId: 'a', conversationId: 'origin' };
+    const cleanupTargets = [
+      { userId: 1, conversationId: 'origin' },
+      { userId: 1, conversationId: 'unknown' }
+    ];
+    expect(
+      await directory.allowedConversationCleanup('a', [{ userId: 2, conversationId: 'origin' }])
+    ).toEqual([]);
+    const previous = await runtime.prepare(1, origin);
+    const bind = () => directory.setPersonalAgent(actor, { revision: 0, target: targetAddress });
+    const writes = await Promise.allSettled([bind(), bind()]);
+    expect(writes.filter((write) => write.status === 'fulfilled')).toHaveLength(1);
+    expect(writes.find((write) => write.status === 'rejected')?.reason).toMatchObject({
+      message: 'PERSONAL_AGENT_REVISION_CONFLICT'
+    });
+    const bound = await directory.personalAgent(actor);
+    const revoked = new ConversationDirectoryService(
+      pool,
+      async () => false,
+      () => {}
+    );
+    expect(await revoked.personalAgent(actor)).toEqual({ bound: true, revision: 1, item: null });
+    await expect(
+      directory.setPersonalAgent({ userId: 2 }, { revision: 0, target: targetAddress })
+    ).rejects.toThrow('CONVERSATION_NOT_FOUND');
+    expect(bound).toMatchObject({ bound: true, revision: 1, item: { id: 'origin' } });
+    await expect(directory.setPersonalAgent(actor, { revision: 0, target: null })).rejects.toThrow(
+      'PERSONAL_AGENT_REVISION_CONFLICT'
+    );
+    expect((await directory.personalAgent({ userId: 2 })).bound).toBe(false);
+    expect(await directory.allowedConversationCleanup('a', cleanupTargets)).toEqual([]);
+    const assistant = await runtime.prepare(1, origin);
+    expect(assistant?.progressId).not.toBe(previous?.progressId);
+    const reportAssistant = (version: number) =>
+      runtime.report('a', {
+        kind: 'memory',
+        conversationId: 'origin',
+        userId: 1,
+        templateId: 'first',
+        version,
+        memory: {
+          progressId: assistant!.progressId,
+          recallId: assistant!.recallId,
+          clientMessageId: 'not-a-source'
+        }
+      });
+    await reportAssistant(1);
+    expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([]);
+    expect((await runtime.prepare(1, origin))?.consumedMemoryVersion).toBe(1);
+    await directory.setPersonalAgent(actor, { revision: 1, target: null });
+    expect(await directory.allowedConversationCleanup('a', cleanupTargets)).toEqual(['origin']);
+    await entries.updateConversation(1, 'a', 'origin', { pinned: true }, 4, 'first');
+    expect(await directory.allowedConversationCleanup('a', cleanupTargets)).toEqual([]);
+    await entries.updateConversation(1, 'a', 'origin', { pinned: false }, 5, 'first');
     const prep = await runtime.prepare(1, origin);
+    await reportAssistant(2);
+    expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([]);
     expect(prep).toBeDefined();
     const { progressId, recallId } = prep!;
     const change = {
@@ -304,7 +367,9 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await expect(runtime.recall('b', query)).resolves.toMatchObject({
       results: [{ nodeId: 'a', conversationId: 'origin' }]
     });
+    await directory.setPersonalAgent(actor, { revision: 2, target: targetAddress });
     await entries.removeConversation(1, 'a', 'origin');
+    expect(await directory.personalAgent(actor)).toEqual({ bound: false, revision: 4, item: null });
     const before = reads;
     await expect(runtime.recall('b', query)).resolves.toEqual({
       results: [{ cue: 'Revised cue', occurredAt: 1 }]
@@ -348,6 +413,170 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
   } finally {
     upstream.closeAllConnections();
     upstream.close();
+    await pool.end();
+    await dropPlaywrightTestDatabase(target);
+  }
+});
+
+test('work signals: durable early event, producer identity, cancellation, and one receiver across restarts', async () => {
+  test.setTimeout(480000);
+  const { WorkSubscriptions } =
+    await import('../../packages/server-core/src/work-subscriptions.js');
+  const target = resolvePlaywrightTestDatabase(
+    `${process.env['MAR_TEST_RUN_ID']}-wake-${randomUUID()}`
+  );
+  await createPlaywrightTestDatabase(target);
+  const pool = mysql.createPool(target.databaseUrl);
+  const seen: string[] = [];
+  const receiver = async (row: { id: string }) => {
+    seen.push(row.id);
+  };
+  const service = new WorkSubscriptions(pool, { completion: receiver });
+  const restart = new WorkSubscriptions(pool, { completion: receiver });
+  try {
+    await prepareMysqlDatabase(pool);
+    await prepareMysqlDatabase(pool);
+    await new MysqlServerDatabase(pool).initialize();
+    const input = {
+      userId: 1,
+      producer: 'node',
+      receiver: 'completion',
+      identity: ['input'],
+      context: { sessionId: 's' }
+    };
+    const registrations = await Promise.all([service.register(input), service.register(input)]);
+    expect(registrations.filter((r) => r.created)).toHaveLength(1);
+    const id = registrations[0]!.notifyId;
+    await service.signal('other', id);
+    expect((await service.list(1, 'completion'))[0]?.signaled).toBe(0);
+    await service.signal('node', id);
+    await service.signal('node', id);
+    expect((await service.list(1, 'completion'))[0]?.bound).toBe(0);
+    await service.bind(id, input.context, ['session', 'input']);
+    const cancelled = await service.register({ ...input, identity: ['cancel'] });
+    expect(await service.cancel(1, cancelled.notifyId)).toBe(true);
+    service.start();
+    restart.start();
+    await expect.poll(() => seen.length).toBe(1);
+    await Promise.all([service.close(), restart.close()]);
+    expect(await service.list(1, 'completion')).toHaveLength(0);
+    expect(seen).toEqual([id]);
+    expect(await service.bind(id, input.context, ['session', 'input'])).toEqual({ settled: true });
+    // A signal arriving inside a receiver cannot wait for the periodic recovery pass.
+    const nested: string[] = [];
+    const pair = new WorkSubscriptions(pool, {
+      completion: async (row) => {
+        nested.push(row.id);
+        if (row.id === first) await pair.signal('node', second);
+      }
+    });
+    const first = (await pair.register({ ...input, identity: ['first'] })).notifyId;
+    const second = (await pair.register({ ...input, identity: ['second'] })).notifyId;
+    await pair.bind(first, input.context, ['first']);
+    await pair.bind(second, input.context, ['second']);
+    await pair.signal('node', first);
+    pair.start();
+    try {
+      await expect.poll(() => nested, { timeout: 2500 }).toEqual([first, second]);
+    } finally {
+      await pair.close();
+    }
+    const busy = new WorkSubscriptions(pool, {
+      completion: async (row) => {
+        if (row.id === pendingId) throw new Error('UNKNOWN_RECEIPT');
+        return 'deferred' as const;
+      }
+    });
+    const pendingId = (await busy.register({ ...input, identity: ['unknown'] })).notifyId;
+    const deferredId = (await busy.register({ ...input, identity: ['busy'] })).notifyId;
+    for (const [key, id] of [
+      ['unknown', pendingId],
+      ['busy', deferredId]
+    ] as const) {
+      await busy.bind(id, input.context, [key]);
+      await busy.signal('node', id);
+    }
+    busy.start();
+    try {
+      await expect
+        .poll(
+          async () => (await busy.list(1, 'completion')).filter((row) => row.lease_until > 0).length
+        )
+        .toBe(2);
+    } finally {
+      await busy.close();
+    }
+    await busy.signal('node', deferredId);
+    expect(await busy.cancel(1, pendingId)).toBe(false);
+    expect(await busy.cancel(1, deferredId)).toBe(true);
+    const { PersonalAgentWake } =
+      await import('../../packages/server-core/src/personal-agent-wake.js');
+    const wake = new PersonalAgentWake(pool, {} as never, async () => undefined);
+    const origin = {
+      userId: 1,
+      sourceNode: 'host',
+      conversationId: 'chat',
+      revision: 3,
+      messageId: 'request'
+    };
+    const start = { origin, workspaceId: 'w', clientMessageId: 'm', started: true };
+    const binding = await wake.register('node', start);
+    const session = { ...start, sessionId: 's' };
+    await expect(wake.register('node', session)).rejects.toThrow('MESSAGE_INPUT_NOT_CONFIRMED');
+    const confirmed = await wake.bind(binding, 'node', session);
+    expect(confirmed).toEqual({
+      subscriptionId: binding.notifyId,
+      expiresAt: binding.expiresAt,
+      bound: true
+    });
+    expect(await wake.bind(binding, 'node', session)).toEqual(confirmed);
+    expect((await wake.list(origin, async () => [{ id: 'w' }])).subscriptions).toEqual([
+      expect.objectContaining(confirmed)
+    ]);
+    for (const same of [start, session])
+      expect(await wake.register('node', same)).toMatchObject({
+        created: false,
+        bound: true,
+        notifyId: binding.notifyId
+      });
+    expect(
+      await wake.register('node', { ...session, sessionId: 'other', started: false })
+    ).toMatchObject({ created: true });
+    const detach = async (node: string, sessionId: string) => {
+      expect([node, sessionId]).toEqual(['node', 's']);
+    };
+    for (const row of (await wake.list(origin, async () => [])).subscriptions)
+      expect(row).not.toHaveProperty('sessionId');
+    expect(await wake.cancel(origin, binding.notifyId, detach)).toMatchObject({ cancelled: true });
+    await service.signal('node', binding.notifyId);
+    expect(await service.list(1, 'pa.completion')).toHaveLength(1);
+    const registration = {
+      origin,
+      workspaceId: 'w',
+      sessionId: 's',
+      runId: 'run',
+      approvalId: 'a',
+      clientMessageId: 'm',
+      expiresAt: Date.now() + 30000
+    };
+    const receiverWake = new PersonalAgentWake(
+      pool,
+      { personalAgentRevision: async () => origin.revision } as never,
+      async () => undefined
+    );
+    const pending = await Promise.all([
+      receiverWake.approval('node', registration),
+      receiverWake.approval('node', registration)
+    ]);
+    expect(pending[0]?.notifyId).toBeTruthy();
+    expect(pending[0]).toEqual(pending[1]);
+    expect(await service.list(1, 'pa.approval')).toHaveLength(1);
+    expect(
+      await receiverWake.approval('node', { ...registration, expiresAt: Date.now() - 1 })
+    ).toEqual({});
+  } finally {
+    await service.close();
+    await restart.close();
     await pool.end();
     await dropPlaywrightTestDatabase(target);
   }

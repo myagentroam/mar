@@ -1,7 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  conversationPinMoveSchema,
   conversationMetadataUpdateInputSchema,
+  personalAgentChangeSchema,
   conversationProjectSchema,
   conversationListInputSchema
 } from '@myagentroam/protocol';
@@ -13,8 +15,11 @@ import type { ConversationDirectoryService } from './conversation-directory-serv
 export type ConversationDirectory = Pick<
   ConversationDirectoryService,
   | 'list'
+  | 'personalAgent'
+  | 'setPersonalAgent'
   | 'listProjects'
   | 'createProject'
+  | 'movePin'
   | 'updateProject'
   | 'deleteProject'
   | 'getLocation'
@@ -77,6 +82,16 @@ export function registerConversationDirectoryRoutes({
       }
     };
   }
+  app.get(
+    '/api/personal-agent',
+    handle((actor) => directory.personalAgent(actor))
+  );
+  app.put(
+    '/api/personal-agent',
+    handle((actor, req) =>
+      directory.setPersonalAgent(actor, parsePublic(personalAgentChangeSchema, req.body))
+    )
+  );
   const projects = '/api/conversation-projects';
   const project = projects + '/:projectId';
   const projectId = (req: FastifyRequest) =>
@@ -101,6 +116,12 @@ export function registerConversationDirectoryRoutes({
       parsePublic(z.object({}).strict(), req.body ?? {});
       return directory.deleteProject(actor, projectId(req));
     })
+  );
+  app.patch(
+    '/api/conversation-pins',
+    handle((actor, req) =>
+      directory.movePin(actor, parsePublic(conversationPinMoveSchema, req.body))
+    )
   );
   app.get(
     '/api/conversations',

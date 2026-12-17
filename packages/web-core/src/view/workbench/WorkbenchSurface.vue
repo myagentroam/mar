@@ -10,7 +10,11 @@ import { errorSummary } from '../../util/error-presentation.js';
 import { ApiError, errorCode } from '../../util/api-error.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
-import { automationExecutionApiVersion } from '@myagentroam/protocol';
+import {
+  automationExecutionApiVersion,
+  conversationAutomationScope,
+  isConversationAutomationScope
+} from '@myagentroam/protocol';
 
 import {
   computed,
@@ -112,6 +116,14 @@ const schedules = computed(() =>
     : undefined
 );
 function openScheduledTarget(target: AutomationSessionScope): void {
+  if (isConversationAutomationScope(target.workspaceId)) {
+    props.page.application.selectNavigation('conversations');
+    void props.page.conversation.selectConversation({
+      nodeId: target.nodeId,
+      id: target.sessionId
+    });
+    return;
+  }
   void props.page.selection.openSessionGroupTarget(target);
 }
 const browserSource = ref<AsideWorkspace & { browserId: string }>();
@@ -1309,12 +1321,26 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       v-if="page.application.view === 'conversations'"
       :connected="page.application.liveConnected"
       :workspace="page.conversation.conversationWorkspace"
+      :automation-owner="page.identity.admin.userId"
+      :automation-invalidation="page.application.scheduleInvalidation"
       :request="page.identity.request"
       :mobile-viewport="page.layout.mobileViewport"
       :mobile-history-open="page.conversation.conversationMobileHistoryOpen"
       v-model:mobile-files-open="page.conversation.conversationMobileFilesOpen"
       :sidebar-collapsed="page.layout.sidebarCollapsed"
       @resize-sidebar="page.layout.setPanelWidth('sidebar', $event)"
+      @schedule="
+        ({ nodeId, id, title }) =>
+          page.identity.admin.userId !== undefined &&
+          page.application.openSchedules({
+            scope: {
+              nodeId,
+              workspaceId: conversationAutomationScope(page.identity.admin.userId),
+              sessionId: id
+            },
+            title
+          })
+      "
       :select-conversation="page.conversation.selectConversation"
       :restoring-route="page.conversation.restoringConversationRoute"
       :clear-conversation="page.conversation.clearConversation"

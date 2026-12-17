@@ -1,5 +1,8 @@
 import { computed, reactive, ref } from 'vue';
 import {
+  personalAgentBindingSchema,
+  type PersonalAgentBinding,
+  type PersonalAgentChange,
   conversationActivityMessageSchema,
   conversationDirectoryMessageSchema,
   conversationDirectoryPageSchema,
@@ -10,6 +13,7 @@ import {
   type ConversationActivity,
   type Conversation,
   type ConversationLocation,
+  type ConversationPinMove,
   type ConversationProject,
   type ConversationSummary
 } from '@myagentroam/protocol';
@@ -51,6 +55,57 @@ export function createConversationDirectoryService(options: {
   const pendingActivity = new Map<string, ConversationActivity>();
   const rangeRevision = ref(0);
   let session = 0;
+  const binding = ref<PersonalAgentBinding>();
+  let bindingRequest = 0,
+    appliedBindingRequest = 0;
+  const personalAgent = computed(() => {
+    const item = binding.value?.item;
+    return item && findConversation(item.nodeId, item.id);
+  });
+  // A binding is a separate address, not an extra page or a pin mutation.
+  async function readBinding(change?: PersonalAgentChange) {
+    const epoch = session,
+      request = ++bindingRequest,
+      revision = removalRevision;
+    const value = await options.request<unknown>(
+      '/api/personal-agent',
+      change ? { method: 'PUT', body: JSON.stringify(change) } : undefined
+    );
+    if (epoch !== session) return;
+    const parsed = personalAgentBindingSchema.safeParse(value);
+    if (!parsed.success) throw responseInvalid();
+    const next = parsed.data;
+    const previous = binding.value;
+    // Access can change without a binding revision. On ties, prefer the newer request.
+    if (
+      previous &&
+      (next.revision < previous.revision ||
+        (next.revision === previous.revision && request < appliedBindingRequest))
+    )
+      return;
+    appliedBindingRequest = request;
+    if (next.item) applyDirectoryItem(next.item, revision, 'lookup');
+    binding.value = next;
+    // Only an unchanged binding identifies the now-inaccessible directory item.
+    if (next.bound && !next.item && previous?.revision === next.revision && previous.item) {
+      const { nodeId, id } = previous.item;
+      const cached = findConversation(nodeId, id);
+      if (cached) remove(nodeId, id, cached.directoryVersion);
+    }
+  }
+  function refreshBinding() {
+    void readBinding().catch(() => {
+      /* Keep the directory usable when the binding endpoint is unavailable. */
+    });
+  }
+  async function setPersonalAgent(change: PersonalAgentChange) {
+    try {
+      await readBinding(change);
+    } catch (error) {
+      refreshBinding();
+      throw error;
+    }
+  }
   // A draft or a loaded child range can outlive the page containing its project.
   const projectEntries = reactive(new Map<string, ConversationProject>());
   const projectPageIds = ref<string[]>([]);
@@ -167,6 +222,8 @@ export function createConversationDirectoryService(options: {
       previous = entries.get(key);
     if ((removed.get(key)?.version ?? -1) >= version) return;
     removed.set(key, { version, revision: ++removalRevision });
+    if (binding.value?.item && targetKey(binding.value.item.nodeId, binding.value.item.id) === key)
+      refreshBinding();
     entries.delete(key);
     pendingActivity.delete(key);
     if (previous) invalidateRange(scopeForProject(previous.projectId));
@@ -191,8 +248,9 @@ export function createConversationDirectoryService(options: {
     if (append && range.loading) return;
     // An explicit refresh supersedes older reads; automatic paging never re-enters.
     if (!append) range.generation++;
-    const cursor = append ? range.nextCursor : null;
+    let cursor: string | null = append ? range.nextCursor : null;
     if (append && cursor === null) return;
+    const pages = !append && range.stale ? Math.max(1, Math.ceil(range.keys.size / pageSize)) : 1;
     const generation = range.generation;
     const readRevision = removalRevision;
 
@@ -200,20 +258,27 @@ export function createConversationDirectoryService(options: {
     range.loadingMore = append;
     range.error = undefined;
     try {
-      const parsed = conversationDirectoryPageSchema.safeParse(
-        await options.request<unknown>(directoryPageUrl(scope, cursor))
-      );
-      if (!parsed.success) throw responseInvalid();
-      const page = parsed.data;
-      if (generation !== range.generation) return;
-      if (append && page.nextCursor === cursor) throw new Error('SESSION_PAGINATION_NO_PROGRESS');
-      if (page.items.some((item) => !matchesScope(item, scope))) throw responseInvalid();
+      // Publish a refreshed prefix only after its last page, keeping deep rows mounted.
+      const items: Conversation[] = [];
+      for (let pageIndex = 0; pageIndex < pages; pageIndex++) {
+        const parsed = conversationDirectoryPageSchema.safeParse(
+          await options.request<unknown>(directoryPageUrl(scope, cursor))
+        );
+        if (generation !== range.generation) return;
+        if (!parsed.success || parsed.data.items.some((item) => !matchesScope(item, scope)))
+          throw responseInvalid();
+        if (cursor && parsed.data.nextCursor === cursor)
+          throw new Error('SESSION_PAGINATION_NO_PROGRESS');
+        items.push(...parsed.data.items);
+        cursor = parsed.data.nextCursor;
+        if (cursor === null) break;
+      }
       if (!append) range.keys.clear();
-      for (const item of page.items) {
+      for (const item of items) {
         applyDirectoryItem(item, readRevision, 'page');
         range.keys.add(targetKey(item.nodeId, item.id));
       }
-      range.nextCursor = page.nextCursor;
+      range.nextCursor = cursor;
       range.loaded = true;
       range.stale = false;
       range.error = undefined;
@@ -242,30 +307,40 @@ export function createConversationDirectoryService(options: {
   }
 
   async function loadProjects(append = false): Promise<void> {
-    const cursor = append ? projectsCursor.value : null;
+    const pages =
+      !append && projectsStale.value
+        ? Math.max(1, Math.ceil(projectPageIds.value.length / pageSize))
+        : 1;
+    let cursor: string | null = append ? projectsCursor.value : null;
     if (loadingProjects.value || loadingMoreProjects.value || (append && cursor === null)) return;
     const revision = projectRevision.value;
     const loading = append ? loadingMoreProjects : loadingProjects;
     loading.value = true;
     projectsError.value = undefined;
     const query = new URLSearchParams({ limit: String(pageSize) });
-    if (cursor) query.set('cursor', cursor);
     try {
-      const page = conversationProjectPageSchema.safeParse(
-        await options.request<unknown>(`/api/conversation-projects?${query}`)
-      );
-      if (revision !== projectRevision.value) return;
-      if (!page.success) throw responseInvalid();
-      if (cursor && page.data.nextCursor === cursor)
-        throw new Error('SESSION_PAGINATION_NO_PROGRESS');
+      const items: ConversationProject[] = [];
+      for (let pageIndex = 0; pageIndex < pages; pageIndex++) {
+        if (cursor) query.set('cursor', cursor);
+        const page = conversationProjectPageSchema.safeParse(
+          await options.request<unknown>(`/api/conversation-projects?${query}`)
+        );
+        if (revision !== projectRevision.value) return;
+        if (!page.success) throw responseInvalid();
+        if (cursor && page.data.nextCursor === cursor)
+          throw new Error('SESSION_PAGINATION_NO_PROGRESS');
+        items.push(...page.data.items);
+        cursor = page.data.nextCursor;
+        if (cursor === null) break;
+      }
       const ids = new Set(append ? projectPageIds.value : []);
-      for (const project of page.data.items) {
+      for (const project of items) {
         if (isProjectDeleted(project.id)) continue;
         projectEntries.set(project.id, project);
         ids.add(project.id);
       }
       projectPageIds.value = [...ids];
-      projectsCursor.value = page.data.nextCursor;
+      projectsCursor.value = cursor;
       projectsLoaded.value = true;
       projectsStale.value = false;
     } catch (error) {
@@ -285,6 +360,24 @@ export function createConversationDirectoryService(options: {
     projectPageIds.value = [...projects.value.filter((p) => p.id !== project.id), project]
       .sort(compareProjects)
       .map((p) => p.id);
+  }
+  async function movePin(move: ConversationPinMove) {
+    const current = session;
+    const range =
+      move.kind === 'conversation' ? getRange(scopeForProject(move.projectId)) : undefined;
+    await options.request('/api/conversation-pins', {
+      method: 'PATCH',
+      body: JSON.stringify(move)
+    });
+    if (current !== session) return;
+    // Rebuild the loaded prefix with fresh cursors, including moves across a page boundary.
+    if (!range) {
+      invalidateProjectList();
+      await loadProjects();
+    } else if (ranges.value.get(conversationDirectoryScopeKey(range.scope)) === range) {
+      invalidateRange(range.scope);
+      await loadDirectoryPage(range.scope);
+    }
   }
   async function createProject(name: string): Promise<ConversationProject> {
     const normalizedName = name.trim();
@@ -404,6 +497,9 @@ export function createConversationDirectoryService(options: {
   function applyDirectoryMessage(value: unknown): boolean {
     if (!value || typeof value !== 'object' || !('type' in value)) return false;
     switch (value.type) {
+      case 'conversation.personal-agent':
+        refreshBinding();
+        return true;
       case 'conversation.directory':
         return applyEntryMessage(value);
       case 'conversation.project':
@@ -471,6 +567,7 @@ export function createConversationDirectoryService(options: {
 
   function clear() {
     session++;
+    binding.value = undefined;
     for (const range of ranges.value.values()) range.generation++;
     ranges.value.clear();
     entries.clear();
@@ -486,6 +583,10 @@ export function createConversationDirectoryService(options: {
   return {
     clear,
     clearActivity,
+    binding,
+    personalAgent,
+    refreshBinding,
+    setPersonalAgent,
     ranges,
     projects,
     projectsCursor,
@@ -507,6 +608,7 @@ export function createConversationDirectoryService(options: {
     loadDirectoryPage,
     loadMoreDirectory,
     createProject,
+    movePin,
     updateProject,
     deleteProject,
     loadLatestConversation,

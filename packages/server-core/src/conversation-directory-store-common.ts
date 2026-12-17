@@ -1,8 +1,7 @@
+import { pauseConversationTasks } from './conversation-automation-store.js';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import type {
-  ConversationDirectoryChange,
   Conversation,
-  ConversationLocation,
   ConversationMetadataUpdateInput,
   ConversationProject
 } from '@myagentroam/protocol';
@@ -183,6 +182,11 @@ export async function deleteDirectoryRow(
      ON DUPLICATE KEY UPDATE source_version=GREATEST(source_version,VALUES(source_version)),
        directory_version=VALUES(directory_version)`,
     [userId, nodeId, conversationId, sourceVersion, directoryVersion]
+  );
+  await pauseConversationTasks(connection, input, true);
+  await connection.execute(
+    'UPDATE personal_agents SET revision=revision+1,node_id=NULL,conversation_id=NULL WHERE user_id=? AND node_id=? AND conversation_id=?',
+    [userId, nodeId, conversationId]
   );
   await cleanup?.(connection, input);
   await connection.execute(

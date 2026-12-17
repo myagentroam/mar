@@ -1,5 +1,6 @@
 import {
   automationReceiptSchema,
+  conversationAutomationScope,
   type AutomationExecutionFact,
   type AutomationFenceResult,
   type AutomationDispatch,
@@ -75,6 +76,54 @@ export class AutomationExecutionAdmission {
     if (receipt === marker) return { executionId, state: 'FENCED' };
     if (receipt === null) return { executionId, state: 'UNKNOWN' };
     return automationReceiptSchema.parse(JSON.parse(receipt));
+  }
+
+  // Both target kinds compete with the same durable fence immediately before launching work.
+  #reserve(executionId: string) {
+    const reservation = this.options
+      .database()
+      .prepare('INSERT OR IGNORE INTO automation_execution_receipts (id) VALUES (?)')
+      .run(executionId);
+    if (Number(reservation.changes) !== 1) throw new Error('SCHEDULE_TASK_CHANGED');
+  }
+
+  #recordReceipt(receipt: AutomationReceipt) {
+    this.options
+      .database()
+      .prepare('UPDATE automation_execution_receipts SET receipt=? WHERE id=?')
+      .run(JSON.stringify(receipt), receipt.executionId);
+  }
+
+  async beginConversation(executionId: string, signal: AbortSignal) {
+    await this.options.permit(executionId, signal);
+    signal.throwIfAborted();
+    return () => this.#reserve(executionId);
+  }
+
+  observeConversation(
+    executionId: string,
+    userId: number,
+    sessionId: string,
+    runId: string,
+    at: number,
+    status?: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED'
+  ) {
+    const address = {
+      executionId,
+      workspaceId: conversationAutomationScope(userId),
+      sessionId,
+      runId,
+      at
+    };
+    if (status === undefined) {
+      this.#recordReceipt({ executionId, state: 'SUBMITTED', sessionId, runId });
+      this.options.publishFact?.({ ...address, kind: 'started' });
+    } else
+      this.options.publishFact?.({
+        ...address,
+        kind: 'finished',
+        state: status === 'INTERRUPTED' ? 'CANCELLED' : status
+      });
   }
 
   observe(
@@ -224,12 +273,7 @@ export class AutomationExecutionAdmission {
         task,
         executionId,
         context,
-        () => {
-          const reservation = database
-            .prepare('INSERT OR IGNORE INTO automation_execution_receipts (id) VALUES (?)')
-            .run(executionId);
-          if (Number(reservation.changes) !== 1) throw new Error('SCHEDULE_TASK_CHANGED');
-        },
+        () => this.#reserve(executionId),
         dispatch.source === 'webhook',
         {
           permit: () => this.options.permit(executionId, signal),
@@ -251,9 +295,7 @@ export class AutomationExecutionAdmission {
                 ? { state: 'SUBMITTED', runId: result.runId }
                 : { state: 'QUEUED', queueItemId: result.queueItemId })
             };
-            database
-              .prepare('UPDATE automation_execution_receipts SET receipt=? WHERE id=?')
-              .run(JSON.stringify(receipt), executionId);
+            this.#recordReceipt(receipt);
             // A durable admission is enough to let the next Webhook reach the Session.
             onAccepted?.();
           }

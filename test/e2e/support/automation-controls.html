@@ -26,11 +26,19 @@
       document.documentElement.lang = locale;
       localePreferenceService().setLocale(locale);
       themePreferenceService().setTheme(params.get('theme') === 'daylight' ? 'daylight' : 'dark');
-      const key = { nodeId: 'node', workspaceId: 'work', id: 'task' };
+      const chat = params.has('chat');
+      const key = { nodeId: 'node', workspaceId: chat ? '@conversation:7' : 'work', id: 'task' };
+      const session = chat
+        ? {
+            scope: { nodeId: key.nodeId, workspaceId: key.workspaceId, sessionId: 'bound' },
+            title: 'Daily chat'
+          }
+        : undefined;
       const request = async (path, init) => {
         if (path.startsWith('/api/automations?'))
           return {
             items,
+            canCreateConversation: chat,
             nodes: [{ id: 'node', name: 'linux', connected: true, webhookSupported: true }],
             total: items.length,
             page: 1,
@@ -39,6 +47,12 @@
             unavailableNodeIds: []
           };
         if (path.startsWith('/api/automations/task?')) return { task, proposals: [], mine: true };
+        if (chat && path === '/api/automations/preview') return { timezone: 'UTC', times: [] };
+        if (chat && init?.method === 'PUT') {
+          window.saved = JSON.parse(init.body);
+          return {};
+        }
+        if (chat) throw new Error(path);
         if (path.startsWith('/api/workspaces?'))
           return { workspaces: [{ id: 'work', path: 'MyAgentRoam' }] };
         if (path.startsWith('/api/agent-sessions?')) {
@@ -53,13 +67,15 @@
         name: '每日检查',
         sessionId: 'bound',
         enabled: true,
+        notifyOnTerminal: chat,
         objective: '检查工作区中的未完成任务，汇总今日进展。',
-        triggers: []
+        revision: 1,
+        triggers: chat ? [{ kind: 'daily', time: '09:00' }] : []
       };
       const summary = {
         ...task,
         sessionTitle: task.name,
-        targetKind: 'existing',
+        targetKind: chat ? 'conversation' : 'existing',
         nodeName: 'linux',
         workspaceName: 'MyAgentRoam',
         ownerName: 'Alex',
@@ -80,7 +96,8 @@
         }
       ];
       createTooltipApp({
-        render: () => h(AutomationsPanel, { request, section: 'mine', mobile: innerWidth < 768 })
+        render: () =>
+          h(AutomationsPanel, { request, session, section: 'mine', mobile: innerWidth < 768 })
       })
         .provide(marUiLocaleKey, shallowRef(locale === 'zh-CN' ? zhCn : en))
         .use(i18n)

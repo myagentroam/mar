@@ -11,6 +11,41 @@ const hit = (itemId: string, timestamp: number | null = null) => ({
   snippet: { before: '', match: 'needle', after: '' }
 });
 
+it('releases a single-page reader immediately and marks unfinished coverage partial', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const jobs = new SessionHistoryScanService();
+  const gate = Promise.withResolvers<void>();
+  let source: AbortSignal | undefined;
+  try {
+    const result = jobs.read(
+      request,
+      async (signal, accept) => {
+        source = signal;
+        await accept(hit('first'));
+        await gate.promise;
+        return false;
+      },
+      'single'
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await result).toMatchObject({
+      matches: [hit('first')],
+      partial: true,
+      scan: { done: true }
+    });
+    expect(source?.aborted).toBe(true);
+    expect(await jobs.read(request, async () => false, 'single')).toMatchObject({
+      matches: [],
+      partial: false,
+      scan: { done: true }
+    });
+  } finally {
+    gate.resolve();
+    await jobs.stop();
+    vi.useRealTimers();
+  }
+});
+
 it('aligns the first and later batches to fixed one-second scan windows and replays a batch', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const jobs = new SessionHistoryScanService();

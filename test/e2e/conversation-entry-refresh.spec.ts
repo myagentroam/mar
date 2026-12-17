@@ -41,10 +41,130 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
-for (const [width, theme, createColors] of [
-  [1280, 'daylight', ['#e8edf5', '#17243a', '#c7d5e8']],
-  [390, 'dark', ['#272d34', '#eaeaea', '#334354']]
+for (const [width, theme, createColor] of [
+  [1280, 'daylight', '#43536b'],
+  [390, 'dark', '#c2c2c2']
 ] as const) {
+  test(`Personal agent binds and clears a chat at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const chat = {
+      nodeId: 'node',
+      id: 'chat',
+      title: 'Research',
+      templateId: 'tpl',
+      templateName: 'Template',
+      titleSource: 'CUSTOM',
+      createdAt: 1,
+      updatedAt: 1,
+      lastActivityAt: 1,
+      pinnedAt: 8,
+      projectId: null,
+      directoryVersion: 1,
+      activity: { status: 'IDLE', version: 0, updatedAt: 0 }
+    };
+    let revision = 0;
+    await page.route('**/api/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/personal-agent') {
+        if (route.request().method() === 'PUT') {
+          expect(route.request().postDataJSON()).toEqual({
+            revision,
+            target: revision === 0 ? { nodeId: 'node', conversationId: 'chat' } : null
+          });
+          revision++;
+        }
+        return route.fulfill({
+          json: { revision, bound: revision === 1, item: revision === 1 ? chat : null }
+        });
+      }
+      if (path === '/api/conversations' || path === '/api/conversation-projects')
+        return route.fulfill({
+          json: { items: path === '/api/conversations' ? [chat] : [], nextCursor: null }
+        });
+      if (path === '/api/conversation-templates') return route.fulfill({ json: { templates: [] } });
+      return route.abort();
+    });
+    await page.goto(
+      `${fixture.url}conversation-entry.html?workspace-page=1&history-open=1&theme=${theme}`
+    );
+    const history = page.locator('#conversation-pane-history');
+    for (const label of ['Set as Personal Agent', 'Remove Personal Agent']) {
+      const row = history
+        .locator('.conversation-history-row')
+        .filter({ hasText: 'Research' })
+        .first();
+      await row.hover();
+      await row.locator('.history-more-button').click();
+      await page.getByText(label, { exact: true }).click();
+      await expect(
+        page.getByText(
+          label.startsWith('Set') ? 'run commands and transfer files' : 'delegated work continues',
+          { exact: false }
+        )
+      ).toBeVisible();
+      await page.getByRole('button', { name: label, exact: true }).click();
+      await expect(history.locator('.personal-agent-row')).toHaveCount(
+        label.startsWith('Set') ? 1 : 0
+      );
+      await expect(history.locator('.history-open').filter({ hasText: 'Research' })).toHaveCount(1);
+    }
+    expect(revision).toBe(2);
+  });
+  test(`An unavailable Personal Agent can be removed without exposing its previous title at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    let accessible = true;
+    let removed = false;
+    const chat = {
+      nodeId: 'node',
+      id: 'private',
+      title: 'Private budget',
+      templateId: 'tpl',
+      templateName: 'Template',
+      titleSource: 'CUSTOM',
+      createdAt: 1,
+      updatedAt: 1,
+      lastActivityAt: 1,
+      pinnedAt: null,
+      projectId: null,
+      directoryVersion: 1,
+      activity: { status: 'IDLE', version: 0, updatedAt: 0 }
+    };
+    await page.route('**/api/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/personal-agent') {
+        if (route.request().method() === 'PUT') {
+          expect(route.request().postDataJSON()).toEqual({ revision: 2, target: null });
+          removed = true;
+        }
+        return route.fulfill({
+          json: { revision: removed ? 3 : 2, bound: !removed, item: accessible ? chat : null }
+        });
+      }
+      if (path === '/api/conversations' || path === '/api/conversation-projects')
+        return route.fulfill({ json: { items: [], nextCursor: null } });
+      if (path === '/api/conversation-templates') return route.fulfill({ json: { templates: [] } });
+      return route.abort();
+    });
+    await page.goto(
+      `${fixture.url}conversation-entry.html?workspace-page=1&history-open=1&theme=${theme}`
+    );
+    const history = page.locator('#conversation-pane-history');
+    const row = history.locator('.personal-agent-row');
+    await expect(row).toContainText(chat.title);
+    accessible = false;
+    await history.getByRole('button', { name: 'Refresh history' }).click();
+    await expect(row).toContainText('Unavailable');
+    await expect(history).not.toContainText(chat.title);
+    await expect(row.locator('.history-open')).toBeDisabled();
+    await row.hover();
+    await row.locator('.history-more-button').click({ timeout: 3000 });
+    await page.getByText('Remove Personal Agent', { exact: true }).click();
+    await page.getByRole('button', { name: 'Remove Personal Agent', exact: true }).click();
+    await expect(row).toHaveCount(0);
+    expect(removed).toBe(true);
+  });
   test(`Hosted directory centers its first load at ${width}px in ${theme}`, async ({
     page
   }, testInfo) => {
@@ -56,11 +176,11 @@ for (const [width, theme, createColors] of [
     });
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
-      if (path === '/api/conversations') {
+      if (path === '/api/conversation-projects') {
         await pendingDirectory;
         return route.fulfill({ json: { items: [], nextCursor: null } });
       }
-      if (path === '/api/conversation-projects')
+      if (path === '/api/conversations')
         return route.fulfill({ json: { items: [], nextCursor: null } });
       if (path === '/api/conversation-templates') return route.fulfill({ json: { templates: [] } });
       return route.abort('failed');
@@ -97,23 +217,27 @@ for (const [width, theme, createColors] of [
       });
       await expect(searchControl).toHaveCSS('box-shadow', `${focusColor} 0px 0px 0px 1px inset`);
       await search.blur();
-      const newChat = page.getByRole('button', { name: 'New chat', exact: true });
-      await expect(newChat).toBeEnabled();
-      await expect(newChat).not.toHaveClass(/\bmar-ui-button--primary\b/);
-      await expect(newChat).toHaveCSS('height', '30px');
-      await expect(newChat).toHaveCSS('border-top-width', '1px');
-      const colors = await newChat.evaluate((button) => {
-        const style = getComputedStyle(button);
-        return [style.backgroundColor, style.color, style.borderTopColor];
-      });
-      expect(colors.map(resolvedColorToHex)).toEqual(createColors);
-      await expect(list.getByText('No conversations yet.')).toHaveCount(0);
+      await expect(list.getByRole('button', { name: 'New project', exact: true })).toBeEnabled();
+      await expect(list.getByText('No chats yet')).toHaveCount(0);
       await list.screenshot({ path: testInfo.outputPath('conversation-directory-loading.png') });
     } finally {
       releaseDirectory();
     }
     await expect(ring).toHaveCount(0);
-    await expect(list.getByText('No conversations yet.')).toBeVisible();
+    await expect(list.getByText('No chats yet')).toBeVisible();
+    const newChat = list
+      .locator('.conversation-ungrouped-group > .conversation-directory-heading')
+      .getByRole('button', { name: 'New chat', exact: true });
+    await expect(newChat).toBeEnabled();
+    await expect(newChat).not.toHaveClass(/\bmar-ui-button--primary\b/);
+    const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+    await expect(newChat).toHaveCSS('height', coarse ? '40px' : '32px');
+    await expect(newChat).toHaveCSS('border-top-width', '0px');
+    const colors = await newChat.evaluate((button) => [
+      getComputedStyle(button).backgroundColor,
+      getComputedStyle(button.querySelector('[data-mar-icon="session-add"]')!).color
+    ]);
+    expect(colors.map(resolvedColorToHex)).toEqual(['#00000000', createColor]);
     await list.screenshot({ path: testInfo.outputPath('conversation-directory-empty.png') });
   });
 }
@@ -150,12 +274,18 @@ test('Hosted create action stays readable with a bright custom tool hover color'
     );
     service.setTheme(theme.id);
   }, '/packages/web-core/src/service/theme-preference-service.ts');
+  await create.hover();
   const colors = await create.evaluate((button) => {
     const style = getComputedStyle(button);
     const icon = button.querySelector('[data-mar-icon="session-add"]')!;
-    return [style.backgroundColor, style.color, getComputedStyle(icon).color];
+    return [
+      getComputedStyle(button.closest('.conversation-directory-heading')!).backgroundColor,
+      style.backgroundColor,
+      style.color,
+      getComputedStyle(icon).color
+    ];
   });
-  expect(colors.map(resolvedColorToHex)).toEqual(['#28312d', '#eeeeee', '#80dcb8']);
+  expect(colors.map(resolvedColorToHex)).toEqual(['#242424', '#00000000', '#eeeeee', '#eeeeee']);
 });
 
 const template = {
@@ -310,6 +440,38 @@ const entryModel = (id: string) => ({
   sortOrder: 0
 });
 const models = [entryModel('model-1'), entryModel('model-2')] as const;
+
+test('Draft model menu separates personal models and restores effort after reload', async ({
+  page
+}) => {
+  await page.route('**/api/conversation-templates', (route) =>
+    route.fulfill({ json: { templates: [template] } })
+  );
+  await page.route('**/conversation-templates/*/model-options', (route) =>
+    route.fulfill({
+      json: {
+        models: [
+          models[0],
+          { ...models[1], hostedPersonal: true, reasoningEfforts: ['low', 'high'] }
+        ],
+        defaultModelId: models[0].id
+      }
+    })
+  );
+  await page.goto(`${fixture.url}conversation-entry.html`);
+  const picker = page.locator('.conversation-model-slot [role="combobox"]');
+  await expect(picker).toHaveText('Model One High');
+  await picker.click();
+  await expect(page.getByText('Organization models', { exact: true })).toBeVisible();
+  await expect(page.getByText('Personal models', { exact: true })).toBeVisible();
+  await page.getByRole('option', { name: 'Model Two', exact: true }).click();
+  await picker.click();
+  await page.getByRole('option', { name: 'Low', exact: true }).click();
+  await expect(picker).toContainText('Model Two');
+  await page.reload();
+  await expect(picker).toContainText('Model Two');
+  await expect(picker).toContainText('Low');
+});
 
 test('Model menu uses the protocol default when effort is not specified', async ({ page }) => {
   await page.route('**/api/conversation-templates', (route) =>
@@ -727,6 +889,32 @@ async function openHostedSend(
   };
 }
 
+test('Hosted shared text draft follows navigation and reload until accepted', async ({ page }) => {
+  await page.route('**/api/conversation-templates', (route) =>
+    route.fulfill({ json: { templates: [template] } })
+  );
+  await page.route('**/conversation-templates/*/model-options', (route) =>
+    route.fulfill({ json: { models, defaultModelId: 'model-1' } })
+  );
+  const f = await openHostedSend(page);
+  const text = '  Notes\nSecond line  ';
+  await f.input.fill(text);
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  const draft = page.locator('.conversation-entry-page textarea');
+  await expect(draft).toHaveValue(text);
+  await draft.fill(text + 'edited');
+  await page.getByRole('button', { name: /Existing conversation/ }).click();
+  await expect(f.input).toHaveValue(text + 'edited');
+  await page.reload();
+  await expect(f.input).toHaveValue(text + 'edited');
+  await f.send.click();
+  await expect.poll(() => f.requests.length).toBe(1);
+  f.reply();
+  await expect(f.input).toHaveValue('');
+  await page.reload();
+  await expect(f.input).toHaveValue('');
+});
+
 test('Hosted timeline shows Running and recovers the final reply without reloading', async ({
   page
 }) => {
@@ -1135,6 +1323,7 @@ async function openConversationFileThroughRelay(page: Page, format: 'text' | 'ma
               status: 'COMPLETED',
               file: {
                 id: `file-${uploadId}`,
+                deleteRevision: `rev-${uploadId}`,
                 conversationId: 'conversation-1',
                 category: 'UPLOAD',
                 relativePath: name,
@@ -2444,4 +2633,72 @@ for (const width of [1280, 390]) {
       await expect(page.getByRole('menu')).toHaveCount(0);
     });
   }
+}
+
+for (const [width, decision] of [
+  [1280, 'APPROVED'],
+  [390, 'REJECTED']
+] as const) {
+  test(`Hosted approval binds its decision to the current Run at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const f = await openHostedSend(page, { theme: width === 390 ? 'dark' : 'daylight' });
+    const decisions: unknown[] = [];
+    await page.route('**/conversations/conversation-1/approval', (route) => {
+      decisions.push(route.request().postDataJSON());
+      return route.fulfill({ json: { decided: true } });
+    });
+    try {
+      await f.input.fill(f.prompt);
+      await f.send.click();
+      await expect.poll(() => f.requests.length).toBe(1);
+      await f.emitRun();
+      f.reply();
+      await expect(f.message).toBeVisible();
+      const approvalId = 'mar-agent:review';
+      const publish = (pending: boolean) =>
+        f.emit({
+          kind: 'runtime',
+          runtimeEvent: {
+            kind: 'ITEM',
+            executionId: f.run.id,
+            turnId: 'turn-1',
+            sequence: 2,
+            createdAt: Date.now(),
+            payload: {
+              item: {
+                itemId: 'approval:' + approvalId,
+                kind: 'approval_request',
+                status: pending ? 'PENDING' : 'COMPLETED',
+                merge: true,
+                payload: pending
+                  ? {
+                      approvalId,
+                      approvalStatus: 'PENDING',
+                      approval: {
+                        toolName: 'mar_send_notification',
+                        reason: 'Check this report.',
+                        input: { message: 'Summary' }
+                      },
+                      expiresAt: Date.now() + 600000
+                    }
+                  : { approvalId, approvalStatus: decision }
+              }
+            }
+          }
+        });
+      await publish(true);
+      const card = page.locator('.approval-item-card');
+      await expect(card).toContainText('Check this report.');
+      await card
+        .getByRole('button')
+        .nth(decision === 'APPROVED' ? 0 : 1)
+        .click();
+      await expect.poll(() => decisions).toEqual([{ runId: f.run.id, approvalId, decision }]);
+      await publish(false);
+      await expect(card.getByRole('button')).toHaveCount(0);
+      await expect(card).toContainText('Check this report.');
+    } finally {
+      f.release();
+    }
+  });
 }

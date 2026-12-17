@@ -9,7 +9,7 @@ import {
 } from '../../src/conversation-context.js';
 
 describe('hosted execution search projection', () => {
-  it('projects the account preference only for message execution after template authorization', async () => {
+  function messageFixture() {
     const identifiers = { nodeId: 'node', conversationId: 'conversation' };
     const snapshot = conversationRuntimeSnapshotSchema.parse({
       conversation: {
@@ -71,6 +71,53 @@ describe('hosted execution search projection', () => {
       nodeControl: { requestConversationNode: vi.fn(async () => snapshot) }
     };
     const actor = { userId: 7 } as CurrentUserSession;
+    return {
+      deps,
+      actor,
+      identifiers,
+      assertCanUse,
+      personalEnvironment,
+      git,
+      conversationInstructions,
+      intelligentUiEnabled
+    };
+  }
+  it('never grants a former assistant the learning cursor created after unbinding', async () => {
+    const { deps, actor, identifiers } = messageFixture();
+    let bound = true;
+    const { preparedExecution } = await prepareConversationMessageContext(
+      {
+        ...deps,
+        personalAgentRevision: async () => (bound ? 7 : undefined),
+        prepareMemory: async () => {
+          // Unbinding invalidates all old progress before a new cursor can be issued.
+          bound = false;
+          return {
+            summary: '',
+            progressId: 'new-progress',
+            recallId: 'e14557be-5891-4303-87ae-f23874631cfa',
+            consumedMemoryVersion: 0
+          };
+        }
+      },
+      actor,
+      identifiers,
+      undefined
+    );
+    expect(preparedExecution.memory?.progressId).toBe('new-progress');
+    expect(preparedExecution.dispatchHints?.personalAgentRevision).toBeUndefined();
+  });
+  it('projects the account preference only for message execution after template authorization', async () => {
+    const {
+      deps,
+      actor,
+      identifiers,
+      assertCanUse,
+      personalEnvironment,
+      git,
+      conversationInstructions,
+      intelligentUiEnabled
+    } = messageFixture();
     for (const enabled of [true, false]) {
       const context = await prepareConversationMessageContext(deps, actor, identifiers, undefined);
       expect(context.preparedExecution.environment).toEqual(enabled ? { DEMO: 'fixture' } : {});

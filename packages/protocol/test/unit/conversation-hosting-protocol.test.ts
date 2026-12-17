@@ -739,22 +739,30 @@ describe('conversation hosting protocol', () => {
         titleSource: 'DEFAULT'
       })
     ).toMatchObject({ title: conversationSummary.title, titleSource: 'DEFAULT' });
+    const projection = conversationFileProjectionSchema.parse({
+      deleteRevision: 'rev-1',
+      futureField: true,
+      id: 'file-1',
+      conversationId: 'conversation-1',
+      category: 'OUTPUT',
+      relativePath: 'reports/final.pdf',
+      displayName: 'final.pdf',
+      mimeType: 'application/pdf',
+      size: 2048,
+      source: 'AGENT',
+      turnId: 'turn-1',
+      itemId: 'item-1',
+      createdAt: 2,
+      updatedAt: 3
+    });
+    expect(projection).toMatchObject({
+      relativePath: 'reports/final.pdf',
+      deleteRevision: 'rev-1'
+    });
+    expect(projection).not.toHaveProperty('futureField');
     expect(
-      conversationFileProjectionSchema.parse({
-        id: 'file-1',
-        conversationId: 'conversation-1',
-        category: 'OUTPUT',
-        relativePath: 'reports/final.pdf',
-        displayName: 'final.pdf',
-        mimeType: 'application/pdf',
-        size: 2048,
-        source: 'AGENT',
-        turnId: 'turn-1',
-        itemId: 'item-1',
-        createdAt: 2,
-        updatedAt: 3
-      })
-    ).toMatchObject({ relativePath: 'reports/final.pdf' });
+      conversationFileProjectionSchema.safeParse({ ...projection, deleteRevision: '' }).success
+    ).toBe(false);
     expect(
       conversationFileProjectionSchema.safeParse({
         id: 'file-1',
@@ -1103,17 +1111,26 @@ describe('conversation hosting protocol', () => {
     expect(
       conversationFileDeleteInputSchema.parse({
         conversationId: 'conversation-1',
+        expectedRevision: 'rev-1',
         fileId: 'file-1'
       })
     ).toEqual({
       conversationId: 'conversation-1',
+      expectedRevision: 'rev-1',
       fileId: 'file-1'
     });
     expect(
       conversationFileDeleteInputSchema.safeParse({
         conversationId: 'conversation-1',
+        expectedRevision: 'rev-1',
         fileId: 'file-1',
         relativePath: 'output.txt'
+      }).success
+    ).toBe(false);
+    expect(
+      conversationFileDeleteInputSchema.safeParse({
+        conversationId: 'conversation-1',
+        fileId: 'file-1'
       }).success
     ).toBe(false);
     const uploadInput = {

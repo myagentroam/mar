@@ -1,12 +1,41 @@
 /** Projects the persistent file tree. The store owns authorization and commits. */
 import { regularFileMetadata, withPinnedDirectory } from './conversation-file-identity.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { join, posix, relative, sep } from 'node:path';
 import {
   conversationFileProjectionSchema,
   type ConversationFileProjection
 } from '@myagentroam/protocol';
+
+const preferenceFile = 'AGENTS.md';
+
+/** Use logical mounts, not the current tree: a deleted deliverable still owns its Diff. */
+export function conversationChangePath(
+  path: string,
+  sourceWorkspacePath?: string
+): string | undefined {
+  const logical = posix.join(path.startsWith('/') ? '/' : '/workspace', path.replaceAll('\\', '/'));
+  const root = '/workspace/files/';
+  const alias = sourceWorkspacePath && `${sourceWorkspacePath}/files/`;
+  const prefix = logical.startsWith(root)
+    ? root
+    : alias && logical.startsWith(alias)
+      ? alias
+      : undefined;
+  if (!prefix) return undefined;
+  const name = logical.slice(prefix.length);
+  if (
+    !name ||
+    name.split('/', 1)[0] === preferenceFile ||
+    name.trim() !== name ||
+    /^[A-Za-z]:/u.test(name)
+  )
+    return undefined;
+  // The wire limit applies after expanding a relative or aliased path. Never
+  // truncate an identity: it could point at a different deliverable.
+  return root.length + name.length <= 4096 ? root + name : undefined;
+}
 
 // Keep the local change stamp only for the lifetime of its published projection.
 // The wire timestamp remains mtime; a rename to the delete staging area changes ctime.
@@ -16,7 +45,8 @@ export function fileProjection(
   input: ConversationFileProjection,
   ctimeMs: number
 ): ConversationFileProjection {
-  const file = conversationFileProjectionSchema.parse(input);
+  // Unchanged scans reuse this projection; a replacement must invalidate outstanding confirmations.
+  const file = conversationFileProjectionSchema.parse({ ...input, deleteRevision: randomUUID() });
   changeTimes.set(file, ctimeMs);
   return file;
 }
@@ -58,7 +88,7 @@ export async function projectConversationFiles(
   async function scanDirectory(directory: string): Promise<void> {
     await withPinnedDirectory(directory, async (pinned) => {
       for (const entry of await readdir(pinned, { withFileTypes: true })) {
-        if (directory === root && entry.name === 'AGENTS.md') continue;
+        if (directory === root && entry.name === preferenceFile) continue;
         const path = join(directory, entry.name);
         if (entry.isSymbolicLink()) throw new Error('CONVERSATION_FILE_INVALID');
         if (entry.isDirectory()) {

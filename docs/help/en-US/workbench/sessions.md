@@ -1,6 +1,6 @@
 ---
 title: Create and Manage Sessions
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # Create and Manage Sessions
@@ -105,13 +105,15 @@ Unexpected exits, forced kills, power loss, failed handoffs, other Agents, conve
 
 ## Navigation
 
-The session list, Recent Sessions, and Quick Open open sessions in Main. Clicking a notification in the panel, a browser system notification, or an [unread Workspace tab](navigation.md) keeps an already selected Main session in place. If the session is open only in Aside and Aside can be shown, the jump activates it there without replacing your Main session. On desktop, a brief outline shows where it opened. If the session is not open or Aside cannot be shown, it opens in Main without closing any existing Aside tab. Explicit **Open in Main** and **Open in Aside** actions still use the pane you choose.
+The session list, Recent Runs, and Quick Open open sessions in Main. Clicking a notification in the panel, a browser system notification, or an [unread Workspace tab](navigation.md) keeps an already selected Main session in place. If the session is open only in Aside and Aside can be shown, the jump activates it there without replacing your Main session. On desktop, a brief outline shows where it opened. If the session is not open or Aside cannot be shown, it opens in Main without closing any existing Aside tab. Explicit **Open in Main** and **Open in Aside** actions still use the pane you choose.
 
 Clicking the selected Workspace tree entry or jumping to an already open session does not explicitly refresh content or reset your reading position. Repeated selections also leave an in-progress load alone. Use the corresponding refresh action when you need updated data.
 
 <a id="scheduled-tasks"></a>
 
 ## Automations
+
+This section covers Work sessions. For chats, see [Schedule a task and handle approvals](./hosted-conversations#chat-automations).
 
 Select the calendar-with-lightning icon beside **Work** to open **Automations**, or open it from an existing session's menu to filter the same page to that session. **My automations** defaults to **Only mine**, showing tasks you currently own and can still access. Set **Task scope** to **All visible** to include other tasks you have access to. You can filter either scope by Workspace; the node name distinguishes Workspaces with the same name. Task cards load 20 at a time. Select a page on desktop, or scroll to the bottom on mobile to load more automatically. Each card shows the next scheduled run when there is one, or **Waiting for Webhook** when Webhook is the only remaining trigger. You can still open task details, view execution records, and delete tasks when the Node is offline. Editing requires an online Node.
 
@@ -135,7 +137,7 @@ A session with an enabled task that still has upcoming scheduled times is pinned
 
 If a task did not run, inspect its execution record. A busy session or an unavailable service can cause a recurring trigger to be skipped without a bulk catch-up. A trigger matching a specific date can wait within the configured limit (0–60 minutes; new tasks default to 0, meaning no waiting). A dispatch timeout can be retried within that limit only if the request did not reach the admission step. The owner must still have permission at execution time. **Outcome unknown** is not automatically retried and does not prove the task did not run, so verify the run or external result before repeating it manually.
 
-Automation runs automatically approve tool permission requests, including third-party MCP tools; Agent sandboxes and host restrictions still apply, and questions still need user input. In a regular Workspace, MAR Agent uses the built-in `marctl` skill when available. Without it, or with another supported Agent, the built-in `mar_automation` MCP can list, read, create, and update the current session's tasks and read their trigger records. No installation is needed. An update requires the task and its current revision; edits to another user's task become proposals that authorized Workspace members can resolve on the web. For cross-session task management in the authorized Workspace, see [Automations with marctl](../operations/marctl.md#automations). These tools do not manage system schedulers or CI.
+Work session automations automatically approve tool permission requests, including third-party MCP tools; Agent sandboxes and host restrictions still apply, and questions still need user input. In a regular Workspace, MAR Agent uses the built-in `marctl` skill when available. Without it, or with another supported Agent, the built-in `mar_automation` MCP can list, read, create, and update the current session's tasks and read their trigger records. No installation is needed. An update requires the task and its current revision; edits to another user's task become proposals that authorized Workspace members can resolve on the web. For cross-session task management in the authorized Workspace, see [Automations with marctl](../operations/marctl.md#automations). These tools do not manage system schedulers or CI.
 
 ### Webhook triggers
 

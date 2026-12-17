@@ -1,3 +1,4 @@
+import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
 import { describe, expect, it } from 'vitest';
 import { createAccountStorage } from '../../src/service/account-storage-service.js';
 
@@ -30,6 +31,41 @@ class MemoryStorage implements Storage {
 }
 
 describe('account-scoped browser storage', () => {
+  it('restores only this account’s chat text and forgets it on logout', () => {
+    const tab = new MemoryStorage();
+    const alice = createAccountStorage(tab, 17);
+    const bob = createAccountStorage(tab, 29);
+    const draft = createConversationDraftService();
+    draft.bindStorage(alice);
+    draft.text.value = 'unsent';
+    const restored = createConversationDraftService();
+    restored.bindStorage(bob);
+    expect(restored.text.value).toBe('');
+    restored.bindStorage(alice);
+    expect(restored.text.value).toBe('unsent');
+    const accepted = restored.captureSubmission();
+    restored.clear();
+    restored.bindStorage(bob);
+    restored.text.value = 'unsent';
+    accepted();
+    expect(restored.text.value).toBe('unsent');
+    restored.bindStorage(alice);
+    expect(restored.text.value).toBe('');
+  });
+
+  it('keeps chat text in memory without restoring stale text after a failed write', () => {
+    const tab = new MemoryStorage();
+    const draft = createConversationDraftService();
+    draft.bindStorage(tab);
+    draft.text.value = 'before';
+    tab.setItem = () => {
+      throw new Error('quota');
+    };
+    draft.text.value = 'after';
+    expect(draft.text.value).toBe('after');
+    expect(tab.length).toBe(0);
+  });
+
   it('keeps each handle bound to its user and exposes only logical keys', () => {
     const browserStorage = new MemoryStorage();
     const alice = createAccountStorage(browserStorage, 17);

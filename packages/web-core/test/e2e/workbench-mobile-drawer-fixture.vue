@@ -66,6 +66,41 @@ const notification = {
 const params = new URL(location.href).searchParams;
 provide(DOCUMENTATION_AVAILABLE_KEY, !params.has('without-docs'));
 const startedAt = Date.now() - 138_000;
+const mixedRuns = [
+  ['Personal Agent 设计分析与落地方案', '修正审批流程，补充回归测试'],
+  ['MAR', '这里有缺漏，没按我方案做完'],
+  ['修复连续 Commit 审查', 'review fix loop again, 有问题额外 review 一轮'],
+  ['移动端文件树间距', '截图我看'],
+  ['对话模式记忆框架', '检查上下文恢复和消息顺序'],
+  ['工作台布局', '对比手机和桌面的效果'],
+  ['monitor#UAT 会话', '分析最近 24 小时的活动记录'],
+  ['最近运行', '检查不同来源的状态标签'],
+  ['对话定时任务与调度支持', '核对审批与通知流程']
+].map(([sessionTitle, userMessage], i) => {
+  const start = startedAt + (i === 1 ? 105000 : -i * 360000);
+  return {
+    nodeId: 'node',
+    runId: 'run-' + i,
+    sessionTitle,
+    userMessage,
+    runner: 'mar-agent',
+    ...(i % 2
+      ? { targetType: 'CONVERSATION', conversationId: 'chat-' + i }
+      : {
+          workspaceId: 'workspace',
+          workspaceName: i === 6 ? 'MyAgentRoam / Enterprise / Workspace' : 'MyAgentRoam',
+          sessionId: 'session-' + i
+        }),
+    ...(i === 0 ? { pendingAttention: 'APPROVAL' } : {}),
+    status: i < 2 ? 'RUNNING' : 'SUCCEEDED',
+    createdAt: start,
+    startedAt: start,
+    completedAt: i < 2 ? null : start + 60000,
+    sortAt: start,
+    updatedAt: start,
+    version: 1
+  };
+});
 let notificationsRead = params.has('read');
 let priorityNotificationRead = false;
 let runPreview: typeof notification | undefined;
@@ -116,24 +151,26 @@ const service = createWorkbenchNotificationService(ref('fixture-user'), {
           })
         )
       ],
-      recentRuns: Array.from({ length: params.has('empty-activity') ? 0 : 30 }, (_, index) => ({
-        nodeId: 'node',
-        runId: `run-${index}`,
-        workspaceId: 'workspace',
-        workspaceName: 'Project',
-        sessionId: `session-${index}`,
-        ...(params.has('child-run') && index === 1 ? { sessionGroup: 'CHILD' } : {}),
-        sessionTitle: `Session ${index}`,
-        userMessage: `Review task ${index}`,
-        runner: 'mar-agent',
-        status: index === 0 && !params.has('stopped') ? 'RUNNING' : 'SUCCEEDED',
-        createdAt: startedAt,
-        startedAt,
-        updatedAt: startedAt,
-        completedAt: index === 0 && !params.has('stopped') ? null : startedAt + 40_000,
-        sortAt: startedAt,
-        version: 1
-      }))
+      recentRuns: params.has('mixed-runs')
+        ? mixedRuns
+        : Array.from({ length: params.has('empty-activity') ? 0 : 30 }, (_, index) => ({
+            nodeId: 'node',
+            runId: `run-${index}`,
+            workspaceId: 'workspace',
+            workspaceName: 'Project',
+            sessionId: `session-${index}`,
+            ...(params.has('child-run') && index === 1 ? { sessionGroup: 'CHILD' } : {}),
+            sessionTitle: `Session ${index}`,
+            userMessage: `Review task ${index}`,
+            runner: 'mar-agent',
+            status: index === 0 && !params.has('stopped') ? 'RUNNING' : 'SUCCEEDED',
+            createdAt: startedAt,
+            startedAt,
+            updatedAt: startedAt,
+            completedAt: index === 0 && !params.has('stopped') ? null : startedAt + 40_000,
+            sortAt: startedAt,
+            version: 1
+          }))
     } as T;
   }
 });

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import mysql, { type Pool } from 'mysql2/promise';
 import { ConversationDirectoryService } from '../../packages/server-core/src/conversation-directory-service.js';
+import { AUTOMATION_SCHEMA } from '../../packages/server-core/src/automation-schema.js';
 import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
 import {
   createPlaywrightTestDatabase,
@@ -50,6 +51,9 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
     expect(migration).toBeDefined();
     const connection = await pool.getConnection();
     try {
+      // Directory deletion also pauses tasks bound to the removed chat.
+      await connection.execute(AUTOMATION_SCHEMA.workspace_automations);
+      await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 59)!.up(connection);
       await migration!.up(connection);
       await migration!.up(connection);
     } finally {
@@ -477,5 +481,97 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
     });
     const ungrouped = await directory.list(actor, { limit: 10, scope: 'ungrouped' });
     expect(ungrouped.items.map((item) => item.id)).toEqual(['Conversation-C', 'Conversation-B']);
+  });
+});
+
+test('Pin moves persist across pages, respect scope and access, and break timestamp ties', async () => {
+  await withIsolatedDatabase(async (pool) => {
+    const db = await pool.getConnection();
+    try {
+      await CORE_MYSQL_MIGRATIONS.find((m) => m.version === 56)!.up(db);
+    } finally {
+      db.release();
+    }
+    let allowed = true;
+    const directory = new ConversationDirectoryService(
+      pool,
+      async (_userId, _nodeId, templateId) => allowed && templateId !== 'hidden',
+      () => {},
+      () => 100
+    );
+    const actor = { userId: 71 };
+    for (const name of ['First', 'Second']) {
+      const p = await directory.createProject(actor, { name });
+      await directory.updateProject(actor, p.id, { pinned: true });
+    }
+    const [a, b] = (await directory.listProjects(actor, { limit: 2 })).items;
+    const move = { kind: 'project', source: b!.id, target: a!.id, position: 'before' } as const;
+    await expect(directory.movePin({ userId: 72 }, move)).rejects.toThrow();
+    await directory.movePin(actor, move);
+    const first = await directory.listProjects(actor, { limit: 1 });
+    expect(first.items[0]?.id).toBe(b!.id);
+    expect(
+      (await directory.listProjects(actor, { limit: 1, cursor: first.nextCursor! })).items[0]?.id
+    ).toBe(a!.id);
+    const nodeId = 'Node-A';
+    for (const id of ['A', 'B', 'C']) {
+      await directory.prepareCreate(actor, nodeId, {
+        clientRequestId: id,
+        templateId: 'template-a'
+      });
+      await directory.applyNodeChange(nodeId, created(id, id, 'template-a', 1));
+      await directory.updateConversation(actor, nodeId, id, { pinned: true });
+    }
+    // This inaccessible pin ties with the destination and must not be rewritten.
+    await directory.prepareCreate(actor, nodeId, {
+      clientRequestId: 'hidden',
+      templateId: 'hidden'
+    });
+    await directory.applyNodeChange(nodeId, created('BB', 'hidden', 'hidden', 1));
+    await pool.execute(
+      'UPDATE conversation_directory SET pinned_at=100 WHERE user_id=71 AND conversation_id=?',
+      ['BB']
+    );
+    const hidden = await directory.readItem(actor.userId, nodeId, 'BB');
+    await directory.movePin(actor, {
+      kind: 'conversation',
+      projectId: null,
+      source: { nodeId, id: 'A' },
+      target: { nodeId, id: 'C' },
+      position: 'before'
+    });
+    expect(await directory.readItem(actor.userId, nodeId, 'BB')).toEqual(hidden);
+    await directory.movePin(actor, {
+      kind: 'conversation',
+      projectId: null,
+      source: { nodeId, id: 'A' },
+      target: { nodeId, id: 'B' },
+      position: 'after'
+    });
+    const chat = {
+      kind: 'conversation',
+      projectId: null,
+      source: { nodeId, id: 'C' },
+      target: { nodeId, id: 'A' },
+      position: 'after'
+    } as const;
+    allowed = false;
+    await expect(directory.movePin(actor, chat)).rejects.toThrow('CONVERSATION_NOT_AUTHORIZED');
+    allowed = true;
+    await directory.movePin(actor, chat);
+    expect(
+      (await directory.list(actor, { scope: 'ungrouped', limit: 3 })).items.map((i) => i.id)
+    ).toEqual(['B', 'A', 'C']);
+    await directory.updateConversation(actor, nodeId, 'C', { projectId: a!.id });
+    await expect(directory.movePin(actor, chat)).rejects.toThrow();
+    await directory.updateConversation(actor, nodeId, 'A', { projectId: a!.id });
+    await directory.movePin(actor, { ...chat, projectId: a!.id, position: 'before' });
+    expect(
+      (await directory.list(actor, { scope: 'project', projectId: a!.id, limit: 3 })).items.map(
+        (i) => i.id
+      )
+    ).toEqual(['C', 'A']);
+    await directory.updateConversation(actor, nodeId, 'A', { pinned: false });
+    await expect(directory.movePin(actor, { ...chat, projectId: a!.id })).rejects.toThrow();
   });
 });

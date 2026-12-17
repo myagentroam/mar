@@ -1,5 +1,6 @@
 export const conversationsZhCN = {
   errors: {
+    PERSONAL_AGENT_REVISION_CONFLICT: '个人助理已在其他页面更改，请刷新后重试。',
     CONVERSATION_HOSTING_STORAGE_FULL:
       '承载 Node 所在文件系统使用率已达到 95%，请先清理或迁移数据后再新建对话。',
     CONVERSATION_HOSTING_STORAGE_UNAVAILABLE:
@@ -9,6 +10,16 @@ export const conversationsZhCN = {
     workingElapsed: '运行中 · {duration}'
   },
   conversations: {
+    assistant: '个人助理',
+    assistantUnavailable: '暂不可用',
+    setAssistant: '设为个人助理',
+    unsetAssistant: '取消个人助理',
+    setAssistantConfirm:
+      '此对话会固定在项目上方。助理可在你的权限内查询、派发和关注工作，审批其他 Agent 的操作，并在获准的节点执行命令和传输文件。内容可能发送给当前模型，不用于整理个人记忆。',
+    replaceAssistantConfirm:
+      '旧助理恢复为普通对话，原有关注失效，已派发的工作继续。助理可在你的权限内查询、派发和关注工作，审批其他 Agent 的操作，并在获准的节点执行命令和传输文件。内容可能发送给当前模型，不用于整理个人记忆。',
+    unsetAssistantConfirm:
+      '此对话将恢复为普通对话，待处理的关注失效。已派发的工作继续，已有操作不会撤销。后续消息按个人记忆设置处理。',
     switchTemplate: '切换环境',
     templateSwitchTitle: '切换环境？',
     templateSwitchConfirmation:
@@ -159,6 +170,8 @@ export const conversationsZhCN = {
     retryAttachment: '重试',
     retryAttachmentNamed: '重新上传附件“{name}”',
     removeAttachment: '移除附件“{name}”',
+    personalModels: '个人模型',
+    organizationModels: '组织模型',
     model: '模型',
     modelUnavailable: '当前环境没有可用模型，无法发送消息。',
     modelOptionsRetry: '模型加载失败，点击重试',

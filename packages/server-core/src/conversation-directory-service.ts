@@ -1,5 +1,9 @@
+import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
+import { changeBinding, readBinding } from './personal-agent-store.js';
+import type { PersonalAgentChange, PersonalAgentBinding } from '@myagentroam/protocol';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type {
+  ConversationPinMove,
   ConversationDirectoryChange,
   Conversation,
   ConversationDirectoryPage,
@@ -15,11 +19,11 @@ import type { Pool } from 'mysql2/promise';
 import { ConversationChangeStore } from './conversation-change-store.js';
 import { ConversationCreateStore } from './conversation-create-store.js';
 import { ConversationEntryStore } from './conversation-entry-store.js';
+import { moveDirectoryPin, pinBindings } from './conversation-pin-store.js';
 import { ConversationProjectStore } from './conversation-project-store.js';
 import type {
   SourceCleanup,
   ConversationDirectoryCursorKey,
-  ConversationDirectoryFilter,
   ConversationProjectCursorKey,
   ConversationDirectoryPatch,
   ConversationProjectPatch
@@ -93,7 +97,7 @@ export class ConversationDirectoryService {
   private readonly cursors = new Map<string, CursorState>();
 
   constructor(
-    pool: Pool,
+    private readonly pool: Pool,
     private readonly authorize: (
       userId: number,
       nodeId: string,
@@ -107,6 +111,39 @@ export class ConversationDirectoryService {
     this.entries = new ConversationEntryStore(pool, cleanup);
     this.creates = new ConversationCreateStore(pool);
     this.changes = new ConversationChangeStore(pool, cleanup);
+  }
+
+  async personalAgent({ userId }: ConversationActor): Promise<PersonalAgentBinding> {
+    const { target, revision } = await readBinding(this.pool, userId);
+    const item = target ? await this.readItem(userId, target.nodeId, target.conversationId) : null;
+    return {
+      revision,
+      bound: !!target,
+      item: item && (await this.isAuthorized(userId, item.nodeId, item.templateId)) ? item : null
+    };
+  }
+
+  async setPersonalAgent(actor: ConversationActor, change: PersonalAgentChange) {
+    const { target } = change;
+    const templateId = target
+      ? (await this.getLocation(actor, target.nodeId, target.conversationId)).conversation
+          .templateId
+      : undefined;
+    if (await changeBinding(this.pool, actor.userId, change, templateId))
+      this.notify(actor.userId, { type: 'conversation.personal-agent' });
+    return this.personalAgent(actor);
+  }
+
+  /** The authenticated Node supplies local candidates; only known, unprotected entries get a permit. */
+  async allowedConversationCleanup(nodeId: string, candidates: ConversationCleanupCandidate[]) {
+    if (!candidates.length) return [];
+    const [rows] = await this.pool.query<import('mysql2/promise').RowDataPacket[]>(
+      `SELECT d.conversation_id FROM conversation_directory d
+       LEFT JOIN personal_agents p ON p.user_id=d.user_id AND p.node_id=d.node_id AND p.conversation_id=d.conversation_id
+       WHERE d.node_id=? AND (d.user_id,d.conversation_id) IN (?) AND d.pinned_at IS NULL AND p.user_id IS NULL`,
+      [nodeId, candidates.map(({ userId, conversationId }) => [userId, conversationId])]
+    );
+    return rows.map((row) => String(row.conversation_id));
   }
 
   async listProjects(
@@ -258,6 +295,41 @@ export class ConversationDirectoryService {
     );
     this.pushProject(actor.userId, project.id, 'updated');
     return project;
+  }
+
+  async movePin(actor: ConversationActor, move: ConversationPinMove) {
+    const { userId } = actor;
+    const bindings = new Map<string, string>();
+    const authorized = new Set<string>();
+    if (move.kind === 'conversation') {
+      for (const { nodeId, id } of [move.source, move.target]) {
+        const item = await this.entries.getDirectoryItem(userId, nodeId, id);
+        if (!item) throw new Error('CONVERSATION_NOT_FOUND');
+        const key = nodeId + '\0' + item.templateId;
+        if (!authorized.has(key)) await this.requireAuthorized(userId, nodeId, item.templateId);
+        authorized.add(key);
+        bindings.set(nodeId + '\0' + id, item.templateId);
+      }
+      for (const { node_id, template_id } of await pinBindings(this.pool, userId, move.projectId)) {
+        const key = node_id + '\0' + template_id;
+        if (!authorized.has(key) && (await this.isAuthorized(userId, node_id, template_id)))
+          authorized.add(key);
+      }
+    }
+    const changed = await moveDirectoryPin(
+      this.pool,
+      userId,
+      move,
+      bindings,
+      authorized,
+      this.now()
+    );
+    if (move.kind === 'project') this.pushProject(userId, move.source, 'updated');
+    for (const item of changed) {
+      const { nodeId, id: conversationId, directoryVersion } = item;
+      this.pushDirectory({ userId, nodeId, conversationId, directoryVersion, item });
+    }
+    return { ok: true };
   }
 
   async deleteProject(actor: ConversationActor, projectId: string): Promise<void> {

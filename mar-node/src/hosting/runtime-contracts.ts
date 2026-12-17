@@ -25,6 +25,10 @@ interface ConversationInputAttachments {
   readonly images?: readonly import('@myagentroam/agent').RunInputImage[];
 }
 export interface ConversationRuntimeHandle {
+  readonly approvals?: Pick<
+    import('../runner/mar-agent/conversation-approvals.js').ConversationApprovals,
+    'decide' | 'pending'
+  >;
   readonly acceptsImages?: boolean;
   readonly steer?: (
     input: ConversationInputAttachments & {
@@ -60,6 +64,7 @@ export interface ConversationRuntimeSessionInput {
 }
 
 export interface ConversationRuntimeHistoryInput {
+  readonly sourceWorkspacePath?: string;
   readonly conversationId: string;
   readonly sessionId: string;
   readonly homeDirectory: string;
@@ -82,6 +87,9 @@ export interface ConversationRuntimeRollbackInput extends ConversationRuntimeHis
 }
 
 export interface ConversationRuntimeRunInput extends ConversationInputAttachments {
+  readonly sourceWorkspacePath?: string;
+  /** Synchronous scheduled admission gate, immediately before session.run. */
+  readonly reserveExecution?: () => void;
   /** Cancels preparation before the SDK Execution takes over. */
   readonly signal?: AbortSignal;
   readonly searchBackendAvailable?: boolean;
@@ -96,12 +104,20 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   readonly userPrompt: string;
   readonly prompt: string;
   readonly attachmentIds: readonly string[];
-  readonly access: 'full-access';
+  readonly access: 'auto';
   readonly modelId: string;
   readonly reasoningEffort?: import('@myagentroam/protocol').MarAgentReasoningEffort;
   readonly models: readonly MarAgentRuntimeModelConfiguration[];
   readonly runtimeScopeId?: string;
   readonly systemInstruction: string;
+  readonly notify?: Parameters<
+    typeof import('../runner/mar-agent/conversation-automation-tools.js').conversationAutomationTools
+  >[2];
+  readonly workWake?: import('@myagentroam/protocol').WorkWake;
+  readonly marpa?: boolean;
+  readonly automationTool?: Parameters<
+    typeof import('../runner/mar-agent/conversation-automation-tools.js').conversationAutomationTools
+  >[1];
   readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
   readonly executionEnvironment?: Readonly<Record<string, string>>;
@@ -114,17 +130,20 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   readonly pathMounts: readonly WorkspacePathMount[];
   readonly processExecutor: LocalProcessExecutor;
   readonly webAccess: boolean;
+  readonly onApproval?: (runId: string, approvalId: string) => void;
   readonly onEvent?: (event: ConversationRuntimeEvent) => Promise<void> | void;
 }
 
 export interface ConversationRuntime {
   memoryPage?(
     input: ConversationRuntimeHistoryInput,
-    read: import('@myagentroam/protocol').MemoryRead
+    read: import('@myagentroam/protocol').MemoryRead,
+    messageFollows: import('../runner/mar-agent/memory-tools.js').MessageFollows
   ): Promise<import('@myagentroam/protocol').MemoryPage>;
   invalidateWebStorage?(homeDirectory: string): void;
   readToolResultResource?(
     input: {
+      readonly sourceWorkspacePath?: string;
       homeDirectory: string;
       sessionId: string;
     } & import('@myagentroam/protocol').ToolResultResourceInput

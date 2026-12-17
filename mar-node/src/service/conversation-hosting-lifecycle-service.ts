@@ -1,3 +1,4 @@
+import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import { conversationQuota } from '../hosting/conversation-quota.js';
 import type { NodeCapabilities } from '@myagentroam/protocol';
 import type { NodeDatabase } from '../database.js';
@@ -27,6 +28,10 @@ interface Options {
   readonly runtime: ConstructorParameters<typeof MarAgentConversationRuntime>[0];
   readonly host: Pick<
     ConstructorParameters<typeof ConversationNodeService>[0],
+    | 'scheduling'
+    | 'personalAgentTool'
+    | 'automationTool'
+    | 'notify'
     | 'memoryRecall'
     | 'modelUsage'
     | 'acquireConnectors'
@@ -39,6 +44,9 @@ interface Options {
     | 'readImage'
     | 'assertCanStartWork'
   > & {
+    readonly allowedConversationCleanup?: (
+      candidates: ConversationCleanupCandidate[]
+    ) => Promise<string[]>;
     readonly sendConversationDirectoryChange: (
       type: string,
       payload: unknown
@@ -85,6 +93,9 @@ export class ConversationHostingLifecycleService {
     return this.resources?.service.prepareForDisable() ?? (this.resources ? undefined : () => {});
   }
   /** Uninitialized hosting owns no Runs; an initializing owner has not accepted work yet. */
+  approvalPending(userId: number, id: string, runId: string, approvalId: string) {
+    return this.resources?.service.approvalPending(userId, id, runId, approvalId) === true;
+  }
   hasActiveRuns(): boolean {
     return this.resources?.service.active === true;
   }
@@ -200,6 +211,7 @@ export class ConversationHostingLifecycleService {
             inactiveRetentionDays: config.conversationHosting.inactiveRetentionDays ?? 60,
             isConversationInUse: (conversationId) =>
               conversationService?.isConversationInUse(conversationId) ?? true,
+            allowedConversationCleanup: this.options.host.allowedConversationCleanup,
             beginConversationCleanup: (conversationId) =>
               conversationService?.beginConversationCleanup(conversationId),
             releaseConversation: (conversation) => {

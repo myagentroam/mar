@@ -102,7 +102,7 @@ export class WorkbenchNotificationService {
     if (createdAt + TTL_MS <= timestamp) return true;
     await this.cleanup();
     const locale = await this.locale(payload.userId);
-    const agent = payload.targetType === 'WORKSPACE_SESSION' && payload.kind === 'AGENT_MESSAGE';
+    const agent = payload.kind === 'AGENT_MESSAGE';
     const outcome = 'outcome' in payload ? payload.outcome : undefined;
     const presentation = agent
       ? { kind: 'agent' as const, title: 'MyAgentRoam', detail: '' }
@@ -181,8 +181,8 @@ export class WorkbenchNotificationService {
         : await connection.execute<ResultSetHeader>(
             `INSERT INTO workbench_notifications
              (id,user_id,source_id,source_key,kind,title,message,node_id,target_type,workspace_id,
-              session_id,session_title,conversation_id,run_id,created_at,expires_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              session_id,session_title,conversation_id,run_id,created_at,expires_at,notification_label)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
              ON DUPLICATE KEY UPDATE source_key=VALUES(source_key)`,
             [
               id,
@@ -190,7 +190,9 @@ export class WorkbenchNotificationService {
               payload.notificationId,
               sha256(payload.notificationId),
               presentation.kind,
-              truncateText(conversationTitle!, 160),
+              agent
+                ? payload.agentTitle?.trim() || presentation.title
+                : truncateText(conversationTitle!, 160),
               message,
               nodeId,
               'HOSTED_CONVERSATION',
@@ -200,7 +202,8 @@ export class WorkbenchNotificationService {
               payload.conversationId,
               payload.runId,
               createdAt,
-              createdAt + TTL_MS
+              createdAt + TTL_MS,
+              payload.label ?? null
             ]
           );
     });
@@ -212,18 +215,26 @@ export class WorkbenchNotificationService {
     ) {
       this.push(payload.userId, { type: 'notification.created', notification });
       const attention =
-        payload.targetType !== 'WORKSPACE_SESSION' ||
+        payload.targetType === 'SCHEDULED_TASK' ||
         payload.attentionId === undefined ||
         (notification.kind !== 'approval' && notification.kind !== 'user-input')
           ? undefined
-          : {
-              kind: notification.kind,
-              id: payload.attentionId,
-              runId: payload.runId,
-              workspaceId: payload.workspaceId,
-              sessionId: payload.sessionId,
-              userId: payload.userId
-            };
+          : payload.targetType === 'CONVERSATION'
+            ? {
+                kind: 'approval' as const,
+                id: payload.attentionId,
+                runId: payload.runId,
+                conversationId: payload.conversationId,
+                userId: payload.userId
+              }
+            : {
+                kind: notification.kind,
+                id: payload.attentionId,
+                runId: payload.runId,
+                workspaceId: payload.workspaceId,
+                sessionId: payload.sessionId,
+                userId: payload.userId
+              };
       this.onCreated?.(payload.userId, notification, authorize, {
         runId: payload.runId,
         ...(attention === undefined ? {} : { attention })
@@ -587,7 +598,7 @@ function parsePayload(value: unknown, automation: boolean) {
   };
   if (value.targetType === 'CONVERSATION') {
     if (
-      kind !== 'RUN_TERMINAL' ||
+      (kind !== 'RUN_TERMINAL' && kind !== 'AGENT_MESSAGE' && kind !== 'APPROVAL_REQUIRED') ||
       !bounded(value.templateId, 128) ||
       !bounded(value.conversationId, 160)
     )
@@ -595,6 +606,7 @@ function parsePayload(value: unknown, automation: boolean) {
     return {
       ...base,
       targetType: 'CONVERSATION' as const,
+      attentionId: bounded(value.attentionId, 256) ? value.attentionId : undefined,
       templateId: value.templateId,
       conversationId: value.conversationId
     };

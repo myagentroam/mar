@@ -692,6 +692,7 @@ export function createSessionExecutionFactory(ports: {
         const rootExecution = sessionSource.type !== 'subagent' && mode !== 'compact';
         let hasSkills = false;
         const toolCatalog = new ExecutionToolCatalog({
+          toolsDisabled: input.toolsDisabled === true,
           catalog: mcpCatalog,
           registry: mcpRegistry,
           messages,

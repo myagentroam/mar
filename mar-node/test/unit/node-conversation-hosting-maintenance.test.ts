@@ -1,3 +1,4 @@
+import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import {
   lstat,
   mkdir,
@@ -151,6 +152,44 @@ describe('Node conversation hosting maintenance', () => {
     await expect(fixture.service.assertCanCreate()).resolves.toBeUndefined();
   });
 
+  it('retains an inactive conversation while it has a pending schedule', async () => {
+    const now = 100 * DAY_MS;
+    const guard = vi.fn(async (_ids: ConversationCleanupCandidate[]): Promise<string[]> => []);
+    const f = await maintenanceFixture(now, guard);
+    const chat = await createConversation(f, 'scheduled-chat', now - 61 * DAY_MS);
+    await f.service.runAutomaticCleanup();
+    expect(guard).toHaveBeenCalledWith([{ userId: 7, conversationId: chat.id }]);
+    expect(f.store.findConversationById(chat.id)).toBeDefined();
+    guard.mockResolvedValue([chat.id]);
+    await f.service.runAutomaticCleanup();
+    expect(f.store.findConversationById(chat.id)).toBeUndefined();
+  });
+  it('batches preview permits, refreshes them on deletion and skips lost replies', async () => {
+    const now = 100 * DAY_MS;
+    const guard = vi.fn(async (ids: ConversationCleanupCandidate[]) =>
+      ids.map((item) => item.conversationId)
+    );
+    const fixture = await maintenanceFixture(now, guard);
+    const first = await createConversation(fixture, 'first', now - 62 * DAY_MS);
+    const second = await createConversation(fixture, 'second', now - 61 * DAY_MS);
+    const ops = fixture.service.operations();
+    expect(await ops['conversation.hosting.cleanup.preview']!({ inactiveDays: 60 })).toMatchObject({
+      preview: { candidateConversationCount: 2 }
+    });
+    expect(guard).toHaveBeenCalledTimes(1);
+    expect(guard).toHaveBeenCalledWith(
+      [first, second].map((item) => ({ userId: 7, conversationId: item.id }))
+    );
+    guard.mockRejectedValueOnce(new Error('offline'));
+    await fixture.service.runAutomaticCleanup();
+    expect(fixture.releaseConversation).not.toHaveBeenCalled();
+    guard.mockResolvedValueOnce([second.id]);
+    expect(await ops['conversation.hosting.cleanup.execute']!({ inactiveDays: 60 })).toMatchObject({
+      result: { deletedConversationCount: 1, skippedConversationCount: 1 }
+    });
+    expect(fixture.store.findConversationById(first.id)).toBeDefined();
+    expect(fixture.store.findConversationById(second.id)).toBeUndefined();
+  });
   it('runs the initial automatic cleanup immediately instead of waiting one interval', async () => {
     const now = 100 * DAY_MS;
     const fixture = await maintenanceFixture(now);
@@ -305,7 +344,12 @@ describe('Node conversation hosting maintenance', () => {
   });
 });
 
-async function maintenanceFixture(now = 10_000) {
+async function maintenanceFixture(
+  now = 10_000,
+  allowedConversationCleanup: (ids: ConversationCleanupCandidate[]) => Promise<string[]> = async (
+    ids
+  ) => ids.map((item) => item.conversationId)
+) {
   const directory = await temporaryDirectory();
   const dataDirectory = join(directory, 'data');
   const database = new NodeDatabase(join(directory, 'node-runtime.sqlite'), 'node-1');
@@ -327,6 +371,7 @@ async function maintenanceFixture(now = 10_000) {
     store,
     inactiveRetentionDays: 60,
     now: () => currentNow,
+    allowedConversationCleanup,
     filesystemCapacity: async () => filesystem,
     isConversationInUse: (conversationId) => inUse.has(conversationId),
     beginConversationCleanup: (conversationId) =>
@@ -358,6 +403,7 @@ async function createConversation(
   const manifest: ConversationManifest = {
     id,
     nodeId: 'node-1',
+    clientRequestId: id,
     sessionId: `session-${id}`,
     templateId: 'template-1',
     templateName: 'Research',
@@ -372,7 +418,7 @@ async function createConversation(
     templateDeleted: false,
     quota: { usedBytes: 0, maxBytes: 1_000_000 }
   };
-  await fixture.store.createConversation(manifest);
+  await fixture.store.createConversation(manifest, 7);
   return { ...manifest, paths: paths.paths };
 }
 

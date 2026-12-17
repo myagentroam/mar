@@ -1,3 +1,6 @@
+import { ModelUsageGrants } from '@myagentroam/server-core/model-usage-grant';
+import { PersonalAgentService } from '@myagentroam/server-core/personal-agent-service';
+import { SessionInputService } from '@myagentroam/server-core/session-input-service';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -6,6 +9,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { automationExecutionApiVersion, createEnvelope } from '@myagentroam/protocol';
+import { NodeRequestError } from '@myagentroam/server-core/node-request-error';
 import { AutomationDispatchBridge } from '@myagentroam/server-core/automation-dispatch-bridge';
 import type { AutomationClaim } from '@myagentroam/server-core/automation-store';
 import { createNodeControl } from '../../src/composition/node-control-factory.js';
@@ -15,231 +19,554 @@ import { NodeDatabase } from '../../../../mar-node/src/database.js';
 import { FakeRunner } from '../../../../mar-node/src/fake-runner.js';
 import nodePackage from '../../../../mar-node/package.json' with { type: 'json' };
 
-test('Server automation dispatch requires fresh Node capability and a live admission permit', async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'mar-automation-dispatch-')));
-  const sockets = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  const database = new NodeDatabase(':memory:', 'node');
-  const nodeId = 'node';
-  const credential = randomUUID();
-  let node: NodeConnector | undefined;
-  let control: NodeControl | undefined;
-  const started: unknown[] = [];
-  const toolCalls: unknown[] = [];
-  const registry: NodeControlStore = {
-    registerNode: () => undefined,
-    authenticateNode: (id, token) =>
-      id === nodeId && token === credential
-        ? {
-            id,
-            ownerUserId: 1,
-            displayName: null,
-            registeredAddress: '',
-            metadata: '{}',
-            disabled: false,
-            lastHeartbeatAt: null
-          }
-        : undefined,
-    updateNodeHeartbeat: () => undefined,
-    listNodes: () => [],
-    listNodesForUser: () => [],
-    getNode: () => undefined,
-    revokeNode: () => false,
-    deleteNode: () => false,
-    audit: () => undefined
-  };
-  try {
-    await once(sockets, 'listening');
-    const address = sockets.address();
-    if (address === null || typeof address === 'string') throw new Error('ADDRESS_INVALID');
-    const baseURL = `http://127.0.0.1:${address.port}`;
-    const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
-    const bridge = new AutomationDispatchBridge({
-      connection: (id) => control!.automationConnection(id),
-      send: (id, connection, payload, signal) =>
-        control!.dispatchAutomation(id, connection, payload, signal),
-      authorize: async () => ({ secretEnvironment: {} })
-    });
-    control = createNodeControl(
-      registry,
-      () => false,
-      {
-        automationDispatch: bridge,
-        automationTool: async (id, request) => {
-          toolCalls.push({ nodeId: id, ...request });
-          return { items: [] };
-        },
-        authorizeConversation: async () => false,
-        notification: async () => false,
-        readConversationItem: async () => null,
-        conversationChange: async () => undefined,
-        conversationActivity: async () => false,
-        recentRuns: async () => true,
-        recentRunDisconnected: async () => undefined,
-        sessionGroupChanged: async () => undefined,
-        marctlExecutionCredential: async () => {
-          throw new Error('Marctl was not expected');
-        },
-        runtimeCredentials: {
-          activateNodeConnection: () => undefined,
-          deactivateNodeConnection: () => undefined,
-          resolve: async () => {
-            throw new Error('A credential was not expected');
-          }
-        },
-        modelUsage: {
-          consume: async () => {
-            throw new Error('Model usage was not expected');
-          }
-        },
-        notificationChannels: {
-          send: async () => {
-            throw new Error('A notification was not expected');
-          }
-        }
-      },
-      {
-        usageGrants: {
-          issue: () => {
-            throw new Error('A usage grant was not expected');
-          }
-        },
-        gitForwarding: {
-          prepare: async () => {
-            throw new Error('Git forwarding was not expected');
-          }
-        },
-        browserSettings: async () => {
-          throw new Error('A browser was not expected');
-        }
-      }
-    );
-    sockets.on('connection', (socket) => control!.attach(socket));
-    const capabilities = {
-      platform: 'linux' as const,
-      architecture: 'x64',
-      nodeAppVersion: nodePackage.version,
-      nodeVersion: process.version,
-      codex: { available: true },
-      claudeCode: { available: false }
+test(
+  'Server dispatch checks automation admission and routes delegated inputs through the live Node',
+  { timeout: 30000 },
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'mar-automation-dispatch-')));
+    const sockets = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    const database = new NodeDatabase(':memory:', 'node');
+    const nodeId = 'node';
+    const credential = randomUUID();
+    let node: NodeConnector | undefined;
+    let control: NodeControl | undefined;
+    const started: unknown[] = [];
+    const toolCalls: unknown[] = [];
+    const registry: NodeControlStore = {
+      registerNode: () => undefined,
+      authenticateNode: (id, token) =>
+        id === nodeId && token === credential
+          ? {
+              id,
+              ownerUserId: 1,
+              displayName: null,
+              registeredAddress: '',
+              metadata: '{}',
+              disabled: false,
+              lastHeartbeatAt: null
+            }
+          : undefined,
+      updateNodeHeartbeat: () => undefined,
+      listNodes: () => [],
+      listNodesForUser: () => [],
+      getNode: () => undefined,
+      revokeNode: () => false,
+      deleteNode: () => false,
+      audit: () => undefined
     };
-    const old = new WebSocket(`ws://127.0.0.1:${address.port}`);
-    await once(old, 'open');
-    old.send(JSON.stringify(createEnvelope('authenticate', { nodeId, credential })));
-    await expect.poll(() => control!.isNodeConnected(nodeId)).toBe(true);
-    old.send(
-      JSON.stringify(
-        createEnvelope('capabilities', {
-          ...capabilities,
-          scheduledTasks: { apiVersion: 2, webhooks: true }
-        })
-      )
-    );
-    await expect.poll(() => control!.nodeCapabilities(nodeId)).toBeDefined();
-    expect(control.automationConnection(nodeId)).toBeUndefined();
-    old.send(
-      JSON.stringify(
-        createEnvelope('capabilities', {
-          ...capabilities,
-          automationExecution: { apiVersion: automationExecutionApiVersion }
-        })
-      )
-    );
-    await expect.poll(() => control!.automationConnection(nodeId)).toBeDefined();
-    const callTool = async (payload: unknown) => {
-      const call = createEnvelope('automation.tool.call', payload);
-      const response = new Promise<Record<string, unknown>>((resolve) => {
-        const onMessage = (message: Buffer) => {
-          const envelope = JSON.parse(message.toString());
-          if (envelope.replyTo !== call.id) return;
-          old.off('message', onMessage);
-          resolve(envelope.payload);
-        };
-        old.on('message', onMessage);
-      });
-      old.send(JSON.stringify(call));
-      return response;
-    };
-    const tool = {
-      workspaceId: workspace.id,
-      sessionId: 'session-1',
-      runner: 'codex',
-      userId: 1,
-      command: { action: 'list' }
-    };
-    await expect(
-      callTool({ ...tool, command: { action: 'list', sessionId: 'foreign' } })
-    ).resolves.toMatchObject({
-      error: { code: 'SCHEDULE_TOOL_INVALID' }
-    });
-    await expect(callTool(tool)).resolves.toEqual({ result: { items: [] } });
-    expect(toolCalls).toEqual([{ nodeId, ...tool }]);
-    const closed = once(old, 'close');
-    old.close();
-    await closed;
-
-    node = new NodeConnector({
-      database,
-      configPath: join(root, 'node.json'),
-      config: { serverUrl: baseURL, allowedRoots: [root], dataDirectory: root, nodeId, credential },
-      capabilities,
-      capabilityDetector: () => capabilities,
-      reconnect: false,
-      fakeRunner: new FakeRunner(),
-      fakeScript(input) {
-        started.push(input);
-        return [{ type: 'success' }];
-      }
-    });
-    (node as unknown as { controlChannel: { connect(): void } }).controlChannel.connect();
-    await expect.poll(() => control!.automationConnection(nodeId) !== undefined).toBe(true);
-
-    const task: AutomationClaim['task'] = {
-      id: randomUUID(),
-      nodeId,
-      workspaceId: workspace.id,
-      ownerUserId: 1,
-      sessionId: null,
-      newSession: { runner: 'codex', model: { kind: 'fixed', modelId: 'test-model' } },
-      runner: 'codex',
-      name: 'Task',
-      objective: 'Check the workspace.',
-      timezone: 'UTC',
-      triggers: [],
-      graceMinutes: 0,
-      notifyOnTerminal: false,
-      enabled: true,
-      webhookEnabled: false,
-      webhookGeneration: 1,
-      revision: 1,
-      nextRunAt: null,
-      createdAt: 0,
-      updatedAt: 0
-    };
-    const dispatch = (begin: () => Promise<void>) =>
-      bridge.dispatch({
-        claim: { id: randomUUID(), dueAt: 0, expiresAt: null, matchedTriggers: [], task },
-        signal: new AbortController().signal,
-        begin
-      });
-    await expect(
-      dispatch(async () => {
-        throw new Error('SCHEDULE_TASK_CHANGED');
-      })
-    ).rejects.toThrow('SCHEDULE_TASK_CHANGED');
-    expect(started).toEqual([]);
-    await expect(dispatch(async () => undefined)).resolves.toMatchObject({
-      runId: expect.any(String)
-    });
-    await expect.poll(() => started.length).toBe(1);
-  } finally {
     try {
-      if (node === undefined) database.close();
-      else await node.stop();
+      await once(sockets, 'listening');
+      const address = sockets.address();
+      if (address === null || typeof address === 'string') throw new Error('ADDRESS_INVALID');
+      const baseURL = `http://127.0.0.1:${address.port}`;
+      const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+      const bridge = new AutomationDispatchBridge({
+        connection: (id) => control!.automationConnection(id),
+        send: (id, connection, payload, signal) =>
+          control!.dispatchAutomation(id, connection, payload, signal),
+        authorize: async () => ({ secretEnvironment: {} })
+      });
+      const signals: string[] = [];
+      const approvals: import('@myagentroam/protocol').WorkApprovalRegistration[] = [];
+      let steps: import('../../../../mar-node/src/fake-runner.js').FakeRunnerStep[] = [
+        { type: 'success' }
+      ];
+      let paAllowed = false;
+      control = createNodeControl(
+        registry,
+        (actor, target) => paAllowed && actor === 1 && target === nodeId,
+        {
+          workApproval: async (_node, approval) => {
+            approvals.push(approval);
+            return { notifyId: 'approval' };
+          },
+          workSignal: async (_node, id) => {
+            signals.push(id);
+          },
+          automationDispatch: bridge,
+          personalAgentTool: async (_id, input) => {
+            if (input.command.action === 'nodes') throw new Error('private diagnostic');
+            throw new NodeRequestError(
+              {
+                error: 'APPROVAL_EXPIRED',
+                message: 'The original approval expired.',
+                details: 'No decision was made.',
+                parameters: { count: 1 }
+              },
+              'relay-1',
+              'node'
+            );
+          },
+          automationTool: async (id, request) => {
+            toolCalls.push({ nodeId: id, ...request });
+            return { items: [] };
+          },
+          authorizeConversation: async () => false,
+          notification: async () => false,
+          readConversationItem: async () => null,
+          conversationChange: async () => undefined,
+          conversationActivity: async () => false,
+          recentRuns: async () => true,
+          recentRunDisconnected: async () => undefined,
+          sessionGroupChanged: async () => undefined,
+          marctlExecutionCredential: async () => {
+            throw new Error('Marctl was not expected');
+          },
+          runtimeCredentials: {
+            activateNodeConnection: () => undefined,
+            deactivateNodeConnection: () => undefined,
+            resolve: async () => {
+              throw new Error('A credential was not expected');
+            }
+          },
+          modelUsage: {
+            consume: async () => {
+              throw new Error('Model usage was not expected');
+            }
+          },
+          notificationChannels: {
+            send: async () => {
+              throw new Error('A notification was not expected');
+            }
+          }
+        },
+        {
+          usageGrants: {
+            issue: () => {
+              if (paAllowed)
+                return new ModelUsageGrants(new Uint8Array(32)).issue(nodeId, 1, 'work');
+              throw new Error('A usage grant was not expected');
+            }
+          },
+          gitForwarding: {
+            prepare: async (_id, _op, data) => {
+              if (paAllowed) return data;
+              throw new Error('Git forwarding was not expected');
+            }
+          },
+          browserSettings: async () => {
+            throw new Error('A browser was not expected');
+          }
+        }
+      );
+      sockets.on('connection', (socket) => control!.attach(socket));
+      const capabilities = {
+        platform: 'linux' as const,
+        architecture: 'x64',
+        nodeAppVersion: nodePackage.version,
+        nodeVersion: process.version,
+        codex: { available: true },
+        claudeCode: { available: false }
+      };
+      const old = new WebSocket(`ws://127.0.0.1:${address.port}`);
+      await once(old, 'open');
+      old.send(JSON.stringify(createEnvelope('authenticate', { nodeId, credential })));
+      await expect.poll(() => control!.isNodeConnected(nodeId)).toBe(true);
+      old.send(
+        JSON.stringify(
+          createEnvelope('capabilities', {
+            ...capabilities,
+            scheduledTasks: { apiVersion: 2, webhooks: true }
+          })
+        )
+      );
+      await expect.poll(() => control!.nodeCapabilities(nodeId)).toBeDefined();
+      expect(control.automationConnection(nodeId)).toBeUndefined();
+      old.send(
+        JSON.stringify(
+          createEnvelope('capabilities', {
+            ...capabilities,
+            automationExecution: { apiVersion: automationExecutionApiVersion }
+          })
+        )
+      );
+      await expect.poll(() => control!.automationConnection(nodeId)).toBeDefined();
+      const callTool = async (payload: unknown, type = 'automation.tool.call') => {
+        const call = createEnvelope(type, payload);
+        const response = new Promise<Record<string, unknown>>((resolve) => {
+          const onMessage = (message: Buffer) => {
+            const envelope = JSON.parse(message.toString());
+            if (envelope.replyTo !== call.id) return;
+            old.off('message', onMessage);
+            resolve(envelope.payload);
+          };
+          old.on('message', onMessage);
+        });
+        old.send(JSON.stringify(call));
+        return response;
+      };
+      const source = { source: 'MANUAL', userId: 1, conversationId: 'chat', revision: 1 };
+      await expect(
+        callTool(
+          {
+            ...source,
+            command: {
+              action: 'approval.show',
+              nodeId,
+              workspaceId: workspace.id,
+              sessionId: 's',
+              runId: 'r',
+              approvalId: 'a'
+            }
+          },
+          'personal-agent.call'
+        )
+      ).resolves.toEqual({
+        error: {
+          code: 'APPROVAL_EXPIRED',
+          message: 'The original approval expired.',
+          details: 'No decision was made.',
+          parameters: { count: 1 },
+          upstreamRequestId: 'relay-1'
+        }
+      });
+      await expect(
+        callTool({ ...source, command: { action: 'nodes' } }, 'personal-agent.call')
+      ).resolves.toEqual({
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: expect.not.stringContaining('private diagnostic')
+        }
+      });
+      const tool = {
+        workspaceId: workspace.id,
+        sessionId: 'session-1',
+        runner: 'codex',
+        userId: 1,
+        command: { action: 'list' }
+      };
+      await expect(
+        callTool({ ...tool, command: { action: 'list', sessionId: 'foreign' } })
+      ).resolves.toMatchObject({
+        error: { code: 'SCHEDULE_TOOL_INVALID' }
+      });
+      await expect(callTool(tool)).resolves.toEqual({ result: { items: [] } });
+      expect(toolCalls).toEqual([{ nodeId, ...tool }]);
+      const closed = once(old, 'close');
+      old.close();
+      await closed;
+
+      node = new NodeConnector({
+        database,
+        configPath: join(root, 'node.json'),
+        config: {
+          serverUrl: baseURL,
+          allowedRoots: [root],
+          dataDirectory: root,
+          nodeId,
+          credential
+        },
+        capabilities,
+        capabilityDetector: () => capabilities,
+        reconnect: false,
+        fakeRunner: new FakeRunner(),
+        fakeScript(input) {
+          started.push(input);
+          const script = steps;
+          steps = [{ type: 'success' }];
+          return script;
+        }
+      });
+      (node as unknown as { controlChannel: { connect(): void } }).controlChannel.connect();
+      await expect.poll(() => control!.automationConnection(nodeId) !== undefined).toBe(true);
+
+      const task: AutomationClaim['task'] = {
+        id: randomUUID(),
+        nodeId,
+        workspaceId: workspace.id,
+        ownerUserId: 1,
+        sessionId: null,
+        newSession: { runner: 'codex', model: { kind: 'fixed', modelId: 'test-model' } },
+        runner: 'codex',
+        name: 'Task',
+        objective: 'Check the workspace.',
+        timezone: 'UTC',
+        triggers: [],
+        graceMinutes: 0,
+        notifyOnTerminal: false,
+        enabled: true,
+        webhookEnabled: false,
+        webhookGeneration: 1,
+        revision: 1,
+        nextRunAt: null,
+        createdAt: 0,
+        updatedAt: 0
+      };
+      const dispatch = (begin: () => Promise<void>) =>
+        bridge.dispatch({
+          claim: { id: randomUUID(), dueAt: 0, expiresAt: null, matchedTriggers: [], task },
+          signal: new AbortController().signal,
+          begin
+        });
+      await expect(
+        dispatch(async () => {
+          throw new Error('SCHEDULE_TASK_CHANGED');
+        })
+      ).rejects.toThrow('SCHEDULE_TASK_CHANGED');
+      expect(started).toEqual([]);
+      await expect(dispatch(async () => undefined)).resolves.toMatchObject({
+        runId: expect.any(String)
+      });
+      await expect.poll(() => started.length).toBe(1);
+      paAllowed = true;
+      let notifyId = randomUUID();
+      const clientMessageId = randomUUID();
+      const inputs = new SessionInputService({
+        nodeControl: control,
+        secrets: { resolve: async () => ({}) },
+        publicOrigin: undefined
+      });
+      const pa = new PersonalAgentService(
+        { execute: async () => [[{ template_id: 'template' }]] } as never,
+        {
+          authorizeConversation: async () => true,
+          inputs,
+          nodes: async () => [],
+          workspaces: async () => [],
+          requestNode: control.requestNode.bind(control),
+          wake: () =>
+            ({
+              register: async () => ({ notifyId, created: true, expiresAt: Date.now() + 60000 }),
+              bind: async ({ notifyId, expiresAt }: { notifyId: string; expiresAt: number }) => ({
+                subscriptionId: notifyId,
+                expiresAt,
+                bound: true
+              }),
+              subscriptions: { cancel: async () => true }
+            }) as never
+        }
+      );
+      const from = { ...source, source: 'MANUAL' as const, messageId: randomUUID() };
+      const target = { nodeId, workspaceId: workspace.id };
+      const created = (await pa.invoke('host', {
+        ...from,
+        command: {
+          action: 'start',
+          runner: 'codex',
+          content: 'Delegate work',
+          clientMessageId,
+          wake: true,
+          ...target
+        }
+      })) as { sessionId: string };
+      expect(created).toMatchObject({
+        delivery: 'STARTED',
+        bound: true,
+        expiresAt: expect.any(Number),
+        clientMessageId,
+        subscriptionId: notifyId
+      });
+      await expect.poll(() => signals).toEqual([notifyId]);
+      // A fresh subscription cannot be retrofitted onto a cached start receipt.
+      notifyId = randomUUID();
+      await expect(
+        pa.invoke('host', {
+          ...from,
+          command: {
+            action: 'start',
+            runner: 'codex',
+            content: 'Delegate work',
+            clientMessageId,
+            wake: true,
+            ...target
+          }
+        })
+      ).rejects.toThrow('RUN_STATE_CONFLICT');
+      const session = { ...target, sessionId: created.sessionId };
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'history', ...session, clientMessageId } })
+      ).resolves.toMatchObject({ status: 'SUCCEEDED', clientMessageId });
+      await expect(
+        pa.invoke('host', {
+          ...from,
+          command: {
+            action: 'send',
+            ...session,
+            content: 'Follow up',
+            clientMessageId: randomUUID(),
+            deliveryIntent: 'QUEUE'
+          }
+        })
+      ).resolves.toMatchObject({ sessionId: session.sessionId });
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'exec', ...target, content: 'echo ok' } })
+      ).resolves.toMatchObject({ exitCode: 0 });
+      const waitIdle = async () =>
+        expect
+          .poll(
+            async () =>
+              (
+                (await pa.invoke('host', { ...from, command: { action: 'view', ...session } })) as {
+                  session: { runId: string | null; queuedCount: number };
+                }
+              ).session,
+            { timeout: 20000, interval: 200 }
+          )
+          .toMatchObject({ runId: null, queuedCount: 0 });
+      await waitIdle();
+      const approvalId = randomUUID();
+      steps = [
+        { type: 'approval', id: approvalId, payload: { command: 'pwd' }, timeoutMs: 15000 },
+        { type: 'success' }
+      ];
+      const second = (await pa.invoke('host', {
+        ...from,
+        command: {
+          action: 'send',
+          ...session,
+          content: 'Review',
+          clientMessageId: randomUUID(),
+          deliveryIntent: 'SEND'
+        }
+      })) as { runId: string };
+      await expect.poll(() => signals).toContain('approval');
+      expect(approvals[0]).toMatchObject({
+        approvalId,
+        sessionId: session.sessionId,
+        origin: { messageId: from.messageId }
+      });
+      const current = (await pa.invoke('host', {
+        ...from,
+        command: { action: 'view', ...session }
+      })) as { activeTurnId: string };
+      expect(current.activeTurnId).toBeTruthy();
+      notifyId = randomUUID();
+      const watch = notifyId;
+      await expect(
+        pa.invoke('host', {
+          ...from,
+          command: { action: 'subscribe', ...session, turnId: current.activeTurnId }
+        })
+      ).resolves.toMatchObject({ bound: true, subscriptionId: watch });
+      const queued = randomUUID(),
+        last = randomUUID();
+      notifyId = randomUUID();
+      for (const id of [queued, last])
+        await expect(
+          pa.invoke('host', {
+            ...from,
+            command: {
+              action: 'send',
+              ...session,
+              clientMessageId: id,
+              content: id,
+              deliveryIntent: 'QUEUE',
+              ...(id === queued ? { wake: true as const } : {})
+            }
+          })
+        ).resolves.toMatchObject({ delivery: 'QUEUED' });
+      steps = [{ type: 'failure' }];
+      const item = { ...session, runId: second.runId, approvalId };
+      const event = {
+        ...from,
+        source: 'APPROVAL' as const,
+        wake: { kind: 'approval' as const, ...item, messageId: from.messageId }
+      };
+      await expect(
+        pa.invoke('host', { ...event, command: { action: 'approval.show', ...item } })
+      ).resolves.toMatchObject({ details: { command: 'pwd' } });
+      await expect(
+        pa.invoke('host', {
+          ...event,
+          command: { action: 'approval.decide', ...item, decision: 'approve' }
+        })
+      ).resolves.toMatchObject({ decision: 'APPROVED' });
+      // Failure delays the next FIFO item by 15s; the failed input must settle immediately.
+      await expect.poll(() => signals.filter((id) => id === notifyId)).toEqual([notifyId]);
+      expect(signals).toContain(watch);
+      await expect(
+        pa.invoke('host', {
+          ...from,
+          command: { action: 'history', ...session, clientMessageId: last }
+        })
+      ).resolves.toMatchObject({ status: 'QUEUED' });
+      await waitIdle();
+      expect(signals.filter((id) => id === notifyId)).toHaveLength(1);
+      for (const id of [queued, last])
+        await expect(
+          pa.invoke('host', {
+            ...from,
+            command: { action: 'history', ...session, clientMessageId: id }
+          })
+        ).resolves.toMatchObject({ status: id === queued ? 'FAILED' : 'SUCCEEDED' });
+      const remote = { ...target, path: 'result.dat' };
+      const upload = async (
+        part: Extract<
+          import('@myagentroam/protocol').PersonalAgentCommand,
+          { action: 'upload' }
+        >['part']
+      ) => pa.invoke('host', { ...from, command: { action: 'upload', ...remote, part } });
+      const { uploadId } = (await upload({ kind: 'create', size: 3, overwrite: false })) as {
+        uploadId: string;
+      };
+      await upload({ kind: 'write', offset: 0, uploadId, bytes: 'AAH/' });
+      await upload({ kind: 'complete', uploadId });
+      await expect(
+        pa.invoke('host', {
+          ...from,
+          command: { action: 'download', ...remote, part: { offset: 0 } }
+        })
+      ).resolves.toMatchObject({ bytes: 'AAH/', next: null });
+      steps = [{ type: 'long-running' }];
+      await expect(
+        pa.invoke('host', {
+          ...from,
+          command: { action: 'goal.set', ...session, content: 'Keep reviewing' }
+        })
+      ).resolves.toMatchObject({ sessionId: session.sessionId });
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'goal.get', ...session } })
+      ).resolves.toMatchObject({ goal: { objective: 'Keep reviewing' } });
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'goal.clear', ...session } })
+      ).resolves.toMatchObject({ cleared: true });
+      const active = (await pa.invoke('host', {
+        ...from,
+        command: { action: 'view', ...session }
+      })) as { session: { runId: string | null } };
+      if (active.session.runId)
+        await pa.invoke('host', {
+          ...from,
+          command: { action: 'stop', ...session, runId: active.session.runId }
+        });
+      await waitIdle();
+      steps = [{ type: 'long-running' }];
+      const long = (await pa.invoke('host', {
+        ...from,
+        command: {
+          action: 'send',
+          ...session,
+          content: 'Wait',
+          clientMessageId: randomUUID(),
+          deliveryIntent: 'QUEUE'
+        }
+      })) as { runId: string };
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'stop', ...session, runId: long.runId } })
+      ).resolves.toMatchObject({ runId: long.runId });
+      paAllowed = false;
+      await expect(
+        pa.invoke('host', {
+          ...from,
+          command: { action: 'download', ...remote, part: { offset: 0 } }
+        })
+      ).rejects.toThrow('NODE_ACCESS_DENIED');
+      await expect(
+        pa.invoke('host', {
+          ...from,
+          command: { action: 'exec', ...target, content: 'echo blocked' }
+        })
+      ).rejects.toThrow('NODE_ACCESS_DENIED');
     } finally {
-      control?.close();
-      for (const socket of sockets.clients) socket.terminate();
-      await new Promise<void>((resolve) => sockets.close(() => resolve()));
-      await rm(root, { recursive: true, force: true });
+      try {
+        if (node === undefined) database.close();
+        else await node.stop();
+      } finally {
+        control?.close();
+        for (const socket of sockets.clients) socket.terminate();
+        await new Promise<void>((resolve) => sockets.close(() => resolve()));
+        await rm(root, { recursive: true, force: true });
+      }
     }
   }
-});
+);

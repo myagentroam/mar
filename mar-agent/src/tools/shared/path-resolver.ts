@@ -67,6 +67,18 @@ export class WorkspacePathResolver {
     )?.logicalPath;
   }
 
+  /** Bind evidence to the first logical mount for a shared root. An alias may
+   * disappear before the next execution; never persist a physical host path. */
+  evidencePath(input: string): string {
+    if (!this.#logicalWorkspacePath) return input;
+    const selected = this.#select(input);
+    if (!selected.root.logicalPath) return input;
+    const primary = this.#roots.find(
+      (root) => root.logicalPath && root.physicalPath === selected.root.physicalPath
+    );
+    return this.#display({ root: primary ?? selected.root, target: selected.target });
+  }
+
   async resolve(
     input: string,
     allowMissing = false,

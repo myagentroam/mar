@@ -1,5 +1,6 @@
 import type {
   ConversationSegment,
+  ConversationSegmentPage,
   SessionHistorySearchHit,
   SessionHistorySearchPage,
   SessionHistoryWindow,
@@ -515,6 +516,44 @@ function searchableMessageText(item: SearchableMessage): string {
 
 function literalHistoryPattern(query: string): RegExp {
   return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu');
+}
+
+/** Reuse the segment cursor; never forward structured items or hidden approval content. */
+export function projectPersonalAgentHistoryPage(
+  session: NodeAgentSession,
+  page: ConversationSegmentPage
+) {
+  const messages = [];
+  let truncated = false;
+  // Segment cursors move backwards, so keep the most recent end of a dense page.
+  outer: for (const segment of page.segments.toReversed()) {
+    if (segment.sessionId !== session.id) throw new Error('NODE_RESPONSE_INVALID');
+    for (let i = segment.items.length - 1; i >= 0; i--) {
+      const item = segment.items[i]!;
+      if (!isSearchableMessage(item)) continue;
+      if (messages.length === 20) {
+        truncated = true;
+        break outer;
+      }
+      const text = searchableMessageText(item);
+      messages.push({
+        turnId: segment.turnId,
+        kind: item.kind,
+        text: marctlMessageExcerpt(text, null),
+        truncated: text.length > MARCTL_MESSAGE_LIMIT
+      });
+    }
+  }
+  return {
+    view: 'history',
+    sessionId: session.id,
+    workspaceId: session.workspaceId,
+    messages: messages.reverse(),
+    truncated,
+    nextCursor: page.nextCursor,
+    pruned: page.pruned,
+    deferredOlderHistory: page.deferredOlderHistory
+  };
 }
 
 /** Share search visibility; do not forward the workbench window's structured payloads to CLI. */

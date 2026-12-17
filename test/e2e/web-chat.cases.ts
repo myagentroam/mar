@@ -278,6 +278,7 @@ const snapshot = {
   files: [
     {
       id: 'file-1',
+      deleteRevision: 'rev-1',
       conversationId: 'conversation-1',
       category: 'FILE',
       relativePath: 'result.txt',
@@ -605,9 +606,7 @@ test('Hosted assistant replies keep Workspace session references as Markdown cod
   await expect(hosted.getByRole('button', { name: reference.title, exact: true })).toHaveCount(0);
 });
 
-test('Recent Sessions opens Chat from Work before the directory has been visited', async ({
-  page
-}) => {
+test('Recent Runs opens Chat from Work before the directory has been visited', async ({ page }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   const now = Date.now();
   const target = {
@@ -656,10 +655,10 @@ test('Recent Sessions opens Chat from Work before the directory has been visited
   await expect(center.locator('.activity-entry-running')).toBeVisible();
   await center.click();
   await expect(page.locator('.activity-running-count')).toContainText('1');
-  await page
-    .locator('.recent-sessions-list')
-    .getByText('对话：' + conversation.title)
-    .click();
+  const recent = page.locator('.recent-sessions-list');
+  await expect(recent.locator('.recent-run-source')).toHaveText('对话');
+  await expect(recent.locator('.recent-run-workspace')).toHaveCount(0);
+  await recent.getByText(conversation.title, { exact: true }).click();
   await expect(page).toHaveURL(/view=conversations/);
   await expect(page.locator('.conversation-timeline-scroll')).toBeVisible();
 });
@@ -1288,7 +1287,7 @@ test('Hosted file deletion preserves files published by Watch before the HTTP re
     '**/api/nodes/node-1/conversations/conversation-1/files/file-1',
     async (route) => {
       expect(route.request().method()).toBe('DELETE');
-      expect(route.request().postData()).toBe('{}');
+      expect(route.request().postDataJSON()).toEqual({ expectedRevision: 'rev-1' });
       deleting = true;
       await gate;
       await json(route, { deletedFileId: target.id, files: [existing] });
@@ -2382,7 +2381,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       (request) =>
         request.method === 'DELETE' && new URL(request.url).pathname.endsWith('/files/file-1')
     )?.body
-  ).toBe('{}');
+  ).toBe(JSON.stringify({ expectedRevision: 'rev-1' }));
   await expect
     .poll(() =>
       conversationScroll.evaluate(

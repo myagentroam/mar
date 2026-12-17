@@ -1,6 +1,9 @@
+import { lockConversationTarget } from './conversation-automation-store.js';
 import { randomUUID } from 'node:crypto';
 import {
   assertScheduleTimezone,
+  conversationAutomationScope,
+  isConversationAutomationScope,
   scheduledTaskPatchSchema,
   scheduledRulesKey,
   scheduledTimesAfter,
@@ -91,7 +94,8 @@ export interface AutomationSessionPin extends AutomationScope {
 }
 
 async function recordSessionPin(connection: PoolConnection, task: AutomationTask): Promise<void> {
-  if (!task.enabled || task.nextRunAt === null || task.sessionId === null) return;
+  if (task.conversation || !task.enabled || task.nextRunAt === null || task.sessionId === null)
+    return;
   await connection.execute(
     `INSERT INTO workspace_automation_session_pins (node_id,workspace_id,session_id,receipt_id,retry_at)
      VALUES (?,?,?,?,0) AS pin ON DUPLICATE KEY UPDATE receipt_id=pin.receipt_id,retry_at=0`,
@@ -100,6 +104,8 @@ async function recordSessionPin(connection: PoolConnection, task: AutomationTask
 }
 
 export interface AutomationConfiguration {
+  /** The fixed-target index holds a Conversation ID, never its private SDK Session. */
+  readonly conversation?: { readonly id: string; readonly templateId: string };
   readonly webhookContextEnabled?: boolean;
   readonly name: string;
   readonly objective: string;
@@ -311,6 +317,7 @@ function configuration(input: AutomationConfiguration): AutomationConfiguration 
     notifyOnTerminal
   } = input;
   return {
+    ...(input.conversation ? { conversation: input.conversation } : {}),
     name,
     objective,
     timezone,
@@ -455,6 +462,26 @@ export class AutomationStore {
     return this.#find(this.pool, scope, id);
   }
 
+  async withoutScheduledConversations(nodeId: string, ids: string[]) {
+    if (!ids.length) return [];
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT session_id FROM workspace_automations task
+      WHERE node_id=? AND session_id IN (?) AND configuration->'$.conversation' IS NOT NULL AND enabled=1
+      AND (next_run_at IS NOT NULL OR EXISTS (SELECT 1 FROM workspace_automation_runs r WHERE r.task_id=task.id AND r.revision=task.revision AND r.status IN ('CLAIMED','WAITING','SUBMITTING')))`,
+      [nodeId, ids]
+    );
+    const retained = new Set(rows.map((row) => row.session_id));
+    return ids.filter((id) => !retained.has(id));
+  }
+
+  async conversationNodes(userId: number) {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT DISTINCT node_id FROM workspace_automations WHERE owner_user_id=? AND workspace_id=?',
+      [userId, conversationAutomationScope(userId)]
+    );
+    return rows.map((row) => String(row['node_id']));
+  }
+
   async registeredWorkspaces(nodeId: string): Promise<{ id: string; displayName?: string }[]> {
     const [rows] = await this.pool.execute<
       (RowDataPacket & { workspace_id: string; display_name: string | null })[]
@@ -518,7 +545,8 @@ export class AutomationStore {
         enabled,
         webhookEnabled,
         nextRunAt,
-        objective
+        objective,
+        conversation
       } = fromRow(row);
       return {
         id,
@@ -534,7 +562,9 @@ export class AutomationStore {
         objectivePreview: objective.slice(0, 180),
         targetKind:
           sessionId !== null
-            ? ('existing' as const)
+            ? conversation
+              ? ('conversation' as const)
+              : ('existing' as const)
             : newSession !== null
               ? ('newSession' as const)
               : ('unbound' as const)
@@ -674,8 +704,24 @@ export class AutomationStore {
     return withMysqlTransaction(this.pool, async (connection) => {
       await lockMysqlUsers(connection, [task.ownerUserId]);
       await lockMysqlNode(connection, task.nodeId);
-      await lockMysqlWorkspace(connection, task.workspaceId, task.nodeId);
-      await assertLiveBinding(connection, task, task.sessionId);
+      if (task.conversation) {
+        if (
+          task.workspaceId !== conversationAutomationScope(task.ownerUserId) ||
+          task.sessionId !== task.conversation.id ||
+          task.newSession
+        )
+          throw new Error('SCHEDULE_INVALID');
+        await lockConversationTarget(
+          connection,
+          task.ownerUserId,
+          task.nodeId,
+          task.conversation.id,
+          task.conversation.templateId
+        );
+      } else {
+        await lockMysqlWorkspace(connection, task.workspaceId, task.nodeId);
+        await assertLiveBinding(connection, task, task.sessionId);
+      }
       await connection.execute(
         `INSERT INTO workspace_automations (id,node_id,workspace_id,owner_user_id,session_id,
          configuration,enabled,webhook_enabled,webhook_generation,revision,next_run_at,created_at,updated_at)
@@ -717,6 +763,15 @@ export class AutomationStore {
     const now = this.now();
     const next = { ...previous, ...patch, updatedAt: now, revision: revision + 1 };
     const ownerChanged = next.ownerUserId !== previous.ownerUserId;
+    if (
+      previous.conversation &&
+      (ownerChanged ||
+        next.webhookEnabled ||
+        next.newSession ||
+        next.sessionId !== previous.sessionId ||
+        next.conversation?.id !== previous.conversation.id)
+    )
+      throw new Error('SCHEDULE_INVALID');
     if (ownerChanged) {
       next.webhookGeneration += 1;
       next.webhookEnabled = false;
@@ -992,7 +1047,8 @@ export class AutomationStore {
       if (changesDispatch) {
         try {
           await lockMysqlNode(connection, scope.nodeId);
-          await lockMysqlWorkspace(connection, scope.workspaceId, scope.nodeId);
+          if (!isConversationAutomationScope(scope.workspaceId))
+            await lockMysqlWorkspace(connection, scope.workspaceId, scope.nodeId);
         } catch (error) {
           if (
             error instanceof Error &&
@@ -1002,7 +1058,7 @@ export class AutomationStore {
           throw error;
         }
       }
-      if (newBinding != null) {
+      if (newBinding != null && !isConversationAutomationScope(scope.workspaceId)) {
         await assertLiveBinding(connection, scope, newBinding);
       }
       const task = await this.#find(connection, scope, id, true);
@@ -1330,13 +1386,27 @@ export class AutomationStore {
   async closeUnaccepted(occurrence: AutomationClaim, status: 'SKIPPED' | 'FAILED', code: string) {
     const { id, task } = occurrence;
     await withMysqlTransaction(this.pool, async (connection) => {
-      if ((await this.#find(connection, task, task.id, true)) === undefined) return;
+      const current = await this.#find(connection, task, task.id, true);
+      if (!current) return;
       const [result] = await connection.execute<ResultSetHeader>(
         `UPDATE workspace_automation_runs SET status=?,code=? WHERE id=? AND task_id=?
          AND status IN ('CLAIMED','WAITING','SUBMITTING')`,
         [status, code, id, task.id]
       );
-      if (result.affectedRows === 1) await this.#pruneTerminal(connection, task.id);
+      if (result.affectedRows !== 1) return;
+      if (
+        current.conversation &&
+        current.revision === task.revision &&
+        [
+          'CONVERSATION_TEMPLATE_NOT_AUTHORIZED',
+          'CONVERSATION_TEMPLATE_NOT_PUBLISHED',
+          'CONVERSATION_TEMPLATE_NOT_FOUND'
+        ].includes(code)
+      ) {
+        // Retire every outstanding catch-up on this revision, as for an owner pause.
+        await this.#updateTask(connection, current, { enabled: false });
+      }
+      await this.#pruneTerminal(connection, task.id);
     });
   }
 

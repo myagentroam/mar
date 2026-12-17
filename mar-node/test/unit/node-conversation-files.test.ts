@@ -83,6 +83,7 @@ describe('Node hosted conversation files', () => {
     const write = operations['conversation.runtime.file.delete']!({
       conversationId,
       fileId: 'file',
+      expectedRevision: 'revision',
       __requestUserId: 7
     });
     await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
@@ -159,6 +160,7 @@ describe('Node hosted conversation files', () => {
       operations['conversation.runtime.file.delete']!({
         conversationId,
         fileId: 'file-a',
+        expectedRevision: 'revision',
         __requestUserId: 7
       })
     ).catch(() => undefined);
@@ -166,6 +168,7 @@ describe('Node hosted conversation files', () => {
       operations['conversation.runtime.file.delete']!({
         conversationId,
         fileId: 'file-b',
+        expectedRevision: 'revision',
         __requestUserId: 7
       })
     );
@@ -965,12 +968,33 @@ describe('Node hosted conversation files', () => {
     expect(second.file.size).toBe(first.file.size);
     expect(second.file.updatedAt).toBeGreaterThan(first.file.updatedAt);
     await expect(
-      fixture.store.deleteFile(7, conversationId, projected!.id, Date.now())
+      fixture.store.deleteFile(
+        7,
+        conversationId,
+        projected!.id,
+        projected!.deleteRevision!,
+        Date.now()
+      )
     ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
     expect(await readFile(target, 'utf8')).toBe('after!');
-    await fixture.store.reconcileFiles(7, conversationId);
+    const [refreshed] = await fixture.store.reconcileFiles(7, conversationId);
     await expect(
-      fixture.store.deleteFile(7, conversationId, projected!.id, Date.now())
+      fixture.store.deleteFile(
+        7,
+        conversationId,
+        projected!.id,
+        projected!.deleteRevision!,
+        Date.now()
+      )
+    ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    await expect(
+      fixture.store.deleteFile(
+        7,
+        conversationId,
+        projected!.id,
+        refreshed!.deleteRevision!,
+        Date.now()
+      )
     ).resolves.toEqual([]);
   });
 
@@ -1014,6 +1038,7 @@ describe('Node hosted conversation files', () => {
       operations['conversation.runtime.file.delete']!({
         conversationId,
         fileId: upload!.id,
+        expectedRevision: upload!.deleteRevision,
         __requestUserId: 8
       })
     ).rejects.toThrow('CONVERSATION_NOT_AUTHORIZED');
@@ -1021,6 +1046,7 @@ describe('Node hosted conversation files', () => {
       operations['conversation.runtime.file.delete']!({
         conversationId: otherConversationId,
         fileId: upload!.id,
+        expectedRevision: upload!.deleteRevision,
         __requestUserId: 7
       })
     ).rejects.toThrow('CONVERSATION_FILE_NOT_FOUND');
@@ -1034,6 +1060,7 @@ describe('Node hosted conversation files', () => {
       operations['conversation.runtime.file.delete']!({
         conversationId,
         fileId: output!.id,
+        expectedRevision: output!.deleteRevision,
         __requestUserId: 7
       })
     ).resolves.toEqual({
@@ -1048,6 +1075,7 @@ describe('Node hosted conversation files', () => {
       operations['conversation.runtime.file.delete']!({
         conversationId,
         fileId: upload!.id,
+        expectedRevision: upload!.deleteRevision,
         __requestUserId: 7
       })
     ).resolves.toEqual({
@@ -1091,6 +1119,7 @@ describe('Node hosted conversation files', () => {
       fixture.service.operations()['conversation.runtime.file.delete']!({
         conversationId,
         fileId: file!.id,
+        expectedRevision: file!.deleteRevision,
         __requestUserId: 7
       })
     ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
@@ -1100,6 +1129,7 @@ describe('Node hosted conversation files', () => {
       fixture.service.operations()['conversation.runtime.file.delete']!({
         conversationId,
         fileId: current!.id,
+        expectedRevision: current!.deleteRevision,
         __requestUserId: 7
       })
     ).resolves.toMatchObject({ deletedFileId: current!.id, files: [] });
@@ -1123,14 +1153,14 @@ describe('Node hosted conversation files', () => {
     let releaseFirst!: () => void;
     const firstStarted = new Promise<void>((resolve) => {
       vi.spyOn(fixture.store, 'deleteFile').mockImplementation(
-        async (userId, currentConversationId, fileId, deletedAt) => {
+        async (userId, currentConversationId, fileId, expectedRevision, deletedAt) => {
           if (fileId === first!.id) {
             resolve();
             await new Promise<void>((release) => {
               releaseFirst = release;
             });
           }
-          return originalDelete(userId, currentConversationId, fileId, deletedAt);
+          return originalDelete(userId, currentConversationId, fileId, expectedRevision, deletedAt);
         }
       );
     });
@@ -1138,6 +1168,7 @@ describe('Node hosted conversation files', () => {
     const firstDelete = operations['conversation.runtime.file.delete']!({
       conversationId,
       fileId: first!.id,
+      expectedRevision: first!.deleteRevision,
       __requestUserId: 7
     });
     await firstStarted;
@@ -1146,6 +1177,7 @@ describe('Node hosted conversation files', () => {
       operations['conversation.runtime.file.delete']!({
         conversationId,
         fileId: second!.id,
+        expectedRevision: second!.deleteRevision,
         __requestUserId: 7
       })
     ).resolves.toMatchObject({ deletedFileId: second!.id });
@@ -1200,6 +1232,15 @@ describe('Node hosted conversation files', () => {
     expect(changes()).toEqual(before);
     await writeFile(target, 'revised');
     await expect(list()).resolves.toMatchObject({ files: [{ id: first.files[0]!.id, size: 7 }] });
+    await expect(
+      fixture.service.operations()['conversation.runtime.file.delete']!({
+        conversationId,
+        fileId: original!.id,
+        expectedRevision: original!.deleteRevision,
+        __requestUserId: 7
+      })
+    ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    expect(await readFile(target, 'utf8')).toBe('revised');
     await rm(target);
     await expect(list()).resolves.toEqual({ files: [] });
     await fixture.service.dispose();
@@ -1278,9 +1319,9 @@ describe('Node hosted conversation files', () => {
         __requestUserId: 7
       })
     ).rejects.toThrow('CONVERSATION_FILE_INVALID');
-    await expect(fixture.store.deleteFile(7, conversationId, file!.id, Date.now())).rejects.toThrow(
-      'CONVERSATION_FILE_INVALID'
-    );
+    await expect(
+      fixture.store.deleteFile(7, conversationId, file!.id, file!.deleteRevision!, Date.now())
+    ).rejects.toThrow('CONVERSATION_FILE_INVALID');
     expect(await readFile(other, 'utf8')).toBe('secret');
     await fixture.service.dispose();
   });

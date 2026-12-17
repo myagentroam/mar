@@ -538,6 +538,31 @@ describe('Node Run notification attachment events', () => {
     service.clear();
   });
 
+  it('flushes single and accumulated UTF-8 batches at 16 KiB without timer duplicates', () => {
+    vi.useFakeTimers();
+    try {
+      const { service, createRun, startExecution, events } = fixture();
+      const execution = startExecution(createRun('text-byte-limit').id);
+      const emit = (text: string) => service.emit(execution.id, 'text.delta', { text });
+      const prefix = '文'.repeat(5461);
+      emit(prefix);
+      expect(events).toHaveLength(0);
+      emit('!');
+      expect(events).toHaveLength(1);
+      emit(prefix + '?');
+      expect(events).toHaveLength(2);
+      emit('discard on teardown');
+      service.clear();
+      vi.advanceTimersByTime(200);
+      expect(events).toMatchObject([
+        { payload: { event: { payload: { text: prefix + '!' } } } },
+        { payload: { event: { payload: { text: prefix + '?' } } } }
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('flushes the latest coalesced text before its performance update', () => {
     vi.useFakeTimers();
     try {

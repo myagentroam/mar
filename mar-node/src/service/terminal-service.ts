@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
-import { terminalCopySchema } from '@myagentroam/protocol';
+import { runTerminalCommand } from './terminal-command.js';
+import { personalAgentRemoteSchema, terminalCopySchema } from '@myagentroam/protocol';
 import type { NodeDatabase } from '../database.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
 import type { TerminalManager } from '../terminal.js';
@@ -69,6 +70,18 @@ export class TerminalService {
 
   operations(): Readonly<Record<string, NodeOperationHandler>> {
     return {
+      'terminal.command.run': (data) => {
+        const command = personalAgentRemoteSchema.parse(data);
+        if (command.action !== 'exec') throw new Error('TERMINAL_COMMAND_INVALID');
+        const workspace = this.database().getWorkspace(command.workspaceId);
+        if (!workspace) throw new Error('WORKSPACE_NOT_FOUND');
+        return runTerminalCommand(
+          this.terminalManager,
+          workspace,
+          command.content,
+          (data as { __requestAbortSignal?: AbortSignal }).__requestAbortSignal
+        );
+      },
       'terminal.open': (data) => this.open(data),
       'terminal.command.open': (data) => this.open(data, true),
       'terminal.copy.open': (data) => this.openCopy(data),

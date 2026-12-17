@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isConversationAutomationScope } from '@myagentroam/protocol';
 import { computed } from 'vue';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import type {
@@ -11,6 +12,7 @@ const workspace = defineModel<AutomationScope | undefined>();
 const key = ({ nodeId, workspaceId }: AutomationScope) => JSON.stringify([nodeId, workspaceId]);
 const options = computed(() =>
   props.workspaces
+    .filter((item) => !isConversationAutomationScope(item.workspaceId))
     .map((item) => ({
       key: key(item),
       label: `${item.workspaceName} · ${item.nodeName}`,

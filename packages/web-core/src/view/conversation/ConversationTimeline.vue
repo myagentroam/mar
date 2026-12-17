@@ -2,6 +2,7 @@
 import '@myagentroam/mar-ui/disclosure.css';
 import { MarCheckbox, MarCheckboxGroup } from '@myagentroam/mar-ui/checkbox';
 import { MarRadio, MarRadioGroup } from '@myagentroam/mar-ui/radio';
+import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import './conversation-detail.css';
@@ -1217,6 +1218,35 @@ function stepDuration(item: ConversationItem): string | undefined {
               <strong>{{ conversationItemLabel('file_change') }}</strong>
             </div>
           </template>
+          <div
+            v-else-if="displayItem.type === 'item' && displayItem.notification"
+            class="sent-notification"
+          >
+            <header>
+              <MarTag
+                :type="
+                  displayItem.notification.label === 'urgent'
+                    ? 'danger'
+                    : displayItem.notification.label
+                      ? 'warning'
+                      : 'info'
+                "
+                effect="light"
+              >
+                {{
+                  displayItem.notification.label === 'urgent'
+                    ? translate('workbenchNotificationCenter.notificationLabel.urgent')
+                    : displayItem.notification.label === 'review_requested'
+                      ? translate('workbenchNotificationCenter.notificationLabel.reviewRequested')
+                      : translate('workbenchNotificationCenter.notificationLabel.notice')
+                }}
+              </MarTag>
+              <strong v-if="displayItem.notification.title">{{
+                displayItem.notification.title
+              }}</strong>
+            </header>
+            <p>{{ displayItem.notification.message }}</p>
+          </div>
           <template
             v-else-if="
               displayItem.type === 'skill_group' ||
@@ -1997,6 +2027,28 @@ function stepDuration(item: ConversationItem): string | undefined {
     var(--mar-control-color-danger) 6%,
     var(--mar-conversation-surface)
   );
+}
+
+.sent-notification {
+  width: fit-content;
+  max-width: min(100%, 36rem);
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--mar-text-primary) 6%, var(--mar-conversation-process));
+  border-radius: var(--mar-radius-surface);
+  padding: 0.625rem 0.875rem;
+  color: var(--mar-text-primary);
+  font-size: var(--mar-font-size-body);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.sent-notification header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.sent-notification p {
+  margin: 0.375rem 0 0;
+  white-space: pre-wrap;
 }
 
 .conversation-item.is-pending-approval {

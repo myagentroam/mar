@@ -1,3 +1,4 @@
+import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import { randomUUID } from 'node:crypto';
 import type { ModelUsageStore } from '@myagentroam/server-core/model-usage-store';
 import {
@@ -17,11 +18,14 @@ import type { RemoteDesktopRelaySockets } from '@myagentroam/server-core/remote-
 import type { WebSocket } from 'ws';
 import {
   MODEL_USAGE_BATCH_BYTES,
+  personalAgentRequestSchema,
+  workApprovalRegistrationSchema,
   automationBeginSchema,
   automationRunFactSchema,
   automationNotificationSchema,
   automationSessionRemovedSchema,
   automationSessionPinCheckSchema,
+  conversationRetentionCheckSchema,
   automationExecutionApiVersion,
   automationPrepareSchema,
   publicErrorMessage,
@@ -30,8 +34,9 @@ import {
   marctlExecutionCredentialRequestSchema,
   modelUsageBatchSchema,
   notificationChannelsApiVersion,
-  automationToolRequestSchema,
+  scopedAutomationToolSchema,
   type AutomationToolRequest,
+  type ConversationToolRequest,
   type AutomationSessionPinRequest,
   type AutomationSessionPinCheck,
   terminalDirectNodeEventSchema,
@@ -60,7 +65,8 @@ import { tcpForwardControlKind, tcpForwardDataKind } from '@myagentroam/protocol
 import type { ConversationFileStreamTicket } from '@myagentroam/server-core/conversation-routes';
 import { NodeRequestAdmissionError } from '@myagentroam/server-core/node-request-error';
 import type { AutomationDispatchBridge } from '@myagentroam/server-core/automation-dispatch-bridge';
-import { safeErrorCode } from '@myagentroam/server-core/http-errors';
+import { safeErrorCode, safePublicError } from '@myagentroam/server-core/http-errors';
+import { NodeRequestError } from '@myagentroam/server-core/node-request-error';
 import {
   matchesNodeOperation,
   type NodeOperationScope,
@@ -149,7 +155,19 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
   readonly modelUsage: Pick<ModelUsageStore, 'consume'>;
   readonly notificationChannels: Pick<NotificationChannelService, 'send'>;
   readonly automationDispatch?: Pick<AutomationDispatchBridge, 'prepare' | 'begin'>;
-  readonly automationTool?: (nodeId: string, input: AutomationToolRequest) => Promise<unknown>;
+  readonly workSignal?: (nodeId: string, id: string) => Promise<void>;
+  readonly workApproval?: (
+    nodeId: string,
+    data: import('@myagentroam/protocol').WorkApprovalRegistration
+  ) => Promise<{ notifyId?: string }>;
+  readonly personalAgentTool?: (
+    nodeId: string,
+    input: import('@myagentroam/protocol').PersonalAgentRequest
+  ) => Promise<unknown>;
+  readonly automationTool?: (
+    nodeId: string,
+    input: AutomationToolRequest | ConversationToolRequest
+  ) => Promise<unknown>;
   readonly automationRunFact?: (
     nodeId: string,
     fact: import('@myagentroam/protocol').AutomationExecutionFact
@@ -158,6 +176,10 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     nodeId: string,
     notification: import('@myagentroam/protocol').AutomationNotification
   ) => Promise<void>;
+  readonly allowedConversationCleanup?: (
+    nodeId: string,
+    candidates: ConversationCleanupCandidate[]
+  ) => Promise<string[]>;
   readonly automationAvailabilityChanged?: (nodeId: string) => void;
   readonly checkAutomationSessionPin?: (
     nodeId: string,
@@ -198,7 +220,12 @@ export class NodeControl extends NodeIdentityControl {
         ? {}
         : { nodeUpgradeProgress: { apiVersion: 1 } }),
       conversationRecentRuns: true,
-      notificationChannels: { apiVersion: notificationChannelsApiVersion, labels: true }
+      conversationAutomation: { apiVersion: 1 },
+      notificationChannels: {
+        apiVersion: notificationChannelsApiVersion,
+        labels: true,
+        conversation: true
+      }
     };
   }
 
@@ -1202,6 +1229,18 @@ export class NodeControl extends NodeIdentityControl {
         );
       return true;
     }
+    if (envelope.type === 'automation.conversation.cleanup') {
+      if (socket !== this.automationConnection(nodeId)) return true;
+      const parsed = conversationRetentionCheckSchema.safeParse(envelope.payload);
+      const allowedIds = parsed.success
+        ? ((await this.consumers
+            .allowedConversationCleanup?.(nodeId, parsed.data.candidates)
+            .catch(() => [])) ?? [])
+        : [];
+      if (socket === this.automationConnection(nodeId))
+        this.send(socket, 'automation.conversation.cleanup.response', { allowedIds }, envelope.id);
+      return true;
+    }
     if (envelope.type === 'automation.session.pin.status') {
       if (socket !== this.automationConnection(nodeId)) return true;
       let payload: unknown;
@@ -1235,12 +1274,56 @@ export class NodeControl extends NodeIdentityControl {
       }
       return true;
     }
+    if (envelope.type === 'work.signal' || envelope.type === 'work.approval.register') {
+      if (socket !== this.sockets.get(nodeId) || !this.allowsNodeBusiness(socket)) return true;
+      let response: object = { accepted: false };
+      try {
+        if (envelope.type === 'work.signal') {
+          const id = (envelope.payload as { notifyId?: unknown })?.notifyId;
+          if (typeof id === 'string' && this.consumers.workSignal) {
+            await this.consumers.workSignal(nodeId, id);
+            response = { accepted: true };
+          }
+        } else if (this.consumers.workApproval) {
+          const data = workApprovalRegistrationSchema.parse(envelope.payload);
+          response = { accepted: true, ...(await this.consumers.workApproval(nodeId, data)) };
+        }
+      } catch {
+        /* The producer retains unacknowledged signals. */
+      }
+      if (socket === this.sockets.get(nodeId))
+        this.send(socket, envelope.type + '.response', response, envelope.id);
+      return true;
+    }
+    if (envelope.type === 'personal-agent.call') {
+      if (socket !== this.sockets.get(nodeId) || !this.allowsNodeBusiness(socket)) return true;
+      const respond = (payload: unknown) => {
+        if (socket === this.sockets.get(nodeId))
+          this.send(socket, 'personal-agent.call.response', payload, envelope.id);
+      };
+      try {
+        const parsed = personalAgentRequestSchema.safeParse(envelope.payload);
+        if (!parsed.success || !this.consumers.personalAgentTool)
+          throw new Error('RESOURCE_ACCESS_DENIED');
+        respond({ result: await this.consumers.personalAgentTool(nodeId, parsed.data) });
+      } catch (error) {
+        // Only a validated Node failure carries public relay details. Never copy raw exceptions.
+        const code = safeErrorCode(error);
+        respond({
+          error:
+            error instanceof NodeRequestError
+              ? safePublicError(error)
+              : { code, message: publicErrorMessage(code) }
+        });
+      }
+      return true;
+    }
     if (envelope.type === 'automation.tool.call') {
       if (socket !== this.automationConnection(nodeId)) return true;
       const respond = (payload: unknown) =>
         this.send(socket, 'automation.tool.call.response', payload, envelope.id);
       try {
-        const parsed = automationToolRequestSchema.safeParse(envelope.payload);
+        const parsed = scopedAutomationToolSchema.safeParse(envelope.payload);
         if (!parsed.success || this.consumers.automationTool === undefined)
           throw new Error('SCHEDULE_TOOL_INVALID');
         const result = await this.consumers.automationTool(nodeId, parsed.data);

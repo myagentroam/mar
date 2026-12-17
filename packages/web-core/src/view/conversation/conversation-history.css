@@ -136,3 +136,27 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.conversation-project-toggle[draggable='true'] {
+  cursor: grab;
+}
+.history-list .pin-dragging {
+  opacity: 0.55;
+}
+.history-list :is(.pin-before, .pin-after) {
+  position: relative;
+}
+.history-list :is(.pin-before, .pin-after)::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  block-size: 2px;
+  background: var(--mar-drop-indicator);
+  pointer-events: none;
+}
+.history-list .pin-before::after {
+  inset-block-start: 0;
+}
+.history-list .pin-after::after {
+  inset-block-end: 0;
+}

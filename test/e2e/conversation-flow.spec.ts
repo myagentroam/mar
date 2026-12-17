@@ -215,31 +215,32 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     const workspaceId = workspaceResult.workspace.id;
 
+    const hostedModel = {
+      name: 'Hosted E2E',
+      ownership: {
+        ownerType: 'ORGANIZATION',
+        ownerOrganizationId: rootOrganizationId
+      },
+      protocol: 'OPENAI_RESPONSES',
+      baseUrl: 'https://models.example.test/v1',
+      apiKey: 'hosted-e2e-key',
+      modelId: 'hosted-e2e-model',
+      contextWindowTokens: 128_000,
+      maxOutputTokens: 4_096,
+      inputCapabilities: ['TEXT'],
+      outputCapabilities: ['TEXT'],
+      reasoningEfforts: ['low', 'high'],
+      defaultReasoningEffort: 'high',
+      hostedWebSearch: false,
+      responsesPreviousResponseId: false,
+      enabled: true,
+      sortOrder: 0
+    };
     const modelResult = await writeJson<{ model: { id: string } }>(
       admin,
       'POST',
       '/api/admin/mar-agent/models',
-      {
-        name: 'Hosted E2E',
-        ownership: {
-          ownerType: 'ORGANIZATION',
-          ownerOrganizationId: rootOrganizationId
-        },
-        protocol: 'OPENAI_RESPONSES',
-        baseUrl: 'https://models.example.test/v1',
-        apiKey: 'hosted-e2e-key',
-        modelId: 'hosted-e2e-model',
-        contextWindowTokens: 128_000,
-        maxOutputTokens: 4_096,
-        inputCapabilities: ['TEXT'],
-        outputCapabilities: ['TEXT'],
-        reasoningEfforts: ['low', 'high'],
-        defaultReasoningEffort: 'high',
-        hostedWebSearch: false,
-        responsesPreviousResponseId: false,
-        enabled: true,
-        sortOrder: 0
-      },
+      hostedModel,
       201
     );
     const modelId = modelResult.model.id;
@@ -390,6 +391,29 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       '/api/conversation-templates'
     );
     expect(memberCatalog.templates.map((template) => template.id)).toEqual([templateId]);
+
+    const ownModel = await writeJson<{ model: { id: string } }>(
+      admin,
+      'POST',
+      '/api/admin/mar-agent/models',
+      {
+        ...hostedModel,
+        ownership: { ownerType: 'PERSONAL', ownerUserId: adminUserId },
+        name: 'Personal E2E'
+      },
+      201
+    );
+    const optionsPath = `/api/nodes/${nodeId}/conversation-templates/${templateId}/model-options`;
+    const mine = await readJson<{
+      models: Array<{ id: string; hostedPersonal?: boolean }>;
+      defaultModelId: string;
+    }>(admin.context, optionsPath);
+    expect(mine.defaultModelId).toBe(modelId);
+    expect(mine.models).toContainEqual(
+      expect.objectContaining({ id: ownModel.model.id, hostedPersonal: true })
+    );
+    const theirs = await readJson<{ models: Array<{ id: string }> }>(member.context, optionsPath);
+    expect(theirs.models.map((model) => model.id)).toEqual([modelId]);
 
     const project = await writeJson<{ id: string }>(
       admin,
@@ -1038,6 +1062,110 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
       'cr-imagegen-imagegen'
     );
+
+    const chatScope = { nodeId, workspaceId: `@conversation:${memberUserId}` };
+    const automation = {
+      ...chatScope,
+      target: { kind: 'existing', sessionId: memberConversation.id },
+      name: 'Morning briefing',
+      objective: 'Hosted automation report',
+      triggers: [{ kind: 'daily', time: '09:00' }],
+      notifyOnTerminal: true
+    };
+    const query = new URLSearchParams(chatScope);
+    const tasks = await readJson<{ items: { id: string; enabled: boolean; nextRunAt: number }[] }>(
+      member.context,
+      `/api/automations?${query}`
+    );
+    expect(tasks.items).toMatchObject([{ enabled: true, nextRunAt: expect.any(Number) }]);
+    const scheduled = tasks.items[0]!;
+    expect((await admin.context.get(`/api/automations/${scheduled.id}?${query}`)).status()).toBe(
+      404
+    );
+    // Advance the isolated cursor without waiting for a wall-clock minute; a draft wakes the real scheduler.
+    await pool.execute('UPDATE workspace_automations SET next_run_at=? WHERE id=?', [
+      Date.now(),
+      scheduled.id
+    ]);
+    const beforeSchedule = modelRequests.length;
+    await writeJson(member, 'POST', '/api/automations', { ...automation, enabled: false });
+    const chatPath = `/api/nodes/${nodeId}/conversations/${memberConversation.id}`;
+    const notices = async () =>
+      (
+        await readJson<{
+          notifications: import('../../packages/protocol/src/index.js').ServerNotification[];
+        }>(member!.context, '/api/notifications')
+      ).notifications.filter(
+        (n) =>
+          n.target.targetType === 'CONVERSATION' &&
+          n.target.conversationId === memberConversation.id
+      );
+    await expect
+      .poll(
+        async () => {
+          const history = await readJson<{ items: { state: string; reason?: string }[] }>(
+            member!.context,
+            `/api/automation-runs?${query}&taskId=${scheduled.id}`
+          );
+          return history.items[0]?.reason ?? history.items[0]?.state;
+        },
+        { timeout: 6000 }
+      )
+      .toBe('SUBMITTED');
+    await expect
+      .poll(async () => (await notices()).map((n) => n.kind), { timeout: 15000 })
+      .toContain('approval');
+    expect((await notices()).some((n) => n.kind === 'agent')).toBe(false);
+    const pending = await readJson<ConversationSnapshot>(member.context, chatPath);
+    const approval = pending.turns
+      .flatMap((t) => t.items)
+      .find((i) => i.kind === 'approval_request');
+    if (approval?.kind !== 'approval_request') throw new Error('Missing pending approval');
+    const decision = {
+      runId: pending.run!.id,
+      approvalId: approval.payload.approvalId,
+      decision: 'APPROVED'
+    };
+    expect(
+      (
+        await admin.context.post(chatPath + '/approval', {
+          headers: { 'x-csrf-token': admin.csrfToken },
+          data: decision
+        })
+      ).ok()
+    ).toBe(false);
+    await writeJson(member, 'POST', chatPath + '/approval', decision);
+    await expect
+      .poll(
+        async () => {
+          const history = await readJson<{ items: { state: string; reason?: string }[] }>(
+            member!.context,
+            `/api/automation-runs?${query}&taskId=${scheduled.id}`
+          );
+          return history.items.map((item) => item.reason ?? item.state);
+        },
+        { timeout: 20000 }
+      )
+      .toEqual(['SUCCEEDED']);
+    expect((await notices()).filter((n) => n.kind === 'agent')).toMatchObject([
+      { message: 'Hosted news ready', title: 'Briefing', label: 'urgent' }
+    ]);
+    const scheduledRequest = JSON.stringify(modelRequests.slice(beforeSchedule));
+    expect(scheduledRequest).toContain('Hosted automation report');
+    expect(
+      JSON.stringify(
+        modelRequests.slice(beforeSchedule).map((request) => (request as { tools?: unknown }).tools)
+      )
+    ).not.toContain('create_automation');
+    expect(scheduledRequest).toContain('mar_send_notification');
+    expect(
+      JSON.stringify(
+        await readJson(
+          member.context,
+          `/api/nodes/${nodeId}/conversations/${memberConversation.id}`
+        )
+      )
+    ).toContain('Hosted automation report');
 
     await writeFile(join(knowledge, 'guide.md'), 'template version three\n');
     await writeFile(join(workspace, 'AGENTS.template.md'), 'Use template version three.\n');

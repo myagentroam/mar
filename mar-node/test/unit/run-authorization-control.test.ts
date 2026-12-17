@@ -13,6 +13,134 @@ const request = {
 afterEach(() => vi.useRealTimers());
 
 describe('execution resource control', () => {
+  it('keeps only public and correlated Personal Agent failure fields', async () => {
+    const sent: NodeEnvelope[] = [];
+    const control = new RunAuthorizationControl((e) => sent.push(e));
+    control.connected();
+    const call = (error: unknown) => {
+      const reply = control.invokePersonalAgent(
+        {
+          source: 'MANUAL',
+          userId: 1,
+          conversationId: 'chat',
+          revision: 1,
+          command: { action: 'nodes' }
+        },
+        new AbortController().signal
+      );
+      control.handle(
+        createEnvelope(
+          'personal-agent.call.response',
+          { error, extra: true },
+          { replyTo: sent.at(-1)!.id }
+        )
+      );
+      return reply;
+    };
+    const error = {
+      code: 'APPROVAL_EXPIRED',
+      message: 'The request expired.',
+      details: 'No decision.',
+      parameters: { count: 1 },
+      upstreamRequestId: 'relay-1',
+      extra: 'private'
+    };
+    const failure = await call(error).catch((reason: unknown) => reason);
+    expect(failure).toMatchObject({ code: error.code, publicMessage: error.message });
+    expect(failure).toHaveProperty('details', {
+      details: error.details,
+      parameters: error.parameters,
+      upstreamRequestId: 'relay-1',
+      requestId: sent[0]!.id
+    });
+    await expect(call({ ...error, upstreamRequestId: 1 })).rejects.toMatchObject({
+      code: 'NODE_RESPONSE_INVALID'
+    });
+    control.close();
+  });
+  it('reports a lost remote command receipt as uncertain rather than a message submission failure', async () => {
+    const sent: NodeEnvelope[] = [];
+    const control = new RunAuthorizationControl((e) => sent.push(e));
+    control.connected();
+    const pending = control.invokePersonalAgent(
+      {
+        source: 'MANUAL',
+        userId: 1,
+        conversationId: 'chat',
+        revision: 1,
+        command: { action: 'exec', nodeId: 'n', workspaceId: 'w', content: 'pwd' }
+      },
+      new AbortController().signal
+    );
+    control.disconnected();
+    await expect(pending).rejects.toMatchObject({
+      code: 'REMOTE_OPERATION_OUTCOME_UNKNOWN',
+      details: { requestId: sent[0]!.id }
+    });
+    control.close();
+  });
+  it.each(['disconnect', 'timeout', 'invalid', 'mixed', 'wrong', 'success'])(
+    'requires a single matching receipt for an approval decision: %s',
+    async (mode) => {
+      vi.useFakeTimers();
+      const sent: NodeEnvelope[] = [];
+      const control = new RunAuthorizationControl((e) => sent.push(e));
+      const decide = () =>
+        control.invokePersonalAgent(
+          {
+            source: 'MANUAL',
+            userId: 1,
+            conversationId: 'chat',
+            revision: 1,
+            command: {
+              action: 'approval.decide',
+              nodeId: 'node',
+              workspaceId: 'workspace',
+              sessionId: 'session',
+              runId: 'run',
+              approvalId: 'approval',
+              decision: 'approve'
+            }
+          },
+          new AbortController().signal
+        );
+      await expect(decide()).rejects.toThrow('PERSONAL_AGENT_SERVER_UNAVAILABLE');
+      control.connected();
+      const pending = decide();
+      const id = sent[0]!.id;
+      if (mode === 'disconnect') control.disconnected();
+      else if (mode === 'timeout') vi.advanceTimersByTime(15000);
+      const receipt = {
+        sessionId: 'session',
+        runId: 'run',
+        approvalId: 'approval',
+        decision: 'APPROVED'
+      };
+      if (mode !== 'disconnect' && mode !== 'timeout') {
+        const result =
+          mode === 'invalid'
+            ? {}
+            : mode === 'wrong'
+              ? { ...receipt, runId: 'other' }
+              : { ...receipt, extra: true };
+        const payload =
+          mode === 'mixed'
+            ? { result, error: { code: 'APPROVAL_EXPIRED', message: 'Expired.' } }
+            : { result };
+        control.handle(createEnvelope('personal-agent.call.response', payload, { replyTo: id }));
+      }
+      if (mode === 'success') await expect(pending).resolves.toEqual(receipt);
+      else
+        await expect(pending).rejects.toMatchObject({
+          code: 'APPROVAL_DECISION_OUTCOME_UNKNOWN',
+          publicMessage:
+            'The approval decision could not be confirmed. Check work history instead of retrying.',
+          details: { requestId: id }
+        });
+      expect(sent).toHaveLength(1);
+      control.close();
+    }
+  );
   it('uses dispatch-specific correlation and ignores the permit after caller cancellation', async () => {
     const sent: NodeEnvelope[] = [];
     const control = new RunAuthorizationControl((envelope) => sent.push(envelope));

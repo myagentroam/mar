@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
 import { createTestSessionWatch } from './support/conversation-watch.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,6 +35,116 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation watch', () => {
+  it.each(['ordinary', 'manual', 'scheduled'])(
+    'limits the PA command source to the prepared chat: %s',
+    async (mode) => {
+      const f = await watchFixture();
+      try {
+        const conversationId = await createConversation(f);
+        const id = randomUUID();
+        const send = f.service.operations()['conversation.runtime.message']!;
+        const data = projectPreparedExecution(
+          'conversation.runtime.message',
+          {
+            conversationId,
+            clientMessageId: id,
+            prompt: 'Check status',
+            attachmentIds: [],
+            __personalAgentRevision: 99,
+            ...(mode === 'scheduled'
+              ? { __automation: { executionId: id, notifyOnTerminal: false } }
+              : {})
+          },
+          {
+            model: { selected: model, catalog: [model] },
+            ...(mode === 'ordinary' ? {} : { dispatchHints: { personalAgentRevision: 3 } })
+          },
+          undefined
+        );
+        await send({ ...data, __requestUserId: 7 });
+        const profile = f.processExecutorFactory.mock.calls
+          .at(-1)![0]
+          .mountedCommands?.find(({ command }) => command.name === 'marpa');
+        if (mode === 'ordinary') expect(profile).toBeUndefined();
+        else {
+          const call = (args: string[]) =>
+            promisify(execFile)(profile!.command.source, args, {
+              cwd: profile!.mount.source,
+              env: { ...process.env, MARPA_SOCKET: 'relay.sock' }
+            });
+          const { stdout } = await call(['nodes']);
+          expect(JSON.parse(stdout)).toEqual({
+            messageId: id,
+            userId: 7,
+            conversationId,
+            revision: 3,
+            source: mode === 'scheduled' ? 'SCHEDULED' : 'MANUAL',
+            command: { action: 'nodes' }
+          });
+          if (mode === 'scheduled')
+            await expect(
+              call([
+                'agents',
+                'approval',
+                'show',
+                '--node',
+                'n',
+                '--workspace',
+                'w',
+                '--session',
+                's',
+                '--run',
+                'r',
+                '--approval',
+                'a'
+              ])
+            ).rejects.toMatchObject({ stderr: expect.stringContaining('RESOURCE_ACCESS_DENIED') });
+        }
+      } finally {
+        f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+        await f.service.dispose();
+      }
+    }
+  );
+  it('runs one scheduled input without steering, recursive tools or duplicate notifications', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      const send = f.service.operations()['conversation.runtime.message']!;
+      const message = (id: string) => ({
+        conversationId,
+        clientMessageId: id,
+        prompt: 'News',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModel: model,
+        __marAgentModels: [model],
+        __automation: { executionId: id, notifyOnTerminal: false }
+      });
+      const id = randomUUID();
+      await send(message(id));
+      await send(message(id));
+      await expect(send(message(randomUUID()))).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+      expect(f.scheduling.beginConversation).toHaveBeenCalledTimes(1);
+      expect(f.runtime.startRun).toHaveBeenCalledTimes(1);
+      expect(f.runtime.startRun.mock.calls[0]?.[0].reserveExecution).toBe(
+        await f.scheduling.beginConversation.mock.results[0]!.value
+      );
+      expect(f.runtime.startRun.mock.calls[0]?.[0]).toMatchObject({
+        prompt: expect.stringContaining('mar_automation'),
+        userPrompt: expect.stringContaining('mar_automation')
+      });
+      expect(f.runtime.startRun.mock.calls[0]?.[0]).not.toHaveProperty('automationTool');
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await vi.waitFor(() => expect(f.scheduling.wake).toHaveBeenCalledOnce());
+      expect(f.scheduling.observeConversation).toHaveBeenCalledTimes(2);
+      expect(f.events.some((e) => (e.payload as { kind: string }).kind === 'notification')).toBe(
+        false
+      );
+    } finally {
+      await f.service.dispose();
+    }
+  });
   it('skips history and file loading only for the trusted owner probe, not an empty model catalog', async () => {
     const f = await watchFixture();
     try {
@@ -461,6 +573,58 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
+  it.each([
+    [undefined, 3],
+    [3, undefined],
+    [3, 5],
+    [3, 3]
+  ] as const)(
+    'keeps native steering inside the same assistant binding (%s to %s)',
+    async (before, after) => {
+      const f = await watchFixture();
+      const completion = Promise.withResolvers<{ status: 'SUCCEEDED'; completedAt: number }>();
+      try {
+        const conversationId = await createConversation(f);
+        const steer = vi.fn(async () => ({ status: 'handled' as const }));
+        const cancel = vi.fn(() => false);
+        f.runtime.startRun.mockImplementationOnce(async () => ({
+          run: { id: 'native-run', status: 'RUNNING', startedAt: 2000, completedAt: null },
+          completion: completion.promise,
+          steer,
+          cancel
+        }));
+        const send = f.service.operations()['conversation.runtime.message']!;
+        const request = {
+          conversationId,
+          __requestUserId: 7,
+          __marAgentModels: [model],
+          attachmentIds: [],
+          prompt: 'Guidance'
+        };
+        await send({ ...request, clientMessageId: 'first', __personalAgentRevision: before });
+        const next = send({
+          ...request,
+          clientMessageId: 'second',
+          __personalAgentRevision: after,
+          deliveryIntent: 'REPLACE_CURRENT'
+        });
+        if (before === after) {
+          await expect(next).resolves.toMatchObject({ run: { id: 'native-run' } });
+          expect(steer).toHaveBeenCalledOnce();
+        } else {
+          await expect(next).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+          expect(steer).not.toHaveBeenCalled();
+          expect(f.store.findMessage(7, conversationId, 'second')).toBeUndefined();
+        }
+        expect(cancel).not.toHaveBeenCalled();
+        expect(f.runtime.startRun).toHaveBeenCalledOnce();
+      } finally {
+        completion.resolve({ status: 'SUCCEEDED', completedAt: 2300 });
+        await f.service.dispose();
+        f.database.close();
+      }
+    }
+  );
   it.each([undefined, 0, 2])(
     'keeps steering on one Run and protects outstanding memory at revision %s',
     async (consumed) => {
@@ -984,7 +1148,12 @@ describe('Node hosted conversation watch', () => {
     const conversationId = await createConversation(fixture);
     const createInstruction = fixture.runtime.createSession.mock.calls[0]![0].systemInstruction;
     const requiredGuidance = [
-      'clear, lasting user preferences, terminology or workflows',
+      'Proactively maintain /workspace/files/AGENTS.md through ordinary conversation',
+      'Do not wait for an explicit request to remember',
+      'statements and corrections',
+      'clear, lasting user preferences, terminology, conventions or workflows',
+      'without routine confirmation or announcements',
+      'not to retain',
       'one-off or ambiguous requests',
       'only when rules change',
       'Never log messages',
@@ -1122,6 +1291,44 @@ describe('Node hosted conversation watch', () => {
     };
     const operations = fixture.service.operations();
 
+    const personal = { ...modelTwo, id: 'own', hostedPersonal: true, unknownExtension: true };
+    const catalog = [
+      personal,
+      model,
+      { ...modelTwo, id: 'excluded' },
+      { ...personal, id: 'aux', conversationModel: false }
+    ];
+    const options = await operations['conversation.runtime.model-options']!({
+      templateId: template.id,
+      __requestUserId: 7,
+      __template: template,
+      __marAgentModels: catalog
+    });
+    expect(options).toMatchObject({
+      models: [{ id: 'own', hostedPersonal: true }, { id: 'model-1' }],
+      defaultModelId: 'model-1'
+    });
+    expect(JSON.stringify(options)).not.toContain('unknownExtension');
+    await expect(
+      operations['conversation.runtime.create']!({
+        templateId: template.id,
+        clientRequestId: 'create-own',
+        modelId: 'own',
+        __requestUserId: 7,
+        __template: template,
+        __marAgentModels: [personal]
+      })
+    ).resolves.toMatchObject({ conversation: { modelId: 'own' } });
+    await expect(
+      operations['conversation.runtime.create']!({
+        templateId: template.id,
+        clientRequestId: 'create-excluded',
+        modelId: 'excluded',
+        __requestUserId: 7,
+        __template: template,
+        __marAgentModels: catalog
+      })
+    ).rejects.toThrow('CONVERSATION_MODEL_NOT_AVAILABLE');
     await expect(
       operations['conversation.runtime.model-options']!({
         templateId: template.id,
@@ -1156,7 +1363,7 @@ describe('Node hosted conversation watch', () => {
         __marAgentModels: [model, modelTwo]
       })
     ).rejects.toThrow('CONVERSATION_MODEL_NOT_AVAILABLE');
-    expect(fixture.runtime.createSession).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.createSession).toHaveBeenCalledTimes(2);
   });
 
   it('uses the latest available template version for snapshot model range', async () => {
@@ -1187,6 +1394,38 @@ describe('Node hosted conversation watch', () => {
         __marAgentModels: [model, modelTwo]
       })
     ).resolves.toMatchObject({ conversation: { modelId: 'model-2' } });
+  });
+
+  it('keeps the selected model on a scheduled first run after publication', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    await seedUpgradeVersion(f.database, f.store, {
+      allowedModels: [
+        { modelId: 'model-1', name: 'Model One' },
+        { modelId: 'model-2', name: 'Model Two' }
+      ],
+      defaultModelId: 'model-2'
+    });
+    const id = randomUUID();
+    await f.service.operations()['conversation.runtime.message']!({
+      conversationId,
+      clientMessageId: id,
+      prompt: 'News',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModels: [model, modelTwo],
+      __automation: { executionId: id, notifyOnTerminal: false }
+    });
+    expect(f.runtime.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: 'model-1' })
+    );
+    expect(f.store.requireConversation(7, conversationId)).toMatchObject({
+      activeVersionId: 'version-2',
+      modelId: 'model-1'
+    });
+    f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+    await vi.waitFor(() => expect(f.scheduling.wake).toHaveBeenCalledOnce());
+    await f.service.dispose();
   });
 
   it('falls back when the upgraded template default is no longer a conversation model', async () => {
@@ -1240,6 +1479,89 @@ describe('Node hosted conversation watch', () => {
         __marAgentModels: [model]
       })
     ).rejects.toThrow('CONVERSATION_UPGRADE_FAILED');
+  });
+
+  it('coalesces hosted text without crossing snapshot, phase, event or settlement boundaries', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      const operations = f.service.operations();
+      const context = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
+      await operations['conversation.runtime.watch']!({
+        ...context,
+        mode: 'initial',
+        workbenchConnectionId: 'snapshot-connection',
+        watchId: 'snapshot-watch',
+        __workspaceWatchSessionHash: 'session-hash'
+      });
+      await vi.waitFor(() => expect(f.frames).toHaveLength(1));
+      await operations['conversation.runtime.message']!({
+        ...context,
+        clientMessageId: 'snapshot-message',
+        prompt: 'Stream',
+        attachmentIds: [],
+        __marAgentModel: model
+      });
+      const emit = f.runtime.startRun.mock.calls[0]![0].onEvent!;
+      const delta = (sequence: number, text: string, phase = 'commentary') =>
+        emit({
+          kind: 'DELTA',
+          executionId: 'run-1',
+          sequence,
+          createdAt: 2_100 + sequence,
+          payload: { itemId: 'answer', text, phase }
+        });
+      const events = () =>
+        f.frames
+          .filter((frame) => frame.type === 'watch.conversation.event')
+          .map((frame) => frame.event as WorkbenchEvent);
+      const runtimeEvents = () =>
+        events().map((event) => (event.payload as { runtimeEvent: unknown }).runtimeEvent);
+      f.frames.length = 0;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      delta(1, 'prefix');
+      const snapshot = await operations['conversation.runtime.get']!(context);
+      expect(runtimeEvents()).toMatchObject([{ payload: { text: 'prefix' } }]);
+      expect(snapshot).toMatchObject({ snapshotSequence: events()[0]!.sequence });
+      delta(2, 'suf');
+      vi.advanceTimersByTime(199);
+      delta(3, 'fix');
+      expect(events()).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(runtimeEvents().slice(1)).toMatchObject([
+        { sequence: 3, payload: { text: 'suffix', phase: 'commentary' } }
+      ]);
+      delta(4, 'next');
+      delta(5, 'answer', 'final_answer');
+      emit({
+        kind: 'RUN',
+        executionId: 'run-1',
+        sequence: 6,
+        createdAt: 2_106,
+        payload: { status: 'RUNNING' }
+      });
+      expect(runtimeEvents().slice(2)).toMatchObject([
+        { payload: { text: 'next' } },
+        { payload: { text: 'answer', phase: 'final_answer' } },
+        { kind: 'RUN' }
+      ]);
+      vi.advanceTimersByTime(200);
+      expect(events()).toHaveLength(5);
+      delta(7, 'tail');
+      f.completeRun({ status: 'FAILED', completedAt: 2300 });
+      await vi.waitFor(
+        () =>
+          expect(events().at(-1)?.payload).toMatchObject({
+            kind: 'run',
+            run: { status: 'FAILED' }
+          }),
+        { interval: 1 }
+      );
+      expect(runtimeEvents()[5]).toMatchObject({ kind: 'DELTA', payload: { text: 'tail' } });
+    } finally {
+      vi.useRealTimers();
+      await f.service.dispose();
+    }
   });
 
   it('keeps runtime snapshots title-free while first-message title candidates go to directory outbox', async () => {
@@ -2027,6 +2349,7 @@ describe('Node hosted conversation watch', () => {
       fixture.service.operations()['conversation.runtime.file.delete']!({
         conversationId,
         fileId: file!.id,
+        expectedRevision: file!.deleteRevision,
         __requestUserId: 7
       })
     ).resolves.toEqual({
@@ -2453,7 +2776,22 @@ async function watchFixture(
   });
   let id = 0;
   const recentRuns = { projectConversation: vi.fn(), forgetConversation: vi.fn() };
+  const scheduling = {
+    supportsAutomation: () => true,
+    supportsNotification: () => true,
+    beginConversation: vi.fn(async () => vi.fn()),
+    observeConversation: vi.fn(),
+    wake: vi.fn()
+  };
+  const processExecutorFactory = vi.fn(
+    (
+      _input: import('../../src/hosting/conversation-templates.js').ConversationProcessExecutorInput
+    ) => ({ spawn: vi.fn() }) as never
+  );
   const service = new ConversationNodeService({
+    scheduling,
+    personalAgentTool: async (request) => request,
+    automationTool: vi.fn(),
     recentRuns,
     database,
     store,
@@ -2464,12 +2802,13 @@ async function watchFixture(
     emitWatchEvent: (frame) => frames.push(frame as Record<string, unknown>),
     nextWorkbenchEvent: (payload) => workbench.next('conversation', payload),
     emitWorkbenchEvent: (event) => workbench.publish(event),
-    processExecutorFactory: vi.fn(() => ({ spawn: vi.fn() }) as never),
+    processExecutorFactory,
     id: () => `conversation-${++id}`,
     ...(now === undefined ? {} : { now }),
     readImage: vi.fn(async () => undefined)
   });
   return {
+    processExecutorFactory,
     database,
     store,
     runtime,
@@ -2478,6 +2817,7 @@ async function watchFixture(
     slots,
     recentRuns,
     service,
+    scheduling,
     completeRun,
     workbench,
     ordinaryDelivery
@@ -2494,7 +2834,7 @@ function rollbackTurn(id: string, text: string, before: string | null) {
     status: 'SUCCEEDED' as const,
     model: 'model-1',
     effort: null,
-    access: 'full-access' as const,
+    access: 'auto' as const,
     rewind: { before, after: id },
     items: [
       {

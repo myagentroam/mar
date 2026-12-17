@@ -32,7 +32,12 @@ export const scheduledPreviewFields = {
 
 export const scheduledTaskIdSchema = z.string().min(1).max(512);
 export const scheduledTaskRevisionSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-export const scheduledTaskTargetKindSchema = z.enum(['existing', 'newSession', 'unbound']);
+export const scheduledTaskTargetKindSchema = z.enum([
+  'existing',
+  'newSession',
+  'conversation',
+  'unbound'
+]);
 export type ScheduledTaskTargetKind = z.infer<typeof scheduledTaskTargetKindSchema>;
 export const scheduledTaskStateSchema = z.enum(['scheduled', 'paused', 'finished', 'unbound']);
 export const automationWebhookChannelSchema = z.enum(['github', 'gitlab']);

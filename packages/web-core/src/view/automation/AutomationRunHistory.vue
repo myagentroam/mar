@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isConversationAutomationScope } from '@myagentroam/protocol';
 import { onBeforeUnmount, ref, shallowRef, toRef, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
@@ -172,7 +173,11 @@ defineExpose({ reload });
         </template>
       </MarTableColumn>
       <MarTableColumn v-if="!task" :label="msg('node')" prop="nodeName" min-width="125" />
-      <MarTableColumn v-if="!task" :label="msg('workspace')" prop="workspaceName" min-width="125" />
+      <MarTableColumn v-if="!task" :label="msg('workspace')" prop="workspaceName" min-width="125"
+        ><template #default="{ row }">{{
+          isConversationAutomationScope(row.workspaceId) ? msg('chatTarget') : row.workspaceName
+        }}</template></MarTableColumn
+      >
       <MarTableColumn v-if="!task" :label="msg('dueAt')" min-width="185">
         <template #default="{ row }">{{ managementDateTime(row.dueAt) }}</template>
       </MarTableColumn>

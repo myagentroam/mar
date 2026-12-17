@@ -50,9 +50,14 @@ export class MemoryStore {
   async reportSource(node: string, change: MemoryReady) {
     // Start a settled batch at its first new input: rollback can erase the previous
     // upper bound. Later reports extend the batch without moving a partial cursor.
+    // PA reports settle normally for history retirement, but never schedule learning.
     const { progressId, clientMessageId } = change.memory;
     await this.pool.execute(
-      `UPDATE conversation_memory_sources SET position=IF(position IS NULL OR position=upper_bound,?,position),upper_bound=?,pending=1,source_version=?,updated_at=? WHERE user_id=? AND node_id=? AND conversation_id=? AND progress_id=? AND source_version<?`,
+      `UPDATE conversation_memory_sources s LEFT JOIN personal_agents pa
+       ON pa.user_id=s.user_id AND pa.node_id=s.node_id AND pa.conversation_id=s.conversation_id
+       SET s.position=IF(pa.user_id IS NOT NULL,NULL,IF(s.position IS NULL OR s.position=s.upper_bound,?,s.position)),
+       s.upper_bound=IF(pa.user_id IS NULL,?,NULL),s.pending=(pa.user_id IS NULL),s.source_version=?,s.updated_at=?
+       WHERE s.user_id=? AND s.node_id=? AND s.conversation_id=? AND s.progress_id=? AND s.source_version<?`,
       [
         '#start:' + clientMessageId,
         clientMessageId,

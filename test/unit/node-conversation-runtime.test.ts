@@ -256,7 +256,8 @@ describe('Node hosted conversation runtime', () => {
         __requestUserId: 7,
         __marAgentModels: [modelOne, modelTwo]
       })
-    ).resolves.toMatchObject({ conversation: { modelId: 'model-2' } });
+    ).rejects.toThrow('CONVERSATION_MODEL_NOT_AVAILABLE');
+    expect(fixture.store.requireConversation(7, conversation.id).modelId).toBe('model-2');
   });
 
   it('projects runtime credential models without exposing private runtime fields', async () => {
@@ -528,7 +529,7 @@ describe('Node hosted conversation runtime', () => {
     expect(fixture.runtime.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId: 'session-1',
-        access: 'full-access',
+        access: 'auto',
         modelId: 'model-1',
         clientMessageId: 'message-1',
         prompt: 'Create a report.',

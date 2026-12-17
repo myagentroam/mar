@@ -198,7 +198,45 @@ export async function startResponsesServer(
                 }
               }
             : undefined;
-      const toolCall = memoryCall ?? commandCall;
+      const toolList = JSON.stringify((parsed as { tools?: unknown }).tools ?? []);
+      const notify =
+        !toolList.includes('create_automation') &&
+        serialized.includes('Hosted automation report') &&
+        toolList.includes('mar_send_notification') &&
+        !serialized.includes('"call_id":"chat-notice"');
+      const schedule =
+        serialized.includes('成员恢复轮') &&
+        toolList.includes('create_automation') &&
+        !serialized.includes('"call_id":"chat-schedule"') &&
+        !serialized.includes('删除后保留轮');
+      const toolCall =
+        memoryCall ??
+        commandCall ??
+        (notify || schedule
+          ? {
+              type: 'response.output_item.done',
+              item: {
+                id: `function-${requests.length}`,
+                type: 'function_call',
+                call_id: notify ? 'chat-notice' : 'chat-schedule',
+                name: notify ? 'mar_send_notification' : 'create_automation',
+                arguments: JSON.stringify(
+                  notify
+                    ? {
+                        message: 'Hosted news ready',
+                        title: 'Briefing',
+                        label: 'urgent',
+                        permission: { action: 'ask', reason: 'Confirm sending the briefing.' }
+                      }
+                    : {
+                        name: 'Morning briefing',
+                        objective: 'Hosted automation report',
+                        triggers: [{ kind: 'daily', time: '09:00' }]
+                      }
+                )
+              }
+            }
+          : undefined);
       const text = serialized.includes('验证切换模板')
         ? 'Switched template reply'
         : serialized.includes('删除后保留轮')

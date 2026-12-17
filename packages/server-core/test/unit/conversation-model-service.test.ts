@@ -31,7 +31,13 @@ describe('Conversation model directory', () => {
     const rows = [
       { ...base, id: 'auxiliary', conversation_model: 0 },
       { ...base, id: 'conversation' },
-      { ...base, id: 'duplicate' },
+      {
+        ...base,
+        id: 'duplicate',
+        owner_type: 'ORGANIZATION',
+        owner_user_id: null,
+        owner_organization_id: 1
+      },
       // The v25 migration gives existing models the conversation-purpose default.
       { ...base, id: 'legacy', name: 'Legacy' },
       { ...base, id: 'disabled', name: 'Disabled', enabled: 0 },
@@ -95,6 +101,13 @@ describe('Conversation model directory', () => {
       'duplicate',
       'legacy'
     ]);
+    const personal = (await service.storedConfigurationsForUser(7, true)).filter(
+      (model) => model.hostedPersonal
+    );
+    expect(personal.map((model) => model.id)).toEqual(['conversation', 'legacy']);
+    expect(
+      (await service.storedConfigurationsForUser(8, true)).some((model) => model.hostedPersonal)
+    ).toBe(false);
     expect(canUseModel).toHaveBeenCalledWith(7, 'forbidden');
   });
 

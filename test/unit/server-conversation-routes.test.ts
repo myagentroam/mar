@@ -1,3 +1,4 @@
+import { PersonalAgentWake } from '../../packages/server-core/src/personal-agent-wake.js';
 import { directoryFixture } from './support/conversation-directory.js';
 import { projectPreparedExecution } from '../../mar-node/src/service/node-prepared-execution.js';
 import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
@@ -33,6 +34,40 @@ const headers = {
 afterEach(cleanupConversationRuntimeFixtures);
 
 describe('Server conversation routes', () => {
+  it('binds only the logged-in user and refuses scope and revision injection', async () => {
+    const app = Fastify(),
+      fixture = routeFixture(),
+      directory = directoryFixture();
+    registerConversationRoutes({ app, ...fixture, directory, publicOrigin: undefined });
+    const url = '/api/personal-agent';
+    const payload = { revision: 0, target: { nodeId: 'node', conversationId: 'chat' } };
+    expect((await app.inject({ method: 'GET', url, headers })).json()).toEqual({
+      bound: false,
+      item: null,
+      revision: 0
+    });
+    expect(
+      (await app.inject({ method: 'PUT', url, headers, payload: { ...payload, userId: 8 } }))
+        .statusCode
+    ).toBe(400);
+    expect((await app.inject({ method: 'PUT', url, headers, payload })).statusCode).toBe(200);
+    expect(directory.setPersonalAgent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ userId: 7 }),
+      payload
+    );
+    expect(
+      projectPreparedExecution('session.get', { __personalAgentRevision: 3 }, undefined, undefined)
+    ).not.toHaveProperty('__personalAgentRevision');
+    expect(
+      projectPreparedExecution(
+        'session.get',
+        { __personalAgentRevision: 3 },
+        { dispatchHints: { personalAgentRevision: 4 } },
+        undefined
+      )
+    ).toHaveProperty('__personalAgentRevision', 4);
+    await app.close();
+  });
   it('serves scoped project pages and personal locations without contacting an offline Node', async () => {
     const fixture = routeFixture(),
       directory = directoryFixture(),
@@ -78,6 +113,32 @@ describe('Server conversation routes', () => {
       directory = directoryFixture(),
       app = Fastify();
     registerConversationRoutes({ app, ...fixture, directory, publicOrigin: undefined });
+    const move = { kind: 'project', source: 'a', target: 'b', position: 'after' };
+    const endpoint = '/api/conversation-pins';
+    for (const payload of [
+      { ...move, userId: 9 },
+      { ...move, position: 'top' }
+    ])
+      expect(
+        (await app.inject({ method: 'PATCH', headers, url: endpoint, payload })).statusCode
+      ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          headers: { cookie: headers.cookie },
+          url: endpoint,
+          payload: move
+        })
+      ).statusCode
+    ).toBe(403);
+    expect(
+      (await app.inject({ method: 'PATCH', headers, url: endpoint, payload: move })).statusCode
+    ).toBe(200);
+    expect(directory.movePin).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ userId: 7 }),
+      move
+    );
     const url = '/api/conversation-projects';
     expect(
       (
@@ -336,6 +397,7 @@ describe('Server conversation routes', () => {
       undefined
     );
     expect(prepare).toHaveBeenCalledExactlyOnceWith({
+      scene: 'HOSTED',
       connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
@@ -489,6 +551,7 @@ describe('Server conversation routes', () => {
     expect(fixture.templates.requireForCreate).toHaveBeenCalledExactlyOnceWith(7, 'template-1');
     expect(fixture.templates.runtimeContext).not.toHaveBeenCalled();
     expect(prepare).toHaveBeenCalledWith({
+      scene: 'HOSTED',
       connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
@@ -553,6 +616,7 @@ describe('Server conversation routes', () => {
     );
     expect(fixture.templates.runtimeContext).toHaveBeenCalledWith(7, 'template-1');
     expect(prepare).toHaveBeenCalledWith({
+      scene: 'HOSTED',
       connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
@@ -618,12 +682,14 @@ describe('Server conversation routes', () => {
     expect(fixture.templates.requireForCreate).toHaveBeenCalledWith(7, target.id);
     expect(fixture.templates.runtimeContext).not.toHaveBeenCalledWith(7, target.id);
     expect(prepare).toHaveBeenNthCalledWith(1, {
+      scene: 'HOSTED',
       connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
       workspaceId: 'workspace-source'
     });
     expect(prepare).toHaveBeenCalledWith({
+      scene: 'HOSTED',
       connectorsEnabled: false,
       userId: 7,
       nodeId: 'node-1',
@@ -709,29 +775,7 @@ describe('Server conversation routes', () => {
         nodeId: 'node-1',
         workspaceId: templateId === target.id ? 'workspace-target' : 'workspace-source'
       }));
-      fixture.nodeControl.requestConversationNode.mockImplementation(
-        async (_nodeId, operation, data, authorization) => {
-          const handler = node.service.operations()[operation];
-          if (handler === undefined) throw new Error('FIXTURE_NODE_OPERATION_NOT_FOUND');
-          if (data === null || typeof data !== 'object' || Array.isArray(data))
-            throw new Error('FIXTURE_NODE_INPUT_INVALID');
-          const actor = authorization as {
-            userId: number;
-            sessionHash: string;
-            preparedExecution?: import('../../packages/protocol/src/index.js').PreparedExecution;
-          };
-          return handler({
-            ...projectPreparedExecution(
-              operation,
-              data as Record<string, unknown>,
-              actor.preparedExecution,
-              undefined
-            ),
-            __requestUserId: actor.userId,
-            __workspaceWatchSessionHash: actor.sessionHash
-          });
-        }
-      );
+      connectHostedNode(fixture, node);
       const app = Fastify();
       closeApp = () => app.close();
       registerConversationRoutes({
@@ -2004,3 +2048,124 @@ function routeFixture() {
   };
   return { database, findCurrentUserSession, nodeControl, templates, models };
 }
+
+function connectHostedNode(
+  fixture: ReturnType<typeof routeFixture>,
+  node: Awaited<ReturnType<typeof runtimeFixture>>
+) {
+  fixture.nodeControl.requestConversationNode.mockImplementation(
+    async (_nodeId, operation, data, authorization) => {
+      const handler = node.service.operations()[operation];
+      if (handler === undefined) throw new Error('FIXTURE_NODE_OPERATION_NOT_FOUND');
+      if (data === null || typeof data !== 'object' || Array.isArray(data))
+        throw new Error('FIXTURE_NODE_INPUT_INVALID');
+      const actor = authorization as {
+        userId: number;
+        sessionHash: string;
+        preparedExecution?: import('../../packages/protocol/src/index.js').PreparedExecution;
+      };
+      return handler({
+        ...projectPreparedExecution(
+          operation,
+          data as Record<string, unknown>,
+          actor.preparedExecution,
+          undefined
+        ),
+        __requestUserId: actor.userId,
+        __workspaceWatchSessionHash: actor.sessionHash
+      });
+    }
+  );
+}
+
+it('delivers a work result once to the original idle chat and emits one terminal notification', async () => {
+  const node = await runtimeFixture();
+  try {
+    const chat = await createConversation(node);
+    const fixture = routeFixture();
+    connectHostedNode(fixture, node);
+    fixture.models.runtimeConfigurationsForUser.mockResolvedValue([nodeModelOne]);
+    let revision = 3;
+    const read = vi.fn(async () => ({ status: 'FAILED', text: 'target result' }));
+    const wake = new PersonalAgentWake(
+      {} as never,
+      { ...fixture, personalAgentRevision: async () => revision },
+      read
+    );
+    const origin = {
+      userId: 7,
+      sourceNode: 'node-1',
+      conversationId: chat.id,
+      revision: 3,
+      messageId: 'original'
+    };
+    const row = {
+      producer: 'work',
+      id: 'c9cc542b-e967-4229-8cf6-49355753ab18',
+      expires_at: Date.now() + 60000,
+      context: { origin, workspaceId: 'w', sessionId: 's', clientMessageId: 'input' }
+    };
+    await wake.receive(row);
+    await wake.receive(row);
+    expect(read).toHaveBeenCalledWith(
+      'node-1',
+      expect.objectContaining({
+        command: {
+          action: 'history',
+          nodeId: 'work',
+          workspaceId: 'w',
+          sessionId: 's',
+          clientMessageId: 'input'
+        }
+      })
+    );
+    expect(node.runtime.startRun).toHaveBeenCalledOnce();
+    expect(node.runtime.startRun.mock.calls[0]![0]).toMatchObject({
+      clientMessageId: row.id,
+      workWake: { kind: 'review' },
+      prompt: expect.stringContaining('target result')
+    });
+    await expect(wake.receive({ ...row, id: 'busy' })).resolves.toBe('deferred');
+    node.pendingRuns[0]!.complete({ status: 'SUCCEEDED', completedAt: 3000 });
+    await vi.waitFor(() =>
+      expect(
+        node.workbenchEvents.filter((e) => (e.payload as { kind: string }).kind === 'notification')
+      ).toHaveLength(1)
+    );
+    const approval = {
+      ...row,
+      id: 'approval',
+      context: { ...row.context, runId: 'work-run', approvalId: 'item' }
+    };
+    await wake.receive(approval);
+    expect(node.runtime.startRun.mock.calls[1]?.[0].workWake).toEqual({
+      kind: 'approval',
+      messageId: 'original',
+      nodeId: 'work',
+      workspaceId: 'w',
+      sessionId: 's',
+      runId: 'work-run',
+      approvalId: 'item'
+    });
+    await expect(
+      node.service.operations()['conversation.runtime.message']!({
+        conversationId: chat.id,
+        clientMessageId: 'manual',
+        prompt: 'Separate input',
+        deliveryIntent: 'REPLACE_CURRENT',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __personalAgentRevision: 3,
+        __marAgentModel: nodeModelOne,
+        __marAgentModels: [nodeModelOne]
+      })
+    ).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+    node.pendingRuns[1]!.complete({ status: 'SUCCEEDED', completedAt: 4000 });
+    revision++;
+    await wake.receive({ ...row, id: 'stale' });
+    expect(node.runtime.startRun).toHaveBeenCalledTimes(2);
+  } finally {
+    await node.service.dispose();
+    node.database.close();
+  }
+});

@@ -14,6 +14,47 @@ import {
 afterEach(cleanupConversationRuntimeFixtures);
 
 describe('Hosted conversation model purpose', () => {
+  it('switches to an owned model and keeps unlisted organization models out of the run', async () => {
+    const fixture = await runtimeFixture();
+    const conversation = await createConversation(fixture);
+    const operations = fixture.service.operations();
+    const own = { ...modelTwo, hostedPersonal: true as const };
+    const request = {
+      conversationId: conversation.id,
+      __requestUserId: 7,
+      __marAgentModels: [modelOne, own, modelOneAlternative]
+    };
+    await expect(
+      operations['conversation.runtime.config.update']!({ ...request, modelId: modelTwo.id })
+    ).resolves.toMatchObject({ conversation: { modelId: modelTwo.id } });
+    // An explicit switch must not silently replace the selected personal model with the default.
+    await expect(
+      operations['conversation.runtime.config.update']!({
+        ...request,
+        modelId: modelOneAlternative.id
+      })
+    ).rejects.toThrow('CONVERSATION_MODEL_NOT_AVAILABLE');
+    await expect(operations['conversation.runtime.get']!(request)).resolves.toMatchObject({
+      conversation: { modelId: modelTwo.id },
+      models: [{ id: modelOne.id }, { id: modelTwo.id, hostedPersonal: true }]
+    });
+    await operations['conversation.runtime.message']!({
+      ...request,
+      clientMessageId: 'use-personal',
+      prompt: 'Continue.',
+      attachmentIds: []
+    });
+    expect(fixture.runtime.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: modelTwo.id,
+        models: [
+          expect.objectContaining({ id: modelOne.id }),
+          expect.objectContaining({ id: modelTwo.id })
+        ]
+      })
+    );
+  });
+
   it('uses the advertised fallback only for implicit creation when the default becomes auxiliary', async () => {
     const fixture = await runtimeFixture({
       versionDraft: {

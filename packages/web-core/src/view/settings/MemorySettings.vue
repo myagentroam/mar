@@ -251,7 +251,6 @@ async function send() {
 }
 .memory-request :deep(textarea) {
   line-height: 1.55;
-  font-size: 1rem;
 }
 .memory-actions {
   justify-content: space-between;

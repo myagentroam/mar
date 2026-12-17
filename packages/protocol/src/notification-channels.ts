@@ -44,7 +44,21 @@ export const notificationChannelsRequestSchema = notificationInputSchema.extend(
 });
 export type NotificationChannelsRequest = z.infer<typeof notificationChannelsRequestSchema>;
 
-export const notificationAttentionRequestSchema = z
+export const conversationNotificationRequestSchema = notificationChannelsRequestSchema
+  .omit({ workspaceId: true, sessionId: true, sessionTitle: true, sessionGroup: true })
+  .extend({
+    targetType: z.literal('CONVERSATION'),
+    conversationId: executionIdentity,
+    templateId: executionIdentity
+  });
+export type ConversationNotificationRequest = z.infer<typeof conversationNotificationRequestSchema>;
+export const scopedNotificationRequestSchema = z.union([
+  notificationChannelsRequestSchema,
+  conversationNotificationRequestSchema
+]);
+export type ScopedNotificationRequest = z.infer<typeof scopedNotificationRequestSchema>;
+
+const workspaceAttentionSchema = z
   .object({
     kind: z.enum(['approval', 'user-input']),
     id: z.string().min(1).max(256),
@@ -54,6 +68,12 @@ export const notificationAttentionRequestSchema = z
     userId: z.number().int().positive().safe()
   })
   .strict();
+export const notificationAttentionRequestSchema = z.union([
+  workspaceAttentionSchema,
+  workspaceAttentionSchema
+    .omit({ workspaceId: true, sessionId: true })
+    .extend({ kind: z.literal('approval'), conversationId: executionIdentity })
+]);
 export type NotificationAttentionRequest = z.infer<typeof notificationAttentionRequestSchema>;
 
 const count = z.number().int().min(0).max(32);

@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+// Every call uses the Agent Run's endpoint; no shell command is interpreted by the relay.
+async function main() {
+  const { request } = await import('node:http');
+  const { once } = await import('node:events');
+  const argv = process.argv.slice(2);
+  const call = (data) =>
+    new Promise((resolve, reject) => {
+      const body = JSON.stringify(data);
+      const req = request(
+        {
+          socketPath: process.env.MARPA_SOCKET || '/mar-pa/relay.sock',
+          method: 'POST',
+          agent: false,
+          headers: { 'Content-Length': Buffer.byteLength(body) }
+        },
+        (res) => {
+          let result = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => (result += chunk));
+          res.on('error', reject);
+          res.on('aborted', () => reject(new Error('aborted')));
+          res.on('end', () =>
+            res.statusCode === 200 ? resolve(result) : reject({ response: result })
+          );
+        }
+      );
+      req.on('error', reject);
+      req.end(body);
+    });
+  // Only a bare transfer help request bypasses binary I/O. Paths may be named '--help'.
+  const transferHelp = argv.length === 2 && argv[1] === '--help';
+  if (!transferHelp && argv[0] === 'download') {
+    let offset = 0,
+      revision;
+    do {
+      const page = JSON.parse(await call({ argv, part: { offset, revision } }));
+      const bytes = Buffer.from(page.bytes, 'base64');
+      if (page.next !== null && (!bytes.length || page.next !== offset + bytes.length))
+        throw new Error('offset');
+      if (!process.stdout.write(bytes)) await once(process.stdout, 'drain');
+      offset = page.next;
+      revision = page.revision;
+    } while (offset !== null);
+    return;
+  }
+  if (!transferHelp && argv[0] === 'upload') {
+    const { mkdtemp, rm, open } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = await mkdtemp(join(tmpdir(), 'pa-upload-'));
+    let uploadId;
+    try {
+      const file = await open(join(dir, 'body'), 'wx+', 0o600);
+      try {
+        await file.writeFile(process.stdin);
+        const { size } = await file.stat();
+        const part = async (value) => JSON.parse(await call({ argv, part: value }));
+        uploadId = (await part({ kind: 'create', size })).uploadId;
+        const buf = Buffer.alloc(128 * 1024);
+        for (let offset = 0; offset < size;) {
+          const { bytesRead } = await file.read(buf, 0, buf.length, offset);
+          if (!bytesRead) throw new Error('incomplete');
+          await part({
+            kind: 'write',
+            uploadId,
+            offset,
+            bytes: buf.subarray(0, bytesRead).toString('base64')
+          });
+          offset += bytesRead;
+        }
+        // After handoff only a definite rejection permits cancellation. Otherwise let staging expire.
+        const completing = uploadId;
+        uploadId = undefined;
+        const done = await part({ kind: 'complete', uploadId: completing }).catch((error) => {
+          const code = error.response && JSON.parse(error.response)?.error;
+          if (typeof code === 'string' && code !== 'REMOTE_OPERATION_OUTCOME_UNKNOWN')
+            uploadId = completing;
+          throw error;
+        });
+        if (done.receivedBytes !== size)
+          throw {
+            response:
+              '{"error":"REMOTE_OPERATION_OUTCOME_UNKNOWN","message":"Upload size could not be confirmed. Check the target before retrying."}\n'
+          };
+        console.log(JSON.stringify(done));
+      } finally {
+        await file.close();
+      }
+    } finally {
+      if (uploadId) await call({ argv, part: { kind: 'cancel', uploadId } }).catch(() => {});
+      await rm(dir, { recursive: true, force: true });
+    }
+    return;
+  }
+  let stdin;
+  // Only commands carrying text can consume stdin. A query or selector may equal '--stdin'.
+  const textInput =
+    argv[0] === 'exec' ||
+    (argv[0] === 'agents' &&
+      (argv[1] === 'start' || argv[1] === 'send' || (argv[1] === 'goal' && argv[2] === 'set')));
+  if (textInput && argv.includes('--stdin')) {
+    process.stdin.setEncoding('utf8');
+    stdin = '';
+    for await (const chunk of process.stdin) {
+      stdin += chunk;
+      if (stdin.length > 100000)
+        throw {
+          response: '{"error":"MESSAGE_INVALID","message":"Input exceeds 100,000 characters."}\n'
+        };
+    }
+  }
+  process.stdout.write(await call({ argv, stdin }));
+}
+main().catch((error) => {
+  process.exitCode = 1;
+  process.stderr.write(
+    error.response ??
+      '{"error":"MARPA_UNAVAILABLE","message":"The command result could not be confirmed. Check the target before retrying."}\n'
+  );
+});

@@ -12,6 +12,7 @@ import {
   toolResultResourceInputSchema,
   toolResultResourcePageSchema,
   conversationConfigUpdateInputSchema,
+  conversationApprovalDecisionSchema,
   conversationTemplateSwitchInputSchema,
   conversationRuntimeTemplateSwitchResultSchema,
   conversationCreateInputSchema,
@@ -68,6 +69,7 @@ import {
 } from './conversation-http-support.js';
 import {
   authorizeExistingConversation,
+  authorizeConversationBinding,
   assertConversationSnapshotIdentity,
   conversationOwnerSnapshot,
   conversationRuntimeModels,
@@ -467,18 +469,6 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         request.params,
         data.modelId
       );
-      const memory = await input
-        .prepareMemory?.(actor.userId, request.params)
-        .catch(() => undefined);
-      if (memory) {
-        const { consumedMemoryVersion, ...snapshot } = memory;
-        context.preparedExecution.memory = snapshot;
-        if (consumedMemoryVersion !== undefined)
-          context.preparedExecution.dispatchHints = {
-            ...context.preparedExecution.dispatchHints,
-            consumedMemoryVersion
-          };
-      }
       return reply.send(
         await presentConversationResponse(
           readItem,
@@ -538,27 +528,51 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
   app.post<{
     Params: { nodeId: string; conversationId: string };
     Body: unknown;
-  }>('/api/nodes/:nodeId/conversations/:conversationId/interrupt', async (request, reply) => {
+  }>('/api/nodes/:nodeId/conversations/:conversationId/approval', async (request, reply) => {
     const actor = writableActor(database, request, reply, publicOrigin);
-    if (actor === undefined) return;
+    if (!actor) return;
     try {
-      parsePublic(EMPTY_BODY_SCHEMA, request.body ?? {});
-      await authorizeExistingConversation(input, actor, request.params);
+      const data = parseBodyWithPath(conversationApprovalDecisionSchema, request.body, {
+        conversationId: request.params.conversationId
+      });
+      await authorizeConversationBinding(input, actor, request.params);
       return reply.send(
         await requestConversationNode(
           nodeControl,
           actor,
           request.params.nodeId,
-          'conversation.runtime.interrupt',
-          conversationIdInputSchema.parse({
-            conversationId: request.params.conversationId
-          })
+          'conversation.runtime.approval',
+          data
         )
       );
     } catch (error) {
       return databaseError(reply, error);
     }
   });
+  app.post<{ Params: { nodeId: string; conversationId: string }; Body: unknown }>(
+    '/api/nodes/:nodeId/conversations/:conversationId/interrupt',
+    async (request, reply) => {
+      const actor = writableActor(database, request, reply, publicOrigin);
+      if (actor === undefined) return;
+      try {
+        parsePublic(EMPTY_BODY_SCHEMA, request.body ?? {});
+        await authorizeExistingConversation(input, actor, request.params);
+        return reply.send(
+          await requestConversationNode(
+            nodeControl,
+            actor,
+            request.params.nodeId,
+            'conversation.runtime.interrupt',
+            conversationIdInputSchema.parse({
+              conversationId: request.params.conversationId
+            })
+          )
+        );
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
 
   app.patch<{
     Params: { nodeId: string; conversationId: string };
@@ -808,8 +822,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
     const actor = writableActor(database, request, reply, publicOrigin);
     if (actor === undefined) return;
     try {
-      parsePublic(EMPTY_BODY_SCHEMA, request.body ?? {});
-      const data = conversationFileDeleteInputSchema.parse({
+      const data = parseBodyWithPath(conversationFileDeleteInputSchema, request.body, {
         conversationId: request.params.conversationId,
         fileId: request.params.fileId
       });

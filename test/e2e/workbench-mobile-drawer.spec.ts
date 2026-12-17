@@ -616,7 +616,7 @@ for (const scenario of [
     const notificationLabel = scenario.locale === 'zh-CN' ? '通知' : 'Notifications';
     await expect(tabs.first()).toHaveAccessibleName(notificationLabel);
     const recentTab = panel.getByRole('tab', {
-      name: scenario.locale === 'zh-CN' ? '最近会话' : 'Recent Sessions',
+      name: scenario.locale === 'zh-CN' ? '最近运行' : 'Recent Runs',
       exact: true
     });
     const notificationTab = panel.getByRole('tab', { name: notificationLabel, exact: true });
@@ -753,7 +753,7 @@ test('Mobile menus preserve shared tokens, reduced motion, focus and transient p
   await expect.poll(() => page.evaluate(() => history.state?.__marTemporaryLayer)).toBeUndefined();
   await trigger.click();
   await expect(panel).toBeVisible();
-  await panel.getByRole('tab', { name: 'Recent Sessions', exact: true }).click();
+  await panel.getByRole('tab', { name: 'Recent Runs', exact: true }).click();
   await expect(panel.locator('.recent-sessions-list > li')).toHaveCount(30);
 });
 
@@ -1106,7 +1106,7 @@ test('Mobile menus animate in Chat, preserve their leaving content and isolate s
   });
   expect(await notificationSection.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   expect(await drawer.evaluate((element) => element.scrollTop)).toBe(0);
-  const recentTab = panel.getByRole('tab', { name: 'Recent Sessions', exact: true });
+  const recentTab = panel.getByRole('tab', { name: 'Recent Runs', exact: true });
   const historyLength = await page.evaluate(() => history.length);
   await recentTab.click();
   await expect(recentTab).toHaveAttribute('aria-selected', 'true');
@@ -1153,7 +1153,7 @@ test('Mobile menus animate in Chat, preserve their leaving content and isolate s
     });
   });
   expect(leaving.retained).toBe(true);
-  expect(leaving.activeTab).toContain('Recent Sessions');
+  expect(leaving.activeTab).toContain('Recent Runs');
   expect(leaving.entries).toBe(30);
   expect(leaving.scrim).toBe(true);
   await expect(drawer).not.toBeVisible();

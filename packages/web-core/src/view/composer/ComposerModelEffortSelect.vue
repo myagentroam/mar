@@ -5,7 +5,11 @@ import { MarOption, MarOptionGroup, MarSelect } from '@myagentroam/mar-ui/select
 import { translate } from '../../service/locale-preference-service.js';
 import { composerModelKeys, shortcutTooltip } from '../../service/console-shortcut-keys.js';
 const props = defineProps<{
-  readonly models: readonly { readonly id: string; readonly label: string }[];
+  readonly models: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly group?: string;
+  }[];
   readonly efforts: readonly string[];
   readonly selectedModel: string;
   readonly selectedEffort: string;
@@ -121,14 +125,20 @@ defineExpose({ openModelMenu });
       <div class="composer-model-menu-columns">
         <MarOptionGroup v-if="models.length" :label="translate('common.model')">
           <MarScrollbar always max-height="var(--composer-model-list-height)">
-            <MarOption
-              v-for="model in models"
-              :key="model.id"
-              :class="{ 'composer-model-effort-option-selected': model.id === selectedModel }"
-              :label="model.label"
-              :value="`model:${model.id}`"
-              ><span>{{ model.label }}</span></MarOption
-            >
+            <template v-for="(model, index) in models" :key="model.id">
+              <div
+                v-if="model.group && model.group !== models[index - 1]?.group"
+                class="model-section"
+              >
+                {{ model.group }}
+              </div>
+              <MarOption
+                :class="{ 'composer-model-effort-option-selected': model.id === selectedModel }"
+                :label="model.label"
+                :value="`model:${model.id}`"
+                ><span>{{ model.label }}</span></MarOption
+              >
+            </template>
           </MarScrollbar>
         </MarOptionGroup>
         <MarOptionGroup v-if="efforts.length" :label="translate('common.reasoning')">
@@ -147,6 +157,12 @@ defineExpose({ openModelMenu });
   </div>
 </template>
 <style scoped>
+.model-section {
+  padding: 6px 12px;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-detail);
+}
+
 .composer-model-effort-select {
   grid-area: 1/1;
   width: 100%;

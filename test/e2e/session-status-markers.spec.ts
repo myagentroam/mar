@@ -38,7 +38,7 @@ for (const { width, locale, description, count } of [
     await activity.click();
     await page
       .locator('.activity-tabs:visible')
-      .getByRole('tab', { name: locale === 'zh-CN' ? '最近会话' : 'Recent Sessions', exact: true })
+      .getByRole('tab', { name: locale === 'zh-CN' ? '最近运行' : 'Recent Runs', exact: true })
       .click();
     await expect(page.locator('.activity-running-count')).toHaveText(count);
 

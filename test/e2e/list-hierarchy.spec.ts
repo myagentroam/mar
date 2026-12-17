@@ -1105,7 +1105,10 @@ for (const theme of ['daylight', 'dark']) {
       await expect(rows.last().locator('.entry-name')).toHaveCSS('color', palette.secondary);
       const input = page.getByRole('textbox', { name: 'Quick Open', exact: true });
       await expect(page.locator('.quick-open-input [data-mar-icon="search"]')).toBeVisible();
-      await expect(page.locator('.quick-open-input')).toHaveCSS('height', '30px');
+      await expect(page.locator('.quick-open-input')).toHaveCSS(
+        'height',
+        width === 390 ? '32px' : '30px'
+      );
       const font = '13px';
       await expect(input).toHaveCSS('font-size', font);
       expect(await input.evaluate((el) => getComputedStyle(el, '::placeholder').fontSize)).toBe(
@@ -1133,7 +1136,7 @@ for (const theme of ['daylight', 'dark']) {
         await expect(title).toHaveCSS('font-weight', '400');
         await expect(title).toHaveCSS('color', (await colors(page)).primary);
       }
-      const statuses = page.locator('.recent-sessions-list .mar-ui-tag');
+      const statuses = page.locator('.recent-sessions-list .mar-activity-tag');
       await expect(statuses).toHaveCount(2);
       const recentPalette = await colors(page);
       await expect(statuses.first()).toHaveText('Running');

@@ -1,3 +1,4 @@
+import { createConversationDraftService } from './conversation-draft-service.js';
 import {
   createConversationDirectoryService,
   mergeConversationSummary,
@@ -30,6 +31,7 @@ import { isTerminalRunStatus, runStatusRank } from '../util/run-state.js';
 import { errorCode } from '../util/api-error.js';
 import { listAvailableConversationTemplates } from './conversation-template-client.js';
 import { createConversationProjectionState } from './conversation-projection-service.js';
+import { matchesFileRevision } from './conversation-file-tree-service.js';
 import { createConversationFileService } from './conversation-file-service.js';
 import { createConversationWatchService } from './conversation-watch-service.js';
 import { createWorkbenchSubmissionService } from './workbench-submission-service.js';
@@ -159,6 +161,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     loadDirectoryPage,
     loadMoreDirectory,
     createProject,
+    movePin,
     updateProject,
     deleteProject,
     locateConversation,
@@ -206,6 +209,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     handleWatchEvent
   } = watch;
 
+  const composerDraft = createConversationDraftService();
   const messageSubmission = createWorkbenchSubmissionService();
   const templateChanges = ref(new Set<string>());
   const templateChanging = computed(() => {
@@ -781,6 +785,18 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     return conversation;
   }
 
+  async function decideApproval(
+    runId: string,
+    approvalId: string,
+    decision: 'APPROVED' | 'REJECTED'
+  ) {
+    const context = requireSelectedContext();
+    await options.request(`${conversationBasePath(context)}/approval`, {
+      method: 'POST',
+      body: JSON.stringify({ runId, approvalId, decision })
+    });
+  }
+
   async function interrupt(): Promise<boolean> {
     const context = requireSelectedContext();
     const response = await options.request<unknown>(`${conversationBasePath(context)}/interrupt`, {
@@ -925,12 +941,12 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     downloads: options.downloads,
     requireContext: requireSelectedContext,
     templateChanging: () => templateChanging.value,
-    removeFile: (context, fileId) => {
-      if (sameSelectedContext(context) && snapshot.value !== undefined)
-        replaceSnapshot({
-          ...snapshot.value,
-          files: snapshot.value.files.filter((file) => file.id !== fileId)
-        });
+    removeFile: (context, deleted) => {
+      const current = snapshot.value;
+      if (!current || !sameSelectedContext(context)) return;
+      // A Watch or refresh may already have published a replacement under the same ID.
+      const files = current.files.filter((file) => !matchesFileRevision(deleted, file));
+      if (files.length !== current.files.length) replaceSnapshot({ ...current, files });
     },
     acceptFile: (context, file) => {
       if (sameSelectedContext(context) && snapshot.value !== undefined) {
@@ -951,7 +967,9 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   }
 
   return {
+    composerDraft,
     clear: () => {
+      composerDraft.clear();
       clearSelectedConversation();
       directory.clear();
       messageSubmission.clear();
@@ -968,6 +986,10 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     projectRevision,
     rangeRevision,
     ranges,
+    personalAgent: directory.personalAgent,
+    personalAgentBinding: directory.binding,
+    refreshPersonalAgent: directory.refreshBinding,
+    setPersonalAgent: directory.setPersonalAgent,
     directoryItems,
     getRange,
     findConversation,
@@ -998,6 +1020,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     loadDirectoryPage,
     loadMoreDirectory,
     createProject,
+    movePin,
     updateProject,
     deleteProject,
     locateConversation,
@@ -1019,6 +1042,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     updateConfiguration,
     updateMetadata,
     interrupt,
+    decideApproval,
     deleteConversation,
     refreshFiles,
     deleteFile,

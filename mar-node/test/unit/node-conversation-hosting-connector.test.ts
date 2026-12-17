@@ -211,6 +211,7 @@ describe('Node conversation hosting connector integration', () => {
       execute(connector, 'conversation.runtime.file.delete', {
         conversationId: 'missing-conversation',
         fileId: 'missing-file',
+        expectedRevision: 'revision',
         __requestUserId: 7
       })
     ).rejects.toThrow('CONVERSATION_NOT_AUTHORIZED');

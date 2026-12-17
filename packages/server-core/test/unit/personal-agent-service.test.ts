@@ -1,0 +1,758 @@
+import { it, expect, vi } from 'vitest';
+import { NodeRequestError } from '../../src/node-request-error.js';
+import { PersonalAgentService } from '../../src/personal-agent-service.js';
+const source = { source: 'MANUAL' as const, userId: 3, conversationId: 'chat', revision: 7 };
+const session = { id: 's', title: 'Work', runner: 'mar-agent', status: 'RUNNING', runId: 'r' };
+const detail = {
+  ...session,
+  modelId: null,
+  effort: null,
+  queuedCount: 0,
+  latestMessage: null,
+  recentTools: [],
+  pendingApprovals: [],
+  pendingApprovalsTruncated: false
+};
+function fixture() {
+  const execute = vi.fn().mockResolvedValue([[{ template_id: 'tpl' }]]);
+  const directory = {
+    wake: vi.fn(),
+    inputs: {
+      startSession: vi.fn(),
+      submitMessage: vi.fn(),
+      executeCommand: vi.fn(),
+      profileContext: vi.fn()
+    },
+    nodes: vi.fn(async () => [{ id: 'node', name: 'Home', connected: true }]),
+    workspaces: vi.fn(async () => [{ id: 'workspace', displayName: 'Documents' }]),
+    authorizeConversation: vi.fn(async () => true),
+    requestNode: vi.fn().mockResolvedValue({ view: 'marctl', session: detail, workspaceId: 'w' })
+  };
+  return { service: new PersonalAgentService({ execute } as never, directory), execute, directory };
+}
+it('checks the source binding and template on each operation, including scheduled reads', async () => {
+  const { service, execute, directory } = fixture();
+  const read = () =>
+    service.invoke('host', { ...source, command: { action: 'workspaces', query: 'docs' } });
+  expect(await read()).toEqual({ workspaces: [], truncated: false });
+  expect(execute).toHaveBeenCalledWith(expect.stringContaining('p.revision=?'), [
+    3,
+    'host',
+    'chat',
+    7
+  ]);
+  execute.mockResolvedValueOnce([[]]);
+  await expect(read()).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+  directory.authorizeConversation.mockResolvedValueOnce(false);
+  await expect(read()).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+  expect(directory.nodes).toHaveBeenCalledTimes(1);
+});
+it('forwards only the public catalog, session and approval fields, including nested projections', async () => {
+  const { service, directory } = fixture();
+  const workspace = { nodeId: 'n', workspaceId: 'w' };
+  const activity = {
+    name: 'tool',
+    summary: 'Review',
+    at: 1,
+    state: 'IN_PROGRESS',
+    truncated: false
+  };
+  const summary = { ...session, latestActivity: { ...activity, kind: 'tool' } };
+  const approval = {
+    runId: 'r',
+    approvalId: 'a',
+    name: 'tool',
+    summary: 'Review',
+    truncated: false
+  };
+  const extra = { internal: 'not public' };
+  directory.requestNode.mockResolvedValueOnce({
+    view: 'marctl',
+    sessions: [{ ...summary, ...extra, latestActivity: { ...summary.latestActivity, ...extra } }],
+    nextCursor: null
+  });
+  expect(
+    await service.invoke('host', { ...source, command: { ...workspace, action: 'list' } })
+  ).toEqual({ view: 'marctl', sessions: [summary], nextCursor: null });
+  const tool = { ...activity, runId: 'r' };
+  directory.requestNode.mockResolvedValueOnce({
+    view: 'marctl',
+    workspaceId: 'w',
+    session: {
+      ...detail,
+      ...extra,
+      recentTools: [{ ...tool, ...extra }],
+      pendingApprovals: [{ ...approval, input: 'private' }]
+    }
+  });
+  expect(
+    await service.invoke('host', {
+      ...source,
+      command: { ...workspace, action: 'view', sessionId: 's' }
+    })
+  ).toEqual({
+    view: 'marctl',
+    workspaceId: 'w',
+    session: { ...detail, recentTools: [tool], pendingApprovals: [approval] }
+  });
+  const target = { workspaceId: 'w', sessionId: 's', runId: 'r', approvalId: 'a' };
+  const item = {
+    ...target,
+    view: 'approval',
+    expiresAt: Date.now() + 60000,
+    details: { input: { command: 'pwd' } }
+  };
+  directory.requestNode.mockResolvedValueOnce({ ...item, details: { ...item.details, ...extra } });
+  expect(
+    await service.invoke('host', {
+      ...source,
+      command: { ...target, nodeId: 'n', action: 'approval.show' }
+    })
+  ).toEqual(item);
+});
+it('rejects malformed known public fields instead of passing arbitrary objects to the model', async () => {
+  const { service, directory } = fixture();
+  const workspace = { nodeId: 'n', workspaceId: 'w' };
+  directory.requestNode.mockResolvedValueOnce({
+    view: 'marctl',
+    sessions: [{ ...session, latestActivity: null, title: { private: true } }]
+  });
+  await expect(
+    service.invoke('host', { ...source, command: { ...workspace, action: 'list' } })
+  ).rejects.toThrow('NODE_RESPONSE_INVALID');
+  directory.requestNode.mockResolvedValueOnce({
+    view: 'marctl',
+    workspaceId: 'w',
+    session: { ...detail, pendingApprovals: [{ raw: 'private' }] }
+  });
+  await expect(
+    service.invoke('host', { ...source, command: { ...workspace, action: 'view', sessionId: 's' } })
+  ).rejects.toThrow('NODE_RESPONSE_INVALID');
+});
+it('uses a scoped public session view, never a foreign workspace or raw runner response', async () => {
+  const { service, directory } = fixture();
+  const read = () =>
+    service.invoke('host', {
+      ...source,
+      command: { action: 'view', nodeId: 'n', workspaceId: 'w', sessionId: 's' }
+    });
+  expect(await read()).toMatchObject({ session: { id: 's' } });
+  expect(directory.requestNode).toHaveBeenCalledWith(
+    'n',
+    'session.get',
+    { sessionId: 's', registeredOnly: true, workspaceId: 'w', view: 'marctl' },
+    expect.objectContaining({ workspaceId: 'w', userId: 3 })
+  );
+  directory.requestNode.mockResolvedValueOnce({
+    view: 'marctl',
+    workspaceId: 'other',
+    session: detail
+  });
+  await expect(read()).rejects.toThrow('NODE_RESPONSE_INVALID');
+  directory.requestNode.mockResolvedValueOnce({ session: { id: 's' } });
+  await expect(read()).rejects.toThrow('NODE_RESPONSE_INVALID');
+});
+it('rejects legacy, mismatched and cross-session results instead of reading the latest reply', async () => {
+  const { service, directory } = fixture();
+  const read = () =>
+    service.invoke('host', {
+      ...source,
+      command: {
+        action: 'history',
+        nodeId: 'n',
+        workspaceId: 'w',
+        sessionId: 's',
+        clientMessageId: 'B'
+      }
+    });
+  await expect(read()).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
+  const reply = {
+    view: 'turn',
+    sessionId: 's',
+    workspaceId: 'w',
+    clientMessageId: 'B',
+    turnId: 't',
+    status: 'FAILED',
+    text: 'failure',
+    truncated: false
+  };
+  for (const other of [
+    { clientMessageId: 'C' },
+    { sessionId: 'other' },
+    { workspaceId: 'foreign' }
+  ]) {
+    directory.requestNode.mockResolvedValueOnce({ ...reply, ...other });
+    await expect(read()).rejects.toThrow('NODE_RESPONSE_INVALID');
+  }
+  directory.requestNode.mockResolvedValueOnce({ ...reply, raw: 'private' });
+  expect(await read()).toEqual(reply);
+});
+it('bounds the public approval after stripping extra fields and never decides an oversized operation', async () => {
+  const { service, directory } = fixture();
+  const target = { sessionId: 's', workspaceId: 'w', runId: 'r', approvalId: 'a' };
+  const pending = { ...target, view: 'approval', expiresAt: Date.now() + 60000 };
+  const address = { ...target, nodeId: 'n' };
+  const command = 'x'.repeat(16000 - JSON.stringify({ command: '' }).length);
+  directory.requestNode
+    .mockResolvedValueOnce({ ...pending, details: { command, extra: 'ignored' } })
+    .mockResolvedValueOnce({ ...pending, details: { command: command + 'x' } });
+  await expect(
+    service.invoke('host', { ...source, command: { ...address, action: 'approval.show' } })
+  ).resolves.toEqual({ ...pending, details: { command } });
+  await expect(
+    service.invoke('host', {
+      ...source,
+      command: { ...address, action: 'approval.decide', decision: 'approve' }
+    })
+  ).rejects.toThrow('NODE_RESPONSE_INVALID');
+  expect(directory.requestNode.mock.calls.map((call) => call[1])).toEqual([
+    'session.get',
+    'session.get'
+  ]);
+});
+it('distinguishes an older view from a malformed approval and never writes either', async () => {
+  const { service, directory } = fixture();
+  const target = { sessionId: 's', workspaceId: 'w', runId: 'r', approvalId: 'a' };
+  const decide = () =>
+    service.invoke('host', {
+      ...source,
+      command: { ...target, nodeId: 'n', action: 'approval.decide', decision: 'approve' }
+    });
+  await expect(decide()).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
+  for (const raw of [
+    { view: 'marctl' },
+    { view: 'marctl', workspaceId: 'other', session: detail },
+    { view: 'marctl', workspaceId: 'w', session: { ...detail, id: 'other' } }
+  ]) {
+    directory.requestNode.mockResolvedValueOnce(raw);
+    await expect(decide()).rejects.toThrow('NODE_RESPONSE_INVALID');
+  }
+  directory.requestNode.mockResolvedValueOnce({
+    ...target,
+    view: 'approval',
+    expiresAt: Date.now() + 60000,
+    details: { command: { raw: true } }
+  });
+  await expect(decide()).rejects.toThrow('NODE_RESPONSE_INVALID');
+  expect(directory.requestNode.mock.calls.map((c) => c[1])).toEqual(Array(5).fill('session.get'));
+});
+it('distinguishes a lost write receipt from a definite rejection or a failed read', async () => {
+  const { service, directory } = fixture();
+  const target = { sessionId: 's', workspaceId: 'w', runId: 'r', approvalId: 'a' };
+  const pending = {
+    ...target,
+    view: 'approval',
+    expiresAt: Date.now() + 60000,
+    details: { command: 'pwd' }
+  };
+  const decide = () =>
+    service.invoke('host', {
+      ...source,
+      command: { ...target, nodeId: 'n', action: 'approval.decide', decision: 'approve' }
+    });
+  const lost = new NodeRequestError(
+    {
+      error: 'NODE_OFFLINE',
+      message: 'Connection closed.',
+      details: 'No reply.',
+      parameters: { count: 1 }
+    },
+    'relay-1'
+  );
+  const expired = new NodeRequestError(
+    { error: 'APPROVAL_EXPIRED', message: 'The request expired.' },
+    'relay-2',
+    'node'
+  );
+  directory.requestNode
+    .mockRejectedValueOnce(lost)
+    .mockResolvedValueOnce(pending)
+    .mockRejectedValueOnce(expired)
+    .mockResolvedValueOnce(pending)
+    .mockRejectedValueOnce(lost);
+  await expect(decide()).rejects.toBe(lost);
+  await expect(decide()).rejects.toBe(expired);
+  await expect(decide()).rejects.toMatchObject({
+    code: 'APPROVAL_DECISION_OUTCOME_UNKNOWN',
+    upstreamRequestId: 'relay-1',
+    publicDetails: 'Connection closed.\nNo reply.',
+    publicParameters: { count: 1 }
+  });
+  expect(directory.requestNode).toHaveBeenCalledTimes(5);
+});
+it('reports an unconfirmed write as unknown without resubmitting it', async () => {
+  const { service, directory } = fixture();
+  const target = { sessionId: 's', workspaceId: 'w', runId: 'r', approvalId: 'a' };
+  directory.requestNode
+    .mockResolvedValueOnce({
+      ...target,
+      view: 'approval',
+      expiresAt: Date.now() + 60000,
+      details: { command: 'pwd' }
+    })
+    .mockResolvedValueOnce({ approval: { id: 'foreign', status: 'APPROVED' } });
+  await expect(
+    service.invoke('host', {
+      ...source,
+      command: { ...target, nodeId: 'n', action: 'approval.decide', decision: 'approve' }
+    })
+  ).rejects.toThrow('APPROVAL_DECISION_OUTCOME_UNKNOWN');
+  expect(directory.requestNode.mock.calls.map((c) => c[1])).toEqual([
+    'session.get',
+    'run.approval.decide'
+  ]);
+});
+for (const decision of ['approve', 'reject'] as const)
+  it(
+    'decides an exact pending approval without forwarding it to the chat user: ' + decision,
+    async () => {
+      const { service, directory } = fixture();
+      const target = { sessionId: 's', runId: 'r', approvalId: 'a', workspaceId: 'w' };
+      const request = {
+        ...source,
+        command: { ...target, nodeId: 'node', action: 'approval.decide' as const, decision }
+      };
+      const status = decision === 'approve' ? 'APPROVED' : 'REJECTED';
+      const pending = {
+        ...target,
+        view: 'approval',
+        expiresAt: Date.now() + 10000,
+        details: { input: { command: 'pwd' } }
+      };
+      await expect(service.invoke('host', { ...request, source: 'SCHEDULED' })).rejects.toThrow(
+        'RESOURCE_ACCESS_DENIED'
+      );
+      expect(directory.requestNode).not.toHaveBeenCalled();
+      directory.requestNode.mockResolvedValueOnce({ ...pending, runId: 'old' });
+      await expect(service.invoke('host', request)).rejects.toThrow('NODE_RESPONSE_INVALID');
+      directory.requestNode
+        .mockResolvedValueOnce(pending)
+        .mockResolvedValueOnce({ approval: { id: 'a', status, payload: 'not for relay' } });
+      expect(await service.invoke('host', request)).toEqual({
+        sessionId: 's',
+        runId: 'r',
+        approvalId: 'a',
+        decision: status
+      });
+      expect(directory.requestNode.mock.calls.map((call) => call[1])).toEqual([
+        'session.get',
+        'session.get',
+        'run.approval.decide'
+      ]);
+      expect(directory.requestNode.mock.calls[0]![2]).toMatchObject({
+        ...target,
+        view: 'marctl',
+        registeredOnly: true
+      });
+      expect(directory.requestNode.mock.calls.at(-1)![2]).toMatchObject({
+        ...target,
+        decision: status
+      });
+      expect(
+        directory.requestNode.mock.calls.filter((c) => c[1] === 'run.approval.decide')
+      ).toHaveLength(1);
+    }
+  );
+it('relays only scoped public history pages and rejects raw legacy segments', async () => {
+  const { service, directory } = fixture();
+  const page = {
+    view: 'history',
+    workspaceId: 'w',
+    sessionId: 's',
+    messages: [{ kind: 'user_message', text: 'hello', turnId: 't', truncated: false }],
+    nextCursor: 'next',
+    truncated: false
+  };
+  const read = () =>
+    service.invoke('host', {
+      ...source,
+      command: {
+        nodeId: 'n',
+        workspaceId: 'w',
+        sessionId: 's',
+        action: 'history',
+        page: true,
+        cursor: 'before'
+      }
+    });
+  directory.requestNode
+    .mockResolvedValueOnce({
+      ...page,
+      unit: 'SEGMENT',
+      messages: [{ ...page.messages[0], raw: 'private' }]
+    })
+    .mockResolvedValueOnce({ ...page, sessionId: 'another' })
+    .mockResolvedValueOnce({ unit: 'SEGMENT', segments: [] });
+  await expect(read()).resolves.toEqual(page);
+  expect(directory.requestNode.mock.calls[0]).toMatchObject([
+    'n',
+    'session.turns.list',
+    expect.objectContaining({ cursor: 'before', registeredOnly: true, unit: 'SEGMENT' }),
+    expect.anything()
+  ]);
+  await expect(read()).rejects.toThrow('NODE_RESPONSE_INVALID');
+  await expect(read()).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
+});
+it('keeps controls scoped to manual calls and the selected Run; strips private goal fields', async () => {
+  const { service, directory } = fixture();
+  const target = { nodeId: 'n', workspaceId: 'w', sessionId: 's' };
+  const stop = { ...target, action: 'stop' as const, runId: 'r' };
+  await expect(
+    service.invoke('host', { ...source, source: 'SCHEDULED', command: stop })
+  ).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+  expect(directory.requestNode).not.toHaveBeenCalled();
+  directory.requestNode.mockResolvedValueOnce({
+    goal: { sessionId: 's', objective: 'review', status: 'active', inputTags: 'private' }
+  });
+  await expect(
+    service.invoke('host', { ...source, command: { ...target, action: 'goal.get' } })
+  ).resolves.toEqual({ sessionId: 's', goal: { objective: 'review', status: 'active' } });
+  await expect(
+    service.invoke('host', { ...source, command: { ...stop, runId: 'old' } })
+  ).rejects.toThrow('RUN_STATE_CONFLICT');
+  expect(directory.requestNode.mock.calls.map((c) => c[1])).toEqual([
+    'session.goal.get',
+    'session.get'
+  ]);
+});
+
+it('uses the trusted work channel and never replays a missing start receipt or dispatches to an old node', async () => {
+  const { directory, service } = fixture();
+  const request = {
+    ...source,
+    messageId: 'original',
+    command: {
+      action: 'start' as const,
+      nodeId: 'n',
+      workspaceId: 'w',
+      runner: 'mar-agent' as const,
+      content: 'Review',
+      clientMessageId: 'key',
+      wake: true as const
+    }
+  };
+  const cancel = vi.fn(),
+    register = vi.fn(async () => ({
+      created: true,
+      notifyId: 'id',
+      expiresAt: Date.now() + 50000
+    }));
+  directory.wake.mockReturnValue({ register, subscriptions: { cancel } });
+  const workspace = { id: 'w', path: '/project' };
+  directory.requestNode.mockResolvedValueOnce({ workspace });
+  await expect(service.invoke('host', request)).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
+  expect(register).not.toHaveBeenCalled();
+  directory.requestNode.mockResolvedValueOnce({ workspace, workSignals: 1 }).mockResolvedValueOnce({
+    profiles: [{ runner: 'mar-agent', models: [{ id: 'default', isDefault: true }] }]
+  });
+  directory.inputs.startSession.mockRejectedValueOnce(
+    new NodeRequestError(
+      { error: 'NODE_REQUEST_TIMEOUT', message: 'No receipt.' },
+      'relay',
+      'transport'
+    )
+  );
+  await expect(service.invoke('host', request)).rejects.toMatchObject({
+    code: 'MESSAGE_INPUT_NOT_CONFIRMED',
+    upstreamRequestId: 'relay',
+    publicDetails: 'No receipt.'
+  });
+  expect(directory.inputs.startSession).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ user: expect.objectContaining({ userId: 3, channel: true }) }),
+    expect.objectContaining({ cwd: '/project', modelId: 'default', clientMessageId: 'key' }),
+    expect.objectContaining({
+      delegatedWork: expect.objectContaining({
+        origin: expect.objectContaining({ sourceNode: 'host', messageId: 'original' })
+      })
+    })
+  );
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+it('denies scheduled writes and prevents an approval wake from switching targets or using remote capabilities', async () => {
+  const { service, directory } = fixture();
+  const ref = { nodeId: 'n', workspaceId: 'w', sessionId: 's', runId: 'r', approvalId: 'a' };
+  const wake = { kind: 'approval' as const, ...ref, messageId: 'original' };
+  for (const command of [
+    { action: 'exec', nodeId: 'n', workspaceId: 'w', content: 'pwd' },
+    {
+      action: 'upload',
+      nodeId: 'n',
+      workspaceId: 'w',
+      path: 'file',
+      part: { kind: 'create', size: 1, overwrite: false }
+    },
+    { action: 'download', nodeId: 'n', workspaceId: 'w', path: 'file', part: { offset: 0 } },
+    { action: 'approval.show', ...ref, approvalId: 'other' },
+    { action: 'approval.decide', ...ref, runId: 'other', decision: 'approve' }
+  ] as const) {
+    for (const actor of [{ source: 'SCHEDULED' as const }, { source: 'APPROVAL' as const, wake }])
+      await expect(service.invoke('host', { ...source, ...actor, command })).rejects.toThrow(
+        'RESOURCE_ACCESS_DENIED'
+      );
+  }
+  expect(directory.requestNode).not.toHaveBeenCalled();
+});
+
+it('distinguishes uncertain remote writes from explicit failures without replay', async () => {
+  const { service, directory } = fixture();
+  const target = { nodeId: 'n', workspaceId: 'w' };
+  const exec = { ...target, action: 'exec' as const, content: 'pwd' };
+  const complete = {
+    ...target,
+    action: 'upload' as const,
+    path: 'report',
+    part: { kind: 'complete' as const, uploadId: '33b9a9ed-330a-4890-ac0a-323c4fa6b71b' }
+  };
+  for (const command of [exec, complete]) {
+    const send = () => service.invoke('host', { ...source, command });
+    directory.requestNode.mockRejectedValueOnce(
+      new NodeRequestError(
+        {
+          error: 'NODE_REQUEST_TIMEOUT',
+          message: 'Lost reply.',
+          details: 'No receipt.',
+          parameters: { count: 1 }
+        },
+        'relay'
+      )
+    );
+    await expect(send()).rejects.toMatchObject({
+      code: 'REMOTE_OPERATION_OUTCOME_UNKNOWN',
+      upstreamRequestId: 'relay',
+      publicDetails: 'Lost reply.\nNo receipt.',
+      publicParameters: { count: 1 }
+    });
+    directory.requestNode.mockResolvedValueOnce({
+      uploadId: 'b1caf9ca-b8b1-40fe-9b7a-5af8517ac032',
+      receivedBytes: 4
+    });
+    await expect(send()).rejects.toThrow('REMOTE_OPERATION_OUTCOME_UNKNOWN');
+    const denied = new NodeRequestError(
+      { error: 'RESOURCE_ACCESS_DENIED', message: 'Denied.' },
+      'reject',
+      'node'
+    );
+    directory.requestNode.mockRejectedValueOnce(denied);
+    await expect(send()).rejects.toBe(denied);
+  }
+  expect(directory.requestNode).toHaveBeenCalledTimes(6);
+});
+
+it('rejects a stale upload offset and a mismatched download revision', async () => {
+  const { service, directory } = fixture();
+  const target = { nodeId: 'n', workspaceId: 'w', path: 'file' };
+  const uploadId = '33b9a9ed-330a-4890-ac0a-323c4fa6b71b';
+  directory.requestNode
+    .mockResolvedValueOnce({ uploadId, receivedBytes: 2 })
+    .mockResolvedValueOnce({ bytes: 'YQ==', next: null, revision: 'other' });
+  await expect(
+    service.invoke('host', {
+      ...source,
+      command: {
+        ...target,
+        action: 'upload',
+        part: { kind: 'write', offset: 2, bytes: 'YQ==', uploadId }
+      }
+    })
+  ).rejects.toThrow('REMOTE_OPERATION_OUTCOME_UNKNOWN');
+  await expect(
+    service.invoke('host', {
+      ...source,
+      command: { ...target, action: 'download', part: { offset: 2, revision: 'original' } }
+    })
+  ).rejects.toThrow('NODE_RESPONSE_INVALID');
+});
+
+it('uses only the scoped session view for send and never exposes the active run as the queued input', async () => {
+  const { service, directory } = fixture();
+  directory.inputs.submitMessage.mockResolvedValue({
+    session: { id: 's', workspaceId: 'w' },
+    run: { id: 'active' },
+    delivery: 'QUEUED',
+    queueItemId: 'queued'
+  });
+  const command = {
+    action: 'send' as const,
+    nodeId: 'n',
+    workspaceId: 'w',
+    sessionId: 's',
+    content: 'test',
+    deliveryIntent: 'QUEUE' as const,
+    clientMessageId: 'request'
+  };
+  expect(await service.invoke('host', { ...source, messageId: 'original', command })).toEqual({
+    sessionId: 's',
+    workspaceId: 'w',
+    clientMessageId: 'request',
+    delivery: 'QUEUED',
+    queueItemId: 'queued'
+  });
+  expect(directory.requestNode.mock.calls.map((call) => call[1])).toEqual(['session.get']);
+  expect(directory.inputs.submitMessage).toHaveBeenCalledOnce();
+});
+
+it('does not reserve a wake or report an ambiguous submission when runner discovery fails', async () => {
+  const { service, directory } = fixture();
+  const register = vi
+    .fn()
+    .mockResolvedValue({ created: true, notifyId: 'id', expiresAt: Date.now() + 10000 });
+  directory.wake.mockReturnValue({ register, subscriptions: { cancel: vi.fn() } });
+  const error = new NodeRequestError(
+    { error: 'NODE_REQUEST_TIMEOUT', message: 'No profile.' },
+    'read'
+  );
+  directory.requestNode
+    .mockResolvedValueOnce({ workSignals: 1, workspace: { id: 'w', path: '/w' } })
+    .mockRejectedValueOnce(error);
+  await expect(
+    service.invoke('host', {
+      ...source,
+      messageId: 'input',
+      command: {
+        action: 'start',
+        nodeId: 'n',
+        workspaceId: 'w',
+        runner: 'codex',
+        clientMessageId: 'request',
+        wake: true,
+        content: 'Check'
+      }
+    })
+  ).rejects.toBe(error);
+  expect(register).not.toHaveBeenCalled();
+  expect(directory.inputs.startSession).not.toHaveBeenCalled();
+});
+
+it('returns a current watch receipt only after binding and never redispatches a duplicate', async () => {
+  const { service, directory } = fixture();
+  const expiresAt = Date.now() + 60000;
+  const binding = { notifyId: 'subscription', expiresAt };
+  const bind = vi
+    .fn()
+    .mockResolvedValue({ subscriptionId: binding.notifyId, expiresAt, bound: true });
+  const register = vi
+    .fn()
+    .mockResolvedValueOnce({ ...binding, created: true, bound: false })
+    .mockResolvedValueOnce({ ...binding, created: false, bound: false, settled: false })
+    .mockResolvedValueOnce({ ...binding, created: false, bound: true, settled: true });
+  directory.wake.mockReturnValue({ register, bind });
+  directory.inputs.submitMessage.mockResolvedValue({
+    session: { id: 's', workspaceId: 'w' },
+    queueItemId: 'queued',
+    delivery: 'QUEUED'
+  });
+  const send = () =>
+    service.invoke('host', {
+      ...source,
+      messageId: 'original',
+      command: {
+        action: 'send',
+        nodeId: 'n',
+        workspaceId: 'w',
+        sessionId: 's',
+        content: 'test',
+        deliveryIntent: 'QUEUE',
+        clientMessageId: 'input',
+        wake: true
+      }
+    });
+  const expected = { subscriptionId: 'subscription', expiresAt, clientMessageId: 'input' };
+  await expect(send()).resolves.toMatchObject({ ...expected, bound: true, delivery: 'QUEUED' });
+  await expect(send()).resolves.toMatchObject({ ...expected, bound: false, duplicate: true });
+  await expect(send()).resolves.toMatchObject({
+    ...expected,
+    bound: false,
+    settled: true,
+    duplicate: true
+  });
+  expect(bind).toHaveBeenCalledOnce();
+  expect(directory.inputs.submitMessage).toHaveBeenCalledOnce();
+});
+it('does not report a consumed subscription as active when a turn settles between lookup and registration', async () => {
+  const { service, directory } = fixture();
+  directory.requestNode.mockResolvedValueOnce({
+    view: 'turn',
+    workspaceId: 'w',
+    sessionId: 's',
+    turnId: 'turn',
+    clientMessageId: 'input',
+    status: 'RUNNING',
+    text: '',
+    truncated: false
+  });
+  directory.wake.mockReturnValue({
+    register: async () => ({
+      notifyId: 'existing',
+      bound: true,
+      settled: true,
+      created: false,
+      expiresAt: Date.now() + 10000
+    })
+  });
+  await expect(
+    service.invoke('host', {
+      ...source,
+      command: {
+        action: 'subscribe',
+        nodeId: 'n',
+        workspaceId: 'w',
+        sessionId: 's',
+        turnId: 'turn'
+      }
+    })
+  ).resolves.toMatchObject({ settled: true, bound: false, subscriptionId: 'existing' });
+  expect(directory.requestNode).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['bound', { bound: true }],
+  ['settled', { settled: true }],
+  ['contradictory', { bound: true, settled: true }],
+  ['missing', {}]
+] as const)(
+  'requires exactly one subscription outcome without retrying: %s',
+  async (outcome, receipt) => {
+    const { service, directory } = fixture();
+    const target = { workspaceId: 'w', sessionId: 's', turnId: 'turn' };
+    directory.requestNode
+      .mockResolvedValueOnce({
+        view: 'turn',
+        ...target,
+        clientMessageId: 'input',
+        status: 'RUNNING',
+        text: '',
+        truncated: false
+      })
+      .mockResolvedValueOnce(receipt);
+    const confirmed = { subscriptionId: 'pending', bound: true, expiresAt: Date.now() + 60000 };
+    const bind = vi.fn().mockResolvedValue(confirmed);
+    const cancel = vi.fn();
+    directory.wake.mockReturnValue({
+      register: async () => ({
+        notifyId: 'pending',
+        created: true,
+        expiresAt: confirmed.expiresAt,
+        bound: false
+      }),
+      bind,
+      subscriptions: { cancel }
+    });
+    const request = service.invoke('host', {
+      ...source,
+      command: { action: 'subscribe', nodeId: 'n', ...target }
+    });
+    if (outcome === 'bound') {
+      await expect(request).resolves.toEqual(confirmed);
+      expect(bind).toHaveBeenCalledOnce();
+      expect(cancel).not.toHaveBeenCalled();
+    } else {
+      if (outcome === 'settled')
+        await expect(request).resolves.toEqual({ sessionId: 's', turnId: 'turn', settled: true });
+      else await expect(request).rejects.toThrow('NODE_RESPONSE_INVALID');
+      expect(bind).not.toHaveBeenCalled();
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(source.userId, 'pending');
+    }
+    expect(directory.requestNode).toHaveBeenCalledTimes(2);
+  }
+);

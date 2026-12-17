@@ -45,10 +45,17 @@ const timer = setInterval(() => {
 }, 1_000);
 onBeforeUnmount(() => clearInterval(timer));
 function runTime(run: RecentRun): string {
-  if (!activeRecentRunStatus(run.status)) return formatDateTime(recentRunTimeReference(run));
+  const active = activeRecentRunStatus(run.status);
+  const reference = recentRunTimeReference(run);
+  const date = new Date(reference);
+  const today = date.toDateString() === new Date(currentTime.value).toDateString();
+  const absolute = formatDateTime(reference);
+  const time = today ? absolute.slice(-8) : absolute;
+  if (!active)
+    return today ? translate('workbenchNotificationCenter.completedToday', { time }) : absolute;
   return translate('workbenchNotificationCenter.runningElapsed', {
     duration: elapsedDurationLabel(currentTime.value - run.startedAt),
-    startedAt: formatDateTime(run.startedAt)
+    startedAt: time
   });
 }
 </script>

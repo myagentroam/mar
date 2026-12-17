@@ -17,6 +17,8 @@ export interface RunInput {
   clientMessageId?: string;
   modelId?: string;
   reasoningEffort?: AgentReasoningEffort;
+  /** Exclude all tool sources for this execution, without changing the session. */
+  toolsDisabled?: boolean;
   permissionMode?: import('../tools/permission-contract.js').PermissionMode;
   images?: readonly RunInputImage[];
 }

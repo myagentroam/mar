@@ -1,3 +1,4 @@
+import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
 import {
   createRenderer,
   nextTick,
@@ -259,6 +260,8 @@ function conversationFixture(mobileViewport = false) {
   );
   const workspace = {
     templateChanging: shallowRef(false),
+    composerDraft: createConversationDraftService(),
+    effortOverride: shallowRef(undefined),
     watchReady: shallowRef(true),
     selectedNodeId: shallowRef('node-1'),
     selectedConversationId: shallowRef('conversation-1'),
@@ -460,6 +463,23 @@ describe('hosted message draft preservation', () => {
       expect(composer.input.value).toBe('');
       expect(composer.attachments.value).toEqual([]);
       expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:first');
+    }
+  );
+
+  it.each([false, true])(
+    'clears only the submitted text after leaving the chat (edited: %s)',
+    async (edited) => {
+      const { composer, workspace, responses } = conversationFixture();
+      composer.input.value = 'submitted';
+      const pending = composer.send();
+      apps.pop()!.unmount();
+      if (edited) {
+        workspace.composerDraft.text.value = '';
+        workspace.composerDraft.text.value = 'submitted';
+      }
+      responses[0]!.resolve();
+      await pending;
+      expect(workspace.composerDraft.text.value).toBe(edited ? 'submitted' : '');
     }
   );
 

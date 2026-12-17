@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
 import {
-  notificationChannelsRequestSchema,
+  scopedNotificationRequestSchema,
   notificationChannelsResultSchema,
-  type NotificationChannelsRequest,
+  type ScopedNotificationRequest,
   type NotificationChannelsResult
 } from '@myagentroam/protocol';
 import type { NotificationStore } from './notification-contracts.js';
@@ -71,11 +71,13 @@ export class NotificationChannelService {
     value: unknown,
     isCurrent: () => boolean
   ): Promise<NotificationChannelsResult> {
-    const parsed = notificationChannelsRequestSchema.safeParse(value);
+    const parsed = scopedNotificationRequestSchema.safeParse(value);
     if (!parsed.success) throw new Error('NOTIFICATION_INPUT_INVALID');
     const request = parsed.data;
     const authorized = async () => {
       if (!isCurrent()) return false;
+      // Chat authority is the directory owner + template check in WorkbenchNotificationService.
+      if ('conversationId' in request) return true;
       const allowed = await this.input.authorize(
         request.userId,
         nodeId,
@@ -90,8 +92,9 @@ export class NotificationChannelService {
     // Session display snapshots and timestamps are not model input.
     const hash = digest([
       request.userId,
-      request.workspaceId,
-      request.sessionId,
+      ...('conversationId' in request
+        ? ['CONVERSATION', request.conversationId, request.templateId]
+        : [request.workspaceId, request.sessionId]),
       request.source,
       request.title ?? '',
       request.message,
@@ -106,7 +109,7 @@ export class NotificationChannelService {
       ...request,
       notificationId: sourceId,
       runId: request.executionId,
-      targetType: 'WORKSPACE_SESSION'
+      targetType: 'conversationId' in request ? 'CONVERSATION' : 'WORKSPACE_SESSION'
     });
     if (!consumed) throw new Error('NOTIFICATION_ACCESS_DENIED');
     if (!(await this.input.notifications.hasCommittedAgentNotification(request.userId, sourceId)))
@@ -122,7 +125,7 @@ export class NotificationChannelService {
 
   private async reserve(
     nodeId: string,
-    request: NotificationChannelsRequest,
+    request: ScopedNotificationRequest,
     key: string,
     hash: string,
     isCurrent: () => boolean

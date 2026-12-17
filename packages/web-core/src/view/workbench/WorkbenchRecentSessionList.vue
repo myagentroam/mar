@@ -55,7 +55,7 @@ function runTitle(run: RecentRun): string {
   return run.targetType === 'CONVERSATION'
     ? translate('workbenchNotificationCenter.recentConversationTitle', { title: run.sessionTitle })
     : translate('workbenchNotificationCenter.recentRunTitle', {
-        value0: run.workspaceName ?? run.workspaceId,
+        value0: run.workspaceName || run.workspaceId,
         value1: run.sessionTitle
       });
 }
@@ -110,7 +110,18 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
       <li v-for="run in runs" :key="JSON.stringify([run.nodeId, run.conversationId, run.runId])">
         <button v-tooltip="runTitle(run)" type="button" @click="emit('openRecentRun', run)">
           <span class="recent-session-heading">
-            <span class="recent-session-title mar-activity-title">{{ runTitle(run) }}</span>
+            <MarTag
+              class="recent-run-source"
+              :type="run.targetType === 'CONVERSATION' ? 'info' : 'primary'"
+              >{{
+                translate(
+                  run.targetType === 'CONVERSATION'
+                    ? 'workbenchNotificationCenter.chatSource'
+                    : 'workbenchNotificationCenter.workSource'
+                )
+              }}</MarTag
+            >
+            <span class="recent-session-title mar-activity-title">{{ run.sessionTitle }}</span>
             <NotificationUnreadBadge
               class="recent-session-unread"
               :kind="
@@ -131,9 +142,15 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
           <small class="mar-activity-summary" v-tooltip="run.userMessage">{{
             run.userMessage
           }}</small>
-          <time :datetime="new Date(recentRunTimeReference(run)).toISOString()">{{
-            runTime(run)
-          }}</time>
+          <span class="recent-run-meta">
+            <template v-if="run.targetType !== 'CONVERSATION'">
+              <bdi class="recent-run-workspace">{{ run.workspaceName || run.workspaceId }}</bdi>
+              <span aria-hidden="true">·</span>
+            </template>
+            <time :datetime="new Date(recentRunTimeReference(run)).toISOString()">{{
+              runTime(run)
+            }}</time>
+          </span>
         </button>
       </li>
     </ul>
@@ -196,17 +213,41 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
   grid-column: 1 / -1;
   grid-row: 2;
 }
-.recent-sessions-list .mar-ui-tag {
+.recent-session-heading .recent-run-source {
+  border: 0;
+  border-radius: 4px;
+  min-block-size: 18px;
+  padding-inline: 5px;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  color: var(--mar-text-secondary);
+}
+.recent-session-heading .recent-run-source[data-type='primary'] {
+  color: var(--mar-link-text);
+}
+.recent-sessions-list .mar-activity-tag {
   grid-column: 2;
   grid-row: 1;
   justify-self: end;
 }
-.recent-sessions-list time {
+.recent-run-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.3rem;
   grid-column: 1 / -1;
   grid-row: 3;
   min-width: 0;
-  max-width: 100%;
-  justify-self: start;
-  align-self: center;
+  color: var(--mar-text-muted);
+}
+.recent-run-workspace {
+  min-width: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-run-workspace ~ time {
+  flex: none;
+  max-width: calc(100% - 5em);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 </style>

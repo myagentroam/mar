@@ -586,6 +586,7 @@ export class ContinuousRunCoordinator<TAttachment> {
     const active = this.options.runtime.activeSessionRun(sessionId);
     const activeTurn = active && this.options.runtime.conversationTurnForRun(active.id);
     const steering =
+      input.intent === 'REPLACE_CURRENT' &&
       input.steerTarget !== undefined &&
       active !== undefined &&
       active.id === input.activeRunId &&
@@ -619,6 +620,7 @@ export class ContinuousRunCoordinator<TAttachment> {
     if (startsAcceptedRun || !input.queueBefore.paused || intent !== 'QUEUE')
       this.options.runtime.resumeSessionQueue(sessionId);
     if (
+      intent === 'REPLACE_CURRENT' &&
       input.activeRunId !== undefined &&
       active?.id === input.activeRunId &&
       active.source !== 'SCHEDULED' &&

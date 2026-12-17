@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isConversationAutomationScope } from '@myagentroam/protocol';
 import { computed, h, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDatePicker } from '@myagentroam/mar-ui/date-picker';
@@ -101,6 +102,7 @@ const form = reactive({
   webhookEnabled: saved.value?.webhookEnabled ?? false,
   triggers: saved.value?.triggers.map((trigger) => triggerDraft(nextId++, trigger)) ?? []
 });
+const hosted = isConversationAutomationScope(form.workspaceId);
 const sessionQuery = ref('');
 const selectedSessionTitle = ref(lockedSession?.title ?? editing?.sessionTitle);
 const sessionValue = (item: Session) => item.externalSessionId ?? item.id;
@@ -127,12 +129,12 @@ const preview = ref<{ timezone: string; times: { dueAt: number }[] }>();
 const timezone = ref(saved.value?.timezone);
 const selection = computed(() => ({ nodeId: form.nodeId, workspaceId: form.workspaceId }));
 const node = computed(() => props.nodes.find((item) => item.id === form.nodeId));
-const canEditTarget = computed(
-  () => node.value?.connected === true && node.value.supported !== false
+const canEditTarget = computed(() =>
+  hosted ? !!form.sessionId : node.value?.connected === true && node.value.supported !== false
 );
 const webhookSupported = computed(() => node.value?.webhookSupported === true);
 const canManageWebhook = computed(() => editing?.detail.mine !== false);
-const hourlySupported = computed(() => node.value?.hourlySupported === true);
+const hourlySupported = computed(() => hosted || node.value?.hourlySupported === true);
 const targetReady = computed(() => canEditTarget.value && form.workspaceId !== '');
 const profile = computed(() => profiles.value.find((item) => item.runner === form.runner));
 const modelOptions = computed(() => runnerModelCandidates(profile.value, undefined));
@@ -293,7 +295,7 @@ watch(
     workspaces.value = [];
     workspaceError.value = undefined;
     loadingWorkspaces.value = false;
-    if (!id || !connected || supported === false) return;
+    if (hosted || !id || !connected || supported === false) return;
     const read = new AbortController();
     onCleanup(() => read.abort());
     loadingWorkspaces.value = true;
@@ -324,7 +326,7 @@ watch(
     sessionCursor.value = null;
     loadingTargets.value = false;
     sessionLoadFailed.value = false;
-    if (lockedScope || !targetReady.value || form.targetKind !== 'existing') return;
+    if (hosted || lockedScope || !targetReady.value || form.targetKind !== 'existing') return;
     const read = new AbortController();
     sessionRead = read;
     loadingTargets.value = true;
@@ -641,172 +643,175 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
           :aria-label="msg('taskTab')"
           @submit.prevent="submit()"
         >
-          <div class="fields mar-ui-form-grid">
-            <MarFormItem :label="msg('node')" prop="nodeId">
-              <MarSelect
-                v-model="form.nodeId"
-                :placeholder="msg('chooseNode')"
-                :disabled="!!saved || !!lockedScope || undefined"
-                @change="chooseNode"
-              >
-                <MarOption
-                  v-for="item in nodes"
-                  :key="item.id"
-                  :label="
-                    item.name +
-                    (!item.connected
-                      ? ` · ${msg('offline')}`
-                      : item.supported === false
-                        ? ` · ${msg('unsupported')}`
-                        : '')
-                  "
-                  :value="item.id"
-                  :disabled="!item.connected || item.supported === false"
-                />
-              </MarSelect>
-            </MarFormItem>
-            <MarFormItem :label="msg('workspace')" prop="workspaceId">
-              <MarSelect
-                v-model="form.workspaceId"
-                :placeholder="msg('chooseWorkspace')"
-                :disabled="!form.nodeId || !!saved || !!lockedScope || undefined"
-                :loading="loadingWorkspaces"
-                @change="clearTarget"
-              >
-                <MarOption
-                  v-for="item in workspaces"
-                  :key="item.id"
-                  :label="item.displayName ?? item.path"
-                  :value="item.id"
-                />
-              </MarSelect>
-              <small v-if="workspaceError" role="alert">{{
-                errorSummary(workspaceError, msg('loadFailed'))
-              }}</small>
-            </MarFormItem>
-          </div>
-          <div :class="{ 'fields mar-ui-form-grid': form.targetKind === 'existing' }">
-            <MarFormItem :label="msg('target')" prop="targetKind">
-              <MarSelect
-                v-model="form.targetKind"
-                :placeholder="msg('chooseTarget')"
-                :disabled="!!lockedScope || !targetReady || undefined"
-                @change="clearModel"
-              >
-                <MarOption :label="msg('existing')" value="existing" />
-                <MarOption
-                  :label="msg('newSession')"
-                  value="newSession"
-                  :disabled="!newSessionSupported"
-                />
-              </MarSelect>
-            </MarFormItem>
-            <MarFormItem
-              v-if="form.targetKind === 'existing'"
-              :label="msg('session')"
-              prop="sessionId"
-            >
-              <MarSelect
-                v-model="form.sessionId"
-                :placeholder="msg('chooseSession')"
-                :filterable="!lockedScope"
-                :disabled="!!lockedScope || undefined"
-                remote
-                maxlength="160"
-                :loading="loadingTargets && !sessionCursor"
-                :loading-more="loadingTargets && !!sessionCursor"
-                :has-more="!!sessionCursor"
-                :retry-label="sessionLoadFailed ? $t('common.loadFailedRetry') : undefined"
-                @search="sessionQuery = $event.trim()"
-                @load-more="loadSessions"
-                @retry="loadSessions"
-              >
-                <MarOption
-                  v-if="
-                    !sessionQuery &&
-                    form.sessionId &&
-                    !sessions.some((item) => sessionValue(item) === form.sessionId)
-                  "
-                  :label="selectedSessionTitle ?? form.sessionId"
-                  :value="form.sessionId"
-                />
-                <MarOption
-                  v-for="item in sessions"
-                  :key="item.id"
-                  :label="sessionLabel(item)"
-                  :value="sessionValue(item)"
-                />
-              </MarSelect>
-            </MarFormItem>
-          </div>
-          <div v-if="form.targetKind === 'newSession'" class="wrapping-fields">
-            <MarFormItem :label="$t('common.runner')" prop="runner">
-              <MarSelect
-                v-model="form.runner"
-                :placeholder="msg('chooseAgent')"
-                v-bind="selectedRunnerIcon ? { prefixIcon: selectedRunnerIcon } : {}"
-                :loading="loadingProfiles"
-                @change="clearModel"
-              >
-                <MarOption
-                  v-if="retainedRunner"
-                  :label="runnerLabel(retainedRunner)"
-                  :value="retainedRunner"
-                />
-                <MarOption
-                  v-for="item in profiles"
-                  :key="item.runner"
-                  :label="runnerLabel(item.runner)"
-                  :value="item.runner"
+          <p v-if="hosted" class="schedule-timezone">{{ msg('chatHint') }}</p>
+          <template v-else>
+            <div class="fields mar-ui-form-grid">
+              <MarFormItem :label="msg('node')" prop="nodeId">
+                <MarSelect
+                  v-model="form.nodeId"
+                  :placeholder="msg('chooseNode')"
+                  :disabled="!!saved || !!lockedScope || undefined"
+                  @change="chooseNode"
                 >
-                  <span class="runner-option">
-                    <img
-                      class="mar-runner-brand-icon"
-                      :data-runner="item.runner"
-                      :src="runnerBrandIcon(item.runner)"
-                      alt=""
-                    />
-                    <span>{{ runnerLabel(item.runner) }}</span>
-                  </span>
-                </MarOption>
-              </MarSelect>
-              <small v-if="profileError" role="alert">{{
-                errorSummary(profileError, msg('loadFailed'))
-              }}</small>
-            </MarFormItem>
-            <MarFormItem :label="msg('model')" prop="model">
-              <MarSelect
-                v-model="form.model"
-                :placeholder="msg('chooseModel')"
-                filterable
-                :disabled="profile ? undefined : true"
-                @change="selectModel"
+                  <MarOption
+                    v-for="item in nodes"
+                    :key="item.id"
+                    :label="
+                      item.name +
+                      (!item.connected
+                        ? ` · ${msg('offline')}`
+                        : item.supported === false
+                          ? ` · ${msg('unsupported')}`
+                          : '')
+                    "
+                    :value="item.id"
+                    :disabled="!item.connected || item.supported === false"
+                  />
+                </MarSelect>
+              </MarFormItem>
+              <MarFormItem :label="msg('workspace')" prop="workspaceId">
+                <MarSelect
+                  v-model="form.workspaceId"
+                  :placeholder="msg('chooseWorkspace')"
+                  :disabled="!form.nodeId || !!saved || !!lockedScope || undefined"
+                  :loading="loadingWorkspaces"
+                  @change="clearTarget"
+                >
+                  <MarOption
+                    v-for="item in workspaces"
+                    :key="item.id"
+                    :label="item.displayName ?? item.path"
+                    :value="item.id"
+                  />
+                </MarSelect>
+                <small v-if="workspaceError" role="alert">{{
+                  errorSummary(workspaceError, msg('loadFailed'))
+                }}</small>
+              </MarFormItem>
+            </div>
+            <div :class="{ 'fields mar-ui-form-grid': form.targetKind === 'existing' }">
+              <MarFormItem :label="msg('target')" prop="targetKind">
+                <MarSelect
+                  v-model="form.targetKind"
+                  :placeholder="msg('chooseTarget')"
+                  :disabled="!!lockedScope || !targetReady || undefined"
+                  @change="clearModel"
+                >
+                  <MarOption :label="msg('existing')" value="existing" />
+                  <MarOption
+                    :label="msg('newSession')"
+                    value="newSession"
+                    :disabled="!newSessionSupported"
+                  />
+                </MarSelect>
+              </MarFormItem>
+              <MarFormItem
+                v-if="form.targetKind === 'existing'"
+                :label="msg('session')"
+                prop="sessionId"
               >
-                <MarOption v-if="savedModel" :label="savedModel" :value="savedModel" />
-                <MarOption
-                  v-for="item in modelOptions"
-                  :key="item.id"
-                  :label="item.label"
-                  :value="item.id"
-                />
-              </MarSelect>
-            </MarFormItem>
-            <MarFormItem v-if="efforts.length || form.effort" :label="msg('effort')">
-              <MarSelect v-model="form.effort" :placeholder="msg('chooseEffort')" clearable>
-                <MarOption
-                  v-if="form.effort && !efforts.includes(form.effort)"
-                  :label="effortPresentation(form.effort)"
-                  :value="form.effort"
-                />
-                <MarOption
-                  v-for="effort in efforts"
-                  :key="effort"
-                  :label="effortPresentation(effort)"
-                  :value="effort"
-                />
-              </MarSelect>
-            </MarFormItem>
-          </div>
+                <MarSelect
+                  v-model="form.sessionId"
+                  :placeholder="msg('chooseSession')"
+                  :filterable="!lockedScope"
+                  :disabled="!!lockedScope || undefined"
+                  remote
+                  maxlength="160"
+                  :loading="loadingTargets && !sessionCursor"
+                  :loading-more="loadingTargets && !!sessionCursor"
+                  :has-more="!!sessionCursor"
+                  :retry-label="sessionLoadFailed ? $t('common.loadFailedRetry') : undefined"
+                  @search="sessionQuery = $event.trim()"
+                  @load-more="loadSessions"
+                  @retry="loadSessions"
+                >
+                  <MarOption
+                    v-if="
+                      !sessionQuery &&
+                      form.sessionId &&
+                      !sessions.some((item) => sessionValue(item) === form.sessionId)
+                    "
+                    :label="selectedSessionTitle ?? form.sessionId"
+                    :value="form.sessionId"
+                  />
+                  <MarOption
+                    v-for="item in sessions"
+                    :key="item.id"
+                    :label="sessionLabel(item)"
+                    :value="sessionValue(item)"
+                  />
+                </MarSelect>
+              </MarFormItem>
+            </div>
+            <div v-if="form.targetKind === 'newSession'" class="wrapping-fields">
+              <MarFormItem :label="$t('common.runner')" prop="runner">
+                <MarSelect
+                  v-model="form.runner"
+                  :placeholder="msg('chooseAgent')"
+                  v-bind="selectedRunnerIcon ? { prefixIcon: selectedRunnerIcon } : {}"
+                  :loading="loadingProfiles"
+                  @change="clearModel"
+                >
+                  <MarOption
+                    v-if="retainedRunner"
+                    :label="runnerLabel(retainedRunner)"
+                    :value="retainedRunner"
+                  />
+                  <MarOption
+                    v-for="item in profiles"
+                    :key="item.runner"
+                    :label="runnerLabel(item.runner)"
+                    :value="item.runner"
+                  >
+                    <span class="runner-option">
+                      <img
+                        class="mar-runner-brand-icon"
+                        :data-runner="item.runner"
+                        :src="runnerBrandIcon(item.runner)"
+                        alt=""
+                      />
+                      <span>{{ runnerLabel(item.runner) }}</span>
+                    </span>
+                  </MarOption>
+                </MarSelect>
+                <small v-if="profileError" role="alert">{{
+                  errorSummary(profileError, msg('loadFailed'))
+                }}</small>
+              </MarFormItem>
+              <MarFormItem :label="msg('model')" prop="model">
+                <MarSelect
+                  v-model="form.model"
+                  :placeholder="msg('chooseModel')"
+                  filterable
+                  :disabled="profile ? undefined : true"
+                  @change="selectModel"
+                >
+                  <MarOption v-if="savedModel" :label="savedModel" :value="savedModel" />
+                  <MarOption
+                    v-for="item in modelOptions"
+                    :key="item.id"
+                    :label="item.label"
+                    :value="item.id"
+                  />
+                </MarSelect>
+              </MarFormItem>
+              <MarFormItem v-if="efforts.length || form.effort" :label="msg('effort')">
+                <MarSelect v-model="form.effort" :placeholder="msg('chooseEffort')" clearable>
+                  <MarOption
+                    v-if="form.effort && !efforts.includes(form.effort)"
+                    :label="effortPresentation(form.effort)"
+                    :value="form.effort"
+                  />
+                  <MarOption
+                    v-for="effort in efforts"
+                    :key="effort"
+                    :label="effortPresentation(effort)"
+                    :value="effort"
+                  />
+                </MarSelect>
+              </MarFormItem>
+            </div>
+          </template>
           <MarFormItem :label="msg('name')" prop="name"
             ><MarInput v-model="form.name" :placeholder="msg('enterName')" maxlength="160"
           /></MarFormItem>
@@ -1056,7 +1061,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
           </section>
         </MarForm>
       </MarTabPane>
-      <MarTabPane name="webhook" label="Webhook" class="editor-section">
+      <MarTabPane v-if="!hosted" name="webhook" label="Webhook" class="editor-section">
         <AutomationWebhookSettings
           v-if="tab === 'webhook'"
           :client="client"

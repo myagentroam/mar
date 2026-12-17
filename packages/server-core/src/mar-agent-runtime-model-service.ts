@@ -26,6 +26,7 @@ export { MarAgentCompactService } from './mar-agent-compact-service.js';
 import type { MarAgentRuntimeCompactConfiguration } from '@myagentroam/protocol';
 
 interface MarAgentRuntimeModelServiceOptions {
+  readonly allowHostedPersonal?: () => Promise<boolean>;
   readonly compact?: Pick<MarAgentCompactService, 'runtime'>;
   readonly models: Pick<MarAgentModelService, 'storedConfigurationsForUser'> &
     Partial<Pick<MarAgentModelService, 'stored' | 'resourceInputEnabled'>>;
@@ -76,6 +77,7 @@ export interface PreparedMarAgentRuntimeModels {
  */
 export class MarAgentRuntimeModelService {
   readonly compact: MarAgentRuntimeModelServiceOptions['compact'];
+  readonly #allowHostedPersonal: MarAgentRuntimeModelServiceOptions['allowHostedPersonal'];
   readonly #models: MarAgentRuntimeModelServiceOptions['models'];
   readonly #connectors: MarAgentRuntimeModelServiceOptions['connectors'];
   readonly #supportsOpenAiImages: NonNullable<
@@ -90,6 +92,7 @@ export class MarAgentRuntimeModelService {
 
   constructor(options: MarAgentRuntimeModelServiceOptions) {
     this.compact = options.compact;
+    this.#allowHostedPersonal = options.allowHostedPersonal;
     this.#models = options.models;
     this.#connectors = options.connectors;
     this.#supportsOpenAiImages = options.supportsOpenAiImages ?? (() => false);
@@ -102,7 +105,9 @@ export class MarAgentRuntimeModelService {
   }
 
   async prepare(context: RuntimeModelContext): Promise<PreparedMarAgentRuntimeModels> {
-    const available = await this.#models.storedConfigurationsForUser(context.userId);
+    const allowPersonal =
+      context.scene === 'HOSTED' && (await this.#allowHostedPersonal?.()) === true;
+    const available = await this.#models.storedConfigurationsForUser(context.userId, allowPersonal);
     const capability = this.#capability(context.nodeId);
     // Filter before issuing tickets: older Nodes reject the whole catalog on an unknown enum.
     const stored = capability?.mediaInput
@@ -178,6 +183,7 @@ export class MarAgentRuntimeModelService {
         imageGeneration,
         capability,
         {
+          hostedPersonal: allowPersonal && model.hostedPersonal === true,
           resourceUrlsEnabled,
           contextGcMode: encodeMarAgentRuntimeContextGcMode(model.contextGcMode)
         }
@@ -516,6 +522,7 @@ function runtimeModel(
   imageGeneration: MarAgentRuntimeModelConfiguration['imageGeneration'],
   capability: MarAgentRuntimeCredentialCapability | undefined,
   options: {
+    readonly hostedPersonal?: boolean;
     readonly resourceUrlsEnabled: boolean;
     readonly contextGcMode?: ReturnType<typeof encodeMarAgentRuntimeContextGcMode>;
   }
@@ -550,6 +557,7 @@ function runtimeModel(
   if (serviceTier !== undefined && serviceTier !== 'default' && !supportsTier)
     throw new Error('MAR_AGENT_MODEL_SERVICE_TIER_UNAVAILABLE');
   return marAgentRuntimeModelConfigurationSchema.parse({
+    ...(options.hostedPersonal ? { hostedPersonal: true } : {}),
     id: model.id,
     name: model.name,
     protocol: model.protocol,

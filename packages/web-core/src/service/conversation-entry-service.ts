@@ -1,3 +1,4 @@
+import { createConversationDraftService } from './conversation-draft-service.js';
 import { createUuid } from '../util/uuid.js';
 import {
   conversationModelOptionsSchema,
@@ -29,6 +30,7 @@ export interface ConversationAttachment {
 interface FirstMessageSubmission {
   readonly onProjectFallback: () => void;
   readonly workspace: {
+    readonly composerDraft: ReturnType<typeof createConversationDraftService>;
     readonly selectedNodeId: Readonly<Ref<string | undefined>>;
     readonly selectedConversationId: Readonly<Ref<string | undefined>>;
     readonly watchReady: Readonly<Ref<boolean>>;
@@ -67,7 +69,7 @@ export interface ConversationEntryService {
   readonly modelOptionsLoaded: Readonly<Ref<boolean>>;
   readonly modelOptionsReadState: Readonly<Ref<ModelOptionsReadState>>;
   readonly selectedModelId: Ref<string | undefined>;
-  readonly selectedEffort: Ref<MarAgentReasoningEffort | undefined>;
+  readonly selectedEffort: Readonly<Ref<MarAgentReasoningEffort | undefined>>;
   readonly prompt: Ref<string>;
   readonly attachments: Ref<ConversationAttachment[]>;
   readonly submitting: Ref<boolean>;
@@ -81,6 +83,7 @@ export interface ConversationEntryService {
   setTemplates(templates: readonly ConversationTemplateSummary[]): void;
   selectTemplate(templateId: string): void;
   selectModel(modelId: string): void;
+  selectEffort(effort: MarAgentReasoningEffort | undefined): void;
   setProjectTarget(projectId: string | null): void;
   create(clientRequestId?: string): Promise<ConversationSnapshot>;
   addFiles(files: Iterable<File>): void;
@@ -101,8 +104,7 @@ export function createConversationEntryService(
 ): ConversationEntryService {
   const templates = ref<readonly ConversationTemplateSummary[]>([]);
   const selectedTemplateId = ref<string>();
-  const storage =
-    options.storage ?? (typeof localStorage === 'undefined' ? undefined : localStorage);
+  const storage = options.storage ?? browserStorage();
   let preferredTemplateId = readPreferredTemplateId(storage);
   let creationClientRequestId: string | undefined;
   let creationModelId: string | undefined;
@@ -115,7 +117,7 @@ export function createConversationEntryService(
   const modelOptionsReadState = ref<ModelOptionsReadState>('idle');
   const selectedModelId = ref<string>();
   // This belongs to the resumable draft, not the lifetime of its mounted Composer.
-  const selectedEffort = ref<MarAgentReasoningEffort>();
+  const draftEffort = ref<MarAgentReasoningEffort>();
 
   function resetModelOptions(): void {
     modelLoadSequence += 1;
@@ -123,12 +125,16 @@ export function createConversationEntryService(
     modelOptionsLoaded.value = false;
     modelOptionsReadState.value = 'idle';
     selectedModelId.value = undefined;
-    selectedEffort.value = undefined;
+    draftEffort.value = undefined;
   }
-  const prompt = ref('');
+  const draft = options.submission?.workspace.composerDraft ?? createConversationDraftService();
+  const prompt = draft.text;
   const attachments = ref<ConversationAttachment[]>([]);
   const submitting = ref(false);
   const target = ref<ConversationSnapshot>();
+  // Once create succeeds, retry choices belong to that conversation, not to the next draft.
+  const retryEffort = ref<MarAgentReasoningEffort>();
+  const selectedEffort = computed(() => (target.value ? retryEffort.value : draftEffort.value));
   const projectId = ref<string | null>(null);
   const projectTargetLocked = ref(false);
   const projectTargetUnavailable = ref(false);
@@ -265,11 +271,17 @@ export function createConversationEntryService(
     const expectedGeneration = generation;
     requireActive(expectedGeneration);
     submitting.value = true;
+    // An earlier chat can acknowledge the shared draft during creation, Watch or upload.
+    const submittedPrompt = prompt.value;
+    const clearSubmittedText = draft.captureSubmission();
     let submittedIntent: typeof messageIntent;
     try {
       if (target.value === undefined) {
         const requestedProject = projectId.value;
-        target.value = await create();
+        const created = await create();
+        retryEffort.value =
+          created.conversation.modelId === selectedModelId.value ? draftEffort.value : undefined;
+        target.value = created;
         projectId.value = target.value.conversation.projectId;
         submission.workspace.rememberConversation(target.value.conversation);
         if (!disposed && requestedProject !== null && projectId.value === null)
@@ -290,7 +302,7 @@ export function createConversationEntryService(
       const current = submission.workspace.snapshot.value!;
       if (current.models.length === 0) throw new Error('CONVERSATION_MODEL_REQUIRED');
       const input = {
-        prompt: prompt.value,
+        prompt: submittedPrompt,
         attachmentIds: attachments.value.flatMap((attachment) =>
           attachment.fileId === undefined ? [] : [attachment.fileId]
         ),
@@ -305,11 +317,11 @@ export function createConversationEntryService(
         ...input,
         clientMessageId: submittedIntent.clientMessageId
       });
-      prompt.value = '';
+      clearSubmittedText();
       releaseAttachments();
       messageIntent = undefined;
       target.value = undefined;
-      selectedEffort.value = undefined;
+      retryEffort.value = undefined;
       return active && expectedGeneration === generation;
     } catch (error) {
       if (
@@ -392,11 +404,17 @@ export function createConversationEntryService(
       );
       if (sequence !== modelLoadSequence || selectedTemplateId.value !== templateId) return;
       const currentModelId = selectedModelId.value;
-      const nextModelId = response.models.some((model) => model.id === currentModelId)
-        ? currentModelId
-        : (response.defaultModelId ?? undefined);
+      // A refresh must not replace a choice made while the request was in flight.
+      const preference =
+        currentModelId === undefined
+          ? readModelPreference(storage, templateId)
+          : { modelId: currentModelId, effort: draftEffort.value };
+      const chosen = response.models.find((model) => model.id === preference?.modelId);
+      const nextModelId = chosen?.id ?? response.defaultModelId ?? undefined;
       if (currentModelId !== undefined && nextModelId !== currentModelId) resetCreationIntent();
-      if (nextModelId !== currentModelId) selectedEffort.value = undefined;
+      draftEffort.value = chosen?.reasoningEfforts.find(
+        (effort: MarAgentReasoningEffort) => effort === preference?.effort
+      );
       models.value = response.models;
       selectedModelId.value = nextModelId;
       modelOptionsLoaded.value = true;
@@ -423,10 +441,35 @@ export function createConversationEntryService(
     if (!models.value.some((model) => model.id === modelId))
       throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
     if (selectedModelId.value !== modelId) {
-      selectedEffort.value = undefined;
+      draftEffort.value = undefined;
       resetCreationIntent();
     }
     selectedModelId.value = modelId;
+    persistSelection();
+  }
+
+  function selectEffort(effort: MarAgentReasoningEffort | undefined): void {
+    if (target.value) {
+      retryEffort.value = effort;
+      return;
+    }
+    if (!effort) return;
+    draftEffort.value = effort;
+    persistSelection();
+  }
+
+  function persistSelection(): void {
+    const templateId = selectedTemplateId.value;
+    const modelId = selectedModelId.value;
+    if (!templateId || !modelId || target.value) return;
+    try {
+      storage?.setItem(
+        modelPreferenceKey(templateId),
+        JSON.stringify({ modelId, effort: draftEffort.value })
+      );
+    } catch {
+      // A blocked or full local store must not block sending.
+    }
   }
 
   function setProjectTarget(nextProjectId: string | null): void {
@@ -506,6 +549,7 @@ export function createConversationEntryService(
     setTemplates,
     selectTemplate,
     selectModel,
+    selectEffort,
     setProjectTarget,
     create,
     addFiles,
@@ -525,6 +569,33 @@ function templateIdIn(
   return templateId !== undefined && templates.some((template) => template.id === templateId)
     ? templateId
     : undefined;
+}
+
+function browserStorage(): PreferenceStorage | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function modelPreferenceKey(templateId: string): string {
+  return 'mar.conversations.draft-model.v1.' + templateId;
+}
+
+function readModelPreference(
+  storage: PreferenceStorage | undefined,
+  templateId: string
+): { modelId?: unknown; effort?: unknown } | undefined {
+  try {
+    const raw = storage?.getItem(modelPreferenceKey(templateId));
+    if (!raw) return undefined;
+    const value: unknown = JSON.parse(raw);
+    if (value && typeof value === 'object' && 'modelId' in value) return value;
+  } catch {
+    // Ignore corrupt preferences and use the environment default.
+  }
+  return undefined;
 }
 
 function readPreferredTemplateId(storage: PreferenceStorage | undefined): string | undefined {

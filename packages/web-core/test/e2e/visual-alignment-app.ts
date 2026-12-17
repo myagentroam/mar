@@ -1,3 +1,4 @@
+import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
 import { createTooltipApp as createApp } from './tooltip-app.js';
 import {
   bilingualNotificationMessage,
@@ -118,6 +119,7 @@ const conversationSnapshot = ref({
       ]
 });
 const conversationWorkspace = {
+  composerDraft: createConversationDraftService(),
   templateChanging: ref(false),
   snapshot: conversationSnapshot,
   selectedNodeId: ref('node'),

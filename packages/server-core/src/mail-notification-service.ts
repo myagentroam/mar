@@ -21,7 +21,7 @@ export class MailNotificationService {
     authorize: () => Promise<boolean>
   ): Promise<boolean> {
     const { target } = notification;
-    if (target.targetType !== 'WORKSPACE_SESSION') return false;
+    if (target.targetType === 'SCHEDULED_TASK') return false;
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       'SELECT username,nickname,email,locale FROM users WHERE id=? AND enabled=TRUE AND must_change_password=FALSE',
       [userId]
@@ -29,11 +29,16 @@ export class MailNotificationService {
     const user = rows[0];
     if (user === undefined || !validMailAddress(user.email))
       throw new Error('MAIL_RECIPIENT_NOT_CONFIGURED');
-    const [workspaces] = await this.database.raw.execute<RowDataPacket[]>(
-      'SELECT display_name FROM workspaces WHERE workspace_id=? AND node_id=?',
-      [target.workspaceId, target.nodeId]
-    );
-    if (workspaces.length !== 1) return false;
+    let workspaceName: string;
+    if (target.targetType === 'CONVERSATION') workspaceName = target.conversationName;
+    else {
+      const [workspaces] = await this.database.raw.execute<RowDataPacket[]>(
+        'SELECT display_name FROM workspaces WHERE workspace_id=? AND node_id=?',
+        [target.workspaceId, target.nodeId]
+      );
+      if (workspaces.length !== 1) return false;
+      workspaceName = String(workspaces[0]!.display_name);
+    }
     const url =
       this.publicOrigin === undefined ? undefined : new URL('/console', this.publicOrigin);
     if (url !== undefined) {
@@ -47,7 +52,7 @@ export class MailNotificationService {
         email: user.email,
         title: notification.title.replace(/[\r\n]+/gu, ' '),
         userName: String(user.nickname ?? user.username),
-        workspaceName: String(workspaces[0]!.display_name),
+        workspaceName,
         message: url === undefined ? notification.message : `${notification.message}\n\n${url.href}`
       }
     );

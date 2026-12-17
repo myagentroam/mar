@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-17
 ---
 
 # Choose an Environment and Start a Chat
@@ -10,7 +10,7 @@ Use **Chat** to work on documents or analyze attachments with a published enviro
 ## Create a conversation
 
 1. Open **Chat**. If you're reading a conversation, select the **New chat** bubble with a plus next to **Chats**.
-2. Check the environment on the right below the message box, then select the model and reasoning effort to its left. Your browser remembers your last environment, and the only available environment may already be selected. If you don't specify a model, Chat uses the environment's default conversation model. If it's unavailable or now reserved for auxiliary tasks, Chat picks the first conversation model you can use in the environment's order. If your data requires a specific model, select it before sending.
+2. Check the environment below the message box on the right, then choose a model and reasoning effort on the left. The only available environment may already be selected. In Enterprise, you can use authorized organization models selected for this environment or your own enabled personal chat models. **Check the selection before sending.** A personal provider may receive conversation history, environment instructions and file contents used in the request.
 3. Write a request or add attachments. For example, attach meeting notes and ask, “Group the action items by owner and create a spreadsheet I can download.” On desktop, press `Enter` to send or `Shift+Enter` for a new line. On mobile, tap **Send**. `Enter` adds a new line.
 4. The first send creates the conversation, uploads the attachments, then sends the message. **A new title alone doesn't confirm delivery.** Check that your message appears in the conversation. **Related files** becomes available after creation.
 
@@ -18,7 +18,11 @@ If no environment is available, ask the administrator to check publication and a
 
 ## Send messages and attachments
 
-Chat uses MAR Agent. Open the model menu to select a supported reasoning effort. If you leave it unchanged, Chat uses the model’s default. Check the setting again after switching models or environments. You can choose a model you have access to within the environment's allowed set. You can't change the Agent or permission mode, select Skills, run slash commands, or reference Workspace files directly.
+All chats in the same browser tab share one unsent text draft. The text stays in the message box when you switch chats, select **New chat**, or reload the page. **Check the current chat and attachments before sending.** Attachments and quotes don’t follow the text to another chat. Add them again after a reload. Sending successfully, clearing the text, or signing out removes the draft.
+
+This browser remembers your last environment and the model and reasoning effort you chose for new chats in each environment, separately for each account. Changes in existing chats don’t affect these preferences. They don’t sync across devices. If the saved model is missing or unavailable, Chat tries the environment default, then the remaining models in environment order, then an available personal model in Enterprise. An unsupported effort resets to the model default.
+
+Chat uses MAR Agent. You can't change the Agent or permission mode, select Skills, run slash commands, or reference Workspace files directly.
 
 **Message attachments are temporary.** They may disappear between messages and do not appear in **Related files**. For later use, upload the file there or ask the Agent to keep the attachment while it is available. Check the list before relying on it. If it is gone, attach it again.
 
@@ -28,7 +32,19 @@ Chat uses MAR Agent. Open the model menu to select a supported reasoning effort.
 
 On mobile, you can also slide up from **Send** or **Steer** and release inside the message box to submit. Release above the top edge to cancel and keep your draft. Move back inside before releasing to submit after all.
 
+## Schedule a task and handle approvals {#chat-automations}
+
+In an existing chat, ask “Every weekday at 8 am, summarize the project updates and notify me if anything is blocked.” **The task starts enabled.** Check the next run and time zone in the reply. Runs use the current environment and model, can consume your quota even with the browser closed, and post results to this chat.
+
+Open the chat menu → **Chat automations** to check the schedule, change the instructions, pause the task or view execution records. You can also ask the Agent to make changes. If creation is uncertain, check the list before asking again. Recurring runs skip a busy chat rather than interrupt it. For a one-time task, you can set a catch-up window. Switching environments pauses tasks; review them before re-enabling. Deleting the chat stops its schedules.
+
+Chats always use **Auto**. A scheduled run also waits when a tool needs approval. Open the notification, check the proposed action and its inputs, and allow or deny it in the chat. The call won’t run if you deny it, stop the run or let the request expire after 10 minutes. If you missed the deadline, check the result before asking again.
+
+New tasks run without completion notifications by default. To get a notification after each run, edit the task, turn on **Task notifications**, and save. Approval requests and reminders you ask the Agent to send are independent of this setting. Offline delivery follows your notification preferences. A successful submission confirms an in-app notification, not email or push delivery.
+
 ## Manage related files
+
+**File changes** lists edits to your files, not internal working files or the chat’s preferences file. If a file is later deleted, you can still [review a saved diff](conversation.md#inspect-this-file-change) but can no longer open the source file.
 
 | What you want to do              | How it works                                                                                                                                                                                                                                                                             |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -51,6 +67,24 @@ If a new file is missing, select **Refresh files** beside **Related files**. Exp
 
 Switching doesn't move your conversation or change the environment preference for new conversations. Draft edits by an administrator have no effect. Publishing doesn't interrupt a running task. An update takes effect only once the next run starts successfully and accepts the message. Selecting the same environment again won't force an update.
 
+## Set up a Personal Agent
+
+**Work content can enter the chat history and be sent to the selected model.** Choose a conversation whose environment and model you trust. The assistant can read work sessions you can access and approve or reject requests from work you initiated. Approval may start an operation immediately.
+
+1. Open **… → Set as Personal Agent** and confirm. Your account has one assistant above Projects. Choosing a different chat restores the previous one to a regular chat without deleting it.
+2. Ask, for example, “Which sessions in the development workspace are waiting for approval?” If the assistant asks you to confirm, review the operation first. If the outcome is unclear, check the work session before asking again. Scheduled runs can query work but cannot decide approvals.
+3. Select **… → Remove Personal Agent** to return to a regular chat, even if the assistant is listed as **Unavailable**. This does not undo completed actions. After a role change, wait for the current reply to finish before sending another message.
+
+**Set the scope before delegating.** Your assistant can start or reuse a session in an authorized workspace, change its goal, stop the current task and decide approvals for delegated work based on your original request. It may approve an operation without asking you first. You can take over in the work session. Stopping a task does not undo changes. Scheduled runs can only query work.
+
+For example, ask “Start a session in the development workspace to review recent changes and tell me when it finishes.” Messages to existing sessions queue by default. Ask explicitly to steer an active task. If the task cannot accept the update or you ask for a separate report on it, the assistant queues the update without interrupting the task. Acceptance does not mean completion.
+
+You can also ask to follow a running task once or cancel the follow-up without stopping the task. Follow-ups expire after 24 hours at most. Even with the page closed, the assistant reviews the result when the original chat is idle and uses its notification settings. Reviews consume model usage. If you switch assistants, lose access or the follow-up expires, check the work session for the result.
+
+**Remote commands and file transfers require permission to use the target Node.** Specify the Node, workspace, transfer direction and relative path. Uploads copy files from the chat environment to the workspace; downloads do the reverse. Explicitly authorize any overwrite. Commands start in the workspace directory but can affect resources outside it. If the connection drops or the outcome is unclear, check the work session and destination files before trying again.
+
+The assistant can read existing personal memory according to your settings. Messages sent while it is your assistant do not contribute to personal memory. Removing the role resumes learning from new messages only.
+
 ## Review and update personal memory
 
 In **Settings → Memory**, **Use personal memory** is at the top and is on by default. Changes save automatically. Turning it off hides the summary and input field without deleting your summary or notes. New requests won’t use memory. When you turn it back on, only new messages are processed. If an administrator disables memory, your switch is unavailable but retains your choice.
@@ -71,7 +105,7 @@ Administrators can open **MAR Agent Models → Advanced → Memory processing**,
 
 **For this conversation only:** Say “Include sources in every report from now on.” You don't have to say “remember.” The Agent keeps ongoing preferences in `files/AGENTS.md`. They refine account defaults. To change a rule, explain what to replace or remove. Current requests and environment rules take priority.
 
-The Agent loads these preferences at the start of each task. They are hidden from **Related files**. Ask the Agent to show, change, or clear them. Uploading a file named `AGENTS.md` saves it under a different name without replacing your preferences.
+The Agent loads these preferences at the start of each task. They are hidden from **Related files**. Ask the Agent to show, change, or clear them, or say which preferences not to save. Uploading a file named `AGENTS.md` saves it under a different name without replacing your preferences.
 
 One-time requests, quoted third-party material, inferred preferences, and secrets such as passwords aren't meant to become lasting rules. Don't send secrets or use saved instructions to preauthorize future deletions or publishing. To change guidance for everyone using an environment, ask an administrator to edit `AGENTS.template.md` in the source Workspace, test it, and [publish a new version](../administration/conversation-templates.md).
 
@@ -87,7 +121,7 @@ On desktop, history is on the left, messages in the center, and related files on
 
 - **Find a conversation.** History shows your own conversations. Search matches titles you’ve already loaded, including those in collapsed projects. If a title is missing, clear the filter, expand the relevant project, and scroll down to load more. Retry a failed page where it stopped.
 - **Read earlier messages.** Scroll up for older messages and return to the latest to jump back down. A green dot in history means a task is running or stopping. After each run, logs over 20 MiB are automatically pruned to about 10 MiB when a suitable compaction boundary exists. Unreferenced history resources are also removed. A notice at the top means older records were permanently removed. Include relevant background again in a message if you need the Agent to use it.
-- **Check completion notices.** Notifications for success, failure, and unexpected interruptions remain available for 24 hours. Selecting one opens the conversation and clears its unread markers. Stopping or deleting a conversation doesn't generate a completion notice. If you are viewing the chat, the notice may already be marked as read. Open **Sessions & notifications** and choose **Notifications** to find it, or select the chat in [Recent Sessions](conversation.md) to continue.
+- **Check completion notices.** Notifications for success, failure, and unexpected interruptions remain available for 24 hours. Selecting one opens the conversation and clears its unread markers. Stopping or deleting a conversation doesn't generate a completion notice. If you are viewing the chat, the notice may already be marked as read. Open **Sessions & notifications** and choose **Notifications** to find it, or select the chat in [Recent Runs](conversation.md) to continue.
 
 ## Organize conversations in projects
 
@@ -99,7 +133,9 @@ A project is a private group that syncs across your devices. Conversations in it
 
 When no chat is selected, the newest chat opens, whether it belongs to a project or not. Its project stays collapsed.
 
-Projects come first. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. Most recently pinned items come first, followed by other items in creation order, newest first. Replies don’t change that order.
+Projects appear above chats outside projects. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned items appear in creation order, newest first. Replies don’t change that order.
+
+To reorder pins, clear the search field. On desktop, drag a pinned project above or below another pinned project and release when the insertion line appears. You can reorder pinned chats the same way within one project or within the ungrouped list. Dropping a chat on a project name moves it into that project. You can also choose **… → Move up** or **Move down**.
 
 **Delete project** removes the group only. Its conversations return to the list below the projects and keep their pins.
 
@@ -110,6 +146,8 @@ If the project was deleted, look under **Chats** for the conversation. If it has
 Your first text message may appear as a temporary title. If you send only attachments, the title starts as **New conversation**. Use **…** beside a history entry to edit the title, pin it, or unpin it. Manual titles take precedence over automatic ones. Renaming or pinning doesn't update the last interaction time or back up the conversation.
 
 **Deleting a conversation stops active tasks and uploads and permanently removes history and related files. There is no recovery period.** Deletion doesn’t clear your [personal memory](#review-and-update-personal-memory) summary or retrieval notes. Download what you need before confirming **… → Delete**. Inactive conversations can also be permanently removed under the Node's cleanup policy. The default automatic cleanup threshold is 60 days. Viewing or downloading files doesn't reset it.
+
+Pinned conversations and your Personal Agent are excluded from automatic and administrator bulk cleanup. Pinning a project does not protect its conversations. You can still delete a conversation individually.
 
 ## Workspace and network
 

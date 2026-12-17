@@ -496,6 +496,9 @@ export class SessionLifecycleService {
           'AGENT_START_INVALID',
           'This client message ID is already in use for a different session start.'
         );
+      // Replaying a cached start cannot install a new completion listener.
+      if (isPlainRecord(input.__delegatedWork) && input.__delegatedWork.binding)
+        throw new Error('RUN_STATE_CONFLICT');
       return existing.result;
     }
     const start = this.startFresh(input);
@@ -558,6 +561,7 @@ export class SessionLifecycleService {
         goalStart === undefined
           ? await this.options.execute('session.message', {
               sessionId: messageSessionId,
+              __delegatedWork: input.__delegatedWork,
               clientMessageId: input.clientMessageId,
               content: input.content,
               [ORCHESTRATION_INPUT_SOURCE]: (input as Record<PropertyKey, unknown>)[

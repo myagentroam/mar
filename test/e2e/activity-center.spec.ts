@@ -76,6 +76,61 @@ async function prepareActivityInteraction(page: Page, width = 1280) {
   };
 }
 
+for (const theme of ['daylight', 'dark']) {
+  test(`Mixed recent runs separate source, title and status in ${theme}`, async ({
+    page
+  }, testInfo) => {
+    for (const width of [1280, 390, 320]) {
+      const zh = width !== 320;
+      await page.clock.setFixedTime(new Date(2026, 11, 17, 10, 30));
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto(
+        `${fixture.url}workbench-mobile-drawer.html?mixed-runs&read&theme=${theme}&locale=${zh ? 'zh-CN' : 'en-US'}`
+      );
+      await page.locator('.activity-center-trigger').click();
+      const panel = page.locator('.workbench-activity-panel:visible');
+      await expect(
+        panel.getByRole('tab', { name: zh ? '最近运行' : 'Recent Runs' })
+      ).toHaveAttribute('aria-selected', 'true');
+      const rows = panel.locator('.recent-sessions-list > li');
+      await expect(rows).toHaveCount(9);
+      const work = rows.first(),
+        chat = rows.nth(1);
+      await expect(work.locator('.recent-run-source')).toHaveText(zh ? '工作' : 'Work');
+      await expect(chat.locator('.recent-run-source')).toHaveText(zh ? '对话' : 'Chat');
+      await expect(chat.locator('.recent-session-title')).toHaveText('MAR');
+      await expect(work.locator('.recent-run-workspace')).toHaveText('MyAgentRoam');
+      await expect(chat.locator('.recent-run-workspace')).toHaveCount(0);
+      await expect(work.locator('.mar-activity-tag')).toHaveAttribute('data-type', 'warning');
+      await expect(chat.locator('.mar-activity-tag')).toHaveAttribute('data-type', 'success');
+      await expect(work.locator('.recent-run-source')).toHaveCSS('border-top-width', '0px');
+      expect(
+        await rows.evaluateAll((els) =>
+          els.every(
+            (el) =>
+              el.scrollWidth <= el.clientWidth &&
+              el.querySelector('.recent-session-title')!.clientWidth > 0
+          )
+        )
+      ).toBe(true);
+      await expect(chat.locator('.recent-run-source')).toHaveCSS('border-top-width', '0px');
+      await expect(work.locator('.mar-activity-tag')).toHaveCSS('border-top-width', '1px');
+      const longWorkspaceTime = rows.nth(6).locator('time');
+      expect(
+        await longWorkspaceTime.evaluate(
+          (el) => el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))
+        )
+      ).toBe(true);
+      await panel.screenshot({
+        path: testInfo.outputPath(`runs-${theme}-${width}.png`),
+        animations: 'disabled',
+        scale: 'css'
+      });
+    }
+  });
+}
+
 test('Empty activity tabs show only their own text on narrow screens', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 480 });
   await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&empty-activity`);
@@ -83,7 +138,7 @@ test('Empty activity tabs show only their own text on narrow screens', async ({ 
   const panel = page.locator('.workbench-activity-panel:visible');
   for (const [tab, label] of [
     ['Notifications', 'No notifications'],
-    ['Recent Sessions', 'No recent sessions']
+    ['Recent Runs', 'No recent runs']
   ] as const) {
     await panel.getByRole('tab', { name: tab }).click();
     const empty = panel.locator('.mar-activity-empty');
@@ -218,9 +273,9 @@ test('Activity clicks toggle the custom panel and pointer movement keeps its sel
   await entry.click();
   await expect(panel).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await panel.getByRole('tab', { name: 'Recent Sessions', exact: true }).click();
+  await panel.getByRole('tab', { name: 'Recent Runs', exact: true }).click();
   await panel.hover();
-  await expect(panel.getByRole('tab', { name: 'Recent Sessions', exact: true })).toHaveAttribute(
+  await expect(panel.getByRole('tab', { name: 'Recent Runs', exact: true })).toHaveAttribute(
     'aria-selected',
     'true'
   );
@@ -483,16 +538,16 @@ test.describe('Activity list feedback with a mouse', () => {
         const hoverBackground = await notice.evaluate(
           (element) => getComputedStyle(element).backgroundColor
         );
-        const recentTab = panel.getByRole('tab', { name: 'Recent Sessions', exact: true });
+        const recentTab = panel.getByRole('tab', { name: 'Recent Runs', exact: true });
         await recentTab.click();
         const rows = panel.locator('.recent-sessions-list > li');
         const running = rows.first();
         const completed = rows.nth(1);
-        await expect(running.locator('.mar-ui-tag')).toHaveAttribute('data-type', 'success');
-        await expect(completed.locator('.mar-ui-tag')).toHaveAttribute('data-type', 'info');
+        await expect(running.locator('.mar-activity-tag')).toHaveAttribute('data-type', 'success');
+        await expect(completed.locator('.mar-activity-tag')).toHaveAttribute('data-type', 'info');
 
         for (const row of [running, completed]) {
-          const status = row.locator('.mar-ui-tag');
+          const status = row.locator('.mar-activity-tag');
           const statusColor = await status.evaluate((element) => getComputedStyle(element).color);
           await expect(row).toHaveCSS('background-color', defaultBackground);
           await status.hover();
@@ -537,7 +592,7 @@ test('Activity entry distinguishes all four states and caps unread counts', asyn
     await expect(entry.locator('.activity-entry-running')).toHaveCount(running ? 1 : 0);
     await entry.click();
     await expect(
-      page.getByRole('tab', { name: count ? 'Notifications' : 'Recent Sessions', exact: true })
+      page.getByRole('tab', { name: count ? 'Notifications' : 'Recent Runs', exact: true })
     ).toHaveAttribute('aria-selected', 'true');
   }
 });
@@ -553,7 +608,7 @@ for (const width of [1280, 390]) {
       await trigger.click();
       const panel = page.locator('.workbench-activity-panel:visible');
       const tabs = panel.locator('.activity-tabs .mar-ui-tabs__header');
-      const recent = tabs.getByRole('tab', { name: 'Recent Sessions', exact: true });
+      const recent = tabs.getByRole('tab', { name: 'Recent Runs', exact: true });
       const notifications = tabs.getByRole('tab', { name: 'Notifications', exact: true });
       await expect(notifications).toHaveAttribute('aria-selected', 'true');
       const identities = await expectActivityPanels(panel, notifications);
@@ -858,14 +913,14 @@ for (const width of [1280, 390]) {
       await trigger.tap();
       await expect(panel).toHaveCount(0);
       await trigger.tap();
-      await expect(panel.getByRole('tab', { name: '最近会话', exact: true })).toHaveAttribute(
+      await expect(panel.getByRole('tab', { name: '最近运行', exact: true })).toHaveAttribute(
         'aria-selected',
         'true'
       );
       await expect(panel.locator('.activity-running-count')).toHaveText('活动任务：1');
       await expect(panel.locator('.session-state-badge')).toHaveCount(0);
       await expect(panel.locator('.recent-sessions-list > li')).toHaveCount(30);
-      const statuses = panel.locator('.recent-sessions-list .mar-ui-tag');
+      const statuses = panel.locator('.recent-sessions-list .mar-activity-tag');
       await expect(statuses.first()).toHaveText('运行中');
       await expect(statuses.first()).toHaveAttribute('data-type', 'success');
       await expect(statuses.first()).toHaveCSS('color', colors.runningText);
@@ -950,13 +1005,14 @@ for (const width of [1280, 390]) {
       await trigger.tap();
       await expect(preview).toHaveCount(0);
       const panel = page.locator('.workbench-activity-panel:visible');
-      await panel.getByRole('tab', { name: 'Recent Sessions', exact: true }).click();
+      await panel.getByRole('tab', { name: 'Recent Runs', exact: true }).click();
       await announcePreview();
       await expect(preview).toHaveCount(0);
       await expect(panel).toBeVisible();
-      await expect(
-        panel.getByRole('tab', { name: 'Recent Sessions', exact: true })
-      ).toHaveAttribute('aria-selected', 'true');
+      await expect(panel.getByRole('tab', { name: 'Recent Runs', exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
       await page.keyboard.press('Escape');
       await expect(panel).toHaveCount(0);
       if (width < 768) {

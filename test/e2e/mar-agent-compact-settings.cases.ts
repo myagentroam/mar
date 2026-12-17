@@ -821,6 +821,13 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
     (await title.boundingBox())!.x
   );
   expect((await toggle.boundingBox())!.y).toBeLessThan((await heading.boundingBox())!.y);
+  const expectInputSize = async (size: string) => {
+    await expect(box).toHaveCSS('font-size', size);
+    expect(await box.evaluate((field) => getComputedStyle(field, '::placeholder').fontSize)).toBe(
+      size
+    );
+  };
+  await expectInputSize('14px');
   await box.fill('请记住，我更喜欢 TypeScript 示例。');
   await expect(page.locator('.memory-body')).toContainText('跨平台');
   await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-personal.png') });
@@ -850,6 +857,7 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(box).toBeVisible();
   await box.click();
+  await expectInputSize('15px');
   await expect(send).toHaveCSS('width', '36px');
   await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-mobile.png') });
   // The write succeeded but the client must recover the actual switch state via GET.

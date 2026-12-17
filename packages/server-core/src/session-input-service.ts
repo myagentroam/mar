@@ -1,5 +1,5 @@
+import { prepareRunnerProfileContext } from './runner-profile-context.js';
 import { randomUUID } from 'node:crypto';
-import { publicErrorMessage } from '@myagentroam/protocol';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 import type {
   SessionRunNodeControl,
@@ -43,6 +43,7 @@ type SessionControlContext = Omit<SessionInputContext, 'workspaceId'> & {
 
 /** Server-validated caller metadata, never merged from a browser body. */
 export interface SessionExecutionOrigin {
+  readonly delegatedWork?: import('@myagentroam/protocol').DelegatedWork;
   readonly marctlOrigin?: { readonly sessionId?: string; readonly name?: string };
   readonly suppressNotifications?: boolean;
 }
@@ -101,21 +102,23 @@ function rethrowInputReceiptFailure(error: unknown): never {
     error.source === 'transport' &&
     error.code !== 'NODE_REQUEST_TIMEOUT'
   )
-    throw new NodeRequestError(
-      {
-        error: 'MESSAGE_INPUT_NOT_CONFIRMED',
-        message: publicErrorMessage('MESSAGE_INPUT_NOT_CONFIRMED'),
-        details: [error.publicMessage, error.publicDetails].filter(Boolean).join('\n'),
-        ...(error.publicParameters === undefined ? {} : { parameters: error.publicParameters })
-      },
-      error.upstreamRequestId
-    );
+    throw error.unconfirmedWrite('MESSAGE_INPUT_NOT_CONFIRMED');
   throw error;
 }
 
 /** Shared execution entry; the broker owns relay/authorization, Node owns input admission. */
 export class SessionInputService {
   constructor(private readonly options: Options) {}
+
+  profileContext({ nodeId, workspaceId, user }: SessionExecutionContext) {
+    return prepareRunnerProfileContext({
+      userId: user.userId,
+      nodeId,
+      workspaceId,
+      secrets: this.options.secrets,
+      ...(this.options.marAgentModels ? { models: this.options.marAgentModels } : {})
+    });
+  }
 
   async startSession(
     context: SessionExecutionContext,
@@ -140,7 +143,9 @@ export class SessionInputService {
             await this.prepareExecution(
               context,
               input.runner === 'mar-agent' ? input.modelId : undefined,
-              this.options.intelligentUiEnabled
+              this.options.intelligentUiEnabled,
+              true,
+              origin.delegatedWork
             )
           ),
           undefined
@@ -172,7 +177,9 @@ export class SessionInputService {
       const prepared = await this.prepareExecution(
         context,
         modelId,
-        this.options.intelligentUiEnabled
+        this.options.intelligentUiEnabled,
+        true,
+        origin.delegatedWork
       );
       if (prepared.environment?.MAR_CTL_USER_TOKEN && this.options.userCredentials) {
         // Send the usable credential with the input. Do not introduce a Node exchange or
@@ -285,7 +292,8 @@ export class SessionInputService {
     context: Omit<SessionControlContext, 'sessionId'> & { readonly sessionId?: string },
     modelId: string | undefined,
     intelligentUiEnabled?: Options['intelligentUiEnabled'],
-    connectorsEnabled = true
+    connectorsEnabled = true,
+    delegatedWork?: SessionExecutionOrigin['delegatedWork']
   ): Promise<PreparedExecution> {
     const serverUrl =
       (await this.options.marctlServerUrlForNode?.(context.nodeId)) ?? this.options.publicOrigin;
@@ -324,6 +332,7 @@ export class SessionInputService {
         intelligentUi: await intelligentUiEnabled(context.user.userId)
       };
     }
+    if (delegatedWork) resources.dispatchHints = { ...resources.dispatchHints, delegatedWork };
     return resources;
   }
 

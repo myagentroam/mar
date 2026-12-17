@@ -78,6 +78,42 @@ function setup() {
 }
 
 describe('Server automation dispatch bridge', () => {
+  it('binds the hosted gate to the dispatch socket and never requests Workspace access', async () => {
+    const f = setup();
+    const runId = randomUUID();
+    const bridge: AutomationDispatchBridge = new AutomationDispatchBridge({
+      connection: f.connection,
+      authorize: f.authorize,
+      send: f.send,
+      conversation: async (_input, authorize) => {
+        await expect(bridge.begin('node', f.socket, f.executionId)).rejects.toThrow(
+          'SCHEDULE_DISPATCH_INVALID'
+        );
+        authorize();
+        await expect(bridge.begin('node', f.replaced, f.executionId)).rejects.toThrow(
+          'SCHEDULE_DISPATCH_INVALID'
+        );
+        await bridge.begin('node', f.socket, f.executionId);
+        return { state: 'SUBMITTED', executionId: f.executionId, runId, sessionId: 'chat' };
+      }
+    });
+    await expect(
+      bridge.dispatch({
+        ...f.input,
+        claim: {
+          ...f.input.claim,
+          task: {
+            ...f.input.claim.task,
+            sessionId: 'chat',
+            conversation: { id: 'chat', templateId: 'template' }
+          }
+        }
+      })
+    ).resolves.toEqual({ sessionId: 'chat', runId });
+    expect(f.begin).toHaveBeenCalledTimes(1);
+    expect(f.send).not.toHaveBeenCalled();
+    expect(f.authorize).not.toHaveBeenCalled();
+  });
   it('never prepares a different session or a dispatch from a replacement connection', async () => {
     const f = setup();
     const dispatch = f.bridge.dispatch(f.input);

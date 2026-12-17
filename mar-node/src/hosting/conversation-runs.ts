@@ -1,6 +1,9 @@
+import { acquireSandboxMarpa } from '../service/sandbox-marpa.js';
 import { acquireSandboxGit } from '../service/sandbox-git.js';
 import { parseSecretEnvironment } from '../mcp/secret-environment.js';
 import { openRegularFile } from './conversation-file-identity.js';
+import { TextDeltaBuffer } from '../service/text-delta-buffer.js';
+import { isPlainRecord } from '../util/records.js';
 import { readBoundedFileBytes } from '../util/bounded-file-read.js';
 import {
   isRunnerImageMime,
@@ -11,7 +14,10 @@ import { hostedPackages } from '../runner/mar-agent/runtime-packages.js';
 import { mkdir } from 'node:fs/promises';
 import { readConversationPreferences } from './conversation-preferences.js';
 import { AgentError } from '@myagentroam/agent';
-import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
+import {
+  personalAgentReadOnly,
+  type MarAgentRuntimeModelConfiguration
+} from '@myagentroam/protocol';
 import {
   marAgentGeneratedImagesDirectory,
   conversationGeneratedImagesDisplayDirectory
@@ -39,6 +45,8 @@ import {
 import type { ConversationUploads } from './conversation-uploads.js';
 import {
   conversationRuntimeSummarySchema,
+  serializeComposerTag,
+  type ConversationAutomation,
   type ConversationActivity,
   type ConversationManifest,
   type ConversationRuntimeSummary
@@ -54,28 +62,19 @@ import type {
   ConversationRuntimeRunInput
 } from './runtime-contracts.js';
 
+/** Keep startup events private until the run has been admitted. */
 class HostedRunEvents {
   private accepted = false;
   private readonly pending: ConversationRuntimeEvent[] = [];
-  constructor(
-    private readonly conversationId: string,
-    private readonly watch: ConversationWatch
-  ) {}
+  constructor(private readonly deliver: (event: ConversationRuntimeEvent) => void) {}
   readonly emit = (event: ConversationRuntimeEvent): void => {
-    if (this.accepted) this.publish(event);
+    if (this.accepted) this.deliver(event);
     else this.pending.push(event);
   };
   accept(): void {
     this.accepted = true;
-    for (const event of this.pending) this.publish(event);
+    for (const event of this.pending) this.deliver(event);
     this.pending.length = 0;
-  }
-  private publish(event: ConversationRuntimeEvent): void {
-    this.watch.publishEvent(this.conversationId, {
-      conversationId: this.conversationId,
-      kind: 'runtime',
-      runtimeEvent: event
-    });
   }
 }
 
@@ -85,6 +84,9 @@ export type HostedProcessResources = Pick<
 >;
 
 interface HostedRunAdmission {
+  readonly workWake?: import('@myagentroam/protocol').WorkWake;
+  readonly personalAgentRevision: number | undefined;
+  readonly automation?: ConversationAutomation;
   readonly consumedMemoryVersion?: number;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
 
@@ -96,7 +98,18 @@ interface HostedRunAdmission {
   readonly events: HostedRunEvents;
 }
 
+export type ConversationScheduling = Pick<
+  import('../application/automation-execution-admission.js').AutomationExecutionAdmission,
+  'beginConversation' | 'observeConversation'
+> & { wake(): void; supportsAutomation(): boolean; supportsNotification(): boolean };
 interface ConversationRunsOptions {
+  readonly notify?:
+    import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
+  readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay | undefined;
+  readonly automationTool?:
+    | import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool
+    | undefined;
+  readonly scheduling?: ConversationScheduling | undefined;
   readonly onHistoryPruned: (conversationId: string) => void;
   readonly recentRuns?: Pick<
     import('../service/recent-run-projection-service.js').RecentRunProjectionService,
@@ -147,13 +160,45 @@ export class ConversationRuns {
     this.activities.delete(id);
   }
 
+  private readonly text = new TextDeltaBuffer<
+    ConversationRuntimeEvent & { payload: Record<string, unknown> }
+  >(
+    (a, b) =>
+      a.executionId === b.executionId &&
+      a.turnId === b.turnId &&
+      a.payload.itemId === b.payload.itemId &&
+      a.payload.phase === b.payload.phase,
+    (conversationId, event, text) =>
+      this.publishRuntimeEvent(conversationId, { ...event, payload: { ...event.payload, text } })
+  );
+
+  flushPendingText(conversationId: string): void {
+    this.text.flush(conversationId);
+  }
+
   runtimeEvents(conversationId: string): HostedRunEvents {
-    return new HostedRunEvents(conversationId, this.options.conversationWatch);
+    return new HostedRunEvents((event) => {
+      const { payload } = event;
+      if (event.kind === 'DELTA' && isPlainRecord(payload) && typeof payload.text === 'string') {
+        this.text.enqueue(conversationId, { ...event, payload }, payload.text);
+        return;
+      }
+      this.text.flush(conversationId);
+      this.publishRuntimeEvent(conversationId, event);
+    });
+  }
+
+  private publishRuntimeEvent(conversationId: string, event: ConversationRuntimeEvent): void {
+    this.options.conversationWatch.publishEvent(conversationId, {
+      conversationId,
+      kind: 'runtime',
+      runtimeEvent: event
+    });
   }
 
   adopt(input: HostedRunAdmission): void {
     const { conversation, handle, userId } = input;
-    this.accept(conversation.id, handle);
+    this.accept(conversation.id, handle, input.personalAgentRevision, input.workWake);
     this.options.conversationWatch.publishEvent(conversation.id, {
       conversationId: conversation.id,
       kind: 'run',
@@ -174,7 +219,9 @@ export class ConversationRuns {
       .catch(() => undefined);
     const settlement = Promise.resolve().then(async () => {
       try {
-        const completion = await input.settlementResult;
+        const completion = await input.settlementResult.finally(() =>
+          this.text.flush(conversation.id)
+        );
         await this.waitForNativeAdmission(handle);
         const memory = [
           ...(input.memory
@@ -194,13 +241,15 @@ export class ConversationRuns {
           handle.run,
           completion,
           unprojectedTitle,
-          memory
+          memory,
+          input.automation
         );
         await this.pruneSessionHistory(input, memory.length);
       } catch {
         // Settlement failures must not leave the conversation permanently busy.
       } finally {
         this.release(conversation.id, handle, settlement);
+        this.options.scheduling?.wake();
         // Include Watches opened during bookkeeping. Only after release do both the
         // activity and the current Run reflect settlement in a fresh snapshot.
         void this.options.conversationWatch.refreshReadySnapshots(conversation.id, handle.run.id);
@@ -212,6 +261,9 @@ export class ConversationRuns {
 
   async startMessage(
     payload: {
+      readonly automation?: ConversationAutomation;
+      readonly workWake?: import('@myagentroam/protocol').WorkWake;
+      readonly personalAgentRevision?: number;
       readonly consumedMemoryVersion?: number;
       readonly userId: number;
       readonly models?: unknown;
@@ -257,7 +309,7 @@ export class ConversationRuns {
           targetVersionId,
           conversation.templateId
         );
-        selected = selectModel(version, models, input.modelId);
+        selected = selectModel(version, models, input.modelId, conversation.modelId);
         this.options.templates.pathMounts(paths, version, scratch);
         this.options.templates.processExecutor(paths, version, scratch);
         upgrade = { previousVersionId, targetVersionId };
@@ -303,7 +355,9 @@ export class ConversationRuns {
       attachments,
       selected.inputCapabilities.includes('IMAGE')
     );
-    const prompt = attachmentPrompt(steerPrompt ?? input.prompt, attachments);
+    const prompt = payload.automation
+      ? serializeComposerTag('mar_automation', { objective: input.prompt })
+      : attachmentPrompt(steerPrompt ?? input.prompt, attachments);
     const generatedImagesDirectory = marAgentGeneratedImagesDirectory(
       paths.homeDirectory,
       conversation.sessionId
@@ -323,6 +377,7 @@ export class ConversationRuns {
       generatedImagesLogicalPath
     );
     const runtimeEvents = this.runtimeEvents(conversation.id);
+    let marpa: Awaited<ReturnType<typeof acquireSandboxMarpa>> | undefined;
     let handle: ConversationRuntimeHandle;
     let restoreQuota: (() => Promise<void>) | undefined;
     const startup: StartingRun = { controller: new AbortController() };
@@ -336,11 +391,68 @@ export class ConversationRuns {
             environment,
             paths.temporaryRootDirectory
           );
+    const releaseResources = async () => {
+      await Promise.all([git?.close(), marpa?.close()]);
+    };
     try {
+      const { personalAgentRevision: revision } = payload;
+      const { personalAgentTool, automationTool, notify, scheduling } = this.options;
+      if (revision && personalAgentTool && payload.workWake?.kind !== 'review') {
+        marpa = await acquireSandboxMarpa(paths.temporaryRootDirectory, (command, signal) => {
+          if (payload.automation && !personalAgentReadOnly(command))
+            throw new AgentError(
+              'RESOURCE_ACCESS_DENIED',
+              'Scheduled runs can only read work data.'
+            );
+          return personalAgentTool(
+            {
+              userId: payload.userId,
+              conversationId: conversation.id,
+              source: payload.workWake ? 'APPROVAL' : payload.automation ? 'SCHEDULED' : 'MANUAL',
+              messageId: input.clientMessageId,
+              ...(payload.workWake ? { wake: payload.workWake } : {}),
+              revision,
+              command
+            },
+            signal
+          );
+        });
+      }
       // Preparation can yield to deletion; check once after all resources are ready.
       if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
       assertRuntimeAdmission();
       const runInput: ConversationRuntimeRunInput = {
+        ...(marpa ? { marpa: true } : {}),
+        ...(payload.workWake ? { workWake: payload.workWake } : {}),
+        ...(!payload.workWake && notify && scheduling?.supportsNotification()
+          ? {
+              notify: (request) =>
+                notify({
+                  ...request,
+                  userId: payload.userId,
+                  conversationId: conversation.id,
+                  templateId: conversation.templateId,
+                  source: payload.automation ? 'SCHEDULED' : 'MANUAL'
+                })
+            }
+          : {}),
+        ...(!payload.workWake &&
+        !payload.automation &&
+        scheduling?.supportsAutomation() &&
+        automationTool
+          ? {
+              automationTool: (command, signal) =>
+                automationTool(
+                  {
+                    userId: payload.userId,
+                    conversationId: conversation.id,
+                    templateId: conversation.templateId,
+                    command
+                  },
+                  signal
+                )
+            }
+          : {}),
         executionEnvironment: git?.environment ?? environment,
         ...(payload.usageGrant === undefined || this.options.modelUsage === undefined
           ? {}
@@ -349,11 +461,11 @@ export class ConversationRuns {
         signal: startup.controller.signal,
         sessionId: conversation.sessionId,
         clientMessageId: input.clientMessageId,
-        userPrompt: input.prompt,
+        userPrompt: payload.automation ? prompt : input.prompt,
         prompt,
         attachmentIds: input.attachmentIds,
         ...sources,
-        access: 'full-access',
+        access: 'auto',
         modelId: selected.id,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
         models: networkModels(allowedModels(version, models), version.draft.networkMode),
@@ -376,6 +488,7 @@ export class ConversationRuns {
         homeDirectory: paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,
         temporaryDirectory: scratch.temporaryDirectory,
+        sourceWorkspacePath: version.sourceWorkspacePath,
         pathMounts: [...pathMounts, ...connectorMounts],
         processExecutor: this.options.templates.processExecutor(
           paths,
@@ -385,9 +498,15 @@ export class ConversationRuns {
           generatedImagesLogicalPath,
           connectorMounts,
           packageRuntime,
-          git?.profile
+          [git, marpa].flatMap((lease) => (lease ? [lease.profile] : []))
         ),
         webAccess: version.draft.networkMode !== 'NONE',
+        onApproval: (runId, id) =>
+          this.publishNotification(payload.userId, conversation, runId, this.options.now(), {
+            kind: 'APPROVAL_REQUIRED',
+            attentionId: id,
+            notificationId: `approval:${this.options.nodeId()}:${conversation.id}:${runId}:${id}`
+          }),
         onEvent: runtimeEvents.emit
       };
       // Enforce reductions before the SDK can write. Increases wait for acceptance so a
@@ -404,13 +523,25 @@ export class ConversationRuns {
         if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
         assertRuntimeAdmission();
       }
+      let reserveExecution: (() => void) | undefined;
+      if (payload.automation) {
+        if (!this.options.scheduling) throw new Error('CAPABILITY_UNAVAILABLE');
+        reserveExecution = await this.options.scheduling.beginConversation(
+          payload.automation.executionId,
+          startup.controller.signal
+        );
+        if (this.closed) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+        assertRuntimeAdmission();
+      }
       // Stop can arrive as soon as the activity is published, before the SDK owns an Execution.
       this.startingRuns.set(conversation.id, startup);
       this.publishActivity(payload.userId, conversation, 'RUNNING', this.options.now());
-      handle = await this.options.runtime.startRun(runInput);
+      handle = await this.options.runtime.startRun(
+        reserveExecution ? { ...runInput, reserveExecution } : runInput
+      );
       startup.handle = handle;
     } catch (error) {
-      await git?.close();
+      await releaseResources();
       if (this.startingRuns.delete(conversation.id))
         this.publishActivity(payload.userId, conversation, 'IDLE', this.options.now());
       await restoreQuota?.();
@@ -434,7 +565,7 @@ export class ConversationRuns {
         status: 'FAILED' as const,
         completedAt: this.options.now()
       }))
-      .finally(git?.close);
+      .finally(releaseResources);
     let accepted: {
       readonly conversation: ConversationManifest;
     };
@@ -520,7 +651,18 @@ export class ConversationRuns {
         }
       });
     this.projectActiveRun(payload.userId, conversation.id, handle, input.prompt);
+    if (payload.automation)
+      this.options.scheduling!.observeConversation(
+        payload.automation.executionId,
+        payload.userId,
+        conversation.id,
+        handle.run.id,
+        startedAt
+      );
     this.adopt({
+      personalAgentRevision: payload.personalAgentRevision,
+      ...(payload.workWake ? { workWake: payload.workWake } : {}),
+      ...(payload.automation ? { automation: payload.automation } : {}),
       ...(payload.consumedMemoryVersion !== undefined
         ? { consumedMemoryVersion: payload.consumedMemoryVersion }
         : {}),
@@ -582,7 +724,10 @@ export class ConversationRuns {
 
   private readonly pendingMessages = new Map<string, Promise<unknown>>();
   private readonly startingRuns = new Map<string, StartingRun>();
-  private readonly activeRuns = new Map<string, ConversationRuntimeHandle>();
+  private readonly activeRuns = new Map<
+    string,
+    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision' | 'workWake'>
+  >();
   private readonly settlements = new Map<string, Promise<void>>();
   private readonly nativeAdmissions = new Map<ConversationRuntimeHandle, Promise<void>>();
   private readonly expectedInterruptions = new Map<string, InterruptionCause>();
@@ -625,6 +770,8 @@ export class ConversationRuns {
 
   async replaceMessage(
     payload: {
+      readonly workWake?: import('@myagentroam/protocol').WorkWake;
+      readonly personalAgentRevision?: number;
       readonly memory?: import('@myagentroam/protocol').PreparedMemory;
       readonly userId: number;
       readonly runtimeScopeId?: string;
@@ -640,11 +787,20 @@ export class ConversationRuns {
     conversation: ConversationManifest,
     start: (steerPrompt?: string) => Promise<unknown>
   ): Promise<unknown> {
-    const handle = this.current(conversation.id);
-    if (handle === undefined) {
+    const active = this.activeRuns.get(conversation.id);
+    if (active === undefined) {
       if (this.settlement(conversation.id)) throw new Error('CONVERSATION_RUN_ACTIVE');
       return start();
     }
+    // A native steer inherits the original tool snapshot and shares its transcript.
+    // A role switch must neither append to that Run nor silently cancel it.
+    if (
+      active.workWake ||
+      payload.workWake ||
+      active.personalAgentRevision !== payload.personalAgentRevision
+    )
+      throw new Error('CONVERSATION_RUN_ACTIVE');
+    const { handle } = active;
     const steerPrompt = steerComposerMessage(input.prompt);
     if (handle.steer) {
       const barrier = Promise.withResolvers<void>();
@@ -753,7 +909,7 @@ export class ConversationRuns {
   }
 
   current(conversationId: string): ConversationRuntimeHandle | undefined {
-    return this.activeRuns.get(conversationId);
+    return this.activeRuns.get(conversationId)?.handle;
   }
 
   settlement(conversationId: string): Promise<void> | undefined {
@@ -790,8 +946,17 @@ export class ConversationRuns {
     await Promise.allSettled(pending);
   }
 
-  accept(conversationId: string, handle: ConversationRuntimeHandle): void {
-    this.activeRuns.set(conversationId, handle);
+  accept(
+    conversationId: string,
+    handle: ConversationRuntimeHandle,
+    personalAgentRevision?: number,
+    workWake?: import('@myagentroam/protocol').WorkWake
+  ): void {
+    this.activeRuns.set(conversationId, {
+      handle,
+      personalAgentRevision,
+      ...(workWake ? { workWake } : {})
+    });
   }
 
   trackSettlement(conversationId: string, settlement: Promise<void>): void {
@@ -818,7 +983,7 @@ export class ConversationRuns {
     this.clearInterruption(conversationId, handle.run.id);
     if (this.settlements.get(conversationId) === settlement)
       this.settlements.delete(conversationId);
-    if (this.activeRuns.get(conversationId) === handle) this.activeRuns.delete(conversationId);
+    if (this.current(conversationId) === handle) this.activeRuns.delete(conversationId);
   }
 
   markInterruption(
@@ -874,7 +1039,8 @@ export class ConversationRuns {
   }
 
   cancelAll(cancelled: Set<ConversationRuntimeHandle>, errors: unknown[]): void {
-    const handles = new Map(this.activeRuns);
+    const handles = new Map<string, ConversationRuntimeHandle>();
+    for (const [id, active] of this.activeRuns) handles.set(id, active.handle);
     for (const [conversationId, startup] of this.startingRuns) {
       if (startup.handle === undefined) abortStartup(startup);
       else handles.set(conversationId, startup.handle);
@@ -914,7 +1080,8 @@ export class ConversationRuns {
       readonly completedAt: number;
     },
     unprojectedTitle: Promise<string | undefined> | undefined,
-    memory: readonly import('@myagentroam/protocol').MemoryReady['memory'][] = []
+    memory: readonly import('@myagentroam/protocol').MemoryReady['memory'][] = [],
+    automation?: ConversationAutomation
   ): Promise<void> {
     const expectedInterruption = this.expectedInterruptions.get(`${conversationId}\0${run.id}`);
     let conversation: ConversationManifest | undefined;
@@ -968,13 +1135,25 @@ export class ConversationRuns {
         } catch {
           // The conversation may have been deleted while the Run was settling.
         }
+      if (automation)
+        this.options.scheduling!.observeConversation(
+          automation.executionId,
+          userId,
+          conversationId,
+          run.id,
+          completion.completedAt,
+          completion.status
+        );
       // Directory, file or memory bookkeeping failures must not suppress the
       // independent terminal notification for an already settled execution.
       if (conversation !== undefined) {
         this.publishActivity(userId, conversation, 'IDLE', completion.completedAt);
         const userStop =
           completion.status === 'INTERRUPTED' && expectedInterruption === 'interrupt';
-        if (completion.status !== 'INTERRUPTED' || expectedInterruption === undefined)
+        if (
+          automation?.notifyOnTerminal !== false &&
+          (completion.status !== 'INTERRUPTED' || expectedInterruption === undefined)
+        )
           this.publishTerminalNotification(userId, conversation, run.id, completion);
         this.options.recentRuns?.projectConversation({
           userId,
@@ -1078,6 +1257,21 @@ export class ConversationRuns {
       readonly completedAt: number;
     }
   ): void {
+    this.publishNotification(userId, conversation, runId, completion.completedAt, {
+      kind: 'RUN_TERMINAL',
+      outcome: completion.status,
+      notificationId: `run:${this.options.nodeId()}:${conversation.id}:${runId}`
+    });
+  }
+  private publishNotification(
+    userId: number,
+    conversation: ConversationManifest,
+    runId: string,
+    occurredAt: number,
+    detail: { notificationId: string } & (
+      { kind: 'RUN_TERMINAL'; outcome: string } | { kind: 'APPROVAL_REQUIRED'; attentionId: string }
+    )
+  ) {
     this.options.publishWorkbenchEvent({
       kind: 'notification',
       event: {
@@ -1090,12 +1284,10 @@ export class ConversationRuns {
           templateId: conversation.templateId,
           conversationId: conversation.id,
           runId,
-          notificationId: `run:${this.options.nodeId()}:${conversation.id}:${runId}`,
-          kind: 'RUN_TERMINAL',
-          outcome: completion.status,
-          occurredAt: completion.completedAt
+          ...detail,
+          occurredAt
         },
-        createdAt: completion.completedAt
+        createdAt: occurredAt
       }
     });
   }

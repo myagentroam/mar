@@ -8,9 +8,9 @@ export const notificationsEnUS = {
   workbenchNotificationCenter: {
     showFullText: 'Show full text',
     collapseText: 'Collapse',
-    recentSessions: 'Recent Sessions',
-    recentSessionsShortcut: 'Recent Sessions (Ctrl/Cmd+Shift+E)',
-    noRecentSessions: 'No recent sessions',
+    recentSessions: 'Recent Runs',
+    recentSessionsShortcut: 'Recent Runs (Ctrl/Cmd+Shift+E)',
+    noRecentSessions: 'No recent runs',
     recentSessionsCount: '{count} active sessions',
     webPush: {
       title: 'Offline Push',
@@ -56,15 +56,19 @@ export const notificationsEnUS = {
       unsupported: 'This browser does not support system notifications with a Service Worker.',
       unavailable: 'System notifications are unavailable. Reload the page and try again.'
     },
+    workSource: 'Work',
+    chatSource: 'Chat',
+    completedToday: 'Today {time}',
     recentConversationTitle: 'Chat: {title}',
     recentRunTitle: '{value0}: {value1}',
-    runningElapsed: 'Running for {duration} started {startedAt}',
+    runningElapsed: 'Running for {duration} · Started {startedAt}',
     runAttention: {
       approval: 'Approval',
       userInput: 'Answer',
       both: 'Pending'
     },
     notificationLabel: {
+      notice: 'Notification',
       approval: 'Approval',
       userInput: 'Question',
       reviewRequested: 'Attention',

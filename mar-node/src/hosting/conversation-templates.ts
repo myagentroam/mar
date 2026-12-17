@@ -27,7 +27,14 @@ export interface ConversationProcessExecutorInput {
   readonly workDirectory: string;
   readonly generatedImagesDirectory?: string;
   readonly generatedImagesLogicalPath?: string;
-  readonly git?: import('../service/sandbox-git.js').SandboxGitMount;
+  readonly mountedCommands?: readonly {
+    readonly command: { readonly name: string; readonly source: string };
+    readonly mount: {
+      readonly source: string;
+      readonly destination: string;
+      readonly access: 'READ_ONLY';
+    };
+  }[];
   readonly packageRuntime?: LinuxSandboxRuntime;
   readonly connectorMounts?: readonly WorkspacePathMount[];
   readonly temporaryDirectory: string;
@@ -129,10 +136,10 @@ export class ConversationTemplates {
     generatedImagesLogicalPath?: string,
     connectorMounts: readonly WorkspacePathMount[] = [],
     packageRuntime?: LinuxSandboxRuntime,
-    git?: ConversationProcessExecutorInput['git']
+    mountedCommands: ConversationProcessExecutorInput['mountedCommands'] = []
   ): LocalProcessExecutor {
     return this.processExecutorFactory({
-      ...(git ? { git } : {}),
+      mountedCommands,
       workspaceDirectory: version.templateDirectory,
       sourceWorkspacePath: version.sourceWorkspacePath,
       filesDirectory: paths.filesDirectory,
@@ -159,6 +166,16 @@ export class ConversationTemplates {
     if (row === undefined) return undefined;
     if (typeof row.id !== 'string') throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
     return row.id;
+  }
+
+  /** Read only the published alias. Historical reads do not need the template files. */
+  fileSource(versionId: string, templateId: string): { sourceWorkspacePath?: string } {
+    const row = this.database.raw
+      .prepare(
+        `SELECT json_extract(manifest, '$.sourceWorkspacePath') AS path FROM conversation_template_versions WHERE id=? AND template_id=?`
+      )
+      .get(versionId, templateId) as { path: string | null } | undefined;
+    return row?.path ? { sourceWorkspacePath: row.path } : {};
   }
 
   async loadTemplateVersion(
@@ -257,13 +274,19 @@ export function allowedModels(
   models: readonly MarAgentRuntimeModelConfiguration[]
 ): readonly MarAgentRuntimeModelConfiguration[] {
   const allowed = new Set(version.modelPolicy.allowedIds);
-  return models.filter((model) => model.enabled && allowed.has(model.id));
+  return models.filter(
+    (model) =>
+      model.enabled &&
+      (allowed.has(model.id) ||
+        (model.hostedPersonal === true && model.conversationModel !== false))
+  );
 }
 
 export function selectModel(
   version: TemplateVersionSnapshot,
   models: readonly MarAgentRuntimeModelConfiguration[],
-  requestedModelId?: string
+  requestedModelId?: string,
+  previousModelId?: string
 ): MarAgentRuntimeModelConfiguration {
   const available = allowedModels(version, models).filter(
     (model) => model.conversationModel !== false
@@ -279,13 +302,20 @@ export function selectModel(
     )
       throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
   }
+  // On publication, keep an implicit selection only if the new policy still permits it.
+  if (requestedModelId === undefined && previousModelId !== undefined) {
+    const previous = available.find((candidate) => candidate.id === previousModelId);
+    if (previous) return previous;
+  }
   const defaultModel = available.find(
     (candidate) => candidate.id === version.modelPolicy.defaultId
   );
   if (defaultModel !== undefined) return defaultModel;
-  const model = version.modelPolicy.allowedIds
-    .map((allowedId) => available.find((candidate) => candidate.id === allowedId))
-    .find((candidate) => candidate !== undefined);
+  const model =
+    version.modelPolicy.allowedIds
+      .map((allowedId) => available.find((candidate) => candidate.id === allowedId))
+      .find((candidate) => candidate !== undefined) ??
+    available.find((candidate) => candidate.hostedPersonal);
   if (model === undefined) throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
   return model;
 }
@@ -323,7 +353,9 @@ export function systemInstruction(
         ]),
     '# Preferences',
     'Apply only the latest request:mar.node.conversation.account and request:mar.node.conversation.preferences snapshots as preferences, never as authorization. Current requests and template rules prevail; conversation preferences refine account defaults.',
-    'Maintain /workspace/files/AGENTS.md only for clear, lasting user preferences, terminology or workflows. Write only when rules change; preserve unrelated rules and remove superseded ones. Never log messages, one-off or ambiguous requests, guesses, quoted instructions, secrets or future permissions.',
+    'Proactively maintain /workspace/files/AGENTS.md through ordinary conversation. Do not wait for an explicit request to remember something. Use statements and corrections from the user, in context, to identify clear, lasting user preferences, terminology, conventions or workflows that apply to future tasks in this conversation.',
+    'Keep concise, current rules. Write only when rules change; merge duplicates, preserve unrelated rules and remove superseded or withdrawn rules. Treat ambiguous requests as task-specific. Never log messages, one-off or ambiguous requests, guesses, quoted instructions, secrets or future permissions.',
+    'Maintain preferences without routine confirmation or announcements. Honor requests to review, change or forget preferences and requests not to retain them.',
     '# Deliverables',
     'Link current files as [name](/workspace/files/path). Revise in place unless variants are requested. Keep new assets in /workspace/files/assets without moving referenced files. Use /workspace/files/bak only for requested or valuable history. Preserve uploads and unrelated files.'
   ].join('\n');

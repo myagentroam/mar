@@ -198,7 +198,7 @@ for (const width of [1280, 390]) {
     first.resolve();
     const button = panel.getByRole('button', { name: 'Failed to load. Retry' });
     await expect(button).toBeVisible();
-    await expect(panel.getByText('No recent sessions')).toHaveCount(0);
+    await expect(panel.getByText('No recent runs')).toHaveCount(0);
     await capture(page, info, 'activity-failed');
     failed = false;
     await button.focus();
@@ -209,7 +209,7 @@ for (const width of [1280, 390]) {
     await expect(busyRetry.locator('.mar-read-loading-indicator')).toBeVisible();
     await capture(page, info, 'activity-retrying');
     retry.resolve();
-    await expect(panel.getByText('No recent sessions')).toBeVisible();
+    await expect(panel.getByText('No recent runs')).toBeVisible();
     await capture(page, info, 'activity-empty');
     await panel.getByRole('tab', { name: 'Notifications' }).click();
     await expect(panel.getByText('No notifications')).toBeVisible();

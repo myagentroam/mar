@@ -29,7 +29,7 @@ export function createConversationFileService(options: {
   ) => Promise<void>;
   readonly requireContext: () => FileTarget;
   readonly templateChanging: () => boolean;
-  readonly removeFile: (target: FileTarget, fileId: string) => void;
+  readonly removeFile: (target: FileTarget, file: ConversationFileProjection) => void;
   readonly acceptFile: (target: FileTarget, file: ConversationFileProjection) => void;
 }) {
   let uploads = new AbortController();
@@ -50,15 +50,19 @@ export function createConversationFileService(options: {
       throw responseInvalid();
     return parsed.data.files;
   }
-  async function deleteFile(fileId: string): Promise<ConversationFileDeleteResult> {
+  async function deleteFile(
+    file: ConversationFileProjection
+  ): Promise<ConversationFileDeleteResult> {
+    const { id: fileId, deleteRevision } = file;
     const context = options.requireContext();
     if (options.templateChanging()) throw new Error('CONVERSATION_STATE_INVALID');
+    if (!deleteRevision) throw new Error('CONVERSATION_FILE_CONFLICT');
     const parsed = conversationFileDeleteResultSchema.safeParse(
       await options.request<unknown>(
         `${conversationBasePath(context)}/files/${encodeURIComponent(fileId)}`,
         {
           method: 'DELETE',
-          body: '{}'
+          body: JSON.stringify({ expectedRevision: deleteRevision })
         }
       )
     );
@@ -68,7 +72,7 @@ export function createConversationFileService(options: {
       parsed.data.files.some((file) => file.conversationId !== context.conversationId)
     )
       throw responseInvalid();
-    options.removeFile(context, fileId);
+    options.removeFile(context, file);
     return parsed.data;
   }
 

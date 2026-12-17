@@ -27,6 +27,7 @@ export function matchesFileRevision(
     latest?.id === file.id &&
     latest.conversationId === file.conversationId &&
     latest.relativePath === file.relativePath &&
+    latest.deleteRevision === file.deleteRevision &&
     latest.updatedAt === file.updatedAt &&
     latest.size === file.size
   );

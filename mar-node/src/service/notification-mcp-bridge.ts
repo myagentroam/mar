@@ -1,13 +1,10 @@
+import { notificationToolDescription, notificationToolInput } from './builtin-tool-contracts.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { BuiltinMcpEndpoint, mcpResult } from '../mcp/builtin-endpoint.js';
 import { NODE_MCP } from '../mcp/naming.js';
 import { McpCapabilityToken } from '../mcp/capability-token.js';
 import {
-  agentNotificationLabelSchema,
-  notificationMessageMaxLength,
-  notificationTitleMaxLength,
-  notificationTitlePattern,
   notificationChannelsRequestSchema,
   notificationChannelsApiVersion,
   type NotificationChannelsRequest,
@@ -24,11 +21,6 @@ const capabilitySchema = z.object({
   source: z.enum(['MANUAL', 'SCHEDULED'])
 });
 
-const notificationToolInput = z.strictObject({
-  title: z.string().max(notificationTitleMaxLength).regex(notificationTitlePattern).optional(),
-  message: z.string().min(1).max(notificationMessageMaxLength),
-  label: z.enum(agentNotificationLabelSchema.options).optional()
-});
 type Capability = z.infer<typeof capabilitySchema>;
 
 interface CurrentCapability extends Capability {
@@ -47,10 +39,7 @@ export class NotificationMcpBridge {
       server.registerTool(
         NODE_MCP.notification.tools.send,
         {
-          description:
-            'Submit a workbench notification to the initiating account. ' +
-            'Send a notification only when the user explicitly requests one or when their timely attention or action is needed. ' +
-            'On Servers that support labels, optionally label it review_requested or urgent. The Server applies that account’s offline notification preferences. The response only confirms in-app submission, not external delivery. Do not include secrets or retry after an uncertain submission.',
+          description: notificationToolDescription,
           inputSchema: notificationToolInput
         },
         (args) => this.send(context().claims, args)

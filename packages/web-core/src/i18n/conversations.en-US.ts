@@ -1,5 +1,7 @@
 export const conversationsEnUS = {
   errors: {
+    PERSONAL_AGENT_REVISION_CONFLICT:
+      'Your Personal Agent changed elsewhere. Refresh and try again.',
     CONVERSATION_HOSTING_STORAGE_FULL:
       'The hosting Node filesystem is at least 95% full. Delete or move data before creating another conversation.',
     CONVERSATION_HOSTING_STORAGE_UNAVAILABLE:
@@ -9,6 +11,16 @@ export const conversationsEnUS = {
     workingElapsed: 'Working · {duration}'
   },
   conversations: {
+    assistant: 'Personal Agent',
+    assistantUnavailable: 'Unavailable',
+    setAssistant: 'Set as Personal Agent',
+    unsetAssistant: 'Remove Personal Agent',
+    setAssistantConfirm:
+      'This chat will appear above projects. Within your permissions, the assistant can inspect, assign and follow work, approve other agents’ actions, run commands and transfer files on authorized Nodes. Content may reach the selected model but is excluded from personal memory.',
+    replaceAssistantConfirm:
+      'The previous assistant becomes a regular chat. Its follow-ups expire, but delegated work continues. Within your permissions, the assistant can inspect, assign and follow work, approve other agents’ actions, run commands and transfer files on authorized Nodes. Content may reach the selected model but is excluded from personal memory.',
+    unsetAssistantConfirm:
+      'This becomes a regular chat. Pending follow-ups expire, but delegated work continues. Past actions are not undone. New messages follow your memory settings.',
     switchTemplate: 'Switch environment',
     templateSwitchTitle: 'Switch environment?',
     templateSwitchConfirmation:
@@ -173,6 +185,8 @@ export const conversationsEnUS = {
     retryAttachment: 'Retry',
     retryAttachmentNamed: 'Upload attachment “{name}” again',
     removeAttachment: 'Remove attachment “{name}”',
+    personalModels: 'Personal models',
+    organizationModels: 'Organization models',
     model: 'Model',
     modelUnavailable: 'The current environment has no available models; sending is disabled.',
     modelOptionsRetry: 'Could not load models. Retry',

@@ -1,3 +1,4 @@
+import { personalAgentListSchema, personalAgentViewSchema } from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
 import { NodeConnector } from '../../src/connector.js';
@@ -62,6 +63,22 @@ function fixture(start = true, initiatedByUserId?: number) {
 }
 
 describe('bounded marctl Session views', () => {
+  it('keeps public catalog and session projections intact across the Personal Agent relay', () => {
+    const { session, runtime, run, detail, summary, emit } = fixture();
+    emit('message', 'assistant_message', 'COMPLETED', { text: 'Working' });
+    emit('tool', 'tool_call', 'IN_PROGRESS', { toolName: 'read', input: { path: 'internal' } });
+    runtime.createApproval({
+      runId: run.id,
+      approvalId: 'a',
+      expiresAt: 100000,
+      payload: { toolName: 'write', input: 'private' }
+    });
+    const list = { view: 'marctl', sessions: [summary()], nextCursor: null };
+    const view = { view: 'marctl', workspaceId: session.workspaceId, session: detail() };
+    expect(personalAgentListSchema.parse(list)).toEqual(list);
+    expect(personalAgentViewSchema.parse(view)).toEqual(view);
+    expect(JSON.stringify(view)).not.toContain('private');
+  });
   it('projects status without reading message or command bodies', () => {
     const { runtime, session, emit } = fixture();
     const message = { text: 'Public progress' };

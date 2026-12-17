@@ -314,6 +314,11 @@ test('Hosted first send locks the simplified template selector while creating an
     reasoningEffort: 'low',
     attachmentIds: ['original-file']
   });
+  await expect(page.locator('.conversation-create-panel')).toHaveCount(0);
+  await page.locator('.conversation-ungrouped-group .conversation-section-add').click();
+  await expect(
+    page.locator('.conversation-create-panel .conversation-model-slot [role="combobox"]')
+  ).toHaveText('Model Low');
 });
 
 test('Hosted first send retains attachment bytes after initial Watch failure and explicit recovery retry', async ({
@@ -336,6 +341,13 @@ test('Hosted first send retains attachment bytes after initial Watch failure and
   );
   await expect(f.send).toBeEnabled();
   expect(f.messages()).toHaveLength(0);
+  const model = page.locator(
+    '.conversation-create-panel .conversation-model-slot [role="combobox"]'
+  );
+  await expect(model).toHaveText('Model High');
+  await model.click();
+  await page.getByRole('option', { name: 'Low', exact: true }).click();
+  await expect(model).toHaveText('Model Low');
   await f.send.click();
   await expect.poll(() => f.messages().length).toBe(1);
   const writes = f.writes();
@@ -350,9 +362,12 @@ test('Hosted first send retains attachment bytes after initial Watch failure and
   expect(f.uploadedBytes().toString()).toBe('Original attachment bytes');
   expect(f.messages()[0]!.body).toMatchObject({
     prompt: 'Original first message',
+    reasoningEffort: 'low',
     attachmentIds: ['original-file']
   });
   await expect(page.locator('.conversation-create-panel')).toHaveCount(0);
+  await page.locator('.conversation-ungrouped-group .conversation-section-add').click();
+  await expect(model).toHaveText('Model High');
 });
 
 for (const stage of ['create', 'upload'] as const) {

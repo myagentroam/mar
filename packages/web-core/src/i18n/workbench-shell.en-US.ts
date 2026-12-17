@@ -100,6 +100,13 @@ export const workbenchShellEnUS = {
       builtInMcp: 'Built-in'
     },
     automation: {
+      chatTitle: 'Chat automations',
+      currentChat: 'Current chat: {name}',
+      emptyChat: 'No automations for this chat.',
+      chatTarget: 'Original chat',
+      openChat: 'Open chat',
+      chatHint:
+        'Uses the current chat model and template. Scheduled messages never interrupt an active chat.',
       webhookCopyGithub: 'Copy GitHub URL',
       webhookCopyGitlab: 'Copy GitLab URL',
       webhookContext: 'Attach event context',
