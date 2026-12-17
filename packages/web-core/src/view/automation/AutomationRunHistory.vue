@@ -9,10 +9,12 @@ import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MANAGEMENT_DEFAULT_LIMIT } from '@myagentroam/protocol';
 import { translate } from '../../service/locale-preference-service.js';
 import {
+  affectsAutomationSource,
   automationClient,
   type AutomationInvalidation,
   type AutomationRun,
   type AutomationScope,
+  type AutomationSource,
   type AutomationKey,
   type AutomationWorkspaceOption
 } from '../../service/automation-client.js';
@@ -31,6 +33,7 @@ const props = defineProps<{
 const emit = defineEmits<{ open: [record: AutomationRun] }>();
 const msg = (key: string, args?: Record<string, number>) =>
   translate(`generated.automation.${key}`, args);
+const source = ref<AutomationSource>('all');
 const workspace = shallowRef<AutomationScope>();
 const workspaces = shallowRef<AutomationWorkspaceOption[]>([]);
 const rows = shallowRef<(AutomationRun & { key: string })[]>([]);
@@ -70,9 +73,7 @@ async function load(target: number, mode: 'reset' | 'refresh' | 'page' | 'append
   try {
     const filters = props.task
       ? { task: props.task }
-      : workspace.value
-        ? { workspace: workspace.value }
-        : {};
+      : { source: source.value, ...(workspace.value ? { workspace: workspace.value } : {}) };
     let result = await props.client.history({ ...filters, page: requestPage }, read.signal);
     if (read.signal.aborted) return;
     if (appendPage && result.page < target) {
@@ -126,11 +127,12 @@ function openRow(record: AutomationRun, _column: unknown, event: MouseEvent) {
   }
   openRecord(record);
 }
-watch([workspace, () => props.mobile], reload, { immediate: true });
+watch([source, workspace, () => props.mobile], reload, { immediate: true });
 watch(
   () => props.invalidation,
   (change) => {
     if (!change || change.connectionOnly) return;
+    if (!affectsAutomationSource(source.value, change)) return;
     const scope = props.task ?? workspace.value;
     if (scope && change.nodeId && scope.nodeId !== change.nodeId) return;
     if (scope && change.workspaceId && scope.workspaceId !== change.workspaceId) return;
@@ -147,11 +149,17 @@ defineExpose({ reload });
 
 <template>
   <div class="execution-history">
+    <div v-if="!task" class="history-filters">
+      <AutomationWorkspaceFilter
+        v-model="workspace"
+        v-model:source="source"
+        :workspaces="workspaces"
+      />
+    </div>
     <div class="history-toolbar">
       <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load(1, 'refresh')">{{
         msg('refresh')
       }}</MarButton>
-      <AutomationWorkspaceFilter v-if="!task" v-model="workspace" :workspaces="workspaces" />
     </div>
     <p v-if="unavailable.length" class="notice" role="status">
       {{ msg('partial', { count: unavailable.length }) }}
@@ -172,10 +180,14 @@ defineExpose({ reload });
           }}</MarButton>
         </template>
       </MarTableColumn>
-      <MarTableColumn v-if="!task" :label="msg('node')" prop="nodeName" min-width="125" />
-      <MarTableColumn v-if="!task" :label="msg('workspace')" prop="workspaceName" min-width="125"
+      <MarTableColumn v-if="!task" :label="msg('node')" min-width="125"
+        ><template #default="{ row }">{{ row.nodeName || '—' }}</template></MarTableColumn
+      >
+      <MarTableColumn v-if="!task" :label="msg('source')" min-width="160"
         ><template #default="{ row }">{{
-          isConversationAutomationScope(row.workspaceId) ? msg('chatTarget') : row.workspaceName
+          isConversationAutomationScope(row.workspaceId)
+            ? msg('chatSource')
+            : msg('workSource') + ' · ' + row.workspaceName
         }}</template></MarTableColumn
       >
       <MarTableColumn v-if="!task" :label="msg('dueAt')" min-width="185">
@@ -216,7 +228,7 @@ defineExpose({ reload });
       :incremental-failed="failure?.incremental === true"
       :error="failure?.error"
       :has-more="hasMore"
-      :context-key="JSON.stringify([workspace, mobile])"
+      :context-key="JSON.stringify([source, workspace, mobile])"
       @page="load"
       @load-more="loadMore"
       @retry="retry"
@@ -232,6 +244,7 @@ defineExpose({ reload });
   min-width: 0;
   justify-items: stretch;
 }
+.history-filters,
 .history-toolbar {
   display: flex;
   flex-wrap: wrap;

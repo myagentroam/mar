@@ -28,6 +28,7 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import {
+  affectsAutomationSource,
   automationClient,
   type AutomationCardSummary,
   type AutomationDetail,
@@ -38,6 +39,7 @@ import {
   type AutomationRequest,
   type AutomationRunReceipt,
   type AutomationScope,
+  type AutomationSource,
   type AutomationSessionScope,
   type AutomationKey,
   type AutomationLink,
@@ -90,9 +92,11 @@ const summary = computed(() =>
     : msg(
         props.section === 'history'
           ? 'historySummary'
-          : mineOnly.value
-            ? 'mineSummary'
-            : 'allSummary'
+          : source.value === 'chat'
+            ? 'createChatHint'
+            : mineOnly.value
+              ? 'mineSummary'
+              : 'allSummary'
       )
 );
 const tasks = ref<AutomationCardSummary[]>([]);
@@ -109,6 +113,7 @@ const canCreate = computed(() =>
     ? !!nodes.value && canCreateChat.value
     : nodes.value?.some((node) => node.connected && node.supported !== false) === true
 );
+const source = ref<AutomationSource>('all');
 const workspace = shallowRef<AutomationScope>();
 const workspaces = shallowRef<AutomationWorkspaceOption[]>([]);
 const page = ref(1);
@@ -148,6 +153,7 @@ const context = computed(() =>
   JSON.stringify([
     props.section,
     mineOnly.value,
+    source.value,
     sessionScope.value ?? workspace.value,
     props.mobile === true
   ])
@@ -173,7 +179,7 @@ async function load(next: number, reset = false, incremental = props.mobile === 
   }
   const fixedSession = sessionScope.value;
   const target = fixedSession ?? workspace.value;
-  const filters = { mine: mineOnly.value, ...(target ? { target } : {}) };
+  const filters = { mine: mineOnly.value, source: source.value, ...(target ? { target } : {}) };
   const readContext = context.value;
   const current = () => !read.signal.aborted && readContext === context.value;
   let requestPage = next;
@@ -237,8 +243,12 @@ function closeDetail() {
   taskHistory.value = undefined;
   historyRow = undefined;
 }
+watch([() => props.section, sessionScope], () => {
+  source.value = 'all';
+  workspace.value = undefined;
+});
 watch(
-  [() => props.section, mineOnly, sessionScope, workspace],
+  [() => props.section, mineOnly, sessionScope, source, workspace],
   () => {
     closeDetail();
     cancelRefresh();
@@ -263,6 +273,7 @@ watch(
       (editor.value === 'new' ? sessionScope.value : editor.value?.key);
     // Dialogs follow their target scope, independently of the current list filter.
     if (change.verify && open && matches(open)) closeDetail();
+    if (!affectsAutomationSource(source.value, change)) return;
     const bound = sessionScope.value ?? workspace.value;
     if (props.section === 'history' || (bound && !matches(bound))) return;
     cancelRefresh();
@@ -440,16 +451,23 @@ watch(
         role="search"
         :aria-label="msg('filters')"
       >
-        <AutomationWorkspaceFilter v-model="workspace" :workspaces="workspaces" />
-        <MarSegmented
-          :label="msg('taskScope')"
-          :model-value="props.ownership ?? 'owned'"
-          :options="[
-            { value: 'owned', label: msg('onlyMine') },
-            { value: 'all', label: msg('allVisible') }
-          ]"
-          @update:model-value="emit('update:ownership', $event)"
+        <AutomationWorkspaceFilter
+          v-model="workspace"
+          v-model:source="source"
+          :workspaces="workspaces"
         />
+        <div v-if="source !== 'chat'" class="scope-filter">
+          <span>{{ msg('taskScope') }}</span>
+          <MarSegmented
+            :label="msg('taskScope')"
+            :model-value="props.ownership ?? 'owned'"
+            :options="[
+              { value: 'owned', label: msg('onlyMine') },
+              { value: 'all', label: msg('allVisible') }
+            ]"
+            @update:model-value="emit('update:ownership', $event)"
+          />
+        </div>
       </div>
       <div class="schedule-toolbar">
         <MarButton
@@ -466,6 +484,7 @@ watch(
           >{{ msg('refresh') }}</MarButton
         >
         <MarButton
+          v-if="sessionContext || source !== 'chat'"
           :class="{ 'schedule-create--pending': nodes === undefined }"
           type="primary"
           :icon="marIcon('plus')"
@@ -679,6 +698,14 @@ watch(
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+}
+.scope-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--mar-font-size-body);
+  color: var(--mar-text-secondary);
+  white-space: nowrap;
 }
 .schedule-create--pending {
   visibility: hidden;

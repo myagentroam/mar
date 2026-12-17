@@ -1079,6 +1079,16 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     expect(tasks.items).toMatchObject([{ enabled: true, nextRunAt: expect.any(Number) }]);
     const scheduled = tasks.items[0]!;
+    const listIds = async (source: string) =>
+      (
+        await readJson<{ items: { id: string }[] }>(
+          member!.context,
+          `/api/automations?mine=true${source}`
+        )
+      ).items.map((item) => item.id);
+    expect(await listIds('')).toContain(scheduled.id);
+    expect(await listIds('&source=chat')).toContain(scheduled.id);
+    expect(await listIds('&source=work')).not.toContain(scheduled.id);
     expect((await admin.context.get(`/api/automations/${scheduled.id}?${query}`)).status()).toBe(
       404
     );
@@ -1150,6 +1160,15 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect((await notices()).filter((n) => n.kind === 'agent')).toMatchObject([
       { message: 'Hosted news ready', title: 'Briefing', label: 'urgent' }
     ]);
+    for (const source of ['chat', 'work']) {
+      const records = await readJson<{ items: { taskId: string }[] }>(
+        member.context,
+        `/api/automation-runs?source=${source}`
+      );
+      expect(records.items.some((record) => record.taskId === scheduled.id)).toBe(
+        source === 'chat'
+      );
+    }
     const scheduledRequest = JSON.stringify(modelRequests.slice(beforeSchedule));
     expect(scheduledRequest).toContain('Hosted automation report');
     expect(

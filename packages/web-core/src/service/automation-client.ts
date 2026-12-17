@@ -1,3 +1,4 @@
+import { isConversationAutomationScope } from '@myagentroam/protocol';
 import type {
   AutomationWebhookChannel,
   ManagementPageMetadata,
@@ -10,11 +11,16 @@ import type {
 import type { RunnerProfile, Session, Workspace } from '../model/workbench.js';
 
 export type AutomationRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
+export type AutomationSource = 'all' | 'work' | 'chat';
 export interface AutomationInvalidation {
   nodeId?: string;
   workspaceId?: string;
   verify?: boolean;
   connectionOnly?: true;
+}
+export function affectsAutomationSource(source: AutomationSource, change: AutomationInvalidation) {
+  if (source === 'all' || !change.workspaceId) return true;
+  return source === (isConversationAutomationScope(change.workspaceId) ? 'chat' : 'work');
 }
 export interface AutomationScope {
   nodeId: string;
@@ -165,6 +171,7 @@ export function automationClient(request: AutomationRequest) {
       filters: {
         mine: boolean;
         page: number;
+        source?: AutomationSource;
         target?: AutomationScope & { sessionId?: string };
       },
       signal: AbortSignal
@@ -177,9 +184,12 @@ export function automationClient(request: AutomationRequest) {
           nodes: AutomationNode[];
           workspaces?: AutomationWorkspaceOption[];
         }
-      >(`${tasks}${query({ ...filters.target, mine: filters.mine, page: String(filters.page) })}`, {
-        signal
-      }),
+      >(
+        `${tasks}${query({ ...filters.target, source: filters.source === 'all' ? undefined : filters.source, mine: filters.mine, page: String(filters.page) })}`,
+        {
+          signal
+        }
+      ),
     detail: (key: AutomationKey, signal: AbortSignal) =>
       request<AutomationDetail>(`${taskPath(key.id)}${query(scope(key))}`, { signal }),
     history: (
@@ -187,6 +197,7 @@ export function automationClient(request: AutomationRequest) {
         task?: AutomationKey;
         workspace?: AutomationScope;
         page: number;
+        source?: AutomationSource;
       },
       signal: AbortSignal
     ) =>
@@ -197,7 +208,7 @@ export function automationClient(request: AutomationRequest) {
           workspaces?: AutomationWorkspaceOption[];
         }
       >(
-        `${occurrences}${query({ ...(filters.task ? { ...scope(filters.task), taskId: filters.task.id } : filters.workspace ? scope(filters.workspace) : {}), mine: false, page: String(filters.page) })}`,
+        `${occurrences}${query({ ...(filters.task ? { ...scope(filters.task), taskId: filters.task.id } : filters.workspace ? scope(filters.workspace) : {}), source: filters.source === 'all' ? undefined : filters.source, mine: false, page: String(filters.page) })}`,
         { signal }
       ),
     occurrence: (item: AutomationScope & { occurrenceId: string }, signal: AbortSignal) =>

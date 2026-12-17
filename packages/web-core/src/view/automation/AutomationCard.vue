@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, useTemplateRef } from 'vue';
+import { isConversationAutomationScope } from '@myagentroam/protocol';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { readOverflowText } from '@myagentroam/mar-ui/tooltip';
@@ -24,6 +26,7 @@ const title = useTemplateRef<HTMLElement>('title');
 const preview = useTemplateRef<HTMLElement>('preview');
 const workspaceLabel = useTemplateRef<HTMLElement>('workspaceLabel');
 const sessionLabel = useTemplateRef<HTMLElement>('sessionLabel');
+const chat = computed(() => isConversationAutomationScope(props.task.workspaceId));
 const session = computed(() =>
   props.task.targetKind === 'existing' || props.task.targetKind === 'conversation'
     ? props.task.sessionId
@@ -116,12 +119,18 @@ function onCardClick(event: MouseEvent): void {
           </MarButton>
         </h3>
         <div class="card-context">
+          <span class="card-source" :class="{ 'card-source--chat': chat }"
+            ><MarIcon :size="14" :name="chat ? 'conversation' : 'terminal'" />{{
+              msg(chat ? 'chatSource' : 'workSource')
+            }}</span
+          >
           <span
+            v-if="!chat"
             ref="workspaceLabel"
             v-tooltip="() => readOverflowText(workspaceLabel)"
             class="clip"
           >
-            {{ task.workspaceName ? task.nodeName + ' · ' + task.workspaceName : msg('chatTitle') }}
+            {{ '· ' + task.nodeName + ' · ' + task.workspaceName }}
           </span>
           <MarButton
             v-if="sessionTarget"
@@ -244,6 +253,21 @@ h3 {
   margin-block-start: 0.25rem;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
+}
+.card-source--chat {
+  color: var(--mar-link-text);
+}
+.card-source {
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  white-space: nowrap;
+}
+.card-source--chat + .card-session-action {
+  flex-shrink: 1;
+  max-inline-size: 100%;
 }
 .card-context > * {
   min-inline-size: 0;

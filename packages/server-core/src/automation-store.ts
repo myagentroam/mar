@@ -527,9 +527,16 @@ export class AutomationStore {
     }
     if (filter.state !== undefined) where.push(caseFilter[filter.state]);
     const source = `FROM workspace_automations task WHERE ${where.join(' AND ')}`;
+    // Only hosted scopes use directory titles. Match the directory's binary keys exactly.
+    const title = scopes.some((scope) => isConversationAutomationScope(scope.workspaceId))
+      ? `, (SELECT d.title FROM conversation_directory d
+          WHERE d.user_id=task.owner_user_id AND d.node_id=task.node_id COLLATE utf8mb4_0900_bin
+            AND d.conversation_id=task.session_id COLLATE utf8mb4_0900_bin
+            AND task.configuration->'$.conversation' IS NOT NULL) AS conversation_title`
+      : '';
     const { rows, ...page } = await readManagementPage(this.pool, query, {
       countSql: `SELECT COUNT(*) AS total ${source}`,
-      rowsSql: `SELECT task.* ${source} ORDER BY task.node_id,task.workspace_id,task.id`,
+      rowsSql: `SELECT task.*${title} ${source} ORDER BY task.node_id,task.workspace_id,task.id`,
       params
     });
     const items = (rows as TaskRow[]).map((row) => {
@@ -559,6 +566,7 @@ export class AutomationStore {
         enabled,
         webhookEnabled,
         nextRunAt,
+        ...(conversation ? { sessionTitle: row['conversation_title'] as string | null } : {}),
         objectivePreview: objective.slice(0, 180),
         targetKind:
           sessionId !== null

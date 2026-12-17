@@ -512,6 +512,48 @@ describe('Automations workbench', () => {
     }
   });
 
+  it.each(['mine', 'history'] as const)(
+    'keeps the filtered %s page when the other source changes',
+    async (section) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const request = vi.fn(async (path: string) => {
+        const page = Number(new URL(path, 'https://test.invalid').searchParams.get('page'));
+        return section === 'mine'
+          ? taskPage([task], page, 2, 1)
+          : historyPage([history], page, 2, 1);
+      });
+      const props = reactive({
+        request,
+        section,
+        invalidation: undefined as AutomationInvalidation | undefined
+      });
+      const view = renderComponent(AutomationsPanel, props);
+      try {
+        await flushComponent();
+        await trigger(
+          view.findAll('input').find((node) => node.props.value === 'work')!,
+          'onChange'
+        );
+        const pager = () => view.findAll('MarPagination')[0]!;
+        await trigger(pager(), 'onCurrentChange', 2);
+        expect(pager().props.currentPage).toBe(2);
+        props.invalidation = { ...scope, workspaceId: '@conversation:7' };
+        await flushComponent();
+        await vi.runOnlyPendingTimersAsync();
+        await flushComponent();
+        expect(pager().props.currentPage).toBe(2);
+        props.invalidation = scope;
+        await flushComponent();
+        await vi.runOnlyPendingTimersAsync();
+        await flushComponent();
+        expect(pager().props.currentPage).toBe(1);
+      } finally {
+        view.unmount();
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it('does not reset global history for connection changes, but refreshes when records change', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const request = vi
@@ -880,19 +922,24 @@ describe('Automations workbench', () => {
     const view = renderComponent(AutomationsPanel, props);
     try {
       await flushComponent();
+      await trigger(
+        view.findAll('input').find((node) => node.props.value === 'work')!,
+        'onChange'
+      );
+      expect(request.mock.calls[1]?.[0]).toContain('source=work');
       await trigger(view.findAll('MarSelect')[0]!, 'onUpdate:modelValue', '["a","work"]');
-      expect(request.mock.calls[1]?.[0]).toContain('workspaceId=work');
+      expect(request.mock.calls[2]?.[0]).toContain('workspaceId=work');
       props.linkedTask = { ...linked, reference: { kind: 'proposal', id: 'proposal' } };
       await flushComponent();
-      expect(request.mock.calls[2]?.[0]).toBe('/api/automations/linked?nodeId=b&workspaceId=other');
+      expect(request.mock.calls[3]?.[0]).toBe('/api/automations/linked?nodeId=b&workspaceId=other');
       expect(view.findAll('MarDialog')).toHaveLength(1);
       props.invalidation = { ...linked, verify: true };
       await flushComponent();
       expect(view.findAll('MarDialog')).toHaveLength(0);
-      expect(request.mock.calls[2]?.[1]?.signal?.aborted).toBe(true);
+      expect(request.mock.calls[3]?.[1]?.signal?.aborted).toBe(true);
       detail.reject(new Error('Stale result'));
       await flushComponent();
-      expect(request).toHaveBeenCalledTimes(3);
+      expect(request).toHaveBeenCalledTimes(4);
       expect(textContent(view.root)).not.toContain('Stale result');
     } finally {
       view.unmount();
