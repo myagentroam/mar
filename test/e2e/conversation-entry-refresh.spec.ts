@@ -50,7 +50,7 @@ for (const [width, theme, createColor] of [
     const chat = {
       nodeId: 'node',
       id: 'chat',
-      title: 'Research',
+      title: 'Research and development · Quarterly planning and project milestones',
       templateId: 'tpl',
       templateName: 'Template',
       titleSource: 'CUSTOM',
@@ -94,8 +94,16 @@ for (const [width, theme, createColor] of [
         .filter({ hasText: 'Research' })
         .first();
       await row.hover();
-      await row.locator('.history-more-button').click();
-      await page.getByText(label, { exact: true }).click();
+      const more = row.locator('.history-more-button');
+      await expect(more).toBeVisible();
+      const text = await row.locator('strong').boundingBox();
+      expect(text!.x + text!.width).toBeLessThanOrEqual((await more.boundingBox())!.x);
+      await more.click();
+      const action = page.getByRole('menuitem', { name: label, exact: true });
+      const icon = label.startsWith('Set') ? 'agent-session' : 'agent-session-off';
+      await expect(action.locator('[data-mar-icon="' + icon + '"]')).toBeVisible({ timeout: 2500 });
+      await action.click();
+      await expect(page.locator('.mar-message-box')).not.toContainText(/memory/i);
       await expect(
         page.getByText(
           label.startsWith('Set') ? 'run commands and transfer files' : 'delegated work continues',
@@ -106,6 +114,14 @@ for (const [width, theme, createColor] of [
       await expect(history.locator('.personal-agent-row')).toHaveCount(
         label.startsWith('Set') ? 1 : 0
       );
+      if (label.startsWith('Set')) {
+        const title = history.locator('.personal-agent-row .history-title-row');
+        await expect(title).toHaveText(chat.title);
+        await expect(title.locator('[data-mar-icon="agent-session"]')).toBeVisible();
+        await expect(
+          history.getByRole('button', { name: 'Personal Agent · ' + chat.title, exact: true })
+        ).toBeVisible();
+      }
       await expect(history.locator('.history-open').filter({ hasText: 'Research' })).toHaveCount(1);
     }
     expect(revision).toBe(2);
@@ -155,12 +171,19 @@ for (const [width, theme, createColor] of [
     await expect(row).toContainText(chat.title);
     accessible = false;
     await history.getByRole('button', { name: 'Refresh history' }).click();
-    await expect(row).toContainText('Unavailable');
+    await expect(row.locator('.history-title-row')).toHaveText('Unavailable');
+    await expect(row.locator('[data-mar-icon="agent-session"]')).toBeVisible();
     await expect(history).not.toContainText(chat.title);
     await expect(row.locator('.history-open')).toBeDisabled();
     await row.hover();
-    await row.locator('.history-more-button').click({ timeout: 3000 });
-    await page.getByText('Remove Personal Agent', { exact: true }).click();
+    const more = row.locator('.history-more-button');
+    const box = await row.boundingBox();
+    const action = await more.boundingBox();
+    expect(Math.abs(box!.y + box!.height / 2 - action!.y - action!.height / 2)).toBeLessThan(1);
+    await more.click({ timeout: 3000 });
+    const remove = page.getByRole('menuitem', { name: 'Remove Personal Agent' });
+    await expect(remove.locator('[data-mar-icon="agent-session-off"]')).toBeVisible();
+    await remove.click();
     await page.getByRole('button', { name: 'Remove Personal Agent', exact: true }).click();
     await expect(row).toHaveCount(0);
     expect(removed).toBe(true);

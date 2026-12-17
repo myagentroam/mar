@@ -16,11 +16,11 @@ export const conversationsEnUS = {
     setAssistant: 'Set as Personal Agent',
     unsetAssistant: 'Remove Personal Agent',
     setAssistantConfirm:
-      'This chat will appear above projects. Within your permissions, the assistant can inspect, assign and follow work, approve other agents’ actions, run commands and transfer files on authorized Nodes. Content may reach the selected model but is excluded from personal memory.',
+      'Within your permissions, the assistant can view, assign and follow tasks, approve actions, run commands and transfer files. Work content may be sent to the current model.',
     replaceAssistantConfirm:
-      'The previous assistant becomes a regular chat. Its follow-ups expire, but delegated work continues. Within your permissions, the assistant can inspect, assign and follow work, approve other agents’ actions, run commands and transfer files on authorized Nodes. Content may reach the selected model but is excluded from personal memory.',
+      'The previous assistant becomes a regular chat. Its follow-ups end, but delegated work continues. Within your permissions, the new assistant can view, assign and follow tasks, approve actions, run commands and transfer files. Work content may be sent to the current model.',
     unsetAssistantConfirm:
-      'This becomes a regular chat. Pending follow-ups expire, but delegated work continues. Past actions are not undone. New messages follow your memory settings.',
+      'This becomes a regular chat. Follow-ups end, but delegated work continues.',
     switchTemplate: 'Switch environment',
     templateSwitchTitle: 'Switch environment?',
     templateSwitchConfirmation:

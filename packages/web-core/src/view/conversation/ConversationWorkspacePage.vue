@@ -1583,15 +1583,24 @@ onBeforeUnmount(() => {
         >
           <MarBusyIndicator class="mar-read-loading-indicator" />
         </MarRegionStatus>
-        <div
+        <article
           v-if="assistantVisible && !assistant"
           class="conversation-history-row personal-agent-row"
         >
-          <button class="history-open" type="button" disabled>
-            <span class="history-title-row mar-session-list-title"
-              >{{ translate('conversations.assistant') }} ·
-              {{ translate('conversations.assistantUnavailable') }}</span
-            >
+          <button
+            class="history-open"
+            type="button"
+            disabled
+            :aria-label="
+              translate('conversations.assistant') +
+              ' · ' +
+              translate('conversations.assistantUnavailable')
+            "
+          >
+            <span class="history-title-row mar-session-list-title">
+              <MarIcon name="agent-session" class="history-assistant-indicator" />
+              {{ translate('conversations.assistantUnavailable') }}
+            </span>
           </button>
           <MarDropdown
             class="history-row-actions"
@@ -1611,15 +1620,17 @@ onBeforeUnmount(() => {
             >
               <MarIcon name="more" />
             </button>
-            <template #dropdown
-              ><MarDropdownMenu
-                ><MarDropdownItem @click="changeAssistant()">{{
-                  translate('conversations.unsetAssistant')
-                }}</MarDropdownItem></MarDropdownMenu
-              ></template
-            >
+            <template #dropdown>
+              <MarDropdownMenu>
+                <MarDropdownItem @click="changeAssistant()">
+                  <MarIcon name="agent-session-off" />{{
+                    translate('conversations.unsetAssistant')
+                  }}
+                </MarDropdownItem>
+              </MarDropdownMenu>
+            </template>
           </MarDropdown>
-        </div>
+        </article>
         <template v-for="group in historyGroups" :key="group.key">
           <section v-if="group.key === 'projects'" class="conversation-project-directory">
             <header class="conversation-project-directory-heading">
@@ -1899,6 +1910,11 @@ onBeforeUnmount(() => {
                       >
                         <span class="history-title-row mar-session-list-title">
                           <MarIcon
+                            v-if="group.key === 'assistant'"
+                            name="agent-session"
+                            class="history-assistant-indicator"
+                          />
+                          <MarIcon
                             v-if="hasChatAutomation(conversation.nodeId, conversation.id)"
                             name="automation"
                             class="history-pin-indicator"
@@ -1925,11 +1941,7 @@ onBeforeUnmount(() => {
                             class="history-unread-label"
                             :kind="conversationUnreadKind(conversation.nodeId, conversation.id)"
                           />
-                          <strong
-                            ><template v-if="group.key === 'assistant'"
-                              >{{ translate('conversations.assistant') }} · </template
-                            >{{ conversationTitle(conversation) }}</strong
-                          >
+                          <strong>{{ conversationTitle(conversation) }}</strong>
                         </span>
                         <time
                           class="mar-session-list-meta"
@@ -1974,7 +1986,13 @@ onBeforeUnmount(() => {
                             <MarDropdownItem
                               v-if="assistantBinding"
                               @click="changeAssistant(conversation)"
-                              >{{
+                            >
+                              <MarIcon
+                                :name="
+                                  isAssistant(conversation) ? 'agent-session-off' : 'agent-session'
+                                "
+                              />
+                              {{
                                 translate(
                                   isAssistant(conversation)
                                     ? 'conversations.unsetAssistant'
@@ -2621,6 +2639,10 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.conversation-history-row:has(.history-row-actions) .history-open {
+  padding-inline-end: 34px;
+}
+
 .history-title-row {
   display: flex;
   min-width: 0;
@@ -2640,6 +2662,12 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.history-assistant-indicator {
+  width: 18px;
+  height: 18px;
+  flex: none;
 }
 
 .history-pin-indicator {
