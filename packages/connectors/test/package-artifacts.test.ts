@@ -26,28 +26,29 @@ describe('built-in connector artifacts', () => {
     const manifests = listBuiltInConnectorManifests().map((manifest) =>
       connectorManifestSchema.parse(manifest)
     );
-    expect(manifests.map(({ id }) => id)).toEqual(['imagegen', 'speech-tools']);
+    expect(manifests.map(({ id }) => id)).toEqual(['imagegen', 'media-tools']);
     const imagegen = manifests.find(({ id }) => id === 'imagegen')!;
     expect(imagegen.entry).toBe('entry.mjs');
     for (const branch of imagegen.configSchema!.oneOf!) {
       expect(branch.properties.modelId?.maxLength).toBe(256);
     }
-    const speech = manifests.find(({ id }) => id === 'speech-tools')!;
-    expect(speech.scenes).toEqual(['RUN', 'PLAN', 'HOSTED']);
-    expect(speech.tools ?? []).toEqual([]);
+    const media = manifests.find(({ id }) => id === 'media-tools')!;
+    expect(media.scenes).toEqual(['RUN', 'PLAN', 'HOSTED']);
+    expect(media.tools ?? []).toEqual([]);
     expect(
       connectorManifestSchema.safeParse({
-        ...speech,
-        scripts: [{ ...speech.scripts![0], exposeCommand: true }]
+        ...media,
+        scripts: [{ ...media.scripts![0], exposeCommand: true }]
       }).success
     ).toBe(false);
-    expect(speech.skills?.map(({ name }) => name).sort()).toEqual([
+    expect(media.skills?.map(({ name }) => name).sort()).toEqual([
       'asr',
       'audio-processing',
-      'tts'
+      'tts',
+      'video-processing'
     ]);
     expect(
-      speech.scripts?.map(({ name, file, credentials }) => ({ name, file, credentials }))
+      media.scripts?.map(({ name, file, credentials }) => ({ name, file, credentials }))
     ).toEqual([
       {
         name: 'mar-voice-asr',
@@ -76,7 +77,7 @@ describe('built-in connector artifacts', () => {
       const archive = connectorArchiveSchema.parse(JSON.parse(Buffer.from(bytes).toString('utf8')));
       expect(result!.manifest.description).toBeTruthy();
       expect(result!.manifest.setup).toBe(true);
-      if (descriptor.id === 'speech-tools') {
+      if (descriptor.id === 'media-tools') {
         expect(
           archive.files
             .filter(({ path }) => path.endsWith('.mjs'))
@@ -91,11 +92,11 @@ describe('built-in connector artifacts', () => {
         expect(readme).toContain(`cr-${descriptor.id}-${name}`);
         const skill = archive.files.find((f) => f.path === `skills/${name}/SKILL.md`)!;
         expect(skill).toBeDefined();
-        if (descriptor.id === 'speech-tools') {
+        if (descriptor.id === 'media-tools') {
           expect(requiredTools).toEqual(['run_command']);
           const body = Buffer.from(skill.content, 'base64').toString('utf8');
           expect(body.split(/\r?\n/u)).toContain(`name: ${name}`);
-          if (name === 'audio-processing') {
+          if (name === 'audio-processing' || name === 'video-processing') {
             expect(body + readme).not.toMatch(/\bffprobe\b/iu);
             expect(body).toContain('login: false');
             expect(readme).toContain('ffmpeg -version');

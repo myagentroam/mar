@@ -421,7 +421,7 @@ export const modelManagementEnUS = {
   },
   connectors: {
     imagegen: { name: 'Image generation' },
-    speechTools: { name: 'Speech Tools' },
+    mediaTools: { name: 'Media Tools' },
     fields: {
       asrModelId: 'Transcription model',
       asrApiKey: 'Transcription API key',

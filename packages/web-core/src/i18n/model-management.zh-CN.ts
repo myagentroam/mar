@@ -390,7 +390,7 @@ export const modelManagementZhCN = {
   },
   connectors: {
     imagegen: { name: '图片生成' },
-    speechTools: { name: '语音工具' },
+    mediaTools: { name: '音视频工具' },
     fields: {
       asrModelId: '语音识别模型',
       asrApiKey: '语音识别 API Key',

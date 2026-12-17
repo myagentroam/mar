@@ -1,12 +1,12 @@
 {
-  "id": "speech-tools",
-  "name": "connectors.speechTools.name",
-  "version": "1.1.6",
+  "id": "media-tools",
+  "name": "connectors.mediaTools.name",
+  "version": "1.2.0",
   "configVersion": 1,
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
   "scenes": ["RUN", "PLAN", "HOSTED"],
-  "description": "Transcribe audio, synthesize speech with OpenAI, or process local audio with FFmpeg.",
+  "description": "Transcribe audio, synthesize speech with OpenAI, or edit local audio and video with FFmpeg.",
   "skills": [
     {
       "name": "asr",
@@ -18,6 +18,10 @@
     },
     {
       "name": "audio-processing",
+      "requiredTools": ["run_command"]
+    },
+    {
+      "name": "video-processing",
       "requiredTools": ["run_command"]
     }
   ],
@@ -50,7 +54,7 @@
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["asrModelId", "asrApiKey", "ttsModelId", "ttsApiKey", "voice"],
+    "required": ["asrModelId", "ttsModelId", "voice"],
     "properties": {
       "asrModelId": {
         "type": "string",

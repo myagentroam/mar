@@ -133,6 +133,43 @@ test('Migration locks exclude other sessions in the same database without blocki
   });
 });
 
+test('Core v64 preserves Speech Tools settings on retry and never merges conflicting owners', async () => {
+  await withDatabase('media-tools', async (pool) => {
+    const connection = await pool.getConnection();
+    try {
+      await connection.query(CORE_MYSQL_SCHEMA.mar_agent_image_models!);
+      await connection.execute(`INSERT INTO mar_agent_image_models
+        (id,name,owner_type,owner_user_id,package_id,config_version,config,enabled,default_enabled,revision,binding_revision,created_by,created_at,updated_at)
+        VALUES ('old','connectors.speechTools.name','PERSONAL',7,'speech-tools',1,JSON_OBJECT('ttsApiKey','fixture','voice','cedar'),0,0,3,2,7,1,1),
+        ('conflict','other','PERSONAL',7,'media-tools',1,JSON_OBJECT(),1,1,1,1,7,1,1)`);
+      const step = CORE_MYSQL_MIGRATIONS.find((item) => item.version === 64)!;
+      await expect(step.up(connection)).rejects.toMatchObject({ code: 'ER_DUP_ENTRY' });
+      await connection.execute("DELETE FROM mar_agent_image_models WHERE id='conflict'");
+      await step.up(connection);
+      await step.up(connection);
+      const [rows] =
+        await connection.query(`SELECT id,name,owner_user_id,package_id,enabled,default_enabled,revision,binding_revision,
+        config->>'$.voice' AS voice,config->>'$.ttsApiKey' AS saved FROM mar_agent_image_models`);
+      expect(rows).toEqual([
+        {
+          id: 'old',
+          name: 'connectors.mediaTools.name',
+          owner_user_id: 7,
+          package_id: 'media-tools',
+          enabled: 0,
+          default_enabled: 0,
+          revision: 3,
+          binding_revision: 2,
+          voice: 'cedar',
+          saved: 'fixture'
+        }
+      ]);
+    } finally {
+      connection.release();
+    }
+  });
+});
+
 test('Core v55 keeps existing personal instructions and retries after adding Conversation', async () => {
   await withDatabase('conversation-scope', async (pool) => {
     const connection = await pool.getConnection();

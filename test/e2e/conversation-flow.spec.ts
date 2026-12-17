@@ -845,7 +845,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       'POST',
       '/api/connectors/instances',
       {
-        packageId: 'speech-tools',
+        packageId: 'media-tools',
         configVersion: 1,
         enabled: true,
         defaultEnabled: true,
@@ -902,7 +902,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect(upgradedSnapshot.conversation.status).toBe('ACTIVE');
     const upgradedRequests = JSON.stringify(modelRequests.slice(requestsAfterImageCopy));
     expect(upgradedRequests).toMatch(/mar.node.conversation.preferences.{0,180}\(none\)/);
-    expect(upgradedRequests).toContain('cr-speech-tools-tts');
+    expect(upgradedRequests).toContain('cr-media-tools-tts');
     expect(upgradedRequests).not.toMatch(/hosted-(asr|tts)-fixture/u);
     const resumedWorkCommand = upgradedSnapshot.turns
       .flatMap((turn) => turn.items)
@@ -1055,7 +1055,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     // Template membership does not grant either the shared script or the personal connector.
     expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
-      'cr-speech-tools-tts'
+      'cr-media-tools-tts'
     );
     expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
       'contact the Node administrator'

@@ -732,7 +732,7 @@ describe('Enterprise management components', () => {
   });
 
   it.each([
-    ['speech-tools', 'connectors.speechTools.name', 'SCRIPT'],
+    ['media-tools', 'connectors.mediaTools.name', 'SCRIPT'],
     ['imagegen', 'connectors.imagegen.name', 'TOOL']
   ])(
     'explains shared script credentials only when granting script access: %s',

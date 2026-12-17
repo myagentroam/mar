@@ -95,6 +95,10 @@ const AUTOMATION_INDEX_CURRENT_SQL = SCHEDULED_TASK_INDEX_SQL.replace(
 const INTELLIGENT_UI_COLUMN =
   'ALTER TABLE users ADD COLUMN intelligent_ui_enabled tinyint(1) NOT NULL DEFAULT 1';
 const CONNECTOR_IMAGE_MODEL_MIGRATION_TAG = 'connector_instances_overrides_v1';
+// Keep instance IDs and all grant, template and target references intact. Owner uniqueness
+// makes a conflict abort the atomic update instead of combining unrelated credentials.
+const RENAME_MEDIA_TOOLS = `UPDATE mar_agent_image_models
+  SET package_id='media-tools', name='connectors.mediaTools.name' WHERE package_id='speech-tools'`;
 const NODE_IDLE_UPGRADE_COLUMN_SQL =
   "ALTER TABLE nodes ADD COLUMN idle_upgrade_enabled tinyint(1) NOT NULL DEFAULT '1'";
 const NODE_UPGRADE_ATTEMPTS_SQL = `CREATE TABLE \`node_upgrade_attempts\` (
@@ -164,7 +168,7 @@ function coreSchemaAt(version: number): MysqlSchema {
     ...(version >= 62 && (version >= 63 ? SYSTEM_STATUS_SCHEMA : UTC_STATUS_SCHEMA))
   };
 }
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(63);
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(64);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -508,5 +512,13 @@ export const CORE_MYSQL_MIGRATIONS = [
   workSubscriptionMigration,
   personalAgentPreferenceMigration,
   SYSTEM_STATUS_MIGRATION,
-  SYSTEM_STATUS_TIME_ZONE_MIGRATION
+  SYSTEM_STATUS_TIME_ZONE_MIGRATION,
+  {
+    version: 64,
+    name: 'rename_speech_tools_to_media_tools',
+    checksum: createHash('sha256').update(RENAME_MEDIA_TOOLS).digest('hex'),
+    up: async (connection: MysqlMigrationConnection) => {
+      await connection.execute(RENAME_MEDIA_TOOLS);
+    }
+  }
 ] as const;
