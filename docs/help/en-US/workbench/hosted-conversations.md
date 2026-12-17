@@ -58,9 +58,11 @@ New tasks run without completion notifications by default. To get a notification
 | Preview or download              | Select a file or a link in a reply that identifies it unambiguously. A path written as plain text isn't a link. Read-only previews support line navigation, larger images, PDFs, media, and supported Office files. For text over 512 KiB, download the file to read beyond the preview. |
 | Keep a previous version          | The Agent normally revises the same file in `files/`. It doesn't keep a copy of every edit. Download important files first or ask the Agent to keep a previous version under `files/bak/`.                                                                                               |
 
+Expand a folder and select **Load more** to see the next page. If loading fails, select **Retry** under that folder.
+
 If a new file is missing, select **Refresh files** beside **Related files**. Expanded folders stay open.
 
-**File deletion can't be undone.** Select the delete button beside a file or folder. For a folder, check the path and file count before confirming. The count includes listed files in subfolders. Files are deleted one at a time. If deletion stops on an error, previously deleted files are not restored. Check what remains before retrying. Uploads and deletions are possible while a task runs. If the Agent is editing the same file, wait for it to finish. If the file changed or is missing, check the refreshed list before trying again.
+**File deletion can't be undone.** Select the delete button beside a file or folder. For a folder, check the path and file count before confirming. The count includes files in collapsed subfolders and on pages you haven’t loaded. Files are deleted one at a time. If deletion stops on an error, previously deleted files are not restored. Check what remains before retrying. Uploads and deletions are possible while a task runs. If the Agent is editing the same file, wait for it to finish. If the file changed or is missing, check the refreshed list before trying again.
 
 ## Switch environments in a conversation
 
@@ -126,10 +128,10 @@ One-time requests, quoted third-party material, inferred preferences, and secret
 
 To try a different approach without changing the original chat, wait until the chat is idle and choose the branch icon beside a completed message. The environment must still be available. **The only file copied is the current `files/AGENTS.md` preferences file, if present.** Uploads and generated files stay in the original chat. Upload them again if you need them in the branch.
 
-- Choose your own message to keep the history before that turn. Edit the message text in the composer before sending it again.
+- Choose your own message to keep the history before that turn.
 - Choose an Agent reply to keep the entire turn, including anything that followed that reply in the same turn.
 
-Select **Create branch** to open the new chat. Nothing is sent automatically. The title adds a suffix such as `(Copy 1)`. “Branched from the original chat” marks the end of the inherited history. If the page doesn't switch, refresh the history and look for the numbered chat before trying again.
+Select **Create branch** to open the new chat. The composer keeps your draft. It does not insert or send the selected message. The title adds a suffix such as `(Copy 1)`. “Branched from the original chat” marks the end of the inherited history. If the page doesn't switch, refresh the history and look for the numbered chat before trying again.
 
 ## Roll back conversation history
 

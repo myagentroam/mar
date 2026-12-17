@@ -897,13 +897,130 @@ function conversationHistoryTurn(
   };
 }
 
+test('Related files fetch the mobile root only when the panel opens', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const reads: string[] = [];
+  await page.route('**/conversations/conversation-1/files?*', (route) => {
+    reads.push(new URL(route.request().url()).searchParams.get('path')!);
+    return route.fulfill({ json: { directories: ['reports'], files: [] } });
+  });
+  const chat = await openHostedSend(page, { paged: true });
+  await expect(chat.input).toBeVisible();
+  expect(reads).toEqual([]);
+  await page.goto(page.url() + '&files-open=1');
+  await expect(page.locator('.files-list .file-directory')).toBeVisible();
+  expect(reads).toEqual(['']);
+});
+
+test('Related files fetch one visible directory page, retry inline and refresh expanded paths', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const reads: string[] = [];
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let failRefresh = true;
+  let finishRefresh!: () => void;
+  const refreshing = new Promise<void>((resolve) => {
+    finishRefresh = resolve;
+  });
+  const file = (name: string) => ({
+    id: name.replaceAll('/', '-'),
+    deleteRevision: 'rev-1',
+    conversationId: 'conversation-1',
+    category: 'FILE',
+    relativePath: 'reports/' + name,
+    displayName: name.split('/').at(-1),
+    mimeType: 'text/plain',
+    size: 1,
+    createdAt: 1,
+    updatedAt: 1
+  });
+  await page.route('**/conversations/conversation-1/files?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const path = params.get('path')!;
+    if (params.get('view') === 'branch')
+      return route.fulfill({
+        json: params.has('cursor')
+          ? { files: [file('nested/another.txt')] }
+          : { files: [file('first.txt')], nextCursor: 'branch-next' }
+      });
+    reads.push(path);
+    if (params.get('refresh') === '1') {
+      await refreshing;
+      if (failRefresh) {
+        failRefresh = false;
+        return route.fulfill({ status: 500, json: {} });
+      }
+    }
+    if (!path) return route.fulfill({ json: { directories: ['reports', 'closed'], files: [] } });
+    if (reads.length === 2) {
+      await pending;
+      return route.fulfill({ status: 500, json: {} });
+    }
+    if (params.get('cursor') === 'more')
+      return route.fulfill({ json: { files: [file('last.txt')] } });
+    return route.fulfill({ json: { files: [file('first.txt')], nextCursor: 'more' } });
+  });
+  const chat = await openHostedSend(page, { paged: true });
+  const panel = page.locator('.files-list');
+  const folder = panel.locator('.file-directory').filter({ hasText: 'reports' });
+  await expect(folder).toBeVisible();
+  expect(reads).toEqual(['']);
+  await panel.getByRole('button', { name: 'Delete folder “reports”' }).click();
+  const dialog = page.locator('.mar-message-box');
+  await expect(dialog).toContainText('Files to delete: 2');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await folder.click();
+  try {
+    const spinner = folder.locator('[data-mar-icon="loading-action"]');
+    await expect(spinner).toBeVisible();
+    await expect
+      .poll(() => spinner.evaluate((el) => el.getAnimations({ subtree: true }).length))
+      .toBeGreaterThan(0);
+    expect(reads).toEqual(['', 'reports']);
+  } finally {
+    release();
+  }
+  await panel.getByRole('button', { name: /retry/i }).click();
+  await expect(panel.getByText('first.txt')).toBeVisible();
+  await panel.getByRole('button', { name: 'Load more' }).click();
+  await expect(panel.getByText('last.txt')).toBeVisible();
+  await folder.click();
+  await folder.click();
+  await expect(panel.getByText('first.txt')).toBeVisible();
+  expect(reads).toEqual(['', 'reports', 'reports', 'reports']);
+  await chat.emit({ kind: 'files', files: [], error: null });
+  await expect.poll(() => reads.slice(4)).toEqual(['', 'reports']);
+  await expect(panel.getByText('first.txt')).toBeVisible();
+  const refresh = page.getByRole('button', { name: 'Refresh files' });
+  await refresh.click();
+  try {
+    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+    await expect(panel.getByRole('status')).toBeVisible();
+    await expect(panel.getByText('first.txt')).toBeVisible();
+  } finally {
+    finishRefresh();
+  }
+  const retry = panel.getByRole('button', { name: /retry/i });
+  await expect(retry).toBeVisible();
+  await expect(panel.getByText('first.txt')).toBeVisible();
+  await retry.click();
+  await expect.poll(() => reads.slice(6)).toEqual(['', '', 'reports']);
+  await expect(panel.getByText('first.txt')).toBeVisible();
+});
+
 async function openHostedSend(
   page: Page,
   {
     theme = 'dark',
+    paged = false,
     historyTurns = []
   }: {
     theme?: string;
+    paged?: boolean;
     historyTurns?: ConversationSnapshot['turns'];
   } = {}
 ) {
@@ -929,6 +1046,7 @@ async function openHostedSend(
     template,
     run: null,
     turns: historyTurns,
+    ...(paged ? { fileListing: 'paged' } : {}),
     historyNextCursor: null,
     files: [],
     models,

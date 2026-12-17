@@ -190,8 +190,7 @@ export const conversationsZhCN = {
     replaceCurrentUnsupported: '当前节点暂不支持在任务进行中发送替换消息。',
     forkTitle: '创建对话分支？',
     fork: '创建分支',
-    forkBefore:
-      '从这一轮之前创建新对话，并把消息文字放入输入框。原对话不变，上传文件和产物不会复制。',
+    forkBefore: '从这一轮之前创建新对话。原对话不变，上传文件和产物不会复制。',
     forkAfter: '新对话将保留到这一轮结束。原对话不变，上传文件和产物不会复制。',
     sessionForkMarker: '已从原会话创建分支',
     forkMarker: '已从原对话创建分支',

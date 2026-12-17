@@ -26,6 +26,8 @@ import {
   conversationHistoryInputSchema,
   conversationHistoryPageSchema,
   conversationIdInputSchema,
+  conversationFilesInputSchema,
+  conversationFilesSchema,
   conversationImageReadInputSchema,
   conversationMessageInputSchema,
   conversationQueueCommandSchema,
@@ -703,16 +705,32 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
     const actor = protectedAdmin(database, request, reply);
     if (actor === undefined) return;
     try {
+      const query = parsePublic(
+        z
+          .object({
+            path: z.string().optional(),
+            cursor: z.string().optional(),
+            view: z.string().optional(),
+            refresh: z.literal('1').optional()
+          })
+          .strict(),
+        request.query
+      );
+      const data = parsePublic(conversationFilesInputSchema, {
+        ...query,
+        conversationId: request.params.conversationId,
+        ...(query.refresh ? { refresh: true } : {})
+      });
       await authorizeExistingConversation(input, actor, request.params);
       return reply.send(
-        await requestConversationNode(
-          nodeControl,
-          actor,
-          request.params.nodeId,
-          'conversation.runtime.files.list',
-          conversationIdInputSchema.parse({
-            conversationId: request.params.conversationId
-          })
+        conversationFilesSchema.parse(
+          await requestConversationNode(
+            nodeControl,
+            actor,
+            request.params.nodeId,
+            'conversation.runtime.files.list',
+            data
+          )
         )
       );
     } catch (error) {

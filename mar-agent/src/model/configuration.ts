@@ -78,6 +78,7 @@ const modelFieldsSchema = z
       .string()
       .regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/u)
       .optional(),
+    responsesNativeVideo: z.boolean().optional(),
     responsesPreviousResponseId: z.boolean().optional().default(false),
     responsesConfigurationUpdates: z.boolean().optional(),
     responsesOptionalParameters: z
@@ -98,6 +99,17 @@ function validateModelFields(
   value: Omit<z.infer<typeof modelFieldsSchema>, 'apiKey' | 'credentialProvider' | 'socks5Url'>,
   context: z.RefinementCtx
 ) {
+  if (
+    value.responsesNativeVideo &&
+    (value.protocol !== 'OPENAI_RESPONSES' || !value.inputCapabilities.includes('VIDEO'))
+  )
+    context.addIssue({ code: 'custom', message: 'Native video requires Responses and VIDEO.' });
+  if (
+    (value.protocol !== 'OPENAI_RESPONSES' || value.responsesNativeVideo === false) &&
+    value.inputCapabilities.includes('VIDEO') &&
+    !value.inputCapabilities.includes('IMAGE')
+  )
+    context.addIssue({ code: 'custom', message: 'Local video requires IMAGE.' });
   if (!value.inputCapabilities.includes('TEXT'))
     context.addIssue({ code: 'custom', message: 'TEXT input capability is required.' });
   if (value.maxOutputTokens >= value.contextWindowTokens)

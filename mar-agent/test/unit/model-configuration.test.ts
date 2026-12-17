@@ -47,6 +47,17 @@ describe('public model boundary', () => {
       expect(parse(caps)).toEqual(caps);
     expect(() => parse(['TEXT', 'VIDEO', 'VIDEO'])).toThrow();
   });
+  it('requires images for local video even without a native toggle on Messages', () => {
+    const parse = (options: Record<string, unknown>) =>
+      parseModelCatalog({
+        version: 1,
+        models: [{ ...model, inputCapabilities: ['TEXT', 'VIDEO'], ...options }]
+      });
+    expect(() => parse({})).toThrow();
+    expect(() => parse({ inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO'] })).not.toThrow();
+    expect(() => parse({ protocol: 'OPENAI_RESPONSES', responsesNativeVideo: false })).toThrow();
+    expect(() => parse({ protocol: 'OPENAI_RESPONSES', responsesNativeVideo: true })).not.toThrow();
+  });
   it('rejects custom adapter injection through the public factory', async () => {
     await expect(
       createAgent({

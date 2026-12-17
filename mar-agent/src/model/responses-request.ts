@@ -1,3 +1,4 @@
+import { localVideoResult } from './media.js';
 import {
   videoCall,
   replayVideoCall,
@@ -498,7 +499,8 @@ export function openAiInput(
       message = { ...message, toolSearchTools: [] };
     }
     if (message.role === 'tool' && message.media) {
-      const parts = mediaParts(message.media);
+      message = localVideoResult(message);
+      const parts = mediaParts(message.media ?? []);
       if (parts.length)
         observations.push(
           { type: 'input_text', text: `Observation for call ${message.callId}:` },

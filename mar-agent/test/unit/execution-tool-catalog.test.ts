@@ -7,7 +7,7 @@ it('rejects colliding host tool names before exposing Execution bindings', async
     initializeExecutionToolCatalog({
       host: { listExecutionExtensions: async () => ({ tools: [tool, tool] }) },
       context: { sessionId: 's', executionId: 'e', modelId: 'm' },
-      models: new Map(),
+      model: { protocol: 'OPENAI_RESPONSES', inputCapabilities: ['TEXT'] },
       messages: [],
       supplemental: () => []
     } as never)

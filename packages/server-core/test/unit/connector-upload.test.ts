@@ -193,6 +193,7 @@ describe('custom connector boundary', () => {
     { scenes: ['RUN', 'RUN'] },
     { id: 'imagegen' },
     { id: 'speech-tools' },
+    { id: 'media-tools' },
     { scripts: [{ name: 'git', file: 'scripts/missing' }] },
     {
       scripts: [

@@ -1373,18 +1373,18 @@ export class ConversationRuns {
         completion.completedAt
       );
       try {
-        const files = await this.options.store.reconcileFiles(userId, conversationId);
+        await this.options.store.reconcileFiles(userId, conversationId);
         this.options.conversationWatch.publishEvent(conversationId, {
           conversationId,
           kind: 'files',
-          files,
+          files: [],
           error: null
         });
       } catch (error) {
         this.options.conversationWatch.publishEvent(conversationId, {
           conversationId,
           kind: 'files',
-          files: this.options.store.listFiles(userId, conversationId),
+          files: [],
           error: {
             code: safeErrorCode(error, 'CONVERSATION_FILE_RECONCILE_FAILED'),
             message: 'Hosted conversation file projection failed.'

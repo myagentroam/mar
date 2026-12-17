@@ -1,17 +1,21 @@
 <script setup lang="ts">
 // Renders the related-file hierarchy; the workspace page owns expansion state and file actions.
+import type { useConversationFilePages } from '../../service/conversation-file-pages.js';
 import type { ConversationFileProjection } from '@myagentroam/protocol';
 import type { ConversationFileTreeNode } from '../../service/conversation-file-tree-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { fileSizeLabel } from '../../util/file-presentation.js';
 import ConversationBranch from './ConversationBranch.vue';
 import FileTypeIcon from '../workspace/FileTypeIcon.vue';
+import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 
 const props = withDefaults(
   defineProps<{
     nodes: readonly ConversationFileTreeNode[];
     depth?: number;
+    path?: string;
+    pages?: ReturnType<typeof useConversationFilePages> | undefined;
     directoryExpanded: (path: string) => boolean;
     directoryLabel: (path: string) => string;
     toggleDirectory: (path: string) => void;
@@ -19,7 +23,7 @@ const props = withDefaults(
     deleteBranch: (node: ConversationFileTreeNode) => void;
     deleteDisabled: boolean;
   }>(),
-  { depth: 0 }
+  { depth: 0, path: '' }
 );
 
 function deleteLabel(node: ConversationFileTreeNode): string {
@@ -38,11 +42,13 @@ function deleteLabel(node: ConversationFileTreeNode): string {
         class="file-directory"
         type="button"
         :aria-expanded="directoryExpanded(node.path)"
+        :aria-busy="pages?.page(node.path)?.loading"
         :aria-label="directoryLabel(node.path)"
         @click="toggleDirectory(node.path)"
       >
         <MarIcon name="chevron-right" class="file-directory-chevron" />
-        <FileTypeIcon class="tree-kind" :name="node.name" :kind="node.kind" />
+        <MarIcon v-if="pages?.page(node.path)?.loading" name="loading-action" class="tree-kind" />
+        <FileTypeIcon v-else class="tree-kind" :name="node.name" :kind="node.kind" />
         <span class="file-name">{{ node.name }}</span>
       </button>
       <button
@@ -69,12 +75,38 @@ function deleteLabel(node: ConversationFileTreeNode): string {
       </button>
     </div>
     <ConversationBranch v-if="node.kind === 'DIRECTORY'" :open="directoryExpanded(node.path)">
-      <ConversationFileTree v-bind="props" :nodes="node.children" :depth="depth + 1" />
+      <ConversationFileTree
+        v-bind="props"
+        :path="node.path"
+        :nodes="pages?.page(node.path)?.nodes ?? node.children"
+        :depth="depth + 1"
+      />
     </ConversationBranch>
   </template>
+  <div v-if="!path && pages?.page(path)?.loading" role="status" class="file-page">
+    <MarIcon name="loading-action" /> {{ translate('generated.workspaceInspector.loading') }}
+  </div>
+  <MarButton
+    v-else-if="pages?.page(path)?.error || pages?.page(path)?.cursor"
+    link
+    class="file-page"
+    :style="{ '--file-depth': depth }"
+    :loading="pages?.page(path)?.loading === true"
+    @click="pages?.load(path, !!pages.page(path)?.cursor)"
+  >
+    {{ translate(pages?.page(path)?.error ? 'common.loadFailedRetry' : 'conversations.loadMore') }}
+  </MarButton>
 </template>
 
 <style scoped>
+.file-page {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding-inline-start: min(calc(var(--file-depth, 0) * 8px + 4px), 44px);
+}
+
 .file-directory,
 .file-open {
   display: grid;

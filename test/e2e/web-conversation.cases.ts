@@ -3446,8 +3446,7 @@ for (const outcome of [
         outcome === 'running' || reply
           ? page.locator('.workspace-aside').getByRole('textbox', { name: '输入消息' })
           : composer;
-      await expect(target).toHaveValue(reply ? '' : 'Original user text');
-      if (!reply) await expect(target).toBeFocused();
+      await expect(target).toHaveValue(outcome === 'running' || reply ? '' : 'Unsent source draft');
       if (outcome === 'running')
         await expect(
           page

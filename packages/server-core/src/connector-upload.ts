@@ -113,7 +113,7 @@ function validateUpload(m: ConnectorManifest, files: Map<string, Buffer>) {
     m.runtimeApiVersion !== 1 ||
     m.sourceId !== undefined ||
     new Set(m.scenes).size !== m.scenes.length ||
-    ['imagegen', 'speech-tools', 'voice-tts', 'voice-asr'].includes(m.id) ||
+    ['imagegen', 'media-tools', 'speech-tools', 'voice-tts', 'voice-asr'].includes(m.id) ||
     !/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/u.test(m.version) ||
     m.configSchema?.oneOf ||
     (!m.skills?.length && !m.setup)

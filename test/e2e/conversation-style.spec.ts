@@ -1024,6 +1024,84 @@ test('Opening a virtual tail process respects a small upward wheel gesture', asy
   await expect(page.getByTestId('following')).toHaveText('false');
 });
 
+test('Collapsing a tail process resumes following only when it reaches the bottom', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&long-process&tail-process&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  const heading = region.locator('.process-heading');
+  const latest = page.getByRole('button', { name: 'Jump to latest' });
+  const gap = () => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect(heading).toBeInViewport();
+  await region.hover();
+  await page.mouse.wheel(0, -16);
+  await expect.poll(gap).toBeGreaterThan(1);
+  await heading.click();
+  await expect.poll(gap).toBeGreaterThan(2000);
+  await expect(latest).toBeVisible();
+  await region.evaluate((el) => {
+    el.scrollTop += 120;
+  });
+  await expect(heading).toBeInViewport();
+  await heading.click();
+  await expect.poll(gap).toBeLessThanOrEqual(1);
+  await expect(page.getByTestId('following')).toHaveText('true');
+  await expect(latest).toHaveCount(0);
+  const collapsed = await region.evaluate((el) => el.scrollHeight);
+  await heading.click();
+  await expect
+    .poll(() => region.evaluate((el) => el.scrollHeight))
+    .toBeGreaterThan(collapsed + 2000);
+  await expect.poll(gap).toBeLessThanOrEqual(1);
+  await expect(latest).toHaveCount(0);
+  await region.hover();
+  await page.mouse.wheel(0, -120);
+  await expect(latest).toBeVisible();
+});
+
+for (const interrupt of [false, true]) {
+  test(`Collapsing tail details respects newer upward intent: interrupt=${interrupt}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    const last = region.locator('[data-entry-key$=":live-499"]');
+    await expect(last).toBeInViewport();
+    await last.evaluate((el) => {
+      const details = document.createElement('details');
+      details.innerHTML = '<summary>Last command</summary><div style="height:220px">Output</div>';
+      details.open = true;
+      el.append(details);
+    });
+    const summary = last.locator('summary');
+    await expect(summary).toBeInViewport();
+    await region.hover();
+    await page.mouse.wheel(0, -90);
+    const latest = page.getByRole('button', { name: 'Jump to latest' });
+    await expect(latest).toBeVisible();
+    await summary.evaluate((control, interrupt) => {
+      control.click();
+      if (interrupt)
+        control.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    }, interrupt);
+    await expect
+      .poll(() => region.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+      .toBeLessThanOrEqual(1);
+    await expect(latest).toHaveCount(0);
+    await expect(page.getByTestId('following')).toHaveText(String(!interrupt));
+    await summary.click();
+    if (interrupt) await expect(latest).toBeVisible();
+    else {
+      await expect(last.getByText('Output')).toBeInViewport();
+      await expect(latest).toHaveCount(0);
+    }
+  });
+}
+
 test('A windowed process preserves disclosure across eviction and bounds expanded work', async ({
   page
 }) => {

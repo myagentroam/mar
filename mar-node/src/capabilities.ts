@@ -24,6 +24,7 @@ const runtimeCredentialCapability = (): NonNullable<
   conversationModels: true,
   resourceInput: true,
   mediaInput: true,
+  localVideoInput: true,
   httpVersions: ['1.1', '2']
 });
 const workspaceDirectTransferCapability = (): NonNullable<

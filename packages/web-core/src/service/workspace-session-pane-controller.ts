@@ -968,7 +968,7 @@ export function createWorkspaceSessionPaneController(
       scrollLatest: (isCurrent) => state.scroll.scrollToLatestAfterLayout(isCurrent),
       markRead: ports.markRead
     });
-    async function fillBranchDraft(sessionId: string, text: string): Promise<BranchAsideResult> {
+    async function completeBranchOpening(sessionId: string): Promise<BranchAsideResult> {
       // Wait for the ordinary Aside Watch; a later selection owns its own draft and focus.
       await nextTick();
       const opened = await lifecycle.completeOpening();
@@ -984,12 +984,9 @@ export function createWorkspaceSessionPaneController(
           )
         );
       // Aside drafts belong to the workspace, not the newly created branch.
-      if (state.draft.input.value) return text ? 'DRAFT_PRESERVED' : 'APPLIED';
-      state.draft.input.value = text;
-      options.history.onDraftFilled(text);
-      return 'APPLIED';
+      return state.draft.input.value ? 'DRAFT_PRESERVED' : 'APPLIED';
     }
-    return { ...lifecycle, save, fillBranchDraft };
+    return { ...lifecycle, save, completeBranchOpening };
   }
   const secondary =
     options.secondary === undefined ? undefined : createSecondary(options.secondary);

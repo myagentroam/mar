@@ -97,7 +97,7 @@ describe('Server MySQL installation baselines', () => {
   it('keeps the shared Core v46 baseline and complete migration sequence', async () => {
     expect(CORE_MYSQL_BASELINE_VERSION).toBe(46);
     expect(CORE_MYSQL_MIGRATIONS.map(({ version }) => version)).toEqual(
-      Array.from({ length: 18 }, (_, i) => i + 46)
+      Array.from({ length: 19 }, (_, i) => i + 46)
     );
     expect(CORE_MYSQL_MIGRATIONS[0].checksum).toBe(
       '9d893febaa604ecb14824770db07224d8083320c057fdf31fd85a115f577cdfc'

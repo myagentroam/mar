@@ -954,6 +954,28 @@ it('samples a silent variable-rate MOV on the requested timeline through the fin
       'copy',
       join(home, 'short.mov')
     ]);
+    execFileSync(ffmpeg, [
+      '-v',
+      'error',
+      '-itsoffset',
+      '0.5',
+      '-i',
+      join(home, 'scene.mov'),
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=duration=5',
+      '-c:v',
+      'copy',
+      join(home, 'delayed.mov')
+    ]);
+    const delayed = await host.media.open({ path: 'delayed.mov' }, signal);
+    const before = { ...request, startSeconds: 0, endSeconds: 0.5, frames: { fps: 4 } };
+    await expect(delayed.read(before, signal)).rejects.toMatchObject({
+      code: 'MAR_AGENT_TOOL_INPUT_INVALID'
+    });
+    const visible = await delayed.read({ ...before, endSeconds: 1 }, signal);
+    expect(visible.frames.map((frame) => frame.timestampSeconds)).toEqual([0.5, 0.75]);
     const short = await host.media.open({ path: 'short.mov' }, signal);
     await expect(
       short.read({ startSeconds: 2, endSeconds: 3, audio: true }, signal)
@@ -1164,7 +1186,11 @@ it('counts request-level images in a locked video prefix before saving a new rea
     },
     { persistMedia },
     's',
-    { protocol: 'OPENAI_RESPONSES', inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO'] }
+    {
+      protocol: 'OPENAI_RESPONSES',
+      responsesNativeVideo: true,
+      inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO']
+    }
   );
   const signal = new AbortController().signal;
   const binding = await media.execute('video_read', { action: 'bind', path: 'clip' }, signal);
@@ -1288,3 +1314,67 @@ it('rebuilds video pairs from generic history when switching Responses models', 
   ]);
   expect(JSON.stringify(input)).not.toContain('private-item');
 });
+
+it.each([2, 30])(
+  'samples the displayed frame between source timestamps at %i fps',
+  async (rate) => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-frame-boundary-'));
+    const host = new LocalAgentHost({ homeDirectory: home, workspace: home });
+    const signal = new AbortController().signal;
+    try {
+      const ffmpeg = createRequire(import.meta.url)('ffmpeg-static');
+      execFileSync(ffmpeg, [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        `color=red:s=64x64:r=${rate}:d=2,drawbox=color=blue:t=fill:enable=gte(t\\,0.5)`,
+        '-c:v',
+        'libx264',
+        '-g',
+        String(rate / 2),
+        join(home, 'cut.mp4')
+      ]);
+      const source = await host.media.open({ path: 'cut.mp4' }, signal);
+      const sharp = (await import('sharp')).default;
+      const sample = async (startSeconds: number, endSeconds: number, fps = 1) => {
+        const { frames } = await source.read(
+          { startSeconds, endSeconds, frames: { fps }, audio: false },
+          signal
+        );
+        return Promise.all(
+          frames.map(async (frame) => {
+            const [red, , blue] = await sharp(Buffer.from(frame.dataBase64!, 'base64'))
+              .resize(1, 1)
+              .raw()
+              .toBuffer();
+            return [frame.timestampSeconds, red! > blue! ? 'red' : 'blue'];
+          })
+        );
+      };
+      for (const [start, end] of [
+        [0, 0.2],
+        [0.1, 0.2],
+        [0.46, 0.49],
+        [0.48, 0.49],
+        [0.499999, 0.5],
+        [0.499999999, 0.5],
+        [0.5, 0.6],
+        [1.0000001, 1.01],
+        [1.99, 2]
+      ] as const) {
+        expect
+          .soft(await sample(start, end), `${start}–${end}`)
+          .toEqual([[start, start < 0.5 ? 'red' : 'blue']]);
+      }
+      expect(await sample(0.25, 0.75, 4)).toEqual([
+        [0.25, 'red'],
+        [0.5, 'blue']
+      ]);
+    } finally {
+      await host.dispose();
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+);

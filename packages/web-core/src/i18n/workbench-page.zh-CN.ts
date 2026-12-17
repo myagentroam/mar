@@ -83,7 +83,7 @@ export const workbenchPageZhCN = {
       unknown: '未知',
       unableToCreateARegistrationToken: '无法创建注册密钥：{value0}',
       createANewSessionBranchBeforeThis:
-        '将从此用户消息之前创建新会话分支，并回填该消息。原会话和工作区文件不会改变。',
+        '将从此用户消息之前创建新会话分支。原会话和工作区文件不会改变。',
       branchThroughMessage:
         '新会话将保留至这条回复，不包含之后的内容。原任务继续运行，工作区文件不会回滚。',
       createANewSessionBranchThatRetains:

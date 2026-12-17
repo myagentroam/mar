@@ -75,9 +75,16 @@ describe('Server MAR Agent runtime model service', () => {
   it('does not issue an incompatible catalog to an older Node', async () => {
     const plain = model('plain', { type: 'INLINE_API_KEY', value: 'k' });
     const video = { ...plain, id: 'video', inputCapabilities: ['TEXT', 'VIDEO', 'AUDIO'] as const };
+    const local = {
+      ...video,
+      id: 'local',
+      inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO'] as const,
+      responsesNativeVideo: false
+    };
+    let localVideoInput = false;
     let mediaInput = false;
     const service = new MarAgentRuntimeModelService({
-      models: { storedConfigurationsForUser: vi.fn(async () => [plain, video]) },
+      models: { storedConfigurationsForUser: vi.fn(async () => [plain, video, local]) },
       tickets: { issue: vi.fn() },
       capability: () => ({
         apiVersion: 1,
@@ -85,7 +92,9 @@ describe('Server MAR Agent runtime model service', () => {
         httpVersions: ['1.1'],
         responsesHttpContinuation: true,
         contextGcWithThought: true,
-        mediaInput
+        mediaInput,
+        localVideoInput,
+        resourceInput: true
       })
     });
     const context = { userId: 1, nodeId: 'n', workspaceId: 'w' };
@@ -97,6 +106,13 @@ describe('Server MAR Agent runtime model service', () => {
     expect(
       (await service.prepare({ ...context, selectedModelId: 'video' })).model?.inputCapabilities
     ).toEqual(video.inputCapabilities);
+    await expect(service.prepare({ ...context, selectedModelId: 'local' })).rejects.toThrow(
+      'CAPABILITY_VERSION_UNSUPPORTED'
+    );
+    localVideoInput = true;
+    expect(
+      (await service.prepare({ ...context, selectedModelId: 'local' })).model?.responsesNativeVideo
+    ).toBe(false);
   });
   it('projects each model opt-in and omits dedicated Compact on Nodes without model control', async () => {
     const main = {

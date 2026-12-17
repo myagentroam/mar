@@ -107,6 +107,7 @@ test('model settings follow transactional create, duplicate, update and deletion
       contextWindowTokens: 200_000,
       maxOutputTokens: 16_384,
       inputCapabilities: ['TEXT', 'AUDIO', 'VIDEO'],
+      responsesNativeVideo: true,
       outputCapabilities: ['TEXT'],
       reasoningEfforts: ['high'],
       defaultReasoningEffort: 'high',
@@ -127,7 +128,12 @@ test('model settings follow transactional create, duplicate, update and deletion
       modelId: input.modelId,
       serviceTier: 'priority'
     });
-    const { socks5Url: _proxy, contextGcMode: _mode, ...duplicateInput } = input;
+    const {
+      socks5Url: _proxy,
+      contextGcMode: _mode,
+      responsesNativeVideo: _native,
+      ...duplicateInput
+    } = input;
     const copy = await models.duplicate(userId, created.id, {
       ...duplicateInput,
       name: 'Settings Copy'
@@ -135,6 +141,7 @@ test('model settings follow transactional create, duplicate, update and deletion
     expect(copy).toMatchObject({
       id: 'copy-model',
       inputCapabilities: input.inputCapabilities,
+      responsesNativeVideo: true,
       unifiedCompact: true,
       contextGcMode: 'auto',
       modelId: input.modelId,
@@ -155,6 +162,7 @@ test('model settings follow transactional create, duplicate, update and deletion
     expect(await models.stored(created.id)).toMatchObject({
       name: 'Updated Source',
       inputCapabilities: input.inputCapabilities,
+      responsesNativeVideo: true,
       unifiedCompact: true,
       contextGcMode: 'off',
       serviceTier: 'flex'
@@ -183,6 +191,14 @@ test('model settings follow transactional create, duplicate, update and deletion
         expect.objectContaining({ id: copy.id, unifiedCompact: true })
       ])
     );
+    await models.update(userId, copy.id, {
+      inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO'],
+      responsesNativeVideo: false
+    });
+    expect((await reloaded.stored(copy.id)).responsesNativeVideo).toBe(false);
+    await expect(
+      models.update(userId, copy.id, { inputCapabilities: ['TEXT', 'VIDEO'] })
+    ).rejects.toThrow('MAR_AGENT_MODEL_CONFIG_INVALID');
     await models.remove(created.id, userId);
     await models.remove(copy.id, userId);
     const [settings] = await pool.execute<mysql.RowDataPacket[]>(

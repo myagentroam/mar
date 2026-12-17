@@ -328,6 +328,7 @@ export class MarAgentModelService {
         : source.credential);
     return this.create(userId, {
       ...record,
+      responsesNativeVideo: videoSetting(record, source),
       contextGcMode:
         record.contextGcMode === undefined ? source.contextGcMode : record.contextGcMode,
       socks5Url:
@@ -374,6 +375,7 @@ export class MarAgentModelService {
           : record.protocol !== undefined && record.protocol !== 'OPENAI_RESPONSES'
             ? undefined
             : existing.serviceTier,
+        responsesNativeVideo: videoSetting(record, existing),
         responsesTransport: Object.hasOwn(record, 'responsesTransport')
           ? record.responsesTransport
           : record.protocol !== undefined && record.protocol !== 'OPENAI_RESPONSES'
@@ -932,11 +934,23 @@ interface ParsedModel {
   serviceTier?: MarAgentModelSummary['serviceTier'];
   hostedWebSearch: boolean;
   responsesTransport?: MarAgentModelSummary['responsesTransport'];
+  responsesNativeVideo?: boolean;
   responsesPreviousResponseId: boolean;
   enabled: boolean;
   sortOrder: number;
 }
 
+/** Keep a prior opt-in only while the edit still targets a Responses video model. */
+function videoSetting(record: Record<string, unknown>, source: MarAgentStoredModelConfiguration) {
+  if (record.responsesNativeVideo !== undefined) return record.responsesNativeVideo;
+  const capabilities = record.inputCapabilities ?? source.inputCapabilities;
+  return (
+    (record.protocol ?? source.protocol) === 'OPENAI_RESPONSES' &&
+    Array.isArray(capabilities) &&
+    capabilities.includes('VIDEO') &&
+    source.responsesNativeVideo === true
+  );
+}
 function parseInput(raw: unknown, requireKey: boolean): ParsedModel {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
     throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
@@ -972,6 +986,8 @@ function parseInput(raw: unknown, requireKey: boolean): ParsedModel {
     serviceTier: record.serviceTier,
     hostedWebSearch: record.hostedWebSearch,
     responsesTransport,
+    responsesNativeVideo:
+      record.responsesNativeVideo === undefined ? false : record.responsesNativeVideo,
     responsesPreviousResponseId: record.responsesPreviousResponseId ?? false,
     enabled: record.enabled
   };
@@ -1055,6 +1071,9 @@ function runtimeConfiguration(
     ...(value.responsesTransport === undefined
       ? {}
       : { responsesTransport: value.responsesTransport }),
+    ...(value.responsesNativeVideo === undefined
+      ? {}
+      : { responsesNativeVideo: value.responsesNativeVideo }),
     responsesPreviousResponseId: value.responsesPreviousResponseId,
     enabled: value.enabled
   }) as MarAgentRuntimeModelConfiguration;
@@ -1095,6 +1114,9 @@ function storedConfiguration(
     ...(value.responsesTransport === undefined
       ? {}
       : { responsesTransport: value.responsesTransport }),
+    ...(value.responsesNativeVideo === undefined
+      ? {}
+      : { responsesNativeVideo: value.responsesNativeVideo }),
     responsesPreviousResponseId: value.responsesPreviousResponseId,
     enabled: value.enabled
   });
@@ -1168,6 +1190,9 @@ function summary(row: RowDataPacket, settings: ModelSettings): MarAgentModelSumm
         };
   const protocol = row.protocol as MarAgentModelSummary['protocol'];
   const baseUrl = String(row.base_url).trim();
+  const inputCapabilities = jsonArray(
+    row.input_capabilities
+  ) as MarAgentModelSummary['inputCapabilities'];
   const responses = 'hostedWebSearch' in settings ? settings : undefined;
   const responsesTransport = responses?.responsesTransport;
   const reasoningEfforts = storedReasoningEfforts(row.reasoning_efforts);
@@ -1188,9 +1213,10 @@ function summary(row: RowDataPacket, settings: ModelSettings): MarAgentModelSumm
     modelId: String(row.model_id),
     contextWindowTokens: Number(row.context_window_tokens),
     maxOutputTokens: Number(row.max_output_tokens),
-    inputCapabilities: jsonArray(
-      row.input_capabilities
-    ) as MarAgentModelSummary['inputCapabilities'],
+    inputCapabilities,
+    ...(inputCapabilities.includes('VIDEO')
+      ? { responsesNativeVideo: responses?.responsesNativeVideo ?? protocol === 'OPENAI_RESPONSES' }
+      : {}),
     outputCapabilities: jsonArray(
       row.output_capabilities
     ) as MarAgentModelSummary['outputCapabilities'],

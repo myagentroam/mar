@@ -1989,6 +1989,20 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     const html = await render(ConversationTimeline, { ...timelineProps, turns, runs: [] });
     expect(html.match(/class="conversation-run-duration"/gu)).toHaveLength(1);
     expect(html).toContain(i18n.global.t('conversationActivity.total', { value: '20s' }));
+    const branch = await render(ConversationTimeline, {
+      ...timelineProps,
+      hosted: true,
+      turns: turns.map((turn) =>
+        turn.id === 'last'
+          ? { ...turn, items: [...turn.items, conversationItem('fork', 'fork_boundary', {})] }
+          : turn
+      ),
+      runs: []
+    });
+    expect(branch.match(/class="conversation-(?:run-duration|fork-marker)"/gu)).toEqual([
+      'class="conversation-run-duration"',
+      'class="conversation-fork-marker"'
+    ]);
     const partial = await render(ConversationTimeline, {
       ...timelineProps,
       turns: turns.slice(1),

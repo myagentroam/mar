@@ -470,11 +470,14 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
           url: '/api/connectors/instances',
           headers: admin.headers,
           payload: {
-            packageId: 'speech-tools',
+            packageId: 'media-tools',
             configVersion: 1,
             enabled: true,
             defaultEnabled: true,
-            config: { asrApiKey: 'test-asr', ttsApiKey: 'test-tts', socks5Url: voice.proxy.url }
+            config:
+              provider === 'CODEX_OAUTH'
+                ? {}
+                : { asrApiKey: 'test-asr', ttsApiKey: 'test-tts', socks5Url: voice.proxy.url }
           }
         });
         expect(created.statusCode, created.body).toBe(201);
@@ -488,7 +491,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         expect(connection.headers['cache-control']).toContain('no-store');
         expect(connection.json()).toEqual({
           revision: item.revision,
-          proxies: { socks5Url: voice.proxy.url }
+          proxies: provider === 'CODEX_OAUTH' ? {} : { socks5Url: voice.proxy.url }
         });
         const runVoice = async (phase: 'synthesize' | 'list' | 'disabled') => {
           modelServer.voicePhase = phase;
@@ -503,7 +506,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
               modelId,
               content:
                 phase === 'synthesize'
-                  ? 'Load all three Speech Tools skills. Transcribe source.wav and synthesize the transcript.'
+                  ? 'Load all four Media Tools skills. Transcribe source.wav and synthesize the transcript.'
                   : phase === 'list'
                     ? 'List the available speech voices without generating audio.'
                     : 'Check that the voice connector is disabled.'
@@ -628,7 +631,7 @@ class ImageToolAnthropicServer {
         if (phase !== 'disabled' && toolResult(body.messages, 'load-asr') === undefined) {
           const catalog = JSON.stringify(body.messages);
           if (
-            !catalog.includes('Skill cr-speech-tools-asr:') ||
+            !catalog.includes('Skill cr-media-tools-asr:') ||
             /mar-voice-(asr|tts)/u.test(catalog)
           ) {
             this.#toolResult = 'Missing speech Skill or command exposed before Skill load';
@@ -636,7 +639,7 @@ class ImageToolAnthropicServer {
           }
         }
         if (phase !== 'disabled')
-          for (const kind of ['asr', 'tts', 'audio-processing']) {
+          for (const kind of ['asr', 'tts', 'audio-processing', 'video-processing']) {
             const id = 'load-' + kind;
             const result = toolResult(body.messages, id);
             if (result === undefined)
@@ -644,7 +647,7 @@ class ImageToolAnthropicServer {
                 {
                   id,
                   name: 'skill_load',
-                  input: { name: 'cr-speech-tools-' + kind }
+                  input: { name: 'cr-media-tools-' + kind }
                 }
               ]);
             if (result !== '{"success":true}') {
@@ -844,7 +847,7 @@ function shellQuote(value: string): string {
 }
 
 function voiceScript(messages: unknown, kind: 'asr' | 'tts'): string {
-  const skill = `cr-speech-tools-${kind}`;
+  const skill = `cr-media-tools-${kind}`;
   for (const message of Array.isArray(messages) ? messages : []) {
     if (!isRecord(message)) continue;
     const content = message['content'];
@@ -1210,7 +1213,7 @@ test('user API key connector CRUD preserves configuration and distributes compat
       url: instances,
       headers: bearer,
       payload: {
-        packageId: 'speech-tools',
+        packageId: 'media-tools',
         enabled: false,
         defaultEnabled: false,
         configVersion: 1,

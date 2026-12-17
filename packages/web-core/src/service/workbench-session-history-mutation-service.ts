@@ -5,7 +5,6 @@ import {
   conversationRollbackBoundary
 } from '../util/conversation-history.js';
 import { composerMessagePresentation } from '../util/composer-message.js';
-import { conversationItemText } from '../util/conversation-presentation.js';
 import type { WorkbenchHttpService } from './workbench-http-service.js';
 import type { createWorkbenchSessionSelectionService } from './workbench-session-selection-service.js';
 
@@ -33,13 +32,11 @@ export function createWorkbenchSessionHistoryMutationService(options: {
   readonly beginSubmission: (context: string) => (() => void) | undefined;
   readonly draft: {
     isEmpty(): boolean;
-    read(): string;
-    restore(text: string): void;
     fill(text: string): void;
   };
   readonly replaceSession: (previousId: string, session: Session) => void;
   readonly openBranchAside?:
-    ((session: Session, text: string) => Promise<BranchAsideResult> | undefined) | undefined;
+    ((session: Session) => Promise<BranchAsideResult> | undefined) | undefined;
   readonly openSession: ReturnType<typeof createWorkbenchSessionSelectionService>['openSession'];
   readonly invalidateDetail: (nodeId: string, session: Session) => void;
   readonly clearHistory: (sessionId: string) => void;
@@ -96,8 +93,6 @@ export function createWorkbenchSessionHistoryMutationService(options: {
       return { status: 'SKIPPED' };
     const release = options.beginSubmission('session:' + source.session.id);
     if (release === undefined) return { status: 'SKIPPED' };
-    const previousDraft = options.draft.read();
-    const restoredText = before ? conversationItemText(item.kind, item.payload) : '';
     let session: Session | undefined;
     owner.value = source;
     try {
@@ -109,29 +104,22 @@ export function createWorkbenchSessionHistoryMutationService(options: {
       if (!isCurrent(source.nodeId, source.session, revision)) return { status: 'STALE', session };
       options.replaceSession(session.id, session);
       const aside =
-        source.session.activity === 'RUNNING'
-          ? options.openBranchAside?.(session, restoredText)
-          : undefined;
+        source.session.activity === 'RUNNING' ? options.openBranchAside?.(session) : undefined;
       if (aside) return { status: await aside, session };
       owner.value = { nodeId: source.nodeId, session };
       const opening = options.openSession(session.id);
       revision = options.currentRevision();
       await opening;
       if (!isCurrent(source.nodeId, session, revision)) return { status: 'STALE', session };
-      options.draft.fill(restoredText);
       return { status: 'APPLIED', session };
     } catch (error) {
       if (session !== undefined && isCurrent(source.nodeId, session, revision)) {
         try {
           owner.value = source;
-          const opening = options.openSession(source.session.id, { skipSaveCurrent: true });
-          revision = options.currentRevision();
-          await opening;
+          await options.openSession(source.session.id, { skipSaveCurrent: true });
         } catch {
           // The branch remains committed; recovery must never repeat the POST.
         }
-        if (isCurrent(source.nodeId, source.session, revision))
-          options.draft.restore(previousDraft);
       }
       return {
         status: 'FAILED',

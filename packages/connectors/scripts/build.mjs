@@ -9,7 +9,7 @@ const packageRoot = resolve(import.meta.dirname, '..');
 const sourceRoot = resolve(packageRoot, 'src');
 const outputRoot = resolve(packageRoot, 'dist');
 const artifactRoot = resolve(outputRoot, 'artifacts');
-const packages = ['imagegen', 'speech-tools'];
+const packages = ['imagegen', 'media-tools'];
 await rm(artifactRoot, { recursive: true, force: true });
 await mkdir(artifactRoot, { recursive: true });
 

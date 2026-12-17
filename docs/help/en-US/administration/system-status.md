@@ -9,9 +9,9 @@ The fixed administrator and Enterprise ADMIN can review recent service outcomes 
 
 ## Review recent status
 
-1. Open **Admin → System Information → Runtime Status**. The default window is 90 days; you can switch to 7 or 30 days.
+1. Open **Admin → System Information → Runtime Status**. The default window is 30 days; you can switch to 7 or 90 days.
 2. Review daily status by service group. All times use the server time zone shown in the heading. Days begin at local midnight, and today includes only elapsed time. A daylight saving transition can make a day 23 or 25 hours long. **Unknown** and observation gaps mean there is not enough recorded data to judge health; they do not mean the service is healthy.
-3. Select a row to expand its details. Select a day to review that day's outcomes, classified reasons, and available timing data. Recent incidents show when they started, their latest observation, and whether they are ongoing.
+3. Longer groups keep current issues visible. Select **Show more** to see the other components. Select a row to view result counts, failures, and average duration. Select a day to review that day's outcomes, classified reasons, and available timing data. Recent incidents show when they started, their latest observation, and whether they are ongoing.
 4. Expand the Node row to view paginated Nodes and their daily online history. Each page contains at most 20 Nodes; online time is measured only within the portion of the day that could be observed.
 
 If the server changes time zones, daily totals from the previous zone are not converted to the new one. Check the displayed time zone before comparing events with logs.

@@ -1511,10 +1511,14 @@ test('System status reads a window once and loads daily evidence only on activat
   const asOf = Date.UTC(2026, 11, 17, 4, 30);
   const timeZone = 'America/New_York';
   const calls: string[] = [];
+  let loginAttempts = 0;
+  let holdSummary = false;
+  const refreshGate = Promise.withResolvers<void>();
   const { statusKeys } = await import('../../packages/protocol/src/system-status.js');
-  await page.route('**/api/admin/system-status**', (route) => {
+  await page.route('**/api/admin/system-status**', async (route) => {
     const url = new URL(route.request().url());
     calls.push(url.pathname);
+    if (holdSummary && url.pathname === '/api/admin/system-status') await refreshGate.promise;
     const days = Number(url.searchParams.get('days'));
     const dates = Array.from({ length: days }, (_, i) =>
       new Date(Date.UTC(2026, 11, 16 - days + i + 1)).toISOString().slice(0, 10)
@@ -1552,7 +1556,7 @@ test('System status reads a window once and loads daily evidence only on activat
           }
         ]
       });
-    if (url.searchParams.get('key') === 'login' && calls.length === 3)
+    if (url.searchParams.get('key') === 'login' && ++loginAttempts === 1)
       return route.fulfill({ status: 503, json: { code: 'INTERNAL_ERROR' } });
     if (url.pathname.endsWith('/detail'))
       return json(route, {
@@ -1573,7 +1577,7 @@ test('System status reads a window once and loads daily evidence only on activat
           ...totals,
           day,
           state: 'degraded',
-          gap: false,
+          gap: day === dates.at(-1),
           reasons: { http5xx: 1 }
         }))
       });
@@ -1591,9 +1595,9 @@ test('System status reads a window once and loads daily evidence only on activat
       rows: statusKeys.map((key, i) => ({
         ...totals,
         key,
-        state: i === 0 ? 'degraded' : 'normal',
+        state: i === 0 ? 'degraded' : key === 'memoryCommit' ? 'failed' : 'normal',
         states: dates.map((_, j) => (j === i ? 'degraded' : 'normal')),
-        gaps: dates.map(() => false)
+        gaps: dates.map((day) => day === dates.at(-1))
       }))
     });
   });
@@ -1601,6 +1605,24 @@ test('System status reads a window once and loads daily evidence only on activat
   const tab = page.getByRole('tab', { name: '运行状态' });
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   const bars = page.locator('.system-status__days').first().getByRole('button');
+  await expect(bars).toHaveCount(30);
+  await expect(page.locator('.system-status__header')).toContainText(
+    '每日历史（30 天 · America/New_York）'
+  );
+  await expect(
+    page.getByRole('button', { name: '刷新', exact: true }).locator('[data-mar-icon="refresh"]')
+  ).toBeVisible();
+  const memory = page.getByRole('region', { name: '个人记忆', exact: true });
+  const toggle = memory.getByRole('button', { name: '查看其余 5 项' });
+  await expect(memory.getByRole('button', { name: /记忆提交.*持续失败/ }).first()).toBeVisible();
+  const hiddenRow = memory.locator('.system-status__row-name').filter({ hasText: '记忆摘要' });
+  await expect(hiddenRow).toHaveCount(0);
+  await toggle.press('Enter');
+  await expect(hiddenRow).toBeVisible();
+  await memory.getByRole('button', { name: '收起', exact: true }).click();
+  await expect(hiddenRow).toHaveCount(0);
+  expect(calls).toHaveLength(1);
+  await page.getByRole('button', { name: '90 天', exact: true }).click();
   await expect(bars).toHaveCount(90);
   await expect(page.locator('.system-status__header')).toContainText(
     '每日历史（90 天 · America/New_York）'
@@ -1610,14 +1632,14 @@ test('System status reads a window once and loads daily evidence only on activat
   await bars.first().focus();
   await expect(bars.first()).toBeFocused();
   const colors = await bars.evaluateAll((items) =>
-    items.slice(0, 2).map((item) => getComputedStyle(item).backgroundColor)
+    items.slice(0, 2).map((item) => getComputedStyle(item, '::before').backgroundColor)
   );
   expect(colors[0]).not.toEqual(colors[1]);
   await bars.first().press('ArrowRight');
   await expect(bars.nth(1)).toBeFocused();
   await bars.nth(1).press('Home');
   await expect(bars.first()).toBeFocused();
-  expect(calls).toHaveLength(1);
+  expect(calls).toHaveLength(2);
   await bars.first().press('Enter');
   await expect(page.getByText(/服务器错误响应/).first()).toBeVisible();
   await bars.last().click();
@@ -1625,16 +1647,25 @@ test('System status reads a window once and loads daily evidence only on activat
   await expect(page.locator('.system-status__detail .system-status__incidents')).toContainText(
     '23:29'
   );
-  expect(calls).toHaveLength(2);
+  await bars.nth(35).click();
+  await page.setViewportSize({ width: 360, height: 760 });
+  await expect(bars).toHaveCount(30);
+  await expect(bars.nth(5)).toHaveAttribute('data-day-index', '35');
+  await expect(bars.nth(5)).toHaveAttribute('aria-pressed', 'true');
+  await expect(bars.nth(5)).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(bars).toHaveCount(90);
+  await expect(bars.nth(35)).toBeFocused();
+  expect(calls).toHaveLength(3);
   const login = page.locator('.system-status__days').nth(1).getByRole('button').first();
   await login.hover();
-  expect(calls).toHaveLength(2);
+  expect(calls).toHaveLength(3);
   await login.click();
   await page.getByRole('button', { name: '重试' }).click();
   await expect(page.getByText(/服务器错误响应/).first()).toBeVisible();
   await bars.last().click();
   await expect(page.getByText(/所选日期.*16/)).toBeVisible();
-  expect(calls).toHaveLength(4);
+  expect(calls).toHaveLength(5);
   await page.locator('.system-status__row--nodes button').click();
   const history = page.getByRole('table', { name: '在线历史' });
   await expect(history).toContainText('Builder');
@@ -1647,16 +1678,47 @@ test('System status reads a window once and loads daily evidence only on activat
   await expect(page.locator('.system-status__days').first().locator('[tabindex="0"]')).toHaveCount(
     1
   );
-  expect(calls).toHaveLength(6);
+  expect(calls).toHaveLength(7);
   await page.setViewportSize({ width: 360, height: 760 });
   await page.getByRole('button', { name: '90 天', exact: true }).click();
   await expect(bars).toHaveCount(30);
   await bars.first().press('ArrowLeft');
   await expect(bars.last()).toBeFocused();
   await expect(bars.last()).toHaveAttribute('data-day-index', '59');
-  expect(calls).toHaveLength(7);
+  expect(calls).toHaveLength(8);
   await expect(page.locator('.system-status')).toBeInViewport();
   expect(
     await page.locator('.system-status').evaluate((el) => el.scrollWidth - el.clientWidth)
   ).toBeLessThanOrEqual(1);
+
+  holdSummary = true;
+  const refresh = page.getByRole('button', { name: '刷新', exact: true });
+  const pending = page.waitForRequest('**/api/admin/system-status?days=90');
+  await refresh.click();
+  await pending;
+  try {
+    await expect(refresh).toBeDisabled();
+    const oldDay = page.locator('.system-status__day').first();
+    await oldDay.click({ force: true });
+    await expect(page.locator('.system-status__detail')).toHaveCount(0);
+  } finally {
+    refreshGate.resolve();
+  }
+  await expect(refresh).toBeEnabled();
+  await expect(bars.first()).toHaveAttribute('data-day-index', '60');
+  expect(calls).toHaveLength(9);
+  await bars.last().click();
+  await expect(page.getByText(/所选日期.*16/)).toBeVisible();
+  await expect(page.locator('.system-status__detail .system-status__gauges')).toBeVisible();
+  await expect(page.getByText(/所选日期.*降级.*观测缺口/)).toBeVisible();
+  await bars.first().click();
+  await expect(page.getByText(/所选日期.*降级/)).not.toContainText('观测缺口');
+  expect(calls).toHaveLength(10);
+  const handshake = page.locator('[data-status-row="workbench"] button').last();
+  await expect(handshake).not.toHaveAccessibleName(/正常|降级|未知/);
+  await handshake.click();
+  const evidence = page.locator('.system-status__detail');
+  await expect(evidence).toContainText('99 次握手');
+  await expect(evidence).toContainText('观测缺口');
+  await expect(evidence).not.toContainText('失败');
 });

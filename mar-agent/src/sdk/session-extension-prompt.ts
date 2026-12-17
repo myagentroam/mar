@@ -1,4 +1,5 @@
-import { mediaEnabled } from '../model/tool-declarations.js';
+import { projectVideoDefinition } from '../tools/local/media.js';
+import { isMediaTool, mediaEnabled } from '../model/tool-declarations.js';
 import { AgentError } from '../error.js';
 import type { ExtensionOperationContext } from '../extensions/operation.js';
 import type { ExtensionPromptFacts } from '../extensions/prompt-composition.js';
@@ -41,7 +42,11 @@ export function createSessionExtensionPrompt(ports: {
       );
     const definitions = [...bindings.values()]
       .filter((binding) => binding.available?.(call) !== false)
-      .map((binding) => binding.definition)
+      .map(({ definition, source }) =>
+        definition.name === 'view_video' && source.kind === 'builtin'
+          ? projectVideoDefinition(definition, model)
+          : definition
+      )
       .filter(
         (tool) =>
           !(
@@ -49,10 +54,7 @@ export function createSessionExtensionPrompt(ports: {
             (tool.agentScope === 'ROOT_ONLY' || tool.name === 'question')
           ) &&
           !(tool.name === 'question' && mode !== 'plan') &&
-          !(
-            (tool.name === 'audio_read' || tool.name === 'video_read') &&
-            (mode === 'compact' || !mediaEnabled(model, tool.name))
-          ) &&
+          !(isMediaTool(tool.name) && (mode === 'compact' || !mediaEnabled(model, tool.name))) &&
           !(tool.name === 'view_image' && !model.inputCapabilities.includes('IMAGE')) &&
           !(
             ['run_code', 'run_code_wait'].includes(tool.name) &&

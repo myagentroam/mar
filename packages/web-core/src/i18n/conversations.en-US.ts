@@ -211,7 +211,7 @@ export const conversationsEnUS = {
     forkTitle: 'Create a chat branch?',
     fork: 'Create branch',
     forkBefore:
-      'Start a new chat before this turn and put the message text in the composer. The original chat stays unchanged. Uploads and generated files are not copied.',
+      'Start a new chat before this turn. The original chat stays unchanged. Uploads and generated files are not copied.',
     forkAfter:
       'Keep the history through the end of this turn in a new chat. The original chat stays unchanged. Uploads and generated files are not copied.',
     sessionForkMarker: 'Branched from the original session',

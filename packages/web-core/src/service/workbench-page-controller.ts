@@ -967,7 +967,7 @@ export function createWorkbenchPageController<
     visible: mainSurfaceVisible,
     refresh: () => refreshSelectedSessionSnapshot(),
     open: openSession,
-    openBranchAside: (session, text) => {
+    openBranchAside: (session) => {
       const workspace = workspaceTarget.value;
       if (
         !workspace ||
@@ -976,7 +976,7 @@ export function createWorkbenchPageController<
         !workbenchSessionSelectionService.openAsideSession({ ...workspace, sessionId: session.id })
       )
         return;
-      return asideLifecycle.fillBranchDraft(session.id, text);
+      return asideLifecycle.completeBranchOpening(session.id);
     },
     markRead: markVisibleSessionRead,
     navigation: () => workbenchSessionSelectionService,

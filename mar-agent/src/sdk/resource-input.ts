@@ -112,6 +112,7 @@ function projectMedia(
 interface Options {
   audio?: boolean;
   video?: boolean;
+  localVideo?: boolean;
   records?: readonly SessionRecord[];
   persist?: (state: InlineMediaState) => Promise<void>;
 }
@@ -444,8 +445,16 @@ export class ResourceInputProjection {
     };
   }
 
-  #allowed(m: ModelMedia, tools: boolean) {
+  #allowed(m: ModelMedia, tools: boolean, local: boolean) {
     if (m.type === 'audio') return this.options.audio === false ? undefined : m;
+    if (local && m.type === 'video_segment') {
+      if (!this.options.localVideo || !tools) return undefined;
+      if (this.options.audio === false && m.audio) {
+        const { audio: _audio, ...visual } = m;
+        return visual.frames.length ? visual : undefined;
+      }
+      return m;
+    }
     if (this.options.video === false || !tools) return undefined;
     if (m.type === 'video_segment' && this.options.audio === false && m.audio) return undefined;
     return m;
@@ -485,7 +494,11 @@ export class ResourceInputProjection {
         const kept: ModelMedia[] = [];
         for (const [index, m] of message.media.entries()) {
           const payload = payloads[index];
-          const part = this.#allowed(m, request.allowTools !== false);
+          const part = this.#allowed(
+            m,
+            request.allowTools !== false,
+            message.name === 'view_video'
+          );
           if (!part) continue;
           if (payload === undefined) {
             kept[index] = part;
@@ -579,7 +592,11 @@ export class ResourceInputProjection {
           entry && isDeepStrictEqual(part.image ?? part.media, entry.image ?? entry.media);
         if (original && (pos! <= this.#evicted || entry.unavailable)) continue;
         if (part.media) {
-          const media = this.#allowed(part.media, request?.allowTools !== false);
+          const media = this.#allowed(
+            part.media,
+            request?.allowTools !== false,
+            m.name === 'view_video'
+          );
           if (media) add({ ...mediaCost(media), mixed: 1 }, original ? pos : undefined);
         } else if (!this.useResourceUrl && part.image)
           add(await imageCost(part.image, entry), original ? pos : undefined);

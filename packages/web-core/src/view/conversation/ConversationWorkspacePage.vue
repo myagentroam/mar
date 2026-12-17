@@ -83,6 +83,7 @@ import ConversationMessageComposer from '../../view/conversation/ConversationMes
 import { conversationAutomationIndicators } from '../../service/automation-session-indicators.js';
 import { automationClient, type AutomationInvalidation } from '../../service/automation-client.js';
 import ConversationEntryPage from '../../view/conversation/ConversationEntryPage.vue';
+import { useConversationFilePages } from '../../service/conversation-file-pages.js';
 import ConversationFileTree from './ConversationFileTree.vue';
 import { createConversationEntryService } from '../../service/conversation-entry-service.js';
 import PersonalAgentSettingsDialog from './PersonalAgentSettingsDialog.vue';
@@ -122,7 +123,9 @@ function openFileChange(entry: FileChangeEntry): void {
   toolReview.open(entry, { nodeId, sessionId, workspaceId: '', scope: 'CONVERSATION' });
 }
 async function openChangeSourceFile(path: string): Promise<void> {
-  const file = conversationFileForPath(props.workspace.snapshot.value?.files ?? [], path);
+  const { current } = fileOperation();
+  const file = await resolveFile(path);
+  if (!current()) return;
   if (!file) {
     showMessage(translate('presentation.currentFileUnavailable'), 'error');
     return;
@@ -592,9 +595,33 @@ const readonlyReason = computed(() => {
   }
   return translate('conversations.readonly');
 });
+const pagedFiles = computed(() => props.workspace.snapshot.value?.fileListing === 'paged');
+const filePages = useConversationFilePages({
+  target: () => (pagedFiles.value ? selectedConversationKey.value : undefined),
+  publication: () => props.workspace.snapshot.value?.files,
+  visible: () => !draftingNewConversation.value && (!props.mobileViewport || mobileFilesOpen.value),
+  expanded: fileDirectoryExpanded,
+  read: (query, signal) => props.workspace.readFilePage(query, signal)
+});
 const fileTree = computed(() =>
-  buildConversationFileTree(props.workspace.snapshot.value?.files ?? [])
+  pagedFiles.value
+    ? filePages.root.value
+    : buildConversationFileTree(props.workspace.snapshot.value?.files ?? [])
 );
+function linkedPath(path: string) {
+  const normalized = path.replaceAll('\\', '/');
+  if (normalized.startsWith('/') && !/^\/workspace\/(?:files|inbox|output)\//u.test(normalized))
+    return;
+  const relative = normalized.replace(/^\/workspace\//u, '');
+  if (relative.split('/').some((part) => !part || part === '.' || part === '..')) return;
+  return relative;
+}
+async function resolveFile(path: string) {
+  if (!pagedFiles.value)
+    return conversationFileForPath(props.workspace.snapshot.value?.files ?? [], path);
+  const relative = linkedPath(path);
+  if (relative) return filePages.lookup(relative).catch(() => undefined);
+}
 const deciding = ref<string>();
 async function decideApproval(
   runId: string,
@@ -658,6 +685,7 @@ function toggleFileDirectory(path: string): void {
   if (next.has(path)) next.delete(path);
   else next.add(path);
   expandedFileDirectories.value = next;
+  if (pagedFiles.value && next.has(path)) filePages.open(path);
 }
 function fileDirectoryActionLabel(path: string): string {
   return translate(
@@ -1193,7 +1221,7 @@ async function changeHistory(
     );
   }
   if (!boundary || (!user && (!fork || item.kind !== 'assistant_message')) || !available()) return;
-  const text = user ? conversationItemText(item.kind, item.payload) : '';
+  const text = fork ? '' : conversationItemText(item.kind, item.payload);
   try {
     await MarMessageBox.confirm(
       translate(
@@ -1220,18 +1248,10 @@ async function changeHistory(
       const branch = await props.workspace.fork(turn.id, item.id);
       if (selectedConversationKey.value !== key || draftingNewConversation.value) return;
       await props.selectConversation(branch.conversation, branch);
-      await nextTick();
-      if (
-        props.workspace.selectedConversationId.value !== branch.conversation.id ||
-        props.workspace.selectedNodeId.value !== branch.conversation.nodeId ||
-        draftingNewConversation.value
-      )
-        return;
     } else {
       await props.workspace.rollback(turn.id, boundary.before, item.id);
-      if (selectedConversationKey.value !== key) return;
+      if (selectedConversationKey.value === key) composer.value?.restoreMessage(text);
     }
-    composer.value?.restoreMessage(text);
   } catch (error) {
     showMessage(conversationErrorMessage(error), 'error', error);
   } finally {
@@ -1340,7 +1360,8 @@ async function refreshFiles(): Promise<void> {
   const epoch = fileSelectionEpoch;
   refreshingFiles.value = true;
   try {
-    await props.workspace.refreshFiles();
+    if (pagedFiles.value) await filePages.refresh();
+    else await props.workspace.refreshFiles();
   } catch (error) {
     if (epoch === fileSelectionEpoch && !relatedFilesController.signal.aborted)
       showMessage(conversationErrorMessage(error), 'error', error);
@@ -1349,11 +1370,25 @@ async function refreshFiles(): Promise<void> {
   }
 }
 
+async function captureFolder(path: string, current: () => boolean, selected: () => boolean) {
+  deletingFiles.value = true;
+  try {
+    return await filePages.branch(path, current);
+  } catch (error) {
+    if (current()) showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    if (selected()) deletingFiles.value = false;
+  }
+}
 async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   if (!filesWritable.value || deletingFiles.value) return;
   const { current, selected } = fileOperation();
-  const files = filesInBranch(node);
   const folder = node.kind === 'DIRECTORY';
+  const files =
+    folder && pagedFiles.value
+      ? await captureFolder(node.path, current, selected)
+      : filesInBranch(node);
+  if (!files?.length || !current() || !filesWritable.value) return;
   const name = folder ? node.path : node.file.displayName;
   const count = files.length;
   try {
@@ -1382,16 +1417,19 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
     for (const file of files) {
       if (!current()) return;
       if (!filesWritable.value) throw new Error('CONVERSATION_STATE_INVALID');
-      // A Watch update during a delete can invalidate any remaining target, not just the next one.
-      const published = new Map(
-        props.workspace.snapshot.value?.files.map((item) => [item.id, item])
-      );
-      if (
-        files.some(
-          (item, index) => index >= deleted && !matchesFileRevision(item, published.get(item.id))
+      // Paged branches use the captured delete revision, checked atomically by Node.
+      if (!pagedFiles.value) {
+        // A Watch update during a delete can invalidate any remaining target, not just the next one.
+        const published = new Map(
+          props.workspace.snapshot.value?.files.map((item) => [item.id, item])
+        );
+        if (
+          files.some(
+            (item, index) => index >= deleted && !matchesFileRevision(item, published.get(item.id))
+          )
         )
-      )
-        throw new Error('CONVERSATION_FILE_CONFLICT');
+          throw new Error('CONVERSATION_FILE_CONFLICT');
+      }
       await props.workspace.deleteFile(file);
       if (!current()) return;
       deleted++;
@@ -1421,14 +1459,15 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   }
 }
 
-function openLinkedFile(
+async function openLinkedFile(
   path: string,
   line: number | undefined,
   column: number | undefined,
   external: boolean
-): void {
-  const file = conversationFileForPath(props.workspace.snapshot.value?.files ?? [], path);
-  if (file === undefined) return;
+): Promise<void> {
+  const { current } = fileOperation();
+  const file = await resolveFile(path);
+  if (!current() || file === undefined) return;
   if (external) {
     const nodeId = props.workspace.selectedNodeId.value;
     const conversationId = props.workspace.selectedConversationId.value;
@@ -1453,10 +1492,11 @@ function openLinkedFile(
 }
 
 function markdownResourceUrl(path: string): string {
-  const file = conversationFileForPath(props.workspace.snapshot.value?.files ?? [], path);
-  return file === undefined
-    ? ''
-    : `${props.workspace.contentUrl(file)}?revision=${file.updatedAt}-${file.size}`;
+  const relative = linkedPath(path);
+  const file = pagedFiles.value
+    ? relative && filePages.image(relative)
+    : conversationFileForPath(props.workspace.snapshot.value?.files ?? [], path);
+  return !file ? '' : `${props.workspace.contentUrl(file)}?revision=${file.updatedAt}-${file.size}`;
 }
 
 function closePreview(): void {
@@ -2496,7 +2536,12 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           v-tooltip="translate('conversations.refreshFiles')"
           class="mar-icon-action mar-workbench-action"
           :aria-label="translate('conversations.refreshFiles')"
-          :disabled="!interactionReady || deletingFiles || refreshingFiles"
+          :disabled="
+            !interactionReady ||
+            deletingFiles ||
+            refreshingFiles ||
+            filePages.page('')?.loading === true
+          "
           :loading="refreshingFiles"
           :aria-busy="refreshingFiles"
           :icon="marIcon('refresh')"
@@ -2532,11 +2577,25 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           </span>
         </button>
         <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
-          <p v-if="fileTree.length === 0">{{ translate('conversations.noFiles') }}</p>
+          <p v-if="!workspace.snapshot.value && waitingForSnapshot" role="status">
+            <MarIcon name="loading-action" />
+            {{ translate('generated.workspaceInspector.loading') }}
+          </p>
+          <p
+            v-else-if="
+              fileTree.length === 0 &&
+              !filePages.page('')?.loading &&
+              !filePages.page('')?.error &&
+              workspace.snapshot.value
+            "
+          >
+            {{ translate('conversations.noFiles') }}
+          </p>
           <ConversationFileTree
             v-else
             :key="selectedConversationKey"
             :nodes="fileTree"
+            :pages="pagedFiles ? filePages : undefined"
             :directory-expanded="fileDirectoryExpanded"
             :directory-label="fileDirectoryActionLabel"
             :toggle-directory="toggleFileDirectory"

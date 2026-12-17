@@ -181,17 +181,40 @@ it('matches the execution media catalog when previewing compact and ordinary pro
     protocol: 'OPENAI_RESPONSES',
     inputCapabilities: ['TEXT', 'VIDEO', 'AUDIO']
   };
-  const names = ['audio_read', 'video_read'];
+  const names = ['audio_read', 'video_read', 'view_video'];
+  const source = { kind: 'builtin' };
+  const sections = vi.fn(() => []);
   const prompt = createSessionExtensionPrompt({
     source: 'user',
     codeExecute: false,
     execution: () => undefined,
     models: () => ({ models: new Map([['m', model]]), defaultModelId: 'm' }),
     instruction: () => undefined,
-    capture: () => new Map(names.map((name) => [name, { definition: { name } }])),
-    sections: () => []
+    capture: () =>
+      new Map(
+        names.map((name) => [name, { source, definition: { name, description: 'Captured' } }])
+      ),
+    sections
   } as never);
   const call = { signal: new AbortController().signal } as never;
-  expect((await prompt({ mode: 'run' }, call)).facts.tools).toEqual(names);
+  expect((await prompt({ mode: 'run' }, call)).facts.tools).toEqual(['audio_read', 'video_read']);
+  model.inputCapabilities.push('IMAGE');
+  expect((await prompt({ mode: 'run' }, call)).facts.tools).toEqual(['audio_read', 'view_video']);
+  model.protocol = 'ANTHROPIC_MESSAGES';
+  expect((await prompt({ mode: 'run' }, call)).facts.tools).toEqual(['view_video']);
+  expect(sections).toHaveBeenLastCalledWith(
+    [expect.objectContaining({ description: expect.stringContaining('Visual samples only') })],
+    'run',
+    model,
+    undefined
+  );
+  source.kind = 'host';
+  await prompt({ mode: 'run' }, call);
+  expect(sections).toHaveBeenLastCalledWith(
+    [{ name: 'view_video', description: 'Captured' }],
+    'run',
+    model,
+    undefined
+  );
   expect((await prompt({ mode: 'compact' }, call)).facts.tools).toEqual([]);
 });

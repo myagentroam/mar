@@ -735,10 +735,6 @@ export function createWorkspaceSessionPaneState(options: {
             draft.skillTokens.value.length === 0 &&
             draft.queueEdit.value === undefined &&
             attachments.attachments.value.length === 0,
-          read: () => draft.input.value,
-          restore: (text) => {
-            draft.input.value = text;
-          },
           fill: (text) => {
             draft.input.value = text;
             onDraftFilled(text);

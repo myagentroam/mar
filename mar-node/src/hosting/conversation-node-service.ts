@@ -1,3 +1,4 @@
+import { conversationFilePage } from './conversation-file-page.js';
 import {
   conversationApprovalDecisionSchema,
   conversationAutomationSchema,
@@ -62,6 +63,7 @@ import {
   conversationFileStreamInputSchema,
   conversationFileTargetInputSchema,
   conversationFilesSchema,
+  conversationFilesInputSchema,
   conversationHistoryInputSchema,
   conversationHistoryPageSchema,
   conversationIdInputSchema,
@@ -679,7 +681,8 @@ export class ConversationNodeService {
       ...('pruned' in history && history.pruned ? { pruned: true as const } : {}),
       historyNextCursor: history.nextCursor,
       historyVersion: `${this.historyEpoch}:${this.historyVersions.get(conversationId) ?? 0}`,
-      files: ownerProbe ? [] : await this.options.store.filesForRead(userId, conversation.id),
+      fileListing: 'paged',
+      files: [],
       models: models.map(modelSummary),
       error: null,
       snapshotSequence
@@ -1212,10 +1215,12 @@ export class ConversationNodeService {
 
   private async listFiles(raw: unknown): Promise<unknown> {
     const payload = conversationRequest(raw);
-    const input = conversationIdInputSchema.parse(payload.data);
-    return conversationFilesSchema.parse({
-      files: await this.options.store.reconcileFiles(payload.userId, input.conversationId)
-    });
+    const input = conversationFilesInputSchema.parse(payload.data);
+    const files =
+      input.refresh || (input.path === undefined && !input.cursor)
+        ? await this.options.store.reconcileFiles(payload.userId, input.conversationId)
+        : await this.options.store.filesForRead(payload.userId, input.conversationId);
+    return conversationFilesSchema.parse(conversationFilePage(files, input));
   }
 
   private async readToolResource(raw: unknown): Promise<unknown> {
@@ -1352,7 +1357,7 @@ export class ConversationNodeService {
     const deleteKey = `${input.conversationId}\0${input.fileId}`;
     this.fileOperations.beginDelete(deleteKey);
     try {
-      const files = await this.options.store.deleteFile(
+      await this.options.store.deleteFile(
         payload.userId,
         input.conversationId,
         input.fileId,
@@ -1361,7 +1366,7 @@ export class ConversationNodeService {
       );
       const result = conversationFileDeleteResultSchema.parse({
         deletedFileId: input.fileId,
-        files
+        files: []
       });
       this.conversationWatch.publishEvent(input.conversationId, {
         conversationId: input.conversationId,
@@ -1632,6 +1637,11 @@ function modelSummary(
     ...(model.responsesTransport === undefined
       ? {}
       : { responsesTransport: model.responsesTransport }),
+    ...(model.inputCapabilities.includes('VIDEO')
+      ? {
+          responsesNativeVideo: model.responsesNativeVideo ?? model.protocol === 'OPENAI_RESPONSES'
+        }
+      : {}),
     responsesPreviousResponseId: model.responsesPreviousResponseId,
     enabled: model.enabled,
     sortOrder: index

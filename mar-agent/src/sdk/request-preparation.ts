@@ -17,7 +17,7 @@ import { providerToolCallId } from '../runtime/context/projection.js';
 /** Assemble captured round values only. Admission, Hooks and publication belong to Session. */
 export function prepareSessionModelRequest(
   candidate: ModelRequest,
-  model: Pick<AgentModelConfiguration, 'protocol' | 'inputCapabilities'>,
+  model: Pick<AgentModelConfiguration, 'protocol' | 'inputCapabilities' | 'responsesNativeVideo'>,
   entries: ContextualWorldState['entries'],
   residentTools: readonly ClientToolDefinition[],
   autoPermission: boolean

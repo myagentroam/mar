@@ -215,6 +215,8 @@ export const modelManagementZhCN = {
     image: '图片',
     audio: '音频',
     video: '视频',
+    nativeVideo: '使用 OpenAI 原生视频工具',
+    videoNeedsImage: '本地视频读取需要同时勾选图片。',
     webSearch: '支持 Web 搜索',
     responsesContinuation: 'Responses 服务端续接',
     enabled: '启用',
@@ -390,7 +392,7 @@ export const modelManagementZhCN = {
   },
   connectors: {
     imagegen: { name: '图片生成' },
-    speechTools: { name: '语音工具' },
+    mediaTools: { name: '音视频工具' },
     fields: {
       asrModelId: '语音识别模型',
       asrApiKey: '语音识别 API Key',

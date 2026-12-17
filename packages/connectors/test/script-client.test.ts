@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openConnectorContext } from '../src/speech-tools/lib/connector-client.mjs';
+import { openConnectorContext } from '../src/media-tools/lib/connector-client.mjs';
 
 const servers: Server[] = [];
 const environment = new Map<string, string | undefined>();

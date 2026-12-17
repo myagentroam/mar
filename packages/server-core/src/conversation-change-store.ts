@@ -1,6 +1,6 @@
 import { pauseConversationTasks } from './conversation-automation-store.js';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
-import { withMysqlTransaction } from './mysql-reference-store.js';
+import { lockMysqlUsers, withMysqlTransaction } from './mysql-reference-store.js';
 import {
   asSafeNumber,
   deleteDirectoryRow,
@@ -51,6 +51,42 @@ export class ConversationChangeStore {
   ): Promise<DirectoryMutation> {
     return withMysqlTransaction(this.pool, async (connection) => {
       const userId = change.userId;
+      // Serialize the response and outbox on the existing intent before either locks
+      // the missing directory key: two gap locks would block the winning INSERT.
+      let intent: IntentRow | undefined;
+      let projectId: string | null = null;
+      if (change.kind === 'created' && change.version === 1) {
+        const [intents] = await connection.execute<IntentRow[]>(
+          `SELECT template_id,project_id,conversation_id FROM conversation_create_intents
+           WHERE user_id=? AND node_id=? AND client_request_id=? FOR UPDATE`,
+          [userId, nodeId, change.clientRequestId]
+        );
+        intent = intents[0];
+        if (intent?.conversation_id === change.conversationId) {
+          // Deletion removes the binding atomically. Read the committed item without
+          // taking the directory lock in the opposite order to deletion.
+          const item = await readLockedItem(connection, userId, nodeId, change.conversationId);
+          return {
+            changed: false,
+            item,
+            userId,
+            nodeId,
+            conversationId: change.conversationId,
+            directoryVersion: item.directoryVersion
+          };
+        }
+        if (intent?.conversation_id === null && intent.template_id === change.templateId) {
+          // Even distinct sources can share a Copy number sequence. Serialize new forks
+          // before locking any directory gaps, not replays or ordinary creates.
+          if (change.forkSourceId) await lockMysqlUsers(connection, [userId], true);
+          // Project moves and deletion also acquire the project before directory rows.
+          if (
+            intent.project_id !== null &&
+            (await lockProject(connection, userId, intent.project_id, 'SHARE')) !== null
+          )
+            projectId = intent.project_id;
+        }
+      }
       const current = await lockDirectory(connection, userId, nodeId, change.conversationId);
       const tombstone = await lockTombstone(connection, userId, nodeId, change.conversationId);
       if (tombstone !== null) {
@@ -85,21 +121,9 @@ export class ConversationChangeStore {
           throw new Error(
             change.version > 1 ? 'CONVERSATION_CHANGE_VERSION_GAP' : 'CONVERSATION_NOT_FOUND'
           );
-        const [intents] = await connection.execute<IntentRow[]>(
-          `SELECT template_id,project_id,conversation_id FROM conversation_create_intents
-           WHERE user_id=? AND node_id=? AND client_request_id=? FOR UPDATE`,
-          [userId, nodeId, change.clientRequestId]
-        );
-        const intent = intents[0];
         if (intent === undefined || intent.template_id !== change.templateId)
           throw new Error('CONVERSATION_NOT_AUTHORIZED');
-        if (intent.conversation_id !== null && intent.conversation_id !== change.conversationId)
-          throw new Error('CONVERSATION_CREATE_INTENT_CONFLICT');
-        const projectId =
-          intent.project_id !== null &&
-          (await lockProject(connection, userId, intent.project_id, 'SHARE')) !== null
-            ? intent.project_id
-            : null;
+        if (intent.conversation_id !== null) throw new Error('CONVERSATION_CREATE_INTENT_CONFLICT');
         const title = change.forkSourceId
           ? await forkTitle(connection, userId, nodeId, change.forkSourceId)
           : undefined;
