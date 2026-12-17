@@ -1,3 +1,4 @@
+import { deliverInitialAdminPassword } from '../../ee/server/src/composition/initial-admin-password.js';
 import { readInitialAdminPassword } from '../support/initial-admin-password.js';
 import {
   PLAYWRIGHT_LICENSE_PRODUCT_UUID,
@@ -198,7 +199,11 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
     let connector: NodeConnector | undefined;
 
     try {
-      if (provider === 'API_KEY') await seedPreviousImageInstallation(testDatabase.databaseUrl);
+      if (provider === 'API_KEY')
+        await seedPreviousImageInstallation(
+          testDatabase.databaseUrl,
+          join(directory, 'server-data')
+        );
       const { app } = await createServerApp({
         databaseUrl: testDatabase.databaseUrl,
         dataDirectory: join(directory, 'server-data'),
@@ -1095,7 +1100,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 // Start on the immediately preceding product schema, then let the real app upgrade it.
-async function seedPreviousImageInstallation(url: string) {
+async function seedPreviousImageInstallation(url: string, dataDirectory: string) {
   const pool = mysql.createPool(url);
   try {
     await runServerMysqlMigrations(pool, {
@@ -1104,7 +1109,10 @@ async function seedPreviousImageInstallation(url: string) {
       enterprise: ENTERPRISE_MYSQL_MIGRATIONS.filter((m) => m.version < 10),
       validate: async () => {}
     });
-    await new MysqlServerDatabase(pool).initialize();
+    await mkdir(dataDirectory, { recursive: true });
+    await new MysqlServerDatabase(pool).initialize((password) =>
+      deliverInitialAdminPassword(dataDirectory, password)
+    );
     await pool.execute(
       `INSERT INTO mar_agent_image_models (id,name,normalized_name,owner_type,owner_user_id,provider,config,sort_order,created_by,created_at,updated_at) VALUES ('legacy-api','Legacy','legacy','PERSONAL',1,'OPENAI',JSON_OBJECT('modelId','gpt-image-2','authType','API_KEY','apiKey','openai-test-key'),0,1,1,1)`
     );

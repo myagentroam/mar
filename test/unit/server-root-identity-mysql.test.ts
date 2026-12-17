@@ -75,7 +75,8 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
       try {
         await released.up(connection);
         await connection.execute(
-          "DELETE FROM schema_migrations WHERE namespace='enterprise' AND version=9"
+          "DELETE FROM schema_migrations WHERE namespace='enterprise' AND version > ?",
+          [released.version]
         );
       } finally {
         connection.release();
