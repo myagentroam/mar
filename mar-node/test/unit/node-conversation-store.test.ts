@@ -65,10 +65,10 @@ describe('Node hosted conversation store', () => {
     await truncate(sparse, 4_000_000);
     await fixture.store.rebuildConversationIndex();
     expect(apply).toHaveBeenCalledWith(userStorageKey, conversationStorageKey, 2_000_000);
-    expect(fixture.store.listFiles(42, 'quota')).toEqual([]);
-    expect(await fixture.store.filesForRead(42, 'quota')).toMatchObject([
-      { relativePath: 'sparse.bin', size: 4_000_000 }
-    ]);
+    expect(fixture.store.publishedFiles(42, 'quota')).toEqual([]);
+    expect(
+      (await fixture.store.filePage(42, { conversationId: 'quota', path: '' })).files
+    ).toMatchObject([{ relativePath: 'sparse.bin', size: 4_000_000 }]);
     apply.mockRejectedValueOnce(new Error('CONVERSATION_QUOTA_EXCEEDED'));
     await expect(fixture.store.saveConversation(conversation)).rejects.toThrow(
       'CONVERSATION_QUOTA_EXCEEDED'
@@ -170,7 +170,23 @@ describe('Node hosted conversation store', () => {
       'delivery'
     );
     expect(
-      (await fixture.store.reconcileFiles(42, conversation.id)).map((f) => f.relativePath).sort()
+      [
+        ...(
+          await fixture.store.filePage(42, {
+            conversationId: conversation.id,
+            path: '',
+            refresh: true
+          })
+        ).files,
+        ...(
+          await fixture.store.filePage(42, {
+            conversationId: conversation.id,
+            path: 'previous-output'
+          })
+        ).files
+      ]
+        .map((f) => f.relativePath)
+        .sort()
     ).toEqual(['doc.txt', 'other.txt', 'previous-output/AGENTS.md', 'previous-output/doc.txt']);
     fixture.database.close();
   });
@@ -214,7 +230,9 @@ describe('Node hosted conversation store', () => {
     await writeFile(join(inbox, '.new.upload'), 'new');
     await fixture.store.rebuildConversationIndex();
     expect(
-      (await fixture.store.filesForRead(42, conversation.id)).map((f) => f.relativePath).sort()
+      (await fixture.store.filePage(42, { conversationId: conversation.id, path: '' })).files
+        .map((f) => f.relativePath)
+        .sort()
     ).toEqual(['.done.upload', '.new.upload']);
     fixture.database.close();
   });
@@ -243,18 +261,16 @@ describe('Node hosted conversation store', () => {
       utimes(betaPath, tiedAt, tiedAt),
       utimes(zetaPath, tiedAt, tiedAt)
     ]);
-    await fixture.store.reconcileFiles(42, conversation.id);
+    await fixture.store.filePage(42, { conversationId: conversation.id, path: '', refresh: true });
+    await fixture.store.filePage(42, { conversationId: conversation.id, path: 'reports' });
     expect(
       fixture.database.raw
         .prepare("SELECT name FROM sqlite_master WHERE name='conversation_files'")
         .get()
     ).toBeUndefined();
-    expect(fixture.store.listFiles(42, conversation.id).map((file) => file.relativePath)).toEqual([
-      'newest.txt',
-      'reports/alpha.txt',
-      'reports/beta.txt',
-      'zeta.txt'
-    ]);
+    expect(
+      fixture.store.publishedFiles(42, conversation.id).map((file) => file.relativePath)
+    ).toEqual(['newest.txt', 'reports/alpha.txt', 'reports/beta.txt', 'zeta.txt']);
     fixture.database.close();
   });
 
@@ -751,7 +767,7 @@ describe('Node hosted conversation store', () => {
     ).toEqual({ reference_count: 1 });
   });
 
-  it('serializes file reconciliation with runtime updates so stale manifests cannot replace model state', async () => {
+  it('serializes directory reads with runtime updates so stale manifests cannot replace model state', async () => {
     const fixture = await storeFixture();
     seedVersion(fixture.database);
     const prepared = await fixture.store.prepareConversationEnvironment(
@@ -777,11 +793,7 @@ describe('Node hosted conversation store', () => {
     });
     await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'result');
     const internals = fixture.store as unknown as {
-      scanConversationFiles(
-        manifest: unknown,
-        paths: unknown,
-        existing: unknown
-      ): Promise<readonly unknown[]>;
+      scanConversationFiles(manifest: unknown, paths: unknown, input: unknown): Promise<unknown>;
     };
     const scanConversationFiles = internals.scanConversationFiles.bind(fixture.store);
     let releaseScan!: () => void;
@@ -793,14 +805,18 @@ describe('Node hosted conversation store', () => {
       reportScanStarted = resolve;
     });
     vi.spyOn(internals, 'scanConversationFiles').mockImplementation(
-      async (manifest, paths, existing) => {
+      async (manifest, paths, input) => {
         reportScanStarted();
         await scanReleased;
-        return scanConversationFiles(manifest, paths, existing);
+        return scanConversationFiles(manifest, paths, input);
       }
     );
 
-    const reconciliation = fixture.store.reconcileFiles(42, conversation.id);
+    const reconciliation = fixture.store.filePage(42, {
+      conversationId: conversation.id,
+      path: '',
+      refresh: true
+    });
     await scanStarted;
     const metadataWrite = fixture.store.saveConversation({
       ...conversation,
@@ -871,32 +887,19 @@ describe('Node hosted conversation store', () => {
       'conversation-file-delete-race'
     );
     await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'result');
-    await fixture.store.reconcileFiles(42, conversation.id);
-    const file = fixture.store.listFiles(42, conversation.id)[0]!;
+    await fixture.store.filePage(42, { conversationId: conversation.id, path: '', refresh: true });
+    const file = fixture.store.publishedFiles(42, conversation.id)[0]!;
     const internals = fixture.store as unknown as {
-      scanConversationFiles(
-        manifest: unknown,
-        paths: unknown,
-        existing: unknown
-      ): Promise<readonly unknown[]>;
+      commitFileChange(...args: unknown[]): Promise<void>;
     };
-    const scanConversationFiles = internals.scanConversationFiles.bind(fixture.store);
-    let releaseScan!: () => void;
-    let reportScanStarted!: () => void;
-    const scanReleased = new Promise<void>((resolve) => {
-      releaseScan = resolve;
+    const commit = internals.commitFileChange.bind(fixture.store);
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    vi.spyOn(internals, 'commitFileChange').mockImplementation(async (...args) => {
+      started.resolve();
+      await gate.promise;
+      return commit(...args);
     });
-    const scanStarted = new Promise<void>((resolve) => {
-      reportScanStarted = resolve;
-    });
-    vi.spyOn(internals, 'scanConversationFiles').mockImplementation(
-      async (manifest, paths, existing) => {
-        reportScanStarted();
-        await scanReleased;
-        return scanConversationFiles(manifest, paths, existing);
-      }
-    );
-
     const deletion = fixture.store.deleteFile(
       42,
       conversation.id,
@@ -904,13 +907,13 @@ describe('Node hosted conversation store', () => {
       file.deleteRevision!,
       3_000
     );
-    await scanStarted;
+    await started.promise;
     const metadataWrite = fixture.store.updateConversation(conversation.id, (latest) => ({
       ...latest,
       modelId: 'model-2',
       updatedAt: 2_000
     }));
-    releaseScan();
+    gate.resolve();
     await Promise.all([deletion, metadataWrite]);
 
     expect(
@@ -979,7 +982,7 @@ describe('Node hosted conversation store', () => {
         .prepare('SELECT model_id,used_bytes FROM hosted_conversations WHERE id=?')
         .get(conversation.id)
     ).toEqual({ model_id: 'model-2', used_bytes: 0 });
-    expect(fixture.store.listFiles(42, conversation.id)).toMatchObject([
+    expect(fixture.store.publishedFiles(42, conversation.id)).toMatchObject([
       { relativePath: file.relativePath, size: file.size }
     ]);
     expect(JSON.parse(await readFile(prepared.paths.manifestPath, 'utf8'))).toMatchObject({

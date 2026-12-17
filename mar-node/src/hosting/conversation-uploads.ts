@@ -1,6 +1,6 @@
 import { assertRegularFile, withPinnedDirectory } from './conversation-file-identity.js';
 import type { Stats } from 'node:fs';
-import { lstat, mkdir, open, rename, rm, utimes, type FileHandle } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, utimes, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   conversationUploadControlInputSchema,
@@ -157,12 +157,7 @@ export class ConversationUploads {
       ? canonicalUploadName(input.name) === 'agents.md'
         ? 'AGENTS (1).md'
         : input.name
-      : await this.allocateUploadName(
-          paths.filesDirectory,
-          payload.userId,
-          conversation.id,
-          input.name
-        );
+      : await this.allocateUploadName(paths.filesDirectory, conversation.id, input.name);
     try {
       const handle = await open(temporaryPath, 'wx', 0o600);
       await handle.close();
@@ -397,15 +392,17 @@ export class ConversationUploads {
 
   private async allocateUploadName(
     filesDirectory: string,
-    userId: number,
     conversationId: string,
     requestedName: string
   ): Promise<string> {
-    const existingNames = new Set<string>();
-    for (const file of await this.options.store.filesForRead(userId, conversationId)) {
-      if (!file.relativePath.includes('/'))
-        existingNames.add(canonicalUploadName(file.relativePath));
-    }
+    const entries = await withPinnedDirectory(filesDirectory, (dir) =>
+      readdir(dir, { withFileTypes: true })
+    );
+    const existingNames = new Set(
+      entries
+        .filter((entry) => entry.isFile() || entry.isDirectory())
+        .map((entry) => canonicalUploadName(entry.name))
+    );
     // An attachment is never an instruction source, even when no preferences exist yet.
     existingNames.add(canonicalUploadName('AGENTS.md'));
     const parts = uploadNameParts(requestedName);

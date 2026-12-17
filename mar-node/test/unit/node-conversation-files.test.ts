@@ -250,7 +250,7 @@ describe('Node hosted conversation files', () => {
       finish();
       await Promise.all([complete, closing]);
     }
-    const [file] = fixture.store.listFiles(7, conversationId);
+    const [file] = fixture.store.publishedFiles(7, conversationId);
     expect(file?.relativePath).toBe('overlap.txt');
     expect(await readFile(fixture.store.filePath(7, file!), 'utf8')).toBe('abc');
     const paths = fixture.store.pathsForConversation(7, conversationId);
@@ -387,12 +387,12 @@ describe('Node hosted conversation files', () => {
             expect(fixture.service.isConversationInUse(conversationId)).toBe(false)
           );
           expect(await readdir(filesDirectory)).toEqual([]);
-          expect(fixture.store.listFiles(7, conversationId)).toEqual([]);
+          expect(fixture.store.publishedFiles(7, conversationId)).toEqual([]);
         } else {
           const receipt = await result;
           expect(receipt).toMatchObject({ upload: { status: 'COMPLETED' } });
           await expect(complete()).resolves.toEqual(receipt);
-          expect(fixture.store.listFiles(7, conversationId)).toHaveLength(1);
+          expect(fixture.store.publishedFiles(7, conversationId)).toHaveLength(1);
           expect(await readFile(join(filesDirectory, 'note.txt'), 'utf8')).toBe('ok');
         }
       } finally {
@@ -448,7 +448,7 @@ describe('Node hosted conversation files', () => {
     await expect(operations['conversation.runtime.files.upload.complete']!(target)).rejects.toThrow(
       'CONVERSATION_UPLOAD_INCOMPLETE'
     );
-    expect(fixture.store.listFiles(7, conversationId)).toEqual([]);
+    expect(fixture.store.publishedFiles(7, conversationId)).toEqual([]);
 
     const retry = await openConversationUploadBody(fixture.service, target);
     expect((await retry.offsets.next()).value).toBe(3);
@@ -461,7 +461,7 @@ describe('Node hosted conversation files', () => {
       upload: { status: 'UPLOADING', receivedBytes: 7 }
     });
     await operations['conversation.runtime.files.upload.complete']!(target);
-    const [file] = fixture.store.listFiles(7, conversationId);
+    const [file] = fixture.store.publishedFiles(7, conversationId);
     expect(await readFile(fixture.store.filePath(7, file!))).toEqual(
       Buffer.from([0, 0xff, 10, 13, 0, 0x80, 42])
     );
@@ -542,8 +542,8 @@ describe('Node hosted conversation files', () => {
         .get()
     ).toBeUndefined();
     await fixture.store.rebuildConversationIndex();
-    expect(fixture.store.listFiles(7, conversationId)).toEqual([]);
-    expect(await fixture.store.filesForRead(7, conversationId)).toEqual([
+    expect(fixture.store.publishedFiles(7, conversationId)).toEqual([]);
+    expect(await rootFiles(fixture.store, conversationId)).toEqual([
       expect.objectContaining({
         id: completed.upload.file.id,
         category: 'FILE',
@@ -622,7 +622,7 @@ describe('Node hosted conversation files', () => {
         })) as { upload: { file: { id: string } } };
         attachmentIds.push(file.id);
       }
-      expect(await fixture.store.reconcileFiles(7, conversationId)).toEqual([]);
+      expect(await rootFiles(fixture.store, conversationId, true)).toEqual([]);
       const selected = {
         ...model,
         inputCapabilities: ['TEXT', 'AUDIO', 'VIDEO', ...(images ? ['IMAGE'] : [])]
@@ -803,7 +803,7 @@ describe('Node hosted conversation files', () => {
     const bytes = Buffer.alloc(640 * 1024);
     for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
     await writeFile(path, bytes);
-    const [file] = await fixture.store.reconcileFiles(7, conversationId);
+    const [file] = await rootFiles(fixture.store, conversationId, true);
     const operations = fixture.service.operations();
     const target = { conversationId, fileId: file!.id, __requestUserId: 7 };
     const projection = (await operations['conversation.runtime.file.describe']!(target)) as {
@@ -860,7 +860,7 @@ describe('Node hosted conversation files', () => {
     await prefix.done;
     expect(Buffer.concat(prefixChunks)).toEqual(bytes.subarray(0, 1));
 
-    await fixture.store.reconcileFiles(7, conversationId);
+    await rootFiles(fixture.store, conversationId, true);
     const stale = await open();
     await expect(stale.body[Symbol.asyncIterator]().next()).rejects.toThrow(
       'CONVERSATION_FILE_CONFLICT'
@@ -874,7 +874,7 @@ describe('Node hosted conversation files', () => {
     const paths = fixture.store.pathsForConversation(7, conversationId);
     const target = join(paths.filesDirectory, 'changing.txt');
     await writeFile(target, 'old');
-    const [projected] = await fixture.store.reconcileFiles(7, conversationId);
+    const [projected] = await rootFiles(fixture.store, conversationId, true);
     expect(projected).toBeDefined();
 
     await writeFile(target, 'current content');
@@ -940,7 +940,7 @@ describe('Node hosted conversation files', () => {
     const paths = fixture.store.pathsForConversation(7, conversationId);
     const target = join(paths.filesDirectory, 'same-size.txt');
     await writeFile(target, 'before');
-    const [projected] = await fixture.store.reconcileFiles(7, conversationId);
+    const [projected] = await rootFiles(fixture.store, conversationId, true);
     expect(projected).toBeDefined();
 
     const first = (await fixture.service.operations()['conversation.runtime.file.read']!({
@@ -978,7 +978,7 @@ describe('Node hosted conversation files', () => {
       )
     ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
     expect(await readFile(target, 'utf8')).toBe('after!');
-    const [refreshed] = await fixture.store.reconcileFiles(7, conversationId);
+    const [refreshed] = await rootFiles(fixture.store, conversationId, true);
     await expect(
       fixture.store.deleteFile(
         7,
@@ -1028,8 +1028,8 @@ describe('Node hosted conversation files', () => {
     });
     const paths = fixture.store.pathsForConversation(7, conversationId);
     await writeFile(join(paths.filesDirectory, 'result.txt'), 'output');
-    await fixture.store.reconcileFiles(7, conversationId);
-    const projected = fixture.store.listFiles(7, conversationId);
+    await rootFiles(fixture.store, conversationId, true);
+    const projected = fixture.store.publishedFiles(7, conversationId);
     const upload = projected.find((file) => file.relativePath === 'delete-me.txt');
     const output = projected.find((file) => file.relativePath === 'result.txt');
     expect(upload).toBeDefined();
@@ -1068,7 +1068,7 @@ describe('Node hosted conversation files', () => {
       deletedFileId: output!.id,
       files: []
     });
-    expect(fixture.store.listFiles(7, conversationId)).toEqual([upload]);
+    expect(fixture.store.publishedFiles(7, conversationId)).toEqual([upload]);
     await expect(lstat(join(paths.filesDirectory, 'result.txt'))).rejects.toMatchObject({
       code: 'ENOENT'
     });
@@ -1087,7 +1087,7 @@ describe('Node hosted conversation files', () => {
     await expect(lstat(join(paths.filesDirectory, 'delete-me.txt'))).rejects.toMatchObject({
       code: 'ENOENT'
     });
-    expect(fixture.store.listFiles(7, conversationId)).toEqual([]);
+    expect(fixture.store.publishedFiles(7, conversationId)).toEqual([]);
     expect(
       fixture.database.raw
         .prepare('SELECT used_bytes,last_activity_at FROM hosted_conversations WHERE id=?')
@@ -1100,7 +1100,7 @@ describe('Node hosted conversation files', () => {
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
     await writeFile(join(paths.filesDirectory, 'busy.txt'), 'busy');
-    const [file] = await fixture.store.reconcileFiles(7, conversationId);
+    const [file] = await rootFiles(fixture.store, conversationId, true);
     await fixture.service.operations()['conversation.runtime.message']!({
       conversationId,
       clientMessageId: 'busy-file-run',
@@ -1125,8 +1125,8 @@ describe('Node hosted conversation files', () => {
         __requestUserId: 7
       })
     ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
-    await fixture.store.reconcileFiles(7, conversationId);
-    const [current] = fixture.store.listFiles(7, conversationId);
+    await rootFiles(fixture.store, conversationId, true);
+    const [current] = fixture.store.publishedFiles(7, conversationId);
     await expect(
       fixture.service.operations()['conversation.runtime.file.delete']!({
         conversationId,
@@ -1145,7 +1145,7 @@ describe('Node hosted conversation files', () => {
     const paths = fixture.store.pathsForConversation(7, conversationId);
     await writeFile(join(paths.filesDirectory, 'first.txt'), 'first');
     await writeFile(join(paths.filesDirectory, 'second.txt'), 'second');
-    const files = await fixture.store.reconcileFiles(7, conversationId);
+    const files = await rootFiles(fixture.store, conversationId, true);
     const first = files.find((file) => file.relativePath === 'first.txt');
     const second = files.find((file) => file.relativePath === 'second.txt');
     expect(first).toBeDefined();
@@ -1213,6 +1213,112 @@ describe('Node hosted conversation files', () => {
     await fixture.service.dispose();
   });
 
+  it('never opens collapsed dependency trees, even on refresh, lookup, settlement or deletion', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const { filesDirectory: root } = fixture.store.pathsForConversation(7, conversationId);
+    const deps = join(root, 'node_modules');
+    await mkdir(join(deps, 'package'), { recursive: true });
+    await mkdir(join(root, 'docs'));
+    await writeFile(join(root, 'docs', 'index.md'), 'ok');
+    await writeFile(join(root, 'root.txt'), 'text');
+    // A forbidden entry is a tripwire: only the request for its own directory may see it.
+    await symlink(root, join(deps, 'package', 'loop'));
+    const list = (path: string, options: Record<string, unknown> = {}) =>
+      fixture.service.operations()['conversation.runtime.files.list']!({
+        conversationId,
+        __requestUserId: 7,
+        path,
+        ...options
+      });
+    for (const refresh of [false, true])
+      await expect(list('', { refresh })).resolves.toMatchObject({
+        directories: ['docs', 'node_modules'],
+        files: [{ relativePath: 'root.txt' }]
+      });
+    await expect(list('node_modules')).resolves.toEqual({
+      files: [],
+      directories: ['node_modules/package']
+    });
+    await expect(list('node_modules/package')).rejects.toThrow('CONVERSATION_FILE_INVALID');
+    await expect(list('files/docs/index.md', { view: 'lookup' })).resolves.toMatchObject({
+      files: [{ relativePath: 'docs/index.md' }]
+    });
+    await fixture.store.invalidateFilePages(7, conversationId);
+    const file = fixture.store
+      .publishedFiles(7, conversationId)
+      .find((f) => f.relativePath === 'root.txt')!;
+    await fixture.store.deleteFile(7, conversationId, file.id, file.deleteRevision!, Date.now());
+    await expect(list('')).resolves.toMatchObject({ files: [] });
+    await fixture.service.dispose();
+  });
+
+  it('pages package names without opening packages or publishing their files', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const { filesDirectory } = fixture.store.pathsForConversation(7, conversationId);
+    const path = 'node_modules';
+    const packages = Array.from(
+      { length: 205 },
+      (_, i) => path + '/package-' + String(i).padStart(3, '0')
+    );
+    for (const name of packages) {
+      const dir = join(filesDirectory, name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, 'index.js'), 'module');
+    }
+    const root = await fixture.store.filePage(7, { conversationId, path: '' });
+    expect(root).toEqual({ files: [], directories: [path] });
+    const first = await fixture.store.filePage(7, { conversationId, path });
+    expect(first.directories).toEqual(packages.slice(0, 100));
+    const second = await fixture.store.filePage(7, {
+      conversationId,
+      path,
+      cursor: first.nextCursor
+    });
+    expect(second.directories).toEqual(packages.slice(100, 200));
+    const last = await fixture.store.filePage(7, {
+      conversationId,
+      path,
+      cursor: second.nextCursor
+    });
+    expect(last).toEqual({ files: [], directories: packages.slice(200) });
+    expect(fixture.store.publishedFiles(7, conversationId)).toEqual([]);
+    await fixture.store.filePage(7, { conversationId, path: packages[204]! });
+    expect(fixture.store.publishedFiles(7, conversationId).map((f) => f.relativePath)).toEqual([
+      packages[204] + '/index.js'
+    ]);
+    await mkdir(join(filesDirectory, path, 'new-package'));
+    await expect(
+      fixture.store.filePage(7, { conversationId, path, cursor: first.nextCursor })
+    ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
+    await fixture.service.dispose();
+  });
+
+  it('stats only the requested page of a wide directory', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const { filesDirectory: root } = fixture.store.pathsForConversation(7, conversationId);
+    await Promise.all(
+      Array.from({ length: 100 }, (_, i) => writeFile(join(root, i + '.txt'), 'text'))
+    );
+    await writeFile(join(fixture.directory, 'outside-link'), 'private');
+    await link(join(fixture.directory, 'outside-link'), join(root, 'z.txt'));
+    await symlink(root, join(root, 'zz-link'));
+    const list = (cursor?: string) =>
+      fixture.service.operations()['conversation.runtime.files.list']!({
+        conversationId,
+        __requestUserId: 7,
+        path: '',
+        cursor
+      });
+    const page = (await list()) as { files: unknown[]; nextCursor: string };
+    expect(page.files).toHaveLength(100);
+    expect(page.nextCursor).toBeTruthy();
+    await expect(list(page.nextCursor)).rejects.toThrow('CONVERSATION_FILE_INVALID');
+    await fixture.service.dispose();
+  });
+
   it('pages only direct children and rejects stale or cross-folder continuations', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
@@ -1266,7 +1372,7 @@ describe('Node hosted conversation files', () => {
       })
     ).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
     await writeFile(join(filesDirectory, 'reports', 'added.txt'), '2');
-    await fixture.store.reconcileFiles(7, conversationId);
+    await rootFiles(fixture.store, conversationId, true);
     await expect(list('reports', page.nextCursor)).rejects.toThrow('CONVERSATION_FILE_CONFLICT');
     await fixture.service.dispose();
   });
@@ -1286,9 +1392,9 @@ describe('Node hosted conversation files', () => {
     expect(first.files).toMatchObject([{ relativePath: 'draft.txt', size: 5 }]);
     const changes = () => fixture.database.raw.prepare('SELECT total_changes() AS n').get();
     const before = changes();
-    const original = fixture.store.listFiles(7, conversationId)[0];
+    const original = fixture.store.publishedFiles(7, conversationId)[0];
     await expect(list()).resolves.toEqual(first);
-    expect(fixture.store.listFiles(7, conversationId)[0]).toBe(original);
+    expect(fixture.store.publishedFiles(7, conversationId)[0]).toBe(original);
     expect(changes()).toEqual(before);
     await writeFile(target, 'revised');
     await expect(list()).resolves.toMatchObject({ files: [{ id: first.files[0]!.id, size: 7 }] });
@@ -1365,7 +1471,9 @@ describe('Node hosted conversation files', () => {
     await mkdir(nested);
     const original = join(nested, 'result.txt');
     await writeFile(original, 'inside');
-    const [file] = await fixture.store.reconcileFiles(7, conversationId);
+    const {
+      files: [file]
+    } = await fixture.store.filePage(7, { conversationId, path: 'reports' });
     const other = join(fixture.directory, 'result.txt');
     await writeFile(other, 'secret');
     const stamp = (await lstat(original)).mtime;
@@ -1416,7 +1524,7 @@ describe('Node hosted conversation files', () => {
     const projectedPath = join(paths.filesDirectory, 'projected.txt');
     await rm(join(paths.filesDirectory, 'escape.txt'));
     await writeFile(projectedPath, 'projected');
-    const [projected] = await fixture.store.reconcileFiles(7, conversationId);
+    const [projected] = await rootFiles(fixture.store, conversationId, true);
     await rm(projectedPath);
     await symlink(outside, projectedPath);
     await expect(
@@ -1437,7 +1545,7 @@ describe('Node hosted conversation files', () => {
     ).rejects.toThrow('CONVERSATION_FILE_INVALID');
 
     await link(hardlinkSource, join(paths.filesDirectory, 'hardlink.txt'));
-    await expect(fixture.store.reconcileFiles(7, conversationId)).rejects.toThrow(
+    await expect(rootFiles(fixture.store, conversationId, true)).rejects.toThrow(
       'CONVERSATION_FILE_INVALID'
     );
   });
@@ -1458,8 +1566,8 @@ describe('Node hosted conversation files', () => {
     await fixture.store.rebuildConversationIndex();
     expect(scan).not.toHaveBeenCalled();
     const [first, second] = await Promise.all([
-      fixture.store.filesForRead(7, conversationId),
-      fixture.store.filesForRead(7, conversationId)
+      rootFiles(fixture.store, conversationId),
+      rootFiles(fixture.store, conversationId)
     ]);
     expect(first).toMatchObject([{ relativePath: 'too-large.txt', size: 5 }]);
     expect(second).toEqual(first);
@@ -1526,7 +1634,7 @@ describe('Node hosted conversation files', () => {
           __requestUserId: 7
         })
       ).resolves.toMatchObject({ files: [{ category: 'FILE', relativePath }] });
-    const beforeRestart = fixture.store.listFiles(7, conversationId);
+    const beforeRestart = fixture.store.publishedFiles(7, conversationId);
     const stableIds = new Map(
       beforeRestart.map((file) => [`${file.category}:${file.relativePath}`, file.id])
     );
@@ -1547,8 +1655,10 @@ describe('Node hosted conversation files', () => {
     expect(restarted.findMessage(7, conversationId, 'message-restart')).toMatchObject({
       status: 'SUCCEEDED'
     });
-    expect(restarted.listFiles(7, conversationId)).toEqual([]);
-    const afterRestart = await restarted.filesForRead(7, conversationId);
+    expect(restarted.publishedFiles(7, conversationId)).toEqual([]);
+    await rootFiles(restarted, conversationId);
+    for (const path of ['nested', 'tmp']) await restarted.filePage(7, { conversationId, path });
+    const afterRestart = restarted.publishedFiles(7, conversationId);
     expect(afterRestart).toHaveLength(4);
     for (const file of afterRestart)
       expect(file.id).toBe(stableIds.get(`${file.category}:${file.relativePath}`));
@@ -1584,10 +1694,11 @@ describe('Node hosted conversation files', () => {
     const reconciliationGate = new Promise<void>((resolve) => {
       releaseReconciliation = resolve;
     });
-    const reconcile = vi.spyOn(fixture.store, 'reconcileFiles').mockImplementation(async () => {
-      await reconciliationGate;
-      return [];
-    });
+    const reconcile = vi
+      .spyOn(fixture.store, 'invalidateFilePages')
+      .mockImplementation(async () => {
+        await reconciliationGate;
+      });
     const permanentDelete = vi.spyOn(fixture.store, 'permanentDeleteConversation');
     const deletion = fixture.service.operations()['conversation.runtime.delete']!({
       conversationId,
@@ -1793,7 +1904,7 @@ describe('Node hosted conversation files', () => {
       .png()
       .toBuffer();
     await writeFile(target, source);
-    const [projected] = await fixture.store.reconcileFiles(7, conversationId);
+    const [projected] = await rootFiles(fixture.store, conversationId, true);
     expect(projected).toBeDefined();
 
     const operation = fixture.service.operations()['conversation.runtime.file.read']!;
@@ -1816,7 +1927,7 @@ describe('Node hosted conversation files', () => {
     expect(await readFile(target)).toEqual(source);
 
     await rm(target);
-    await fixture.store.reconcileFiles(7, conversationId);
+    await rootFiles(fixture.store, conversationId, true);
     await expect(operation(input)).rejects.toThrow('CONVERSATION_FILE_NOT_FOUND');
     await fixture.service.dispose();
   });
@@ -1828,7 +1939,7 @@ describe('Node hosted conversation files', () => {
     const target = join(paths.filesDirectory, 'animation.gif');
     const bytes = Buffer.from('GIF89a');
     await writeFile(target, bytes);
-    const [projected] = await fixture.store.reconcileFiles(7, conversationId);
+    const [projected] = await rootFiles(fixture.store, conversationId, true);
     const read = fixture.service.operations()['conversation.runtime.file.read']!;
     const input = { conversationId, fileId: projected!.id, __requestUserId: 7 };
     const preview = { originalGif: true };
@@ -2074,4 +2185,8 @@ async function makeWritable(path: string): Promise<void> {
     return;
   }
   await chmod(path, 0o600);
+}
+
+async function rootFiles(store: ConversationStore, conversationId: string, refresh = false) {
+  return (await store.filePage(7, { conversationId, path: '', refresh })).files;
 }

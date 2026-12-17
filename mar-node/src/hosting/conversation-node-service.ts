@@ -1,4 +1,3 @@
-import { conversationFilePage } from './conversation-file-page.js';
 import {
   conversationApprovalDecisionSchema,
   conversationAutomationSchema,
@@ -62,7 +61,6 @@ import {
   conversationFileReadResultSchema,
   conversationFileStreamInputSchema,
   conversationFileTargetInputSchema,
-  conversationFilesSchema,
   conversationFilesInputSchema,
   conversationHistoryInputSchema,
   conversationHistoryPageSchema,
@@ -1216,11 +1214,7 @@ export class ConversationNodeService {
   private async listFiles(raw: unknown): Promise<unknown> {
     const payload = conversationRequest(raw);
     const input = conversationFilesInputSchema.parse(payload.data);
-    const files =
-      input.refresh || (input.path === undefined && !input.cursor)
-        ? await this.options.store.reconcileFiles(payload.userId, input.conversationId)
-        : await this.options.store.filesForRead(payload.userId, input.conversationId);
-    return conversationFilesSchema.parse(conversationFilePage(files, input));
+    return this.options.store.filePage(payload.userId, input);
   }
 
   private async readToolResource(raw: unknown): Promise<unknown> {
