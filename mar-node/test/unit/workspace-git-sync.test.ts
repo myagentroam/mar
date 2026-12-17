@@ -302,3 +302,93 @@ it('does not follow a changed remote URL from fetch to push', gitCase, async () 
   expect(await git(peer, 'rev-parse', 'main')).toBe(before);
   expect(await head(remote)).toBe(before);
 });
+
+it.each(['deleted', 'rewound', 'deleted after merge'] as const)(
+  'rejects a remote branch %s just before push',
+  gitCase,
+  async (race) => {
+    const { local, peer, remote, commit, selection, head, git } = await fixture();
+    const base = await head(remote);
+    const merged = race === 'deleted after merge';
+    if (race === 'rewound') {
+      await commit(peer, 'shared');
+      await git(local, 'pull', '--ff-only');
+    }
+    await commit(local, 'outgoing');
+    if (merged) await commit(peer, 'incoming');
+    const request = await selection();
+    const run = gitCommands.runGitAllowFailure;
+    let pushes = 0;
+    vi.spyOn(gitCommands, 'runGitAllowFailure').mockImplementation(async (path, args, opts) => {
+      if (args[0] === 'push' && ++pushes === 1) {
+        if (race === 'rewound')
+          await git(remote, 'update-ref', 'refs/heads/main', base, request.upstreamHead);
+        else await git(remote, 'update-ref', '-d', 'refs/heads/main', request.upstreamHead);
+      }
+      return run(path, args, opts);
+    });
+    const result = await syncGitRepository(local, request);
+    expect(pushes).toBe(1);
+    expect(await git(remote, 'for-each-ref', '--format=%(objectname)', 'refs/heads/main')).toBe(
+      race === 'rewound' ? base : ''
+    );
+    expect(result).toEqual({ outcome: merged ? 'mergedPushFailed' : 'pushFailed' });
+    if (merged)
+      expect(await git(local, 'show', '-s', '--format=%P', 'HEAD')).toBe(
+        `${request.head} ${request.upstreamHead}`
+      );
+    else expect(await head(local)).toBe(request.head);
+  }
+);
+
+it('refuses a non-fast-forward even when the upstream lease matches', gitCase, async () => {
+  const { local, peer, remote, commit, selection, head } = await fixture();
+  await commit(local, 'local');
+  await commit(peer, 'remote');
+  const request = await selection();
+  // Simulate an incorrect earlier classification; the final publication guard must be independent.
+  const run = gitCommands.runGitAllowFailure;
+  const calls = vi
+    .spyOn(gitCommands, 'runGitAllowFailure')
+    .mockImplementation(async (path, args, opts) => {
+      const result = await run(path, args, opts);
+      return args[0] === 'rev-list' ? { ...result, text: '1\t0\n' } : result;
+    });
+  const result = await syncGitRepository(local, { ...request, behind: 0 });
+  expect(calls.mock.calls.some(([, args]) => args[0] === 'push')).toBe(false);
+  expect(result).toEqual({ outcome: 'changed' });
+  expect(await head(remote)).toBe(request.upstreamHead);
+});
+
+it(
+  'does not publish divergent history disguised as a fast-forward by local grafts',
+  gitCase,
+  async () => {
+    const { local, peer, remote, commit, selection, head } = await fixture();
+    await commit(local, 'local');
+    await commit(peer, 'remote');
+    const request = await selection();
+    await writeFile(
+      join(local, '.git', 'info', 'grafts'),
+      `${request.head} ${request.upstreamHead}\n`
+    );
+    const result = await syncGitRepository(local, { ...request, behind: 0 });
+    expect(await head(remote)).toBe(request.upstreamHead);
+    expect(result).toEqual({ outcome: 'changed' });
+  }
+);
+
+it(
+  'publishes the approved object even if a branch is named after its full ID',
+  gitCase,
+  async () => {
+    const { local, remote, git, commit, selection, head } = await fixture();
+    await commit(local, 'outgoing');
+    const request = await selection();
+    const other = await git(local, 'commit-tree', 'HEAD^{tree}', '-m', 'unrelated root');
+    await git(local, 'update-ref', `refs/heads/${request.head}`, other);
+    const result = await syncGitRepository(local, request);
+    expect(await head(remote)).toBe(request.head);
+    expect(result).toEqual({ outcome: 'pushed', count: 1 });
+  }
+);

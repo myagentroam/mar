@@ -1,5 +1,6 @@
 import type { WorkspaceGitSync, WorkspaceGitSyncResult } from '@myagentroam/protocol';
 import { lstat } from 'node:fs/promises';
+import { devNull } from 'node:os';
 import { join } from 'node:path';
 import { runGitAllowFailure } from './git.js';
 import { normalizeWorkspacePath } from './path-access.js';
@@ -38,7 +39,9 @@ async function synchronize(
       environment: {
         GIT_TERMINAL_PROMPT: '0',
         GCM_INTERACTIVE: 'never',
-        GIT_NO_REPLACE_OBJECTS: '1'
+        // Fast-forward checks must use real parents, not local replacements or legacy grafts.
+        GIT_NO_REPLACE_OBJECTS: '1',
+        GIT_GRAFT_FILE: devNull
       }
     });
   }
@@ -187,16 +190,21 @@ async function synchronize(
   }
   // A transport timeout does not undo a completed local merge. Never retry the push here.
   try {
-    if (!(await validPushTarget()) || !(await unchanged(publish)))
+    // A matching lease alone permits history rewrites. Independently require a fast-forward
+    // between the exact objects used for the lease and the source refspec.
+    const ancestry = await run('merge-base', '--is-ancestor', incoming, publish);
+    if (ancestry.code !== 0 || !(await validPushTarget()) || !(await unchanged(publish)))
       return { outcome: behind ? 'mergedPushFailed' : 'changed' };
-    // Pin the approved object instead of pushing a possibly moved HEAD. Never force a rejected update.
+    // Never recreate a deleted branch or follow a tracking ref moved by a background fetch.
     const push = await run(
       'push',
+      `--force-with-lease=${destination}:${incoming}`,
       '--no-follow-tags',
       '--recurse-submodules=no',
       '--',
       remote,
-      `${publish}:${destination}`
+      // A bare hex source can resolve to a same-named branch before the object ID.
+      `${publish}^{commit}:${destination}`
     );
     if (push.code !== 0) return { outcome: behind ? 'mergedPushFailed' : 'pushFailed' };
     return behind ? { outcome: 'merged' } : { outcome: 'pushed', count: ahead };
