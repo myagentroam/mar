@@ -87,28 +87,30 @@ export class PersonalAgentService {
     const sessionHash = createHash('sha256')
       .update(JSON.stringify(['personal-agent', userId, sourceNode, conversationId, revision]))
       .digest('base64url');
+    const workCall =
+      (nodeId: string, workspaceId: string) => (operation: string, data: Record<string, unknown>) =>
+        this.directory.requestNode(
+          nodeId,
+          operation,
+          { ...data, workspaceId, registeredOnly: true },
+          {
+            userId,
+            sessionHash,
+            workspaceId,
+            preparedExecution: { dispatchHints: { personalAgentRevision: revision } }
+          }
+        );
     if (command.action === 'subscriptions')
       return this.directory.wake().list(origin, (node) => this.directory.workspaces(userId, node));
     if (command.action === 'unsubscribe')
       return this.directory
         .wake()
         .cancel(origin, command.subscriptionId, (producer, sessionId, workspaceId, expiresAt) =>
-          this.directory.requestNode(
-            producer,
-            'session.work.subscribe',
-            {
-              workspaceId,
-              sessionId,
-              cancel: true,
-              binding: { notifyId: command.subscriptionId, expiresAt }
-            },
-            {
-              userId,
-              sessionHash,
-              workspaceId,
-              preparedExecution: { dispatchHints: { personalAgentRevision: revision } }
-            }
-          )
+          workCall(producer, workspaceId)('session.work.subscribe', {
+            sessionId,
+            cancel: true,
+            binding: { notifyId: command.subscriptionId, expiresAt }
+          })
         );
     if (command.action === 'nodes' || command.action === 'workspaces') {
       const nodes = await this.directory.nodes(userId);
@@ -132,18 +134,7 @@ export class PersonalAgentService {
       return { workspaces, truncated: false };
     }
     const { nodeId, workspaceId } = command;
-    const call = (operation: string, data: Record<string, unknown>) =>
-      this.directory.requestNode(
-        nodeId,
-        operation,
-        { ...data, workspaceId, registeredOnly: true },
-        {
-          userId,
-          sessionHash,
-          workspaceId,
-          preparedExecution: { dispatchHints: { personalAgentRevision: revision } }
-        }
-      );
+    const call = workCall(nodeId, workspaceId);
     const sessionView = (raw: unknown, sessionId: string) => {
       const found = readProjection(personalAgentViewSchema, raw);
       if (found.workspaceId !== workspaceId || found.session.id !== sessionId)

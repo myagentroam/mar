@@ -50,6 +50,12 @@ it.runIf(process.platform === 'linux')(
       await run('upload --path payload', bytes);
       expect((await readFile(join(root, 'payload'))).equals(bytes)).toBe(true);
       await expect(run('upload --path payload', Buffer.from('wrong'))).rejects.toThrow();
+      await expect(
+        run('upload --path --overwrite payload', Buffer.from('wrong'))
+      ).rejects.toThrow();
+      await expect(
+        run('upload --overwrite --path payload --overwrite', Buffer.from('wrong'))
+      ).rejects.toThrow();
       expect((await run('download --path payload')).stdout.equals(bytes)).toBe(true);
       await expect(run('download --path ../missing')).rejects.toThrow();
       const download = {

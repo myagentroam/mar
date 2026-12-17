@@ -98,6 +98,42 @@ function fixture(
 }
 
 describe('Node steering delivery', () => {
+  it.each(['handled', 'notAccepted', 'unsupported'] as const)(
+    'never replaces active work on a delegated SEND (%s)',
+    async (status) => {
+      const steer = vi.fn(async () => ({
+        status: status === 'handled' ? ('handled' as const) : ('notAccepted' as const)
+      }));
+      const f = fixture(
+        { steer, stopped: () => false, supportsNativeSteer: () => status !== 'unsupported' },
+        'mar-agent'
+      );
+      try {
+        const { run, execution } = f.start();
+        const waiting = f.queue('waiting');
+        const item = f.queue('update');
+        expect(
+          await f.coordinator.settle({
+            submissionId: item.id,
+            intent: 'SEND',
+            queueBefore: item.queueBefore,
+            activeRunId: run.id,
+            steerTarget: { turnId: execution.turnId, executionId: execution.id }
+          })
+        ).toBe(status === 'handled' ? 'ACCEPTED' : 'QUEUED');
+        expect(steer).toHaveBeenCalledTimes(status === 'unsupported' ? 0 : 1);
+        expect(f.runtime.currentExecutionId(run.id)).toBe(execution.id);
+        expect(f.control).not.toHaveBeenCalled();
+        expect(f.runtime.sessionQueue(f.session.id).itemIds).toEqual(
+          status === 'handled' ? [waiting.id] : [waiting.id, item.id]
+        );
+        if (status !== 'handled')
+          expect(f.coordinator.pending(item.id)?.input).toBe('Additional context');
+      } finally {
+        f.coordinator.clear();
+      }
+    }
+  );
   it.each(['direct', 'queued'] as const)(
     'passes media paths as text alongside images through %s dispatch',
     async (mode) => {

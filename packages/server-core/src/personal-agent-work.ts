@@ -1,7 +1,6 @@
 import type { PersonalAgentWake } from './personal-agent-wake.js';
-import type { WorkOrigin } from '@myagentroam/protocol';
+import type { PersonalAgentCommand, WorkOrigin } from '@myagentroam/protocol';
 import { z } from 'zod';
-import type { PersonalAgentCommand } from '@myagentroam/protocol';
 import type { SessionInputService, SessionExecutionContext } from './session-input-service.js';
 import { NodeRequestError } from './node-request-error.js';
 
@@ -22,6 +21,7 @@ type Command = Extract<
   PersonalAgentCommand,
   { action: 'start' | 'send' | 'goal.get' | 'goal.set' | 'goal.clear' | 'stop' }
 >;
+type WorkCall = (operation: string, data: Record<string, unknown>) => Promise<unknown>;
 export interface WorkInputs extends Pick<
   SessionInputService,
   'startSession' | 'submitMessage' | 'executeCommand'
@@ -35,7 +35,7 @@ export async function personalAgentWork(
   inputs: WorkInputs,
   origin: WorkOrigin,
   wake: PersonalAgentWake,
-  call: (operation: string, data: Record<string, unknown>) => Promise<unknown>,
+  call: WorkCall,
   view: (
     id: string
   ) => Promise<{ session: { runId: string | null; runner: string; modelId: string | null } }>
@@ -54,6 +54,11 @@ export async function personalAgentWork(
   const session = command.action === 'start' ? undefined : (await view(command.sessionId)).session;
   const model =
     session?.runner === 'mar-agent' && session.modelId ? { modelId: session.modelId } : {};
+  // Discovery failures precede both subscription registration and any write.
+  const start =
+    command.action === 'start'
+      ? await prepareStart(command.runner, context, inputs, call)
+      : undefined;
   try {
     if (command.action === 'stop') {
       const { sessionId, runId } = command;
@@ -99,13 +104,6 @@ export async function personalAgentWork(
       ...(command.action === 'send' ? { sessionId: command.sessionId } : { started: true }),
       ...(command.reason ? { reason: command.reason } : {})
     };
-    const location = z
-      .object({
-        workSignals: z.literal(1),
-        workspace: z.object({ id: z.literal(workspaceId), path: z.string().min(1) })
-      })
-      .safeParse(await call('session.cli.context', {}));
-    if (!location.success) throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
     const binding = command.wake ? await wake.register(context.nodeId, targetRef) : undefined;
     if (binding && !binding.created)
       return {
@@ -122,40 +120,9 @@ export async function personalAgentWork(
     let raw: unknown;
     try {
       if (command.action === 'start') {
-        const { runner } = command;
-
-        const profiles = z
-          .object({
-            profiles: z.array(
-              z.object({
-                runner: id,
-                models: z.array(z.object({ id, isDefault: z.boolean().optional() })).optional()
-              })
-            ),
-            defaults: z.array(z.object({ runner: id, modelId: id.nullish() })).optional()
-          })
-          .safeParse(
-            await call('runner.profiles.list', {
-              ...(await inputs.profileContext(context)),
-              waitForRefresh: true
-            })
-          );
-        if (!profiles.success) throw new Error('NODE_RESPONSE_INVALID');
-        const profile = profiles.data.profiles.find((p) => p.runner === runner);
-        if (!profile) throw new Error('RUNNER_UNAVAILABLE');
-        const modelId =
-          profiles.data.defaults?.find((p) => p.runner === runner)?.modelId ??
-          profile.models?.find((m) => m.isDefault)?.id;
-        if (!modelId && runner === 'mar-agent') throw new Error('MODEL_ID_REQUIRED');
         raw = await inputs.startSession(
           context,
-          {
-            runner,
-            cwd: location.data.workspace.path,
-            content,
-            clientMessageId,
-            ...(modelId ? { modelId } : {})
-          },
+          { ...start!, content, clientMessageId },
           { delegatedWork }
         );
       } else {
@@ -202,11 +169,52 @@ export async function personalAgentWork(
       clientMessageId,
       ...(binding ? { subscriptionId: binding.notifyId } : {}),
       ...publicResult,
-      ...(run ? { runId: run.id } : {})
+      ...(run && result.data.delivery !== 'QUEUED' ? { runId: run.id } : {})
     };
   } catch (error) {
     if (error instanceof NodeRequestError && error.source === 'transport')
       throw new Error('MESSAGE_INPUT_NOT_CONFIRMED');
     throw error;
   }
+}
+
+async function prepareStart(
+  runner: Extract<Command, { action: 'start' }>['runner'],
+  context: SessionExecutionContext,
+  inputs: WorkInputs,
+  call: WorkCall
+) {
+  const { workspaceId } = context;
+  // Existing sessions already supply their model. The broker checks delegated input support.
+  const location = z
+    .object({
+      workSignals: z.literal(1),
+      workspace: z.object({ id: z.literal(workspaceId), path: z.string().min(1) })
+    })
+    .safeParse(await call('session.cli.context', {}));
+  if (!location.success) throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
+  const profiles = z
+    .object({
+      profiles: z.array(
+        z.object({
+          runner: id,
+          models: z.array(z.object({ id, isDefault: z.boolean().optional() })).optional()
+        })
+      ),
+      defaults: z.array(z.object({ runner: id, modelId: id.nullish() })).optional()
+    })
+    .safeParse(
+      await call('runner.profiles.list', {
+        ...(await inputs.profileContext(context)),
+        waitForRefresh: true
+      })
+    );
+  if (!profiles.success) throw new Error('NODE_RESPONSE_INVALID');
+  const profile = profiles.data.profiles.find((p) => p.runner === runner);
+  if (!profile) throw new Error('RUNNER_UNAVAILABLE');
+  const modelId =
+    profiles.data.defaults?.find((p) => p.runner === runner)?.modelId ??
+    profile.models?.find((m) => m.isDefault)?.id;
+  if (!modelId && runner === 'mar-agent') throw new Error('MODEL_ID_REQUIRED');
+  return { runner, cwd: location.data.workspace.path, ...(modelId ? { modelId } : {}) };
 }

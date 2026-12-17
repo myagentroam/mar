@@ -695,10 +695,19 @@ describe('Node Session message FIFO', () => {
     });
   });
 
-  it.each(['started', 'queued', 'stopped', 'unconfirmed', 'delegated'] as const)(
+  it.each([
+    'started',
+    'queued',
+    'stopped',
+    'unconfirmed',
+    'delegated',
+    'steer',
+    'watched'
+  ] as const)(
     'returns the MAR Agent message receipt at the correct boundary (%s)',
     async (outcome) => {
-      const delegated = outcome === 'delegated';
+      const delegated = outcome === 'delegated' || outcome === 'steer' || outcome === 'watched';
+      const admission = vi.fn();
       const queued = outcome === 'queued' || delegated;
       const goalMessage = vi.fn(() => undefined);
       const delegate = vi.fn(() => () => {});
@@ -747,7 +756,8 @@ describe('Node Session message FIFO', () => {
           },
           prepare: vi.fn(),
           publishCurrentTurn: vi.fn(),
-          async settle() {
+          async settle(input: unknown) {
+            admission(input);
             deliveryStarted();
             await delivery;
             return queued ? 'QUEUED' : 'STARTED';
@@ -773,6 +783,9 @@ describe('Node Session message FIFO', () => {
         ...(delegated
           ? {
               __delegatedWork: {
+                ...(outcome === 'watched'
+                  ? { binding: { notifyId: 'watch', expiresAt: Date.now() + 60000 } }
+                  : {}),
                 origin: {
                   userId: 1,
                   sourceNode: 'host',
@@ -781,7 +794,7 @@ describe('Node Session message FIFO', () => {
                   messageId: 'original'
                 }
               },
-              deliveryIntent: 'QUEUE'
+              deliveryIntent: outcome === 'delegated' ? 'QUEUE' : 'SEND'
             }
           : {}),
         clientMessageId: 'pending-message',
@@ -793,6 +806,15 @@ describe('Node Session message FIFO', () => {
       await started;
       if (delegated) {
         expect(goalMessage).not.toHaveBeenCalled();
+        if (outcome === 'steer')
+          expect(admission).toHaveBeenCalledWith(
+            expect.objectContaining({
+              intent: 'SEND',
+              steerTarget: expect.any(Object),
+              activeRunId: runtime.activeSessionRun(current.id)?.id
+            })
+          );
+        else expect(admission.mock.calls[0]?.[0]).not.toHaveProperty('steerTarget');
         await expect(
           send({
             ...message,

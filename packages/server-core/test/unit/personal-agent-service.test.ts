@@ -542,3 +542,63 @@ it('rejects a stale upload offset and a mismatched download revision', async () 
     })
   ).rejects.toThrow('NODE_RESPONSE_INVALID');
 });
+
+it('uses only the scoped session view for send and never exposes the active run as the queued input', async () => {
+  const { service, directory } = fixture();
+  directory.inputs.submitMessage.mockResolvedValue({
+    session: { id: 's', workspaceId: 'w' },
+    run: { id: 'active' },
+    delivery: 'QUEUED',
+    queueItemId: 'queued'
+  });
+  const command = {
+    action: 'send' as const,
+    nodeId: 'n',
+    workspaceId: 'w',
+    sessionId: 's',
+    content: 'test',
+    deliveryIntent: 'QUEUE' as const,
+    clientMessageId: 'request'
+  };
+  expect(await service.invoke('host', { ...source, messageId: 'original', command })).toEqual({
+    sessionId: 's',
+    workspaceId: 'w',
+    clientMessageId: 'request',
+    delivery: 'QUEUED',
+    queueItemId: 'queued'
+  });
+  expect(directory.requestNode.mock.calls.map((call) => call[1])).toEqual(['session.get']);
+  expect(directory.inputs.submitMessage).toHaveBeenCalledOnce();
+});
+
+it('does not reserve a wake or report an ambiguous submission when runner discovery fails', async () => {
+  const { service, directory } = fixture();
+  const register = vi
+    .fn()
+    .mockResolvedValue({ created: true, notifyId: 'id', expiresAt: Date.now() + 10000 });
+  directory.wake.mockReturnValue({ register, subscriptions: { cancel: vi.fn() } });
+  const error = new NodeRequestError(
+    { error: 'NODE_REQUEST_TIMEOUT', message: 'No profile.' },
+    'read'
+  );
+  directory.requestNode
+    .mockResolvedValueOnce({ workSignals: 1, workspace: { id: 'w', path: '/w' } })
+    .mockRejectedValueOnce(error);
+  await expect(
+    service.invoke('host', {
+      ...source,
+      messageId: 'input',
+      command: {
+        action: 'start',
+        nodeId: 'n',
+        workspaceId: 'w',
+        runner: 'codex',
+        clientMessageId: 'request',
+        wake: true,
+        content: 'Check'
+      }
+    })
+  ).rejects.toBe(error);
+  expect(register).not.toHaveBeenCalled();
+  expect(directory.inputs.startSession).not.toHaveBeenCalled();
+});

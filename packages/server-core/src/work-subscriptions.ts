@@ -29,6 +29,7 @@ export class WorkSubscriptions {
   private timer: NodeJS.Timeout | undefined;
   private drain: Promise<void> | undefined;
   private running = false;
+  private rescan = false;
   constructor(
     private readonly pool: Pool,
     private readonly receivers: Readonly<
@@ -139,13 +140,20 @@ export class WorkSubscriptions {
     await this.drain;
   }
   private kick() {
-    if (!this.running || this.drain) return;
+    if (!this.running) return;
+    // Coalesce arrivals during a pass; the timer is for retries, not new work.
+    if (this.drain) {
+      this.rescan = true;
+      return;
+    }
+    this.rescan = false;
     clearTimeout(this.timer);
     this.drain = this.deliver()
       .catch(() => {})
       .finally(() => {
         this.drain = undefined;
-        if (this.running) this.timer = setTimeout(() => this.kick(), 5000).unref();
+        if (this.rescan) this.kick();
+        else if (this.running) this.timer = setTimeout(() => this.kick(), 5000).unref();
       });
   }
   private async deliver() {
@@ -155,6 +163,7 @@ export class WorkSubscriptions {
       'SELECT * FROM work_subscriptions WHERE bound=1 AND signaled IN (1,2) AND lease_until<=? AND expires_at>? ORDER BY expires_at LIMIT 32',
       [now, now]
     );
+    let claimedAny = false;
     for (const row of rows) {
       if (!this.running) return;
       const receive = this.receivers[row.receiver];
@@ -165,6 +174,7 @@ export class WorkSubscriptions {
         [lease, row.id, row.lease_until, Date.now()]
       );
       if (!claimed.affectedRows) continue;
+      claimedAny = true;
       try {
         // Only explicit non-admission releases cancellation during backoff (signaled=2).
         // A previous ambiguous claim stays protected even if a retry finds a busy chat.
@@ -187,5 +197,6 @@ export class WorkSubscriptions {
         );
       }
     }
+    if (claimedAny && rows.length === 32) this.rescan = true;
   }
 }

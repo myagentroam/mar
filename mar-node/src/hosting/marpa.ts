@@ -89,8 +89,13 @@ export function parseMarpa(
     return;
   if (!grouped && action.includes('.')) return;
   const command: Record<string, string | true> = { action };
+  let overwrite = false;
   for (let i = grouped ? 3 : agent ? 2 : 1; i < args.length;) {
     const option = args[i++]!;
+    if (action === 'upload' && option === '--overwrite' && !overwrite) {
+      overwrite = true;
+      continue;
+    }
     if (option === '--stdin' && stdin !== undefined && command.content === undefined) {
       command.content = stdin;
       continue;
@@ -115,6 +120,15 @@ export function parseMarpa(
   }
   if (stdin !== undefined && command.content === undefined) return;
   if (action === 'send') command.deliveryIntent ??= 'QUEUE';
+  // Interpret overwrite only as a standalone option, never by scanning flag values.
+  if (
+    action === 'upload' &&
+    part &&
+    typeof part === 'object' &&
+    'kind' in part &&
+    part.kind === 'create'
+  )
+    part = { ...part, overwrite };
   return personalAgentCommandSchema.safeParse(part === undefined ? command : { ...command, part })
     .data;
 }

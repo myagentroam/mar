@@ -47,8 +47,6 @@ async function main() {
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
     const dir = await mkdtemp(join(tmpdir(), 'pa-upload-'));
-    const overwrite = argv.indexOf('--overwrite');
-    if (overwrite >= 0) argv.splice(overwrite, 1);
     let uploadId;
     try {
       const file = await open(join(dir, 'body'), 'wx+', 0o600);
@@ -56,7 +54,7 @@ async function main() {
         await file.writeFile(process.stdin);
         const { size } = await file.stat();
         const part = async (value) => JSON.parse(await call({ argv, part: value }));
-        uploadId = (await part({ kind: 'create', size, overwrite: overwrite >= 0 })).uploadId;
+        uploadId = (await part({ kind: 'create', size })).uploadId;
         const buf = Buffer.alloc(128 * 1024);
         for (let offset = 0; offset < size;) {
           const { bytesRead } = await file.read(buf, 0, buf.length, offset);

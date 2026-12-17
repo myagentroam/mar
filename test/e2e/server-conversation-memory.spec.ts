@@ -461,6 +461,25 @@ test('work signals: durable early event, producer identity, cancellation, and on
     await Promise.all([service.close(), restart.close()]);
     expect(await service.list(1, 'completion')).toHaveLength(0);
     expect(seen).toEqual([id]);
+    // A signal arriving inside a receiver cannot wait for the periodic recovery pass.
+    const nested: string[] = [];
+    const pair = new WorkSubscriptions(pool, {
+      completion: async (row) => {
+        nested.push(row.id);
+        if (row.id === first) await pair.signal('node', second);
+      }
+    });
+    const first = (await pair.register({ ...input, identity: ['first'] })).notifyId;
+    const second = (await pair.register({ ...input, identity: ['second'] })).notifyId;
+    await pair.bind(first, input.context, ['first']);
+    await pair.bind(second, input.context, ['second']);
+    await pair.signal('node', first);
+    pair.start();
+    try {
+      await expect.poll(() => nested, { timeout: 2500 }).toEqual([first, second]);
+    } finally {
+      await pair.close();
+    }
     const busy = new WorkSubscriptions(pool, {
       completion: async (row) => {
         if (row.id === pendingId) throw new Error('UNKNOWN_RECEIPT');
