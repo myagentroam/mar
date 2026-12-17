@@ -488,6 +488,7 @@ export class ConversationRuns {
         homeDirectory: paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,
         temporaryDirectory: scratch.temporaryDirectory,
+        sourceWorkspacePath: version.sourceWorkspacePath,
         pathMounts: [...pathMounts, ...connectorMounts],
         processExecutor: this.options.templates.processExecutor(
           paths,

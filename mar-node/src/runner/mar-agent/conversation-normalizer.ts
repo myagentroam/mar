@@ -190,6 +190,8 @@ type EventMetadata = {
 
 /** Owns MAR tool lifecycles and stable item identities for both live events and Catalog replay. */
 export class MarAgentConversationNormalizer {
+  constructor(private readonly projectChangePath?: (path: string) => string | undefined) {}
+
   input(entry: Extract<import('@myagentroam/agent').AgentSessionHistoryEntry, { kind: 'user' }>) {
     return {
       itemId: boundedConversationItemId(
@@ -222,6 +224,32 @@ export class MarAgentConversationNormalizer {
   readonly #codeModeCellWaiters = new Map<string, Set<string>>();
   #compactExecution: { id: string; trigger: 'MANUAL' | 'AUTOMATIC' } | undefined;
   #blockingCompaction: { executionId: string; id: string } | undefined;
+
+  // All patch routes converge here. Hosted starts have no committed paths, so
+  // defer their public item until at least one visible change is known.
+  #fileChangeItem(
+    id: string,
+    status: MarAgentNormalizedItem['status'],
+    changes: readonly FileChange[]
+  ): MarAgentNormalizedItem[] {
+    const project = this.projectChangePath;
+    if (project) {
+      changes = changes.flatMap((change) => {
+        const path = project(change.path);
+        return path ? [{ ...change, path }] : [];
+      });
+      if (!changes.length) return [];
+    } else {
+      // Only legacy Workspace results use compact display paths. Hosted projection
+      // must resolve the full identity before deciding visibility.
+      changes = changes.map((change) =>
+        change.changeId === undefined && change.path.length > 4096
+          ? { ...change, path: compactRunnerText(change.path, 4096) }
+          : change
+      );
+    }
+    return [{ itemId: id, kind: 'file_change', status, payload: { changes }, merge: true }];
+  }
 
   messageItemId(nativeItemId: string): string {
     return itemId('message', nativeItemId);
@@ -393,13 +421,31 @@ export class MarAgentConversationNormalizer {
       if (event.toolName === 'apply_patch') {
         const state = this.#tools.get(event.callId);
         const changes = patchChanges(event.data, event.resultExtensions);
-        if (state?.structured || changes !== undefined) {
+        if (this.projectChangePath || state?.structured || changes !== undefined) {
           // A retained cell can outlive the event stream. Only a projected terminal result
           // supersedes the same call in a later run_code_wait snapshot.
           if (event.parentCallId !== undefined) this.#codeModeSourceCallIds.add(event.callId);
           const id = state?.itemId ?? itemId('tool', event.callId);
+          // A blocked patch has no changes. Preserve the public decision, not the patch input.
+          if (this.projectChangePath && permissionStop && event.type === 'tool.failed')
+            return withPermissionStop(
+              [
+                genericToolItem(
+                  id,
+                  event.toolName,
+                  'FAILED',
+                  undefined,
+                  permissionStop.reason,
+                  event.code
+                )
+              ],
+              permissionStop
+            );
           const status = event.type === 'tool.completed' ? 'COMPLETED' : 'FAILED';
-          return withPermissionStop([fileChangeItem(id, status, changes ?? [])], permissionStop);
+          return withPermissionStop(
+            this.#fileChangeItem(id, status, changes ?? []),
+            permissionStop
+          );
         }
       }
       const outerItems =
@@ -588,8 +634,8 @@ export class MarAgentConversationNormalizer {
     // Keep input for the matching receipt without inserting a transient tool row.
     if (isNotificationTool(event.toolName)) return [];
     if (event.toolName === 'run_code_wait') this.#trackCodeModeWait(event);
-    if (event.toolName === 'apply_patch' && 'input' in event)
-      return [fileChangeItem(ownItemId, 'IN_PROGRESS', [])];
+    if (event.toolName === 'apply_patch' && (this.projectChangePath || 'input' in event))
+      return this.#fileChangeItem(ownItemId, 'IN_PROGRESS', []);
     return [
       genericToolItem(
         ownItemId,
@@ -1190,17 +1236,17 @@ export class MarAgentConversationNormalizer {
         if (state) state.active = false;
         const changes = patchChanges(observation.result?.data, observation.resultExtensions);
         const status = observation.outcome === 'failed' ? 'FAILED' : 'COMPLETED';
-        projected = [
-          {
-            ...fileChangeItem(state?.itemId ?? itemId('tool', callId), status, changes ?? []),
-            ...(state?.nodeExecutionId === undefined
-              ? {}
-              : { sourceExecutionId: state.nodeExecutionId }),
-            ...(state?.turnId && state.turnId !== event.turnId
-              ? { sourceTurnId: state.turnId }
-              : {})
-          }
-        ];
+        projected = this.#fileChangeItem(
+          state?.itemId ?? itemId('tool', callId),
+          status,
+          changes ?? []
+        ).map((item) => ({
+          ...item,
+          ...(state?.nodeExecutionId === undefined
+            ? {}
+            : { sourceExecutionId: state.nodeExecutionId }),
+          ...(state?.turnId && state.turnId !== event.turnId ? { sourceTurnId: state.turnId } : {})
+        }));
       } else if (marAgentSubagentOperation(toolName) !== undefined) {
         projected = this.#normalizeObservedSubagent(event, observation);
       }
@@ -2130,15 +2176,8 @@ function applyCommandResult(
   command.exitCode = result.exitCode ?? null;
 }
 
-function fileChangeItem(
-  id: string,
-  status: MarAgentNormalizedItem['status'],
-  changes: readonly Record<string, unknown>[]
-): MarAgentNormalizedItem {
-  return { itemId: id, kind: 'file_change', status, payload: { changes }, merge: true };
-}
-
-function patchChanges(value: unknown, extensions?: unknown): Record<string, unknown>[] | undefined {
+type FileChange = { path: string } & Record<string, unknown>;
+function patchChanges(value: unknown, extensions?: unknown): FileChange[] | undefined {
   const evidence = parseToolResultExtensions(extensions)?.flatMap((extension) => extension.entries);
   if (evidence?.length)
     return evidence.map((entry) => ({
@@ -2160,12 +2199,12 @@ function patchChanges(value: unknown, extensions?: unknown): Record<string, unkn
   return files.flatMap((entry) => {
     const file = record(entry);
     if (typeof file?.path !== 'string') return [];
-    const path = compactRunnerText(file.path, 4_096);
+    const path = file.path;
     if (path.length === 0) return [];
     const additions = nonnegativeInteger(file.addedLines);
     const deletions = nonnegativeInteger(file.deletedLines);
     if (file.operation === 'moved' && typeof file.targetPath === 'string') {
-      const targetPath = compactRunnerText(file.targetPath, 4_096);
+      const targetPath = file.targetPath;
       if (targetPath.length === 0) return [change(path, 'MODIFIED', additions, deletions)];
       return [
         change(path, 'DELETED', additions, deletions),

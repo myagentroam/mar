@@ -34,6 +34,7 @@ import {
   runConversationItemId
 } from '../../session/runtime/conversation-projection.js';
 import { projectConversationWorkProcesses } from '../../session/runtime/work-process.js';
+import { conversationChangePath } from '../../hosting/conversation-file-projection.js';
 import { projectMarAgentHistory } from './history-projection.js';
 import type {
   ConversationRuntime,
@@ -210,12 +211,15 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     input: {
       homeDirectory: string;
       sessionId: string;
+      sourceWorkspacePath?: string;
     } & import('@myagentroam/protocol').ToolResultResourceInput
   ) {
     const catalog = await this.#openCatalog({ homeDirectory: input.homeDirectory });
     try {
       return await catalog.readToolResultResource(input.sessionId, {
         resourceRef: input.resourceRef,
+        allowFileChange: (path) =>
+          conversationChangePath(path, input.sourceWorkspacePath) !== undefined,
         ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
         ...(input.maxBytes === undefined ? {} : { maxBytes: input.maxBytes })
       });
@@ -298,6 +302,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       // Pages arrive newest-first. Materialize and normalize their history only once.
       const entries = pages.reverse().flat();
       const turns = projectMarAgentHistory(historySession(input), entries, {
+        projectChangePath: (path) => conversationChangePath(path, input.sourceWorkspacePath),
         registerInputImages: (entry) => this.#registerInputImages(input, entry),
         registerGeneratedImages: (sessionId, images) =>
           this.#registerGeneratedImages(input, sessionId, images)
@@ -431,7 +436,9 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     }
     const startedAt = this.#now();
     let settled = false;
-    const normalizer = new MarAgentConversationNormalizer();
+    const normalizer = new MarAgentConversationNormalizer((path) =>
+      conversationChangePath(path, input.sourceWorkspacePath)
+    );
 
     const titleInputCommitted = Promise.withResolvers<boolean>();
     const automaticTitle = titleInputCommitted.promise

@@ -115,6 +115,33 @@ describe('immutable tool resource storage', () => {
     }
   );
 
+  it('checks the committed path before reading each resource page, including Code Mode calls', async () => {
+    await fixture(async (store, id) => {
+      const diff = await store.writeToolResultResource(id, 'two pages');
+      await store.append(id, {
+        type: 'tool.completed',
+        payload: { toolName: 'run_code', data: { calls: [payload(diff)] } }
+      });
+      const first = await store.readToolResultResource(id, {
+        resourceRef: diff.resourceRef,
+        maxBytes: 4,
+        allowFileChange: (path) => path === 'file'
+      });
+      expect(first.content).toBe('two ');
+      for (const cursor of [undefined, first.nextCursor!]) {
+        const deny = vi.fn(() => false);
+        await expect(
+          store.readToolResultResource(id, {
+            resourceRef: diff.resourceRef,
+            ...(cursor ? { cursor } : {}),
+            allowFileChange: deny
+          })
+        ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_RESOURCE_NOT_FOUND' });
+        expect(deny).toHaveBeenCalledWith('file');
+      }
+    });
+  });
+
   it('checks the owning record once while reading a resource', async () => {
     await fixture(async (store, sessionId, folder) => {
       const diff = await store.writeToolResultResource(sessionId, 'one record lookup');

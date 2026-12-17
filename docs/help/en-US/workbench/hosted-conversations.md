@@ -44,6 +44,8 @@ New tasks run without completion notifications by default. To get a notification
 
 ## Manage related files
 
+**File changes** lists edits to your files, not internal working files or the chat’s preferences file. If a file is later deleted, you can still [review a saved diff](conversation.md#inspect-this-file-change) but can no longer open the source file.
+
 | What you want to do              | How it works                                                                                                                                                                                                                                                                             |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Upload without sending a message | Click the upload area in **Related files** or drop multiple files there. They upload to `files/` in sequence. One failure doesn't block later files. They aren't attached to the next message automatically.                                                                             |
@@ -103,7 +105,7 @@ Administrators can open **MAR Agent Models → Advanced → Memory processing**,
 
 **For this conversation only:** Say “Include sources in every report from now on.” You don't have to say “remember.” The Agent keeps ongoing preferences in `files/AGENTS.md`. They refine account defaults. To change a rule, explain what to replace or remove. Current requests and environment rules take priority.
 
-The Agent loads these preferences at the start of each task. They are hidden from **Related files**. Ask the Agent to show, change, or clear them. Uploading a file named `AGENTS.md` saves it under a different name without replacing your preferences.
+The Agent loads these preferences at the start of each task. They are hidden from **Related files**. Ask the Agent to show, change, or clear them, or say which preferences not to save. Uploading a file named `AGENTS.md` saves it under a different name without replacing your preferences.
 
 One-time requests, quoted third-party material, inferred preferences, and secrets such as passwords aren't meant to become lasting rules. Don't send secrets or use saved instructions to preauthorize future deletions or publishing. To change guidance for everyone using an environment, ask an administrator to edit `AGENTS.template.md` in the source Workspace, test it, and [publish a new version](../administration/conversation-templates.md).
 

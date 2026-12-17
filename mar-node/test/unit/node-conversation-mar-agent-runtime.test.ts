@@ -139,6 +139,7 @@ describe('MAR Agent hosted conversation runtime', () => {
     });
     const input = {
       homeDirectory: '/isolated/home',
+      sourceWorkspacePath: '/projects/template',
       sessionId: 'assigned-session',
       resourceRef: 'c10a59dd-680f-46f6-9b75-31bfbd520506',
       maxBytes: 1024
@@ -147,8 +148,24 @@ describe('MAR Agent hosted conversation runtime', () => {
     expect(openCatalog).toHaveBeenCalledWith({ homeDirectory: '/isolated/home' });
     expect(readToolResultResource).toHaveBeenCalledWith('assigned-session', {
       resourceRef: input.resourceRef,
+      allowFileChange: expect.any(Function),
       maxBytes: 1024
     });
+    const allow = readToolResultResource.mock.calls[0]![1].allowFileChange;
+    expect(allow('/workspace/files/deleted.txt')).toBe(true);
+    expect(allow('/projects/template/files/result.txt')).toBe(true);
+    for (const path of [
+      'files/AGENTS.md',
+      'files/' + 'a'.repeat(4096),
+      'files/sub/../AGENTS.md',
+      '/workspace/files/AGENTS.md',
+      '/projects/template/files/AGENTS.md',
+      'files\\AGENTS.md',
+      '/workspace/files-old/report',
+      '/somewhere/files/report'
+    ])
+      expect(allow(path)).toBe(false);
+    expect(allow('/workspace/work/private')).toBe(false);
     await expect(runtime.readToolResultResource(input)).rejects.toThrow(
       'MAR_AGENT_TOOL_RESOURCE_NOT_FOUND'
     );
@@ -797,6 +814,198 @@ describe('MAR Agent hosted conversation runtime', () => {
       })
     ).rejects.toThrow('MAR_AGENT_ROLLBACK_TARGET_INVALID');
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('publishes only deliverable changes in live and replayed Chat patches', async () => {
+    const target = {
+      conversationId: 'conversation-1',
+      sessionId: 'session-1',
+      homeDirectory: '/private/home',
+      sourceWorkspacePath: '/projects/template'
+    };
+    const base = {
+      sessionId: target.sessionId,
+      executionId: 'execution-1',
+      turnId: 'turn-1',
+      timestamp: '2026-09-01T00:00:00.000Z',
+      toolName: 'apply_patch'
+    };
+    const events: AgentEvent[] = [];
+    for (const [callId, paths] of Object.entries({
+      internal: [
+        'files/AGENTS.md',
+        '/workspace/work/tmp',
+        'files/' + 'a'.repeat(4085),
+        '/workspace/files/' + './'.repeat(2050) + 'AGENTS.md',
+        '/tmp/x',
+        '/workspace/AGENTS.md',
+        'files/../work/private',
+        '/projects/template/files/AGENTS.md'
+      ],
+      mixed: [
+        '/workspace/files/AGENTS.md',
+        'files/sub/AGENTS.md',
+        '/workspace/files/deleted.txt',
+        '/projects/template/files/report.txt'
+      ]
+    })) {
+      events.push(
+        {
+          ...base,
+          callId,
+          eventId: callId,
+          sequence: events.length + 2,
+          type: 'tool.started',
+          input: { input: 'patch' }
+        },
+        {
+          ...base,
+          callId,
+          eventId: callId + '-done',
+          sequence: events.length + 3,
+          type: 'tool.completed',
+          summary: 'Done',
+          data: { files: paths.map((path) => ({ path, operation: 'deleted' })) }
+        }
+      );
+    }
+    events.push({
+      ...base,
+      toolName: 'run_code_wait',
+      callId: 'wait',
+      eventId: 'wait',
+      sequence: 6,
+      type: 'tool.completed',
+      summary: 'Done',
+      data: {
+        cellId: 'cell',
+        status: 'completed',
+        calls: [
+          {
+            toolName: 'apply_patch',
+            callId: 'partial',
+            input: 'patch',
+            status: 'failed',
+            error: { code: 'MAR_AGENT_PATCH_PARTIAL', message: 'Partial' },
+            resultExtensions: [
+              {
+                type: 'file_changes',
+                version: 1,
+                entries: ['files/AGENTS.md', 'files/visible.txt'].map((path, i) => ({
+                  path,
+                  changeId: 'c10a59dd-680f-46f6-9b75-31bfbd52050' + i,
+                  change: 'added',
+                  additions: 1,
+                  deletions: 0,
+                  diff: { status: 'unavailable', reason: 'limit-exceeded' }
+                }))
+              }
+            ]
+          }
+        ]
+      }
+    });
+    const blocked = { ...base, callId: 'blocked' };
+    const permissionStop = {
+      action: 'deny' as const,
+      reason: 'Not authorized.',
+      source: {
+        sessionId: base.sessionId,
+        executionId: base.executionId,
+        callId: blocked.callId,
+        toolName: base.toolName
+      }
+    };
+    events.push(
+      {
+        ...blocked,
+        type: 'tool.started',
+        eventId: 'blocked',
+        sequence: 7,
+        input: { input: '*** Delete File: /workspace/files/AGENTS.md' }
+      },
+      {
+        ...blocked,
+        type: 'tool.failed',
+        eventId: 'blocked-end',
+        sequence: 8,
+        code: 'MAR_AGENT_PERMISSION_DENIED',
+        message: permissionStop.reason,
+        permissionStop
+      }
+    );
+    const eventsPage = {
+      entries: [
+        historyEntries(1)[0],
+        ...events.map((event) => ({ kind: 'event', event, sequence: event.sequence }))
+      ]
+    };
+    const runtime = new MarAgentConversationRuntime({
+      createAgent: vi.fn(async () =>
+        agent({ openSession: async () => session(target.sessionId, execution(events)) })
+      ) as never,
+      createHost: host,
+      openCatalog: vi.fn(async () => ({
+        history: async () => eventsPage,
+        list: async () => ({ sessions: [] }),
+        close: async () => undefined
+      })) as never
+    });
+    const live: unknown[] = [];
+    const run = await runtime.startRun({
+      ...target,
+      clientMessageId: 'changes',
+      prompt: 'Edit',
+      userPrompt: 'Edit',
+      attachmentIds: [],
+      access: 'auto',
+      modelId: 'model-1',
+      models: [model],
+      systemInstruction: '',
+      workspaceDirectory: '/private/template',
+      temporaryDirectory: '/private/tmp',
+      pathMounts: [],
+      processExecutor: { spawn: vi.fn() } as never,
+      webAccess: false,
+      onEvent(event) {
+        if (event.kind === 'ITEM') live.push((event.payload as { item: unknown }).item);
+      }
+    });
+    await run.completion;
+    const history = conversationTurnSchema.parse((await runtime.history(target)).turns[0]);
+    for (const items of [live, history.items]) {
+      const changes = items.filter((item) => (item as { kind: string }).kind === 'file_change');
+      expect(items).toContainEqual(
+        expect.objectContaining({
+          kind: 'tool_call',
+          status: 'FAILED',
+          permissionStop,
+          payload: expect.objectContaining({ toolName: 'apply_patch', inputSummary: null })
+        })
+      );
+      expect(changes).toHaveLength(2);
+      expect(changes[1]).toMatchObject({
+        status: 'FAILED',
+        payload: {
+          changes: [
+            {
+              path: '/workspace/files/visible.txt',
+              additions: 1,
+              changeId: 'c10a59dd-680f-46f6-9b75-31bfbd520501'
+            }
+          ]
+        }
+      });
+      expect(changes[0]).toMatchObject({
+        status: 'COMPLETED',
+        payload: {
+          changes: ['sub/AGENTS.md', 'deleted.txt', 'report.txt'].map((name) => ({
+            path: '/workspace/files/' + name,
+            change: 'DELETED'
+          }))
+        }
+      });
+    }
   });
 
   it('registers generated images for hosted realtime and history without exposing native paths', async () => {

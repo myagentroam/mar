@@ -1148,7 +1148,12 @@ describe('Node hosted conversation watch', () => {
     const conversationId = await createConversation(fixture);
     const createInstruction = fixture.runtime.createSession.mock.calls[0]![0].systemInstruction;
     const requiredGuidance = [
-      'clear, lasting user preferences, terminology or workflows',
+      'Proactively maintain /workspace/files/AGENTS.md through ordinary conversation',
+      'Do not wait for an explicit request to remember',
+      'statements and corrections',
+      'clear, lasting user preferences, terminology, conventions or workflows',
+      'without routine confirmation or announcements',
+      'not to retain',
       'one-off or ambiguous requests',
       'only when rules change',
       'Never log messages',

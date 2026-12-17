@@ -20,6 +20,54 @@ import {
 } from '../../src/tools/result-extensions.js';
 
 describe('tool result extension evidence', () => {
+  it('binds patch evidence and Diff headers to the primary mount, not a temporary alias', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-alias-diff-'));
+    try {
+      const files = join(home, 'files');
+      await mkdir(files);
+      await writeFile(join(files, 'source'), 'old\n');
+      const tool = new ApplyPatchTool(
+        new WorkspacePathResolver(home, {
+          restrictPaths: true,
+          mounts: [
+            { logicalPath: '/workspace', physicalPath: home, writable: false },
+            { logicalPath: '/workspace/files', physicalPath: files, writable: true },
+            { logicalPath: '/old/template/files', physicalPath: files, writable: true }
+          ]
+        })
+      );
+      const diffs: string[] = [];
+      const result = await withToolResultExtensions(
+        async (text) => {
+          diffs.push(text);
+          return {
+            status: 'available',
+            resourceRef: randomUUID(),
+            format: 'unified-diff',
+            byteSize: Buffer.byteLength(text),
+            sha256: createHash('sha256').update(text).digest('hex')
+          };
+        },
+        async () => ({
+          content: '',
+          data: await tool.execute(
+            '*** Begin Patch\n*** Update File: /old/template/files/source\n*** Move to: /old/template/files/result\n@@\n-old\n+new\n*** End Patch'
+          )
+        })
+      );
+      expect(result.data).toMatchObject({
+        files: [{ path: '/old/template/files/source', targetPath: '/old/template/files/result' }]
+      });
+      expect(result.resultExtensions?.[0]?.entries.map((entry) => entry.path)).toEqual([
+        '/workspace/files/source',
+        '/workspace/files/result'
+      ]);
+      expect(diffs.join('')).not.toContain('/old/template');
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it('creates, overwrites and deletes empty files without inventing a newline', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'mar-empty-diff-'));
     const resources = new Map<string, string>();

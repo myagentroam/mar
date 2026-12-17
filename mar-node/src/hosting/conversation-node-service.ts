@@ -485,6 +485,22 @@ export class ConversationNodeService {
     );
   }
 
+  private historyTarget(
+    conversation: ConversationManifest,
+    paths: ConversationPaths,
+    version?: { id: string; sourceWorkspacePath: string }
+  ) {
+    return {
+      conversationId: conversation.id,
+      sessionId: conversation.sessionId,
+      homeDirectory: paths.homeDirectory,
+      modelId: conversation.modelId,
+      ...(version?.id === conversation.activeVersionId
+        ? { sourceWorkspacePath: version.sourceWorkspacePath }
+        : this.templates.fileSource(conversation.activeVersionId, conversation.templateId))
+    };
+  }
+
   private async history(raw: unknown): Promise<unknown> {
     const payload = conversationRequest(raw);
     const input = conversationHistoryInputSchema.parse(payload.data);
@@ -494,10 +510,7 @@ export class ConversationNodeService {
     );
     const paths = this.options.store.pathsForConversation(payload.userId, conversation.id);
     const page = await this.options.runtime.history({
-      conversationId: conversation.id,
-      sessionId: conversation.sessionId,
-      homeDirectory: paths.homeDirectory,
-      modelId: conversation.modelId,
+      ...this.historyTarget(conversation, paths),
       limit: input.limit,
       ...(input.cursor === undefined ? {} : { cursor: input.cursor })
     });
@@ -588,10 +601,7 @@ export class ConversationNodeService {
     const history = ownerProbe
       ? { turns: [], nextCursor: null }
       : await this.options.runtime.history({
-          conversationId: conversation.id,
-          sessionId: conversation.sessionId,
-          homeDirectory: paths.homeDirectory,
-          modelId: conversation.modelId,
+          ...this.historyTarget(conversation, paths, version),
           limit: RECENT_HISTORY_TURN_LIMIT
         });
     const current = this.options.store.requireConversation(userId, conversationId);
@@ -964,14 +974,12 @@ export class ConversationNodeService {
     paths: ConversationPaths,
     turnId: string
   ) {
+    const target = this.historyTarget(conversation, paths);
     let cursor: string | undefined;
     do {
       const page = conversationHistoryPageSchema.parse(
         await this.options.runtime.history({
-          conversationId: conversation.id,
-          sessionId: conversation.sessionId,
-          homeDirectory: paths.homeDirectory,
-          modelId: conversation.modelId,
+          ...target,
           ...(cursor === undefined ? { limit: RECENT_HISTORY_TURN_LIMIT } : { cursor, limit: 100 })
         })
       );
@@ -1157,6 +1165,7 @@ export class ConversationNodeService {
     if (!this.options.runtime.readToolResultResource) throw new Error('TOOL_RESOURCE_UNSUPPORTED');
     return toolResultResourcePageSchema.parse(
       await this.options.runtime.readToolResultResource({
+        ...this.templates.fileSource(conversation.activeVersionId, conversation.templateId),
         homeDirectory: paths.homeDirectory,
         sessionId: conversation.sessionId,
         ...input

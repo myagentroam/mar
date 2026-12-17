@@ -138,13 +138,16 @@ export class ApplyPatchTool {
 
   async #apply(patch: string): Promise<ApplyPatchResult> {
     const changes = parsePatch(patch);
-    reserveFileChangePaths(
-      changes.flatMap((change) =>
-        change.kind === 'update' && change.targetPath
-          ? [change.path, change.targetPath]
-          : [change.path]
-      )
+    const evidencePaths = new Map(
+      changes
+        .flatMap((change) =>
+          change.kind === 'update' && change.targetPath
+            ? [change.path, change.targetPath]
+            : [change.path]
+        )
+        .map((path) => [path, this.paths.evidencePath(path)])
     );
+    reserveFileChangePaths([...evidencePaths.values()]);
     const resolvedChanges = await this.#resolveChanges(changes);
     const results: ApplyPatchFileResult[] = [];
     let totalBytes = 0;
@@ -160,6 +163,8 @@ export class ApplyPatchTool {
     for (const [index, resolvedChange] of pendingChanges.entries()) {
       try {
         const preflight = await this.#preflight(resolvedChange, totalBytes);
+        for (const mutation of preflight.mutations)
+          mutation.path = evidencePaths.get(mutation.path)!;
         if (preflight.mutations.length) await this.#commit(preflight.mutations);
         if (preflight.result) results.push(preflight.result);
         totalBytes = preflight.totalBytes;

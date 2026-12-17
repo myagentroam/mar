@@ -64,6 +64,7 @@ export interface ConversationRuntimeSessionInput {
 }
 
 export interface ConversationRuntimeHistoryInput {
+  readonly sourceWorkspacePath?: string;
   readonly conversationId: string;
   readonly sessionId: string;
   readonly homeDirectory: string;
@@ -86,6 +87,7 @@ export interface ConversationRuntimeRollbackInput extends ConversationRuntimeHis
 }
 
 export interface ConversationRuntimeRunInput extends ConversationInputAttachments {
+  readonly sourceWorkspacePath?: string;
   /** Synchronous scheduled admission gate, immediately before session.run. */
   readonly reserveExecution?: () => void;
   /** Cancels preparation before the SDK Execution takes over. */
@@ -141,6 +143,7 @@ export interface ConversationRuntime {
   invalidateWebStorage?(homeDirectory: string): void;
   readToolResultResource?(
     input: {
+      readonly sourceWorkspacePath?: string;
       homeDirectory: string;
       sessionId: string;
     } & import('@myagentroam/protocol').ToolResultResourceInput

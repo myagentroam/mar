@@ -19,6 +19,7 @@ import {
 import { installsBlockedCompaction } from '../../session/runtime/work-process.js';
 
 interface MarAgentHistoryProjectionOptions {
+  readonly projectChangePath?: (path: string) => string | undefined;
   readonly registerInputImages?: (
     entry: Extract<AgentSessionHistoryEntry, { readonly kind: 'user' }>
   ) => readonly (Record<string, unknown> | undefined)[];
@@ -60,7 +61,7 @@ export function projectMarAgentHistory(
   options: MarAgentHistoryProjectionOptions = {}
 ): NodeConversationTurn[] {
   const turns = new Map<string, MarAgentHistoryTurn>();
-  const normalizer = new MarAgentConversationNormalizer();
+  const normalizer = new MarAgentConversationNormalizer(options.projectChangePath);
   let lastTurnId: string | null = null;
   const ensure = (turnId: string, at: number, sequence: number) => {
     const existing = turns.get(turnId);
