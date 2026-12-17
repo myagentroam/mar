@@ -97,7 +97,7 @@ export const workbenchPageZhCN = {
       rollbackCompletedButLoadFailed: '对话已回滚，但无法重新加载：{value0}',
       unableToCreateSessionBranch: '无法创建会话分支：{value0}',
       rollbackConversationWarning:
-        '此操作会在当前会话中永久删除这条用户消息及其后的全部对话记录。工作区文件不会回滚，该消息将回填到输入框。',
+        '此操作会在当前会话中永久删除这条用户消息及其后的全部对话记录。工作区文件不会回滚。仅当输入框为空时，才会回填这条消息的文字。',
       rollbackConversation: '回滚对话',
       confirmRollbackConversation: '确认回滚',
       unableToRollbackConversation: '无法回滚对话：{value0}'

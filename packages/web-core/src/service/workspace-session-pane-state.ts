@@ -729,6 +729,12 @@ export function createWorkspaceSessionPaneState(options: {
         currentRevision: conversation.currentDetailRequest,
         beginSubmission: submission.beginUntilSettled,
         draft: {
+          isEmpty: () =>
+            draft.input.value.length === 0 &&
+            draft.references.value.length === 0 &&
+            draft.skillTokens.value.length === 0 &&
+            draft.queueEdit.value === undefined &&
+            attachments.attachments.value.length === 0,
           read: () => draft.input.value,
           restore: (text) => {
             draft.input.value = text;

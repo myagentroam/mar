@@ -315,8 +315,14 @@ test('Rollback resets a second browser page immediately without losing its unsen
     );
     await expect(page.getByRole('main')).toHaveAttribute('aria-busy', 'true');
     rollbackResponse.resolve();
-    // An unchanged draft is not a completion signal: wait for HTTP application and reopening.
+    // Check both drafts again after the initiating page has had a chance to restore text.
     await expect(page.getByRole('main')).toHaveAttribute('aria-busy', 'false');
+    await expect(page.getByRole('textbox', { name: 'Draft' })).toHaveValue(
+      'Keep the initiating draft'
+    );
+    await expect(observer.getByRole('textbox', { name: 'Draft' })).toHaveValue(
+      'Keep my unsent input'
+    );
     const nextTurn: NodeConversationTurn = {
       id: 'next-turn',
       sessionId: session.id,

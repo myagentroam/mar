@@ -106,7 +106,7 @@ export const workbenchPageEnUS = {
         'The conversation was rolled back, but could not be reloaded: {value0}',
       unableToCreateSessionBranch: 'Unable to create a session branch: {value0}',
       rollbackConversationWarning:
-        'This permanently deletes this user message and all later conversation history in the current session. Workspace files are not rolled back, and the message will be restored to the composer.',
+        'This permanently deletes this user message and all later conversation history in the current session. Workspace files are not rolled back. The message text is restored only if the composer is empty.',
       rollbackConversation: 'Rollback Conversation',
       confirmRollbackConversation: 'Rollback',
       unableToRollbackConversation: 'Unable to roll back the conversation: {value0}'

@@ -1,3 +1,4 @@
+import { serializeComposerTag } from '@myagentroam/protocol';
 import { shallowRef } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createWorkbenchSessionHistoryMutationService } from '../../src/service/workbench-session-history-mutation-service.js';
@@ -29,9 +30,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function fixture() {
+function fixture(initialDraft = 'Unsent source draft') {
   const selected = shallowRef({ nodeId: 'node', session: source });
-  let draft = 'Unsent source draft';
+  let draft = initialDraft;
   let enabled = true;
   const submission = createWorkbenchSubmissionService();
   const confirm = vi.fn(async () => true);
@@ -56,6 +57,7 @@ function fixture() {
     sessionPathId: encodeURIComponent,
     beginSubmission: submission.beginUntilSettled,
     draft: {
+      isEmpty: () => draft.length === 0,
       read: () => draft,
       restore: (text) => {
         draft = text;
@@ -84,6 +86,9 @@ function fixture() {
       enabled = false;
     },
     selected: () => selected.value,
+    edit: (text: string) => {
+      draft = text;
+    },
     draft: () => draft
   };
 }
@@ -252,6 +257,62 @@ describe('Session history mutations', () => {
     expect(f.open.mock.calls.map(([id]) => id)).toEqual(['branch', 'source']);
     expect(f.draft()).toBe('Unsent source draft');
     expect(f.submission.pending.value).toBe(false);
+  });
+
+  it('fills only an empty Composer after rollback and successful history reload', async () => {
+    const f = fixture('');
+    const opened = deferred<void>();
+    f.request.mockResolvedValueOnce({ session: source });
+    f.open.mockReturnValueOnce(opened.promise);
+    const done = f.service.rollback(turn, user);
+    await vi.waitFor(() => expect(f.open).toHaveBeenCalledOnce());
+    expect(f.fill).not.toHaveBeenCalled();
+    opened.resolve();
+    await expect(done).resolves.toMatchObject({ status: 'APPLIED' });
+    expect(f.fill).toHaveBeenCalledExactlyOnceWith('Original user text');
+  });
+
+  it.each([
+    ['', 'New draft'],
+    ['Existing draft', ''],
+    [' ', ' ']
+  ])('does not replace a draft changed from %j to %j during rollback', async (before, after) => {
+    const f = fixture(before);
+    f.request.mockResolvedValueOnce({ session: source });
+    f.open.mockImplementationOnce(async () => f.edit(after));
+    await expect(f.service.rollback(turn, user)).resolves.toMatchObject({ status: 'APPLIED' });
+    expect(f.fill).not.toHaveBeenCalled();
+    expect(f.draft()).toBe(after);
+  });
+
+  it('does not fill an empty replacement session when the history reload completes late', async () => {
+    const f = fixture('');
+    f.request.mockResolvedValueOnce({ session: source });
+    f.open.mockImplementationOnce(async () => f.select({ ...source, id: 'other' }));
+    await expect(f.service.rollback(turn, user)).resolves.toMatchObject({ status: 'STALE' });
+    expect(f.fill).not.toHaveBeenCalled();
+  });
+
+  it('restores the selected steer body without attachment metadata', async () => {
+    const f = fixture('');
+    const text = [
+      serializeComposerTag('mar_steer', { message: 'Check again' }),
+      serializeComposerTag('mar_attachments', {
+        files: [{ name: 'notes.txt', mime: 'text/plain', path: '.mar/temp-files/input/notes.txt' }]
+      })
+    ].join('\n');
+    f.request.mockResolvedValueOnce({ session: source });
+    await expect(f.service.rollback(turn, { ...user, payload: { text } })).resolves.toMatchObject({
+      status: 'APPLIED'
+    });
+    expect(f.fill).toHaveBeenCalledExactlyOnceWith('Check again');
+  });
+
+  it('does not focus an empty Composer for a message without text', async () => {
+    const f = fixture('');
+    f.request.mockResolvedValueOnce({ session: source });
+    await f.service.rollback(turn, { ...user, payload: { text: '' } });
+    expect(f.fill).not.toHaveBeenCalled();
   });
 
   it('rolls back history without filling or replacing the current Composer draft', async () => {

@@ -102,6 +102,7 @@ createTooltipApp(
         sessionPathId: (value) => value,
         beginSubmission: () => () => undefined,
         draft: {
+          isEmpty: () => draft.value.length === 0,
           read: () => draft.value,
           restore: (text) => {
             draft.value = text;

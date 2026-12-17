@@ -2852,11 +2852,19 @@ test('Image generation uses dedicated cards while ordinary image tools retain th
   await expect(page.getByRole('dialog', { name: 'generated.png' })).toBeVisible();
 });
 
-for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted input'] as const) {
+for (const variant of [
+  'mar-agent',
+  'codex',
+  'legacy mar-agent',
+  'empty composer',
+  'uncommitted input'
+] as const) {
   const autoRemove = variant === 'uncommitted input';
   const title = autoRemove
     ? 'stops a pending send and keeps the uncommitted draft without Rollback'
-    : `${variant} offers Rollback on terminal user messages and preserves the draft`;
+    : variant === 'empty composer'
+      ? 'Workspace Rollback restores the message to an empty Composer'
+      : `${variant} offers Rollback on terminal user messages and preserves the draft`;
   test(title, async ({ page }) => {
     const localOnly = variant === 'legacy mar-agent';
     const runner = variant === 'codex' ? 'codex' : 'mar-agent';
@@ -3168,7 +3176,7 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
     }
 
     const composer = page.getByRole('textbox', { name: '输入消息' });
-    await composer.fill('保留这份草稿');
+    if (variant !== 'empty composer') await composer.fill('保留这份草稿');
     await rollbackButton.click();
     const confirmation = page.locator('.mar-message-box');
     await expect(confirmation).toContainText('永久删除这条用户消息及其后的全部对话记录');
@@ -3178,10 +3186,13 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
     ).toBeVisible();
     await confirmation.getByRole('button', { name: '确认回滚', exact: true }).click();
 
-    await expect(page.getByText('请重新检查这个问题', { exact: true })).toHaveCount(0);
+    await expect(userMessage).toHaveCount(0);
     await expect(page.getByText('稍后会被删除的回复', { exact: true })).toHaveCount(0);
     await expect(page.getByText('保留的历史', { exact: true })).toBeVisible();
-    await expect(composer).toHaveValue('保留这份草稿');
+    await expect(composer).toHaveValue(
+      variant === 'empty composer' ? '请重新检查这个问题' : '保留这份草稿'
+    );
+    if (variant === 'empty composer') await expect(composer).toBeFocused();
     await expect(page.locator('.session-list .session-link').first()).toHaveClass(/selected/u);
     expect(rollbackBody).toEqual({
       nodeId: 'node-1',

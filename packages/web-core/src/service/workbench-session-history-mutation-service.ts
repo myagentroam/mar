@@ -4,6 +4,7 @@ import {
   conversationRewindTarget,
   conversationRollbackBoundary
 } from '../util/conversation-history.js';
+import { composerMessagePresentation } from '../util/composer-message.js';
 import { conversationItemText } from '../util/conversation-presentation.js';
 import type { WorkbenchHttpService } from './workbench-http-service.js';
 import type { createWorkbenchSessionSelectionService } from './workbench-session-selection-service.js';
@@ -31,6 +32,7 @@ export function createWorkbenchSessionHistoryMutationService(options: {
   readonly sessionPathId: (sessionId: string) => string;
   readonly beginSubmission: (context: string) => (() => void) | undefined;
   readonly draft: {
+    isEmpty(): boolean;
     read(): string;
     restore(text: string): void;
     fill(text: string): void;
@@ -160,6 +162,9 @@ export function createWorkbenchSessionHistoryMutationService(options: {
     )
       return { status: 'SKIPPED' };
     let revision = options.currentRevision();
+    const restoredText = options.draft.isEmpty()
+      ? composerMessagePresentation(item.payload).text
+      : '';
     const body = {
       nodeId: source.nodeId,
       turnId: turn.turnId ?? turn.id,
@@ -195,6 +200,8 @@ export function createWorkbenchSessionHistoryMutationService(options: {
       revision = options.currentRevision();
       await opening;
       if (!isCurrent(source.nodeId, source.session, revision)) return { status: 'STALE', session };
+      // Only the initiating pane can restore text. Watch resets never write to a draft.
+      if (restoredText && options.draft.isEmpty()) options.draft.fill(restoredText);
       return { status: 'APPLIED', session };
     } catch (error) {
       return {
