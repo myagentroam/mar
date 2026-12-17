@@ -70,6 +70,7 @@ const runnerProfileDescriptionKeys: Readonly<Record<string, string>> = {
   'mar-agent:command:compact': 'runnerProfiles.marAgentCompact',
   'mar-agent:command:plan': 'runnerProfiles.marAgentPlan',
   'mar-agent:command:clear': 'runnerProfiles.marAgentClear',
+  'mar-agent:command:prune': 'runnerProfiles.marAgentPrune',
   'mar-agent:command:goal': 'runnerProfiles.goal',
   'codex:access:on-request': 'runnerProfiles.codexAccessOnRequest',
   'codex:access:workspace-write': 'runnerProfiles.codexAccessWorkspaceWrite',

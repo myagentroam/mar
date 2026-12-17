@@ -62,6 +62,7 @@ export const composerEnUS = {
     marAgentCompact: 'Compact the current session context immediately.',
     marAgentPlan: 'Turn collaborative Plan Mode on or off.',
     marAgentClear: 'Permanently clear this session history while keeping the session.',
+    marAgentPrune: 'Prune older session history while retaining recent context.',
     codexAccessOnRequest: 'Codex asks for confirmation when additional permission is required.',
     codexAccessWorkspaceWrite: 'Allow Codex to write files in the current Workspace.',
     codexAccessFull: 'Allow Codex to run with full access without individual confirmations.',
