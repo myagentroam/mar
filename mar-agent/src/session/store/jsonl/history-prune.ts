@@ -78,28 +78,22 @@ export async function selectPruneTail(
     const segment = segments[i]!;
     if (segmentNumberFromPath(paths[i]!) !== segment.number)
       throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session segment is missing.');
-    // An oversized single row is a segment of its own. Do not load its body just to
-    // discover that every possible boundary here is too far back.
-    if (
-      segment.firstSequence === segment.lastSequence &&
-      (laterBytes + segment.bytes >= maxBytes ||
-        laterBytes + segment.bytes > retainBytes + distance)
-    )
-      break;
-    const offsetOf = (offset: number) => {
-      bytes = laterBytes + segment.bytes - offset;
+    const endBytes = laterBytes + segment.bytes;
+    // Tighten the window as soon as we find a candidate. Include ties, but not maxBytes.
+    const window = {
+      expectedBytes: segment.bytes,
+      get minOffset() {
+        return Math.max(0, endBytes - Math.min(maxBytes - 1, retainBytes + distance));
+      },
+      onOffset(offset: number) {
+        bytes = endBytes - offset;
+      }
     };
-    for await (const record of readRecordsFromTail(
-      paths[i]!,
-      undefined,
-      2,
-      offsetOf,
-      segment.bytes
-    )) {
+    if (window.minOffset > 0 && segment.firstSequence === segment.lastSequence) break;
+    for await (const record of readRecordsFromTail(paths[i]!, undefined, 2, window)) {
       if (record.sessionId !== meta.id || record.sequence >= next)
         throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session suffix is out of order.');
       next = record.sequence;
-      if (bytes >= maxBytes || bytes > retainBytes + distance) break;
       newest.push(record);
       if (
         !protectedInputSeen &&
@@ -120,8 +114,8 @@ export async function selectPruneTail(
       distance = Math.abs(bytes - retainBytes);
       if (bytes >= retainBytes) break;
     }
-    if (bytes >= maxBytes || bytes >= retainBytes + distance) break;
-    laterBytes += segment.bytes;
+    if (endBytes >= maxBytes - 1 || endBytes >= retainBytes + distance) break;
+    laterBytes = endBytes;
   }
   if (!selected) return;
   newest.length = selected;

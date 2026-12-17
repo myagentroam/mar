@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { AgentError } from '../../../error.js';
 import { forEachTransactionFile } from './transaction-files.js';
@@ -290,6 +290,18 @@ export async function beginSessionStorageTransaction(
   } finally {
     await rm(temporary, { force: true });
   }
+}
+
+/** The writer already knows every successful move. Only interrupted transactions need
+ * journal discovery and directory scans. Leave the journal in place on any unlink failure. */
+export async function finishCommittedPrune(
+  directory: string,
+  backups: readonly { backup: string }[],
+  resources: readonly { trash: string }[]
+): Promise<void> {
+  await forEachTransactionFile(backups, ({ backup }) => unlink(backup));
+  await forEachTransactionFile(resources, ({ trash }) => unlink(trash));
+  await rm(join(directory, JOURNAL));
 }
 
 /** Must run under the corresponding Session writer lock. Safe to repeat after interruption. */

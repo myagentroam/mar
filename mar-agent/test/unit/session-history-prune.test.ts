@@ -1,4 +1,4 @@
-import { mkdtemp, open, rename, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, open, rename, readFile, rm, stat, unlink, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi, afterEach } from 'vitest';
@@ -193,6 +193,111 @@ it('reuses intact suffix segments and never opens discarded middle segments or r
   ]);
 });
 
+it('excludes a checkpoint exactly at the byte limit but accepts one byte more budget', async ({
+  onTestFinished
+}) => {
+  const { store, home, id, user, catalog } = await fixture(onTestFinished);
+  await user('old', 'x'.repeat(15000));
+  const segment = join(await activeSessionDirectory(home, id), 'events-000001.jsonl');
+  const offset = (await stat(segment)).size;
+  const checkpoint = await store.compact(id, { summary: 'cut' });
+  await user('new', '界'.repeat(1500));
+  const bytes = (await stat(segment)).size - offset;
+  const options = { maxBytes: bytes, retainBytes: bytes - 1 };
+  expect(await catalog.pruneSessionHistory(id, options)).toMatchObject({
+    pruned: false,
+    reason: 'no_eligible_boundary'
+  });
+  expect(await catalog.pruneSessionHistory(id, { ...options, maxBytes: bytes + 1 })).toMatchObject({
+    pruned: true
+  });
+  expect((await store.read(id))[1]?.recordId).toBe(checkpoint.recordId);
+});
+
+it('bounds the reverse scan inside a segment even without an eligible checkpoint', async ({
+  onTestFinished
+}) => {
+  const { store, home, id, user, prune } = await fixture(onTestFinished);
+  await user('old', 'x'.repeat(2 * 1024 * 1024));
+  await store.compact(id, { summary: 'Too recent' });
+  const segment = join(await activeSessionDirectory(home, id), 'events-000001.jsonl');
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  let bytes = 0;
+  vi.mocked(open).mockImplementation(async (...args) => {
+    const handle = await fs.open(...args);
+    if (args[0] === segment) {
+      const read = handle.read.bind(handle);
+      vi.spyOn(handle, 'read').mockImplementation(async (...params) => {
+        const result = await read(...params);
+        bytes += result.bytesRead;
+        return result;
+      });
+    }
+    return handle;
+  });
+  expect(await prune()).toMatchObject({ pruned: false, reason: 'no_eligible_boundary' });
+  expect(bytes).toBeGreaterThan(0);
+  expect(bytes).toBeLessThanOrEqual(policy.maxBytes + 1);
+});
+
+it('refuses to publish a suffix when the locked segment ends before its indexed size', async ({
+  onTestFinished
+}) => {
+  const { store, home, id, user, prune } = await fixture(onTestFinished);
+  await user('old', 'x'.repeat(15000));
+  await store.compact(id, { summary: 'cut' });
+  await user('kept', 'y'.repeat(4000));
+  const segment = join(await activeSessionDirectory(home, id), 'events-000001.jsonl');
+  const cutoff = (await stat(segment)).size;
+  await user('last', 'must survive');
+  const original = await readFile(segment);
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  vi.mocked(open).mockImplementation(async (...args) => {
+    const handle = await fs.open(...args);
+    if (args[0] === segment) {
+      const read = handle.read.bind(handle);
+      // Leave the one-byte writer admission probe intact, then drop the final row.
+      const missing = original.length - cutoff;
+      vi.spyOn(handle, 'read').mockImplementation(async (...params) => {
+        const result = await read(...params);
+        if (result.bytesRead <= 1) return result;
+        return { ...result, bytesRead: Math.max(0, result.bytesRead - missing) };
+      });
+    }
+    return handle;
+  });
+  await expect(prune()).rejects.toMatchObject({ code: 'MAR_AGENT_SESSION_CORRUPT' });
+  expect(await readFile(segment)).toEqual(original);
+});
+
+it('recovers a committed prune after interrupted resource cleanup without restoring the prefix', async ({
+  onTestFinished
+}) => {
+  const { store, home, id, prune, user } = await fixture(onTestFinished);
+  const old = await store.persistInputImages(id, [
+    { name: 'image.png', mimeType: 'image/png', dataBase64: 'YWJj' }
+  ]);
+  await user('old', 'x'.repeat(15000), old);
+  await store.compact(id, { summary: 'keep' });
+  await user('new', 'y'.repeat(4000));
+  const directory = await activeSessionDirectory(home, id);
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  vi.mocked(unlink).mockImplementation(async (path) => {
+    if (String(path).endsWith('.rollback-trash')) throw new Error('cleanup fault');
+    return fs.unlink(path);
+  });
+  await expect(prune()).rejects.toThrow('cleanup fault');
+  vi.mocked(unlink).mockRestore();
+  const release = await store.acquireSessionLease(id);
+  await release();
+  expect(await readdir(join(directory, 'resources'))).toEqual([]);
+  expect((await store.read(id)).map((record) => record.type)).toEqual([
+    'session.created',
+    'compact.completed',
+    'turn.user'
+  ]);
+});
+
 it('restores staged logs and resource references when index publication fails', async ({
   onTestFinished
 }) => {
@@ -244,11 +349,16 @@ it('forks a checkpoint whose input identities and image are now private to the r
     executionId: 'old',
     payload: { prompt: 'pending', deferred: true }
   });
+  // Exercise the stored input binding in addition to the public model message fields.
+  const deferredContext = {
+    role: 'user' as const,
+    content: 'deferred',
+    inputRef: receipt.recordId,
+    input: payload
+  };
   await store.compact(id, {
     summary: 'seed',
-    retainedModelContext: [
-      { role: 'user', content: 'deferred', inputRef: receipt.recordId, input: payload }
-    ],
+    retainedModelContext: [deferredContext],
     pendingInputs: [pending]
   });
   await store.append(id, {

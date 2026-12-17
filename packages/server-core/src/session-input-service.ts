@@ -22,6 +22,9 @@ import {
 import { safeErrorCode } from './http-errors.js';
 import { NodeRequestError } from './node-request-error.js';
 
+// Allow history replacement and reader drain to finish without extending admission grants.
+export const SESSION_HISTORY_MUTATION_TIMEOUT_MS = 60_000;
+
 export interface SessionExecutionContext {
   readonly nodeId: string;
   readonly workspaceId: string;
@@ -256,7 +259,7 @@ export class SessionInputService {
         context,
         await this.prepareExecution(context, input.modelId, undefined, input.commandId === 'goal')
       ),
-      undefined
+      input.commandId === 'prune' ? SESSION_HISTORY_MUTATION_TIMEOUT_MS : undefined
     );
   }
 
