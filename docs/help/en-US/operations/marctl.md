@@ -93,7 +93,7 @@ Open a hit using its `sessionId` and `messageRef`. If the hit contains `segmentI
 
 An anchored read returns at most 4,000 UTF-16 code units per message. To view context near a match in a long message, pass the original search term with `--query`. `queryMatched: false` means the current text did not contain it, so the result starts at the beginning. `truncated` means some message text is still omitted.
 
-In a workbench Agent reply, use a [`mar-session` reference card](../workbench/conversation.md#session-reference-cards) to link a hit. Use its `title`, `sessionId`, and message anchor along with `MAR_CTL_NODE_ID` and `MAR_CTL_WORKSPACE_ID` from the authorized environment. If safe to share, join `snippet.before`, `snippet.match`, and `snippet.after` in order as the `excerpt`, and copy the `timestamp` as-is if known. Clicking the card opens the hit in Aside within the current Workspace.
+In a workbench Agent reply, use a [`mar-session` reference card](../workbench/conversation.md#session-reference-cards) to link a hit. Use its `title`, `sessionId`, and message anchor along with `MAR_CTL_NODE_ID` and `MAR_CTL_WORKSPACE_ID` from the authorized environment. If safe to share, join `snippet.before`, `snippet.match`, and `snippet.after` in order as the `excerpt`, and copy the `timestamp` as-is if known. Select the Session title on the card to open the hit in Aside within the current Workspace.
 
 ## Automations
 
