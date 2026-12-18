@@ -23,3 +23,33 @@
     );
   }
 }
+
+/* Center marks on the first line, not on the full height of a wrapped label. */
+.mar-ui-checkbox,
+.mar-ui-radio:not(.mar-ui-radio--button) {
+  --choice-line: max(1.5em, var(--mar-ui-choice-size));
+  --choice-inset: max(0px, (var(--mar-ui-compact-control-size, 24px) - var(--choice-line)) / 2);
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.5;
+}
+.mar-ui-checkbox > label,
+.mar-ui-radio:not(.mar-ui-radio--button) > label {
+  padding-block: var(--choice-inset);
+  min-inline-size: 0;
+  line-height: var(--choice-line);
+}
+.mar-ui-checkbox__box,
+.mar-ui-radio:not(.mar-ui-radio--button) > input {
+  margin-block-start: calc(
+    var(--choice-inset) + (var(--choice-line) - var(--mar-ui-choice-size)) / 2
+  );
+}
+.mar-ui-choice:has(input:enabled):has(input:active, label:active) {
+  --mar-ui-choice-edge: var(--mar-ui-text-primary);
+}
+.mar-ui-checkbox:has(input:active, label:active) input:enabled,
+.mar-ui-radio:not(.mar-ui-radio--button):has(input:active, label:active) input:enabled,
+.mar-ui-switch > input:enabled:active + .mar-ui-switch__track {
+  box-shadow: 0 0 0 2px var(--mar-ui-fill-row-hover);
+}

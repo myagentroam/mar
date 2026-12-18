@@ -737,9 +737,6 @@ code {
   font-size: var(--mar-font-size-meta);
   color: var(--mar-text-secondary);
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 .oauth-form {
   grid-template-columns: 1fr 1fr;
   column-gap: 12px;

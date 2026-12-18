@@ -657,12 +657,19 @@ for (const english of [false, true]) {
     await expect(
       catalogDialog.locator('.mar-ui-table__row').filter({ hasText: 'Explicit catalog limits' })
     ).toContainText('200000');
+    await expect(
+      catalogDialog.getByRole('checkbox', { name: /gpt-explicit-limits/ })
+    ).toBeVisible();
     await selectOrganization(page, catalogDialog, strings);
     await catalogDialog
       .locator('.mar-ui-table__row')
       .filter({ hasText: 'Catalog model' })
-      .getByRole('checkbox')
+      .getByRole('checkbox', { name: /gpt-catalog-item/ })
       .check();
+    await catalogDialog.screenshot({
+      path: test.info().outputPath('catalog-selection.png'),
+      animations: 'disabled'
+    });
     await catalogDialog.getByRole('button', { name: strings.importCatalog, exact: true }).click();
     await expect(page.getByText(strings.created, { exact: true })).toBeVisible();
     expect(importBodies).toHaveLength(1);

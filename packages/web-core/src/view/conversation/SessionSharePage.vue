@@ -244,7 +244,7 @@ onBeforeUnmount(() => {
             </template>
           </MarInput>
           <div id="share-password-error" role="alert">
-            <p v-if="passwordError" class="share-entry-error">{{ passwordError }}</p>
+            <p v-if="passwordError" class="mar-form-error">{{ passwordError }}</p>
           </div>
         </MarFormItem>
         <div>
@@ -252,7 +252,7 @@ onBeforeUnmount(() => {
             translate('sessionShare.enter')
           }}</MarButton>
           <div role="alert">
-            <p v-if="requestError" class="share-entry-error">{{ requestError }}</p>
+            <p v-if="requestError" class="mar-request-error">{{ requestError }}</p>
           </div>
         </div>
       </MarForm>
@@ -286,15 +286,9 @@ onBeforeUnmount(() => {
   line-height: 1.6;
 }
 .share-entry-status,
-.share-entry-error {
+.mar-form-error {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-.share-entry-error {
-  margin: 0.35rem 0 0;
-  color: var(--mar-color-danger-text);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.45;
 }
 .share-preview {
   position: fixed;

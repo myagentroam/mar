@@ -902,8 +902,17 @@ for (const scheme of ['Dark', 'Light']) {
           await expect(disabled).toBeDisabled();
           await expect(disabled).toHaveCSS('color', inactive.color);
           await expect(disabled).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-          await action.focus();
+          // Start on the previous enabled control; the first reverse Tab after a
+          // pointer click may only enter keyboard navigation in WebKit.
+          const previous = controls.getByRole('button', {
+            name: type === 'warning' ? 'Sample dangerous action' : 'Sample warning action',
+            exact: true
+          });
+          await previous.focus();
+          await page.keyboard.press('Tab');
+          await expect(action).toBeFocused();
           await page.keyboard.press('Shift+Tab');
+          await expect(previous).toBeFocused();
           await page.keyboard.press('Tab');
           await expect(action).toBeFocused();
           await expect(action).toHaveCSS('outline-style', 'solid');

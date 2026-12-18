@@ -647,9 +647,6 @@ function mcpErrorMessage(error: unknown): string {
   min-width: 0;
   min-height: 180px;
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 .row-actions {
   display: flex;
   flex-wrap: wrap;

@@ -374,7 +374,7 @@ async function confirmLogout(): Promise<void> {
               autocomplete="new-password"
               @input="emit('clearPasswordError')"
           /></MarFormItem>
-          <p v-if="passwordValidationError" class="password-form-error" role="alert">
+          <p v-if="passwordValidationError" class="password-form-error mar-form-error" role="alert">
             {{ passwordValidationError }}
           </p>
         </MarForm>
@@ -874,9 +874,6 @@ async function confirmLogout(): Promise<void> {
   grid-column: 1 / -1;
   grid-row: 2;
   margin: 0;
-  color: var(--mar-control-color-danger);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.4;
 }
 .pwa-actions {
   margin-top: 8px;

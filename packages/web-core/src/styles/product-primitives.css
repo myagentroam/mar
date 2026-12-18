@@ -1,5 +1,7 @@
 /* Persistent field guidance is separate from labels, validation and risk messages. */
-.mar-form-hint {
+.mar-form-hint,
+.mar-form-error,
+.mar-request-error {
   display: block;
   width: 100%;
   margin: 6px 0 0;
@@ -8,6 +10,15 @@
   font-weight: 400;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.mar-form-error {
+  color: var(--mar-control-color-danger);
+}
+
+.mar-request-error {
+  color: var(--mar-color-danger-text);
+  white-space: pre-wrap;
 }
 
 /* Console read feedback shared by independent page, dialog, and list entrypoints. */

@@ -173,7 +173,9 @@ test('Secret and OAuth management show read-only row details and organization se
       ]
     })
   );
-  await page.route('**/api/enterprise/users**', (route) => json(route, { users: [] }));
+  await page.route('**/api/enterprise/users**', (route) =>
+    json(route, { users: [], page: 1, pageSize: 20, total: 0, hasMore: false })
+  );
   let createdSecret: Record<string, unknown> | undefined;
   let reveals = 0;
   await page.route('**/api/environment-secrets**', (route) => {
@@ -233,6 +235,7 @@ test('Secret and OAuth management show read-only row details and organization se
     return route.fulfill({ status: 204 });
   });
 
+  await page.addInitScript(() => localStorage.setItem('mar.theme', 'daylight'));
   await page.goto('/console');
   await page.getByRole('button', { name: '管理', exact: true }).click();
   await expect(page).toHaveURL(/view=management/);
@@ -247,6 +250,12 @@ test('Secret and OAuth management show read-only row details and organization se
   await expect(secretRow.getByRole('button', { name: '详情', exact: true })).toHaveCount(0);
   await expect(secretRow.locator('.mar-row-actions .mar-ui-button__icon').first()).toBeVisible();
   await expect(secretRow).not.toContainText('visible-secret');
+  await expect(secretRow).toHaveCSS('cursor', 'pointer');
+  await secretRow.hover();
+  await page.screenshot({
+    path: test.info().outputPath('management-table.png'),
+    animations: 'disabled'
+  });
   await secretRow.click();
   const secretDetails = page.getByRole('dialog', { name: 'API_TOKEN' });
   await expect(secretDetails).toContainText('企业根 / 研发 / 平台');

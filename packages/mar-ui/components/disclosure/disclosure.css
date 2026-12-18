@@ -21,3 +21,34 @@ details[open]:not([data-disclosure-closing]) > .mar-disclosure-summary > .mar-di
     transition: none;
   }
 }
+
+/* Standalone details share an affordance without changing dense record headers. */
+.mar-disclosure-summary--inline {
+  display: flex;
+  align-items: baseline;
+  min-block-size: var(--mar-ui-compact-control-size, 24px);
+  width: fit-content;
+  max-inline-size: 100%;
+  padding-block: 0.25em;
+  border-radius: var(--mar-ui-radius-control);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.mar-disclosure-summary--inline > .mar-disclosure-icon {
+  align-self: flex-start;
+  margin-block-start: 0.25em;
+  inline-size: 1em;
+  block-size: 1em;
+}
+.mar-disclosure-summary--inline:focus-visible {
+  outline-offset: -2px;
+}
+.mar-disclosure-summary--inline:active {
+  background: var(--mar-ui-fill-row-hover);
+}
+@media (hover: hover) {
+  .mar-disclosure-summary--inline:hover {
+    background: var(--mar-ui-fill-row-hover);
+  }
+}

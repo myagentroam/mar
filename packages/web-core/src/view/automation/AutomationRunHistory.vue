@@ -255,7 +255,4 @@ defineExpose({ reload });
   margin: 0;
   color: var(--mar-text-secondary);
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 </style>

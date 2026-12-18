@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import '@myagentroam/mar-ui/disclosure.css';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import type {
@@ -738,7 +740,13 @@ onBeforeUnmount(() => {
                       <td>{{ formatTime(node.changedAt) }}</td>
                       <td>
                         <details>
-                          <summary>{{ msg('viewNodeHistory') }}</summary>
+                          <summary class="mar-disclosure-summary mar-disclosure-summary--inline">
+                            <MarIcon
+                              class="mar-disclosure-icon"
+                              name="chevron-right"
+                              aria-hidden="true"
+                            />{{ msg('viewNodeHistory') }}
+                          </summary>
                           <ul class="system-status__node-days">
                             <li
                               v-for="day in node.days"

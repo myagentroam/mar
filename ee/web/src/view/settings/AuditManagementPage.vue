@@ -535,9 +535,6 @@ onBeforeUnmount(closeDetail);
   grid-column: auto;
   grid-template-columns: max-content minmax(0, 1fr);
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 pre {
   margin: 0;
   white-space: pre-wrap;

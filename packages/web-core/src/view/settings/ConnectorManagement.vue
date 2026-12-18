@@ -908,9 +908,6 @@ onBeforeUnmount(() => {
   gap: 0.75rem;
   min-width: 0;
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 .connector-name {
   --mar-ui-button-fg: var(--mar-ui-text-primary);
   --mar-ui-button-hover-fg: var(--mar-ui-button-fg);

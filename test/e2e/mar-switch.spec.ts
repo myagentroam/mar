@@ -10,6 +10,18 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Forced colors keep a visible thumb on both sides of the switch', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  await page.goto(`${fixture.url}mar-switch.html`);
+  const draft = page.getByRole('switch', { name: 'Draft setting' });
+  const thumb = page.locator('#draft + .mar-ui-switch__track .mar-ui-switch__thumb');
+  await expect(thumb).toHaveCSS('border-top-style', 'solid');
+  const start = (await thumb.boundingBox())!.x;
+  await draft.press('Space');
+  await expect(draft).toBeChecked();
+  expect((await thumb.boundingBox())!.x).toBeGreaterThan(start);
+});
+
 test('MAR switch uses native labels, keyboard and draft form values', async ({
   page
 }, testInfo) => {
@@ -44,6 +56,22 @@ test('MAR switch uses native labels, keyboard and draft form values', async ({
   expect(
     await page.locator('form').evaluate((form: HTMLFormElement) => new FormData(form).has('draft'))
   ).toBe(false);
+});
+
+test('MAR switch press feedback does not commit before release', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(`${fixture.url}mar-switch.html`);
+  const draft = page.getByRole('switch', { name: 'Draft setting' });
+  const track = draft.locator('..').locator('.mar-ui-switch__track');
+  await draft.hover();
+  const idle = await track.evaluate((el) => getComputedStyle(el).boxShadow);
+  const checked = await draft.isChecked();
+  await page.mouse.down();
+  expect(await track.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe(idle);
+  expect(await draft.isChecked()).toBe(checked);
+  await page.mouse.up();
+  await expect(track).toHaveCSS('box-shadow', idle);
+  expect(await draft.isChecked()).not.toBe(checked);
 });
 
 test('MAR switch preserves confirmed state during controlled writes', async ({ page }) => {

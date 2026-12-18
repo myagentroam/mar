@@ -63,6 +63,7 @@ function filterOrganizations(): void {
     <button type="button" @click="rows[1]!.note = `Updated ${rows[1]!.note}`">Refresh note</button>
     <p id="note-context">Note context</p>
     <MarTable
+      class="clickable-rows"
       aria-label="Records"
       :data="rows"
       row-key="id"
@@ -75,7 +76,11 @@ function filterOrganizations(): void {
         <template #default="{ row }">Details for {{ row.name }}</template>
       </MarTableColumn>
       <MarTableColumn label="Name" prop="name" sortable min-width="120" />
-      <MarTableColumn v-if="extra" label="Extra" prop="details.value" min-width="90" />
+      <MarTableColumn v-if="extra" label="Extra" min-width="90">
+        <template #default="{ row }">
+          <label><input type="checkbox" />Keep {{ row.name }}</label>
+        </template>
+      </MarTableColumn>
       <MarTableColumn label="Remote" prop="details.value" sortable="custom" min-width="100" />
       <MarTableColumn label="Note" prop="note" width="120" show-overflow-tooltip>
         <template #default="{ row }">

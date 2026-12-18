@@ -235,7 +235,11 @@ function clicked(entry: RowEntry, column: TableColumn, event: MouseEvent): void 
   const selection = event.currentTarget.ownerDocument.getSelection();
   if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true))
     return;
-  if (event.target.closest('a, button, input, select, textarea, [role="button"], [role="link"]'))
+  if (
+    event.target.closest(
+      'a, button, input, label, select, summary, textarea, [role="button"], [role="link"]'
+    )
+  )
     return;
   emit('row-click', entry.row, column, event);
 }
@@ -297,8 +301,7 @@ function header(column: TableColumn, index: number): VNode {
       key: column.key,
       scope: 'col',
       'aria-sort': order,
-      class: ['mar-ui-table__cell', column.className],
-      onClick: column.sortable ? () => changeSort(column) : undefined
+      class: ['mar-ui-table__cell', column.className, { 'is-sortable': column.sortable }]
     },
     [
       h(
@@ -306,20 +309,24 @@ function header(column: TableColumn, index: number): VNode {
         { class: 'mar-ui-table__cell-inner' },
         column.sortable
           ? [
-              h('button', { type: 'button', class: 'mar-ui-table__sort' }, [
-                h('span', {}, label),
-                h('span', { class: 'mar-ui-table__sort-indicators', 'aria-hidden': 'true' }, [
-                  ...(['ascending', 'descending'] as const).map((direction) =>
-                    h('span', {
-                      'data-sort-order': direction,
-                      onClick: (event: MouseEvent) => {
-                        event.stopPropagation();
-                        changeSort(column, direction);
-                      }
-                    })
-                  )
-                ])
-              ])
+              h(
+                'button',
+                { type: 'button', class: 'mar-ui-table__sort', onClick: () => changeSort(column) },
+                [
+                  h('span', {}, label),
+                  h('span', { class: 'mar-ui-table__sort-indicators', 'aria-hidden': 'true' }, [
+                    ...(['ascending', 'descending'] as const).map((direction) =>
+                      h('span', {
+                        'data-sort-order': direction,
+                        onClick: (event: MouseEvent) => {
+                          event.stopPropagation();
+                          changeSort(column, direction);
+                        }
+                      })
+                    )
+                  ])
+                ]
+              )
             ]
           : label
       )
@@ -484,6 +491,9 @@ ColumnView.props = ['loading', 'empty'];
   font-weight: 500;
   text-align: start;
 }
+.mar-ui-table__viewport :deep(th:where(.is-sortable)) {
+  position: relative;
+}
 .is-height-limited :deep(th) {
   position: sticky;
   inset-block-start: 0;
@@ -542,7 +552,44 @@ ColumnView.props = ['loading', 'empty'];
 .mar-ui-table__viewport :deep(.mar-ui-table__empty-content--text) {
   font-size: var(--mar-ui-font-size-meta);
 }
+.mar-ui-table.clickable-rows
+  > .mar-ui-table__viewport
+  > :deep(.mar-ui-table__grid > tbody > .mar-ui-table__row) {
+  cursor: pointer;
+}
+.mar-ui-table.clickable-rows
+  > .mar-ui-table__viewport
+  > :deep(
+    .mar-ui-table__grid
+      > tbody
+      > .mar-ui-table__row:active:not(
+        :has(
+          :is(
+            a,
+            button,
+            input,
+            label,
+            select,
+            summary,
+            textarea,
+            [role='button'],
+            [role='link']
+          ):active
+        )
+      )
+      > td
+  ) {
+  background: var(--mar-ui-table-row-hover-bg);
+}
+.mar-ui-table__viewport :deep(.mar-ui-table__sort:active),
+.mar-ui-table__viewport :deep(.mar-ui-table__disclosure:active) {
+  background: var(--mar-ui-fill-row-hover);
+}
 @media (hover: hover) {
+  .mar-ui-table__viewport :deep(.mar-ui-table__sort:hover),
+  .mar-ui-table__viewport :deep(.mar-ui-table__disclosure:hover) {
+    color: var(--mar-ui-text-primary);
+  }
   .mar-ui-table__viewport :deep(.mar-ui-table__row:hover > td) {
     background: var(--mar-ui-table-row-hover-bg);
   }
@@ -564,11 +611,18 @@ ColumnView.props = ['loading', 'empty'];
 .mar-ui-table__viewport :deep(.mar-ui-table__sort) {
   min-block-size: var(--mar-ui-compact-control-size, 24px);
 }
+/* Extend the button to the cell edges without moving the directional targets. */
+.mar-ui-table__viewport :deep(.mar-ui-table__sort::before) {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
 .mar-ui-table__viewport :deep(.mar-ui-table__sort:focus-visible),
 .mar-ui-table__viewport :deep(.mar-ui-table__disclosure:focus-visible) {
   outline-offset: -2px;
 }
 .mar-ui-table__viewport :deep(.mar-ui-table__sort-indicators) {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex-shrink: 0;

@@ -49,13 +49,12 @@ async function change(event: Event) {
 .mar-ui-radio {
   position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
   min-block-size: var(--mar-ui-compact-control-size, 24px);
   color: var(--mar-ui-text-primary);
   font-size: var(--mar-ui-font-size-control);
 }
 input {
+  font-size: inherit;
   inline-size: var(--mar-ui-choice-size);
   block-size: var(--mar-ui-choice-size);
   margin: 0;
@@ -151,5 +150,10 @@ input:disabled + label {
 .mar-ui-radio--button input:focus-visible + label {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .mar-ui-radio--button input:checked + label {
+    text-decoration: underline;
+  }
 }
 </style>

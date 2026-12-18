@@ -561,7 +561,7 @@ function onKeydown(event: KeyboardEvent): void {
           {{ translate('generated.quickOpenDialog.incomplete') }}
         </span>
         <details v-if="notice.status.error !== undefined">
-          <summary class="mar-disclosure-summary">
+          <summary class="mar-disclosure-summary mar-disclosure-summary--inline">
             <MarIcon class="mar-disclosure-icon" name="chevron-right" />{{
               translate('generated.quickOpenDialog.details')
             }}

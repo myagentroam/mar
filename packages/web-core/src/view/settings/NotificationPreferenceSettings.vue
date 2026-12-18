@@ -93,7 +93,7 @@ async function select(next: Channel): Promise<void> {
     <p class="notification-preference-feedback mar-settings-group-help" role="status">
       <span v-if="savedFeedback">{{ t('workbenchNotificationCenter.preferences.saved') }}</span>
     </p>
-    <p v-if="error" class="notification-preference-error" role="alert">{{ error }}</p>
+    <p v-if="error" class="mar-request-error" role="alert">{{ error }}</p>
     <MarButton v-if="!loading && !channel" icon="refresh" @click="load">
       {{ t('workbenchNotificationCenter.preferences.retry') }}
     </MarButton>
@@ -119,8 +119,5 @@ async function select(next: Channel): Promise<void> {
 .notification-preference-feedback > span {
   display: block;
   padding-block-start: 0.375rem;
-}
-.notification-preference-error {
-  margin-block: 0.375rem 0;
 }
 </style>

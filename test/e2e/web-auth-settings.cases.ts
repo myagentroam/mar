@@ -642,6 +642,12 @@ test('Personal password dialog closes only after success and reopens without sen
   await confirmation.fill('different-password');
   await submit.click();
   await expect(dialog.getByRole('alert')).toHaveText('两次输入的新密码不一致。');
+  await dialog.screenshot({
+    path: test.info().outputPath('password-validation.png'),
+    animations: 'disabled',
+    maskColor: '#484848',
+    mask: [current, next, confirmation]
+  });
   expect(requests).toBe(0);
   await confirmation.fill('updated-password');
   await submit.click();
@@ -1508,6 +1514,20 @@ test('System status reads a window once and loads daily evidence only on activat
       managementWritable: true
     })
   );
+  await page.route('**/api/license', (route) =>
+    json(route, {
+      edition: 'COMMUNITY',
+      state: 'COMMUNITY',
+      reason: null,
+      licenseId: null,
+      enterpriseName: null,
+      expiresAt: null,
+      managementWritable: true
+    })
+  );
+  await page.route('**/api/license/request-code', (route) =>
+    json(route, { requestCode: 'MAR1.status.checksum' })
+  );
   const asOf = Date.UTC(2026, 11, 17, 4, 30);
   const timeZone = 'America/New_York';
   const calls: string[] = [];
@@ -1670,8 +1690,18 @@ test('System status reads a window once and loads daily evidence only on activat
   const history = page.getByRole('table', { name: '在线历史' });
   await expect(history).toContainText('Builder');
   await expect(history).toContainText('23:30');
-  await history.locator('summary').click();
+  const disclosure = history.locator('summary');
+  await disclosure.press('Enter');
+  await expect(disclosure).toBeFocused();
+  await expect(disclosure.locator('.mar-disclosure-icon')).toBeVisible();
   await expect(history.locator('li')).toContainText('25 h 0 min');
+  await expect(history.locator('li')).toBeVisible();
+  await history.screenshot({
+    path: test.info().outputPath('node-history.png'),
+    animations: 'disabled'
+  });
+  await disclosure.click();
+  await expect(history.locator('li')).toBeHidden();
   await page.getByRole('button', { name: '7 天', exact: true }).click();
   await expect(bars).toHaveCount(7);
   await expect(bars.first()).toHaveAttribute('tabindex', '0');

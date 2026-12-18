@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '@myagentroam/mar-ui/disclosure.css';
 import { workbenchNoteLimits as limits, scratchpadId } from '@myagentroam/protocol';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -358,7 +359,11 @@ async function saveCopy(): Promise<void> {
       <div v-if="conflict" class="notes-conflict" role="status">
         <p>{{ t(conflict.remote === undefined ? 'notes.deleted' : 'notes.conflict') }}</p>
         <details v-if="conflict.remote !== undefined">
-          <summary>{{ t('notes.remote') }}</summary>
+          <summary class="mar-disclosure-summary mar-disclosure-summary--inline">
+            <MarIcon class="mar-disclosure-icon" name="chevron-right" aria-hidden="true" />{{
+              t('notes.remote')
+            }}
+          </summary>
           <pre>{{ conflict.remote }}</pre>
         </details>
         <div class="notes-conflict-actions">
@@ -539,11 +544,6 @@ async function saveCopy(): Promise<void> {
   padding: 0.5rem;
   border: 1px solid var(--mar-border-default);
   border-radius: var(--mar-radius-selection);
-}
-.notes-conflict summary {
-  min-block-size: var(--mar-compact-control-size);
-  align-content: center;
-  cursor: pointer;
 }
 .notes-conflict pre {
   white-space: pre-wrap;

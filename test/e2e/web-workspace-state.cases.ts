@@ -3277,7 +3277,9 @@ test('Work resource trees support local filtering and desktop and mobile sidebar
   }
 });
 
-test('Workspace group moves and drags use Workspace-registration permission', async ({ page }) => {
+test('Workspace group moves and drags use Workspace-registration permission', async ({
+  page
+}, testInfo) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await page.route(/\/api\/nodes$/, (route) =>
     json(route, {
@@ -3320,6 +3322,7 @@ test('Workspace group moves and drags use Workspace-registration permission', as
           displayName: '未分组工作区',
           path: '/srv/ungrouped',
           kind: 'DIRECTORY',
+          manageable: false,
           groupName: groupNames.get('workspace-ungrouped')
         },
         {
@@ -3327,7 +3330,7 @@ test('Workspace group moves and drags use Workspace-registration permission', as
           displayName: '未分组目标工作区',
           path: '/srv/ungrouped-target',
           kind: 'DIRECTORY',
-          manageable: false,
+          manageable: true,
           groupName: groupNames.get('workspace-ungrouped-target')
         },
         {
@@ -3391,8 +3394,21 @@ test('Workspace group moves and drags use Workspace-registration permission', as
     .locator('xpath=ancestor::li[1]');
   await ungroupedWorkspaceRow.hover();
   await ungroupedWorkspaceRow.getByRole('button', { name: '工作区操作' }).click();
+  await expect(page.getByRole('menuitem', { name: '移除工作区' })).toBeDisabled();
   await page.getByRole('menuitem', { name: '移动到分组' }).click();
-  await moveGroupDialog.getByRole('combobox', { name: '工作区分组' }).fill('新分组');
+  const groupInput = moveGroupDialog.getByRole('combobox', { name: '工作区分组' });
+  await groupInput.fill('a'.repeat(129));
+  await groupInput.press('Enter');
+  const groupError = moveGroupDialog.getByRole('alert');
+  await expect(groupError).toBeVisible();
+  await expect(groupError).toHaveCSS('margin-top', '6px');
+  await expect(groupInput).toHaveAttribute('aria-invalid', 'true');
+  await expect(moveGroupDialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+  await page.screenshot({
+    path: testInfo.outputPath('group-validation.png'),
+    animations: 'disabled'
+  });
+  await groupInput.fill('新分组');
   await moveGroupDialog.getByRole('combobox', { name: '工作区分组' }).press('Enter');
   await moveGroupDialog.getByRole('button', { name: '保存', exact: true }).click();
   await expect
@@ -3413,7 +3429,9 @@ test('Workspace group moves and drags use Workspace-registration permission', as
   await existingWorkspaceRow.getByRole('button', { name: '工作区操作' }).click();
   await page.getByRole('menuitem', { name: '移动到分组' }).click();
   const clearGroup = moveGroupDialog.getByRole('button', { name: '清空', exact: true });
+  await groupInput.hover();
   await expect(clearGroup).toBeVisible();
+  await expect(clearGroup).toHaveCSS('opacity', '1');
   await clearGroup.click();
   await moveGroupDialog.getByRole('button', { name: '保存', exact: true }).click();
   await expect
@@ -3455,7 +3473,7 @@ test('Workspace group moves and drags use Workspace-registration permission', as
 
   await ungroupedTargetWorkspaceRow.hover();
   await ungroupedTargetWorkspaceRow.getByRole('button', { name: '工作区操作' }).click();
-  await expect(page.getByRole('menuitem', { name: '移除工作区' })).not.toHaveClass(/is-disabled/);
+  await expect(page.getByRole('menuitem', { name: '移除工作区' })).toBeEnabled();
   await page.getByRole('menuitem', { name: '移除工作区' }).click();
   const removeDialog = page.getByRole('dialog', { name: '移除工作区' });
   await removeDialog.getByRole('button', { name: '移除工作区', exact: true }).click();
@@ -3485,6 +3503,11 @@ test('Work resource trees do not substitute Workspace-management permission for 
       ]
     })
   );
+  const changes: string[] = [];
+  await page.route('**/api/workspaces/workspace-1?nodeId=node-1', (route) => {
+    changes.push(route.request().method());
+    return route.fulfill({ status: 403 });
+  });
   await page.route('**/api/workspaces?nodeId=node-1', (route) =>
     json(route, {
       workspaces: [
@@ -3492,7 +3515,15 @@ test('Work resource trees do not substitute Workspace-management permission for 
           id: 'workspace-1',
           displayName: '受限工作区',
           path: '/srv/restricted',
+          manageable: true,
           kind: 'DIRECTORY'
+        },
+        {
+          id: 'workspace-2',
+          displayName: 'Target',
+          path: '/srv/target',
+          kind: 'DIRECTORY',
+          groupName: 'Restricted'
         }
       ]
     })
@@ -3505,11 +3536,19 @@ test('Work resource trees do not substitute Workspace-management permission for 
   const workspaceRow = tree
     .getByRole('button', { name: '受限工作区', exact: true })
     .locator('xpath=ancestor::li[1]');
-  await expect(workspaceRow).toHaveAttribute('draggable', 'false');
+  // Local reordering remains available, but cannot move a workspace across groups.
+  const group = tree.getByRole('button', { name: '展开工作区分组 Restricted', exact: true });
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await workspaceRow.dispatchEvent('dragstart', { dataTransfer });
+  await group.dispatchEvent('dragover', { dataTransfer });
+  await expect(group.locator('..')).not.toHaveClass(/drop-target/);
+  await group.dispatchEvent('drop', { dataTransfer });
+  await workspaceRow.dispatchEvent('dragend', { dataTransfer });
   await workspaceRow.hover();
   await workspaceRow.getByRole('button', { name: '工作区操作' }).click();
-  await expect(page.getByRole('menuitem', { name: '移动到分组' })).toHaveClass(/is-disabled/);
-  await expect(page.getByRole('menuitem', { name: '移除工作区' })).toHaveClass(/is-disabled/);
+  await expect(page.getByRole('menuitem', { name: '移动到分组' })).toBeDisabled();
+  await expect(page.getByRole('menuitem', { name: '移除工作区' })).toBeEnabled();
+  expect(changes).toEqual([]);
 });
 
 test('Reload restores Workspace Tabs and valid sessions, and defaults to a new draft otherwise', async ({

@@ -136,6 +136,15 @@ async function onChange(event: Event) {
 .mar-ui-switch__spinner {
   font-size: var(--mar-ui-switch-thumb-size);
 }
+@media (forced-colors: active) {
+  .mar-ui-switch__thumb:not(:has(.mar-ui-switch__spinner)) {
+    box-sizing: border-box;
+    border: 3px solid ButtonText;
+  }
+  .mar-ui-switch > input:disabled + .mar-ui-switch__track .mar-ui-switch__thumb {
+    border-color: GrayText;
+  }
+}
 @media (pointer: coarse) {
   .mar-ui-switch {
     inline-size: 40px;

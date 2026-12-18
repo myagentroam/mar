@@ -216,6 +216,13 @@ test('Work session shares preserve the original conversation, readonly previews 
           forbidden.push(path);
       });
     }
+    await a.goto(`/share/${first.share.id}`);
+    const passwordField = a.getByLabel('Password', { exact: true });
+    await passwordField.fill('1');
+    await a.getByRole('button', { name: 'Open conversation', exact: true }).click();
+    await expect(passwordField).toHaveAttribute('aria-invalid', 'true');
+    await expect(passwordField).toHaveAccessibleDescription('Enter a valid share password.');
+    await a.screenshot({ path: test.info().outputPath('share-validation.png') });
     await enter(a, first.share.id, first.password);
     await enter(b, first.share.id, first.password);
     await expect(a.locator('.share-person')).toHaveCount(3);
@@ -240,10 +247,19 @@ test('Work session shares preserve the original conversation, readonly previews 
     await expect(naming).toHaveCount(1);
     await expect(naming).toContainText('Choose a name');
     await naming.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(naming).toHaveCount(0);
     await expect(editor).toHaveValue('hello from Alice');
     expect(submissions).toHaveLength(0);
     await send.click();
-    await a.getByRole('dialog').getByRole('textbox').fill('Alice');
+    const nameField = naming.getByRole('textbox');
+    await nameField.focus();
+    await nameField.press('Tab');
+    await expect(naming.getByRole('alert')).toHaveText('Enter a name of up to 80 characters.');
+    await naming.screenshot({
+      path: test.info().outputPath('share-name-error.png'),
+      animations: 'disabled'
+    });
+    await nameField.fill('Alice');
     await a.getByRole('button', { name: 'Continue sending' }).click();
     await expect(editor).toHaveValue('');
     await expect(b.locator('.conversation-scroll-region')).toContainText('hello from Alice');
@@ -288,10 +304,22 @@ test('Work session shares preserve the original conversation, readonly previews 
     expect(fileRelays.get(b)).toHaveLength(1);
     await b.getByRole('button', { name: 'Close file window', exact: true }).click();
     await a.screenshot({ path: test.info().outputPath('share-desktop.png') });
-    await a.setViewportSize({ width: 390, height: 844 });
-    await expect(a.getByRole('button', { name: /^Participants/u })).toBeVisible();
-    expect(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await a.screenshot({ path: test.info().outputPath('share-mobile.png') });
+    for (const width of [390, 320]) {
+      await a.setViewportSize({ width, height: 844 });
+      const participants = a.getByRole('button', { name: /^Participants/u });
+      await expect(participants).toBeVisible();
+      expect(
+        await participants.evaluate((button) => {
+          const range = document.createRange();
+          range.selectNodeContents(button.querySelector('.mar-ui-button__label')!);
+          return range.getClientRects().length;
+        })
+      ).toBe(1);
+      expect(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await a.screenshot({
+        path: test.info().outputPath(width === 390 ? 'share-mobile.png' : 'share-320.png')
+      });
+    }
     await a.setViewportSize({ width: 1280, height: 900 });
     await guest.clearCookies();
     await a.reload();

@@ -195,6 +195,7 @@ onBeforeUnmount(() => {
         <MarButton
           v-if="mobile"
           ref="participantsButton"
+          class="share-participants-toggle"
           @click="showParticipants = !showParticipants"
           :aria-expanded="showParticipants"
           >{{ translate('sessionShare.participants') }}</MarButton
@@ -474,6 +475,10 @@ onBeforeUnmount(() => {
 }
 .share-heading > div {
   min-width: 0;
+}
+.share-participants-toggle {
+  flex: none;
+  max-inline-size: 50%;
 }
 .share-title-line {
   display: flex;

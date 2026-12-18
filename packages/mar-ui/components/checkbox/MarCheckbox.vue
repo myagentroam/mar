@@ -68,8 +68,6 @@ async function change(event: Event) {
 <style scoped>
 .mar-ui-checkbox {
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
   min-block-size: var(--mar-ui-compact-control-size, 24px);
   color: var(--mar-ui-text-primary);
   font-size: var(--mar-ui-font-size-control);
@@ -79,6 +77,17 @@ async function change(event: Event) {
   display: inline-grid;
   place-items: center;
   flex: none;
+}
+/* Keep the native checkbox hit area as large as its standalone selection cell. */
+.mar-ui-checkbox:not(:has(> label)) {
+  position: relative;
+  justify-content: center;
+  min-inline-size: var(--mar-ui-compact-control-size, 24px);
+}
+.mar-ui-checkbox:not(:has(> label)) input::before {
+  content: '';
+  position: absolute;
+  inset: 0;
 }
 input {
   grid-area: 1 / 1;
@@ -95,7 +104,7 @@ input {
 label {
   display: block;
   color: inherit;
-  font: inherit;
+  font-size: inherit;
   font-weight: 400;
 }
 label,
@@ -107,25 +116,38 @@ input:disabled,
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
 }
-input {
-  appearance: none;
-  /* The outline alone identifies an unchecked box. */
-  border: 1px solid var(--mar-ui-choice-edge);
-  border-radius: min(3px, var(--mar-ui-radius-control));
-  background: var(--mar-ui-bg-panel);
+@media not (forced-colors: active) {
+  input {
+    appearance: none;
+    /* The outline alone identifies an unchecked box. */
+    border: 1px solid var(--mar-ui-choice-edge);
+    border-radius: min(3px, var(--mar-ui-radius-control));
+    background: var(--mar-ui-bg-panel);
+  }
+  input:checked {
+    border-color: var(--mar-ui-control-primary-bg);
+    background: var(--mar-ui-control-primary-bg);
+  }
+  input:checked + .mar-ui-checkbox__check {
+    display: block;
+  }
+  input:disabled {
+    border-color: var(--mar-ui-border-subtle);
+    background: var(--mar-ui-fill-soft);
+  }
+  input:disabled + .mar-ui-checkbox__check {
+    color: var(--mar-ui-text-disabled);
+  }
 }
-input:checked {
-  border-color: var(--mar-ui-control-primary-bg);
-  background: var(--mar-ui-control-primary-bg);
-}
-input:checked + .mar-ui-checkbox__check {
-  display: block;
-}
-input:disabled {
-  border-color: var(--mar-ui-border-subtle);
-  background: var(--mar-ui-fill-soft);
-}
-input:disabled + .mar-ui-checkbox__check {
-  color: var(--mar-ui-text-disabled);
+@media (forced-colors: active) {
+  /* Native painting replaces the custom mark and its expanded pseudo-element. */
+  .mar-ui-checkbox:not(:has(> label)) .mar-ui-checkbox__box {
+    margin-block-start: 0;
+    align-self: center;
+  }
+  .mar-ui-checkbox:not(:has(> label)) input {
+    inline-size: var(--mar-ui-compact-control-size, 24px);
+    block-size: var(--mar-ui-compact-control-size, 24px);
+  }
 }
 </style>

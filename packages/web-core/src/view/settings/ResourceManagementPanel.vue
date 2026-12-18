@@ -1303,10 +1303,6 @@ onBeforeUnmount(() => {
   --mar-ui-tag-border-color: var(--mar-ui-color-warning-text);
 }
 
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
-
 .resource-management-panel code {
   display: block;
   font-size: var(--mar-font-size-meta);

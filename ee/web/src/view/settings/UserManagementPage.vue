@@ -370,10 +370,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
-
 .mar-row-actions {
   display: flex;
   align-items: center;

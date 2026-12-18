@@ -13,7 +13,7 @@ import {
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
 import type { NodeSummary, Workspace, WorkspaceTarget } from '../../model/workbench.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { filterWorkspaceTree, groupWorkspaceTree } from '../../util/workspace-tree-filter.js';
@@ -116,6 +116,8 @@ watch(
 );
 const workspaceGroupMoveDialogVisible = ref(false);
 const workspaceGroupMoveTarget = ref<{ readonly nodeId: string; readonly workspace: Workspace }>();
+const groupHintId = useId();
+const groupErrorId = useId();
 const workspaceGroupMoveName = ref<string | undefined>('');
 
 function workspaceGroupKey(nodeId: string, groupName: string): string {
@@ -1024,6 +1026,10 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
     <div class="workspace-group-move-control">
       <MarSelect
         v-model="workspaceGroupMoveName"
+        :aria-invalid="workspaceGroupMoveNameTooLong || undefined"
+        :aria-describedby="
+          workspaceGroupMoveNameTooLong ? `${groupHintId} ${groupErrorId}` : groupHintId
+        "
         allow-create
         clearable
         default-first-option
@@ -1039,10 +1045,10 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
         />
       </MarSelect>
     </div>
-    <p class="workspace-group-move-hint">
+    <p :id="groupHintId" class="mar-form-hint">
       {{ translate('generated.workspaceTree.emptyWorkspaceGroupLeavesUngrouped') }}
     </p>
-    <p v-if="workspaceGroupMoveNameTooLong" class="workspace-group-move-error">
+    <p v-if="workspaceGroupMoveNameTooLong" :id="groupErrorId" class="mar-form-error" role="alert">
       {{ translate('generated.workspaceTree.workspaceGroupNameTooLong') }}
     </p>
     <template #footer>
@@ -1189,12 +1195,6 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
   padding-left: calc(var(--workspace-tree-leading) + var(--workspace-tree-indent) * 2);
 }
 
-.workspace-group-move-hint,
-.workspace-group-move-error {
-  margin: 8px 0 0;
-  font-size: var(--mar-font-size-body);
-}
-
 .workspace-group-move-control {
   display: flex;
   align-items: center;
@@ -1203,14 +1203,6 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 
 .workspace-group-move-control :deep(.mar-ui-select) {
   flex: 1 1 auto;
-}
-
-.workspace-group-move-hint {
-  color: var(--mar-text-secondary);
-}
-
-.workspace-group-move-error {
-  color: var(--mar-control-color-danger);
 }
 
 .workspace-tree-filter {

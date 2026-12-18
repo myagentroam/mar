@@ -55,12 +55,23 @@ for (const [width, compact, headerFont, bodyFont] of [
 
     const organization = page.getByRole('table', { name: 'Organizations' });
     const value = organization.getByRole('cell', { name: 'Child', exact: true });
+    await expect(value).not.toHaveCSS('cursor', 'pointer');
+    await expect(records.getByRole('cell').first()).toHaveCSS('cursor', 'pointer');
     await expect(value).toHaveCSS('font-size', bodyFont);
     await expect(value).toHaveCSS('padding-inline-start', width < 768 ? '6px' : '10px');
     expect((await value.boundingBox())!.height).toBeCloseTo(compact + 7, 1);
     const act = records.getByRole('button', { name: 'Act 0' });
     expect((await act.boundingBox())!.height).toBeGreaterThanOrEqual(compact);
     await records.locator('..').screenshot({ path: testInfo.outputPath('compact-table.png') });
+
+    // The trailing part of the header must belong to the same button as its label.
+    const edge = { x: (await header.boundingBox())!.width - 3, y: 4 };
+    await header.hover({ position: edge });
+    await page.mouse.down();
+    const pressed = await sort.evaluate((button) => button.matches(':active'));
+    await page.mouse.up();
+    await expect(header).toHaveAttribute('aria-sort', 'ascending');
+    expect(pressed).toBe(true);
   });
 }
 
@@ -118,9 +129,12 @@ test('Table sorts stable rows locally, delegates custom sorting, and preserves s
   await expect(body.getByRole('row').first()).toContainText('Zulu');
   await page.getByRole('button', { name: 'Toggle column' }).click();
   await expect(table.getByRole('columnheader', { name: 'Extra' })).toBeVisible();
+  await zulu.getByText('Keep Zulu').click();
+  await expect(zulu.getByRole('checkbox', { name: 'Keep Zulu' })).toBeChecked();
+  await expect(page.getByRole('status', { name: 'Click' })).toBeEmpty();
   await zulu.getByRole('button', { name: 'Act 0' }).click();
   await expect(page.getByRole('status', { name: 'Click' })).toHaveText('action:Zulu');
-  await zulu.getByRole('cell', { name: 'Zulu' }).click();
+  await zulu.getByRole('cell', { name: 'Zulu', exact: true }).click();
   await expect(page.getByRole('status', { name: 'Click' })).toHaveText('Zulu');
 });
 

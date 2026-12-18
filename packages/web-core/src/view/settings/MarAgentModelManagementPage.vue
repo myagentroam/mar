@@ -2838,7 +2838,9 @@ onBeforeUnmount(() => {
       <div v-mar-loading:region="catalogLoading" class="catalog-table-wrap">
         <MarTable :data="catalogRows" row-key="upstreamModelId">
           <MarTableColumn :label="translate('marAgentModels.select')" width="80">
-            <template #default="{ row }"><MarCheckbox v-model="row.selected" /></template>
+            <template #default="{ row }">
+              <MarCheckbox v-model="row.selected" :aria-label="row.upstreamModelId" />
+            </template>
           </MarTableColumn>
           <MarTableColumn :label="translate('marAgentModels.model')" min-width="220">
             <template #default="{ row }">
@@ -2952,9 +2954,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-}
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
 }
 .model-detail-url {
   overflow-wrap: anywhere;

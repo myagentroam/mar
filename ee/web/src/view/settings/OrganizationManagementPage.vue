@@ -415,7 +415,4 @@ onUnmounted(() => {
 .organization-actions .mar-ui-button + .mar-ui-button {
   margin-left: 0;
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 </style>

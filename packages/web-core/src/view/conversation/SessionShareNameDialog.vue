@@ -47,9 +47,18 @@ async function submit(): Promise<void> {
       label-position="top"
       @submit.prevent="submit"
     >
-      <MarFormItem prop="name" :label="translate('sessionShare.name')"
-        ><MarInput v-model="values.name" autofocus :maxlength="80"
-      /></MarFormItem>
+      <MarFormItem
+        v-slot="{ errorId }"
+        prop="name"
+        :label="translate('sessionShare.name')"
+        class="share-name-field"
+      >
+        <MarInput v-model="values.name" autofocus :maxlength="80" />
+        <!-- Reserve the localized error height so blur cannot move Cancel mid-click. -->
+        <span v-if="!errorId" class="mar-form-error share-name-error-space" aria-hidden="true">{{
+          translate('sessionShare.nameRequired')
+        }}</span>
+      </MarFormItem>
     </MarForm>
     <template #footer
       ><MarButton @click="emit('cancel')">{{ translate('sessionShare.cancel') }}</MarButton
@@ -59,3 +68,12 @@ async function submit(): Promise<void> {
     >
   </MarDialog>
 </template>
+
+<style scoped>
+.share-name-field {
+  margin-block-end: 0;
+}
+.share-name-error-space {
+  visibility: hidden;
+}
+</style>

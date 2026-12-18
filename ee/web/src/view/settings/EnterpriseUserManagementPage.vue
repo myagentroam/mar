@@ -799,7 +799,4 @@ onUnmounted(() => {
   font-size: var(--mar-font-size-meta);
   overflow-wrap: anywhere;
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 </style>

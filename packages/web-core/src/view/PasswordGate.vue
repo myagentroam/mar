@@ -67,7 +67,7 @@ function submit(): void {
           autocomplete="new-password"
           @input="emit('clearError')"
       /></label>
-      <p v-if="validationError" class="password-form-error" role="alert">
+      <p v-if="validationError" class="password-form-error mar-form-error" role="alert">
         {{ validationError }}
       </p>
       <MarButton
@@ -93,8 +93,5 @@ function submit(): void {
 .password-form-error {
   grid-column: 1 / -1;
   margin: 0;
-  color: var(--mar-control-color-danger);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.4;
 }
 </style>

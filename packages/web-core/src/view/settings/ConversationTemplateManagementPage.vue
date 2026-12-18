@@ -1338,10 +1338,6 @@ onMounted(() => {
   overflow: auto;
 }
 
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
-
 .form-grid,
 .quota-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));

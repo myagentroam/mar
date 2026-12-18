@@ -886,7 +886,15 @@ test('Quick Open keeps keyboard results visible when failed-source details expan
   await visit(page, 'quick');
   await page.getByRole('button', { name: 'Open content' }).click();
   const dialog = page.locator('.mar-ui-dialog:visible');
-  await dialog.locator('summary').click();
+  const disclosure = dialog.locator('summary');
+  const arrow = disclosure.locator('.mar-disclosure-icon');
+  await expect(arrow).toBeVisible();
+  await expect(arrow).toHaveCSS('transform', 'none');
+  await disclosure.press('Enter');
+  await expect(arrow).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)');
+  await disclosure.click();
+  await expect(arrow).toHaveCSS('transform', 'none');
+  await disclosure.click();
   await expectBounded(dialog);
   const results = dialog.locator('.quick-open-results');
   await expect.poll(() => results.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(56);

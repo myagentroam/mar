@@ -631,7 +631,4 @@ onMounted(load);
 .image-generation-management {
   min-width: 0;
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 </style>

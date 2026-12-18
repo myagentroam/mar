@@ -201,6 +201,7 @@ function caption(template: string, value: number): string {
   padding: 0;
 }
 .mar-ui-pagination__total {
+  font-variant-numeric: tabular-nums;
   margin-inline-end: 4px;
   color: var(--mar-ui-text-secondary);
   font-size: var(--mar-ui-font-size-meta);

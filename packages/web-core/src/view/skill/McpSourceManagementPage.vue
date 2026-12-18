@@ -1055,9 +1055,6 @@ p {
   min-height: 180px;
   min-width: 0;
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 .mar-row-actions {
   display: flex;
   flex-wrap: wrap;

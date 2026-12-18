@@ -20,6 +20,26 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Forced colors retain checkbox and joined radio selection cues', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.goto(`${fixture.url}mar-controls.html`);
+  const box = page.getByRole('checkbox', { name: 'Select row' });
+  await box.focus();
+  await box.press('Space');
+  await expect(box).toBeChecked();
+  await expect(box).toHaveCSS('appearance', 'auto');
+  const metric = page.getByRole('radiogroup', { name: 'Metric' });
+  await metric.locator('label').last().click();
+  await expect(metric.locator('input:checked + label')).toHaveCSS(
+    'text-decoration-line',
+    'underline'
+  );
+  await expect(metric.locator('input:not(:checked) + label')).toHaveCSS(
+    'text-decoration-line',
+    'none'
+  );
+});
+
 test('Touch controls return to their resting appearance after a tap', async ({ browser }) => {
   const page = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
   try {
@@ -33,7 +53,9 @@ test('Touch controls return to their resting appearance after a tap', async ({ b
     // Simulate the compatibility mouse event some touch browsers retain after a tap.
     await checkbox.hover();
     await expect(checkbox).toHaveCSS('border-top-color', border);
-    await checkbox.tap();
+    const target = page.locator('.mar-ui-checkbox').filter({ has: checkbox });
+    expect((await target.boundingBox())!.width).toBeGreaterThanOrEqual(24);
+    await target.tap({ position: { x: 2, y: 2 } });
     await expect(checkbox).toBeChecked();
     await checkbox.tap();
     await expect(checkbox).not.toBeChecked();
@@ -429,6 +451,28 @@ test('Narrow choices wrap text inside each target without breaking joined button
   expect(
     await choices.evaluateAll((items) => items.map((el) => el.scrollWidth - el.clientWidth))
   ).toEqual([0, 0, 0, 0, 0]);
+  for (const fontSize of ['', '32px']) {
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, fontSize);
+    for (const selector of ['.mar-ui-checkbox', '.mar-ui-radio:not(.mar-ui-radio--button)']) {
+      const option = section
+        .locator(selector)
+        .filter({ has: page.locator('label') })
+        .first();
+      const offset = await option.evaluate((el) => {
+        const mark = el.querySelector('input')!.getBoundingClientRect();
+        const label = el.querySelector('label')!;
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const first = range.getClientRects()[0]!;
+        const firstLine = first.top + first.height / 2;
+        return Math.abs(mark.top + mark.height / 2 - firstLine);
+      });
+      expect(offset).toBeLessThan(1);
+    }
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
   const buttons = section.getByRole('radiogroup', { name: 'Metric' }).locator('label');
   const first = (await buttons.first().boundingBox())!;
   const last = (await buttons.last().boundingBox())!;

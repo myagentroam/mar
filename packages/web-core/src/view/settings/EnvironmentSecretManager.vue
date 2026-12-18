@@ -716,9 +716,6 @@ function message(error: unknown): string {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 .mar-row-actions {
   display: flex;
   flex-wrap: wrap;

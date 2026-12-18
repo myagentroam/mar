@@ -139,6 +139,8 @@ function runTime(run: RecentRun): string {
 .workbench-activity-panel:not(.mobile-mode) {
   border-radius: inherit;
   overflow: clip;
+  /* WebKit otherwise hits the tab strip beyond the rounded panel corners. */
+  clip-path: inset(0 round var(--mar-ui-popup-radius));
 }
 .activity-tabpanel {
   display: flex;

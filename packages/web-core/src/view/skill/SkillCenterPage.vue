@@ -918,9 +918,6 @@ function scopeLabel(scope: string): string {
 .skill-table-section {
   min-height: 180px;
 }
-.clickable-rows :deep(.mar-ui-table__row) {
-  cursor: pointer;
-}
 .available-skill-table :deep(.skill-scope-column .mar-ui-table__cell-inner) {
   white-space: nowrap;
 }
