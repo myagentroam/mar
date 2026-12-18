@@ -254,6 +254,29 @@ test('The diagnostics footer leaves the settings button reachable in a short des
   await expect(settings).toHaveAttribute('aria-current', 'page');
 });
 
+test('The English directory switch fits the narrowest desktop sidebar', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${fixture.url}workbench-mobile-drawer.html?tree-reveal&locale=en-US`);
+  const switcher = page.locator('.work-directory-switch');
+  // The 211px minimum panel includes a one-pixel divider and two 10px gutters.
+  await switcher.evaluate((element) => {
+    element.style.width = '190px';
+  });
+  for (const name of ['Workspace', 'Chat']) {
+    const option = switcher.getByRole('radio', { name, exact: true });
+    await expect(option).toBeVisible();
+    const label = option.locator('..');
+    await expect(label.locator('svg')).toBeVisible();
+    expect(await label.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect(
+      await label
+        .locator('span')
+        .first()
+        .evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).toBe(0);
+  }
+});
+
 for (const layout of ['desktop', 'mobile']) {
   test(`Workbench sidebars retain independent scroll positions on ${layout}`, async ({ page }) => {
     const mobile = layout === 'mobile';
@@ -715,17 +738,41 @@ for (const theme of ['daylight', 'dark']) {
     const projects = history.locator('.conversation-project-directory-toggle');
     const group = history.locator('.conversation-project-toggle');
     const ungrouped = history.locator('.conversation-ungrouped-toggle');
+    await expect(projects.locator('[data-mar-icon=folder]')).toBeVisible();
+    await expect(
+      history.locator('.conversation-section-add [data-mar-icon=project-add]')
+    ).toBeVisible();
+    await expect(ungrouped.locator('[data-mar-icon=conversation]')).toBeVisible();
+    await expect(group.locator('[data-mar-icon=folder]')).toBeVisible();
+    await page.mouse.move(0, 0);
+    expect(await group.locator('strong').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true
+    );
     const child = history.getByText('MAR', { exact: true });
     await group.click();
     await expect(child).toBeVisible();
+    await expect(group.locator('[data-mar-icon=folder-open]')).toBeVisible();
     const row = history.locator('.conversation-project-group article');
     await row.hover();
     const normal = history.locator('.conversation-ungrouped-group article').first();
     const projectTitle = row.locator('.history-title-row');
     const normalTitle = normal.locator('.history-title-row');
     expect((await projectTitle.boundingBox())!.x - (await normalTitle.boundingBox())!.x).toBe(16);
-    await expect(row.locator('.history-open')).toHaveCSS('row-gap', '3px');
-    await expect(normal.locator('.history-open')).toHaveCSS('padding-block-start', '6px');
+    for (const item of [row, normal]) {
+      const time = item.locator('time');
+      await expect(time).toHaveText(/^(?:<1m|>\d+[mhd])$/);
+      const { gap, offset } = await item.evaluate((element) => {
+        const title = element.querySelector('.history-title-row')!.getBoundingClientRect();
+        const timestamp = element.querySelector('time')!.getBoundingClientRect();
+        return {
+          gap: timestamp.left - title.right,
+          offset: (title.top + title.bottom - timestamp.top - timestamp.bottom) / 2
+        };
+      });
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(offset).toBeCloseTo(0, 0);
+      expect((await item.boundingBox())!.height).toBeLessThanOrEqual(34);
+    }
     expect((await row.boundingBox())!.x).toBe((await normal.boundingBox())!.x);
     expect((await row.boundingBox())!.width).toBe((await normal.boundingBox())!.width);
     await expect(row).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -825,6 +872,7 @@ for (const theme of ['daylight', 'dark']) {
 
     const searchInput = history.getByRole('textbox', { name: 'Search chat titles' });
     const refresh = history.locator('.history-refresh-button');
+    await expect(searchControl.locator('.history-refresh-button')).toBeVisible();
     await expect(refresh).toBeEnabled();
     const refreshBounds = await refresh.boundingBox();
     await searchInput.fill('Another');
@@ -918,9 +966,12 @@ for (const theme of ['daylight', 'dark']) {
 
     for (const path of ['mar-main', 'mar-main/.git', 'mar-main/.git/hooks'])
       await files.getByRole('button', { name: 'Expand folder “' + path + '”' }).click();
-    const refreshFiles = page
-      .locator('#conversation-aside')
-      .getByRole('button', { name: 'Refresh files', exact: true });
+    const refreshFiles = files.getByRole('button', { name: 'Refresh files', exact: true });
+    await expect(refreshFiles).toBeVisible();
+    const refreshBox = (await refreshFiles.boundingBox())!;
+    const uploadBox = (await upload.boundingBox())!;
+    expect(refreshBox.x).toBeGreaterThan(uploadBox.x + uploadBox.width);
+    expect(refreshBox.y + refreshBox.height / 2).toBeCloseTo(uploadBox.y + uploadBox.height / 2, 0);
     expect(refreshes).toBe(0);
     await files.getByRole('button', { name: 'Expand folder “assets-old”' }).click();
     await refreshFiles.click();
@@ -1077,8 +1128,9 @@ for (const theme of ['daylight', 'dark']) {
     await page.reload();
     await expect(group).toHaveCount(2);
     await expect(
-      group.first().locator('.history-chevron + [data-mar-icon="pin"] + strong')
+      group.first().locator('.history-chevron + [data-mar-icon="folder"] + strong')
     ).toHaveText('MyAgentRoam');
+    await expect(group.first().locator('strong + [data-mar-icon="pin"]')).toBeVisible();
     const longProject = group.nth(1);
     const deleteProject = page.getByRole('menuitem', { name: 'Delete project' });
     await longProject.locator('strong').click({ button: 'right' });
@@ -1138,7 +1190,8 @@ for (const theme of ['daylight', 'dark']) {
     await expect(children).toHaveCount(2);
     await searchInput.fill('Second');
     const resultHeading = history.locator('.conversation-project-group h3');
-    await expect(resultHeading.locator('[data-mar-icon="pin"] + strong')).toHaveText(project.name);
+    await expect(resultHeading.locator('strong')).toHaveText(project.name);
+    await expect(resultHeading.locator('strong + [data-mar-icon="pin"]')).toBeVisible();
     await resultHeading.click({ button: 'right' });
     await expect(deleteProject).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Move up' })).toHaveCount(0);
@@ -1146,7 +1199,11 @@ for (const theme of ['daylight', 'dark']) {
     await expect(resultHeading).toBeFocused();
     await searchInput.clear();
     await drag(children.first(), loose.first(), 3);
-    await drag(children.first(), children.nth(1), 31);
+    await drag(
+      children.first(),
+      children.nth(1),
+      (await children.nth(1).boundingBox())!.height - 5
+    );
     await expect(children.first()).toContainText('Second');
     expect(moves[1]).toMatchObject({
       kind: 'conversation',
@@ -1320,6 +1377,7 @@ for (const theme of ['daylight', 'dark']) {
         await expect(tab).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(tab).toHaveCSS('background-image', 'none');
       }
+      await expect(title(active).locator('[data-mar-icon="workspace"]')).toBeVisible();
       await expect(title(active)).toHaveCSS('color', primary);
       await expect(active.locator('small')).toHaveCSS('color', secondary);
       await expect(active).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');

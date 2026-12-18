@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Owns file-body selection and preview commands; CodeFileEditor owns editing.
 // WorkspacePreviewContextMenu renders commands; Composer retains draft ownership.
+import { useSelectionTouch } from '../../service/selection-touch-service.js';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
@@ -188,6 +189,7 @@ const contextMenu = ref<{
   ): Promise<void>;
   close(): void;
 }>();
+const quoteReceiver = computed(() => props.quoteTarget?.capture());
 const quoteAction = ref<() => void>();
 const copiedSelection = ref('');
 const contextMenuOpen = ref(false);
@@ -277,8 +279,10 @@ function selectedFileTextIsCurrent(selected: FileSelectionSnapshot): boolean {
   );
 }
 
-function quoteActionFor(selected: FileSelectionSnapshot): (() => void) | undefined {
-  const receive = props.quoteTarget?.capture();
+function quoteActionFor(
+  selected: FileSelectionSnapshot,
+  receive: ReturnType<ComposerQuoteTarget['capture']>
+): (() => void) | undefined {
   if (!receive || !selected.text.trim()) return undefined;
   const path = props.file.path;
   const epoch = selected.epoch;
@@ -342,7 +346,9 @@ function hideQuoteBubble(dismissCurrent = false): void {
   quoteBubbleAnchor.value = undefined;
 }
 
+const touch = useSelectionTouch(() => previewRoot.value?.root, refreshQuoteBubble);
 function refreshQuoteBubble(): void {
+  if (touch.active) return;
   if (contextMenuOpen.value || !fileTextSurfaceReady()) {
     hideQuoteBubble();
     return;
@@ -359,7 +365,7 @@ function refreshQuoteBubble(): void {
     }
     dismissedSelection = undefined;
   }
-  const action = quoteActionFor(selected);
+  const action = quoteActionFor(selected, quoteReceiver.value);
   if (!action) {
     quoteAction.value = undefined;
     hideQuoteBubble();
@@ -406,13 +412,8 @@ function selectionChanged(): void {
 }
 
 function windowBlurred(): void {
+  touch.cancel();
   if (props.active !== false) hideQuoteBubble(true);
-}
-
-function prepareContextMenuActions(): void {
-  const selected = selectedFileText();
-  copiedSelection.value = selected?.text ?? '';
-  quoteAction.value = selected ? quoteActionFor(selected) : undefined;
 }
 
 function previewMenuTarget(target: EventTarget | null): HTMLElement | undefined {
@@ -445,12 +446,19 @@ function openPreviewMenu(event: MouseEvent): void {
     }
     return;
   }
-  hideQuoteBubble(true);
-  copiedSelection.value = '';
-  quoteAction.value = undefined;
-  prepareContextMenuActions();
-  contextMenuOpen.value = true;
-  void menu.openAt({ clientX: event.clientX, clientY: event.clientY }, origin);
+  const point = { clientX: event.clientX, clientY: event.clientY };
+  const receive = quoteReceiver.value;
+  touch.open(() => {
+    if (!origin.isConnected || !fileTextSurfaceReady()) return;
+    hideQuoteBubble(true);
+    const selected = selectedFileText();
+    copiedSelection.value = selected?.text ?? '';
+    // Check availability, but keep the receiver bound to the original draft.
+    quoteAction.value =
+      selected && quoteReceiver.value ? quoteActionFor(selected, receive) : undefined;
+    contextMenuOpen.value = true;
+    void menu.openAt(point, origin);
+  });
 }
 
 function contextMenuVisibilityChanged(visible: boolean): void {
@@ -459,6 +467,7 @@ function contextMenuVisibilityChanged(visible: boolean): void {
 }
 
 function invalidatePreviewInteraction(): void {
+  touch.cancel();
   interactionEpoch += 1;
   // The previous source no longer owns Paste, even if the browser is still reading.
   activePasteRequest.value = undefined;
@@ -638,7 +647,7 @@ watch(
   { flush: 'sync' }
 );
 watch(
-  () => props.quoteTarget?.capture(),
+  quoteReceiver,
   (receive) => {
     if (!receive) {
       quoteAction.value = undefined;

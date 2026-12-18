@@ -1,6 +1,6 @@
 ---
 title: Use the Workspace Browser
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-18
 ---
 
 # Use the Workspace Browser
@@ -9,9 +9,9 @@ In **Work**, open the side pane and select **+ → Browser**. Pages run in Chrom
 
 ## Let MAR Agent use the browser
 
-**Browser Use** is on by default under **Settings → Browser**. It lets MAR Agent use the Workspace’s shared browser, including its sign-in state. Routine web checks normally use isolated Chromium without your sign-ins. If the Agent needs you to sign in, do so directly in the MAR browser, then ask it to continue. Turning Browser Use off disconnects the Agent but leaves your tabs open.
+**Browser Use** is on by default under **Settings → Browser**. It lets MAR Agent use this Workspace’s shared browser, including your open pages and sign-ins. If a task needs you to sign in, do so in the MAR browser, then ask the Agent to continue. You can use the page at the same time. A brief indicator shows Agent activity without blocking your input.
 
-If a task needs your current page, an existing sign-in, or an interactive login, the Agent can use Playwright in this Workspace’s shared browser. The Agent can open the sign-in page for you. Sign in directly in the MAR browser, then tell the Agent to continue. You can leave the side pane or keep using the same page alongside the Agent. A brief message shows recent Agent activity without blocking your input. Turning Browser Use off disconnects the Agent without closing your tabs.
+Turning Browser Use off disconnects the Agent from the shared browser without closing your tabs. MAR Agent can still test pages with Playwright in a separate Chromium instance that doesn’t use your shared browser sign-ins.
 
 ## Browse pages
 

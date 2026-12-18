@@ -1319,6 +1319,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       v-if="chatMounted"
       :active="page.application.view === 'conversations'"
       :directory-open="directoryOpen"
+      :activity-now="page.conversation.sessionActivityClockNow"
       :strip="page.selection.strip"
       :aside-width="page.aside.asideWidth"
       @resize-aside="page.layout.setPanelWidth('compact', $event)"
@@ -1618,6 +1619,12 @@ onBeforeUnmount(mobileToolsFocus.dispose);
   display: flex;
   min-width: 0;
   min-height: 0;
+}
+@media (min-width: 768px) {
+  .workspace-aside {
+    /* The grid animates from zero. Reveal the selected file against the final pane width. */
+    min-width: var(--aside-width, 0px);
+  }
 }
 .workspace-aside > :deep(.workbench-aside) {
   flex: 1;

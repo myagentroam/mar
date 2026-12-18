@@ -33,6 +33,18 @@ async function expectWorkspaceHistory(page: Page, mode: 'bounded' | 'legacy'): P
   }
 }
 
+test('Browser tab close does not overlay the tab background on hover', async ({ page }) => {
+  const fixture = await startCustomThemeFixture(path);
+  try {
+    await page.goto(`${fixture.url}browser-address-history.html?workspace=bounded`);
+    const close = page.locator('.browser-web-tab-close');
+    await close.hover();
+    await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Workspace address history uses the bounded Node query contract', ({ page }) =>
   expectWorkspaceHistory(page, 'bounded'));
 

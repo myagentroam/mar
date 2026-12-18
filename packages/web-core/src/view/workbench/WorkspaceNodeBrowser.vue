@@ -1753,11 +1753,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   justify-content: start;
 }
 .node-browser-tabs :deep(.browser-web-tab-close) {
-  border-radius: 50%;
   margin-inline-end: 2px;
-}
-.node-browser-tabs :deep(.browser-web-tab-close:hover:enabled) {
-  background: var(--mar-ui-action-hover-overlay);
 }
 .node-browser-tabs
   :deep(.browser-web-tab:not(.is-active) + .browser-web-tab:not(.is-active)::before) {

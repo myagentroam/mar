@@ -43,6 +43,14 @@ async function rightClickFileBody(editor: Locator) {
     .first()
     .click({ button: 'right', position: { x: 8, y: 8 } });
 }
+async function startSelectionTouch(body: Locator) {
+  // WebKit does not expose a constructible Touch in every test environment.
+  await body.evaluate((target) => {
+    target.dispatchEvent(
+      Object.assign(new Event('touchstart', { bubbles: true }), { touches: [{ target }] })
+    );
+  });
+}
 async function dispatchTouchContextMenu(target: Locator) {
   return target.evaluate((element) => {
     const rect = element.getBoundingClientRect();
@@ -2505,6 +2513,112 @@ test('hosted quote preview and removal use the same independent actions', async 
 
 test.describe('touch quote actions', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  for (const command of ['Copy', 'Quote']) {
+    test(`touch menu uses the adjusted selection for ${command}`, async ({ page }) => {
+      const paragraph = page.locator('[data-quote-message-id] p').first();
+      await selectReply(page);
+      expect(await dispatchTouchContextMenu(paragraph)).toBe(true);
+      const item = page.getByRole('menuitem', { name: command, exact: true });
+      await expect(item).toBeVisible();
+      await page
+        .locator('[data-quote-message-id] p')
+        .nth(1)
+        .evaluate((p) => {
+          window.getSelection()!.extend(p.firstChild!, 'Keep the original opinion.'.length);
+        });
+      const text = await page.evaluate(() => window.getSelection()!.toString());
+      expect(text).toContain('Keep the original opinion.');
+      await item.tap();
+      if (command === 'Copy') expect(await result(page, 'copied')).toBe(text);
+      else expect(await result(page, 'references')).toMatchObject([{ source: 'assistant', text }]);
+    });
+  }
+
+  test('a file menu held through a draft lock keeps only copying enabled for the selection', async ({
+    page
+  }) => {
+    await page.getByRole('button', { name: 'File', exact: true }).tap();
+    const body = page.locator('.cm-content');
+    await body.tap();
+    await body.press('Control+a');
+    const frame = page.locator('.workspace-file-page-frame');
+    await startSelectionTouch(frame);
+    expect(await dispatchTouchContextMenu(body)).toBe(true);
+    await action(page, 'lock');
+    await frame.evaluate((target) =>
+      target.dispatchEvent(new Event('touchend', { bubbles: true }))
+    );
+    await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeEnabled();
+    await expect(page.getByRole('menuitem', { name: 'Quote', exact: true })).toBeDisabled();
+  });
+
+  test('changing drafts cannot retarget a held selection menu', async ({ page }) => {
+    const paragraph = page.locator('[data-quote-message-id] p').first();
+    await startSelectionTouch(paragraph);
+    await selectReply(page);
+    expect(await dispatchTouchContextMenu(paragraph)).toBe(true);
+    await action(page, 'changeTarget');
+    await paragraph.evaluate((target) =>
+      target.dispatchEvent(new Event('touchend', { bubbles: true }))
+    );
+    // The captured receiver must reject a stale command even if the new draft is writable.
+    await page.getByRole('menuitem', { name: 'Quote', exact: true }).tap();
+    expect(await result(page, 'references')).toEqual([]);
+  });
+
+  for (const timing of ['before release', 'after release', 'during activation'] as const) {
+    test(`Copy follows a disjoint selection ${timing}`, async ({ page }) => {
+      const paragraph = page.locator('[data-quote-message-id] p').first();
+      await startSelectionTouch(paragraph);
+      await paragraph.evaluate((p) => {
+        const text = p.firstChild!;
+        window.getSelection()!.setBaseAndExtent(text, 0, text, 'Select'.length);
+      });
+      expect(await dispatchTouchContextMenu(paragraph)).toBe(true);
+      const release = () =>
+        paragraph.evaluate((p) => p.dispatchEvent(new Event('touchend', { bubbles: true })));
+      const copy = page.getByRole('menuitem', { name: 'Copy', exact: true });
+      if (timing !== 'before release') {
+        await release();
+        await expect(copy).toBeFocused();
+      }
+      await paragraph.evaluate((p, timing) => {
+        const replace = () => {
+          const text = p.firstChild!;
+          const offset = text.textContent!.indexOf('reply');
+          window.getSelection()!.setBaseAndExtent(text, offset, text, offset + 'reply'.length);
+        };
+        // Change the range inside the tap, before selectionchange can close the menu.
+        if (timing === 'during activation')
+          document.addEventListener('click', replace, { capture: true, once: true });
+        else replace();
+      }, timing);
+      if (timing === 'before release') await release();
+      await copy.tap();
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      expect(await page.evaluate(() => window.getSelection()!.toString())).toBe('reply');
+      expect(await result(page, 'copied')).toBe('reply');
+    });
+  }
+
+  test('only a released long press opens the menu with the final selection', async ({ page }) => {
+    const paragraph = page.locator('[data-quote-message-id] p').first();
+    const menu = page.getByRole('menu');
+    for (const finish of ['touchcancel', 'touchend']) {
+      await startSelectionTouch(paragraph);
+      await selectReply(page);
+      expect(await dispatchTouchContextMenu(paragraph)).toBe(true);
+      await expect(menu).toHaveCount(0);
+      await paragraph.evaluate((target, finish) => {
+        window.getSelection()!.extend(target.firstChild!, 'Select'.length);
+        target.dispatchEvent(new Event(finish, { bubbles: true }));
+      }, finish);
+      if (finish === 'touchcancel') await expect(menu).toHaveCount(0);
+    }
+    await menu.getByRole('menuitem', { name: 'Copy' }).tap();
+    expect(await result(page, 'copied')).toBe('Select');
+  });
+
   test('tapping Quote uses the adjusted reply before selectionchange arrives', async ({ page }) => {
     const button = page.getByRole('group', { name: 'Quote', exact: true }).getByRole('button');
     await selectReply(page);

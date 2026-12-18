@@ -12,12 +12,16 @@ import {
 import { computed, ref, shallowRef, type Ref } from 'vue';
 import { listAvailableConversationTemplates } from './conversation-template-client.js';
 import { errorCode } from '../util/api-error.js';
-import { isBmpAttachment, normalizeComposerImage } from '../util/composer-image-compatibility.js';
+import {
+  applyConvertedImage,
+  isBmpAttachment,
+  normalizeComposerImage
+} from '../util/composer-image-compatibility.js';
 
 export interface ConversationAttachment {
   readonly id: string;
   file: File;
-  readonly previewUrl: string | null;
+  previewUrl: string | null;
   name: string;
   clientRequestId: string;
   readonly controller: AbortController;
@@ -48,6 +52,7 @@ interface FirstMessageSubmission {
       purpose?: import('@myagentroam/protocol').ConversationUploadPurpose
     ): Promise<ConversationUpload>;
     sendMessage(input: {
+      readonly historyBody: string;
       readonly prompt: string;
       readonly attachmentIds: readonly string[];
       readonly clientMessageId: string;
@@ -232,7 +237,7 @@ export function createConversationEntryService(
         const file = await normalizeComposerImage(attachment.file);
         attachment.controller.signal.throwIfAborted();
         requireCurrent();
-        attachment.file = file;
+        applyConvertedImage(attachment, file);
         attachment.name = file.name;
       }
       const result = await workspace.uploadFile(
@@ -322,6 +327,7 @@ export function createConversationEntryService(
         current.conversation.id
       );
       await submission.workspace.sendMessage({
+        historyBody: submittedPrompt,
         ...input,
         clientMessageId: submittedIntent.clientMessageId
       });

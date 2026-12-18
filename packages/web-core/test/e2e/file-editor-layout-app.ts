@@ -125,7 +125,7 @@ createApp({
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="steelblue"/></svg>`;
       return h(
         FilePreviewSurface,
-        { overlay: true, label: 'File image preview' },
+        { overlay: true, dialogClose: true, label: 'File image preview' },
         {
           default: () =>
             h(WorkspaceFormatFilePage, {

@@ -1,0 +1,4 @@
+#!/bin/sh
+# No Work registry or shared browser bridge: Bubblewrap owns this process tree.
+export PLAYWRIGHT_MCP_CONFIG=/node_modules/.mar-playwright/config.json
+exec node /node_modules/playwright/cli.js cli "$@"

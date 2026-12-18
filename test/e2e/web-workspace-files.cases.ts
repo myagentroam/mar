@@ -13,6 +13,51 @@ import {
 
 // Files, Git, uploads, and the resource tree
 
+test('Returning from Chat keeps a short selected folder aligned in Files', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], [], 'DIRECTORY', true);
+  await page.route('**/api/conversation-templates', (route) => json(route, { templates: [] }));
+  await page.route('**/api/workspaces/workspace-1/files?*', (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path');
+    const entries =
+      path === 'src'
+        ? []
+        : [{ path: 'src', name: 'src', kind: 'DIRECTORY', size: 0, modifiedAt: 1 }];
+    return json(route, { files: { entries, nextCursor: null, truncated: false } });
+  });
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  const tree = page.locator('.workspace-tree');
+  await tree.getByRole('button', { name: /node-1/ }).click();
+  await tree.getByRole('button', { name: 'project' }).click();
+  const files = page.locator('.workspace-aside .workspace-file-tree');
+  const folder = files.locator('[data-file-path="src"]');
+  await folder.click();
+  await expect(folder).toHaveAttribute('aria-selected', 'true');
+  const grid = page.locator('.workspace-grid');
+  const settledGeometry = async () => {
+    await expect.poll(() => grid.evaluate((el) => el.getAnimations().length)).toBe(0);
+    expect(await grid.evaluate((el) => el.scrollLeft)).toBe(0);
+    return files.evaluate((el) => ({
+      width: el.clientWidth,
+      content: el.scrollWidth,
+      offset: el.scrollLeft
+    }));
+  };
+  const before = await settledGeometry();
+  expect(before.width).toBeGreaterThan(0);
+  expect(before.content).toBe(before.width);
+  expect(before.offset).toBe(0);
+  await page.getByRole('radio', { name: '对话', exact: true }).check();
+  await page.locator('.conversation-ungrouped-group .conversation-section-add').click();
+  await expect(files).toBeHidden();
+  await page.locator('.workspace-tab').filter({ hasText: 'project' }).getByRole('tab').click();
+  await expect(folder).toHaveAttribute('aria-selected', 'true');
+  await expect(folder).toBeInViewport({ ratio: 1 });
+  expect(await settledGeometry()).toEqual(before);
+});
+
 test('samples first and warm mobile Files opening with a populated directory', async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -290,19 +335,10 @@ test('Hiding a constrained Aside preserves the dirty file window and its owner',
   await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
     json(route, { preparation: { state: 'UNAVAILABLE' } })
   );
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) =>
-    json(route, {
-      file: {
-        path: 'src/main.ts',
-        encoding: 'utf-8',
-        size: 6,
-        content: 'source',
-        truncated: false,
-        nextOffset: null,
-        revision: 'a'.repeat(64)
-      }
-    })
-  );
+  await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) => {
+    expect(path).toBe('src/main.ts');
+    return Buffer.from('source');
+  });
   await page.goto('/console');
   await page.getByLabel('密码').fill('test-password');
   await page.getByRole('button', { name: '进入控制台' }).click();
@@ -370,7 +406,12 @@ test('Wide session sidebar stays stable when the Aside hides and restores its co
   await grid.evaluate((element) =>
     (element as HTMLElement).style.setProperty('--mar-session-sidebar-width', '420px')
   );
-  await aside.getByRole('tab', { name: '终端', exact: true }).click();
+  await aside.getByRole('button', { name: '添加辅助面标签页' }).click();
+  await page.getByRole('menuitem', { name: '终端', exact: true }).click();
+  await expect(aside.getByRole('tab', { name: '终端', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
   await expect
     .poll(() => aside.evaluate((element) => Math.round(element.getBoundingClientRect().width)))
     .toBe(760);

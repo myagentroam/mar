@@ -3,6 +3,26 @@
   padding: 2px;
   text-align: center;
 }
+
+/* Tab actions share geometry. Only embedded actions suppress the hover fill. */
+.mar-tab-action {
+  --mar-ui-action-icon-size: 14px;
+  display: inline-grid;
+  flex: none;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 2px;
+  font-size: var(--mar-ui-action-icon-size);
+}
+
+/* A scrollable tab strip clips outlines outside its bounds. */
+.mar-tab-action:focus-visible {
+  outline-offset: -2px;
+}
+
+.mar-tab-action:disabled,
 .mar-icon-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;

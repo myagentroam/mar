@@ -156,8 +156,11 @@ export class ConversationDirectoryService {
       ? (await this.getLocation(actor, target.nodeId, target.conversationId)).conversation
           .templateId
       : undefined;
-    if (await changeBinding(this.pool, actor.userId, change, templateId))
+    const result = await changeBinding(this.pool, actor.userId, change, this.now(), templateId);
+    if (result) {
+      if (result.renamed) this.pushDirectory(result.renamed);
       this.notify(actor.userId, { type: 'conversation.personal-agent' });
+    }
     return this.personalAgent(actor);
   }
 

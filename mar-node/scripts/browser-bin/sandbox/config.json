@@ -1,0 +1,8 @@
+{
+  "outputDir": "/workspace/work/.playwright-cli",
+  "allowUnrestrictedFileAccess": true,
+  "browser": {
+    "browserName": "chromium",
+    "launchOptions": { "channel": "chrome-for-testing" }
+  }
+}

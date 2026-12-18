@@ -168,10 +168,11 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     });
     await memory.configure({ enabled: true, modelId: 'model', reasoningEffort: 'low' });
     const origin = { nodeId: 'a', conversationId: 'origin', userId: 1 };
+    const updates: object[] = [];
     const directory = new ConversationDirectoryService(
       pool,
       async (id) => id === 1,
-      () => {}
+      (userId, message) => updates.push({ userId, ...message })
     );
     const actor = { userId: 1 };
     const targetAddress = { nodeId: 'a', conversationId: 'origin' };
@@ -190,6 +191,19 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       message: 'PERSONAL_AGENT_REVISION_CONFLICT'
     });
     const bound = await directory.personalAgent(actor);
+    // Another client may read the binding only after it has already been removed.
+    expect(updates).toHaveLength(2);
+    expect(updates).toEqual(
+      expect.arrayContaining([
+        { userId: 1, type: 'conversation.personal-agent' },
+        expect.objectContaining({
+          ...origin,
+          type: 'conversation.directory',
+          directoryVersion: 3,
+          item: bound.item
+        })
+      ])
+    );
     const revoked = new ConversationDirectoryService(
       pool,
       async () => false,
@@ -205,7 +219,17 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await expect(
       directory.setPersonalAgent({ userId: 2 }, { revision: 0, target: targetAddress })
     ).rejects.toThrow('CONVERSATION_NOT_FOUND');
-    expect(bound).toMatchObject({ bound: true, revision: 1, item: { id: 'origin' } });
+    expect(bound).toMatchObject({
+      bound: true,
+      revision: 1,
+      item: {
+        id: 'origin',
+        title: 'MAR Assistant',
+        titleSource: 'CUSTOM',
+        directoryVersion: 3,
+        lastActivityAt: 1
+      }
+    });
     await expect(directory.setPersonalAgent(actor, { revision: 0, target: null })).rejects.toThrow(
       'PERSONAL_AGENT_REVISION_CONFLICT'
     );
@@ -229,7 +253,11 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await reportAssistant(1);
     expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([]);
     expect((await runtime.prepare(1, origin))?.consumedMemoryVersion).toBe(1);
+    await directory.updateConversation(actor, 'a', 'origin', { title: 'My helper' });
     await directory.setPersonalAgent(actor, { revision: 1, target: null });
+    expect((await directory.getLocation(actor, 'a', 'origin')).conversation.title).toBe(
+      'My helper'
+    );
     expect(await directory.allowedConversationCleanup('a', cleanupTargets)).toEqual(['origin']);
     await entries.updateConversation(1, 'a', 'origin', { pinned: true }, 4, 'first');
     expect(await directory.allowedConversationCleanup('a', cleanupTargets)).toEqual([]);
@@ -401,7 +429,17 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await expect(runtime.recall('b', query)).resolves.toMatchObject({
       results: [{ nodeId: 'a', conversationId: 'origin' }]
     });
-    await directory.setPersonalAgent(actor, { revision: 2, target: targetAddress });
+    const beforeRebind = await directory.getLocation(actor, 'a', 'origin');
+    updates.length = 0;
+    const restored = await directory.setPersonalAgent(actor, {
+      revision: 2,
+      target: targetAddress
+    });
+    expect(restored.item).toMatchObject({
+      title: 'My helper',
+      directoryVersion: beforeRebind.conversation.directoryVersion
+    });
+    expect(updates).toEqual([{ userId: 1, type: 'conversation.personal-agent' }]);
     await entries.removeConversation(1, 'a', 'origin');
     expect(await directory.personalAgent(actor)).toEqual({
       bound: false,
@@ -455,7 +493,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       `INSERT INTO conversation_directory
        (user_id,node_id,conversation_id,template_id,template_name,title,title_source,
         created_at,last_activity_at,updated_at,source_version,directory_version)
-       VALUES (1,'c','future','third','C','future','AUTO',3,3,3,1,1)`
+       VALUES (1,'c','future','third','C','future','DEFAULT',3,3,3,1,1)`
     );
     const firstTarget = { nodeId: 'c', conversationId: 'future' };
     const firstBinding = await directory.setPersonalAgent(actor, {
@@ -468,6 +506,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       autoHandle: false,
       autoRevision: 0
     });
+    expect(firstBinding.item).toMatchObject({ title: 'MAR Assistant', directoryVersion: 2 });
     const enabled = await directory.setPersonalAgent(actor, {
       revision: 5,
       target: firstTarget,
@@ -494,10 +533,12 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       })
     ).rejects.toThrow('PERSONAL_AGENT_AUTO_REVISION_CONFLICT');
 
+    await directory.updateConversation(actor, 'b', 'new', { title: 'Keep this title' });
     const rebound = await directory.setPersonalAgent(actor, {
       revision: 5,
       target: { nodeId: 'b', conversationId: 'new' }
     });
+    expect(rebound.item?.title).toBe('Keep this title');
     expect(rebound).toMatchObject({ revision: 6, bound: true, autoHandle: false, autoRevision: 2 });
     await expect(directory.autoTarget(1)).resolves.toBeUndefined();
     await runtime.close();

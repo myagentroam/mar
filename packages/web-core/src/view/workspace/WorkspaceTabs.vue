@@ -152,8 +152,8 @@ function scrollTabIntoView(id: string | undefined): void {
   const bounds = element.getBoundingClientRect();
   const viewport = list.getBoundingClientRect();
   const style = getComputedStyle(list);
-  const left = viewport.left + (Number.parseFloat(style.paddingLeft) || 0);
-  const right = viewport.right - (Number.parseFloat(style.paddingRight) || 0);
+  const left = viewport.left + (Number.parseFloat(style.scrollPaddingLeft) || 0);
+  const right = viewport.right - (Number.parseFloat(style.scrollPaddingRight) || 0);
   const delta =
     bounds.left < left ? bounds.left - left : bounds.right > right ? bounds.right - right : 0;
   if (delta !== 0) list.scrollBy({ left: delta, behavior: 'smooth' });
@@ -415,6 +415,7 @@ function activate(tab: WorkbenchTab): void {
     <div
       ref="tabList"
       class="workspace-tabs"
+      :class="{ 'fade-left': canScrollLeft, 'fade-right': canScrollRight }"
       role="tablist"
       :aria-label="
         translate(mixed ? 'workspaceTabs.openTabs' : 'generated.workspaceTabs.openWorkspaces')
@@ -463,7 +464,13 @@ function activate(tab: WorkbenchTab): void {
           @click="activate(tab)"
         >
           <span class="workspace-tab-content">
-            <span>{{ tab.label }}</span>
+            <span
+              ><MarIcon
+                class="workspace-tab-mode"
+                :name="'workspaceId' in tab ? 'workspace' : 'conversation'"
+                aria-hidden="true"
+              />{{ tab.label }}</span
+            >
             <small class="workspace-tab-meta">
               <span
                 v-tooltip="directDescription(tab.nodeId)"
@@ -498,7 +505,7 @@ function activate(tab: WorkbenchTab): void {
         <button
           v-tooltip="translate('workspaceTabs.unpin')"
           v-if="tab.pinned === true"
-          class="tab-pin mar-icon-button mar-icon-action mar-icon-action--inline"
+          class="tab-pin mar-tab-action mar-icon-action mar-icon-action--inline"
           :aria-label="translate('workspaceTabs.unpinLabel', { label: tab.label })"
           type="button"
           @click.stop="emit('pin', tab.id, false)"
@@ -507,7 +514,7 @@ function activate(tab: WorkbenchTab): void {
         </button>
         <button
           v-else
-          class="tab-close mar-icon-button mar-icon-action mar-icon-action--inline"
+          class="tab-close mar-tab-action mar-icon-action mar-icon-action--inline"
           v-tooltip="
             shortcutTooltip(
               translate('generated.workspaceTabs.close', { value0: tab.label }),
@@ -555,7 +562,13 @@ function activate(tab: WorkbenchTab): void {
               :aria-current="activeTabId === tab.id ? 'true' : undefined"
               :command="tab.id"
             >
-              <span>{{ tab.label }}</span>
+              <span
+                ><MarIcon
+                  class="workspace-tab-mode"
+                  :name="'workspaceId' in tab ? 'workspace' : 'conversation'"
+                  aria-hidden="true"
+                />{{ tab.label }}</span
+              >
               <small class="workspace-tab-meta">
                 <span
                   v-tooltip="directDescription(tab.nodeId)"
@@ -684,6 +697,8 @@ function activate(tab: WorkbenchTab): void {
 
 .workspace-tabs {
   --workspace-tab-gap: 3px;
+  --workspace-tab-fade: 16px;
+  scroll-padding-inline: var(--workspace-tab-fade);
   display: flex;
   min-width: 0;
   flex: 1 1 auto;
@@ -695,6 +710,25 @@ function activate(tab: WorkbenchTab): void {
   margin: 0;
   padding: 4px 6px;
   scrollbar-width: none;
+}
+
+/* Mask the scrolling content, not the fixed sidebar toggle or overflow actions. */
+.workspace-tabs.fade-left {
+  --fade-left: var(--workspace-tab-fade);
+}
+
+.workspace-tabs.fade-right {
+  --fade-right: var(--workspace-tab-fade);
+}
+
+.workspace-tabs:is(.fade-left, .fade-right) {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-left, 0px),
+    black calc(100% - var(--fade-right, 0px)),
+    transparent
+  );
 }
 
 .tab-strip-scroll,
@@ -806,7 +840,7 @@ function activate(tab: WorkbenchTab): void {
   border-radius: inherit;
   background: transparent;
   color: var(--mar-text-secondary);
-  padding: 3px 34px 2px 8px;
+  padding: 3px 30px 2px 8px;
   text-align: left;
   cursor: pointer;
 }
@@ -823,6 +857,12 @@ function activate(tab: WorkbenchTab): void {
   background:
     linear-gradient(var(--mar-fill-row-hover), var(--mar-fill-row-hover)),
     var(--workspace-tab-base-bg);
+}
+
+.workspace-tab-mode {
+  margin-inline-end: 6px;
+  font-size: 14px;
+  vertical-align: -2px;
 }
 
 .workspace-tab-content {
@@ -888,13 +928,9 @@ function activate(tab: WorkbenchTab): void {
 
 .workspace-tab .tab-close,
 .workspace-tab .tab-pin {
-  --mar-ui-action-icon-size: 14px;
   position: absolute;
   right: 3px;
-  display: inline-grid;
   align-self: center;
-  margin: 2px 0;
-  place-items: center;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -941,7 +977,8 @@ function activate(tab: WorkbenchTab): void {
 @media (max-width: 767px) {
   .workspace-tab > button:first-child {
     min-width: 0;
-    padding: 0.35rem calc(0.55rem + var(--mar-utility-control-size)) 0.35rem 0.55rem;
+    padding-block: 0.35rem;
+    padding-left: 0.55rem;
   }
 }
 

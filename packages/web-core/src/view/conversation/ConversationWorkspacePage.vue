@@ -69,6 +69,7 @@ import {
 import { errorCode } from '../../util/api-error.js';
 import type { ConversationItem, ConversationTurn } from '../../model/workbench.js';
 import { conversationItemText } from '../../util/conversation-presentation.js';
+import { formatRelativeSessionActivity } from '../../util/session-list.js';
 import { absoluteSessionTime } from '../../util/time-presentation.js';
 import '../session/session-list-title.css';
 import { errorMessage, filePreviewErrorSummary } from '../../util/error-presentation.js';
@@ -96,6 +97,7 @@ import WorkspaceFormatFilePage from '../workspace/WorkspaceFormatFilePage.vue';
 import FilePreviewSurface from '../workspace/FilePreviewSurface.vue';
 
 const props = defineProps<{
+  readonly activityNow?: number;
   readonly automationOwner?: number | undefined;
   readonly automationInvalidation?: AutomationInvalidation | undefined;
   readonly connected?: boolean;
@@ -1889,7 +1891,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       :aria-label="translate('conversations.historyTitle')"
     >
       <div class="history-controls">
-        <div class="history-search-row mar-session-control-row">
+        <div class="history-search-row">
           <MarInput
             v-model="filter"
             prefix-icon="search"
@@ -1898,18 +1900,22 @@ const timeline = computed<WindowTimeline | undefined>(() => {
             :placeholder="translate('conversations.searchHistory')"
             :aria-label="translate('conversations.searchHistory')"
             :clear-icon="marIcon('clear-input')"
-          />
-          <MarButton
-            v-tooltip="translate('conversations.refreshHistory')"
-            class="history-refresh-button mar-icon-action mar-workbench-action"
-            :aria-label="translate('conversations.refreshHistory')"
-            :disabled="loadingDirectory"
-            :loading="workspace.loadingProjects.value || ungroupedRange?.loading === true"
-            :aria-busy="workspace.loadingProjects.value || ungroupedRange?.loading === true"
-            :icon="marIcon('refresh')"
-            text
-            @click="loadDirectory(true)"
-          />
+          >
+            <template #suffix>
+              <span class="history-refresh-divider" aria-hidden="true" />
+              <MarButton
+                v-tooltip="translate('conversations.refreshHistory')"
+                class="history-refresh-button mar-icon-action mar-workbench-action"
+                :aria-label="translate('conversations.refreshHistory')"
+                :disabled="loadingDirectory"
+                :loading="workspace.loadingProjects.value || ungroupedRange?.loading === true"
+                :aria-busy="workspace.loadingProjects.value || ungroupedRange?.loading === true"
+                :icon="marIcon('refresh')"
+                text
+                @click="loadDirectory(true)"
+              />
+            </template>
+          </MarInput>
         </div>
       </div>
       <div
@@ -1990,9 +1996,14 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                 @click="toggleProjectDirectory"
               >
                 <MarIcon name="chevron-right" class="history-chevron" />
+                <MarIcon name="folder" :size="16" aria-hidden="true" />
                 <strong>{{ translate('conversations.projectsTitle') }}</strong>
               </button>
-              <h3 v-else>{{ translate('conversations.projectsTitle') }}</h3>
+              <h3 v-else>
+                <MarIcon name="folder" :size="16" aria-hidden="true" /><strong>{{
+                  translate('conversations.projectsTitle')
+                }}</strong>
+              </h3>
               <button
                 type="button"
                 class="mar-icon-action mar-icon-action--inline conversation-section-add"
@@ -2058,16 +2069,11 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                     >
                       <MarIcon name="chevron-right" class="history-chevron" />
                       <MarIcon
-                        v-if="section.project && section.project.pinnedAt !== null"
-                        name="pin"
-                        class="history-pin-indicator"
-                        role="img"
-                        aria-hidden="false"
-                        :aria-label="translate('conversations.pinnedLabel')"
+                        :name="section.expanded ? 'folder-open' : 'folder'"
+                        :size="16"
+                        aria-hidden="true"
                       />
                       <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
-                    </button>
-                    <h3 v-else tabindex="-1">
                       <MarIcon
                         v-if="section.project && section.project.pinnedAt !== null"
                         name="pin"
@@ -2076,7 +2082,18 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                         aria-hidden="false"
                         :aria-label="translate('conversations.pinnedLabel')"
                       />
+                    </button>
+                    <h3 v-else tabindex="-1">
+                      <MarIcon name="folder-open" :size="16" aria-hidden="true" />
                       <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
+                      <MarIcon
+                        v-if="section.project && section.project.pinnedAt !== null"
+                        name="pin"
+                        class="history-pin-indicator"
+                        role="img"
+                        aria-hidden="false"
+                        :aria-label="translate('conversations.pinnedLabel')"
+                      />
                     </h3>
                     <button
                       v-if="section.project"
@@ -2174,9 +2191,14 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                     @click="toggleUngrouped"
                   >
                     <MarIcon name="chevron-right" class="history-chevron" />
+                    <MarIcon name="conversation" :size="16" aria-hidden="true" />
                     <strong>{{ translate('conversations.ungroupedTitle') }}</strong>
                   </button>
-                  <h3 v-else>{{ translate('conversations.ungroupedTitle') }}</h3>
+                  <h3 v-else>
+                    <MarIcon name="conversation" :size="16" aria-hidden="true" /><strong>{{
+                      translate('conversations.ungroupedTitle')
+                    }}</strong>
+                  </h3>
                   <button
                     v-if="section.scope.kind === 'ungrouped'"
                     type="button"
@@ -2290,15 +2312,25 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                             class="history-unread-label"
                             :kind="conversationUnreadKind(conversation.nodeId, conversation.id)"
                           />
-                          <strong>{{ conversationTitle(conversation) }}</strong>
+                          <strong
+                            v-tooltip="{
+                              content: conversationTitle(conversation),
+                              overflowOnly: true
+                            }"
+                            >{{ conversationTitle(conversation) }}</strong
+                          >
                         </span>
                         <time
+                          v-tooltip="{
+                            content: translate('presentation.lastActivity', {
+                              value: absoluteSessionTime(conversation.lastActivityAt)
+                            }),
+                            touch: true
+                          }"
                           class="mar-session-list-meta"
                           :datetime="new Date(conversation.lastActivityAt).toISOString()"
                           >{{
-                            translate('presentation.lastActivity', {
-                              value: absoluteSessionTime(conversation.lastActivityAt)
-                            })
+                            formatRelativeSessionActivity(conversation.lastActivityAt, activityNow)
                           }}</time
                         >
                       </button>
@@ -2617,25 +2649,6 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         <BrowserTabLabel v-if="tab.name === 'tool:node-browser'" v-bind="html.label.value" />
         <span v-else class="workbench-aside-label mar-tab-label">{{ tab.label }}</span>
       </template>
-      <template #actions>
-        <MarButton
-          v-if="selectedSummary && !html.active.value"
-          v-tooltip="translate('conversations.refreshFiles')"
-          class="mar-icon-action mar-workbench-action"
-          :aria-label="translate('conversations.refreshFiles')"
-          :disabled="
-            !interactionReady ||
-            deletingFiles ||
-            refreshingFiles ||
-            filePages.page('')?.loading === true
-          "
-          :loading="refreshingFiles"
-          :aria-busy="refreshingFiles"
-          :icon="marIcon('refresh')"
-          text
-          @click="refreshFiles"
-        />
-      </template>
       <template #tool="{ tool, visible }">
         <ConversationHtmlBrowser
           :visible="visible"
@@ -2667,38 +2680,57 @@ const timeline = computed<WindowTimeline | undefined>(() => {
               :disabled="!filesWritable || uploadingDroppedFiles"
               @change="filePicker.change"
             />
-            <button
-              class="files-drop-target"
-              :class="{ active: filesDropActive, disabled: !filesWritable }"
-              :aria-disabled="!filesWritable"
-              type="button"
-              :disabled="!filesWritable || uploadingDroppedFiles"
-              @click="chooseRelatedFiles"
-            >
-              <MarIcon name="upload" />
-              <span>
-                {{
-                  filesDropActive
-                    ? translate('conversations.filesDropNow')
-                    : translate('conversations.filesDropHint')
-                }}
-              </span>
-            </button>
+            <div class="files-actions">
+              <button
+                class="files-drop-target"
+                :class="{ active: filesDropActive, disabled: !filesWritable }"
+                :aria-disabled="!filesWritable"
+                type="button"
+                :disabled="!filesWritable || uploadingDroppedFiles"
+                @click="chooseRelatedFiles"
+              >
+                <MarIcon name="upload" />
+                <span>
+                  {{
+                    filesDropActive
+                      ? translate('conversations.filesDropNow')
+                      : translate('conversations.filesDropHint')
+                  }}
+                </span>
+              </button>
+              <MarButton
+                v-tooltip="translate('conversations.refreshFiles')"
+                class="mar-icon-action mar-workbench-action"
+                :aria-label="translate('conversations.refreshFiles')"
+                :disabled="
+                  !interactionReady ||
+                  deletingFiles ||
+                  refreshingFiles ||
+                  filePages.page('')?.loading === true
+                "
+                :loading="refreshingFiles"
+                :aria-busy="refreshingFiles"
+                :icon="marIcon('refresh')"
+                text
+                @click="refreshFiles"
+              />
+            </div>
             <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
               <p v-if="!workspace.snapshot.value && waitingForSnapshot" role="status">
                 <MarIcon name="loading-action" />
                 {{ translate('generated.workspaceInspector.loading') }}
               </p>
-              <p
+              <div
                 v-else-if="
                   fileTree.length === 0 &&
                   !filePages.page('')?.loading &&
                   !filePages.page('')?.error &&
                   workspace.snapshot.value
                 "
+                class="files-empty"
               >
-                {{ translate('conversations.noFiles') }}
-              </p>
+                <p>{{ translate('conversations.noFiles') }}</p>
+              </div>
               <ConversationFileTree
                 v-else
                 :key="selectedConversationKey"
@@ -2713,7 +2745,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
               />
             </div>
           </template>
-          <div v-else class="files-draft-empty">
+          <div v-else class="files-draft-empty files-empty">
             <p>{{ translate('conversations.filesAvailableAfterCreate') }}</p>
           </div>
         </section></template
@@ -2746,6 +2778,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       <FilePreviewSurface
         v-if="filePreview.visible.value && filePreview.content.value"
         ref="fileSurface"
+        :dialog-close="filePreview.kind.value === 'image'"
         :overlay="true"
         :label="
           translate('generated.filePreviewDialog.filePreview', {
@@ -2843,8 +2876,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
 }
 
 .history-controls {
-  display: grid;
-  gap: 8px;
+  flex: none;
   padding: 8px 10px 0;
 }
 
@@ -2855,6 +2887,20 @@ const timeline = computed<WindowTimeline | undefined>(() => {
   overflow: auto;
 }
 
+.history-search-row {
+  display: flex;
+}
+.history-search-row :deep(.mar-ui-input__body) {
+  padding-inline-end: 0;
+}
+.history-refresh-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--mar-border-default);
+}
+.history-refresh-button {
+  margin-inline-start: -4px;
+}
 .history-list {
   padding: 8px;
 }
@@ -2888,7 +2934,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
 
 p.history-empty-text {
   /* Include the row border so empty groups align with their first item. */
-  padding-inline-start: calc(11px + var(--history-item-indent, 0px));
+  padding-inline-start: calc(27px + var(--history-item-indent, 0px));
   text-align: start;
 }
 
@@ -2897,7 +2943,7 @@ p.history-empty-text {
   display: flex;
   align-items: center;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--mar-radius-selection);
   margin: 1px 0;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
@@ -2918,14 +2964,18 @@ p.history-empty-text {
 
 .history-open {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: calc(var(--mar-session-row-min-height) - 2px);
+  border-radius: inherit;
   width: 100%;
   min-width: 0;
   flex: 1 1 auto;
-  gap: 3px;
+  gap: 6px;
   border: 0;
   background: transparent;
-  padding: 6px 10px;
-  padding-inline-start: calc(10px + var(--history-item-indent, 0px));
+  padding: var(--mar-session-row-padding-block) 10px;
+  padding-inline-start: calc(26px + var(--history-item-indent, 0px));
   text-align: left;
   cursor: pointer;
 }
@@ -2938,7 +2988,7 @@ p.history-empty-text {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .history-title-row strong {
@@ -2950,6 +3000,8 @@ p.history-empty-text {
 }
 
 .history-open time {
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2961,9 +3013,9 @@ p.history-empty-text {
   flex: none;
 }
 
-.history-pin-indicator {
-  width: 14px;
-  height: 14px;
+.history-title-row .history-pin-indicator {
+  width: 12px;
+  height: 12px;
   flex: none;
 }
 
@@ -3057,26 +3109,38 @@ p.history-empty-text {
   display: none;
 }
 
-.files-draft-empty {
+.files-empty {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
   padding: 20px;
   color: var(--mar-text-secondary);
   text-align: center;
 }
 
-.files-draft-empty p {
+.files-empty p {
   max-width: 220px;
-  margin: 0;
+  margin: auto;
   font-size: var(--mar-font-size-meta);
   line-height: 1.6;
 }
 
+.files-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 12px 0;
+}
+
 .files-drop-target {
   display: flex;
-  width: calc(100% - 24px);
+  flex: 1;
+  min-width: 0;
   min-height: 54px;
   align-items: center;
   gap: 8px;
-  margin: 10px 12px 0;
   border: 1px dashed var(--mar-border-medium);
   border-radius: 8px;
   background: transparent;
@@ -3118,7 +3182,11 @@ p.history-empty-text {
   padding: 6px 12px 12px;
 }
 
-.files-list p {
+.files-list:has(> .files-empty) {
+  padding: 0;
+}
+
+.files-list > p {
   margin: 0;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);

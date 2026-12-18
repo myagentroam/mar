@@ -16,6 +16,7 @@ import {
   type Conversation,
   type ConversationDirectoryPatch,
   type ConversationLocation,
+  type LockedDirectory,
   type DirectoryMutation
 } from './conversation-directory-store-common.js';
 
@@ -147,59 +148,7 @@ export class ConversationEntryStore {
       if (current === null) throw new Error('CONVERSATION_NOT_FOUND');
       if (current.item.templateId !== expectedTemplateId)
         throw new Error('CONVERSATION_NOT_AUTHORIZED');
-      let title = current.item.title;
-      let titleSource = current.item.titleSource;
-      let titleFinal = current.titleFinal;
-      let pinnedAt = current.item.pinnedAt;
-      let projectId = current.item.projectId;
-      if (patch.title !== undefined) {
-        title = patch.title;
-        titleSource = 'CUSTOM';
-        titleFinal = true;
-      }
-      if (patch.pinned !== undefined) pinnedAt = patch.pinned ? (pinnedAt ?? now) : null;
-      if (patch.projectId !== undefined) projectId = patch.projectId;
-      const changed =
-        title !== current.item.title ||
-        titleSource !== current.item.titleSource ||
-        titleFinal !== current.titleFinal ||
-        pinnedAt !== current.item.pinnedAt ||
-        projectId !== current.item.projectId;
-      const directoryVersion = changed ? current.directoryVersion + 1 : current.directoryVersion;
-      if (changed)
-        await connection.execute(
-          `UPDATE conversation_directory
-           SET title=?,title_source=?,title_final=?,pinned_at=?,project_id=?,updated_at=?,directory_version=?
-           WHERE user_id=? AND node_id=? AND conversation_id=?`,
-          [
-            title,
-            titleSource,
-            titleFinal ? 1 : 0,
-            pinnedAt,
-            projectId,
-            now,
-            directoryVersion,
-            userId,
-            nodeId,
-            conversationId
-          ]
-        );
-      const item: Conversation = {
-        id: current.item.id,
-        nodeId,
-        templateId: current.item.templateId,
-        templateName: current.item.templateName,
-        title,
-        titleSource,
-        pinnedAt,
-        createdAt: current.item.createdAt,
-        lastActivityAt: current.item.lastActivityAt,
-        updatedAt: changed ? now : current.item.updatedAt,
-        activity: { status: 'IDLE', version: 0, updatedAt: 0 },
-        projectId,
-        directoryVersion
-      };
-      return { changed, item, userId, nodeId, conversationId, directoryVersion };
+      return updateLockedConversation(connection, userId, current, patch, now);
     });
   }
 
@@ -245,4 +194,68 @@ export class ConversationEntryStore {
       };
     });
   }
+}
+
+/** Apply metadata to a locked entry after the caller has locked any destination project. */
+export async function updateLockedConversation(
+  connection: PoolConnection,
+  userId: number,
+  current: LockedDirectory,
+  patch: ConversationDirectoryPatch,
+  now: number
+): Promise<DirectoryMutation> {
+  const { nodeId, id: conversationId } = current.item;
+  let title = current.item.title;
+  let titleSource = current.item.titleSource;
+  let titleFinal = current.titleFinal;
+  let pinnedAt = current.item.pinnedAt;
+  let projectId = current.item.projectId;
+  if (patch.title !== undefined) {
+    title = patch.title;
+    titleSource = 'CUSTOM';
+    titleFinal = true;
+  }
+  if (patch.pinned !== undefined) pinnedAt = patch.pinned ? (pinnedAt ?? now) : null;
+  if (patch.projectId !== undefined) projectId = patch.projectId;
+  const changed =
+    title !== current.item.title ||
+    titleSource !== current.item.titleSource ||
+    titleFinal !== current.titleFinal ||
+    pinnedAt !== current.item.pinnedAt ||
+    projectId !== current.item.projectId;
+  const directoryVersion = changed ? current.directoryVersion + 1 : current.directoryVersion;
+  if (changed)
+    await connection.execute(
+      `UPDATE conversation_directory
+           SET title=?,title_source=?,title_final=?,pinned_at=?,project_id=?,updated_at=?,directory_version=?
+           WHERE user_id=? AND node_id=? AND conversation_id=?`,
+      [
+        title,
+        titleSource,
+        titleFinal ? 1 : 0,
+        pinnedAt,
+        projectId,
+        now,
+        directoryVersion,
+        userId,
+        nodeId,
+        conversationId
+      ]
+    );
+  const item: Conversation = {
+    id: current.item.id,
+    nodeId,
+    templateId: current.item.templateId,
+    templateName: current.item.templateName,
+    title,
+    titleSource,
+    pinnedAt,
+    createdAt: current.item.createdAt,
+    lastActivityAt: current.item.lastActivityAt,
+    updatedAt: changed ? now : current.item.updatedAt,
+    activity: { status: 'IDLE', version: 0, updatedAt: 0 },
+    projectId,
+    directoryVersion
+  };
+  return { changed, item, userId, nodeId, conversationId, directoryVersion };
 }

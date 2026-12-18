@@ -671,7 +671,9 @@ export class MarAgentManagedRunController {
                 )
               : undefined;
           runtimeUse.assertUsable();
-          if (browserUse) browserCli = await openBrowserCliScope(browserCliScope);
+          // A missing temporary CLI scope must not prevent unrelated work.
+          if (input.mode === 'run')
+            browserCli = await openBrowserCliScope(browserCliScope).catch(() => undefined);
           runtimeUse.assertUsable();
           // Pin the current release per execution, not per retained Session. Include these
           // paths as additions so a login profile can still provide its own tools.
@@ -679,12 +681,13 @@ export class MarAgentManagedRunController {
           runtimeUse.assertUsable();
           const commandPath = packages['PATH'];
           const browserExtensions =
-            browserUse &&
+            browserCli &&
             createBrowserUseExtensions({
               runId: input.runId,
               cliScope: browserCliScope,
               commandPath,
-              execute: browserUse
+              nodePath: packages['NODE_PATH'] ?? runtimeUse.runtime.commandEnvironment['NODE_PATH'],
+              ...(browserUse ? { execute: browserUse } : {})
             });
           if (
             (input.mode === 'run' || input.mode === 'plan') &&

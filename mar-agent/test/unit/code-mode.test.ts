@@ -881,9 +881,7 @@ HDOC_TEXT
     expect(names).not.toContain('skill_load');
     expect(names).not.toContain('tool_search');
     expect(names).toEqual([
-      'audio_read',
       'video_read',
-      'view_video',
       'run_code',
       'run_code_wait',
       'question',
@@ -937,7 +935,13 @@ HDOC_TEXT
     expect(withoutCodeMode.some((tool) => tool.name === 'programmatic_only')).toBe(false);
     expect(withoutCodeMode.some((tool) => tool.name === 'read')).toBe(true);
     expect(withoutCodeMode.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining(['run_command', 'run_command_wait', 'apply_patch'])
+      expect.arrayContaining([
+        'run_command',
+        'run_command_wait',
+        'apply_patch',
+        'audio_read',
+        'view_video'
+      ])
     );
     expect(withoutCodeMode.some((tool) => tool.name === 'skill_load')).toBe(true);
     expect(withoutCodeMode.some((tool) => tool.name === 'tool_search')).toBe(true);

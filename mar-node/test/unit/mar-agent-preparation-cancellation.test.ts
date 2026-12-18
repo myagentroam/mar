@@ -1125,3 +1125,22 @@ it('does not use the uncontrolled-cancellation fallback while the Runner is prep
     await f.close();
   }
 });
+
+it('prepares and retires an isolated CLI scope without requesting shared access', async () => {
+  const f = await fixture('browser');
+  const running = f.run('isolated', { browserUseEnabled: false });
+  try {
+    await Promise.race([f.reached, running]);
+    expect(f.host.browserUse).not.toHaveBeenCalled();
+    expect(browserCli.openBrowserCliScope).toHaveBeenCalledOnce();
+    const root = browserCli.browserCliRoot(
+      vi.mocked(browserCli.openBrowserCliScope).mock.calls[0]![0]
+    );
+    await access(join(root, 'active'));
+    f.unblock();
+    await running;
+    await expect(access(root)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await f.close();
+  }
+});

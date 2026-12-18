@@ -126,6 +126,8 @@ test('an unavailable Composer history step leaves reference-picker navigation un
   await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true');
 
   await editor.press('Alt+ArrowDown');
+  await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true');
+  await editor.press('ArrowDown');
   await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
   await expect(editor).toHaveValue('@alpha');
 });

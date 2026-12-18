@@ -9,6 +9,7 @@ import { SessionInputQueue } from '../session/runtime/input-queue.js';
 import { nodeLog } from '../operational.js';
 import { automationPrompt } from '../service/automation-prompt.js';
 import { acquireSandboxMarpa } from '../service/sandbox-marpa.js';
+import { sandboxCommands, commandVersions } from '../bundled-commands.js';
 import { acquireSandboxGit } from '../service/sandbox-git.js';
 import { parseSecretEnvironment } from '../mcp/secret-environment.js';
 import { openRegularFile } from './conversation-file-identity.js';
@@ -471,6 +472,7 @@ export class ConversationRuns {
       }
       // Preparation can yield to deletion; check once after all resources are ready.
       this.assertRuntimeAdmission(conversation.id);
+      const bundled = sandboxCommands(version.sourceWorkspacePath);
       const runInput: ConversationRuntimeRunInput = {
         ...(marpa ? { marpa: true } : {}),
         ...(notify && scheduling?.supportsNotification()
@@ -499,7 +501,8 @@ export class ConversationRuns {
                 )
             }
           : {}),
-        executionEnvironment: git?.environment ?? environment,
+        executionEnvironment: { ...(git?.environment ?? environment), ...bundled.environment },
+        guaranteedCommands: commandVersions(bundled.commands),
         ...(payload.usageGrant === undefined || this.options.modelUsage === undefined
           ? {}
           : { onModelUsage: (usage) => this.options.modelUsage!(payload.usageGrant!, usage) }),
@@ -536,16 +539,14 @@ export class ConversationRuns {
         temporaryDirectory: scratch.temporaryDirectory,
         sourceWorkspacePath: version.sourceWorkspacePath,
         pathMounts: [...pathMounts, ...connectorMounts],
-        processExecutor: this.options.templates.processExecutor(
-          paths,
-          version,
-          scratch,
+        processExecutor: this.options.templates.processExecutor(paths, version, scratch, {
           generatedImagesDirectory,
           generatedImagesLogicalPath,
-          connectorMounts,
-          packageRuntime,
-          [git, marpa].flatMap((lease) => (lease ? [lease.profile] : []))
-        ),
+          ...(connectorMounts.length ? { connectorMounts } : {}),
+          ...(packageRuntime ? { packageRuntime } : {}),
+          mountedCommands: [git, marpa].flatMap((lease) => (lease ? [lease.profile] : [])),
+          bundled
+        }),
         webAccess: version.draft.networkMode !== 'NONE',
         onApproval: (runId, id) =>
           this.publishNotification(payload.userId, conversation, runId, this.options.now(), {

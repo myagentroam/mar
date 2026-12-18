@@ -1,8 +1,9 @@
 /** Node owns command selection and PATH precedence. Binary packages own platform
- * resolution; sandbox executors receive individual files, never host search roots. */
+ * resolution; sandboxes receive only selected commands and their runtime assets. */
 import { bundledFfmpegPath } from '@myagentroam/agent/host';
 import { accessSync, constants, lstatSync } from 'node:fs';
 import { delimiter, dirname } from 'node:path';
+import { sandboxPlaywright } from './browser/sandbox-playwright.js';
 import { BUNDLED_CTAGS_VERSION, bundledCtagsPath } from './ctags-binary.js';
 import { appendSearchPath } from './node-execution-environment.js';
 import { BUNDLED_RIPGREP_VERSION, bundledRipgrepPath } from './ripgrep-binary.js';
@@ -31,6 +32,21 @@ export function bundledCommands(): Command[] {
   // The FFmpeg build varies by platform; do not advertise the npm package version.
   register('ffmpeg', bundledFfmpegPath, 'bundled', true);
   return commands;
+}
+
+/** Resolve the command metadata, mounts and environment once for the same Run. */
+export function sandboxCommands(sourceWorkspacePath?: string) {
+  const browser = sandboxPlaywright(sourceWorkspacePath);
+  const commands = bundledCommands();
+  if (browser) {
+    const { name, source, version } = browser;
+    commands.push({ name, source, version });
+  }
+  return {
+    commands,
+    mounts: browser?.mounts ?? [],
+    environment: browser?.environment ?? {}
+  };
 }
 
 // Host PATH cannot represent a directory containing its separator. Never promise

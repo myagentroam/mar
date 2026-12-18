@@ -66,6 +66,9 @@ const imageMode = computed(
       ? 'native'
       : 'file')
 );
+const toolbarClose = computed(
+  () => props.fullscreen && !(props.contained && props.kind === 'image')
+);
 function focusClose(): void {
   const buttons = root.value?.root?.querySelectorAll<HTMLButtonElement>('[data-file-close]');
   for (const button of buttons ?? [])
@@ -115,8 +118,9 @@ const windowInteraction = createFilePreviewWindowInteractionService({
 });
 
 onMounted(() => {
-  if (props.fullscreen && props.kind === 'image' && props.active) focusClose();
-  else if (props.active !== false) focus();
+  if (props.fullscreen && props.kind === 'image' && props.active) {
+    if (toolbarClose.value) focusClose();
+  } else if (props.active !== false) focus();
   if (props.fullscreen) windowInteraction.mount();
   if (props.kind === 'spreadsheet') childHistory.start();
 });
@@ -193,7 +197,7 @@ defineExpose({
             ...fileKeys.dismiss
           ])
         "
-        v-if="fullscreen"
+        v-if="toolbarClose"
         data-file-close
         :aria-label="translate('generated.filePreviewDialog.closePreview')"
         text
@@ -239,7 +243,7 @@ defineExpose({
         {{ translate('generated.filePreviewDialog.downloadFile') }}
       </MarDropdownItem>
     </template>
-    <template v-if="fullscreen" #mobile-header-actions>
+    <template v-if="toolbarClose" #mobile-header-actions>
       <MarButton
         data-file-close
         class="mar-icon-action"

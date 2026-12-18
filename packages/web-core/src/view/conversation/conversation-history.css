@@ -4,7 +4,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-block-size: 36px;
+  min-block-size: 32px;
 }
 .conversation-project-directory-toggle,
 .conversation-project-toggle,
@@ -14,7 +14,7 @@
   display: flex;
   align-items: center;
   min-inline-size: 0;
-  min-block-size: 34px;
+  min-block-size: 32px;
   flex: 1;
   gap: 6px;
   margin: 0;
@@ -38,16 +38,25 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  font-weight: 500;
 }
 .conversation-directory-heading .conversation-project-toggle strong {
   font-weight: 400;
-  color: var(--mar-text-primary);
+  color: inherit;
 }
 .conversation-project-group {
   --history-item-indent: 16px;
 }
+.conversation-project-group > .conversation-directory-heading {
+  position: relative;
+  padding-inline-start: var(--history-item-indent);
+}
+.conversation-directory-heading .mar-icon,
+.conversation-project-directory-heading .mar-icon {
+  flex: none;
+}
 .history-chevron {
+  font-size: 12px;
   transition: transform var(--mar-motion-duration-collapse) var(--mar-motion-easing-collapse);
 }
 [aria-expanded='true'] > .history-chevron {
@@ -58,21 +67,11 @@
     transition: none;
   }
 }
-.conversation-ungrouped-group {
+.conversation-ungrouped-group:has(> .conversation-directory-heading),
+.history-list:has(.personal-agent-row) .conversation-project-directory {
   margin-block-start: 8px;
-}
-.conversation-project-directory-heading,
-.conversation-ungrouped-group > .conversation-directory-heading {
-  position: relative;
-  margin-block-end: 6px;
-}
-.conversation-project-directory-heading::after,
-.conversation-ungrouped-group > .conversation-directory-heading::after {
-  content: '';
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: -4px;
-  border-block-end: 1px solid var(--mar-border-subtle);
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--mar-border-subtle);
 }
 .conversation-project-more-button {
   color: var(--mar-text-secondary);
@@ -101,6 +100,9 @@
       :has([aria-expanded='true'].conversation-project-more-button)
     )
     :is(.conversation-project-start, .conversation-project-actions) {
+    /* Leave the full row to the title until hover or keyboard focus reveals the actions. */
+    position: absolute;
+    inset-inline-end: 0;
     opacity: 0;
     pointer-events: none;
   }

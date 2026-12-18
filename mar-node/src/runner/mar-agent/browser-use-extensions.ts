@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { AgentError, type ToolExecutionResult } from '@myagentroam/agent';
 import type { ClientToolDefinition, LocalAgentExecutionExtensions } from '@myagentroam/agent/host';
 import { z } from 'zod';
-import { browserCliRoot } from '../../browser/browser-cli-scope.js';
+import { browserCliModules, browserCliRoot } from '../../browser/browser-cli-scope.js';
 import {
   browserAgentActionSchema,
   type BrowserAgentAction
@@ -28,24 +28,29 @@ const tool: ClientToolDefinition = {
   inputSchema: modelInputSchema
 };
 
-/** Exposes the shared browser access tool and the pinned CLI in an authorized execution. */
+/** The CLI is a Run command. Only a shared access binding adds the tool and Skill. */
 export function createBrowserUseExtensions(input: {
   runId: string;
   cliScope: string;
   commandPath: string | undefined;
-  execute: (command: BrowserAgentAction, signal: AbortSignal) => Promise<ToolExecutionResult>;
+  nodePath?: string | undefined;
+  execute?: (command: BrowserAgentAction, signal: AbortSignal) => Promise<ToolExecutionResult>;
 }): LocalAgentExecutionExtensions {
+  const environment = {
+    // This execution overlay must extend the Host's PATH, including the Node CLI and rg.
+    PATH: appendSearchPath(input.commandPath, [binDirectory]),
+    NODE_PATH: appendSearchPath(input.nodePath, [browserCliModules(input.cliScope)]),
+    // The user's PATH stays first. Pin both executables so a same-name global CLI
+    // cannot bypass the scoped launcher and its cleanup rules.
+    MAR_PLAYWRIGHT_NODE: process.execPath,
+    MAR_PLAYWRIGHT_CLI: join(binDirectory, 'playwright-cli'),
+    PLAYWRIGHT_CLI_SESSION: `mar-${input.runId}`,
+    MAR_PLAYWRIGHT_CLI_ROOT: browserCliRoot(input.cliScope)
+  };
+  const { execute } = input;
+  if (!execute) return { environment };
   return {
-    environment: {
-      // This execution overlay must extend the Host's PATH, including the Node CLI and rg.
-      PATH: appendSearchPath(input.commandPath, [binDirectory]),
-      // The user's PATH stays first. Pin both executables so a same-name global CLI
-      // cannot bypass the scoped launcher and its cleanup rules.
-      MAR_PLAYWRIGHT_NODE: process.execPath,
-      MAR_PLAYWRIGHT_CLI: join(binDirectory, 'playwright-cli'),
-      PLAYWRIGHT_CLI_SESSION: `mar-${input.runId}`,
-      MAR_PLAYWRIGHT_CLI_ROOT: browserCliRoot(input.cliScope)
-    },
+    environment,
     tools: [tool],
     skills: [
       {
@@ -78,7 +83,7 @@ Prefer the shared browser when the task depends on a real sign-in or needs user 
         throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Invalid shared browser action.');
       context.signal.throwIfAborted();
       try {
-        return await input.execute(parsed.data.command, context.signal);
+        return await execute(parsed.data.command, context.signal);
       } catch (error) {
         context.signal.throwIfAborted();
         const code = error instanceof Error ? error.message : '';

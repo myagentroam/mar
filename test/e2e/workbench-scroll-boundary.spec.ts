@@ -766,6 +766,7 @@ async function openWorkbenchTerminal(page: Page, width: number, height: number, 
   await page.route('**/api/auth/me', (route) =>
     json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
   );
+  let output: (data: string) => void;
   const connections: WebSocketRoute[] = [];
   await page.routeWebSocket('**/api/relay/node-1', (socket) => {
     socket.onMessage((message) => {
@@ -785,7 +786,8 @@ async function openWorkbenchTerminal(page: Page, width: number, height: number, 
         )
       );
       connections.push(socket);
-      if (sample && connections.length === 1) {
+      let sequence = 0;
+      output = (data) => {
         socket.send(
           Buffer.from(
             encodeNodeStreamFrame({
@@ -795,14 +797,15 @@ async function openWorkbenchTerminal(page: Page, width: number, height: number, 
                 encodeTerminalMessage({
                   type: 'output',
                   terminalId: 'terminal-1',
-                  sequence: 1,
-                  data: new TextEncoder().encode(sample)
+                  sequence: ++sequence,
+                  data: new TextEncoder().encode(data)
                 })
               )
             })
           )
         );
-      }
+      };
+      if (sample && connections.length === 1) output(sample);
     });
     socket.send(Buffer.from(encodeNodeRelayHandshake({ type: 'RELAY_READY' })));
   });
@@ -821,8 +824,51 @@ async function openWorkbenchTerminal(page: Page, width: number, height: number, 
   const body = page.locator('.terminal-dock .admin-terminal-body:visible');
   await expect(body.locator('.xterm')).toBeVisible();
   await expect.poll(() => connections.length).toBe(1);
-  return { body, connections };
+  return { body, connections, output: (data: string) => output(data) };
 }
+
+test('Terminal preserves the prompt cursor across workspace and chat switches', async ({
+  page
+}) => {
+  const prompt = 'user@pc:~/projects/workbench/terminal-example-app$ ';
+  const { body, connections, output } = await openWorkbenchTerminal(page, 1440, 660, 'ready$ ');
+  const column = () =>
+    body.evaluate((el) => {
+      const cursor = el.querySelector('.xterm-cursor')?.getBoundingClientRect();
+      const screen = el.querySelector('.xterm-screen')?.getBoundingClientRect();
+      return cursor && screen ? Math.round((cursor.x - screen.x) / cursor.width) : undefined;
+    });
+  await expect.poll(column).toBe('ready$ '.length);
+  const input = body.locator('.xterm-helper-textarea');
+  await expect(input).toBeFocused();
+  await page.getByRole('radio', { name: '对话', exact: true }).check();
+  await page.getByRole('button', { name: '新建对话', exact: true }).first().click();
+  await expect(body).toBeHidden();
+  output('git status\r\n' + ('x'.repeat(82) + '\r\n').repeat(30) + prompt);
+
+  const workspace = page.locator('.workspace-tab[data-tab-id="node-1:workspace-1"] [role=tab]');
+  // Hold a compact Aside width during reveal, then restore the original content width.
+  await page.addStyleTag({
+    content:
+      '.workspace-aside { animation: restore-width 450ms step-end; } @keyframes restore-width { from { width: 320px; min-width: 0; } }'
+  });
+  await workspace.click();
+  await expect(body).toBeVisible();
+  const aside = page.locator('.workspace-aside');
+  await expect.poll(() => aside.evaluate((el) => el.getAnimations().length)).toBe(0);
+  await expect(body.locator('.xterm-rows')).toContainText(prompt.trim());
+  await expect.poll(column).toBe(prompt.length);
+  const screen = body.locator('.xterm-screen');
+  const fullWidth = (await screen.boundingBox())!.width;
+  const grip = page.locator('.workbench-aside-resize');
+  await grip.hover();
+  const bounds = (await grip.boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 64, bounds.y + bounds.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await screen.boundingBox())!.width).toBeLessThan(fullWidth);
+  expect(connections).toHaveLength(1);
+});
 
 test('Desktop Terminal contains gestures and overlays reconnect status without resizing', async ({
   page

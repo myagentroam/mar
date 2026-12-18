@@ -543,7 +543,7 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
           </button>
           <button
             v-tooltip="translate('generated.terminalDock.closeTerminal', { value0: index + 1 })"
-            class="terminal-tab-close mar-icon-button mar-icon-action mar-icon-action--inline mar-tab-close"
+            class="terminal-tab-close mar-tab-action mar-icon-action mar-icon-action--inline mar-tab-close"
             type="button"
             :aria-label="translate('generated.terminalDock.closeTerminal', { value0: index + 1 })"
             :disabled="closingAll || closingId !== undefined"
@@ -747,17 +747,9 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
 }
 
 .terminal-tab-close {
-  --mar-ui-action-icon-size: 14px;
   position: absolute;
-  display: grid;
   right: 3px;
-  width: 24px;
-  min-width: 24px;
-  height: 24px;
   align-self: center;
-  place-items: center;
-  margin: 2px 0;
-  font-size: var(--mar-font-size-navigation);
 }
 
 .terminal-tab-close:focus-visible {

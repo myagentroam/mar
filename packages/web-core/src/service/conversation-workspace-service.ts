@@ -95,6 +95,10 @@ export function conversationFileForPath(
 }
 
 interface ConversationWorkspaceServiceOptions {
+  readonly composerSendHistory?: Pick<
+    ReturnType<typeof import('./composer-send-history-service.js').createComposerSendHistory>,
+    'captureConversationSubmission' | 'createNavigation'
+  >;
   readonly request: ConversationRequest;
   readonly sendUploadBody: Parameters<typeof createConversationFileService>[0]['sendUploadBody'];
   readonly downloads: Parameters<typeof createConversationFileService>[0]['downloads'];
@@ -741,6 +745,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     }
   }
   async function sendMessage(input: {
+    readonly historyBody?: string;
     readonly prompt: string;
     readonly attachmentIds: readonly string[];
     readonly clientMessageId: string;
@@ -749,6 +754,12 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     readonly deliveryIntent?: ComposerDeliveryIntent;
   }): Promise<NonNullable<ConversationSnapshot['run']> | { queueItemId: string }> {
     const context = requireWriteContext();
+    // Both first and subsequent sends bind to the original chat, never the selection at reply time.
+    const recordSend = options.composerSendHistory?.captureConversationSubmission(context);
+    function accepted<T>(result: T): T {
+      if (input.historyBody !== undefined) recordSend?.(input.clientMessageId, input.historyBody);
+      return result;
+    }
     const finishSubmission = messageSubmission.begin(
       conversationSubmissionContext(context.nodeId, context.conversationId)
     );
@@ -772,7 +783,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         parseConversationResponse({ conversation: response.conversation }, context, false);
         if (typeof response.queueItemId !== 'string' || !response.queueItemId)
           throw responseInvalid();
-        return { queueItemId: response.queueItemId };
+        return accepted({ queueItemId: response.queueItemId });
       }
       const next = parseConversationResponse(response, context, true);
       if (next.run === null) throw responseInvalid();
@@ -795,7 +806,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         replaceSnapshot({ ...current, conversation });
         upsertConversation(conversation);
       }
-      return next.run;
+      return accepted(next.run);
     } finally {
       finishSubmission();
     }
@@ -1113,6 +1124,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
 
   return {
     composerDraft,
+    createHistoryNavigation: options.composerSendHistory?.createNavigation,
     clear: () => {
       composerDraft.clear();
       clearSelectedConversation(false);
@@ -1328,6 +1340,7 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 export interface WorkbenchConversationView {
+  readonly sessionActivityClockNow: number;
   clearConversation: () => void;
   conversationMobileFilesOpen: boolean;
   conversationWorkspace: ReturnType<typeof createConversationWorkspaceService>;

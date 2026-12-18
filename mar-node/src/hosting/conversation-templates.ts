@@ -1,3 +1,4 @@
+import type { sandboxCommands } from '../bundled-commands.js';
 import type { LinuxSandboxRuntime } from '@myagentroam/agent/sandbox/linux';
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -27,6 +28,7 @@ export interface ConversationProcessExecutorInput {
   readonly workDirectory: string;
   readonly generatedImagesDirectory?: string;
   readonly generatedImagesLogicalPath?: string;
+  readonly bundled?: ReturnType<typeof sandboxCommands>;
   readonly mountedCommands?: readonly {
     readonly command: { readonly name: string; readonly source: string };
     readonly mount: {
@@ -132,24 +134,23 @@ export class ConversationTemplates {
     paths: ConversationPaths,
     version: TemplateVersionSnapshot,
     scratch: ConversationScratch,
-    generatedImagesDirectory?: string,
-    generatedImagesLogicalPath?: string,
-    connectorMounts: readonly WorkspacePathMount[] = [],
-    packageRuntime?: LinuxSandboxRuntime,
-    mountedCommands: ConversationProcessExecutorInput['mountedCommands'] = []
+    resources: Pick<
+      ConversationProcessExecutorInput,
+      | 'generatedImagesDirectory'
+      | 'generatedImagesLogicalPath'
+      | 'connectorMounts'
+      | 'packageRuntime'
+      | 'mountedCommands'
+      | 'bundled'
+    > = {}
   ): LocalProcessExecutor {
     return this.processExecutorFactory({
-      mountedCommands,
+      ...resources,
       workspaceDirectory: version.templateDirectory,
       sourceWorkspacePath: version.sourceWorkspacePath,
       filesDirectory: paths.filesDirectory,
       workDirectory: scratch.workDirectory,
-      ...(generatedImagesDirectory === undefined || generatedImagesLogicalPath === undefined
-        ? {}
-        : { generatedImagesDirectory, generatedImagesLogicalPath }),
       temporaryDirectory: scratch.temporaryDirectory,
-      ...(connectorMounts.length ? { connectorMounts } : {}),
-      ...(connectorMounts.length && packageRuntime ? { packageRuntime } : {}),
       networkMode: version.draft.networkMode
     });
   }

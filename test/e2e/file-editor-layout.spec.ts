@@ -741,7 +741,7 @@ for (const shape of ['small', 'landscape', 'portrait']) {
       expect(size.height).toBeCloseTo(size.naturalHeight * scale, 0);
       expect(await handle!.evaluate((el) => el.isConnected)).toBe(true);
       await expect(
-        surface.getByRole('button', { name: 'Close preview', exact: true })
+        surface.getByRole('button', { name: 'Close this dialog', exact: true })
       ).toBeVisible();
     }
     if (shape === 'portrait')

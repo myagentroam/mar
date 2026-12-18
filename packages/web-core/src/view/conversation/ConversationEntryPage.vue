@@ -168,4 +168,15 @@ onBeforeUnmount(() => {
     padding-inline: 1rem;
   }
 }
+
+/* Keep two lines of guidance scrollable above the three-line editor on short screens. */
+@media (max-width: 767px) and (max-height: 280px) {
+  .conversation-create-panel {
+    gap: 0;
+  }
+
+  .conversation-create-heading p {
+    line-height: 1.35;
+  }
+}
 </style>

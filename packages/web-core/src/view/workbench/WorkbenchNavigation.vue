@@ -470,13 +470,23 @@ function runBlankMenuCommand(command: string): void {
         <div class="work-directory-switch">
           <MarSegmented
             block
+            class="mar-workbench-control"
             v-model="directory"
             :label="$t('navigation.nodes')"
             :options="[
               { value: 'nodes', label: $t('common.workspace') },
               { value: 'conversations', label: $t('navigation.conversations') }
             ]"
-          />
+          >
+            <template #prefix="{ value, selected }">
+              <MarIcon
+                :name="value === 'nodes' ? 'workspace' : 'conversation'"
+                :size="16"
+                :class="{ 'directory-active-icon': selected }"
+                aria-hidden="true"
+              />
+            </template>
+          </MarSegmented>
         </div>
         <div id="work-conversation-directory" v-show="directory === 'conversations'" />
         <div v-show="directory === 'nodes'" class="work-tree-scroll">
@@ -615,8 +625,15 @@ function runBlankMenuCommand(command: string): void {
   min-height: 0;
 }
 .work-directory-switch {
+  --mar-ui-compact-option-padding-inline: 2px;
   margin: 10px 10px 0;
   flex: none;
+}
+.work-directory-switch .mar-workbench-control {
+  line-height: 1;
+}
+.directory-active-icon {
+  color: var(--mar-link-text);
 }
 .work-tree-scroll,
 #work-conversation-directory {

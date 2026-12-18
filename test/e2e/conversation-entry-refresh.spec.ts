@@ -614,7 +614,7 @@ test('Draft model menu separates personal models and restores effort after reloa
   await page.goto(`${fixture.url}conversation-entry.html`);
   const picker = page.locator('.conversation-model-slot [role="combobox"]');
   await expect(picker).toHaveText('Model One High');
-  await picker.click();
+  await page.locator('form.composer-host textarea').press('Alt+m');
   await expect(page.getByText('Organization models', { exact: true })).toBeVisible();
   await expect(page.getByText('Personal models', { exact: true })).toBeVisible();
   await page.getByRole('option', { name: 'Model Two', exact: true }).click();
@@ -745,6 +745,9 @@ test.describe('Mobile hosted draft', () => {
     );
     await expect(draft.locator('.conversation-attachments li')).toHaveCount(4);
     const row = draft.locator('.conversation-attachments li').first();
+    await expect(row.locator('.attachment-name')).toContainText('draft-0-');
+    await expect(row.getByText('1 KiB')).toBeVisible();
+    await expect(row.locator('[data-mar-icon=delete]')).toBeVisible();
     const status = row.getByRole('status');
     await expect(status).toHaveText('Ready to upload');
     const statusBox = (await status.boundingBox())!;
@@ -754,11 +757,15 @@ test.describe('Mobile hosted draft', () => {
     );
     expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(removeBox.x);
     expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const rows = draft.locator('.conversation-attachments li');
+    const nextBox = (await rows.nth(1).boundingBox())!;
+    expect(statusBox.y + statusBox.height).toBeLessThanOrEqual(nextBox.y);
     const scrollArea = page.locator('.conversation-draft');
     await expect(scrollArea).toHaveCSS('overflow-y', 'auto');
     await scrollArea.evaluate((element) => element.scrollTo(0, element.scrollHeight));
     await expect(draft.locator('.conversation-send-button')).toBeInViewport({ ratio: 1 });
-    await row.locator(':scope > span').tap();
+    await expect(row.locator('.file-type-icon')).toBeVisible();
+    await row.locator('.attachment-name').tap();
     await expect(page.getByRole('tooltip')).toHaveText(
       `draft-0-${'workspace-release-notes-'.repeat(4)}.txt`
     );
@@ -898,6 +905,56 @@ function conversationHistoryTurn(
   };
 }
 
+test('Hosted BMP preview follows conversion during preflight and is released on removal', async ({
+  page
+}) => {
+  await openHostedSend(page);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started: string[] = [];
+  await page.route('**/uploads/preflight', async (route) => {
+    started.push(route.request().postDataJSON().files[0].name);
+    await gate;
+    await route.fulfill({ json: { files: [{ name: 'pixel.png', status: 'READY' }] } });
+  });
+  const row = page.locator('.conversation-attachments li');
+  try {
+    // One green pixel, 24-bit BMP without a recognized MIME type.
+    await page.locator('.conversation-file-input').setInputFiles({
+      name: 'pixel.bmp',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(
+        'Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAP8AAA==',
+        'base64'
+      )
+    });
+    await expect.poll(() => started).toEqual(['pixel.png']);
+    await expect(row.locator('.attachment-name')).toHaveText('pixel.png');
+    const preview = row.locator('.composer-attachment-preview img');
+    await expect(preview).toBeVisible();
+    const url = await preview.evaluate((image: HTMLImageElement) => image.src);
+    expect(await page.evaluate(async (src) => (await (await fetch(src)).blob()).type, url)).toBe(
+      'image/png'
+    );
+    await row.locator('.composer-attachment-remove').click();
+    await expect(row).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        (src) =>
+          fetch(src).then(
+            () => false,
+            () => true
+          ),
+        url
+      )
+    ).toBe(true);
+  } finally {
+    release();
+  }
+});
+
 test('Related files fetch the mobile root only when the panel opens', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const reads: string[] = [];
@@ -911,6 +968,288 @@ test('Related files fetch the mobile root only when the panel opens', async ({ p
   await page.goto(page.url() + '&files-open=1');
   await expect(page.locator('.files-list .file-directory')).toBeVisible();
   expect(reads).toEqual(['']);
+});
+
+test('Cached chat keeps expanded files and local recall until Watch and replacement pages arrive', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/api/conversation-templates', (route) =>
+    route.fulfill({ json: { templates: [template] } })
+  );
+  await page.route('**/conversation-templates/*/model-options', (route) =>
+    route.fulfill({ json: { models, defaultModelId: 'model-1' } })
+  );
+  let resumeWatch!: () => void;
+  let resumeFiles!: () => void;
+  const pendingWatch = new Promise<void>((resolve) => {
+    resumeWatch = resolve;
+  });
+  const pendingFiles = new Promise<void>((resolve) => {
+    resumeFiles = resolve;
+  });
+  const reads: string[] = [];
+  await page.route('**/conversations/conversation-1/files?*', async (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path')!;
+    reads.push(path);
+    const replacing = reads.length > 2;
+    if (replacing && path) await pendingFiles;
+    await route.fulfill({
+      json: {
+        directories: path
+          ? [replacing ? 'reports/new' : 'reports/old']
+          : replacing
+            ? ['reports', 'added']
+            : ['reports'],
+        files: []
+      }
+    });
+  });
+  const chat = await openHostedSend(page, { paged: true });
+  const panel = page.locator('.files-list');
+  await panel.getByText('reports', { exact: true }).click();
+  await expect(panel.getByText('old', { exact: true })).toBeVisible();
+  await chat.input.fill('local history');
+  await chat.send.click();
+  await expect.poll(() => chat.requests.length).toBe(1);
+  chat.reply();
+  await expect(chat.input).toHaveValue('');
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await expect(page.locator('.conversation-entry-page textarea')).toBeVisible();
+  await expect(panel.getByText('old', { exact: true })).toHaveCount(0);
+  await page.route('**/conversations/conversation-1/watch', async (route) => {
+    if (route.request().method() === 'POST') await pendingWatch;
+    await route.fallback();
+  });
+  try {
+    await page.getByRole('button', { name: /Existing conversation/ }).click();
+    await expect(chat.input).toBeEditable();
+    await chat.input.press('Alt+ArrowUp');
+    await expect(chat.input).toHaveValue('local history');
+    await expect(chat.send).toBeDisabled();
+    await expect(panel.getByText('old', { exact: true })).toBeVisible();
+    expect(reads).toEqual(['', 'reports']);
+    resumeWatch();
+    await expect.poll(() => reads).toEqual(['', 'reports', '', 'reports']);
+    await expect(panel.getByText('old', { exact: true })).toBeVisible();
+    await expect(panel.getByText('added', { exact: true })).toHaveCount(0);
+    await expect(panel.locator('[data-mar-icon="loading-action"]')).toHaveCount(0);
+  } finally {
+    resumeWatch();
+    resumeFiles();
+  }
+  await expect(panel.getByText('new', { exact: true })).toBeVisible();
+  await expect(panel.getByText('added', { exact: true })).toBeVisible();
+  await expect(panel.getByText('old', { exact: true })).toHaveCount(0);
+  expect(chat.requests).toHaveLength(1);
+});
+
+for (const conflict of [false, true]) {
+  test(`Related files keep foreground pagination while an expanded branch refreshes${conflict ? ' with an expired cursor' : ''}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let roots = 0;
+    let branches = 0;
+    const cursors: string[] = [];
+    await page.route('**/conversations/conversation-1/files?*', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const cursor = query.get('cursor');
+      if (cursor) {
+        cursors.push(cursor);
+        if (conflict && (cursor === 'old' || cursor === 'later'))
+          return route.fulfill({
+            status: 409,
+            json: { error: { code: 'CONVERSATION_FILE_CONFLICT' } }
+          });
+        return route.fulfill({
+          json: {
+            directories: ['extra-' + cursor],
+            files: [],
+            nextCursor: cursor === 'retry' ? 'final' : cursor === 'new' ? 'later' : undefined
+          }
+        });
+      }
+      if (!query.get('path'))
+        return route.fulfill({
+          json: {
+            directories: ['reports'],
+            files: [],
+            nextCursor: ++roots === 1 ? 'old' : roots === 2 ? 'new' : 'retry'
+          }
+        });
+      if (++branches === 2) await waiting;
+      await route.fulfill({ json: { directories: ['reports/child-' + branches], files: [] } });
+    });
+    const chat = await openHostedSend(page, { paged: true });
+    const panel = page.locator('.files-list');
+    await panel.getByText('reports', { exact: true }).click();
+    await expect(panel.getByText('child-1')).toBeVisible();
+    try {
+      await chat.emit({ kind: 'files', files: [], error: null });
+      await expect.poll(() => branches).toBe(2);
+      const oldPage = page.waitForResponse(
+        (response) => new URL(response.url()).searchParams.get('cursor') === 'old'
+      );
+      await panel.getByRole('button', { name: 'Load more' }).click();
+      expect((await oldPage).status()).toBe(conflict ? 409 : 200);
+      if (!conflict) await expect(panel.getByText('extra-old')).toBeVisible();
+    } finally {
+      release();
+    }
+    await expect(panel.getByText('child-2')).toBeVisible();
+    await expect(panel.getByText('extra-new')).toBeVisible();
+    await expect(panel.getByText('extra-old')).toHaveCount(0);
+    expect(cursors).toEqual(['old', 'new']);
+    expect(roots).toBe(2);
+    expect(branches).toBe(2);
+    if (conflict) {
+      // Once publication finishes, a conflict still needs an actionable inline retry.
+      await panel.getByRole('button', { name: 'Load more' }).click();
+      await expect(panel.getByRole('button', { name: /retry/i })).toBeVisible();
+      await expect(panel.getByText('extra-new')).toBeVisible();
+      expect(cursors).toEqual(['old', 'new', 'later']);
+      await panel.getByRole('button', { name: /retry/i }).click();
+      await expect(panel.getByText('extra-final')).toBeVisible();
+      expect(cursors).toEqual(['old', 'new', 'later', 'retry', 'final']);
+    }
+  });
+}
+
+test('Related files retry a stale folder cursor without reloading the root', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let roots = 0;
+  let folders = 0;
+  const cursors: string[] = [];
+  await page.route('**/conversations/conversation-1/files?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (!query.get('path')) {
+      roots++;
+      return route.fulfill({ json: { directories: ['reports'], files: [] } });
+    }
+    const cursor = query.get('cursor');
+    if (!cursor)
+      return route.fulfill({
+        json: {
+          directories: ['reports/first'],
+          files: [],
+          nextCursor: ++folders === 1 ? 'old' : 'new'
+        }
+      });
+    cursors.push(cursor);
+    if (cursor === 'old')
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: 'CONVERSATION_FILE_CONFLICT' } }
+      });
+    return route.fulfill({ json: { directories: ['reports/second'], files: [] } });
+  });
+  await openHostedSend(page, { paged: true });
+  const panel = page.locator('.files-list');
+  await panel.getByText('reports', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Load more' }).click();
+  await panel.getByRole('button', { name: /retry/i }).click();
+  await expect(panel.getByText('second')).toBeVisible();
+  await expect(panel.getByText('first')).toBeVisible();
+  expect(cursors).toEqual(['old', 'new']);
+  expect(roots).toBe(1);
+});
+
+for (const retry of [false, true]) {
+  test(`Related files replay interrupted pagination with the new publication cursor${retry ? ' after a failed replay' : ''}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const cursors: string[] = [];
+    let roots = 0;
+    await page.route('**/conversations/conversation-1/files?*', async (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get('cursor');
+      if (!cursor) {
+        const initial = ++roots === 1;
+        return route.fulfill({
+          json: {
+            directories: initial ? ['original'] : ['original', 'added'],
+            files: [],
+            nextCursor: initial ? 'old' : retry && roots === 2 ? 'failed' : 'new'
+          }
+        });
+      }
+      cursors.push(cursor);
+      if (cursor === 'old') await pending;
+      if (cursor === 'failed') return route.fulfill({ status: 500, json: {} });
+      await route.fulfill({
+        json: {
+          directories: ['extra-' + cursor],
+          files: [],
+          nextCursor: cursor === 'new' ? 'later' : undefined
+        }
+      });
+    });
+    const chat = await openHostedSend(page, { paged: true });
+    const panel = page.locator('.files-list');
+    const more = panel.getByRole('button', { name: 'Load more' });
+    try {
+      await more.click();
+      await expect.poll(() => cursors).toEqual(['old']);
+      await chat.emit({ kind: 'files', files: [], error: null });
+      if (retry) {
+        const retryButton = panel.getByRole('button', { name: /retry/i });
+        await expect(retryButton).toBeVisible();
+        await expect(panel.getByText('original')).toBeVisible();
+        await expect(panel.getByText('added')).toHaveCount(0);
+        await retryButton.click();
+      }
+      await expect(panel.getByText('extra-new')).toBeVisible();
+      await expect(panel.getByText('added')).toBeVisible();
+      expect(cursors).toEqual(retry ? ['old', 'failed', 'new'] : ['old', 'new']);
+    } finally {
+      release();
+    }
+    await more.click();
+    await expect(panel.getByText('extra-later')).toBeVisible();
+    await expect(panel.getByText('extra-old')).toHaveCount(0);
+    expect(cursors).toEqual(retry ? ['old', 'failed', 'new', 'later'] : ['old', 'new', 'later']);
+  });
+}
+
+test('Related files do not turn automatic range recovery into a new pagination request', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const cursors: string[] = [];
+  let publication = 0;
+  await page.route('**/conversations/conversation-1/files?*', (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor');
+    if (cursor) {
+      cursors.push(cursor);
+      return route.fulfill({ json: { directories: ['extra-' + cursor], files: [] } });
+    }
+    publication++;
+    return route.fulfill({
+      json: {
+        directories: publication === 2 ? ['short'] : ['first', 'second'],
+        files: [],
+        nextCursor: 'page-' + publication
+      }
+    });
+  });
+  const chat = await openHostedSend(page, { paged: true });
+  const panel = page.locator('.files-list');
+  await expect(panel.getByText('second')).toBeVisible();
+  await chat.emit({ kind: 'files', files: [], error: null });
+  await expect(panel.getByText('extra-page-2')).toBeVisible();
+  await chat.emit({ kind: 'files', files: [], error: null });
+  await expect(panel.getByText('second')).toBeVisible();
+  expect(cursors).toEqual(['page-2']);
+  await expect(panel.getByRole('button', { name: 'Load more' })).toBeVisible();
 });
 
 test('Related files fetch one visible directory page, retry inline and refresh expanded paths', async ({
@@ -1009,7 +1348,8 @@ test('Related files fetch one visible directory page, retry inline and refresh e
   await expect(panel.getByText('first.txt')).toBeVisible();
   expect(reads).toEqual(['', 'reports', 'reports', 'reports']);
   await chat.emit({ kind: 'files', files: [], error: null });
-  await expect.poll(() => reads.slice(4)).toEqual(['', 'reports']);
+  await expect.poll(() => reads.slice(4)).toEqual(['', 'reports', 'reports']);
+  await expect(panel.getByText('last.txt')).toBeVisible();
   await expect(panel.getByText('first.txt')).toBeVisible();
   const refresh = page.getByRole('button', { name: 'Refresh files' });
   await refresh.click();
@@ -1024,7 +1364,8 @@ test('Related files fetch one visible directory page, retry inline and refresh e
   await expect(retry).toBeVisible();
   await expect(panel.getByText('first.txt')).toBeVisible();
   await retry.click();
-  await expect.poll(() => reads.slice(6)).toEqual(['', '', 'reports']);
+  await expect.poll(() => reads.slice(7)).toEqual(['', '', 'reports', 'reports']);
+  await expect(panel.getByText('last.txt')).toBeVisible();
   await expect(panel.getByText('first.txt')).toBeVisible();
   await panel.getByRole('button', { name: 'Delete folder “reports”' }).click();
   await dialog.getByRole('button', { name: 'Delete folder', exact: true }).click();
@@ -1230,6 +1571,47 @@ async function openHostedSend(
     }
   };
 }
+
+test('Hosted Composer opens models and recalls only accepted text with right Alt', async ({
+  page
+}) => {
+  const f = await openHostedSend(page);
+  await f.input.press('Alt+m');
+  await expect(f.composer.locator('.conversation-model-slot [role=combobox]')).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  );
+  await page.keyboard.press('Escape');
+  for (const text of ['first', 'second', 'failed']) {
+    await f.input.fill(text);
+    await f.send.click();
+    await expect.poll(() => f.requests.at(-1)?.prompt).toBe(text);
+    f.reply(text === 'failed');
+    await expect(f.input).toBeEditable();
+    await expect(f.input).toHaveValue(text === 'failed' ? text : '');
+  }
+  await f.input.focus();
+  // IME processing can be signaled by the native flag or by the process key alone.
+  for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+    await f.input.dispatchEvent('keydown', { key: 'ArrowUp', altKey: true, ...ime });
+    await expect(f.input).toHaveValue('failed');
+  }
+  await page.keyboard.down('AltRight');
+  for (const [key, text] of [
+    ['ArrowUp', 'second'],
+    ['ArrowUp', 'first'],
+    ['ArrowDown', 'second'],
+    ['ArrowDown', 'second']
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(f.input).toHaveValue(text);
+  }
+  await page.keyboard.up('AltRight');
+  await f.input.fill('edited');
+  await f.input.press('Alt+ArrowUp');
+  await expect(f.input).toHaveValue('second');
+  expect(f.requests).toHaveLength(3);
+});
 
 test('Hosted shared text draft follows navigation and reload until accepted', async ({ page }) => {
   await page.route('**/api/conversation-templates', (route) =>
@@ -2456,7 +2838,9 @@ for (const [width, theme, cached] of [
       const indicator = loading.locator('.mar-busy-indicator');
       if (cached) {
         await expect(page.locator('.composer-input')).toBeEditable();
+        await page.locator('[aria-controls="conversation-aside"]').click();
         await expect(page.locator('.files-drop-target')).toBeDisabled();
+        await page.locator('#conversation-aside .workbench-aside-back').click();
         await expect(loading).toHaveCount(0);
         await expect(page.locator('.composer-working')).toHaveCount(0);
       } else {
@@ -2513,7 +2897,9 @@ for (const [width, theme, cached] of [
       releaseRetry();
     }
     await expect(retry).toHaveCount(0);
+    if (width < 768) await page.locator('[aria-controls="conversation-aside"]').click();
     await expect(page.locator('.files-drop-target')).toBeEnabled();
+    if (width < 768) await page.locator('#conversation-aside .workbench-aside-back').click();
     await expect(page.locator('.composer-input')).not.toHaveAttribute('readonly', '');
     await expect(page.locator('.mar-message')).toHaveCount(0);
     const earlier = scroll.getByRole('status', { name: 'Loading earlier messages…' });

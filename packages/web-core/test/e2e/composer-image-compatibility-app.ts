@@ -16,7 +16,10 @@ const service = createComposerAttachmentService({
     canvas.height = bitmap.height;
     const context = canvas.getContext('2d')!;
     context.drawImage(bitmap, 0, 0);
+    const preview = service.attachments.value[0]?.previewUrl;
+    const previewBlob = preview ? await (await fetch(preview)).blob() : undefined;
     output.value = JSON.stringify({
+      previewMatches: previewBlob?.type === file.type && previewBlob.size === file.size,
       name: file.name,
       mime: file.type,
       width: bitmap.width,

@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lockLaunch } from './launch-lock.mjs';
 
-const inactive = 'The bundled playwright-cli requires an active MAR Browser Use environment.';
+const inactive = 'The bundled playwright-cli requires an active MAR Run.';
 const root = process.env.MAR_PLAYWRIGHT_CLI_ROOT;
 if (!root || !isAbsolute(root) || !/^mpw-[a-f0-9]{32}$/u.test(basename(root))) usageError(inactive);
 const active = join(root, 'active');
@@ -55,7 +55,7 @@ for (let i = 0; i < args.length; i++) {
 }
 // The pinned CLI does not scope its process-wide kill command to the daemon registry.
 if (command === 'kill-all')
-  usageError('kill-all is not available in MAR Browser Use. Use close or close-all instead.');
+  usageError('kill-all is not available in MAR. Use close or close-all instead.');
 
 function usageError(message) {
   console.error(message);
@@ -93,7 +93,9 @@ if (resourceId) {
   env.MAR_PW_SHARED_RESOURCE = resourceId;
   if (sessionFlag) args.splice(args.indexOf(sessionFlag), sessionFlag.includes('=') ? 1 : 2);
 }
-const autoAttach = !!resourceId && !!command &&
+const autoAttach =
+  !!resourceId &&
+  !!command &&
   !['close', 'close-all', 'detach', 'list', 'show', 'delete-data'].includes(command) &&
   !flags.some((arg) => ['--help', '-h', '--version', '-v'].includes(arg));
 if (
@@ -117,11 +119,10 @@ try {
   const preloadArgs = opensSession ? ['--import', preload] : [];
   if (autoAttach)
     preloadArgs.push('--import', new URL('./shared-resource.mjs', import.meta.url).href);
-  const child = spawn(
-    process.execPath,
-    [...preloadArgs, cli, 'cli', ...args],
-    { stdio: opensSession ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit', env }
-  );
+  const child = spawn(process.execPath, [...preloadArgs, cli, 'cli', ...args], {
+    stdio: opensSession ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
+    env
+  });
   let cancelled = false;
   const cancelLaunch = () => {
     if (!cancelled && child.connected) {

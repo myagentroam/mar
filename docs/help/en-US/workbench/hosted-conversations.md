@@ -26,7 +26,7 @@ Chat uses MAR Agent. You can't change the Agent or permission mode, select Skill
 
 **Message attachments are temporary.** They may disappear between messages and do not appear in **Related files**. For later use, upload the file there or ask the Agent to keep the attachment while it is available. Check the list before relying on it. If it is gone, attach it again.
 
-- **Send files with a message.** Use the paperclip, paste files, or drop them into the message box and confirm the upload. In an existing conversation, selecting or pasting files starts the upload immediately. Attach up to 32 files per message. Compress folders first. Wait for uploads to finish; retry or remove individual files that fail.
+- **Send files with a message.** Use the paperclip, paste files, or drop them into the message box and confirm the upload. In an existing conversation, selecting or pasting files starts the upload immediately. Attach up to 32 files per message. Compress folders first. Select an image thumbnail to enlarge it. Wait for uploads to finish; retry or remove individual files that fail.
 - **Queue a message.** When the chat is busy, press `Enter` on desktop or tap **Send**. Hover over the message or **Steer** to see the source and time it entered the queue. Webhooks show a short commit ID or request number only when event context is enabled and the details are available. You can edit or delete messages above the input box, or select a drag handle to reorder them. **Steer** gives a message priority and may interrupt the current task. If a message fails to start, check it and select **Steer** to retry. There is no automatic retry. Check the chat before resending after a node restart, as the queue may be lost.
 - **Add instructions during a task.** If supported, press `Ctrl+Enter` on desktop or slide up from **Send** and release on mobile. Your instructions appear as a separate message and may take effect after the current reply and tool calls finish. If the Agent can't accept them directly, or you change settings such as the model, sending may stop the current task first.
 - **Stop a task.** Select **Stop** or press `Esc` in the message box. You can stop during preparation as soon as the control is available. If the message hasn't been accepted, the draft stays in place. Wait for the task to stop before sending again. Stopping pauses the queue. A new message or external event, including a Webhook, gets priority once the task stops. The original queue resumes only if the new input starts successfully. You can also select **Steer** on a waiting message.
@@ -62,11 +62,13 @@ Use the split-pane button beside the chat title to open **Related files**. On a 
 
 Expand a folder and select **Load more** to see the next page. If loading fails, select **Retry** under that folder.
 
-If a new file is missing, select **Refresh files** beside **Related files**. Expanded folders stay open.
+If a new file is missing, open **Related files** and select **Refresh files** to the right of the upload area. Expanded folders stay open.
 
 **Deletion can’t be undone.** Select the delete button beside a file or folder. Check the folder path before confirming. Deleting a folder removes it and everything inside it, including collapsed subfolders and files you haven’t loaded. If the Agent is writing files, wait for it to finish. If deletion fails or the result is unclear, refresh **Related files** and check before retrying. If the original path was already in use during recovery, look for a folder starting with `recovered-` in the same parent folder and check it for your original files.
 
 ### Preview an HTML page
+
+Before opening a page, you can ask the Agent to test its buttons or take a mobile screenshot. If Playwright is available, the Agent can run the page in an isolated browser under the chat’s network rules. It can’t use your Workspace browser sign-ins. If the check can’t run, you can still preview the file yourself.
 
 Only preview trusted files. Scripts run inside the page. Click an `.html` or `.htm` file link in a reply to preview it under its page title, or its filename if untitled. Another HTML file replaces the current preview and discards unsaved input. Close the tab to return to Related files.
 
@@ -92,7 +94,7 @@ Switching doesn't move your conversation or change the environment preference fo
 
 **Work content can enter the chat history and be sent to the selected model.** Choose a conversation whose environment and model you trust. The assistant can read work sessions you can access and approve or reject requests from work you initiated. Approval may start an operation immediately.
 
-1. Open **… → Set as Personal Agent** and confirm. Your account has one assistant above Projects. Choosing a different chat restores the previous one to a regular chat without deleting it.
+1. Open **… → Set as Personal Agent** and confirm. If the chat has a system-generated title, it changes to **MAR Assistant**. You can rename the chat at any time. Removing or re-enabling the assistant keeps your custom title. Your account has one assistant above Projects. Choosing a different chat restores the previous one to a regular chat without deleting it.
 2. Ask, for example, “Which sessions in the development workspace are waiting for approval?” If the assistant asks you to confirm, review the operation first. If the outcome is unclear, check the work session before asking again. Scheduled runs can query work but cannot decide approvals.
 3. Select **… → Remove Personal Agent** to return to a regular chat, even if the assistant is listed as **Unavailable**. This does not undo completed actions. After a role change, wait for the current reply to finish before sending another message.
 
@@ -171,7 +173,7 @@ A project is a private group that syncs across your devices. Conversations in it
 
 When no chat is selected, the most recently active chat opens. Opening a chat in a project expands **Projects** and the project itself. Opening an ungrouped chat expands **Chats**. Reloading the page reveals the current chat’s group again without restoring which groups you manually expanded or collapsed.
 
-Projects appear above chats outside projects. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned chats appear in order of most recent activity. Sending a message or receiving a reply can move a chat up. Unpinned projects remain in creation order, newest first.
+Projects appear above chats outside projects. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned chats appear in order of most recent activity. Hover over the elapsed time next to a title to see the exact date and time. Sending a message or receiving a reply can move a chat up. Unpinned projects remain in creation order, newest first.
 
 To reorder pins, clear the search field. On desktop, drag a pinned project above or below another pinned project and release when the insertion line appears. You can reorder pinned chats the same way within one project or within the ungrouped list. Dropping a chat on a project name moves it into that project. You can also choose **… → Move up** or **Move down**.
 

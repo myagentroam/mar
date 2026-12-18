@@ -1,6 +1,6 @@
 ---
 title: Sending and Queuing Messages
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-18
 ---
 
 <a id="messages-and-composer"></a>
@@ -33,7 +33,7 @@ When you return to a cached Workspace session, you can type or send as soon as i
 
 For `SESSION_INVALID`, refresh and reselect an available model before retrying.
 
-- In a personal Node session, press `Alt+↑/↓` (`Option+↑/↓` on macOS) in the message field to browse message bodies successfully sent in this browser. Up to 30 are kept and expire after 30 days without use. Recalling one replaces the current body without sending or restoring the replaced draft; current attachments, references, and skill tags remain. Signing out clears this local history.
+- In a chat or a session on your personal Node, press `Alt+↑/↓` (either Alt key, or `Option+↑/↓` on macOS) to browse text you successfully sent from this browser in that chat or session. Up to 30 messages are kept and expire after 30 days without use. Recalling one replaces the current body without sending or restoring the replaced draft; current attachments, references, and skill tags remain. Signing out clears this local history.
 - If a single paste contains at least 3,000 characters, Composer adds the text as a TXT attachment and leaves the message body unchanged. Remove the attachment if you do not need it. Shorter text is inserted as plain text. Press `Ctrl/Command+Z` to undo that insertion in one step.
 - On desktop, focus the message field in **Work** or **Chat** and press `Ctrl+Alt+V` to attach clipboard text as a TXT file, even if it has fewer than 3,000 characters. This keeps your message and selection intact and does not send the message. Allow clipboard access if your browser prompts you.
 - In a regular Workspace, the body and unsent attachments in each Composer pane are retained when switching sessions. Main and Aside, and different Workspaces, remain separate. Attachments are kept in the current page's memory; after a refresh or leaving the page, add them again. Completed uploads that have not been sent remain for one hour.

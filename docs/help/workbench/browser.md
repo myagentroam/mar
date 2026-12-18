@@ -1,6 +1,6 @@
 ---
 title: 使用工作区浏览器
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-18
 ---
 
 <a id="使用-workspace-浏览器"></a>
@@ -11,9 +11,9 @@ lastUpdated: 2026-12-12
 
 ## 让 MAR Agent 使用浏览器
 
-「设置 → 浏览器」中的 **Browser Use** 默认开启，允许 MAR Agent 使用当前工作区的共享浏览器及其中的登录状态。普通网页检查通常使用节点上不含你登录态的隔离 Chromium。Agent 需要你登录时，请在 MAR 浏览器中亲自操作，确认页面后再让 Agent 继续；关闭 Browser Use 会撤销 Agent 对浏览器的访问，但不关闭网页。
+「设置 → 浏览器」中的 **Browser Use** 默认开启，允许 MAR Agent 使用当前工作区的共享浏览器，包括已打开的网页和登录状态。需要登录时，请在 MAR 浏览器中亲自登录，再让 Agent 继续。你可以与 Agent 同时操作同一网页；Agent 操作时会短暂显示提示，不会锁住页面。
 
-需要你登录时，请在 MAR 浏览器中完成登录再让 Agent 继续。你也可以与 Agent 同时操作同一网页；Agent 操作时会短暂显示提示，不会锁住页面。
+关闭 Browser Use 会撤销 Agent 对共享浏览器的访问，但不会关闭网页。MAR Agent 仍可用 Playwright 在独立的 Chromium 中测试网页，不会沿用共享浏览器的登录状态。
 
 ## 浏览网页
 
