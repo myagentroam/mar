@@ -54,17 +54,19 @@ describe('GitExecutionService real Git integration', () => {
           sshCredential('hosted', ssh, key.privateKey, key.passphrase)
         );
         const workspaceDirectory = join(root, 'template');
+        const sandboxHomeDirectory = join(root, 'sandbox-home');
         const filesDirectory = join(root, 'files');
-        const workDirectory = join(root, 'work');
+        const scratchDirectory = join(root, 'scratch');
         const temporaryDirectoryPath = join(root, 'tmp');
         for (const directory of [
           workspaceDirectory,
+          sandboxHomeDirectory,
           filesDirectory,
-          workDirectory,
+          scratchDirectory,
           temporaryDirectoryPath
         ])
           await mkdir(directory);
-        for (const name of ['files', 'work']) await mkdir(join(workspaceDirectory, name));
+        for (const name of ['files', 'scratch']) await mkdir(join(workspaceDirectory, name));
         if (!https.certificateAuthority) throw new Error('Missing test CA');
         await copyFile(https.certificateAuthority, join(filesDirectory, 'ca.pem'));
         const run = async (
@@ -75,8 +77,9 @@ describe('GitExecutionService real Git integration', () => {
           const executor = new BubblewrapSandboxExecutor({
             profile: conversationSandboxProfile({
               workspaceDirectory,
+              sandboxHomeDirectory,
               filesDirectory,
-              workDirectory,
+              scratchDirectory,
               temporaryDirectory: temporaryDirectoryPath,
               networkMode,
               mountedCommands: [git.profile]
@@ -98,7 +101,7 @@ describe('GitExecutionService real Git integration', () => {
           return { code, errors };
         };
         const environment = { DEMO: 'personal', GIT_SSL_CAINFO: '/workspace/files/ca.pem' };
-        const fetchOrigin = 'git -C /workspace/work/two fetch origin';
+        const fetchOrigin = 'git -C /workspace/scratch/two fetch origin';
         const git = await acquireSandboxGit(12, config, environment, root);
         try {
           assertNoSecretInEnvironment(git.environment, [secret, key.privateKey, key.passphrase!]);
@@ -106,8 +109,8 @@ describe('GitExecutionService real Git integration', () => {
             git,
             'UNRESTRICTED',
             `test "$DEMO" = personal
-          git clone ${httpsRemote} /workspace/work/one
-          git clone ${sshRemote} /workspace/work/two
+          git clone ${httpsRemote} /workspace/scratch/one
+          git clone ${sshRemote} /workspace/scratch/two
           ${fetchOrigin}`
           );
           expect(online.code, online.errors).toBe(0);
@@ -119,8 +122,8 @@ describe('GitExecutionService real Git integration', () => {
           const offline = await run(
             git,
             'NONE',
-            `test "$(git -C /workspace/work/one config user.name)" = 'Hosted Fixture'
-          test "$(git -C /workspace/work/two config user.email)" = hosted@example.invalid`
+            `test "$(git -C /workspace/scratch/one config user.name)" = 'Hosted Fixture'
+          test "$(git -C /workspace/scratch/two config user.email)" = hosted@example.invalid`
           );
           expect(offline.code, offline.errors).toBe(0);
         } finally {

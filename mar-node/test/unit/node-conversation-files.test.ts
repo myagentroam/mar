@@ -2281,7 +2281,7 @@ async function fileFixture(
   const templateDirectory = store.templateVersionDirectory(storageKey);
   await import('node:fs/promises').then(({ mkdir }) =>
     Promise.all(
-      ['content', 'content/files', 'content/work'].map((relativePath) =>
+      ['content', 'content/files', 'content/scratch'].map((relativePath) =>
         mkdir(join(templateDirectory, relativePath), { recursive: true })
       )
     )

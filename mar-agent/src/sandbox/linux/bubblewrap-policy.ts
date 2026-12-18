@@ -217,7 +217,7 @@ function compileArguments(
         ]
       : []),
     // A read-only leaf bind alone leaves its tmpfs parents writable. Isolate and
-    // seal this runtime tree without remounting the workspace or temporary HOME.
+    // seal this runtime tree without remounting the workspace or HOME.
     ...(profile.runtime ? ['--tmpfs', '/runtime/' + profile.runtime.name] : []),
     ...sandboxDirectoryArguments(runtimeMounts),
     ...runtimeMounts.flatMap((mount) => ['--ro-bind', mount.source, mount.destination]),
@@ -230,12 +230,14 @@ function compileArguments(
     '--tmpfs',
     '/run'
   ];
-  for (const mount of mounts)
+  for (const mount of mounts) {
     args.push(
       mount.access === 'READ_WRITE' ? '--bind' : '--ro-bind',
       mount.source,
       mount.destination
     );
+    if (mount.destination === '/home/mar') args.push('--tmpfs', '/home/mar/.mar');
+  }
   if (profile.runtime) args.push('--remount-ro', '/runtime/' + profile.runtime.name);
   for (const [key, value] of Object.entries(env)) args.push('--setenv', key, value);
   args.push('--seccomp', '4', '--chdir', cwd);
@@ -299,6 +301,8 @@ function validateProfile(profile: BubblewrapSandboxExecutorOptions['profile']): 
     (profile.networkMode !== undefined &&
       profile.networkMode !== 'NONE' &&
       profile.networkMode !== 'UNRESTRICTED') ||
+    (profile.persistentHomeDirectory !== undefined &&
+      typeof profile.persistentHomeDirectory !== 'string') ||
     (profile.mounts !== undefined && !Array.isArray(profile.mounts))
   )
     throw policyInvalid();

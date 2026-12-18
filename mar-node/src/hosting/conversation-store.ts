@@ -42,7 +42,7 @@ interface ConversationStoreOptions {
 export interface ConversationScratch {
   readonly root: string;
   readonly temporaryDirectory: string;
-  readonly workDirectory: string;
+  readonly scratchDirectory: string;
 }
 
 export interface ConversationPaths {
@@ -51,6 +51,7 @@ export interface ConversationPaths {
   readonly manifestPath: string;
   readonly homeDirectory: string;
   readonly dataDirectory: string;
+  readonly sandboxHomeDirectory: string;
   readonly filesDirectory: string;
   readonly temporaryRootDirectory: string;
   readonly runtimeDirectory: string;
@@ -321,9 +322,9 @@ export class ConversationStore {
     const root = await this.prepareTemporaryDirectory(owner);
     const tmp = join(root, 'tmp');
     await this.ensureDirectory(tmp, root);
-    const workDirectory = join(root, 'work');
-    await this.ensureDirectory(workDirectory, root);
-    return { root, workDirectory, temporaryDirectory: tmp };
+    const scratchDirectory = join(root, 'scratch');
+    await this.ensureDirectory(scratchDirectory, root);
+    return { root, scratchDirectory, temporaryDirectory: tmp };
   }
 
   /** Ordered delivery makes the latest pending binding sufficient, even behind unrelated changes. */
@@ -1473,6 +1474,7 @@ export class ConversationStore {
       paths.manifestDirectory,
       paths.homeDirectory,
       paths.dataDirectory,
+      paths.sandboxHomeDirectory,
       paths.filesDirectory,
       paths.temporaryRootDirectory,
       paths.runtimeDirectory,
@@ -1497,11 +1499,16 @@ export class ConversationStore {
       paths.manifestDirectory,
       paths.homeDirectory,
       paths.dataDirectory,
+      paths.sandboxHomeDirectory,
       paths.filesDirectory,
       paths.temporaryRootDirectory,
       paths.runtimeDirectory,
       paths.templateBindingDirectory
     ]) {
+      if (upgrading && directory === paths.sandboxHomeDirectory) {
+        await this.ensureDirectory(directory, root);
+        continue;
+      }
       if (upgrading && directory === paths.filesDirectory)
         await upgradeConversationFiles(paths.dataDirectory, paths.filesDirectory);
       const directoryMetadata = await lstat(directory).catch(() => {
@@ -1859,6 +1866,7 @@ function conversationPaths(conversationDirectory: string): ConversationPaths {
     manifestPath: join(manifestDirectory, 'conversation.json'),
     homeDirectory: join(conversationDirectory, 'home'),
     dataDirectory,
+    sandboxHomeDirectory: join(dataDirectory, 'sandbox-home'),
     filesDirectory: join(dataDirectory, 'files'),
     temporaryRootDirectory: join(dataDirectory, 'tmp'),
     runtimeDirectory,

@@ -213,17 +213,19 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
       const workspaceDirectory = join(root, 'workspace');
       const profile = {
         workspaceDirectory,
+        sandboxHomeDirectory: join(root, 'sandbox-home'),
         filesDirectory: join(root, 'files'),
-        workDirectory: join(root, 'work'),
+        scratchDirectory: join(root, 'scratch'),
         temporaryDirectory: join(root, 'tmp'),
         networkMode: 'NONE' as const
       };
       await Promise.all(
         [
           join(workspaceDirectory, 'files'),
-          join(workspaceDirectory, 'work'),
+          join(workspaceDirectory, 'scratch'),
+          profile.sandboxHomeDirectory,
           profile.filesDirectory,
-          profile.workDirectory,
+          profile.scratchDirectory,
           profile.temporaryDirectory
         ].map((dir) => mkdir(dir, { recursive: true }))
       );

@@ -70,6 +70,16 @@ export async function resolveMounts(
       throw policyInvalid();
     mounts.push({ source, destination, access: 'READ_ONLY' });
   }
+  if (profile.persistentHomeDirectory !== undefined) {
+    const source = await secureDirectory(profile.persistentHomeDirectory);
+    // Never follow a persisted link when masking the reserved image namespace.
+    const reserved = await lstat(join(source, '.mar')).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw policyInvalid(error);
+      return undefined;
+    });
+    if (reserved && !reserved.isDirectory()) throw policyInvalid();
+    mounts.push({ source, destination: '/home/mar', access: 'READ_WRITE' });
+  }
   if (profile.temporaryDirectory?.kind === 'MOUNT')
     mounts.push({
       source: await secureDirectory(profile.temporaryDirectory.source),
@@ -86,10 +96,19 @@ export async function resolveMounts(
           : undefined;
       if (parent !== undefined) {
         const child = parent === mount ? other : mount;
-        if (parent.access !== 'READ_ONLY' || child.access !== 'READ_WRITE') throw policyInvalid();
+        if (parent.destination === '/home/mar') {
+          if (!generatedImagesSandboxPath(child.destination) || child.access !== 'READ_ONLY')
+            throw policyInvalid();
+        } else if (parent.access !== 'READ_ONLY' || child.access !== 'READ_WRITE')
+          throw policyInvalid();
       }
       if (mount.source === other.source) {
-        if (mount.access !== other.access) throw policyInvalid();
+        if (
+          mount.access !== other.access ||
+          mount.destination === '/home/mar' ||
+          other.destination === '/home/mar'
+        )
+          throw policyInvalid();
         continue;
       }
       if (within(mount.source, other.source) || within(other.source, mount.source))
@@ -211,7 +230,8 @@ async function prepareNestedMountDestinations(mounts: readonly SandboxMount[]): 
       .slice(0, index)
       .filter((candidate) => withinSandboxPath(candidate.destination, mount.destination))
       .sort((left, right) => right.destination.length - left.destination.length)[0];
-    if (parent === undefined) continue;
+    // Image destinations are created on a fresh tmpfs, never in persisted user data.
+    if (parent === undefined || parent.destination === '/home/mar') continue;
     const suffix = relative(parent.destination, mount.destination).split(sep).filter(Boolean);
     const target = join(parent.source, ...suffix);
     try {

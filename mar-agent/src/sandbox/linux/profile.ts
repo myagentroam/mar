@@ -32,6 +32,8 @@ export interface BubblewrapSandboxProfile {
   readonly maxMemoryBytes?: number;
   readonly networkMode?: LinuxSandboxNetworkMode;
   readonly mounts?: readonly LinuxSandboxMount[];
+  /** An isolated, Host-owned directory for /home/mar. The reserved .mar subtree stays ephemeral. */
+  readonly persistentHomeDirectory?: string;
   readonly temporaryDirectory?: LinuxSandboxTemporaryDirectory;
   readonly workingDirectory?: LinuxSandboxWorkingDirectory;
 }

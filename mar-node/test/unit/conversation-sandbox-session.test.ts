@@ -19,8 +19,9 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-resident-'));
     const workspaceDirectory = join(root, 'workspace');
+    const sandboxHomeDirectory = join(root, 'sandbox-home');
     const filesDirectory = join(root, 'files');
-    const workDirectory = join(root, 'work');
+    const scratchDirectory = join(root, 'scratch');
     const temporaryDirectory = join(root, 'tmp');
     const model: MarAgentRuntimeModelConfiguration = {
       id: 'm',
@@ -43,8 +44,9 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
       new BubblewrapSandboxExecutor({
         profile: conversationSandboxProfile({
           workspaceDirectory,
+          sandboxHomeDirectory,
           filesDirectory,
-          workDirectory,
+          scratchDirectory,
           temporaryDirectory,
           networkMode,
           maxMemoryBytes,
@@ -77,7 +79,7 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
                   ? 'kill -0 $(cat "$HOME/owner") && echo "same-namespace-$ROUND"'
                   : turn === 4
                     ? 'cat "$HOME/reply"'
-                    : 'test ! -e "$HOME/owner" && echo "clean-$ROUND"';
+                    : 'test "$(cat "$HOME/reply")" = persisted-seen-stdin && echo "restored-$ROUND"';
             yield {
               type: 'client_tool.call',
               callId: 'call-' + turn,
@@ -95,9 +97,10 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
     try {
       for (const dir of [
         join(workspaceDirectory, 'files'),
-        join(workspaceDirectory, 'work'),
+        join(workspaceDirectory, 'scratch'),
+        sandboxHomeDirectory,
         filesDirectory,
-        workDirectory,
+        scratchDirectory,
         temporaryDirectory
       ])
         await mkdir(dir, { recursive: true });
@@ -155,7 +158,7 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
       await run(sandbox(), true);
       await runtime.history({ ...base, sessionId });
       await vi.advanceTimersByTimeAsync(60000);
-      expect(await run()).toContain('clean-5');
+      expect(await run()).toContain('restored-5');
       expect(starts).toHaveBeenCalledTimes(2);
       await run(sandbox('UNRESTRICTED'));
       expect(starts).toHaveBeenCalledTimes(3);
@@ -179,8 +182,9 @@ function sandboxFixture() {
   const policy = new BubblewrapSandboxExecutor({
     profile: conversationSandboxProfile({
       workspaceDirectory: '/workspace',
+      sandboxHomeDirectory: '/sandbox-home',
       filesDirectory: '/files',
-      workDirectory: '/work',
+      scratchDirectory: '/scratch',
       temporaryDirectory: '/tmp',
       networkMode: 'NONE',
       bundled: { commands: [], mounts: [], environment: {} }

@@ -43,6 +43,55 @@ afterEach(async () => {
 
 describe('Linux Bubblewrap sandbox executor', () => {
   itRealSandbox(
+    'persists only the selected home across sandbox restarts and protects image mounts',
+    async () => {
+      const fixture = await sandboxFixture('persistent-home');
+      const home = join(fixture.root, 'sandbox-home');
+      await mkdir(home);
+      await writeFile(join(fixture.generatedImagesDirectory, 'sample'), 'image');
+      const executor = new BubblewrapSandboxExecutor({
+        profile: {
+          policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
+          persistentHomeDirectory: home,
+          mounts: [
+            {
+              source: fixture.generatedImagesDirectory,
+              destination: fixture.generatedImagesLogicalPath,
+              access: 'READ_ONLY'
+            }
+          ]
+        }
+      });
+      const run = async (command: string) => {
+        const child = await executor.spawn({
+          command,
+          shell: '/bin/sh',
+          cwd: '/',
+          environment: {},
+          detached: true
+        });
+        child.stdin.end();
+        child.stdout.resume();
+        child.stderr.resume();
+        return new Promise((resolve) => child.once('close', resolve));
+      };
+      expect(await run('echo saved > "$HOME/config" && touch "$HOME/.mar/transient"')).toBe(0);
+      expect(
+        await run(
+          'test "$(cat ~/config)" = saved && test ! -e ~/.mar/transient && test "$(cat ' +
+            fixture.generatedImagesLogicalPath +
+            '/sample)" = image && ! touch ' +
+            fixture.generatedImagesLogicalPath +
+            '/other'
+        )
+      ).toBe(0);
+      await rm(join(home, '.mar'), { recursive: true, force: true });
+      await symlink(fixture.homeDirectory, join(home, '.mar'));
+      await expect(run('true')).rejects.toMatchObject({ code: 'SANDBOX_POLICY_INVALID' });
+    }
+  );
+
+  itRealSandbox(
     'samples a mounted WebM using only the managed decoder and logical inbox',
     async () => {
       const fixture = await sandboxFixture('media');

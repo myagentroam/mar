@@ -462,11 +462,14 @@ describe('Node hosted conversation runtime', () => {
     expect(created.homeDirectory).toMatch(/\/home$/u);
     expect(created.workspaceDirectory).toMatch(/\/content$/u);
     const environment = created.systemInstruction;
-    expect(environment).toMatch(/Sandboxed.*Host mounts.*file access/i);
-    expect(environment).toMatch(/read-only template.*administrator republication/i);
-    expect(environment).toMatch(/\/workspace\/files.*persistent files.*deliverables/);
-    expect(environment).toMatch(/HOME and shell state reset between processes/);
-    expect(environment).toMatch(/\/tmp.*persist across turns.*cleared/);
+    expect(environment).toMatch(/isolated OS sandbox.*Host mounts.*file access/i);
+    expect(environment).toMatch(/read-only.*administrator republication/i);
+    expect(environment).toMatch(
+      /\/workspace\/files.*persistent user files.*projects.*deliverables/
+    );
+    expect(environment).toContain('Each command starts a new shell');
+    expect(environment).toMatch(/\$HOME.*persist across sandbox restarts/);
+    expect(environment).toMatch(/\/tmp.*\/workspace\/scratch.*across turns.*cleared/);
     expect(environment).not.toMatch(/PowerPoint|LibreOffice|PPT|PDF|Word|generated_images/);
     expect(environment).toContain('/workspace/files/AGENTS.md');
     expect(environment).toMatch(/lasting user preferences.*terminology.*workflows/);
@@ -478,7 +481,7 @@ describe('Node hosted conversation runtime', () => {
       /current files.*\[name\]\(\/workspace\/files\/path\).*Revise in place/
     );
     expect(environment).toContain(
-      '/home/template source/version-1/工作区/files and /home/template source/version-1/工作区/work share the writable overlays.'
+      '/home/template source/version-1/工作区/files and /home/template source/version-1/工作区/scratch share the writable overlays.'
     );
     expect(environment).toContain('Network access is disabled');
     expect(created.systemInstruction).not.toContain('Version one instruction.');
@@ -492,7 +495,7 @@ describe('Node hosted conversation runtime', () => {
       expect.arrayContaining([
         expect.objectContaining({ logicalPath: '/workspace', writable: false }),
         expect.objectContaining({ logicalPath: '/workspace/files', writable: true }),
-        expect.objectContaining({ logicalPath: '/workspace/work', writable: true }),
+        expect.objectContaining({ logicalPath: '/workspace/scratch', writable: true }),
         expect.objectContaining({
           logicalPath: '/home/template source/version-1/工作区',
           writable: false
@@ -502,7 +505,7 @@ describe('Node hosted conversation runtime', () => {
           writable: true
         }),
         expect.objectContaining({
-          logicalPath: '/home/template source/version-1/工作区/work',
+          logicalPath: '/home/template source/version-1/工作区/scratch',
           writable: true
         })
       ])
@@ -717,7 +720,8 @@ describe('Node hosted conversation runtime', () => {
           workspaceDirectory: expect.stringMatching(/\/content$/u),
           sourceWorkspacePath: expect.stringMatching(/^\/home\/template source\//u),
           filesDirectory: expect.stringMatching(/\/data\/files$/u),
-          workDirectory: expect.stringMatching(/\/work$/u),
+          sandboxHomeDirectory: expect.stringMatching(/\/data\/sandbox-home$/u),
+          scratchDirectory: expect.stringMatching(/\/scratch$/u),
           networkMode: expected.networkMode
         })
       );

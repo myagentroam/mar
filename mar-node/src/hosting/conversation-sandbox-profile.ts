@@ -31,8 +31,8 @@ export function conversationSandboxProfile(
       access: 'READ_WRITE'
     },
     {
-      source: input.workDirectory,
-      destination: '/workspace/work',
+      source: input.scratchDirectory,
+      destination: '/workspace/scratch',
       access: 'READ_WRITE'
     }
   ];
@@ -72,8 +72,8 @@ export function conversationSandboxProfile(
         access: 'READ_WRITE'
       },
       {
-        source: input.workDirectory,
-        destination: posix.join(input.sourceWorkspacePath, 'work'),
+        source: input.scratchDirectory,
+        destination: posix.join(input.sourceWorkspacePath, 'scratch'),
         access: 'READ_WRITE'
       }
     );
@@ -93,6 +93,8 @@ export function conversationSandboxProfile(
       ? { runtime: input.packageRuntime }
       : {}),
     mounts,
+    // Only the conversation's data subtree may back HOME, never the SDK session store.
+    persistentHomeDirectory: input.sandboxHomeDirectory,
     temporaryDirectory: {
       kind: 'MOUNT',
       source: input.temporaryDirectory

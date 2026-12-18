@@ -114,12 +114,12 @@ export function parseTemplateVersionManifest(input: unknown): ParsedTemplateVers
   if (
     new Set(directories).size !== directories.length ||
     directories.includes('files') ||
-    directories.includes('work')
+    directories.includes('scratch')
   )
     throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
   const entries = input['entries'].map(manifestEntry);
   if (
-    entries.some((entry) => entry.relativePath === 'files' || entry.relativePath === 'work') ||
+    entries.some((entry) => entry.relativePath === 'files' || entry.relativePath === 'scratch') ||
     new Set(entries.map((entry) => entry.relativePath)).size !== entries.length
   )
     throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');

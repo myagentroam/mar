@@ -61,12 +61,12 @@ export async function startResponsesServer(
     `case "$address_limit" in unlimited) ;; *[!0-9]*|'') exit 73 ;; *) test "$address_limit" -ge 4194304 ;; esac && ` +
     `printf 'alias output\\n' > ${sourceOutput} && ` +
     `printf 'tmp-state' > /tmp/progress.txt && ` +
-    `printf 'first-run-progress\\n' > /workspace/work/progress.txt && ` +
+    `printf 'first-run-progress\\n' > /workspace/scratch/progress.txt && ` +
     `printf 'HOSTED_SANDBOX_HOME=%s\\nSDK_SESSION_HOME_MARKER=hidden\\n' "$HOME" && ` +
     `printf 'HOSTED_ALIAS_GUIDE=%s\\n' "$(cat ${sourceGuide})" && ` +
     `printf 'HOSTED_TEMPLATE_TOOL=%s\\n' "$(${sourceTool})" && ` +
     `printf 'HOSTED_ADDRESS_LIMIT=%s\\n' "$address_limit" && ` +
-    `printf 'ephemeral\\n' > "$HOME/sandbox-write-marker.txt"`;
+    `printf 'saved\\n' > "$HOME/sandbox-write-marker.txt"`;
   const handler: import('node:http').RequestListener = (request, response) => {
     let body = '';
     request.setEncoding('utf8');
@@ -105,7 +105,7 @@ export async function startResponsesServer(
       const outputWorkResumeCommand =
         `test -z "$HOSTED_PERSONAL" && ` +
         `test "$(cat /tmp/progress.txt)" = 'tmp-state' && ` +
-        `test "$(cat /workspace/work/progress.txt)" = 'first-run-progress' && ` +
+        `test "$(cat /workspace/scratch/progress.txt)" = 'first-run-progress' && ` +
         `node /connectors/media-tools/skills/tts/scripts/mar-voice-tts.mjs --list-voices | grep -q '"defaultVoice":"cedar"' && ` +
         `node --input-type=module -e ${checkBinding} && ` +
         `printf 'HOSTED_OUTPUT_WORK_RESUME=ok\\n'`;

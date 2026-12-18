@@ -278,7 +278,7 @@ export async function seedVersion(
   const directory = fixture.store.templateVersionDirectory(storageKey);
   const contentDirectory = join(directory, 'content');
   await Promise.all(
-    ['content', 'content/files', 'content/work'].map((relativePath) =>
+    ['content', 'content/files', 'content/scratch'].map((relativePath) =>
       mkdir(join(directory, relativePath), { recursive: true })
     )
   );
@@ -334,7 +334,7 @@ export async function seedVersion(
   await writeFile(join(directory, 'manifest.json'), manifestJson);
   await chmod(contentFile, 0o444);
   await Promise.all(
-    ['content/files', 'content/work', 'content'].map((relativePath) =>
+    ['content/files', 'content/scratch', 'content'].map((relativePath) =>
       chmod(join(directory, relativePath), 0o555)
     )
   );

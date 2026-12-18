@@ -1974,7 +1974,16 @@ describe('Node hosted conversation watch', () => {
       'only when rules change',
       'Never log messages',
       'current files',
-      '/workspace/work',
+      'isolated OS sandbox',
+      'The /workspace root and template files are read-only',
+      '/workspace/scratch: temporary scripts',
+      'edit the copy',
+      '/workspace/files: persistent user files, projects',
+      'In the shell, ~ and $HOME both refer to /home/mar',
+      'writable home directory',
+      'persist across sandbox restarts',
+      '15-minute idle timer',
+      'background output do not',
       '/tmp/attachments',
       '/workspace/files/AGENTS.md',
       'Revise in place unless variants are requested',
@@ -3749,7 +3758,7 @@ async function seedUpgradeVersion(
   const storageKey = 'template_version_2';
   const directory = store.templateVersionDirectory(storageKey);
   await Promise.all(
-    ['content', 'content/files', 'content/work'].map((relativePath) =>
+    ['content', 'content/files', 'content/scratch'].map((relativePath) =>
       mkdir(join(directory, relativePath), { recursive: true })
     )
   );
@@ -3812,7 +3821,7 @@ async function seedVersion(database: NodeDatabase, store: ConversationStore) {
   const storageKey = 'template_version_1';
   const directory = store.templateVersionDirectory(storageKey);
   await Promise.all(
-    ['content', 'content/files', 'content/work'].map((relativePath) =>
+    ['content', 'content/files', 'content/scratch'].map((relativePath) =>
       mkdir(join(directory, relativePath), { recursive: true })
     )
   );

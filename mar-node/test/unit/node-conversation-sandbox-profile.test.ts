@@ -13,8 +13,9 @@ describe('hosted conversation sandbox profile', () => {
     };
     const input = {
       workspaceDirectory: '/var/template',
+      sandboxHomeDirectory: '/var/sandbox-home',
       filesDirectory: '/var/files',
-      workDirectory: '/var/work',
+      scratchDirectory: '/var/scratch',
       temporaryDirectory: '/var/temp',
       networkMode: 'NONE' as const,
       packageRuntime
@@ -38,8 +39,9 @@ describe('hosted conversation sandbox profile', () => {
       conversationSandboxProfile({
         workspaceDirectory: '/var/lib/mar/template',
         sourceWorkspacePath: '/home/templates/project',
+        sandboxHomeDirectory: '/var/sandbox-home',
         filesDirectory: '/var/lib/mar/conversation/files',
-        workDirectory: '/var/lib/mar/conversation/work',
+        scratchDirectory: '/var/lib/mar/conversation/scratch',
         connectorMounts: [
           {
             logicalPath: '/connectors/custom-office',
@@ -54,6 +56,7 @@ describe('hosted conversation sandbox profile', () => {
         networkMode: 'NONE'
       })
     ).toEqual({
+      persistentHomeDirectory: '/var/sandbox-home',
       policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
       maxMemoryBytes: 1024 ** 3,
       networkMode: 'NONE',
@@ -78,8 +81,8 @@ describe('hosted conversation sandbox profile', () => {
           access: 'READ_WRITE'
         },
         {
-          source: '/var/lib/mar/conversation/work',
-          destination: '/home/templates/project/work',
+          source: '/var/lib/mar/conversation/scratch',
+          destination: '/home/templates/project/scratch',
           access: 'READ_WRITE'
         },
         {
@@ -93,8 +96,8 @@ describe('hosted conversation sandbox profile', () => {
           access: 'READ_WRITE'
         },
         {
-          source: '/var/lib/mar/conversation/work',
-          destination: '/workspace/work',
+          source: '/var/lib/mar/conversation/scratch',
+          destination: '/workspace/scratch',
           access: 'READ_WRITE'
         },
         {
@@ -115,8 +118,9 @@ describe('hosted conversation sandbox profile', () => {
     expect(
       conversationSandboxProfile({
         workspaceDirectory: '/var/lib/mar/template',
+        sandboxHomeDirectory: '/var/sandbox-home',
         filesDirectory: '/var/lib/mar/conversation/files',
-        workDirectory: '/var/lib/mar/conversation/work',
+        scratchDirectory: '/var/lib/mar/conversation/scratch',
         temporaryDirectory: '/var/tmp/mar-conversation',
         networkMode: 'UNRESTRICTED'
       })
@@ -125,15 +129,16 @@ describe('hosted conversation sandbox profile', () => {
       mounts: [
         { destination: '/workspace', access: 'READ_ONLY' },
         { destination: '/workspace/files', access: 'READ_WRITE' },
-        { destination: '/workspace/work', access: 'READ_WRITE' }
+        { destination: '/workspace/scratch', access: 'READ_WRITE' }
       ]
     });
 
     expect(() =>
       conversationSandboxProfile({
         workspaceDirectory: '/var/lib/mar/template',
+        sandboxHomeDirectory: '/var/sandbox-home',
         filesDirectory: '/var/lib/mar/conversation/files',
-        workDirectory: '/var/lib/mar/conversation/work',
+        scratchDirectory: '/var/lib/mar/conversation/scratch',
         connectorMounts: [
           {
             logicalPath: '/connectors/custom-office',

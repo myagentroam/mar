@@ -111,7 +111,29 @@ export class ConversationTemplateNodeService {
     })) {
       if (registeredStorageKeys.has(entry.name)) {
         if (entry.isDirectory())
-          await upgradeTemplateMounts(this.options.store.templateVersionDirectory(entry.name));
+          await upgradeTemplateMounts(
+            this.options.store.templateVersionDirectory(entry.name),
+            () => {
+              const row = this.options.database.raw
+                .prepare(
+                  'SELECT manifest, manifest_hash FROM conversation_template_versions WHERE storage_key=?'
+                )
+                .get(entry.name) as SqlRow | undefined;
+              if (!row) return undefined;
+              const manifest = stringValue(row, 'manifest');
+              if (templateManifestHash(manifest) !== row['manifest_hash']) return undefined;
+              try {
+                const { directories, entries } = parseTemplateVersionManifest(JSON.parse(manifest));
+                const paths = new Set(directories);
+                for (const entry of entries)
+                  if (!entry.relativePath.includes('/')) paths.add(entry.relativePath);
+                return paths;
+              } catch {
+                // Leave malformed snapshots untouched for normal version verification.
+                return undefined;
+              }
+            }
+          );
         continue;
       }
       await writableRemove(join(this.options.store.templatesVersionsDirectory, entry.name));
@@ -309,7 +331,7 @@ export class ConversationTemplateNodeService {
         await chmod(destination, entry.executable ? 0o555 : 0o444);
       }
       await Promise.all(
-        ['files', 'work'].map((name) =>
+        ['files', 'scratch'].map((name) =>
           mkdir(join(contentDirectory, name), { recursive: true, mode: 0o700 })
         )
       );
@@ -638,7 +660,7 @@ export class ConversationTemplateNodeService {
     )
       throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
     const expected = new Map(manifest.entries.map((entry) => [entry.relativePath, entry]));
-    const expectedDirectories = new Set([...manifest.directories, 'files', 'work']);
+    const expectedDirectories = new Set([...manifest.directories, 'files', 'scratch']);
     const actualDirectories = new Set<string>();
     const actual = await listSnapshotEntries(
       join(root, 'content'),
@@ -755,7 +777,7 @@ async function walkWorkspace(
   )) {
     const childPath = join(path, entry.name);
     const childRelative = relativePath.length === 0 ? entry.name : `${relativePath}/${entry.name}`;
-    if (relativePath.length === 0 && (entry.name === 'files' || entry.name === 'work'))
+    if (relativePath.length === 0 && (entry.name === 'files' || entry.name === 'scratch'))
       throw new Error('CONVERSATION_TEMPLATE_RESERVED_PATH');
     if (forcedExcluded(childRelative)) continue;
     if (relativePath.length === 0 && entry.name === ROOT_TEMPLATE_INSTRUCTIONS_SOURCE) {
@@ -797,7 +819,7 @@ async function verifyCopiedSnapshot(
   sealed: boolean
 ): Promise<void> {
   const expected = new Map(expectedEntries.map((entry) => [entry.relativePath, entry]));
-  const expectedDirectories = new Set([...publishedDirectories, 'files', 'work']);
+  const expectedDirectories = new Set([...publishedDirectories, 'files', 'scratch']);
   const actualDirectories = new Set<string>();
   const actual = await listSnapshotEntries(
     contentDirectory,

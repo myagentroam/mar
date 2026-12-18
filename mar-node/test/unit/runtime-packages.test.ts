@@ -369,12 +369,21 @@ it.skipIf(
       'python/' + version,
       'share'
     ]);
-    for (const dir of ['template/files', 'template/work', 'files', 'work', 'tmp', 'office'])
+    for (const dir of [
+      'template/files',
+      'template/scratch',
+      'sandbox-home',
+      'files',
+      'scratch',
+      'tmp',
+      'office'
+    ])
       await mkdir(join(home, dir), { recursive: true });
     const input = {
       workspaceDirectory: join(home, 'template'),
+      sandboxHomeDirectory: join(home, 'sandbox-home'),
       filesDirectory: join(home, 'files'),
-      workDirectory: join(home, 'work'),
+      scratchDirectory: join(home, 'scratch'),
       temporaryDirectory: join(home, 'tmp'),
       networkMode: 'NONE' as const,
       packageRuntime: runtime!

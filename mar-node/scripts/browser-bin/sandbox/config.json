@@ -1,5 +1,5 @@
 {
-  "outputDir": "/workspace/work/.playwright-cli",
+  "outputDir": "/workspace/scratch/.playwright-cli",
   "allowUnrestrictedFileAccess": true,
   "browser": {
     "browserName": "chromium",

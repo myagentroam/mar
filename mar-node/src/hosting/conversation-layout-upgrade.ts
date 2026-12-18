@@ -53,20 +53,35 @@ async function createConflictDirectory(files: string): Promise<string> {
 }
 
 // Old empty mount points aren't snapshot entries. Never modify published source files.
-export async function upgradeTemplateMounts(root: string): Promise<void> {
+export async function upgradeTemplateMounts(
+  root: string,
+  publishedPaths: () => ReadonlySet<string> | undefined
+): Promise<void> {
   const content = join(root, 'content');
   if (!(await inspect(content))?.isDirectory() || (await realpath(content)) !== content) return;
   const moves = [
     ['inbox', 'files'],
-    ['output', 'work']
+    ['output', 'scratch'],
+    ['work', 'scratch']
   ] as const;
-  const pending = [];
+  let published: ReadonlySet<string> | undefined;
+  const pending: { source: string; target: string }[] = [];
   for (const [from, to] of moves) {
     const source = join(content, from),
       target = join(content, to);
     const old = await inspect(source);
-    if (!old) continue;
-    if (!old.isDirectory() || (await readdir(source)).length || (await inspect(target))) return;
+    if (!old || (await inspect(target))) continue;
+    // Legacy mount names can also be published files or directories, even empty ones.
+    published ??= publishedPaths();
+    if (!published) return;
+    if (published.has(from)) continue;
+    if (
+      !old.isDirectory() ||
+      (await readdir(source)).length ||
+      published.has(to) ||
+      pending.some((move) => move.target === target)
+    )
+      return;
     pending.push({ source, target });
   }
   if (!pending.length) return;

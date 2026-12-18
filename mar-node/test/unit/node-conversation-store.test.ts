@@ -145,6 +145,20 @@ describe('Node hosted conversation store', () => {
     fixture.database.close();
   });
 
+  it('provisions a missing sandbox home on recovery without resetting its contents', async () => {
+    const fixture = await storeFixture();
+    seedVersion(fixture.database);
+    const { prepared } = await createActiveConversation(fixture, 'upgrade-home');
+    const { sandboxHomeDirectory, homeDirectory } = prepared.paths;
+    await rm(sandboxHomeDirectory, { recursive: true });
+    await fixture.store.rebuildConversationIndex();
+    await writeFile(join(sandboxHomeDirectory, 'config'), 'saved');
+    await fixture.store.rebuildConversationIndex();
+    expect(await readFile(join(sandboxHomeDirectory, 'config'), 'utf8')).toBe('saved');
+    expect(await readdir(homeDirectory)).not.toContain('config');
+    fixture.database.close();
+  });
+
   it('merges legacy files once, preserving preferences and both sides of a name collision', async () => {
     const fixture = await storeFixture();
     seedVersion(fixture.database);

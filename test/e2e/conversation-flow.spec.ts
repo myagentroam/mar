@@ -707,6 +707,18 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         code: 'ENOENT'
       });
     }
+    await expect(
+      readFile(
+        join(
+          adminDiskSession.homeDirectory,
+          '..',
+          'data',
+          'sandbox-home',
+          'sandbox-write-marker.txt'
+        ),
+        'utf8'
+      )
+    ).resolves.toBe('saved\n');
     const generatedImageSessionDirectory = join(
       adminDiskSession.homeDirectory,
       '.mar',

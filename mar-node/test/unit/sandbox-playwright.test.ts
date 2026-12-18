@@ -71,14 +71,16 @@ it.runIf(
     const root = await mkdtemp(join(tmpdir(), 'mar-pw-sandbox-'));
     try {
       const workspaceDirectory = join(root, 'workspace');
-      const workDirectory = join(root, 'work');
+      const scratchDirectory = join(root, 'scratch');
+      const sandboxHomeDirectory = join(root, 'sandbox-home');
       const filesDirectory = join(root, 'files');
       const temporaryDirectory = join(root, 'tmp');
       await Promise.all(
         [
-          join(workspaceDirectory, 'work'),
+          join(workspaceDirectory, 'scratch'),
           join(workspaceDirectory, 'files'),
-          workDirectory,
+          scratchDirectory,
+          sandboxHomeDirectory,
           filesDirectory,
           temporaryDirectory
         ].map((path) => mkdir(path, { recursive: true }))
@@ -87,7 +89,8 @@ it.runIf(
       expect(commandVersions(pw.commands)).toHaveProperty('playwright-cli', 'bundled');
       const profile = conversationSandboxProfile({
         workspaceDirectory,
-        workDirectory,
+        scratchDirectory,
+        sandboxHomeDirectory,
         filesDirectory,
         temporaryDirectory,
         networkMode: 'NONE',
@@ -147,15 +150,15 @@ JS
         assert.equal(chromium.launchPersistentContext('', explicit), explicit);
         assert.deepEqual(chromium.launchPersistentContext(''), { channel: 'chromium' });
 JS
-      mkdir -p work/node_modules/playwright
-      echo 'module.exports = "local"' > work/node_modules/playwright/index.js
-      (cd work && node --input-type=module -e 'import pw from "playwright"; if (pw !== "local") process.exit(1)')
+      mkdir -p scratch/node_modules/playwright
+      echo 'module.exports = "local"' > scratch/node_modules/playwright/index.js
+      (cd scratch && node --input-type=module -e 'import pw from "playwright"; if (pw !== "local") process.exit(1)')
       playwright-cli --version
-      echo '<button onclick="document.title=this.textContent">SandboxOK</button>' > work/index.html
-      playwright-cli open file:///workspace/work/index.html
+      echo '<button onclick="document.title=this.textContent">SandboxOK</button>' > scratch/index.html
+      playwright-cli open file:///workspace/scratch/index.html
       playwright-cli resize 390 844
       playwright-cli eval '(document.querySelector("button").click(), document.title)'
-      playwright-cli screenshot --filename=/workspace/work/page.png
+      playwright-cli screenshot --filename=/workspace/scratch/page.png
       playwright-cli close
     `,
         cwd: workspaceDirectory,
@@ -172,7 +175,7 @@ JS
       const code = await new Promise((resolve) => child.once('close', resolve));
       expect(code, output).toBe(0);
       expect(output).toContain('SandboxOK');
-      expect((await readFile(join(workDirectory, 'page.png'))).subarray(1, 4).toString()).toBe(
+      expect((await readFile(join(scratchDirectory, 'page.png'))).subarray(1, 4).toString()).toBe(
         'PNG'
       );
     } finally {

@@ -24,8 +24,9 @@ import {
 export interface ConversationProcessExecutorInput {
   readonly workspaceDirectory: string;
   readonly sourceWorkspacePath?: string;
+  readonly sandboxHomeDirectory: string;
   readonly filesDirectory: string;
-  readonly workDirectory: string;
+  readonly scratchDirectory: string;
   readonly generatedImagesDirectory?: string;
   readonly generatedImagesLogicalPath?: string;
   readonly bundled?: ReturnType<typeof sandboxCommands>;
@@ -94,8 +95,8 @@ export class ConversationTemplates {
         writable: true
       },
       {
-        logicalPath: '/workspace/work',
-        physicalPath: scratch.workDirectory,
+        logicalPath: '/workspace/scratch',
+        physicalPath: scratch.scratchDirectory,
         writable: true
       },
       {
@@ -123,8 +124,8 @@ export class ConversationTemplates {
           writable: true
         },
         {
-          logicalPath: join(version.sourceWorkspacePath, 'work'),
-          physicalPath: scratch.workDirectory,
+          logicalPath: join(version.sourceWorkspacePath, 'scratch'),
+          physicalPath: scratch.scratchDirectory,
           writable: true
         }
       );
@@ -149,8 +150,9 @@ export class ConversationTemplates {
       ...resources,
       workspaceDirectory: version.templateDirectory,
       sourceWorkspacePath: version.sourceWorkspacePath,
+      sandboxHomeDirectory: paths.sandboxHomeDirectory,
       filesDirectory: paths.filesDirectory,
-      workDirectory: scratch.workDirectory,
+      scratchDirectory: scratch.scratchDirectory,
       temporaryDirectory: scratch.temporaryDirectory,
       ...(version.draft.quotas.maxMemoryBytes === undefined
         ? {}
@@ -341,15 +343,20 @@ export function systemInstruction(
 ): string {
   return [
     '# Conversation environment',
-    'Sandboxed; Host mounts define file access. /workspace is a read-only template changed only by administrator republication. Use /workspace/files for persistent files and user-facing deliverables.',
-    'Use /workspace/work for intermediate files, scripts, cloned repositories and working materials. Message attachments are stored in /tmp/attachments. Move them to /workspace/files if the user requests retention or continued use. Both /workspace/work and /tmp may persist across turns but can be cleared at any time. The first process starts a shared sandbox. HOME and running processes are retained for up to 15 idle minutes after the last command, code execution or process interaction. Chat alone does not renew it. Each command starts a new shell. Check existing processes before restarting work.',
+    'Local commands run in an isolated OS sandbox. Host mounts control file access. Each command starts a new shell in /workspace by default. The /workspace root and template files are read-only and change only on administrator republication. Use preinstalled tools in place. To modify a template file, copy it to a writable directory and edit the copy.',
+    'Choose a writable location by purpose:',
+    '- /workspace/scratch: temporary scripts, disposable clones and intermediate files. Use absolute paths or run `cd /workspace/scratch && ...` in each command that needs this directory.',
+    '- /workspace/files: persistent user files, projects you need to resume and deliverables. Save results here for the user to view or download.',
+    '- /tmp: disposable scratch space. If the user wants to keep or reuse message attachments, move them from /tmp/attachments to /workspace/files. Both /tmp and /workspace/scratch may persist across turns but can be cleared at any time.',
+    '- In the shell, ~ and $HOME both refer to /home/mar, your writable home directory for this conversation. Tool settings, caches and dependencies installed here persist across sandbox restarts.',
+    'The first local process starts the sandbox. Commands, code execution and process interactions reset the 15-minute idle timer. Chat, history views and background output do not. Check whether a process is still running before starting it again.',
     version.draft.networkMode === 'NONE'
       ? 'Network access is disabled for processes and web tools.'
       : 'Processes and available web tools may use the network.',
     ...(version.sourceWorkspacePath === undefined
       ? []
       : [
-          `${version.sourceWorkspacePath} aliases the snapshot, not the live source; ${join(version.sourceWorkspacePath, 'files')} and ${join(version.sourceWorkspacePath, 'work')} share the writable overlays.`
+          `${version.sourceWorkspacePath} aliases the snapshot, not the live source; ${join(version.sourceWorkspacePath, 'files')} and ${join(version.sourceWorkspacePath, 'scratch')} share the writable overlays.`
         ]),
     ...(generatedImagesDisplayDirectory === undefined
       ? []

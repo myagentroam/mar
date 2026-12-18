@@ -372,15 +372,20 @@ describe('Node conversation template publication', () => {
       mode: expect.any(Number)
     });
     expect((await stat(join(versionRoot, 'content', 'files'))).mode & 0o777).toBe(0o555);
-    expect((await stat(join(versionRoot, 'content', 'work'))).mode & 0o777).toBe(0o555);
+    expect((await stat(join(versionRoot, 'content', 'scratch'))).mode & 0o777).toBe(0o555);
 
     const sealedContent = join(versionRoot, 'content');
     await chmod(sealedContent, 0o755);
-    await rename(join(sealedContent, 'files'), join(sealedContent, 'inbox'));
-    await rename(join(sealedContent, 'work'), join(sealedContent, 'output'));
+    await rename(join(sealedContent, 'scratch'), join(sealedContent, 'work'));
     await chmod(sealedContent, 0o555);
     await fixture.service.recoverInterruptedPublications();
-    expect(await readdir(sealedContent)).toEqual(expect.arrayContaining(['files', 'work']));
+    expect(await readdir(sealedContent)).toContain('scratch');
+    await chmod(sealedContent, 0o755);
+    await rename(join(sealedContent, 'files'), join(sealedContent, 'inbox'));
+    await rename(join(sealedContent, 'scratch'), join(sealedContent, 'output'));
+    await chmod(sealedContent, 0o555);
+    await fixture.service.recoverInterruptedPublications();
+    expect(await readdir(sealedContent)).toEqual(expect.arrayContaining(['files', 'scratch']));
     expect((await stat(sealedContent)).mode & 0o777).toBe(0o555);
     expect(await readFile(join(sealedContent, 'knowledge', 'guide.txt'))).toEqual(
       await readFile(join(fixture.workspace, 'knowledge', 'guide.txt'))
@@ -449,7 +454,7 @@ describe('Node conversation template publication', () => {
       code: 'CONVERSATION_TEMPLATE_RESERVED_PATH'
     });
     await rm(join(fixture.workspace, 'files'), { recursive: true, force: true });
-    await writeFile(join(fixture.workspace, 'work'), 'reserved');
+    await writeFile(join(fixture.workspace, 'scratch'), 'reserved');
     await expect(
       fixture.operations['conversation.template.source.inspect']!({
         mode: 'DRAFT_TEST',
@@ -459,7 +464,7 @@ describe('Node conversation template publication', () => {
       valid: false,
       code: 'CONVERSATION_TEMPLATE_RESERVED_PATH'
     });
-    await rm(join(fixture.workspace, 'work'));
+    await rm(join(fixture.workspace, 'scratch'));
     await symlink('/usr', join(fixture.workspace, 'files'));
     await expect(
       fixture.operations['conversation.template.source.inspect']!({
@@ -512,6 +517,39 @@ describe('Node conversation template publication', () => {
     expect(await readdir(fixture.store.templatesPublishingDirectory)).toEqual([]);
   });
 
+  it.each(['directory', 'file'])(
+    'upgrades the work mount without moving a published output %s',
+    async (kind) => {
+      const fixture = await publisherFixture();
+      await mkdir(join(fixture.workspace, 'inbox'));
+      if (kind === 'directory') await mkdir(join(fixture.workspace, 'output'));
+      else await writeFile(join(fixture.workspace, 'output'), 'published');
+      await fixture.operations['conversation.template.publish']!({
+        templateId: 'template-1',
+        jobId: 'job-mount',
+        draft: fixture.draft,
+        requestedByUserId: 7
+      });
+      const { version } = await waitForSuccessfulPublish(
+        fixture.operations,
+        'template-1',
+        'job-mount'
+      );
+      const row = fixture.database.raw
+        .prepare('SELECT storage_key FROM conversation_template_versions WHERE id=?')
+        .get(version.id) as { storage_key: string };
+      const content = join(fixture.store.templateVersionDirectory(row.storage_key), 'content');
+      const original = await stat(join(content, 'output'));
+      await chmod(content, 0o755);
+      await rename(join(content, 'scratch'), join(content, 'work'));
+      await chmod(content, 0o555);
+      await fixture.service.recoverInterruptedPublications();
+      await fixture.service.recoverInterruptedPublications();
+      expect((await readdir(content)).sort()).toEqual(['files', 'inbox', 'output', 'scratch']);
+      expect((await stat(join(content, 'output'))).ino).toBe(original.ino);
+    }
+  );
+
   it('allows an empty workspace and creates only runtime overlay mount points', async () => {
     const fixture = await publisherFixture();
     await mkdir(join(fixture.workspace, 'empty-directory'));
@@ -527,7 +565,7 @@ describe('Node conversation template publication', () => {
       .prepare('SELECT storage_key,manifest FROM conversation_template_versions WHERE id=?')
       .get(completed.version.id) as { storage_key: string; manifest: string };
     const content = join(fixture.store.templateVersionDirectory(row.storage_key), 'content');
-    expect((await readdir(content)).sort()).toEqual(['empty-directory', 'files', 'work']);
+    expect((await readdir(content)).sort()).toEqual(['empty-directory', 'files', 'scratch']);
     expect(JSON.parse(row.manifest)).toMatchObject({
       directories: ['empty-directory'],
       entries: []

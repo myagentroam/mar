@@ -167,7 +167,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       '/somewhere/files/report'
     ])
       expect(allow(path)).toBe(false);
-    expect(allow('/workspace/work/private')).toBe(false);
+    expect(allow('/workspace/scratch/private')).toBe(false);
     await expect(runtime.readToolResultResource(input)).rejects.toThrow(
       'MAR_AGENT_TOOL_RESOURCE_NOT_FOUND'
     );
@@ -836,12 +836,12 @@ describe('MAR Agent hosted conversation runtime', () => {
     for (const [callId, paths] of Object.entries({
       internal: [
         'files/AGENTS.md',
-        '/workspace/work/tmp',
+        '/workspace/scratch/tmp',
         'files/' + 'a'.repeat(4085),
         '/workspace/files/' + './'.repeat(2050) + 'AGENTS.md',
         '/tmp/x',
         '/workspace/AGENTS.md',
-        'files/../work/private',
+        'files/../scratch/private',
         '/projects/template/files/AGENTS.md'
       ],
       mixed: [
