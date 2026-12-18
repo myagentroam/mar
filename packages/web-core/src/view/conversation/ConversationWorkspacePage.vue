@@ -1340,7 +1340,10 @@ async function changeHistory(
       await props.selectConversation(branch.conversation, branch);
     } else {
       await props.workspace.rollback(turn.id, boundary.before, item.id);
-      if (selectedConversationKey.value === key) composer.value?.restoreMessage(text);
+      if (selectedConversationKey.value === key) {
+        composer.value?.restoreMessage(text);
+        if (props.active) conversationScrollService.scrollToLatest();
+      }
     }
   } catch (error) {
     showMessage(conversationErrorMessage(error), 'error', error);
@@ -1732,7 +1735,9 @@ watch(
     () => props.workspace.snapshot.value?.historyVersion
   ],
   ([key, active, version], [old, wasActive, oldVersion]) => {
-    if (key === old && active === wasActive && oldVersion === undefined) return;
+    // A new history epoch invalidates parked positions, not the active reader's
+    // scroll intent. Run completion can prune history without changing chats.
+    if (key === old && active === wasActive) return;
     if (wasActive && old) {
       reading.set(old, {
         top: conversationScrollService.following.value
@@ -2622,6 +2627,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :readonly="!draftEditable || historyPending"
         :readonly-reason="readonlyReason"
         :template-change-blocked="historyPending || uploadingDroppedFiles"
+        @submitting-message="conversationScrollService.scrollToLatest"
       />
     </main>
 

@@ -217,6 +217,7 @@ function fixture() {
         openRun: vi.fn(),
         cacheAcknowledgedRun: cacheRun,
         beginSessionWatch: navigation.requestSessionWatch,
+        following: ref(true),
         scrollToLatestAfterLayout: async () => {}
       }),
       errorMessage: String,

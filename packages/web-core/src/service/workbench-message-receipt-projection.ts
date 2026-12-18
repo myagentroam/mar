@@ -33,6 +33,7 @@ export function createWorkbenchMessageReceiptProjection(options: {
     run: AgentRun
   ) => void;
   readonly beginSessionWatch: (sessionId: string) => void;
+  readonly following: Readonly<Ref<boolean>>;
   readonly scrollToLatestAfterLayout: () => Promise<void>;
 }) {
   return ({ target, session, createdDraft, result }: AcceptedSessionMessage): void => {
@@ -90,7 +91,8 @@ export function createWorkbenchMessageReceiptProjection(options: {
     if (selected) {
       const latest = options.runProjection.acceptRun(run);
       if (!isTerminalRunStatus(latest.status)) options.openRun(run.id);
-      void options.scrollToLatestAfterLayout();
+      // Submission already requested the tail. A receipt must respect a later scroll away.
+      if (options.following.value) void options.scrollToLatestAfterLayout();
     } else if (!cacheHadDestination) {
       options.cacheAcknowledgedRun?.(target.nodeId, session, {
         ...run,

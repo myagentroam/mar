@@ -92,6 +92,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   started: [];
+  submittingMessage: [];
 }>();
 
 const messagePlaceholder = computed(() => {
@@ -726,6 +727,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
     if (messageIntent?.fingerprint !== fingerprint)
       messageIntent = { fingerprint, clientMessageId: createUuid() };
     submittedIntent = messageIntent;
+    emit('submittingMessage');
     await props.workspace.sendMessage({
       historyBody: input.value,
       prompt: serializeComposerMessage([], input.value, references.value),

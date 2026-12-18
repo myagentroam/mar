@@ -478,6 +478,7 @@ function pendingRequestHarness(
   });
   const releaseAttachments = vi.fn();
   const retainAttachments = vi.fn(() => releaseAttachments);
+  const following = ref(true);
   const scrollToLatest = vi.fn();
   const scrollToLatestAfterLayout = vi.fn(async () => undefined);
   const beginSessionWatch = vi.fn();
@@ -603,6 +604,7 @@ function pendingRequestHarness(
       openRun,
       cacheAcknowledgedRun: cacheRun,
       beginSessionWatch,
+      following,
       scrollToLatestAfterLayout
     }),
     captureAcceptedAction: input.captureAcceptedAction,
@@ -651,6 +653,7 @@ function pendingRequestHarness(
     openRun,
     submissionAvailable,
     sessions,
+    following,
     scrollToLatest,
     scrollToLatestAfterLayout
   };
@@ -1407,6 +1410,17 @@ describe('Workbench Message Submission Status', () => {
     harness.resolveRequest(acceptedResult);
     await sending;
     expect(harness.scrollToLatestAfterLayout).toHaveBeenCalledOnce();
+  });
+
+  it('projects a delayed receipt without reclaiming the viewport after an upward gesture', async () => {
+    const harness = pendingRequestHarness();
+    const sending = harness.service.send();
+    expect(harness.scrollToLatest).toHaveBeenCalledOnce();
+    harness.following.value = false;
+    harness.resolveRequest(acceptedResult);
+    await sending;
+    expect(harness.openRun).toHaveBeenCalledOnce();
+    expect(harness.scrollToLatestAfterLayout).not.toHaveBeenCalled();
   });
 
   it('Does not scroll invalid messages or let a late response from a previous session recalibrate the current one', async () => {

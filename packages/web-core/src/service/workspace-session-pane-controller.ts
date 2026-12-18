@@ -1058,6 +1058,7 @@ export function createWorkspaceSessionPaneController(
     runProjection: state.run,
     openRun: realtime.openRun,
     beginSessionWatch: options.messaging.beginSessionWatch,
+    following: state.scroll.following,
     scrollToLatestAfterLayout: state.scroll.scrollToLatestAfterLayout
   });
   const messaging = state.createMessaging({

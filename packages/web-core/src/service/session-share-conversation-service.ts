@@ -383,6 +383,7 @@ export function createSessionShareConversationService(options: {
         runState.selectedRunId.value = id;
       },
       beginSessionWatch: () => void restartWatch(),
+      following: scroll.following,
       scrollToLatestAfterLayout: scroll.scrollToLatestAfterLayout
     }),
     scrollToLatest: scroll.scrollToLatest,

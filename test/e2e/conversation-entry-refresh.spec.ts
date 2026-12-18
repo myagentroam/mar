@@ -1501,11 +1501,13 @@ async function openHostedSend(
     theme = 'dark',
     paged = false,
     previewFiles,
+    historyVersion,
     historyTurns = []
   }: {
     theme?: string;
     paged?: boolean;
     previewFiles?: ConversationSnapshot['files'];
+    historyVersion?: string;
     historyTurns?: ConversationSnapshot['turns'];
   } = {}
 ) {
@@ -1531,6 +1533,7 @@ async function openHostedSend(
     template,
     run: null,
     turns: historyTurns,
+    historyVersion,
     ...(paged ? { fileListing: 'paged' } : {}),
     historyNextCursor: null,
     files: previewFiles ?? [],
@@ -1663,7 +1666,10 @@ async function openHostedSend(
     emit,
     snapshot,
     run,
-    settle(turns: ConversationSnapshot['turns']) {
+    settle(
+      turns: ConversationSnapshot['turns'],
+      update: Pick<ConversationSnapshot, 'historyVersion' | 'pruned'> = {}
+    ) {
       return page.evaluate(
         (detail) => window.dispatchEvent(new CustomEvent('fixture-hosted-watch', { detail })),
         {
@@ -1675,7 +1681,7 @@ async function openHostedSend(
           conversationId: snapshot.conversation.id,
           snapshotSequence: 2,
           expiresAt: Date.now() + 30_000,
-          payload: { ...snapshot, turns, snapshotSequence: sequence }
+          payload: { ...snapshot, ...update, turns, snapshotSequence: sequence }
         }
       );
     },
@@ -1918,6 +1924,204 @@ test('Hosted long replies keep their prefix across reloads and continue exactly 
   await expect(reply).toContainText('Done.');
   await expect(reply.locator('tbody tr')).toHaveCount(2);
 });
+
+for (const failed of [false, true]) {
+  test(`Hosted timeline returns to latest on send but not on a delayed ${failed ? 'failure' : 'receipt'}`, async ({
+    page
+  }) => {
+    const turn = conversationHistoryTurn('session-1', 'Earlier');
+    const f = await openHostedSend(page, {
+      historyTurns: [
+        {
+          ...turn,
+          id: 'previous',
+          userItemId: 'earlier',
+          items: [
+            { ...turn.items[0]!, id: 'earlier', turnId: 'previous' },
+            {
+              ...turn.items[0]!,
+              id: 'prior-answer',
+              turnId: 'previous',
+              kind: 'assistant_message',
+              payload: { text: 'Previous content. '.repeat(1200), format: 'markdown', model: null }
+            }
+          ]
+        }
+      ]
+    });
+    const region = page.locator('.conversation-timeline-scroll .conversation-scroll');
+    const latest = page.locator('.conversation-timeline-scroll .conversation-latest');
+    const gap = () => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    await region.hover();
+    await page.mouse.wheel(0, -620);
+    await expect(latest).toBeVisible();
+    await expect.poll(gap).toBeGreaterThan(300);
+    try {
+      await f.input.fill(f.prompt);
+      if (failed) await f.input.press('Enter');
+      else await f.send.click();
+      await expect.poll(() => f.requests.length).toBe(1);
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+      if (!failed) {
+        await f.emitRun();
+        await expect(f.message).toBeInViewport();
+      }
+      await region.hover();
+      await page.mouse.wheel(0, -620);
+      await expect(latest).toBeVisible();
+      await expect.poll(gap).toBeGreaterThan(300);
+      f.reply(failed);
+      await expect(f.input).toBeEditable();
+      await expect(f.input).toHaveValue(failed ? f.prompt : '');
+      await expect(latest).toBeVisible();
+      expect(await gap()).toBeGreaterThan(300);
+    } finally {
+      f.release();
+    }
+  });
+}
+
+test('Hosted timeline keeps following a growing tail across mobile history pruning', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const turn = conversationHistoryTurn('session-1', 'Question');
+  const reply = (last: string) => ({
+    ...turn,
+    items: [
+      ...turn.items,
+      {
+        ...turn.items[0]!,
+        id: 'answer',
+        kind: 'assistant_message' as const,
+        payload: {
+          text: 'Paragraph. '.repeat(500) + '\n\n' + last,
+          format: 'markdown' as const,
+          model: null
+        }
+      }
+    ]
+  });
+  const f = await openHostedSend(page, {
+    historyVersion: 'before',
+    historyTurns: [reply('Initial tail.')]
+  });
+  const region = page.locator('.conversation-timeline-scroll .conversation-scroll');
+  await expect(region.getByText('Initial tail.', { exact: true })).toBeInViewport();
+  await f.settle([reply('More text. '.repeat(300) + '\n\nLatest tail.')], {
+    historyVersion: 'after',
+    pruned: true
+  });
+  await expect(region.getByText('Latest tail.', { exact: true })).toBeInViewport();
+  await expect(page.locator('.conversation-timeline-scroll .conversation-latest')).toHaveCount(0);
+});
+
+for (const prune of [false, true]) {
+  test(`Hosted timeline keeps the reader on stream completion${prune ? ' with history pruning' : ''}`, async ({
+    page
+  }) => {
+    const older = conversationHistoryTurn('session-1', 'Previous turn removed at settlement');
+    const f = await openHostedSend(page, {
+      historyVersion: 'initial',
+      historyTurns: prune
+        ? [
+            {
+              ...older,
+              id: 'previous',
+              userItemId: 'earlier',
+              items: [{ ...older.items[0]!, id: 'earlier', turnId: 'previous' }]
+            }
+          ]
+        : []
+    });
+    await f.input.fill(f.prompt);
+    await f.send.click();
+    await expect.poll(() => f.requests.length).toBe(1);
+    f.reply();
+    await f.emitRun();
+    const turn = conversationHistoryTurn('session-1', f.prompt);
+    const text = Array.from({ length: 110 }, (_, i) => 'Reading line ' + i + '.').join('\n\n');
+    const final = (text: string) => ({
+      text,
+      format: 'markdown' as const,
+      model: null,
+      phase: 'final_answer' as const
+    });
+    const stream = (status: string, sequence: number, content: string) =>
+      f.emit({
+        kind: 'runtime',
+        runtimeEvent: {
+          kind: 'ITEM',
+          executionId: f.run.id,
+          turnId: turn.id,
+          sequence,
+          createdAt: Date.now(),
+          payload: {
+            item: { itemId: 'final-1', kind: 'assistant_message', status, payload: final(content) }
+          }
+        }
+      });
+    await stream('IN_PROGRESS', 2, text);
+    const region = page.locator('.conversation-timeline-scroll .conversation-scroll');
+    const latest = page.locator('.conversation-timeline-scroll .conversation-latest');
+    await expect(region.getByText('Reading line 109.', { exact: true })).toBeInViewport();
+    await region.hover();
+    await page.mouse.wheel(0, -1000);
+    await expect(latest).toBeVisible();
+    // The pruning notice adds height above the viewport. Track the text being read.
+    await expect
+      .poll(() => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeGreaterThan(800);
+    const reading = await region.evaluate((el) => {
+      const middle = el.getBoundingClientRect().top + el.clientHeight / 2;
+      return Array.from(el.querySelectorAll('p')).find(
+        (p) => p.getBoundingClientRect().top >= middle
+      )?.textContent;
+    });
+    expect(reading).toMatch(/^Reading line /);
+    const line = region.getByText(reading!, { exact: true });
+    await expect(line).toBeInViewport();
+    const lineTop = () => line.evaluate((el) => el.getBoundingClientRect().top);
+    const top = await lineTop();
+    await f.emit({
+      kind: 'runtime',
+      runtimeEvent: {
+        kind: 'DELTA',
+        executionId: f.run.id,
+        turnId: turn.id,
+        sequence: 3,
+        createdAt: Date.now(),
+        payload: { itemId: 'final-1', text: '\n\nContinuing.' }
+      }
+    });
+    await expect(region.getByText('Continuing.', { exact: true })).toHaveCount(1);
+    await stream('COMPLETED', 4, text + '\n\nDone.');
+    await f.emitRun('SUCCEEDED');
+    await f.settle(
+      [
+        {
+          ...turn,
+          items: [
+            ...turn.items,
+            {
+              ...turn.items[0]!,
+              id: 'final-1',
+              kind: 'assistant_message',
+              payload: final(text + '\n\nSettled.')
+            }
+          ]
+        }
+      ],
+      prune ? { historyVersion: 'after-prune', pruned: true } : {}
+    );
+    await expect(region.getByText('Settled.', { exact: true })).toHaveCount(1);
+    if (prune) await expect(region.getByText('Previous turn removed at settlement')).toHaveCount(0);
+    await expect(latest).toBeVisible();
+    await expect.poll(lineTop).toBeCloseTo(top, 0);
+    await latest.click();
+    await expect(region.getByText('Settled.', { exact: true })).toBeInViewport();
+  });
+}
 
 test('Hosted timeline recycles distant messages and restores both ends of a long segment', async ({
   page
