@@ -9,7 +9,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => fixture?.close());
 
-for (const mimeType of ['image/bmp', 'image/x-windows-bmp']) {
+for (const mimeType of ['image/bmp', 'image/x-windows-bmp', 'application/octet-stream']) {
   test(`uploads a full-resolution PNG from a 16-bit RGB565 oscilloscope BMP (${mimeType})`, async ({
     page
   }) => {
@@ -36,6 +36,7 @@ for (const mimeType of ['image/bmp', 'image/x-windows-bmp']) {
     await expect(page.locator('#result')).toContainText('scope.png');
     const result = JSON.parse((await page.locator('#result').textContent()) ?? '{}');
     expect(result).toMatchObject({
+      previewMatches: true,
       name: 'scope.png',
       mime: 'image/png',
       width,

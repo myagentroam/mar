@@ -15,6 +15,8 @@ import { showMessage } from '../../service/message-feedback-service.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import ComposerAttachmentList from '../composer/ComposerAttachmentList.vue';
+import ImagePreviewDialogs from './ImagePreviewDialogs.vue';
 import ComposerQueue from '../composer/ComposerQueue.vue';
 import { createComposerQueueService } from '../../service/composer-queue-service.js';
 import type { ConversationQueueCommand } from '@myagentroam/protocol';
@@ -49,6 +51,7 @@ import type {
 import { errorCode } from '../../util/api-error.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import {
+  applyConvertedImage,
   isBmpAttachment,
   normalizeComposerImage
 } from '../../util/composer-image-compatibility.js';
@@ -99,6 +102,10 @@ const conversationWindow = ref<InstanceType<typeof ConversationWindow>>();
 const composer = computed(() => conversationWindow.value?.editor);
 const attachments =
   props.draft && props.entry ? props.entry.attachments : ref<ConversationAttachment[]>([]);
+const previewId = ref<string>();
+const previewAttachment = computed(() =>
+  attachments.value.find((item) => item.id === previewId.value)
+);
 const draggingAttachments = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const configurationUpdating = ref(false);
@@ -466,7 +473,7 @@ function queueFiles(files: Iterable<File>): void {
       showMessage(translate('conversations.attachmentLimit'), 'warning');
       break;
     }
-    const attachment: ConversationAttachment = {
+    const attachment = reactive<ConversationAttachment>({
       id: createUuid(),
       file,
       previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
@@ -475,7 +482,7 @@ function queueFiles(files: Iterable<File>): void {
       controller: new AbortController(),
       receivedBytes: 0,
       status: props.draft && snapshot.value === undefined ? 'PENDING' : 'UPLOADING'
-    };
+    });
     attachments.value = [...attachments.value, attachment];
     messageIntent = undefined;
     if (attachment.status === 'UPLOADING') void uploadAttachment(attachment);
@@ -489,7 +496,7 @@ async function uploadAttachment(attachment: ConversationAttachment): Promise<voi
       const owner = attachmentInput.target();
       const file = await normalizeComposerImage(attachment.file);
       attachment.controller.signal.throwIfAborted();
-      attachment.file = file;
+      applyConvertedImage(attachment, file);
       attachment.name = file.name;
       if (!attachmentInput.isCurrent(owner)) {
         updateAttachment(attachment.id, {
@@ -530,7 +537,7 @@ function retryAttachment(attachmentId: string): void {
   }
   const attachment = attachments.value.find((candidate) => candidate.id === attachmentId);
   if (attachment === undefined || attachment.status !== 'FAILED') return;
-  const retry: ConversationAttachment = {
+  const retry = reactive<ConversationAttachment>({
     id: attachment.id,
     file: attachment.file,
     previewUrl: attachment.previewUrl,
@@ -539,7 +546,7 @@ function retryAttachment(attachmentId: string): void {
     controller: new AbortController(),
     receivedBytes: 0,
     status: 'UPLOADING'
-  };
+  });
   attachments.value = attachments.value.map((candidate) =>
     candidate.id === attachmentId ? retry : candidate
   );
@@ -979,63 +986,58 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
       />
     </template>
     <template #attachments>
-      <ul v-if="attachments.length" class="conversation-attachments">
-        <li v-for="attachment in attachments" :key="attachment.id">
-          <img v-if="attachment.previewUrl" :src="attachment.previewUrl" :alt="attachment.name" />
-          <span v-tooltip="{ content: attachment.name, touch: true, overflowOnly: true }">{{
-            attachment.name
-          }}</span>
-          <small v-if="attachment.status === 'PENDING'" role="status" aria-live="polite">
-            {{ translate('conversations.uploadAfterCreate') }}
-          </small>
-          <small v-else-if="attachment.status === 'UPLOADING'" role="status" aria-live="polite">
-            {{
-              translate('conversations.uploadProgress', {
-                value: Math.round(
-                  (attachment.receivedBytes / Math.max(1, attachment.file.size)) * 100
-                )
-              })
-            }}
-          </small>
-          <small v-else-if="attachment.status === 'COMPLETED'" role="status" aria-live="polite">
-            {{ translate('conversations.uploaded') }}
-          </small>
-          <small v-else class="attachment-error" role="alert">{{
-            attachmentError(attachment)
-          }}</small>
-          <button
-            v-if="attachment.status === 'FAILED'"
-            class="mar-text-action"
-            type="button"
-            :disabled="composerReadonly"
-            :aria-label="
-              translate('conversations.retryAttachmentNamed', {
-                name: attachment.name
-              })
-            "
-            @click="retryAttachment(attachment.id)"
-          >
-            {{ translate('conversations.retryAttachment') }}
-          </button>
-          <button
-            type="button"
-            class="mar-icon-action"
-            v-tooltip="
-              translate('conversations.removeAttachment', {
-                name: attachment.name
-              })
-            "
-            :aria-label="
-              translate('conversations.removeAttachment', {
-                name: attachment.name
-              })
-            "
-            @click="removeAttachment(attachment.id)"
-          >
-            <MarIcon name="close" />
-          </button>
-        </li>
-      </ul>
+      <ComposerAttachmentList
+        class="conversation-attachments"
+        :attachments="attachments"
+        :remove-disabled="draft && submitting"
+        :remove-label="(name) => translate('conversations.removeAttachment', { name })"
+        @preview="previewId = $event.id"
+        @remove-attachment="removeAttachment"
+        v-slot="{ attachment }"
+      >
+        <small
+          v-if="attachment.status === 'PENDING'"
+          class="attachment-progress"
+          role="status"
+          aria-live="polite"
+        >
+          {{ translate('conversations.uploadAfterCreate') }}
+        </small>
+        <small
+          v-else-if="attachment.status === 'UPLOADING'"
+          class="attachment-progress"
+          role="status"
+          aria-live="polite"
+        >
+          {{
+            translate('conversations.uploadProgress', {
+              value: Math.round(
+                (attachment.receivedBytes / Math.max(1, attachment.file.size)) * 100
+              )
+            })
+          }}
+        </small>
+        <small v-else-if="attachment.status === 'COMPLETED'" role="status" aria-live="polite">
+          {{ translate('conversations.uploaded') }}
+        </small>
+        <small v-else class="attachment-error" role="alert">{{
+          attachmentError(attachment)
+        }}</small>
+        <button
+          v-if="attachment.status === 'FAILED'"
+          class="mar-text-action"
+          type="button"
+          :disabled="composerReadonly"
+          :aria-label="
+            translate('conversations.retryAttachmentNamed', {
+              name: attachment.name
+            })
+          "
+          @click="retryAttachment(attachment.id)"
+        >
+          {{ translate('conversations.retryAttachment') }}
+        </button>
+      </ComposerAttachmentList>
     </template>
 
     <template #toolbar>
@@ -1201,73 +1203,19 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
       </div>
     </template>
   </ConversationWindow>
+  <ImagePreviewDialogs
+    v-if="previewAttachment"
+    :attachment="previewAttachment"
+    :attachment-open="true"
+    :conversation="undefined"
+    :conversation-open="false"
+    @update:attachment-open="previewId = undefined"
+  />
 </template>
 
 <style scoped>
 .conversation-file-input {
   display: none;
-}
-
-.conversation-attachments {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  max-height: 120px;
-  margin: 0;
-  overflow: auto;
-  border-bottom: 1px solid var(--mar-border-subtle);
-  padding: 0;
-  list-style: none;
-}
-
-.conversation-attachments li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  min-height: 36px;
-  padding: 5px 10px;
-  font-size: var(--mar-font-size-body);
-}
-
-.conversation-attachments img {
-  width: 28px;
-  height: 28px;
-  border-radius: 5px;
-  object-fit: cover;
-}
-
-.conversation-attachments li > span {
-  flex: 1 1 4rem;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.conversation-attachments small {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  overflow-wrap: anywhere;
-}
-
-.conversation-attachments .attachment-error {
-  order: 1;
-  flex-basis: 100%;
-  color: var(--mar-color-danger-text);
-}
-
-.conversation-attachments button {
-  flex: none;
-  border: 0;
-  cursor: pointer;
-}
-
-.conversation-attachments .mar-icon-action {
-  display: inline-grid;
-  width: 24px;
-  height: 24px;
-  place-items: center;
-  padding: 0;
 }
 
 .conversation-composer-actions {

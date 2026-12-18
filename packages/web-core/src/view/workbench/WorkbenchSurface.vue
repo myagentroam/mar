@@ -1319,6 +1319,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       v-if="chatMounted"
       :active="page.application.view === 'conversations'"
       :directory-open="directoryOpen"
+      :activity-now="page.conversation.sessionActivityClockNow"
       :strip="page.selection.strip"
       :aside-width="page.aside.asideWidth"
       @resize-aside="page.layout.setPanelWidth('compact', $event)"

@@ -7,7 +7,11 @@ import { workspaceFileSha256 } from '../util/workspace-file-checksum.js';
 import { errorMessage } from '../util/error-presentation.js';
 import type { createWorkspaceFileStreamClient } from './workspace-file-stream-client.js';
 import type { DraftPane, DraftTarget } from './session-draft-service.js';
-import { isBmpAttachment, normalizeComposerImage } from '../util/composer-image-compatibility.js';
+import {
+  applyConvertedImage,
+  isBmpAttachment,
+  normalizeComposerImage
+} from '../util/composer-image-compatibility.js';
 
 interface AttachmentTarget {
   readonly nodeId: string;
@@ -205,7 +209,7 @@ export function createComposerAttachmentService(options: {
           .filter((item) => sameTarget(owners.get(item.id), owners.get(current.id)))
           .reduce((size, item) => size + (item.id === current.id ? file.size : item.file.size), 0);
         if (total > MAX_TOTAL_BYTES) throw new Error('COMPOSER_IMAGE_LIMIT_EXCEEDED');
-        current.file = file;
+        applyConvertedImage(current, file);
         attachment = current;
       }
       const controller = new AbortController();

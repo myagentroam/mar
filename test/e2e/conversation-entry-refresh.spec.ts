@@ -745,6 +745,9 @@ test.describe('Mobile hosted draft', () => {
     );
     await expect(draft.locator('.conversation-attachments li')).toHaveCount(4);
     const row = draft.locator('.conversation-attachments li').first();
+    await expect(row.locator('.attachment-name')).toContainText('draft-0-');
+    await expect(row.getByText('1 KiB')).toBeVisible();
+    await expect(row.locator('[data-mar-icon=delete]')).toBeVisible();
     const status = row.getByRole('status');
     await expect(status).toHaveText('Ready to upload');
     const statusBox = (await status.boundingBox())!;
@@ -754,11 +757,15 @@ test.describe('Mobile hosted draft', () => {
     );
     expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(removeBox.x);
     expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const rows = draft.locator('.conversation-attachments li');
+    const nextBox = (await rows.nth(1).boundingBox())!;
+    expect(statusBox.y + statusBox.height).toBeLessThanOrEqual(nextBox.y);
     const scrollArea = page.locator('.conversation-draft');
     await expect(scrollArea).toHaveCSS('overflow-y', 'auto');
     await scrollArea.evaluate((element) => element.scrollTo(0, element.scrollHeight));
     await expect(draft.locator('.conversation-send-button')).toBeInViewport({ ratio: 1 });
-    await row.locator(':scope > span').tap();
+    await expect(row.locator('.file-type-icon')).toBeVisible();
+    await row.locator('.attachment-name').tap();
     await expect(page.getByRole('tooltip')).toHaveText(
       `draft-0-${'workspace-release-notes-'.repeat(4)}.txt`
     );
@@ -897,6 +904,56 @@ function conversationHistoryTurn(
     ]
   };
 }
+
+test('Hosted BMP preview follows conversion during preflight and is released on removal', async ({
+  page
+}) => {
+  await openHostedSend(page);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started: string[] = [];
+  await page.route('**/uploads/preflight', async (route) => {
+    started.push(route.request().postDataJSON().files[0].name);
+    await gate;
+    await route.fulfill({ json: { files: [{ name: 'pixel.png', status: 'READY' }] } });
+  });
+  const row = page.locator('.conversation-attachments li');
+  try {
+    // One green pixel, 24-bit BMP without a recognized MIME type.
+    await page.locator('.conversation-file-input').setInputFiles({
+      name: 'pixel.bmp',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(
+        'Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAP8AAA==',
+        'base64'
+      )
+    });
+    await expect.poll(() => started).toEqual(['pixel.png']);
+    await expect(row.locator('.attachment-name')).toHaveText('pixel.png');
+    const preview = row.locator('.composer-attachment-preview img');
+    await expect(preview).toBeVisible();
+    const url = await preview.evaluate((image: HTMLImageElement) => image.src);
+    expect(await page.evaluate(async (src) => (await (await fetch(src)).blob()).type, url)).toBe(
+      'image/png'
+    );
+    await row.locator('.composer-attachment-remove').click();
+    await expect(row).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        (src) =>
+          fetch(src).then(
+            () => false,
+            () => true
+          ),
+        url
+      )
+    ).toBe(true);
+  } finally {
+    release();
+  }
+});
 
 test('Related files fetch the mobile root only when the panel opens', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

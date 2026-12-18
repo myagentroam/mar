@@ -7,6 +7,14 @@ import {
 } from '@myagentroam/protocol';
 import { conversationPayload } from './conversation-history.js';
 
+/** Use the final upload name when the Node has resolved a filename collision. */
+export function composerAttachmentName(attachment: {
+  readonly file: File;
+  readonly name?: string;
+}): string {
+  return attachment.name ?? attachment.file.name;
+}
+
 export function composerMessageInputText(payload: unknown): string {
   const value = conversationPayload(payload);
   return typeof value?.text === 'string'

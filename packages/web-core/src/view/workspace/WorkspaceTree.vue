@@ -1204,8 +1204,8 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 .workspace-tree-filter {
   display: flex;
   min-height: var(--mar-workbench-header-height);
-  align-items: center;
-  padding-inline: 8px;
+  align-items: flex-start;
+  padding: 8px 10px 0;
 }
 
 .workspace-tree-filter :deep(.mar-ui-input) {

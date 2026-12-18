@@ -4,7 +4,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-block-size: 36px;
+  min-block-size: 32px;
 }
 .conversation-project-directory-toggle,
 .conversation-project-toggle,
@@ -14,7 +14,7 @@
   display: flex;
   align-items: center;
   min-inline-size: 0;
-  min-block-size: 34px;
+  min-block-size: 32px;
   flex: 1;
   gap: 6px;
   margin: 0;
@@ -38,11 +38,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  font-weight: 500;
 }
 .conversation-directory-heading .conversation-project-toggle strong {
   font-weight: 400;
-  color: var(--mar-text-primary);
+  color: inherit;
 }
 .conversation-project-group {
   --history-item-indent: 16px;
@@ -59,19 +59,19 @@
   }
 }
 .conversation-ungrouped-group {
-  margin-block-start: 8px;
+  margin-block-start: 6px;
 }
 .conversation-project-directory-heading,
 .conversation-ungrouped-group > .conversation-directory-heading {
   position: relative;
-  margin-block-end: 6px;
+  margin-block-end: 4px;
 }
 .conversation-project-directory-heading::after,
 .conversation-ungrouped-group > .conversation-directory-heading::after {
   content: '';
   position: absolute;
   inset-inline: 0;
-  inset-block-end: -4px;
+  inset-block-end: -2px;
   border-block-end: 1px solid var(--mar-border-subtle);
 }
 .conversation-project-more-button {

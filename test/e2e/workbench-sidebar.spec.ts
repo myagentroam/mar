@@ -724,8 +724,21 @@ for (const theme of ['daylight', 'dark']) {
     const projectTitle = row.locator('.history-title-row');
     const normalTitle = normal.locator('.history-title-row');
     expect((await projectTitle.boundingBox())!.x - (await normalTitle.boundingBox())!.x).toBe(16);
-    await expect(row.locator('.history-open')).toHaveCSS('row-gap', '3px');
-    await expect(normal.locator('.history-open')).toHaveCSS('padding-block-start', '6px');
+    for (const item of [row, normal]) {
+      const time = item.locator('time');
+      await expect(time).toHaveText(/^(?:<1m|>\d+[mhd])$/);
+      const { gap, offset } = await item.evaluate((element) => {
+        const title = element.querySelector('.history-title-row')!.getBoundingClientRect();
+        const timestamp = element.querySelector('time')!.getBoundingClientRect();
+        return {
+          gap: timestamp.left - title.right,
+          offset: (title.top + title.bottom - timestamp.top - timestamp.bottom) / 2
+        };
+      });
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(offset).toBeCloseTo(0, 0);
+      expect((await item.boundingBox())!.height).toBeLessThanOrEqual(34);
+    }
     expect((await row.boundingBox())!.x).toBe((await normal.boundingBox())!.x);
     expect((await row.boundingBox())!.width).toBe((await normal.boundingBox())!.width);
     await expect(row).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -918,9 +931,12 @@ for (const theme of ['daylight', 'dark']) {
 
     for (const path of ['mar-main', 'mar-main/.git', 'mar-main/.git/hooks'])
       await files.getByRole('button', { name: 'Expand folder “' + path + '”' }).click();
-    const refreshFiles = page
-      .locator('#conversation-aside')
-      .getByRole('button', { name: 'Refresh files', exact: true });
+    const refreshFiles = files.getByRole('button', { name: 'Refresh files', exact: true });
+    await expect(refreshFiles).toBeVisible();
+    const refreshBox = (await refreshFiles.boundingBox())!;
+    const uploadBox = (await upload.boundingBox())!;
+    expect(refreshBox.x).toBeGreaterThan(uploadBox.x + uploadBox.width);
+    expect(refreshBox.y + refreshBox.height / 2).toBeCloseTo(uploadBox.y + uploadBox.height / 2, 0);
     expect(refreshes).toBe(0);
     await files.getByRole('button', { name: 'Expand folder “assets-old”' }).click();
     await refreshFiles.click();
@@ -1146,7 +1162,11 @@ for (const theme of ['daylight', 'dark']) {
     await expect(resultHeading).toBeFocused();
     await searchInput.clear();
     await drag(children.first(), loose.first(), 3);
-    await drag(children.first(), children.nth(1), 31);
+    await drag(
+      children.first(),
+      children.nth(1),
+      (await children.nth(1).boundingBox())!.height - 5
+    );
     await expect(children.first()).toContainText('Second');
     expect(moves[1]).toMatchObject({
       kind: 'conversation',
@@ -1320,6 +1340,7 @@ for (const theme of ['daylight', 'dark']) {
         await expect(tab).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(tab).toHaveCSS('background-image', 'none');
       }
+      await expect(title(active).locator('[data-mar-icon="workspace"]')).toBeVisible();
       await expect(title(active)).toHaveCSS('color', primary);
       await expect(active.locator('small')).toHaveCSS('color', secondary);
       await expect(active).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');

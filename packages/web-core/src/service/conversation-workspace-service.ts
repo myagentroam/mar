@@ -1328,6 +1328,7 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 export interface WorkbenchConversationView {
+  readonly sessionActivityClockNow: number;
   clearConversation: () => void;
   conversationMobileFilesOpen: boolean;
   conversationWorkspace: ReturnType<typeof createConversationWorkspaceService>;

@@ -245,8 +245,13 @@ describe('Hosted first message ownership', () => {
     const normalize = vi
       .spyOn(imageCompatibility, 'normalizeComposerImage')
       .mockResolvedValue(new File(['png!!'], 'scope.png', { type: 'image/png' }));
+    const revoke = vi.spyOn(URL, 'revokeObjectURL');
     f.entry.addFiles([source]);
+    const original = f.entry.attachments.value[0]!.previewUrl;
+    const attachment = f.entry.attachments.value[0]!;
     await expect(f.entry.submit()).resolves.toBe(true);
+    expect(attachment.previewUrl).not.toBe(original);
+    expect(revoke.mock.calls).toEqual([[original], [attachment.previewUrl]]);
     expect(normalize).toHaveBeenCalledWith(source);
     expect(f.writes.find((write) => write.path.endsWith('/uploads'))?.body).toMatchObject({
       name: 'scope.png',

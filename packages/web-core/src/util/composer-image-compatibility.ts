@@ -39,3 +39,14 @@ export async function normalizeComposerImage(file: File): Promise<File> {
     bitmap?.close();
   }
 }
+
+/** Called only after the upload owner accepts the conversion. Preview and download must use the same bytes. */
+export function applyConvertedImage(
+  attachment: { file: File; previewUrl: string | null },
+  file: File
+): void {
+  const previous = attachment.previewUrl;
+  attachment.previewUrl = URL.createObjectURL(file);
+  attachment.file = file;
+  if (previous !== null) URL.revokeObjectURL(previous);
+}

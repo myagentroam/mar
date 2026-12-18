@@ -463,7 +463,13 @@ function activate(tab: WorkbenchTab): void {
           @click="activate(tab)"
         >
           <span class="workspace-tab-content">
-            <span>{{ tab.label }}</span>
+            <span
+              ><MarIcon
+                class="workspace-tab-mode"
+                :name="'workspaceId' in tab ? 'workspace' : 'conversation'"
+                aria-hidden="true"
+              />{{ tab.label }}</span
+            >
             <small class="workspace-tab-meta">
               <span
                 v-tooltip="directDescription(tab.nodeId)"
@@ -555,7 +561,13 @@ function activate(tab: WorkbenchTab): void {
               :aria-current="activeTabId === tab.id ? 'true' : undefined"
               :command="tab.id"
             >
-              <span>{{ tab.label }}</span>
+              <span
+                ><MarIcon
+                  class="workspace-tab-mode"
+                  :name="'workspaceId' in tab ? 'workspace' : 'conversation'"
+                  aria-hidden="true"
+                />{{ tab.label }}</span
+              >
               <small class="workspace-tab-meta">
                 <span
                   v-tooltip="directDescription(tab.nodeId)"
@@ -823,6 +835,12 @@ function activate(tab: WorkbenchTab): void {
   background:
     linear-gradient(var(--mar-fill-row-hover), var(--mar-fill-row-hover)),
     var(--workspace-tab-base-bg);
+}
+
+.workspace-tab-mode {
+  margin-inline-end: 6px;
+  font-size: 14px;
+  vertical-align: -2px;
 }
 
 .workspace-tab-content {

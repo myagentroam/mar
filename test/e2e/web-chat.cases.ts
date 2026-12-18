@@ -136,7 +136,7 @@ for (const destination of ['conversations', 'settings'] as const) {
     expect(ordinaryWatches).toHaveLength(0);
     expect(conversationWatches).toEqual(hostedBefore);
     if (destination === 'conversations')
-      await page.locator('.workspace-tab[data-tab-id=\"node-1:workspace-1\"] [role=tab]').click();
+      await page.locator('.workspace-tab[data-tab-id="node-1:workspace-1"] [role=tab]').click();
     else await page.getByRole('button', { name: '工作', exact: true }).click();
     await page.locator('.workspace-grid > .conversation-panel .conversation-title-button').click();
     await page
@@ -1050,6 +1050,7 @@ test('Conversation entry aligns compact controls across languages and viewport s
   ];
   const createdSnapshot = {
     ...snapshot,
+    files: [],
     turns: [],
     models: entryModels,
     conversation: {
@@ -1111,6 +1112,22 @@ test('Conversation entry aligns compact controls across languages and viewport s
   await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
 
+  const expectCenteredFilesHint = async (selector: string) => {
+    const hint = page.locator(selector);
+    await expect(hint).toBeVisible();
+    const offset = await hint.evaluate((element) => {
+      const panel = element.closest('.files-list, .conversation-files')!.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(element);
+      const rect = text.getBoundingClientRect();
+      return {
+        x: (rect.left + rect.right - panel.left - panel.right) / 2,
+        y: (rect.top + rect.bottom - panel.top - panel.bottom) / 2
+      };
+    });
+    expect(Math.abs(offset.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(offset.y)).toBeLessThanOrEqual(2);
+  };
   for (const locale of ['zh-CN', 'en-US']) {
     await page.evaluate((value) => localStorage.setItem('mar.locale.v2', value), locale);
     await page.reload();
@@ -1162,7 +1179,7 @@ test('Conversation entry aligns compact controls across languages and viewport s
       );
       if (width >= 768) {
         expect(composerBox!.width).toBeLessThanOrEqual(800);
-        await expect(page.locator('.files-draft-empty')).toBeVisible();
+        await expectCenteredFilesHint('.files-draft-empty p');
         await expect(page.locator('.files-draft-empty .mar-icon')).toHaveCount(0);
         await expect(page.locator('.files-drop-target')).toHaveCount(0);
       }
@@ -1213,6 +1230,11 @@ test('Conversation entry aligns compact controls across languages and viewport s
   await expect(page.getByText('First message', { exact: true })).toBeVisible();
   await expect(page.locator('.files-drop-target')).toBeVisible();
   await expect(page.locator('.files-draft-empty')).toHaveCount(0);
+  await expect(page.locator('.files-list')).toHaveText('No files');
+  await expectCenteredFilesHint('.files-list p');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.chat-main-title [aria-controls="conversation-aside"]').click();
+  await expectCenteredFilesHint('.files-list p');
   expect(createBodies).toHaveLength(1);
   expect(createBodies[0]).toMatchObject({ templateId: snapshot.template.id, modelId: 'model-2' });
   expect(messageBodies).toHaveLength(1);
@@ -1697,7 +1719,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
         temporaryUploads.add(uploadId);
       const upload = {
         uploadId,
-        name: input.name,
+        name: input.name === 'pasted-image.png' ? 'pasted-image-1.png' : input.name,
         mimeType: input.mimeType,
         size: input.size,
         receivedBytes: 0
@@ -1934,8 +1956,12 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(page.locator('.history-controls')).toHaveCSS('padding-top', '8px');
   await expect(historyHeader).toHaveCSS('border-bottom-width', '0px');
   await expect(filesHeader.getByRole('tab', { name: '相关文件' })).toBeVisible();
+  await expect(filesHeader.getByRole('button', { name: '刷新文件' })).toHaveCount(0);
   await expect(
-    filesHeader.getByRole('button', { name: '刷新文件' }).locator('[data-mar-icon="refresh"]')
+    page
+      .locator('.conversation-files')
+      .getByRole('button', { name: '刷新文件' })
+      .locator('[data-mar-icon="refresh"]')
   ).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.locator('.workbench')).toHaveCSS('transition-duration', '0s');
@@ -2415,7 +2441,11 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   if (browserName !== 'firefox') {
     await conversationComposer.evaluate((editor) => {
       const clipboardData = new DataTransfer();
-      clipboardData.items.add(new File(['image'], 'pasted-image.png', { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+      const png = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]!), (ch) =>
+        ch.charCodeAt(0)
+      );
+      clipboardData.items.add(new File([png], 'pasted-image.png', { type: 'image/png' }));
       const event = new ClipboardEvent('paste', {
         bubbles: true,
         cancelable: true,
@@ -2424,12 +2454,23 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       editor.dispatchEvent(event);
       if (!event.defaultPrevented) throw new Error('Composer did not take clipboard image');
     });
-    await expect(page.locator('.conversation-attachments')).toContainText('pasted-image.png');
-    await expect(page.locator('.conversation-attachments img')).toHaveCount(1);
+    await expect(page.locator('.conversation-attachments')).toContainText('pasted-image-1.png');
+    const thumbnail = page.locator('.conversation-attachments .composer-attachment-preview');
+    await expect(thumbnail.locator('img')).toHaveCSS('width', '30px');
+    await thumbnail.focus();
+    await thumbnail.press('Enter');
+    const preview = page.getByRole('dialog', { name: 'pasted-image-1.png' });
+    await expect(preview).toBeVisible();
+    const download = page.waitForEvent('download');
+    await preview.getByRole('button', { name: '下载文件' }).click();
+    expect((await download).suggestedFilename()).toBe('pasted-image-1.png');
+    await page.keyboard.press('Escape');
+    await expect(preview).toBeHidden();
+    await expect(thumbnail).toBeFocused();
   }
   await page.getByRole('button', { name: '移除附件“composer-drop.txt”' }).click();
   if (browserName !== 'firefox')
-    await page.getByRole('button', { name: '移除附件“pasted-image.png”' }).click();
+    await page.getByRole('button', { name: '移除附件“pasted-image-1.png”' }).click();
   await expect(page.locator('.conversation-attachments')).toHaveCount(0);
   await expect
     .poll(() =>
@@ -3304,6 +3345,24 @@ for (const mobile of [false, true])
     const tree = page.locator('.workspace-tree');
     await tree.getByRole('button', { name: /node-1/ }).click();
     await expect(tree.getByRole('button', { name: 'project' })).toBeVisible();
+    const filterAppearance = (selector: string) =>
+      page.locator(selector).evaluate((control) => {
+        const input = control.querySelector('input')!;
+        const placeholder = getComputedStyle(input, '::placeholder');
+        const origin = document.querySelector('.work-directory-switch')!.getBoundingClientRect();
+        const box = control.getBoundingClientRect();
+        return {
+          left: box.left - origin.left,
+          top: box.top - origin.bottom,
+          height: box.height,
+          font: getComputedStyle(input).font,
+          placeholderFont: placeholder.font,
+          color: placeholder.color,
+          opacity: placeholder.opacity,
+          spacing: placeholder.letterSpacing
+        };
+      });
+    const treeFilter = await filterAppearance('.workspace-tree-filter .mar-ui-input');
     await shot('workspace');
     await tree.getByRole('button', { name: 'project' }).click();
     const workspace = page.locator('.workspace-tab').filter({ hasText: 'project' });
@@ -3313,11 +3372,15 @@ for (const mobile of [false, true])
     const history = page.locator('#conversation-pane-history');
     const row = (title: string) => history.getByRole('button', { name: title, exact: true });
     await expect(row(conversation.title)).toBeVisible();
+    expect(await filterAppearance('.history-search-row .mar-ui-input')).toEqual(treeFilter);
     await shot('directory');
     expect(starts).toEqual([]);
     await row(conversation.title).click();
     const tab = page.locator('[data-type=chat]').filter({ hasText: conversation.title });
     await expect(page.locator('.workspace-tab').first()).toContainText('project');
+    await expect(
+      tab.locator('.workspace-tab-content > span [data-mar-icon=conversation]')
+    ).toBeVisible();
     await expect(tab.locator('.workspace-tab-node svg')).toHaveCount(0);
     await expect(tab.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
     await expect(tab).toContainText(conversation.title);

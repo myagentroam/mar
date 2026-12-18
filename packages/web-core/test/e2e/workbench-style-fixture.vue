@@ -437,6 +437,9 @@ const showSurfaceUnread = offlineFixture && unreadFixture;
 const surfaceTabOverflow = new URL(location.href).searchParams.has('tab-overflow');
 const surfaceTarget = { nodeId: node.id, workspaceId: 'offline' };
 const surfaceTab = { ...surfaceTarget, id: 'node:offline', label: 'Workspace', lastActiveAt: 1 };
+const surfaceTabs = showSurfaceUnread
+  ? [surfaceTab, ...(surfaceTabOverflow ? tabs.slice(1) : [])]
+  : [];
 const surfacePage = shallowReactive({
   view: 'nodes',
   setAsideSurfaceVisible() {},
@@ -491,16 +494,17 @@ const surfacePage = shallowReactive({
     workspaceRecoveryRetries += 1;
     surfacePage.workspaceSelectionLoading = true;
   },
-  workspaceTabs: showSurfaceUnread
-    ? [surfaceTab, ...(surfaceTabOverflow ? tabs.slice(1) : [])]
-    : [],
-  activeWorkspaceTabId: showSurfaceUnread ? surfaceTab.id : undefined,
+  workspaceTabs: surfaceTabs,
+  strip: {
+    directory: 'nodes',
+    tabs: surfaceTabs,
+    activeId: showSurfaceUnread ? surfaceTab.id : undefined
+  },
   nodes: showSurfaceUnread ? [surfaceNode] : [],
   workspaceTabNodeLabel: () => 'Node',
   nodeLabel: () => 'Node',
   workspaceDirectAvailable: () => false,
   workspaceDirectDescription: () => undefined,
-  workspaceTabService: { move() {}, setPinned() {} },
   workbenchNotificationService: {
     workspaceRunActivity: () => undefined,
     workspaceUnreadKind: (nodeId: string, workspaceId: string) =>

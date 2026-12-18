@@ -267,7 +267,7 @@ export type WorkbenchStreamTransport = 'ice' | 'relay';
 export interface ComposerAttachment {
   readonly id: string;
   file: File;
-  readonly previewUrl: string | null;
+  previewUrl: string | null;
   readonly nodeId: string;
   readonly workspaceId: string;
   uploadId?: string;

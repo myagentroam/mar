@@ -299,6 +299,9 @@ test('Reopening the current draft during upload preserves the first-send Watch',
   const f = await openDraft(page, { uploadGate: pending.promise });
   try {
     await expect.poll(() => f.uploadedBytes().length).toBeGreaterThan(0);
+    await expect(
+      page.locator('.conversation-create-panel .composer-attachment-remove')
+    ).toBeDisabled();
     await page.locator('[data-tab-id=chat] [role=tab]').click();
     await page.locator('.conversation-ungrouped-group .conversation-section-add').click();
   } finally {
