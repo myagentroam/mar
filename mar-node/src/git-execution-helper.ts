@@ -278,7 +278,8 @@ async function ssh(args: string[]): Promise<number> {
       // stale or revoked host keys, without enrolling hosts on the Node.
       'StrictHostKeyChecking=no',
       '-o',
-      process.platform === 'win32' ? 'UserKnownHostsFile=NUL' : 'UserKnownHostsFile=/dev/null',
+      // Git for Windows SSH can treat NUL as a relative file in the worktree.
+      'UserKnownHostsFile=/dev/null',
       '-o',
       'GlobalKnownHostsFile=none',
       '-o',

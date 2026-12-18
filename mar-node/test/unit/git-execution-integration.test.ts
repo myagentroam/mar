@@ -678,12 +678,18 @@ describe('GitExecutionService real Git integration', () => {
       try {
         const environment = executionEnvironment(baseEnvironment, plainLease.environment);
         environment.GIT_SSH_COMMAND = "sh -c 'echo AGENT_SSH_COMMAND_BYPASS >&2; exit 1'";
+        const checkout = join(root, 'plain');
         await runGitOperation(
           'clone with an unencrypted SSH key despite an Agent command override',
           root,
-          ['clone', remote, join(root, 'plain')],
+          ['clone', remote, checkout],
           environment
         );
+        // Enumerate entries because Windows can resolve NUL as a device in path lookups.
+        expect(await readdir(root)).not.toContain('NUL');
+        expect(await readdir(checkout)).not.toContain('NUL');
+        await runGit(checkout, ['fetch', 'origin'], environment);
+        expect(await readdir(checkout)).not.toContain('NUL');
       } finally {
         plainLease.release();
       }
