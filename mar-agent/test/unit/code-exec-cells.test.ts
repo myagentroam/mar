@@ -1086,6 +1086,54 @@ observe.text('after');`
     }
     expect(effects).toBe(1);
   });
+  it('stops the cell without rewriting completed calls when retained pictures exceed the budget', async () => {
+    const host = await fixture();
+    const ctx = context();
+    const image = { mimeType: 'image/png', dataBase64: 'iVBORw0KGgo=' };
+    const large = { ...image, dataBase64: image.dataBase64.padEnd(1024 * 1024, 'A') };
+    let calls = 0;
+    ctx.codeMode = {
+      supportsImages: true,
+      tools: [readToolDefinition],
+      invoke: async () => ({
+        content: 'completed',
+        images:
+          ++calls === 1
+            ? [image]
+            : Array(limits.codeMaxTransportBytes / large.dataBase64.length).fill(large)
+      })
+    };
+    const error = await host
+      .executeTool(
+        {
+          name: 'run_code',
+          arguments: `
+      observe.result(await tools.read({}));
+      try { await tools.read({}); } catch { observe.text('continued'); }
+    `
+        },
+        ctx
+      )
+      .catch((cause: unknown) => cause);
+    expect(error).toMatchObject({
+      code: 'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+      result: {
+        images: [image],
+        calls: [{ status: 'completed' }, { status: 'completed' }],
+        data: { status: 'failed' }
+      }
+    });
+    expect(calls).toBe(2);
+    const { result } = error as { result: ToolExecutionResult };
+    expect(result.content).not.toContain('continued');
+    const cached = await host.executeTool(
+      { name: 'run_code_wait', arguments: { cellId: data(result).cellId } },
+      ctx
+    );
+    expect(cached.images).toEqual([image]);
+    expect(cached.calls).toEqual(result.calls);
+    expect(calls).toBe(2);
+  });
   it('preserves embedded error-code text when adding the outer failure prefix', async () => {
     const cells = new CodeCells();
     const message = 'Failed while decoding MAR_AGENT_CODE_FAILED: keep this text.';

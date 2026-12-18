@@ -689,6 +689,7 @@ export class CodeModeTool {
         const recordCall = (value: CodeToolCallRecord) => output?.call(value);
         recordCall({ ...source, status: 'running' });
         const job = (async () => {
+          let rawOutput: ToolExecutionResult;
           try {
             if (frame.name === 'run_code' || !available.has(frame.name as string))
               throw new AgentError(
@@ -696,45 +697,13 @@ export class CodeModeTool {
                 'The requested nested tool is unavailable.'
               );
             if (frame.stream === true) streams.add(id);
-            const rawOutput = await invoke({
+            rawOutput = await invoke({
               name: frame.name as string,
               arguments: frame.arguments,
               callId: source.callId,
               ...(frame.stream === true ? { onData: (data: unknown) => publish(id, data) } : {})
             }).finally(() => streams.delete(id));
-            const { resultExtensions, calls: retainedCalls, ...output } = rawOutput;
-            if (source.toolName === 'run_code_wait')
-              for (const nested of retainedCalls ?? []) {
-                if (nested.toolName === THOUGHT_TOOL_NAME && nested.status === 'completed')
-                  recordCall(nested);
-              }
-            attachments.retain(output);
-            toolResults.set(operationId, { source, outcome: 'completed', result: output });
-            recordCall({
-              ...source,
-              status: 'completed',
-              ...(resultExtensions ? { resultExtensions } : {}),
-              result: {
-                content: '',
-                truncated: output.truncated === true,
-                data: [
-                  'apply_patch',
-                  'todo',
-                  'todo_read',
-                  'todo_write',
-                  'agent_start',
-                  'agent_wait',
-                  'agent_message',
-                  'agent_cancel'
-                ].includes(source.toolName)
-                  ? output.data
-                  : undefined
-              }
-            });
-            await write({ id, ok: true, output: guestResult(output) });
           } catch (error) {
-            // Serialization/transport failures cannot undo an already completed tool call.
-            if (toolResults.get(operationId)?.outcome === 'completed') throw error;
             const diagnostic = describeAgentError(error, 'MAR_AGENT_HOST_OPERATION_FAILED');
             recordCall({
               ...source,
@@ -775,7 +744,39 @@ export class CodeModeTool {
                 message: diagnostic.message
               }
             });
+            return;
           }
+          // Delivery limits fail the cell, not the tool whose side effects already completed.
+          const { resultExtensions, calls: retainedCalls, ...output } = rawOutput;
+          if (source.toolName === 'run_code_wait')
+            for (const nested of retainedCalls ?? []) {
+              if (nested.toolName === THOUGHT_TOOL_NAME && nested.status === 'completed')
+                recordCall(nested);
+            }
+          recordCall({
+            ...source,
+            status: 'completed',
+            ...(resultExtensions ? { resultExtensions } : {}),
+            result: {
+              content: '',
+              truncated: output.truncated === true,
+              data: [
+                'apply_patch',
+                'todo',
+                'todo_read',
+                'todo_write',
+                'agent_start',
+                'agent_wait',
+                'agent_message',
+                'agent_cancel'
+              ].includes(source.toolName)
+                ? output.data
+                : undefined
+            }
+          });
+          attachments.retain(output);
+          toolResults.set(operationId, { source, outcome: 'completed', result: output });
+          await write({ id, ok: true, output: guestResult(output) });
         })().catch(fail);
         pending.add(job);
         void job.finally(() => pending.delete(job));
