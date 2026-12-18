@@ -1182,11 +1182,11 @@ test('sent image attachments in Aside use the shared preview dialog and their ow
     .poll(() => dialog.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBe(320);
   expect(reads).toBe(1);
-  await dialog.locator('[data-file-close]:visible').click();
+  await dialog.locator('.mar-ui-dialog__close').click();
   await expect(dialog).not.toBeVisible();
   await page.locator('.workspace-grid > .conversation-panel .conversation-file-attachment').click();
   await expect(dialog).toBeVisible();
-  await dialog.locator('[data-file-close]:visible').click();
+  await dialog.locator('.mar-ui-dialog__close').click();
   await expect(dialog).not.toBeVisible();
   expired = true;
   await asideImage.click();

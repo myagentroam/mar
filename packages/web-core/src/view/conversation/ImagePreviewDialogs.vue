@@ -43,7 +43,6 @@ const source = computed(() =>
   props.conversationOpen ? props.conversation?.url : (props.attachment?.previewUrl ?? undefined)
 );
 const surface = ref<InstanceType<typeof FilePreviewSurface>>();
-const page = ref<InstanceType<typeof WorkspaceFormatFilePage>>();
 const downloading = ref(false);
 const closing = ref(false);
 const canDownload = computed(() =>
@@ -92,7 +91,7 @@ watch(
       props.conversation?.url &&
       conversationFailure.value?.hasRetryFocus()
     )
-      page.value?.focusClose();
+      surface.value?.focusClose();
   }
 );
 watch(
@@ -115,11 +114,10 @@ watch(
     ref="surface"
     overlay
     :label="title"
-    @focus="page?.focusClose()"
+    dialog-close
     @close="close"
   >
     <WorkspaceFormatFilePage
-      ref="page"
       kind="image"
       fullscreen
       contained

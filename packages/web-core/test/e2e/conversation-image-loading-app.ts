@@ -1,4 +1,7 @@
-import { createApp, h, ref } from 'vue';
+import { marUiLocaleKey } from '@myagentroam/mar-ui/locale';
+import en from '@myagentroam/mar-ui/locale/en';
+import zhCn from '@myagentroam/mar-ui/locale/zh-cn';
+import { createApp, h, ref, shallowRef } from 'vue';
 import '../../src/styles.css';
 import ConversationImageThumbnail from '../../src/view/conversation/ConversationImageThumbnail.vue';
 import ImagePreviewDialogs from '../../src/view/conversation/ImagePreviewDialogs.vue';
@@ -61,5 +64,6 @@ createApp({
     ])
 })
   .use(i18n)
+  .provide(marUiLocaleKey, shallowRef(query.get('locale') === 'zh-CN' ? zhCn : en))
   .directive('tooltip', {})
   .mount('#app');

@@ -504,6 +504,28 @@ test('a preview that was not resized has no original action', async ({ page }) =
   await expect(dialog.getByRole('button', { name: 'View original', exact: true })).toHaveCount(0);
 });
 
+test('Mobile image preview restores focus and history after Close and Back on reopen', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture.url}conversation-image-loading.html?first=small`);
+  const trigger = page.locator('.conversation-user-image-button');
+  const dialog = page.getByRole('dialog');
+  const close = dialog.getByRole('button', { name: 'Close this dialog' });
+  const layer = () => page.evaluate(() => history.state?.__marTemporaryLayer);
+  const initial = await layer();
+  for (const action of ['close', 'back']) {
+    await trigger.press('Enter');
+    await expect(close).toBeFocused();
+    await expect.poll(layer).not.toBe(initial);
+    if (action === 'close') await close.click();
+    else await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(layer).toBe(initial);
+    await expect(trigger).toBeFocused();
+  }
+});
+
 test('a valid Workspace attachment keeps its failed preview open for retry', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${fixture.url}conversation-image-loading.html?first=retry&attachment=1`);
@@ -544,7 +566,7 @@ for (const closeEarly of [false, true]) {
     });
     const trigger = page.locator('.conversation-user-image-button');
     const dialog = page.getByRole('dialog');
-    const close = dialog.getByRole('button', { name: 'Close preview' });
+    const close = dialog.getByRole('button', { name: 'Close this dialog' });
     if (closeEarly)
       await page.addStyleTag({
         content: 'dialog[data-closing="true"] { animation-play-state: paused !important; }'
@@ -625,11 +647,19 @@ for (const width of [1440, 390]) {
     );
     await expect(original).toHaveCSS('border-top-width', '0px');
     await expect(dialog.locator('.file-preview-header').getByRole('button')).toHaveCount(
-      width === 390 ? 1 : 7
+      width === 390 ? 0 : 6
     );
     await expectOriginalActionPosition(original);
-    const close = dialog.getByRole('button', { name: '关闭预览' });
     const download = dialog.getByRole('button', { name: '下载文件' });
+    const close = dialog.getByRole('button', { name: '关闭此对话框' });
+    await expect(close).toHaveClass(/mar-ui-dialog__close/);
+    await expect(close).toHaveText('');
+    await expect(dialog.getByRole('heading', { name, exact: true })).toHaveCount(1);
+    if (width >= 768) {
+      const action = (await download.boundingBox())!;
+      expect(action.x + action.width).toBeLessThan((await close.boundingBox())!.x);
+    }
+    await expect(dialog.locator('[data-file-close]')).toHaveCount(0);
     if (width === 390) {
       await dialog.getByRole('button', { name: '更多文件操作' }).click();
       await expect(dialog.getByRole('menuitem', { name: '下载文件' })).toBeVisible();
@@ -648,7 +678,7 @@ for (const width of [1440, 390]) {
       (await (width === 390 ? close : original).boundingBox())!.x
     );
     await expect(dialog.locator('.file-preview-surface')).toBeVisible();
-    const size = width < 768 ? '18px' : '16px';
+    const size = '18px';
     await expect(icon).toHaveCSS('width', size);
     await expect(icon).toHaveCSS('height', size);
     await page.mouse.move(0, 0);

@@ -206,9 +206,7 @@ test('Assistant Markdown images use compact thumbnails and the conversation imag
           .getBoundingClientRect();
         const displayedImage = element.querySelector('img')!;
         const image = displayedImage.getBoundingClientRect();
-        const close = [...element.querySelectorAll('[data-file-close]')]
-          .find((button) => button.getClientRects().length)!
-          .getBoundingClientRect();
+        const close = element.querySelector('.mar-ui-dialog__close')!.getBoundingClientRect();
         const header = element.querySelector('.file-preview-header')!.getBoundingClientRect();
         return {
           imageFitsBody:
@@ -821,14 +819,14 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       .poll(() => dialog.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
       .toBeGreaterThan(0);
     expect(imageReads).toBe(1);
-    await dialog.locator('[data-file-close]:visible').click();
+    await dialog.locator('.mar-ui-dialog__close').click();
     await expect(dialog).not.toBeVisible();
     imageExpired = true;
     await imageFile.click();
     const expiredCopy = english ? 'File has expired' : '文件已过期';
     await expect(dialog.getByText(expiredCopy, { exact: true })).toBeVisible();
     await expect(dialog.locator('img')).toHaveCount(0);
-    await dialog.locator('[data-file-close]:visible').click();
+    await dialog.locator('.mar-ui-dialog__close').click();
     await expect(dialog).not.toBeVisible();
     expect(imageReads).toBe(2);
     imageExpired = false;
@@ -837,7 +835,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await expect.poll(() => imageReads).toBe(4);
     await expect(dialog.getByText(expiredCopy, { exact: true })).toBeVisible();
     await expect(dialog.locator('img')).toHaveCount(0);
-    await dialog.locator('[data-file-close]:visible').click();
+    await dialog.locator('.mar-ui-dialog__close').click();
     await expect(dialog).not.toBeVisible();
     await emitMockSessionEvent(page, 'queue', {
       sessionId: 'session-1',
