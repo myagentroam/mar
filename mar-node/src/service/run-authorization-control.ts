@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { AgentError } from '@myagentroam/agent';
 import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import {
@@ -28,6 +29,24 @@ function unconfirmedDecision(requestId: string) {
   );
 }
 
+// Server-generated task IDs must be usable by the subsequent get/update commands.
+const createdTaskId = z.uuid();
+
+function scheduleCreationNotSent() {
+  return new AgentError(
+    'SCHEDULE_SERVER_UNAVAILABLE',
+    'The server is unavailable. The task creation request was not sent.'
+  );
+}
+
+function unconfirmedScheduleCreation(requestId: string) {
+  return new AgentError(
+    'SCHEDULE_OUTCOME_UNKNOWN',
+    `The task may already exist. List tasks in this conversation before retrying. Request ID: ${requestId}`,
+    { details: { requestId } }
+  );
+}
+
 interface Pending {
   readonly generation: number;
   readonly responseType: string;
@@ -48,7 +67,7 @@ export class RunAuthorizationControl {
     return this.#connected && this.#conversation;
   }
 
-  constructor(private readonly send: (envelope: NodeEnvelope) => void) {}
+  constructor(private readonly send: (envelope: NodeEnvelope) => boolean) {}
 
   connected(): void {
     this.disconnected();
@@ -222,23 +241,32 @@ export class RunAuthorizationControl {
 
   invokeAutomationTool(input: unknown, signal: AbortSignal) {
     const request = scopedAutomationToolSchema.parse(input);
+    const missing = request.command.action === 'create' ? unconfirmedScheduleCreation : undefined;
     return this.exchange(
       'automation.tool.call',
       request,
       'SCHEDULE',
       (payload, requestId) => {
         const parsed = automationToolResponseSchema.safeParse(payload);
-        if (!parsed.success) throw new Error('SCHEDULE_TOOL_RESPONSE_INVALID');
+        if (!parsed.success) {
+          if (missing) throw missing(requestId);
+          throw new Error('SCHEDULE_TOOL_RESPONSE_INVALID');
+        }
         if ('error' in parsed.data) {
           const { code, message } = parsed.data.error;
+          if (missing && !code.trim()) throw missing(requestId);
           // Hosted tools report SDK diagnostics; Workspace MCP retains its code-only contract.
           if ('conversationId' in request)
             throw new AgentError(code, message, { details: { requestId } });
           throw new Error(code);
         }
+        if (missing && !createdTaskId.safeParse(parsed.data.result['taskId']).success)
+          throw missing(requestId);
         return parsed.data.result;
       },
-      signal
+      signal,
+      missing,
+      missing && 'conversationId' in request ? scheduleCreationNotSent : undefined
     );
   }
 
@@ -268,10 +296,10 @@ export class RunAuthorizationControl {
     prefix: string,
     decode: (payload: unknown, requestId: string) => T,
     signal?: AbortSignal,
-    missingReceipt?: (requestId: string) => Error
+    missingReceipt?: (requestId: string) => Error,
+    notSent = () => new Error(`${prefix}_SERVER_UNAVAILABLE`)
   ): Promise<T> {
-    if (!this.#connected || this.#closed)
-      return Promise.reject(new Error(`${prefix}_SERVER_UNAVAILABLE`));
+    if (!this.#connected || this.#closed) return Promise.reject(notSent());
     if (signal?.aborted) return Promise.reject(signal.reason);
     const envelope = createEnvelope(type, request);
     return new Promise((resolve, reject) => {
@@ -305,10 +333,11 @@ export class RunAuthorizationControl {
       });
       signal?.addEventListener('abort', abort, { once: true });
       try {
-        this.send(envelope);
+        if (this.send(envelope)) return;
       } catch {
-        settle(() => reject(new Error(`${prefix}_SERVER_UNAVAILABLE`)));
+        // A synchronous refusal or exception means the channel did not accept the request.
       }
+      settle(() => reject(notSent()));
     });
   }
 }

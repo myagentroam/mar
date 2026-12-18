@@ -1,3 +1,4 @@
+import { AgentError } from '@myagentroam/agent';
 import { z } from 'zod';
 import type { ZodTypeAny } from 'zod/v3';
 import { scheduleToolInputs, type AutomationToolRequest } from '@myagentroam/protocol';
@@ -82,6 +83,7 @@ export class ScheduleMcpBridge {
           signal
         );
       } catch (error) {
+        if (error instanceof AgentError && error.code === 'SCHEDULE_OUTCOME_UNKNOWN') throw error;
         if (error instanceof Error && /^[A-Z][A-Z0-9_]{0,127}$/u.test(error.message)) throw error;
         throw new Error('SCHEDULE_EXECUTION_FAILED');
       }

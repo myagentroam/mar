@@ -1573,7 +1573,29 @@ describe('MAR Agent hosted conversation runtime', () => {
     'routes hosted automation tools with Code Mode enabled: %s',
     async (codeMode) => {
       const root = await mkdtemp(join(tmpdir(), 'mar-chat-schedule-'));
-      const automationTool = vi.fn(async () => ({ items: [{ name: 'Morning digest' }] }));
+      const taskId = '1e220739-a856-447a-92f5-079538844253';
+      const commands = [
+        { action: 'list' },
+        {
+          action: 'create',
+          name: 'Morning',
+          objective: 'Report',
+          triggers: [{ kind: 'daily', time: '07:00' }]
+        },
+        { action: 'get', taskId },
+        {
+          action: 'update',
+          taskId,
+          expectedRevision: 1,
+          patch: { triggers: [{ kind: 'daily', time: '08:30' }] }
+        },
+        { action: 'pause', taskId, expectedRevision: 2 },
+        { action: 'resume', taskId, expectedRevision: 3 },
+        { action: 'runs', taskId, limit: 3 }
+      ];
+      const automationTool = vi.fn(async (_command: unknown, _signal: AbortSignal) => ({
+        items: [{ name: 'Morning digest' }]
+      }));
       let calls = 0;
       const runtime = new MarAgentConversationRuntime({
         generateTitle: async () => undefined,
@@ -1583,34 +1605,26 @@ describe('MAR Agent hosted conversation runtime', () => {
             async *start(request): AsyncIterable<ModelEvent> {
               if (calls++ === 0) {
                 const names = request.tools.map((tool) => tool.name);
-                expect(names.filter((name) => name.includes('automation'))).toHaveLength(
-                  codeMode ? 0 : 7
+                expect(names.filter((name) => name.includes('automation'))).toEqual(
+                  codeMode ? [] : ['automation']
                 );
                 if (codeMode) {
                   const catalog = JSON.stringify(
                     request.tools.find((tool) => tool.name === 'run_code')
                   );
-                  for (const name of [
-                    'create_automation',
-                    'get_automation',
-                    'list_automations',
-                    'update_automation',
-                    'pause_automation',
-                    'resume_automation',
-                    'list_automation_runs'
-                  ])
-                    expect(catalog).toContain(name);
+                  expect(catalog).toContain('automation');
+                  expect(catalog).not.toContain('list_automations');
                 }
                 yield {
                   type: 'client_tool.call',
                   callId: 'list',
-                  name: codeMode ? 'run_code' : 'list_automations',
+                  name: codeMode ? 'run_code' : 'automation',
                   arguments: codeMode
                     ? {
-                        code: 'observe.text((await tools.list_automations({})).data.items[0].name);',
+                        code: `for (const command of ${JSON.stringify(commands)}) observe.text((await tools.automation(command)).data.items[0].name);`,
                         permission: null
                       }
-                    : {}
+                    : { action: 'list' }
                 };
                 yield { type: 'completed', reason: 'tool_use' };
                 return;
@@ -1631,7 +1645,13 @@ describe('MAR Agent hosted conversation runtime', () => {
           systemInstruction: 'Hosted.',
           models: [{ ...model, codeMode }],
           pathMounts: [],
-          processExecutor: directLocalProcessExecutor
+          processExecutor: {
+            spawn(request: Parameters<typeof directLocalProcessExecutor.spawn>[0]) {
+              if (request.command !== process.execPath || !request.args?.[1]?.endsWith('worker.js'))
+                throw new Error('Unexpected process');
+              return directLocalProcessExecutor.spawn(request);
+            }
+          }
         };
         const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
         const handle = await runtime.startRun({
@@ -1648,9 +1668,11 @@ describe('MAR Agent hosted conversation runtime', () => {
           automationTool
         });
         await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
-        expect(automationTool).toHaveBeenCalledExactlyOnceWith(
-          { action: 'list' },
-          expect.any(AbortSignal)
+        expect(automationTool.mock.calls).toEqual(
+          (codeMode ? commands : commands.slice(0, 1)).map((command) => [
+            command,
+            expect.any(AbortSignal)
+          ])
         );
       } finally {
         await runtime.dispose();

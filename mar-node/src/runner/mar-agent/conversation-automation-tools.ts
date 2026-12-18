@@ -11,11 +11,10 @@ import {
   type ConversationNotificationRequest,
   type NotificationChannelsResult
 } from '@myagentroam/protocol';
-import { NODE_MCP } from '../../mcp/naming.js';
+import { scheduleTimeGuidance } from '../../schedule-guidance.js';
 import {
   notificationToolDescription,
-  notificationToolInput,
-  scheduleToolDescriptions
+  notificationToolInput
 } from '../../service/builtin-tool-contracts.js';
 
 export type ConversationScheduleTool = (
@@ -25,29 +24,32 @@ export type ConversationScheduleTool = (
 export type ConversationNotify = (
   input: ConversationNotificationRequest
 ) => Promise<NotificationChannelsResult>;
-const statusInput = scheduleToolInputs.update.omit({ patch: true });
-const inputs = { ...scheduleToolInputs, pause: statusInput, resume: statusInput };
-const names = {
-  ...NODE_MCP.schedule.tools,
-  pause: 'pause_automation',
-  resume: 'resume_automation'
-};
-const descriptions = {
-  ...scheduleToolDescriptions,
-  pause: 'Pause the given task at its current revision.',
-  resume: 'Resume the given task at its current revision.'
-};
-const actions = Object.keys(inputs) as (keyof typeof inputs)[];
-const schedules = actions.map((action) => ({
-  name: names[action],
+
+// Project each protocol schema separately to keep trigger definitions inline for strict providers.
+// The command union below owns action-specific validation, not this flat model-facing catalog.
+const properties = Object.values(scheduleToolInputs).map(
+  (schema) =>
+    toJsonSchemaCompat(schema as unknown as Parameters<typeof toJsonSchemaCompat>[0]).properties
+);
+const automation = {
+  name: 'automation',
   parallelSafety: 'serial' as const,
-  // The SDK hides the direct listing when Code Mode is enabled.
   allowedCallers: ['direct' as const, 'programmatic' as const],
-  description: 'Only for this chat. Creation enables the task immediately. ' + descriptions[action],
-  inputSchema: toJsonSchemaCompat(
-    inputs[action] as unknown as Parameters<typeof toJsonSchemaCompat>[0]
-  )
-}));
+  description:
+    'Manage timed tasks in this chat only. list: optional cursor and limit. get: taskId. runs: taskId, optional before and limit. ' +
+    'create: name, objective (what to do), triggers. Creation enables the task immediately. Report the next trigger and time zone. If uncertain, list before retrying. ' +
+    'update, pause, resume: taskId and expectedRevision from get. On conflict, read again. Only update takes patch; include only changed fields. patch.triggers replaces the entire schedule. ' +
+    scheduleTimeGuidance,
+  inputSchema: {
+    type: 'object' as const,
+    properties: {
+      action: { type: 'string', enum: [...Object.keys(scheduleToolInputs), 'pause', 'resume'] },
+      ...Object.assign({}, ...properties)
+    },
+    required: ['action'],
+    additionalProperties: false
+  }
+};
 const notification = {
   name: 'mar_send_notification',
   parallelSafety: 'serial' as const,
@@ -69,7 +71,7 @@ export function conversationAutomationTools(
 ): LocalAgentExecutionExtensions {
   return {
     isToolAvailable: (_name, ctx) => ctx.sessionId === sessionId,
-    tools: [...(invoke ? schedules : []), ...(notify ? [notification] : [])],
+    tools: [...(invoke ? [automation] : []), ...(notify ? [notification] : [])],
     executeTool: async (call, ctx) => {
       ctx.signal.throwIfAborted();
       if (call.name === notification.name && notify) {
@@ -88,12 +90,8 @@ export function conversationAutomationTools(
         });
         return { content: JSON.stringify({ submitted }) };
       }
-      const action = actions.find((key) => names[key] === call.name);
-      const parsed = conversationScheduleCommandSchema.safeParse({
-        ...(call.arguments as Record<string, unknown>),
-        action
-      });
-      if (!parsed.success || !invoke)
+      const parsed = conversationScheduleCommandSchema.safeParse(call.arguments);
+      if (call.name !== automation.name || !invoke || !parsed.success)
         throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Invalid chat automation command.');
       const data = await invoke(parsed.data, ctx.signal);
       return { content: JSON.stringify(data), data };

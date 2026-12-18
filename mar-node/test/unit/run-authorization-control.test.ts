@@ -3,6 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { createEnvelope, type NodeEnvelope } from '@myagentroam/protocol';
 import { RunAuthorizationControl } from '../../src/service/run-authorization-control.js';
 
+function recordingControl(sent: NodeEnvelope[]) {
+  return new RunAuthorizationControl((envelope) => {
+    sent.push(envelope);
+    return true;
+  });
+}
+
 const request = {
   userId: 7,
   workspaceId: 'workspace',
@@ -13,24 +20,103 @@ const request = {
 afterEach(() => vi.useRealTimers());
 
 describe('execution resource control', () => {
-  it('preserves the hosted schedule error code, public message and request ID', async () => {
+  const createSchedule = {
+    userId: 1,
+    conversationId: 'chat',
+    templateId: 'template',
+    command: {
+      action: 'create',
+      name: 'Morning',
+      objective: 'Report',
+      triggers: [{ kind: 'daily', time: '07:00' }]
+    }
+  };
+
+  it.each([
+    'offline',
+    'refused',
+    'throw',
+    'disconnect',
+    'timeout',
+    'invalid',
+    'empty',
+    'malformed-id',
+    'blank-error',
+    'success'
+  ])('distinguishes unsent schedule creation from missing receipts: %s', async (mode) => {
+    vi.useFakeTimers();
     const sent: NodeEnvelope[] = [];
-    const control = new RunAuthorizationControl((e) => sent.push(e));
+    const control = new RunAuthorizationControl((envelope) => {
+      if (mode === 'throw') throw new Error('not sent');
+      if (mode === 'refused') return false;
+      sent.push(envelope);
+      return true;
+    });
+    if (mode !== 'offline') control.connected();
+    const pending = control.invokeAutomationTool(createSchedule, new AbortController().signal);
+    if (['offline', 'throw', 'refused'].includes(mode)) {
+      control.disconnected();
+      await expect(pending).rejects.toMatchObject({
+        code: 'SCHEDULE_SERVER_UNAVAILABLE',
+        publicMessage: expect.stringContaining('not sent')
+      });
+      expect(sent).toHaveLength(0);
+      return;
+    }
+    const requestId = sent[0]!.id;
+    const result = {
+      taskId: mode === 'malformed-id' ? 'not-a-task-id' : randomUUID(),
+      revision: 1,
+      nextRunAt: 100,
+      timezone: 'UTC',
+      enabled: true
+    };
+    if (mode === 'disconnect') control.disconnected();
+    else if (mode === 'blank-error')
+      control.handle(
+        createEnvelope(
+          'automation.tool.call.response',
+          { error: { code: '', message: '' } },
+          { replyTo: requestId }
+        )
+      );
+    else if (mode === 'timeout') vi.advanceTimersByTime(15000);
+    else
+      control.handle(
+        createEnvelope(
+          'automation.tool.call.response',
+          mode === 'invalid' ? {} : { result: mode === 'empty' ? {} : result },
+          { replyTo: requestId }
+        )
+      );
+    if (mode === 'success') await expect(pending).resolves.toEqual(result);
+    else
+      await expect(pending).rejects.toMatchObject({
+        code: 'SCHEDULE_OUTCOME_UNKNOWN',
+        details: { requestId },
+        publicMessage: expect.stringContaining('List tasks')
+      });
+    expect(sent).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+    control.close();
+  });
+
+  it('keeps disconnection during a schedule read distinct from a lost creation receipt', async () => {
+    const control = new RunAuthorizationControl(() => true);
     control.connected();
     const pending = control.invokeAutomationTool(
-      {
-        userId: 1,
-        conversationId: 'chat',
-        templateId: 'template',
-        command: {
-          action: 'create',
-          name: 'Morning',
-          objective: 'Report',
-          triggers: [{ kind: 'daily', time: '07:00' }]
-        }
-      },
+      { ...createSchedule, command: { action: 'list' } },
       new AbortController().signal
     );
+    control.disconnected();
+    await expect(pending).rejects.toThrow('SCHEDULE_SERVER_UNAVAILABLE');
+  });
+
+  it('preserves the hosted schedule error code, public message and request ID', async () => {
+    const sent: NodeEnvelope[] = [];
+    const control = recordingControl(sent);
+    control.connected();
+    const pending = control.invokeAutomationTool(createSchedule, new AbortController().signal);
     const requestId = sent[0]!.id;
     const error = {
       code: 'CONVERSATION_TEMPLATE_CONFLICT',
@@ -49,7 +135,7 @@ describe('execution resource control', () => {
 
   it('keeps only public and correlated Personal Agent failure fields', async () => {
     const sent: NodeEnvelope[] = [];
-    const control = new RunAuthorizationControl((e) => sent.push(e));
+    const control = recordingControl(sent);
     control.connected();
     const call = (error: unknown) => {
       const reply = control.invokePersonalAgent(
@@ -94,7 +180,7 @@ describe('execution resource control', () => {
   });
   it('reports a lost remote command receipt as uncertain rather than a message submission failure', async () => {
     const sent: NodeEnvelope[] = [];
-    const control = new RunAuthorizationControl((e) => sent.push(e));
+    const control = recordingControl(sent);
     control.connected();
     const pending = control.invokePersonalAgent(
       {
@@ -118,7 +204,7 @@ describe('execution resource control', () => {
     async (mode) => {
       vi.useFakeTimers();
       const sent: NodeEnvelope[] = [];
-      const control = new RunAuthorizationControl((e) => sent.push(e));
+      const control = recordingControl(sent);
       const decide = () =>
         control.invokePersonalAgent(
           {
@@ -177,7 +263,7 @@ describe('execution resource control', () => {
   );
   it('uses dispatch-specific correlation and ignores the permit after caller cancellation', async () => {
     const sent: NodeEnvelope[] = [];
-    const control = new RunAuthorizationControl((envelope) => sent.push(envelope));
+    const control = recordingControl(sent);
     control.connected();
     const { userId: _userId, workspaceId: _workspaceId, ...target } = request;
     const executionId = randomUUID();
@@ -210,7 +296,7 @@ describe('execution resource control', () => {
   });
   it('correlates fresh resources without accepting a response from another operation', async () => {
     const sent: NodeEnvelope[] = [];
-    const control = new RunAuthorizationControl((envelope) => sent.push(envelope));
+    const control = recordingControl(sent);
     control.connected();
     const pending = control.prepare(request);
     expect(sent[0]).toMatchObject({ type: 'execution.prepare', payload: request });
@@ -242,7 +328,7 @@ describe('execution resource control', () => {
 
   it('fails pending preparation on disconnect and ignores replies from the old connection', async () => {
     const sent: NodeEnvelope[] = [];
-    const control = new RunAuthorizationControl((envelope) => sent.push(envelope));
+    const control = recordingControl(sent);
     control.connected();
     const first = expect(control.prepare(request)).rejects.toThrow('EXECUTION_SERVER_UNAVAILABLE');
     control.disconnected();
@@ -276,7 +362,7 @@ describe('execution resource control', () => {
     async (mode) => {
       vi.useFakeTimers();
       const sent: NodeEnvelope[] = [];
-      const control = new RunAuthorizationControl((envelope) => sent.push(envelope));
+      const control = recordingControl(sent);
       control.connected();
       const code =
         mode === 'invalid'
