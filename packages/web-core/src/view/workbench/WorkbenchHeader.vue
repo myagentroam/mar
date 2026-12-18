@@ -84,7 +84,7 @@ const emit = defineEmits<{
   flex: 0 0 var(--mar-workbench-header-height);
   align-items: center;
   gap: 0.35rem;
-  border-bottom: 1px solid var(--mar-border-subtle);
+  border-bottom: 1px solid var(--mar-workbench-divider);
   background: var(--mar-bg-chrome);
   padding: 0 64px 0 4px;
 }

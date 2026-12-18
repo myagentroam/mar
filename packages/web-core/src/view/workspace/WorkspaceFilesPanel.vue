@@ -563,7 +563,7 @@ defineExpose({
   justify-content: flex-start;
   gap: 0.25rem;
   align-items: center;
-  border-bottom: 1px solid var(--mar-border-subtle);
+  border-bottom: 1px solid var(--mar-workbench-divider);
   padding-block: 6px;
   padding-inline: var(--mar-inspector-content-inset);
 }

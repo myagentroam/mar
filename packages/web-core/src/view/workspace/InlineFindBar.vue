@@ -119,7 +119,7 @@ onBeforeUnmount(() => {
 .inline-find-row {
   display: flex;
   justify-content: flex-end;
-  border-bottom: 1px solid var(--mar-border-default);
+  border-bottom: 1px solid var(--mar-workbench-divider);
   background: var(--mar-bg-panel);
   padding: 0.3rem 0.75rem;
 }

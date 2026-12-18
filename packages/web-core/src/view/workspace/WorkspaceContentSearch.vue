@@ -221,7 +221,7 @@ defineExpose({
 .content-search-toolbar {
   display: grid;
   gap: 0.25rem;
-  border-bottom: 1px solid var(--mar-border-subtle);
+  border-bottom: 1px solid var(--mar-workbench-divider);
   padding-block: 0.375rem;
 }
 

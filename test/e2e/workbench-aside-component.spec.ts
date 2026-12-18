@@ -254,7 +254,7 @@ for (const [language, theme, width] of [
       const session = tabs.getByRole('tab', {
         name: language === 'zh' ? /需要保持可读/ : /A long readable/
       });
-      await expect(session).toHaveCSS('font-size', '12px');
+      await expect(session).toHaveCSS('font-size', width < 768 ? '13px' : '12px');
       await expect(session).toHaveCSS('font-weight', '500');
       const geometry = await session.evaluate((element) => {
         const item = element.closest('.mar-tab-strip-item')!;
@@ -314,14 +314,13 @@ for (const [language, theme, width] of [
           return getComputedStyle(probe).color;
         };
         const result = {
-          dark: getComputedStyle(element).colorScheme === 'dark',
           primary: resolve('--mar-text-primary'),
           secondary: resolve('--mar-text-secondary'),
           panel: resolve('--mar-bg-panel'),
           inactiveTab: 'rgba(0, 0, 0, 0)',
           selectedTab: resolve('--mar-fill-selection'),
           divider: resolve('--mar-border-subtle'),
-          mediumBorder: resolve('--mar-border-medium'),
+          workbenchDivider: resolve('--mar-workbench-divider'),
           success: resolve('--mar-control-color-success')
         };
         probe.remove();
@@ -330,13 +329,10 @@ for (const [language, theme, width] of [
       await expect(session).toHaveCSS('color', colors.primary);
       const aside = page.locator('.workbench-aside');
       await expect(aside).toHaveCSS('border-inline-start-width', '1px');
-      await expect(aside).toHaveCSS(
-        'border-inline-start-color',
-        colors.dark ? colors.mediumBorder : colors.divider
-      );
+      await expect(aside).toHaveCSS('border-inline-start-color', colors.workbenchDivider);
       await expect(aside.locator('.workbench-aside-header')).toHaveCSS(
         'border-bottom-color',
-        colors.dark ? colors.mediumBorder : colors.divider
+        colors.workbenchDivider
       );
       for (const item of await tabs.locator('.mar-tab-strip-item').all()) {
         await expect(item).toHaveCSS('border-top-width', '1px');
@@ -752,11 +748,11 @@ test('Aside tool tabs keep balanced label spacing on touch screens', async ({ br
               tabsLeft: tabs.left
             };
           });
-          expect(headerGeometry.button.width).toBe(30);
+          expect(headerGeometry.button.width).toBe(32);
           expect(headerGeometry.tabsLeft).toBeGreaterThan(headerGeometry.button.right);
           expect(headerGeometry.icon.right).toBeLessThanOrEqual(headerGeometry.button.right);
-          await expect(tabs.getByRole('tab').first()).toHaveCSS('font-size', '12px');
-          await expect(tabs.getByRole('tab').last()).toHaveCSS('font-size', '12px');
+          await expect(tabs.getByRole('tab').first()).toHaveCSS('font-size', '13px');
+          await expect(tabs.getByRole('tab').last()).toHaveCSS('font-size', '13px');
           const spacing = await tabs.getByRole('tab').evaluateAll((elements) =>
             elements.flatMap((element) => {
               const item = element.closest('.mar-tab-strip-item')!;

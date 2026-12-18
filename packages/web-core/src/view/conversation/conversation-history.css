@@ -71,7 +71,7 @@
 .history-list:has(.personal-agent-row) .conversation-project-directory {
   margin-block-start: 8px;
   padding-block-start: 8px;
-  border-block-start: 1px solid var(--mar-border-subtle);
+  border-block-start: 1px solid var(--mar-workbench-divider);
 }
 .conversation-project-more-button {
   color: var(--mar-text-secondary);

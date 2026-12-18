@@ -361,7 +361,7 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.25rem;
-  border-bottom: 1px solid var(--mar-border-subtle);
+  border-bottom: 1px solid var(--mar-workbench-divider);
   padding-block: 0.375rem;
 }
 

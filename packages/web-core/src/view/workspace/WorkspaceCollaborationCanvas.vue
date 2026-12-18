@@ -958,7 +958,7 @@ function showFocusedEdge(event: FocusEvent) {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 0.5rem;
-  border-top: 1px solid var(--mar-border-subtle);
+  border-top: 1px solid var(--mar-workbench-divider);
   padding: 0.5rem 0.625rem;
 }
 .network-controls {

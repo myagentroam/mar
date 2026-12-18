@@ -722,7 +722,7 @@ test('Mobile menus preserve shared tokens, reduced motion, focus and transient p
   await page.goto(`${fixture.url}workbench-mobile-drawer.html`);
   await page.evaluate(() => {
     document.documentElement.style.setProperty('--mar-bg-panel', '#243247');
-    document.documentElement.style.setProperty('--mar-border-subtle', '#43546b');
+    document.documentElement.style.setProperty('--mar-workbench-divider', '#43546b');
   });
   const trigger = page.getByRole('button', {
     name: 'Sessions & notifications',

@@ -401,7 +401,6 @@ onBeforeUnmount(() => {
   --mar-ui-radius-selection: var(--mar-workbench-control-radius);
   --mar-tab-strip-item-height: 32px;
   min-height: calc(var(--mar-tab-strip-item-height) + 4px);
-  border-bottom-color: var(--mar-workbench-divider);
 }
 .workbench-aside-tabs :deep(.mar-tab-strip) {
   align-items: flex-end;

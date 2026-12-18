@@ -1079,7 +1079,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
 
 .git-worktrees {
   flex: 0 0 auto;
-  border-bottom: 1px solid var(--mar-border-subtle);
+  border-bottom: 1px solid var(--mar-workbench-divider);
   padding-block: 0.15rem 0.4rem;
 }
 
@@ -1146,7 +1146,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
 
 .git-worktrees-truncated {
   margin: 0;
-  border-bottom: 1px solid var(--mar-border-subtle);
+  border-bottom: 1px solid var(--mar-workbench-divider);
   padding: 0.25rem 2px 0.4rem;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);

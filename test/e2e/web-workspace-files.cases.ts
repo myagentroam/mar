@@ -647,7 +647,8 @@ for (const theme of ['daylight', 'dark']) {
       expect(colors.body).toBe('rgb(26, 26, 26)');
       expect(colors.panel).toBe('rgb(30, 30, 30)');
       expect(colors.canvas).toBe('rgb(22, 22, 22)');
-      expect(colors.secondaryDivider).not.toBe(colors.divider);
+      expect(colors.divider).toBe('rgb(48, 48, 48)');
+      expect(colors.secondaryDivider).toBe('rgb(52, 52, 52)');
     }
     expect(colors.canvas).not.toBe(colors.panel);
     for (const selector of ['.workbench-brand', '.activity-rail']) {
@@ -691,7 +692,7 @@ for (const theme of ['daylight', 'dark']) {
     await expect(asideTabs).toHaveCSS('border-bottom-color', colors.divider);
     await expect(page.locator('.workbench-header')).toHaveCSS(
       'border-bottom-color',
-      colors.secondaryDivider
+      colors.divider
     );
     await expect(asideTabs.locator('.mar-tab-strip-item.is-active')).toHaveCSS(
       'border-radius',
@@ -705,7 +706,6 @@ for (const theme of ['daylight', 'dark']) {
       expect(width - bounds!.x - bounds!.width).toBe(9);
       expect((width === 1280 ? 800 : 1080) - bounds!.y - bounds!.height).toBe(9);
       for (const [height, selectors] of [
-        [30, ['.workspace-tree-filter .mar-ui-input', '.workbench-tree-toggle']],
         [44, ['.session-heading', '.conversation-panel .conversation-header']],
         [30, ['.session-search .mar-ui-input', '.session-search-button']],
         [30, ['.file-display-filter', '.explorer-toolbar > button']]
@@ -717,6 +717,18 @@ for (const theme of ['daylight', 'dark']) {
         expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
         for (const box of boxes) expect(box!.height).toBeCloseTo(height, 1);
       }
+      const directory = (await page
+        .locator('.work-directory-switch .mar-segmented')
+        .boundingBox())!;
+      const filter = (await page.locator('.workspace-tree-filter .mar-ui-input').boundingBox())!;
+      expect(filter.height).toBe(30);
+      expect(filter.x).toBeCloseTo(directory.x, 1);
+      expect(filter.width).toBeCloseTo(directory.width, 1);
+      expect(filter.y).toBeGreaterThanOrEqual(directory.y + directory.height);
+      const toggle = (await page.locator('.workbench-tree-toggle').boundingBox())!;
+      const strip = (await page.locator('.workspace-tab-strip').boundingBox())!;
+      expect(toggle.height).toBe(30);
+      expect(toggle.y + toggle.height / 2).toBeCloseTo(strip.y + strip.height / 2, 1);
       const asideHeader = await asideTabs.boundingBox();
       const sessionHeader = await page.locator('.session-heading').boundingBox();
       expect(asideHeader!.y).toBeCloseTo(sessionHeader!.y, 1);

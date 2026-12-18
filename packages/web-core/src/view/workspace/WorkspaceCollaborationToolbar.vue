@@ -118,7 +118,7 @@ watch([hasRunningMenu, () => props.running], ([available, sessions]) => {
   flex-wrap: wrap;
   gap: 0.375rem 0.625rem;
   padding: 0.5rem 0.625rem;
-  border-block-end: 1px solid var(--mar-border-subtle);
+  border-block-end: 1px solid var(--mar-workbench-divider);
 }
 .network-view-toolbar > :last-child {
   margin-inline-start: auto;

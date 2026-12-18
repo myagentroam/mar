@@ -201,7 +201,7 @@ defineExpose({ root });
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  border-bottom: 1px solid var(--mar-border-subtle);
+  border-bottom: 1px solid var(--mar-workbench-divider);
   background: var(--mar-bg-panel);
   padding: 0.3rem 1rem;
 }

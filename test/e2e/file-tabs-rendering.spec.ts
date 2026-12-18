@@ -815,6 +815,12 @@ for (const width of [1280, 390]) {
       await page.keyboard.press('Control+f');
       const findInput = frame.locator('.inline-find-bar input');
       await findInput.fill('before');
+      await expect(frame.locator('.inline-find-row')).toHaveCSS(
+        'border-bottom-color',
+        await frame
+          .locator('.workspace-file-page-frame-header')
+          .evaluate((el) => getComputedStyle(el).borderBottomColor)
+      );
       await expect(frame.locator('.inline-find-count')).toContainText('1 / 1');
       await page.keyboard.press('Control+a');
       expect(

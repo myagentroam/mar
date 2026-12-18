@@ -208,7 +208,7 @@ html.console-ui[data-theme='dark'],
   --mar-table-row-hover-bg: #2e2e2e;
   --mar-border-default: #3d3d3d;
   --mar-border-subtle: #343434;
-  --mar-workbench-divider: var(--mar-border-medium);
+  --mar-workbench-divider: #303030;
   --mar-border-medium: #474747;
   --mar-border-strong: #606060;
   --mar-text-primary: #eaeaea;
@@ -314,6 +314,7 @@ html.console-ui[data-theme='dark'],
 
 /* Custom palettes own their text and surfaces; derive accents without new preference fields. */
 html.console-ui[data-custom-theme] {
+  --mar-workbench-divider: var(--mar-border-subtle);
   --mar-reply-heading: var(--mar-text-primary);
   --mar-reply-emphasis: color-mix(in srgb, var(--mar-link-text) 40%, var(--mar-text-primary));
   --mar-reply-meta: var(--mar-text-muted);

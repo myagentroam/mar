@@ -704,7 +704,7 @@ function runBlankMenuCommand(command: string): void {
 .activity-rail nav > .activity-rail-divider {
   flex: none;
   align-self: center;
-  border: 0 solid var(--mar-border-subtle);
+  border: 0 solid var(--mar-workbench-divider);
   pointer-events: none;
 }
 
@@ -1045,7 +1045,7 @@ function runBlankMenuCommand(command: string): void {
     inset: var(--mar-sidebar-header-height) auto 0 0;
     width: min(300px, calc(100vw - 48px));
     max-height: none;
-    border-right: 1px solid var(--mar-border-subtle);
+    border-right: 1px solid var(--mar-workbench-divider);
     border-bottom: 0;
     box-shadow: 0 8px 24px var(--mar-shadow-medium);
     transform: translateX(0);
@@ -1059,7 +1059,7 @@ function runBlankMenuCommand(command: string): void {
     width: min(300px, calc(100vw - 48px));
     max-height: none;
     overflow-y: auto;
-    border-right: 1px solid var(--mar-border-subtle);
+    border-right: 1px solid var(--mar-workbench-divider);
     transform: translateX(0);
   }
 }

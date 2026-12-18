@@ -3143,7 +3143,7 @@ p.history-empty-text {
   padding: 6px 12px;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
-  line-height: 1.45;
+  line-height: 1.5;
   text-align: center;
   cursor: pointer;
   transition:
@@ -3152,6 +3152,9 @@ p.history-empty-text {
     color 120ms ease;
 }
 
+.files-drop-target > span {
+  text-box: trim-both cap alphabetic;
+}
 .files-drop-target > .mar-icon {
   flex: none;
   font-size: 18px;

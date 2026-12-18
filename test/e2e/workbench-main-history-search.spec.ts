@@ -67,6 +67,7 @@ async function openWorkspace(
     retryReady,
     twoSessions,
     sessionAside = false,
+    sessionCollaboration = false,
     filesAvailable = false,
     theme = 'daylight',
     nodeVersion = '0.16.25',
@@ -77,6 +78,7 @@ async function openWorkspace(
     retryReady?: Promise<void>;
     twoSessions?: boolean;
     sessionAside?: boolean;
+    sessionCollaboration?: boolean;
     filesAvailable?: boolean;
     theme?: 'daylight' | 'dark';
     nodeVersion?: string;
@@ -103,6 +105,7 @@ async function openWorkspace(
         observedAt: 1_800_000_000_000,
         conversation: { available: true, reasonCode: null },
         ...(sessionAside ? { sessionAside: { apiVersion: 1 } } : {}),
+        ...(sessionCollaboration ? { sessionCollaboration: true } : {}),
         files: filesAvailable
           ? { available: true, reasonCode: null }
           : { available: false, reasonCode: 'PERMISSION_DENIED' }
@@ -271,6 +274,7 @@ for (const mobile of [false, true]) {
     await openWorkspace(page, {
       twoSessions: true,
       sessionAside: true,
+      sessionCollaboration: true,
       nodeVersion: '0.16.28',
       theme: 'dark',
       filesAvailable: !mobile
@@ -346,6 +350,12 @@ for (const mobile of [false, true]) {
     await expect(workspaceScope).not.toBeChecked();
     const search = aside.getByRole('searchbox', { name: '搜索会话历史' });
     await expect(search).toBeFocused();
+    await expect(aside.locator('.session-history-search__landmark')).toHaveCSS(
+      'border-bottom-color',
+      await aside
+        .locator('.workbench-aside-header')
+        .evaluate((el) => getComputedStyle(el).borderBottomColor)
+    );
     if (!mobile) {
       await expect(find).not.toHaveAttribute('aria-expanded', /.+/u);
       await expect(find).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');

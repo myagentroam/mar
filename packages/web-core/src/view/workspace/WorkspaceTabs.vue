@@ -662,7 +662,7 @@ function activate(tab: WorkbenchTab): void {
   min-width: 0;
   min-height: 34px;
   align-items: stretch;
-  border-bottom: 1px solid var(--mar-border-subtle);
+  border-bottom: 1px solid var(--mar-workbench-divider);
   background: var(--mar-bg-chrome);
 }
 
@@ -739,7 +739,7 @@ function activate(tab: WorkbenchTab): void {
   height: 100%;
   place-items: center;
   border: 0;
-  border-left: 1px solid var(--mar-border-subtle);
+  border-left: 1px solid var(--mar-workbench-divider);
   cursor: pointer;
 }
 

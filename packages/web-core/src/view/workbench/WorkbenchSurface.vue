@@ -1632,7 +1632,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
 
 .inspector-column {
   position: relative;
-  border-left: 1px solid var(--mar-border-subtle);
+  border-left: 1px solid var(--mar-workbench-divider);
   background: var(--mar-bg-chrome);
   min-width: 0;
   min-height: 0;
