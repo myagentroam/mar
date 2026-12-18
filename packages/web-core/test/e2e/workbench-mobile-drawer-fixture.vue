@@ -187,7 +187,8 @@ const uploads: WorkspaceUploadTask[] = params.has('uploads')
       file: new File(['fixture'], 'report.txt'),
       name: 'report.txt',
       size: 7,
-      receivedBytes: 0,
+      receivedBytes: status === 'UPLOADING' ? 3 : 0,
+      ...(status === 'FAILED' ? { error: 'UPLOAD_INTERRUPTED' } : {}),
       status,
       cancelled: false
     }))
@@ -365,7 +366,14 @@ onBeforeUnmount(() => {
       :notification-service="service"
       :performance-diagnostics="diagnostics"
       :uploads="uploads"
-      :upload-status-label="() => ''"
+      :upload-status-label="
+        (task) =>
+          translate(
+            task.status === 'UPLOADING'
+              ? 'generated.workspaceUploadService.uploading'
+              : 'generated.workspaceUploadService.failed'
+          )
+      "
       @select-navigation="selectView"
       @select-mobile-utility-panel="navigation.selectMobileUtilityPanel"
       @close-mobile-sidebar="navigation.closeMobileSidebar"

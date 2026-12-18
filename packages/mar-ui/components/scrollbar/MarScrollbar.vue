@@ -15,5 +15,6 @@ defineProps<{ always?: boolean; maxHeight?: string | number }>();
 .mar-ui-scrollbar {
   overflow: auto;
   min-block-size: 0;
+  min-inline-size: 0;
 }
 </style>

@@ -4,6 +4,7 @@ import '../session/session-markers.css';
 import './activity-list.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarButton } from '@myagentroam/mar-ui/button';
+import { MarProgress } from '@myagentroam/mar-ui/progress';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { notificationUnreadKind, unreadPriority } from '../../util/notification-unread.js';
 import {
@@ -232,18 +233,23 @@ async function retrySnapshot(): Promise<void> {
             <MarIcon name="upload" />
             <div>
               <strong v-tooltip="task.name">{{ task.name }}</strong>
-              <small :class="{ 'workbench-upload-status-active': task.status === 'UPLOADING' }">
+              <small>
                 <span class="workbench-upload-size"
                   >{{ fileSizeLabel(task.receivedBytes) }} / {{ fileSizeLabel(task.size) }}</span
                 >
-                ·
-                {{ statusLabel(task) }}
-                <template v-if="task.error"> · {{ task.error }}</template>
-                <template v-if="task.cleanupUnconfirmed">
-                  · {{ translate('errors.UPLOAD_CLEANUP_UNCONFIRMED') }}</template
-                >
+                <span>{{ statusLabel(task) }}</span>
+                <span v-if="task.error" class="workbench-upload-detail">{{ task.error }}</span>
+                <span v-if="task.cleanupUnconfirmed" class="workbench-upload-detail">{{
+                  translate('errors.UPLOAD_CLEANUP_UNCONFIRMED')
+                }}</span>
               </small>
-              <progress :value="task.receivedBytes" :max="Math.max(task.size, 1)" />
+              <MarProgress
+                :percentage="(task.receivedBytes / Math.max(task.size, 1)) * 100"
+                :show-text="false"
+                :stroke-width="4"
+                :aria-label="task.name"
+                :aria-valuetext="`${fileSizeLabel(task.receivedBytes)} / ${fileSizeLabel(task.size)}`"
+              />
             </div>
             <div class="workbench-notification-upload-actions">
               <MarButton
@@ -437,6 +443,9 @@ async function retrySnapshot(): Promise<void> {
 .workbench-notification-section > * + * > :first-child {
   border-top: 1px solid var(--mar-border-subtle);
 }
+.workbench-notification-upload .mar-ui-progress {
+  margin-block-start: 4px;
+}
 .workbench-notification-upload > .mar-icon {
   color: var(--mar-text-secondary);
 }
@@ -445,8 +454,7 @@ async function retrySnapshot(): Promise<void> {
   align-items: center;
   gap: 0.2rem;
 }
-.workbench-notification-upload strong,
-.workbench-notification-upload small {
+.workbench-notification-upload strong {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -457,23 +465,23 @@ async function retrySnapshot(): Promise<void> {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
 }
-.workbench-notification-upload .workbench-upload-status-active {
-  white-space: normal;
+.workbench-notification-upload small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
+}
+.workbench-upload-detail {
+  flex-basis: 100%;
 }
 .workbench-notification-list > li > button:first-child small {
   line-height: 1.5;
   white-space: pre-wrap;
 }
 .workbench-upload-size {
-  display: inline-block;
-  min-width: 17ch;
+  min-width: min(17ch, 100%);
   font-variant-numeric: tabular-nums;
-}
-.workbench-notification-upload progress {
-  width: 100%;
-  height: 5px;
-  accent-color: var(--mar-control-primary-bg);
 }
 .workbench-notification-list > li > button:first-child {
   display: grid;

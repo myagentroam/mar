@@ -6,6 +6,6 @@
 .mar-ui-divider {
   margin-block: 1.5rem;
   border: 0;
-  border-block-start: 1px solid var(--mar-ui-border-default);
+  border-block-start: 1px solid var(--mar-ui-border-subtle);
 }
 </style>

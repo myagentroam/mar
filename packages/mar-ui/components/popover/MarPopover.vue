@@ -212,6 +212,7 @@ defineExpose({ hide });
 .mar-ui-popover {
   padding: 0;
   --mar-ui-popup-padding: 14px;
+  overflow-wrap: anywhere;
   box-shadow: var(--mar-ui-content-popover-shadow);
 }
 .mar-ui-popover.mar-compact-popover {

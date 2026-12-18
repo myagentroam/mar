@@ -330,6 +330,7 @@ function usagePercentageLabel(value: number): string {
             :percentage="Math.round(window.usedPercentage * 10) / 10"
             :show-text="false"
             :stroke-width="8"
+            :aria-label="runnerUsageWindowLabel(window)"
           />
           <strong>{{ usagePercentageLabel(window.usedPercentage) }}</strong>
           <span

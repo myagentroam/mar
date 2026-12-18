@@ -212,10 +212,6 @@ const MessageBody = () => props.message;
 </template>
 
 <style scoped>
-:global(.mar-message-box > .mar-ui-dialog__footer) {
-  border-block-start: 0;
-  padding-block-start: 6px;
-}
 .mar-message-box__message {
   display: flex;
   align-items: flex-start;
@@ -255,5 +251,8 @@ const MessageBody = () => props.message;
 }
 .mar-message-box__error {
   margin-block: 6px 0;
+  overflow-wrap: anywhere;
+  font-size: var(--mar-ui-font-size-meta);
+  line-height: 1.5;
 }
 </style>

@@ -527,8 +527,9 @@ for (const theme of ['dark', 'light']) {
       }
       if (name === 'file tabs') {
         await expect(page.locator('.workspace-file-window-close svg')).toHaveCSS('width', '18px');
-        await expect(controls.first()).toHaveCSS('width', '36px');
-        await expect(controls.first()).toHaveCSS('height', '36px');
+        await expect(controls.first()).toHaveClass(/mar-tab-action/u);
+        await expect(controls.first()).toHaveCSS('width', '24px');
+        await expect(controls.first()).toHaveCSS('height', '24px');
       }
       await page.screenshot({ path: testInfo.outputPath(`compact-${name}-${theme}.png`) });
       if (name === 'attachments' || name === 'notifications') {
@@ -997,16 +998,17 @@ for (const theme of ['dark', 'light']) {
         surface: surface.backgroundColor,
         arrow: arrow.backgroundColor,
         border: surface.borderTopColor,
-        visibleArrowBorders: [
-          arrow.borderTopColor,
-          arrow.borderRightColor,
-          arrow.borderBottomColor,
-          arrow.borderLeftColor
-        ].filter((color) => color !== 'rgba(0, 0, 0, 0)')
+        arrowBorders: ['top', 'right', 'bottom', 'left'].map((side) => ({
+          width: arrow.getPropertyValue(`border-${side}-width`),
+          color: arrow.getPropertyValue(`border-${side}-color`)
+        }))
       };
     });
     expect(colors.arrow).toBe(colors.surface);
-    expect(colors.visibleArrowBorders).toEqual(Array(4).fill(colors.border));
+    expect(colors.arrowBorders.map(({ width }) => width)).toEqual(['1px', '0px', '0px', '1px']);
+    for (const edge of colors.arrowBorders.filter(({ width }) => width !== '0px')) {
+      expect(edge.color).toBe(colors.border);
+    }
     const next = page.getByRole('button', { name: 'Conversations', exact: true });
     const nextBounds = (await next.boundingBox())!;
     const hintBounds = (await hint.boundingBox())!;
@@ -1375,9 +1377,9 @@ for (const [theme, width] of [
 test('Activity rail keeps separate hover surfaces for icon actions and navigation', async ({
   page
 }) => {
-  for (const [theme, hoverOverlay, rowHover] of [
-    ['dark', 'rgba(255, 255, 255, 0.1)', 'rgb(46, 46, 46)'],
-    ['light', 'rgba(0, 95, 214, 0.08)', 'rgb(232, 241, 255)']
+  for (const [theme, hoverOverlay, rowHover, selection] of [
+    ['dark', 'rgba(255, 255, 255, 0.1)', 'rgb(46, 46, 46)', 'rgb(55, 55, 55)'],
+    ['light', 'rgba(0, 95, 214, 0.08)', 'rgb(232, 241, 255)', 'rgb(220, 233, 255)']
   ] as const) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${fixture.url}icon-system.html?navigation=1&theme=${theme}`);
@@ -1387,8 +1389,13 @@ test('Activity rail keeps separate hover surfaces for icon actions and navigatio
     await diagnostics.hover();
     await expect(diagnostics).toHaveCSS('background-color', hoverOverlay);
     await expect(diagnostics).toHaveAttribute('aria-expanded', 'false');
+    await expect(work).toHaveAttribute('aria-current', 'page');
+    await expect(work).toHaveCSS('background-color', selection);
     await work.hover();
-    await expect(work).toHaveCSS('background-color', rowHover);
+    await expect(work).toHaveCSS('background-color', selection);
+    const inactive = rail.getByRole('button', { name: 'Conversations', exact: true });
+    await inactive.hover();
+    await expect(inactive).toHaveCSS('background-color', rowHover);
 
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto(`${fixture.url}icon-system.html?navigation=1&theme=${theme}&mobile=1`);
@@ -2095,7 +2102,7 @@ for (const theme of ['dark', 'light']) {
       const grouped = tree.getByRole('button', { name: 'Service', exact: true });
       await group.click();
       await expect(grouped).toBeVisible();
-      const rowHeight = width >= 768 ? 28 : 30;
+      const rowHeight = 30;
       const rowMargin = width >= 768 ? '1px' : '2px';
       for (const row of [
         tree.locator('.tree-node-row'),

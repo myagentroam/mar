@@ -7,6 +7,8 @@ import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
 
+const params = new URLSearchParams(location.search);
+const editorTitle = params.get('title') ?? 'Edit record';
 const open = ref(false);
 const loading = ref(false);
 const child = ref(false);
@@ -95,9 +97,9 @@ async function prompt() {
   <section v-mar-loading:region="loading" aria-label="Record results">Retained record</section>
   <output aria-label="Prompt result">{{ messageResult }}</output>
   <MarDialog
-    v-if="open"
+    v-if="open || params.has('retain')"
     v-model="open"
-    title="Edit record"
+    :title="editorTitle"
     width="min(520px, calc(100vw - 32px))"
     append-to-body
     :close-on-press-escape="!forbidEscape"

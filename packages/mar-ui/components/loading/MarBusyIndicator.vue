@@ -11,10 +11,4 @@
   height: 0.75rem;
   flex: none;
 }
-
-@media (prefers-reduced-motion: no-preference) {
-  .mar-busy-indicator {
-    animation: mar-loading-ring-spin 1.2s linear infinite;
-  }
-}
 </style>

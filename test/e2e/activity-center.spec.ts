@@ -400,41 +400,55 @@ for (const width of [1280, 390]) {
   });
 }
 
-test('Aggregated notifications preserve upload recovery, removal and cancellation intents', async ({
-  page
-}) => {
-  await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&read=1&uploads=1`);
-  await page.locator('.activity-center-trigger').click();
-  await page.getByRole('tab', { name: 'Notifications', exact: true }).click();
-  const tasks = page.locator('.workbench-notification-upload');
-  await expect(tasks).toHaveCount(2);
-  await expect(tasks.first()).toHaveCSS('border-top-width', '0px');
-  await expect(tasks.last()).toHaveCSS('border-top-width', '1px');
-  await expect(page.locator('.workbench-notification-list > li').first()).toHaveCSS(
-    'border-top-width',
-    '1px'
-  );
-  const opened = page.getByLabel('Opened target');
-  const retry = tasks.first().getByRole('button', { name: 'Retry', exact: true });
-  const remove = tasks.first().getByRole('button', { name: 'Delete report.txt', exact: true });
-  const retryBox = (await retry.boundingBox())!;
-  const removeBox = (await remove.boundingBox())!;
-  expect(removeBox.y + removeBox.height / 2).toBeCloseTo(retryBox.y + retryBox.height / 2, 0);
-  await retry.click();
-  await expect(opened).toHaveText('retry:FAILED');
-  await remove.click();
-  await expect(opened).toHaveText('remove:FAILED');
-  await tasks.last().getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(opened).toHaveText('cancel:UPLOADING');
-  await page
-    .locator('.workbench-notification-list > li')
-    .first()
-    .getByRole('button')
-    .first()
-    .click();
-  await expect(opened).toHaveText('notification-0');
-  await expect(page.locator('.workbench-activity-panel')).toHaveCount(0);
-});
+for (const width of [320, 1280]) {
+  test(`Aggregated notifications preserve upload recovery, removal and cancellation intents at ${width}px`, async ({
+    page
+  }) => {
+    const tasks = page.locator('.workbench-notification-upload');
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&read=1&uploads=1`);
+    await page.locator('.activity-center-trigger').click();
+    await page.getByRole('tab', { name: 'Notifications', exact: true }).click();
+    await expect(tasks).toHaveCount(2);
+    const failure = tasks.first().locator('small');
+    await expect(failure).toBeVisible();
+    await expect(failure).toContainText('UPLOAD_INTERRUPTED');
+    expect(await failure.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const progress = tasks.last().getByRole('progressbar', { name: 'report.txt' });
+    await expect(progress).toHaveCSS('height', '4px');
+    expect(await progress.evaluate((bar: HTMLProgressElement) => bar.position)).toBeCloseTo(
+      3 / 7,
+      5
+    );
+    await expect(progress).toHaveAttribute('aria-valuetext', /3.*\/.*7/u);
+    await expect(tasks.first()).toHaveCSS('border-top-width', '0px');
+    await expect(tasks.last()).toHaveCSS('border-top-width', '1px');
+    await expect(page.locator('.workbench-notification-list > li').first()).toHaveCSS(
+      'border-top-width',
+      '1px'
+    );
+    const opened = page.getByLabel('Opened target');
+    const retry = tasks.first().getByRole('button', { name: 'Retry', exact: true });
+    const remove = tasks.first().getByRole('button', { name: 'Delete report.txt', exact: true });
+    const retryBox = (await retry.boundingBox())!;
+    const removeBox = (await remove.boundingBox())!;
+    expect(removeBox.y + removeBox.height / 2).toBeCloseTo(retryBox.y + retryBox.height / 2, 0);
+    await retry.click();
+    await expect(opened).toHaveText('retry:FAILED');
+    await remove.click();
+    await expect(opened).toHaveText('remove:FAILED');
+    await tasks.last().getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(opened).toHaveText('cancel:UPLOADING');
+    await page
+      .locator('.workbench-notification-list > li')
+      .first()
+      .getByRole('button')
+      .first()
+      .click();
+    await expect(opened).toHaveText('notification-0');
+    await expect(page.locator('.workbench-activity-panel')).toHaveCount(0);
+  });
+}
 
 test.describe('Activity list feedback with a mouse', () => {
   test.use({ hasTouch: false });

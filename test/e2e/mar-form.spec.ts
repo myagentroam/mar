@@ -81,3 +81,23 @@ test('MAR form errors fit a light Chinese mobile viewport', async ({ page }, tes
   expect(await page.locator('main').evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(390);
   await page.locator('main').screenshot({ path: testInfo.outputPath('form-light-390-zh-CN.png') });
 });
+
+test('Long validation details wrap inside a narrow field', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto(`${fixture.url}mar-form.html`);
+  const name = page.getByRole('textbox', { name: 'Display name' });
+  await name.focus();
+  await name.blur();
+  const error = page.getByRole('alert').filter({ hasText: 'Enter a display name' });
+  await expect(error).toBeVisible();
+  const metrics = await error.evaluate((el) => {
+    el.textContent = 'WorkspaceOperations'.repeat(6);
+    const field = el.parentElement!;
+    return {
+      overflow: field.scrollWidth - field.clientWidth,
+      lines: el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)
+    };
+  });
+  expect(metrics.overflow).toBeLessThanOrEqual(1);
+  expect(metrics.lines).toBeGreaterThan(1);
+});

@@ -525,3 +525,72 @@ test('Async confirmation blocks mobile Back and duplicate submission, then permi
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 });
+
+for (const width of [320, 1280]) {
+  test(`Dialog close stays centered on the first title line at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await page.getByRole('button', { name: 'Open editor' }).click();
+    const header = page.locator('.mar-ui-dialog__header:visible');
+    await expect(header).toBeVisible();
+    for (const lines of [1, 2]) {
+      const metrics = await header.evaluate((el, count) => {
+        const title = el.querySelector('h2')!;
+        if (count === 2)
+          title.querySelector('span')!.append(document.createElement('br'), 'Second line');
+        const close = el.querySelector('.mar-ui-dialog__close')!.getBoundingClientRect();
+        const css = getComputedStyle(title);
+        const first =
+          title.getBoundingClientRect().top +
+          parseFloat(css.paddingTop) +
+          parseFloat(css.lineHeight) / 2;
+        return {
+          offset: Math.abs(first - close.top - close.height / 2),
+          size: Math.min(close.width, close.height)
+        };
+      }, lines);
+      expect(metrics.offset).toBeLessThanOrEqual(0.5);
+      expect(metrics.size).toBeGreaterThanOrEqual(30);
+    }
+  });
+}
+
+test('A long dialog heading leaves the body and actions reachable on a short screen', async ({
+  page
+}) => {
+  const text = 'WorkspaceOperations'.repeat(12);
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.goto(`${fixture.url}mar-dialog.html?retain&title=${text}`);
+  await page.getByRole('checkbox', { name: 'Disable Escape' }).check();
+  await page.getByRole('button', { name: 'Open editor' }).click();
+  const dialog = page.getByRole('dialog');
+  const title = dialog.getByRole('heading');
+  await expect(title).toBeVisible();
+  await expect(title).not.toHaveAttribute('tabindex', '0');
+  await page.setViewportSize({ width: 320, height: 320 });
+  await expect(dialog).toHaveAccessibleName(text);
+  const body = dialog.locator('.mar-ui-dialog__body');
+  expect(await body.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(48);
+  await expect(dialog.getByRole('textbox', { name: 'Draft' })).toBeInViewport();
+  await expect(title).toHaveAttribute('tabindex', '0');
+  await dialog.locator('.mar-ui-dialog__close').focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(title).toBeFocused();
+  await page.keyboard.press('End');
+  await expect
+    .poll(() => title.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+    .toBeLessThanOrEqual(1);
+  await page.keyboard.press('Escape');
+  await expect(title).toBeFocused();
+  expect(await title.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await dialog.getByText('Content line 40').scrollIntoViewIfNeeded();
+  await expect(dialog.getByText('Content line 40')).toBeInViewport();
+  await expect(dialog.locator('.mar-ui-dialog__close')).toBeInViewport({ ratio: 1 });
+  const close = dialog.getByRole('button', { name: 'Owner close' });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await close.click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open editor' }).click();
+  await expect(title).toBeVisible();
+  expect(await title.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(dialog.getByRole('textbox', { name: 'Draft' })).toBeInViewport();
+});

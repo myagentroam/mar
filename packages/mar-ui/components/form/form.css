@@ -8,6 +8,7 @@
 
 .mar-ui-form-item__label {
   flex: 0 0 var(--mar-ui-form-label-width, auto);
+  overflow-wrap: anywhere;
   min-block-size: 32px;
   display: flex;
   align-items: center;
@@ -76,10 +77,6 @@
   padding-inline: 4px;
 }
 
-.mar-ui-form--scroll-to-error .mar-ui-form-item__error {
-  margin-block-start: 6px;
-}
-
 /* Use the existing field gap for blur feedback so the footer stays under the pointer. */
 .mar-ui-form--scroll-to-error
   .mar-ui-form-item:has(> .mar-ui-form-item__content > .mar-ui-form-item__error) {
@@ -101,5 +98,9 @@
 
 .mar-ui-form-item__error {
   flex-basis: 100%;
+  margin-block-start: 6px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   font-size: var(--mar-ui-font-size-meta);
+  line-height: 1.5;
 }

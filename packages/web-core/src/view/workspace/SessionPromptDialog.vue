@@ -131,11 +131,9 @@ async function save(): Promise<void> {
 .session-prompt-field {
   margin-block-end: 0;
 }
-.session-prompt-error-space,
-.session-prompt-field :deep(.mar-ui-form-item__error) {
-  line-height: 1.5;
-}
 .session-prompt-error-space {
+  margin-block-start: 6px;
+  line-height: 1.5;
   flex-basis: 100%;
   font-size: var(--mar-ui-font-size-meta);
   visibility: hidden;

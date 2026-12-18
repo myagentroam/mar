@@ -282,7 +282,8 @@ function openBlankMenu(event: MouseEvent): void {
   if (
     event.defaultPrevented ||
     !(event.target instanceof Element) ||
-    (event.target !== sidebarElement.value && !event.target.matches('.node-tree'))
+    (event.target !== sidebarElement.value &&
+      !event.target.matches('.work-tree-scroll, .node-tree'))
   ) {
     blankMenu.value?.handleClose();
     return;

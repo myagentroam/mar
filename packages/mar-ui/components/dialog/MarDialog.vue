@@ -49,6 +49,21 @@ const dialog = useTemplateRef<HTMLDialogElement>('dialog');
 const panel = useTemplateRef<HTMLElement>('panel');
 const closeButton = useTemplateRef<InstanceType<typeof MarButton>>('closeButton');
 const titleId = useId();
+const body = useTemplateRef<HTMLDivElement>('body');
+const heading = useTemplateRef<HTMLHeadingElement>('heading');
+const headingText = useTemplateRef<HTMLSpanElement>('headingText');
+const scrollableTitle = ref(false);
+// WebKit needs an explicit tab stop for a scrollable heading, but not for ordinary titles.
+watch([heading, headingText], ([el, text], _, onCleanup) => {
+  scrollableTitle.value = false;
+  if (!el || !text) return;
+  const observer = new ResizeObserver(() => {
+    scrollableTitle.value = el.scrollHeight > el.clientHeight + 1;
+  });
+  observer.observe(el);
+  observer.observe(text);
+  onCleanup(() => observer.disconnect());
+});
 const locale = useMarUiLocale();
 const panelWidth = computed(() =>
   typeof props.width === 'number' ? `${props.width}px` : props.width
@@ -104,6 +119,11 @@ async function finish(fromUser: boolean, alreadyClosed = false) {
   await nextTick();
   if (owner.open) await new Promise<void>((resolve) => afterMotion(owner, resolve));
   if (disposed || epoch !== motion) return;
+  // Reset retained reading positions only after a confirmed exit, before the next autofocus.
+  if (!props.destroyOnClose) {
+    if (heading.value) heading.value.scrollTop = 0;
+    if (body.value) body.value.scrollTop = 0;
+  }
   closeModal(owner);
   leaving.value = false;
   emit('closed');
@@ -286,7 +306,14 @@ defineExpose({
             :title-id="titleId"
             title-class="mar-ui-dialog__title"
           >
-            <h2 :id="titleId" class="mar-ui-dialog__title">{{ title }}</h2>
+            <h2
+              ref="heading"
+              :id="titleId"
+              class="mar-ui-dialog__title"
+              :tabindex="scrollableTitle ? 0 : undefined"
+            >
+              <span ref="headingText">{{ title }}</span>
+            </h2>
           </slot>
           <MarButton
             v-if="showClose && !locked"
@@ -299,7 +326,7 @@ defineExpose({
             @click="handleClose"
           />
         </header>
-        <div class="mar-ui-dialog__body"><slot /></div>
+        <div ref="body" class="mar-ui-dialog__body"><slot /></div>
         <footer v-if="$slots.footer" class="mar-ui-dialog__footer"><slot name="footer" /></footer>
       </section>
     </dialog>
@@ -418,6 +445,8 @@ defineExpose({
   overflow: auto;
 }
 .mar-ui-dialog__header {
+  --dialog-close-size: max(30px, var(--mar-ui-compact-control-size, 24px));
+  --dialog-title-line: 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -431,16 +460,33 @@ defineExpose({
 .mar-ui-dialog__title {
   margin: 0;
   min-inline-size: 0;
-  line-height: 24px;
+  line-height: var(--dialog-title-line);
   overflow-wrap: anywhere;
   font-size: var(--mar-ui-dialog-title-size, 16px);
   font-weight: 600;
+}
+/* A long default heading must not push the body or footer out of a short viewport. */
+.mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface))
+  > .mar-ui-dialog__header
+  > h2.mar-ui-dialog__title {
+  outline-offset: -2px;
+  max-block-size: max(2lh, 20dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.mar-ui-dialog__title > span {
+  display: block;
+}
+/* Anchor the first line, not the middle of a wrapped heading. */
+.mar-ui-dialog__title:has(+ .mar-ui-dialog__close) {
+  align-self: flex-start;
+  margin-block-start: calc((var(--dialog-close-size) - var(--dialog-title-line)) / 2);
 }
 .mar-ui-dialog__header .mar-ui-dialog__close {
   --mar-ui-button-icon-size: var(--mar-ui-action-icon-size, 18px);
   align-self: flex-start;
   flex: none;
-  min-inline-size: 30px;
+  min-inline-size: var(--dialog-close-size);
   aspect-ratio: 1;
   padding: 0;
 }

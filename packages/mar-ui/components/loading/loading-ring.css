@@ -9,6 +9,13 @@
   border-radius: 50%;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .mar-ui-loading__indicator,
+  .mar-busy-indicator {
+    animation: mar-loading-ring-spin 1.2s linear infinite;
+  }
+}
+
 @keyframes mar-loading-ring-spin {
   to {
     transform: rotate(1turn);

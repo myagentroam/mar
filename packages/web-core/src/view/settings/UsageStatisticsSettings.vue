@@ -919,10 +919,6 @@ p:where(:not(.mar-settings-page-summary)) {
 .custom-range :deep(.mar-ui-form-item__content) {
   display: block;
 }
-.custom-range :deep(.mar-ui-form-item__error) {
-  position: static;
-  line-height: 1.5;
-}
 .custom-range :deep(.mar-ui-date-picker) {
   width: 100%;
   max-width: 100%;

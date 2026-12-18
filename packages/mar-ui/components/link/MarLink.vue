@@ -26,6 +26,8 @@ withDefaults(
 .mar-ui-link {
   display: inline-flex;
   min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 0.25rem;
   color: var(--mar-ui-link-text-color, var(--mar-ui-text-secondary));
