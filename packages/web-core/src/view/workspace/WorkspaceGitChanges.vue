@@ -1285,6 +1285,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
 }
 
 button.repository-sync-tag {
+  --mar-ui-action-icon-size: 1em;
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
