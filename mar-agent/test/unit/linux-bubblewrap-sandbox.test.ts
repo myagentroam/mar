@@ -229,6 +229,38 @@ describe('Linux Bubblewrap sandbox executor', () => {
     }
   });
 
+  itRealSandbox(
+    'pins resident mounts and reuse decisions before asynchronous startup',
+    async () => {
+      const first = await temporaryDirectory('resident-first');
+      const second = await temporaryDirectory('resident-second');
+      await writeFile(join(first, 'value'), 'original');
+      await writeFile(join(second, 'value'), 'replaced');
+      const mount = { source: first, destination: '/project', access: 'READ_ONLY' as const };
+      const profile = { policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION, mounts: [mount] };
+      const original = new BubblewrapSandboxExecutor({ profile });
+      const opening = original.openSession('/');
+      mount.source = second;
+      const session = await opening;
+      try {
+        const child = await session.spawn({
+          command: 'cat /project/value',
+          shell: true,
+          environment: {},
+          cwd: '/',
+          detached: true
+        });
+        child.stdin.end();
+        let output = '';
+        child.stdout.on('data', (chunk) => (output += chunk));
+        await new Promise((resolve) => child.once('close', resolve));
+        expect(output).toBe('original');
+        expect(original.compatibleWith(new BubblewrapSandboxExecutor({ profile }))).toBe(false);
+      } finally {
+        await session.dispose();
+      }
+    }
+  );
   itRealSandbox('snapshots the profile and request before asynchronous preparation', async () => {
     const first = await temporaryDirectory('snapshot-first');
     const second = await temporaryDirectory('snapshot-second');
@@ -547,8 +579,8 @@ describe('Linux Bubblewrap sandbox executor', () => {
                 `${quote(`${first.sourceWorkspacePath}/.venv/bin/template-tool`)} > /workspace/output/template-tool.txt`,
                 'test -w "$HOME"',
                 'echo home > "$HOME/marker.txt"',
-                'test "$(ulimit -n)" -le 256',
-                'test "$(ulimit -Su)" -eq 256 && test "$(ulimit -Hu)" -eq 256',
+                'test "$(ulimit -Sn)" -eq 1024 && test "$(ulimit -Hn)" -eq 1024',
+                'test "$(ulimit -Su)" -eq 1024 && test "$(ulimit -Hu)" -eq 1024',
                 `python3 -c ${quote(
                   'import mmap; region = mmap.mmap(-1, 5 * 1024**3, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS, prot=0); region.close()'
                 )}`,
@@ -719,6 +751,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
       expect(launchArguments).not.toContain('allowed');
       expect(launchArguments).not.toContain(process.execPath);
       expect(launchArguments).not.toContain('\0--as=');
+      expect(launchArguments).not.toContain('\0--cpu=');
       const chunks: Buffer[] = [];
       child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
       const code = await new Promise<number | null>((resolve, reject) => {
@@ -735,11 +768,14 @@ describe('Linux Bubblewrap sandbox executor', () => {
     }
   );
 
-  itRealSandbox(
-    'keeps hosted owner IDs and execution overlays scoped across nested calls',
-    async () => {
+  itRealSandbox.each(['oneshot', 'resident'] as const)(
+    'keeps hosted owner IDs and execution overlays scoped across nested calls (%s)',
+    async (mode) => {
       const fixture = await sandboxFixture('nested-env');
-      const sandbox = sandboxExecutor(fixture);
+      const executor = sandboxExecutor(fixture);
+      const session =
+        mode === 'resident' ? await executor.openSession(fixture.workspaceDirectory) : undefined;
+      const sandbox = session ?? executor;
       const workers: string[][] = [];
       const host = new LocalAgentHost({
         mode: 'node',
@@ -806,7 +842,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
         }
         expect(workers).toEqual([['PATH']]);
       } finally {
-        await host.dispose();
+        await Promise.all([host.dispose(), session?.dispose()]);
       }
     }
   );

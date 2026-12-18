@@ -418,6 +418,7 @@ export class ConversationRuns {
     let restoreQuota: (() => Promise<void>) | undefined;
     const startup: StartingRun = { controller: new AbortController() };
     const environment = parseSecretEnvironment(payload.processResources?.environment);
+    const commandRoot = { conversationRoot: paths.temporaryRootDirectory };
     const git =
       payload.processResources?.gitConfiguration === undefined
         ? undefined
@@ -425,7 +426,7 @@ export class ConversationRuns {
             payload.userId,
             payload.processResources.gitConfiguration,
             environment,
-            paths.temporaryRootDirectory
+            commandRoot
           );
     const releaseResources = async () => {
       await Promise.all([git?.close(), marpa?.close()]);
@@ -435,7 +436,7 @@ export class ConversationRuns {
       const { personalAgentTool, automationTool, notify, scheduling } = this.options;
       if (revision && personalAgentTool) {
         marpa = await acquireSandboxMarpa(
-          paths.temporaryRootDirectory,
+          commandRoot,
           (command, signal) => {
             if (payload.automation && !personalAgentReadOnly(command))
               throw new AgentError(

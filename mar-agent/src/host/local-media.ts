@@ -169,7 +169,7 @@ export class LocalMedia implements HostMediaPort {
       const chunks: Buffer[] = [];
       let total = 0;
       const stop = () => {
-        if (child.pid) child.kill('SIGKILL');
+        child.kill('SIGKILL');
       };
       deadline.addEventListener('abort', stop, { once: true });
       try {

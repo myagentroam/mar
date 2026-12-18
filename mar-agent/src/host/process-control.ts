@@ -1,9 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
 export async function signalProcessTree(
-  child: ChildProcessWithoutNullStreams,
+  child: ChildProcessWithoutNullStreams & { signalTree?(signal: NodeJS.Signals): void },
   signal: NodeJS.Signals
 ): Promise<void> {
+  // A remote child owns its process group inside the executor, never in the Host PID space.
+  if (child.signalTree) return child.signalTree(signal);
   if (!child.pid) return;
   if (process.platform !== 'win32') {
     try {

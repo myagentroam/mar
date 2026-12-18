@@ -1145,6 +1145,11 @@ export class ConversationNodeService {
         const scratch = await this.options.store.prepareScratch(current);
         this.templates.pathMounts(paths, version, scratch);
         this.templates.processExecutor(paths, version, scratch);
+        await this.options.runtime.releaseSession({
+          conversationId: current.id,
+          sessionId: current.sessionId,
+          homeDirectory: paths.homeDirectory
+        });
         const updatedAt = this.now();
         saved = await this.options.store.updateConversation(current.id, (latest) => ({
           ...latest,

@@ -193,6 +193,7 @@ Pinned conversations and your Personal Agent are excluded from automatic and adm
 
 ## Workspace and network
 
+- Programs in the same conversation can see each other and may keep running after a reply. If you continue within 15 minutes, you can usually reuse a running program. Reading history does not extend this window. Switching environments, a Node restart, or limited resources can stop programs sooner. Ask the Agent to save important results in **Related files** and check whether the program is still running before starting it again.
 - The environment is read-only. The Agent can edit persistent files in `/workspace/files`. Working materials in `/workspace/work` and attachments in `/tmp/attachments` may be cleared at any time.
 - **No network** disables network access for programs in the conversation and turns off web tools. **Unrestricted** allows access to networks the Node can reach. Check the environment's network scope before using sensitive data. Connectors must be associated with the environment and available to your account. If a dependency is missing, tell the Node administrator which program or library is needed.
 

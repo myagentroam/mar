@@ -303,6 +303,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       template: { id: string };
       draft: { revision: number };
     }>(admin, 'POST', '/api/admin/conversation-templates', draft, 201);
+    expect(createdTemplate.draft).toMatchObject({ quotas: draft.quotas });
     const templateId = createdTemplate.template.id;
 
     expect(

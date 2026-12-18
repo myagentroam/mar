@@ -1,11 +1,11 @@
 ---
 title: Manage Conversation Templates
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-18
 ---
 
 # Manage Conversation Templates
 
-Create a template to give users a read-only set of files and instructions in **Chat**. You choose the models, connectors, network access, and storage limits. Editing the source or draft does not change a published version.
+Create a template to give users a read-only set of files and instructions in **Chat**. You choose the models, connectors, network access, storage limits, and memory limits. Editing the source or draft does not change a published version.
 
 ## Edition scope
 
@@ -15,6 +15,7 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 
 - Your account can manage templates. In the Enterprise state, enterprise administrator permission is required to manage template grants.
 - At least one online, enabled Linux Node supports conversation hosting, and the source Workspace is registered and readable. The Enterprise state requires an organization-owned Node and does not allow personal Nodes to host shared templates. The Community state uses a personal Node owned by Admin.
+- The Node needs the cgroup v2 memory controller. Its service account must be able to set memory limits with `systemd-run --user --scope`. If the sandbox is unavailable, ask the administrator to check the user service manager and memory controller.
 - The source Workspace root cannot already contain `files/` or `work/`. Those names are reserved for each conversation's writable directories.
 
 ## Create, validate, and publish
@@ -28,7 +29,9 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 5. Select a network mode:
    - **No network:** sandboxed processes cannot access the network. Web tools and model Hosted Web are disabled. Connector scripts cannot retrieve settings or credentials. Transcription, synthesis, and voice listing require network access. If FFmpeg is available in the sandbox, Media Tools can still edit audio and video locally without API keys.
    - **Unrestricted:** sandboxed processes, Node-local Web Fetch, available Web Search, and model Hosted Web can reach networks available to the Node. File and process isolation still apply.
-6. Set total conversation storage and the per-file upload limit in MiB, then save the draft. The per-file limit always applies. Total storage is enforced only on Nodes with [hard limits enabled](../reference/configuration.md#conversation-quota).
+6. Set the following limits in MiB, then save the draft:
+   - **Total storage limit** and **Per-file upload limit**: The per-file limit always applies. Total storage is enforced only on Nodes with [hard limits enabled](../reference/configuration.md#conversation-quota).
+   - **Sandbox memory limit**: The default is 1024, including for older templates without a saved limit. Each conversation has its own limit shared by all its programs, including those still running after a reply. The system may stop programs that run out of memory. If this happens repeatedly, raise the limit and publish. Retry once the conversation uses the new version.
 7. While editing an existing draft, select **Test draft**. This validates the complete Workspace, exclusions, reserved paths, file types, symbolic links, models, connectors, network, and quotas without creating a test conversation, Agent session, or persistent directory.
 8. Select **Publish**, confirm the settings, and wait for the result. Each successful publication gets a new version number. If the response is interrupted, check **Details** for a new version before publishing again.
 

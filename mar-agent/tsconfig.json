@@ -8,5 +8,10 @@
     "declarationMap": false,
     "allowJs": true
   },
-  "include": ["src/**/*.ts", "src/tools/code-mode/*.js", "src/tools/input-diagnostics/*.js"]
+  "include": [
+    "src/**/*.ts",
+    "src/sandbox/linux/session-worker.cjs",
+    "src/tools/code-mode/*.js",
+    "src/tools/input-diagnostics/*.js"
+  ]
 }

@@ -572,6 +572,7 @@ export const enUS = {
     networkMode: templateManagementEnUS.networkMode,
     networkNone: templateManagementEnUS.networkNone,
     networkUnrestricted: templateManagementEnUS.networkUnrestricted,
+    maxMemoryBytes: templateManagementEnUS.maxMemoryBytes,
     maxStorageBytes: templateManagementEnUS.maxStorageBytes,
     maxUploadBytes: templateManagementEnUS.maxUploadBytes,
     quotaRequired: templateManagementEnUS.quotaRequired,

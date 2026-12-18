@@ -29,6 +29,7 @@ export function templateDraft(nodeId: string, workspaceId: string, modelConfigId
     connectorIds: [],
     networkMode: 'NONE',
     quotas: {
+      maxMemoryBytes: 1536 * 1024 * 1024,
       maxStorageBytes: 16 * 1024 * 1024,
       maxUploadBytes: 2 * 1024 * 1024
     }

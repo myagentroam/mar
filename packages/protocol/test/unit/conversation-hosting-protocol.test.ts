@@ -16,6 +16,7 @@ import {
   conversationHostingCleanupResultSchema,
   conversationHostingCapabilitySchema,
   conversationHostingStorageCapacitySchema,
+  conversationTemplateQuotaSchema,
   conversationTemplateDraftSchema,
   conversationTemplateNetworkModeSchema,
   conversationTemplatePublishInputSchema,
@@ -459,6 +460,16 @@ describe('conversation hosting protocol', () => {
     });
   });
 
+  it('preserves legacy quotas and validates independent sandbox memory limits', () => {
+    const legacy = { maxStorageBytes: 100, maxUploadBytes: 50 };
+    expect(conversationTemplateQuotaSchema.parse(legacy)).toStrictEqual(legacy);
+    const quotas = { ...legacy, maxMemoryBytes: 1536 * 1024 * 1024 };
+    expect(conversationTemplateQuotaSchema.parse(quotas)).toEqual(quotas);
+    for (const maxMemoryBytes of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1024'])
+      expect(conversationTemplateQuotaSchema.safeParse({ ...legacy, maxMemoryBytes }).success).toBe(
+        false
+      );
+  });
   it('keeps hosted template network modes closed to NONE and UNRESTRICTED', () => {
     expect(conversationTemplateNetworkModeSchema.options).toEqual(['NONE', 'UNRESTRICTED']);
     expect(conversationTemplateNetworkModeSchema.safeParse('HOSTED_ONLY').success).toBe(false);

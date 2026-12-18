@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_CONVERSATION_MEMORY_BYTES } from '@myagentroam/protocol';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
@@ -58,6 +59,7 @@ interface DraftForm {
   defaultModelId: string;
   connectorIds: string[];
   networkMode: 'NONE' | 'UNRESTRICTED';
+  maxMemoryMiB: number;
   maxStorageMiB: number;
   maxUploadMiB: number;
   draftRevision?: number;
@@ -155,6 +157,16 @@ const modelSelectionAvailable = computed(
       models.value
     )
 );
+const quotaRules: FormRules['maxStorageMiB'] = [
+  {
+    validator: (_rule, value, callback) =>
+      typeof value === 'number' &&
+      Number.isSafeInteger(conversationTemplateMiBToBytes(value)) &&
+      value >= 1
+        ? callback()
+        : callback(new Error(translate('conversationTemplates.quotaRequired')))
+  }
+];
 const rules = computed<FormRules>(() => ({
   nodeId: [{ required: true, message: translate('conversationTemplates.nodeRequired') }],
   workspaceId: [{ required: true, message: translate('conversationTemplates.workspaceRequired') }],
@@ -172,14 +184,8 @@ const rules = computed<FormRules>(() => ({
   defaultModelId: [
     { required: true, message: translate('conversationTemplates.defaultModelRequired') }
   ],
-  maxStorageMiB: [
-    {
-      validator: (_rule, value, callback) =>
-        typeof value === 'number' && Number.isFinite(value) && value >= 1
-          ? callback()
-          : callback(new Error(translate('conversationTemplates.quotaRequired')))
-    }
-  ],
+  maxStorageMiB: quotaRules,
+  maxMemoryMiB: quotaRules,
   maxUploadMiB: [
     {
       validator: (_rule, value, callback) =>
@@ -396,6 +402,7 @@ function emptyDraft(): DraftForm {
     defaultModelId: '',
     connectorIds: [],
     networkMode: 'NONE',
+    maxMemoryMiB: conversationTemplateBytesToMiB(DEFAULT_CONVERSATION_MEMORY_BYTES),
     maxStorageMiB: 512,
     maxUploadMiB: 128
   };
@@ -530,6 +537,9 @@ function formFromDraft(value: ConversationTemplateDraft): DraftForm {
     defaultModelId: value.defaultModelId,
     connectorIds: [...value.connectorIds],
     networkMode: value.networkMode,
+    maxMemoryMiB: conversationTemplateBytesToMiB(
+      value.quotas.maxMemoryBytes ?? DEFAULT_CONVERSATION_MEMORY_BYTES
+    ),
     maxStorageMiB: conversationTemplateBytesToMiB(value.quotas.maxStorageBytes),
     maxUploadMiB: conversationTemplateBytesToMiB(value.quotas.maxUploadBytes),
     draftRevision: value.revision
@@ -547,6 +557,7 @@ function draftInput(): Record<string, unknown> {
     connectorIds: [...draft.connectorIds],
     networkMode: draft.networkMode,
     quotas: {
+      maxMemoryBytes: conversationTemplateMiBToBytes(draft.maxMemoryMiB),
       maxStorageBytes: conversationTemplateMiBToBytes(draft.maxStorageMiB),
       maxUploadBytes: conversationTemplateMiBToBytes(draft.maxUploadMiB)
     },
@@ -1232,6 +1243,19 @@ onMounted(() => {
             <MarInputNumber
               v-model="draft.maxUploadMiB"
               :aria-label="translate('conversationTemplates.maxUploadBytes')"
+              :min="1"
+              :step="1"
+              ><template #decrease-icon><MarIcon name="subtract" /></template
+              ><template #increase-icon><MarIcon name="plus" /></template
+            ></MarInputNumber>
+          </MarFormItem>
+          <MarFormItem
+            :label="translate('conversationTemplates.maxMemoryBytes')"
+            prop="maxMemoryMiB"
+          >
+            <MarInputNumber
+              v-model="draft.maxMemoryMiB"
+              :aria-label="translate('conversationTemplates.maxMemoryBytes')"
               :min="1"
               :step="1"
               ><template #decrease-icon><MarIcon name="subtract" /></template

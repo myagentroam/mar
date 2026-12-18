@@ -5,7 +5,6 @@ import { AgentError } from '../../error.js';
 import type { LocalProcessSpawnRequest } from '../../process/contracts.js';
 import { prepareLocalShellProcess } from '../../host/local-shell.js';
 import { seccompFilter } from './bubblewrap-seccomp.js';
-import type { LaunchSpec } from './bubblewrap-launch.js';
 import { policyInvalid, unavailable } from './sandbox-error.js';
 import {
   resolveMounts,
@@ -28,10 +27,9 @@ const commandRoot = '/runtime/.commands';
 const SANDBOX_PATH =
   '/runtime/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 const CURSOR_SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u;
-const SANDBOX_CPU_SECONDS = 300;
 // Linux counts threads against RLIMIT_NPROC, including multi-process browser workers.
-const SANDBOX_PROCESS_LIMIT = 256;
-const SANDBOX_OPEN_FILE_LIMIT = 256;
+const SANDBOX_PROCESS_LIMIT = 1024;
+const SANDBOX_OPEN_FILE_LIMIT = 1024;
 const SANDBOX_FILE_SIZE_BYTES = 1024 * 1024 * 1024;
 // Leave space for the Host's namespace around a bounded extension identifier.
 const SAFE_ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,255}$/u;
@@ -61,18 +59,56 @@ export async function compileBubblewrapPolicy(
   options: BubblewrapSandboxExecutorOptions,
   bubblewrapPath: string,
   request: LocalProcessSpawnRequest
-): Promise<LaunchSpec> {
+) {
   request.signal?.throwIfAborted();
   if (process.platform !== 'linux') throw unavailable();
   const profile = snapshotSandboxProfile(options.profile);
-  request = {
+  request = snapshotRequest(request);
+  await validateBackend(bubblewrapPath);
+  const mounts = await resolveMounts(profile);
+  const runtimeMounts = await trustedRuntimeMounts(request.runtimeDirectories ?? [], mounts);
+  const { cwd, command, env } = await prepareSandboxCommand(
+    profile,
+    mounts,
+    runtimeMounts,
+    request
+  );
+  return {
+    profile,
+    mounts,
+    runtimeMounts,
+    ...(profile.maxMemoryBytes === undefined ? {} : { maxMemoryBytes: profile.maxMemoryBytes }),
+    executable: bubblewrapPath,
+    arguments: compileArguments(profile, mounts, cwd, env, runtimeMounts),
+    command,
+    seccomp: seccompFilter(process.arch),
+    detached: request.detached,
+    ...(request.signal === undefined ? {} : { signal: request.signal })
+  };
+}
+
+export function snapshotRequest(request: LocalProcessSpawnRequest): LocalProcessSpawnRequest {
+  return {
     ...request,
+    environment: { ...request.environment },
+    ...(request.environmentKeys ? { environmentKeys: [...request.environmentKeys] } : {}),
+    ...(request.environmentOverrides
+      ? { environmentOverrides: { ...request.environmentOverrides } }
+      : {}),
     ...(request.args === undefined ? {} : { args: [...request.args] }),
     ...(request.runtimeDirectories === undefined || !Array.isArray(request.runtimeDirectories)
       ? {}
       : { runtimeDirectories: [...request.runtimeDirectories] }),
     ...(request.owner === undefined ? {} : { owner: { ...request.owner } })
   };
+}
+
+export async function prepareSandboxCommand(
+  profile: BubblewrapSandboxProfile,
+  mounts: readonly SandboxMount[],
+  runtimeMounts: readonly SandboxMount[],
+  request: LocalProcessSpawnRequest
+) {
   // Apply the sandbox policy before creating private startup-override variables.
   const protectedPaths = runtimeEnvironment(profile);
   const environment = { ...Object.fromEntries(explicitEnvironment(request)), ...protectedPaths };
@@ -95,19 +131,9 @@ export async function compileBubblewrapPolicy(
       ...protectedPaths
     }
   });
-  await validateBackend(bubblewrapPath);
-  const mounts = await resolveMounts(profile);
-  const runtimeMounts = await trustedRuntimeMounts(request.runtimeDirectories ?? [], mounts);
   const cwd = await workingDirectory(request, mounts, profile.workingDirectory);
   const command = sandboxCommand(shellRequest, [...mounts, ...runtimeMounts]);
-  return {
-    executable: bubblewrapPath,
-    arguments: compileArguments(profile, mounts, cwd, shellRequest, runtimeMounts),
-    command,
-    seccomp: seccompFilter(process.arch),
-    detached: request.detached,
-    ...(request.signal === undefined ? {} : { signal: request.signal })
-  };
+  return { cwd, command, env: commandEnvironment(profile, shellRequest) };
 }
 
 export function snapshotSandboxProfile(
@@ -138,7 +164,7 @@ function compileArguments(
   profile: BubblewrapSandboxProfile,
   mounts: readonly SandboxMount[],
   cwd: string,
-  request: LocalProcessSpawnRequest,
+  env: Record<string, string>,
   runtimeMounts: readonly SandboxMount[]
 ): string[] {
   const networkMode = profile.networkMode ?? 'NONE';
@@ -211,21 +237,28 @@ function compileArguments(
       mount.destination
     );
   if (profile.runtime) args.push('--remount-ro', '/runtime/' + profile.runtime.name);
+  for (const [key, value] of Object.entries(env)) args.push('--setenv', key, value);
+  args.push('--seccomp', '4', '--chdir', cwd);
+  return args;
+}
+
+function commandEnvironment(profile: BubblewrapSandboxProfile, request: LocalProcessSpawnRequest) {
+  const env: Record<string, string> = {};
   if (request.owner !== undefined) {
     if (
       !CURSOR_SAFE_ID.test(request.owner.sessionId) ||
       (request.owner.executionId !== undefined && !CURSOR_SAFE_ID.test(request.owner.executionId))
     )
       throw policyInvalid();
-    args.push('--setenv', 'MAR_AGENT_SESSION_ID', request.owner.sessionId);
+    env.MAR_AGENT_SESSION_ID = request.owner.sessionId;
     if (request.owner.executionId !== undefined)
-      args.push('--setenv', 'MAR_AGENT_EXECUTION_ID', request.owner.executionId);
+      env.MAR_AGENT_EXECUTION_ID = request.owner.executionId;
   }
-  for (const [name, value] of explicitEnvironment(request)) args.push('--setenv', name, value);
-  for (const [name, value] of Object.entries(runtimeEnvironment(profile)))
-    args.push('--setenv', name, value);
-  args.push('--seccomp', '4', '--chdir', cwd);
-  return args;
+  return {
+    ...env,
+    ...Object.fromEntries(explicitEnvironment(request)),
+    ...runtimeEnvironment(profile)
+  };
 }
 
 // Apply to direct spawns and restore after login. Never copy these values from request.env.
@@ -261,6 +294,8 @@ function validateProfile(profile: BubblewrapSandboxExecutorOptions['profile']): 
     profile === null ||
     typeof profile !== 'object' ||
     profile.policyVersion !== LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION ||
+    (profile.maxMemoryBytes !== undefined &&
+      (!Number.isSafeInteger(profile.maxMemoryBytes) || profile.maxMemoryBytes <= 0)) ||
     (profile.networkMode !== undefined &&
       profile.networkMode !== 'NONE' &&
       profile.networkMode !== 'UNRESTRICTED') ||
@@ -312,7 +347,6 @@ function sandboxCommand(
         ];
   return [
     '/usr/bin/prlimit',
-    `--cpu=${SANDBOX_CPU_SECONDS}:${SANDBOX_CPU_SECONDS}`,
     `--nproc=${SANDBOX_PROCESS_LIMIT}:${SANDBOX_PROCESS_LIMIT}`,
     `--nofile=${SANDBOX_OPEN_FILE_LIMIT}:${SANDBOX_OPEN_FILE_LIMIT}`,
     `--fsize=${SANDBOX_FILE_SIZE_BYTES}:${SANDBOX_FILE_SIZE_BYTES}`,

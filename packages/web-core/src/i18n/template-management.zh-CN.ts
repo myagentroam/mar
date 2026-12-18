@@ -43,6 +43,7 @@ export const templateManagementZhCN = {
   networkMode: '网络模式',
   networkNone: '无网络',
   networkUnrestricted: '不受限',
+  maxMemoryBytes: '沙箱内存上限（MiB）',
   maxStorageBytes: '总存储上限（MiB）',
   maxUploadBytes: '单文件上传上限（MiB）',
   quotaRequired: '配额必须至少为 1 MiB。',

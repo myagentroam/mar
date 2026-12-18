@@ -1,4 +1,5 @@
-import { copyFile, mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { sandboxCommandDirectory } from './sandbox-command-directory.js';
+import { copyFile, mkdir, open, readFile, writeFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 import { nodeLog } from '../operational.js';
@@ -27,18 +28,16 @@ export async function acquireSandboxGit(
   userId: number,
   configuration: unknown,
   environment: Readonly<Record<string, string>>,
-  transientRoot: string
+  transientRoot: string | { conversationRoot: string }
 ) {
   // The conversation store removes abandoned transient directories on restart. Bind via
   // the directory descriptor because its full path can exceed Linux's Unix socket limit.
-  const runRoot = await mkdtemp(join(transientRoot, 'git-'));
-  const directory = join(runRoot, 'mount');
-  const handle = await mkdir(directory)
-    .then(() => open(directory, 'r'))
-    .catch(async (error) => {
-      await rm(runRoot, { recursive: true, force: true });
-      throw error;
-    });
+  const mount = await sandboxCommandDirectory(transientRoot, 'git');
+  const { directory } = mount;
+  const handle = await open(directory, 'r').catch(async (error) => {
+    await mount.close();
+    throw error;
+  });
   const sandbox: SandboxGitLayout = {
     directory,
     socket: `/proc/self/fd/${handle.fd}/broker.sock`,
@@ -52,7 +51,7 @@ export async function acquireSandboxGit(
     try {
       await service.close();
     } finally {
-      await Promise.all([handle.close(), rm(runRoot, { recursive: true, force: true })]);
+      await Promise.all([handle.close(), mount.close()]);
     }
   };
   // Cleanup errors must not replace the result of an accepted Run. The store retries on restart.

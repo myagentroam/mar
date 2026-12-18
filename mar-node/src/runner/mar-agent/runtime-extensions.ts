@@ -30,7 +30,7 @@ function replyPresentation(enabled: (sessionId: string) => boolean): AgentExtens
 export function marAgentRuntimeExtensionSource(
   state: MarAgentCompactState,
   intelligentUi: (sessionId: string) => boolean = () => false,
-  conversation?: ConversationContext
+  conversation?: () => ConversationContext
 ): ExtensionSource {
   const compactSource = marAgentCompactExtensionSource(state);
   const presentation = replyPresentation(intelligentUi);
@@ -65,7 +65,7 @@ export function marAgentRuntimeExtensionSource(
             }
           },
           presentation,
-          ...(conversation ? [conversationContext(conversation)] : [])
+          ...(conversation ? [conversationContext(conversation())] : [])
         ]
       };
     }

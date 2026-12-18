@@ -28,6 +28,8 @@ export interface BubblewrapSandboxProfile {
   readonly commands?: readonly { readonly name: string; readonly source: string }[];
   readonly runtime?: LinuxSandboxRuntime;
   readonly policyVersion: number;
+  /** Aggregate cgroup v2 memory limit for this sandbox, including descendants. */
+  readonly maxMemoryBytes?: number;
   readonly networkMode?: LinuxSandboxNetworkMode;
   readonly mounts?: readonly LinuxSandboxMount[];
   readonly temporaryDirectory?: LinuxSandboxTemporaryDirectory;

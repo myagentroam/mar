@@ -9,11 +9,48 @@ import { terminateSandboxChild } from './sandbox-process.js';
 
 export interface LaunchSpec {
   readonly executable: string;
+  readonly maxMemoryBytes?: number;
   readonly arguments: readonly string[];
   readonly command: readonly string[];
   readonly seccomp: Buffer;
   readonly detached: boolean;
   readonly signal?: AbortSignal;
+}
+
+/** Enter a transient scope before bwrap forks. Verify the controller, not just systemd's
+ * acceptance of MemoryMax. The fixed script never interpolates a command or its arguments. */
+function sandboxLaunch(spec: LaunchSpec) {
+  const args = ['--args', '3', '--', ...spec.command];
+  const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
+  if (spec.maxMemoryBytes === undefined) return { file: spec.executable, args, env };
+  const limit = String(spec.maxMemoryBytes);
+  return {
+    file: '/usr/bin/systemd-run',
+    env: { ...env, XDG_RUNTIME_DIR: '/run/user/' + process.getuid!() },
+    args: [
+      '--user',
+      '--scope',
+      '--quiet',
+      '--collect',
+      '--expand-environment=no',
+      '--description=MAR sandbox',
+      '--property=MemoryMax=' + limit,
+      '--',
+      '/bin/sh',
+      '-ec',
+      [
+        'IFS= read -r group < /proc/self/cgroup',
+        'IFS= read -r actual < "/sys/fs/cgroup${group#0::}/memory.max"',
+        'test "$actual" -le "$1"',
+        'shift',
+        'exec "$@"'
+      ].join('\n'),
+      'mar-sandbox',
+      limit,
+      spec.executable,
+      ...args
+    ]
+  };
 }
 
 /** Owns startup files, descriptors and the child until successful handoff. */
@@ -47,13 +84,14 @@ export async function launchBubblewrap(spec: LaunchSpec): Promise<ChildProcessWi
     await rm(directory, { recursive: true, force: true });
     directory = undefined;
     spec.signal?.throwIfAborted();
-    const spawnedChild = spawn(spec.executable, ['--args', '3', '--', ...spec.command], {
+    const { file, args, env } = sandboxLaunch(spec);
+    const spawnedChild = spawn(file, args, {
       cwd: '/',
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe', argumentFd, seccompFd],
       windowsHide: true,
       detached: spec.detached,
-      env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' }
+      env
     }) as ChildProcessWithoutNullStreams;
     child = spawnedChild;
     let resolveClose!: () => void;

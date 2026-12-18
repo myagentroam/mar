@@ -44,6 +44,7 @@ export const templateManagementEnUS = {
   networkMode: 'Network mode',
   networkNone: 'No network',
   networkUnrestricted: 'Unrestricted',
+  maxMemoryBytes: 'Sandbox memory limit (MiB)',
   maxStorageBytes: 'Total storage limit (MiB)',
   maxUploadBytes: 'Per-file upload limit (MiB)',
   quotaRequired: 'The quota must be at least 1 MiB.',

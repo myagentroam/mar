@@ -133,6 +133,10 @@ test('Draft testing and saving lock the current inputs and preserve edits on ret
     await expect(input).toHaveAttribute('aria-invalid', 'true');
     expect(submitted).toEqual([]);
     await input.fill('Revised name');
+    const memory = dialog.getByLabel('Sandbox memory limit (MiB)', { exact: true });
+    await expect(memory).toHaveValue('1024');
+    await memory.fill('1536');
+    await memory.blur();
     await inspect.click();
     await expect.poll(() => submitted.length).toBe(1);
     await expect(save).toBeDisabled();
@@ -156,6 +160,7 @@ test('Draft testing and saving lock the current inputs and preserve edits on ret
     expect(submitted[0]).toMatchObject({
       draftRevision: 3,
       name: 'Revised name',
+      quotas: { ...draft.quotas, maxMemoryBytes: 1536 * 1024 * 1024 },
       nodeId: summary.nodeId,
       workspaceId: 'workspace'
     });

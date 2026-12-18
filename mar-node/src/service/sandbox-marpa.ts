@@ -1,4 +1,5 @@
-import { mkdtemp, open, rm, copyFile, chmod } from 'node:fs/promises';
+import { sandboxCommandDirectory } from './sandbox-command-directory.js';
+import { open, copyFile, chmod } from 'node:fs/promises';
 import { relayPersonalTerminal } from './personal-terminal.js';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -9,11 +10,12 @@ import { nodeLog } from '../operational.js';
 
 /** Each admitted Run gets its own read-only command and Unix endpoint, including offline sandboxes. */
 export async function acquireSandboxMarpa(
-  transientRoot: string,
+  transientRoot: string | { conversationRoot: string },
   invoke: Marpa,
   serverUrl?: string
 ) {
-  const directory = await mkdtemp(join(transientRoot, 'marpa-'));
+  const mount = await sandboxCommandDirectory(transientRoot, 'marpa');
+  const { directory } = mount;
   const source = join(directory, 'marpa');
   const execute = createMarpa(invoke);
   const server = createServer(async (req, res) => {
@@ -60,9 +62,9 @@ export async function acquireSandboxMarpa(
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await handle?.close();
-    await rm(directory, { recursive: true, force: true }).catch(() =>
-      nodeLog('marpa.sandbox.cleanup.failed', { code: 'MARPA_CLEANUP_FAILED' })
-    );
+    await mount
+      .close()
+      .catch(() => nodeLog('marpa.sandbox.cleanup.failed', { code: 'MARPA_CLEANUP_FAILED' }));
   };
   try {
     await copyFile(new URL('../../marpa/marpa', import.meta.url), source);

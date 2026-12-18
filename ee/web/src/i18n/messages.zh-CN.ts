@@ -569,6 +569,7 @@ export const zhCN = {
     networkMode: templateManagementZhCN.networkMode,
     networkNone: templateManagementZhCN.networkNone,
     networkUnrestricted: templateManagementZhCN.networkUnrestricted,
+    maxMemoryBytes: templateManagementZhCN.maxMemoryBytes,
     maxStorageBytes: templateManagementZhCN.maxStorageBytes,
     maxUploadBytes: templateManagementZhCN.maxUploadBytes,
     quotaRequired: templateManagementZhCN.quotaRequired,

@@ -19,6 +19,10 @@ describe('hosted conversation sandbox profile', () => {
       networkMode: 'NONE' as const,
       packageRuntime
     };
+    expect(conversationSandboxProfile(input).maxMemoryBytes).toBe(1024 ** 3);
+    expect(
+      conversationSandboxProfile({ ...input, maxMemoryBytes: 1536 * 1024 ** 2 }).maxMemoryBytes
+    ).toBe(1536 * 1024 ** 2);
     expect(conversationSandboxProfile(input).runtime).toBeUndefined();
     expect(
       conversationSandboxProfile({
@@ -51,6 +55,7 @@ describe('hosted conversation sandbox profile', () => {
       })
     ).toEqual({
       policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
+      maxMemoryBytes: 1024 ** 3,
       networkMode: 'NONE',
       commands: expect.arrayContaining([
         expect.objectContaining({ name: 'rg' }),

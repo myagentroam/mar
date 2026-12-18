@@ -1,3 +1,4 @@
+import { DEFAULT_CONVERSATION_MEMORY_BYTES } from '@myagentroam/protocol';
 import { bundledCommands } from '../bundled-commands.js';
 import {
   LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
@@ -87,6 +88,7 @@ export function conversationSandboxProfile(
     ],
     policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
     networkMode: input.networkMode,
+    maxMemoryBytes: input.maxMemoryBytes ?? DEFAULT_CONVERSATION_MEMORY_BYTES,
     ...(input.connectorMounts?.length && input.packageRuntime
       ? { runtime: input.packageRuntime }
       : {}),

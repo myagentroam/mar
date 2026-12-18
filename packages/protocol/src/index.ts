@@ -2997,8 +2997,16 @@ export const conversationTemplateVersionStatusSchema = z.enum([
   'RETAINED'
 ]);
 export const conversationTemplateNetworkModeSchema = z.enum(['NONE', 'UNRESTRICTED']);
+// Resolve on use, not parse: published manifests include the original quota object in their digest.
+export const DEFAULT_CONVERSATION_MEMORY_BYTES = 1024 ** 3;
 export const conversationTemplateQuotaSchema = z
   .object({
+    maxMemoryBytes: z
+      .number()
+      .int()
+      .safe()
+      .min(1024 ** 2)
+      .optional(),
     maxStorageBytes: z.number().int().positive(),
     maxUploadBytes: z.number().int().positive()
   })

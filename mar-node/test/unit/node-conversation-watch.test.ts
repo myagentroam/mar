@@ -1608,8 +1608,8 @@ describe('Node hosted conversation watch', () => {
       try {
         const conversationId = await createConversation(f);
         const temporary = f.store.pathsForConversation(7, conversationId).temporaryRootDirectory;
-        const directories = async () =>
-          (await readdir(temporary)).filter((name) => name.startsWith('git-'));
+        // The directory stays bound for the sandbox lifetime, but no Run files or broker survive.
+        const gitMount = join(temporary, 'git');
         f.runtime.startRun.mockResolvedValueOnce(new Handle());
         await f.service.operations()['conversation.runtime.message']!({
           conversationId,
@@ -1637,7 +1637,7 @@ describe('Node hosted conversation watch', () => {
             }
           }
         });
-        expect(await directories()).toHaveLength(1);
+        expect((await lstat(join(gitMount, 'broker.sock'))).isSocket()).toBe(true);
         const interrupted = await f.service.operations()['conversation.runtime.interrupt']!({
           conversationId,
           __requestUserId: 7
@@ -1646,7 +1646,7 @@ describe('Node hosted conversation watch', () => {
         await vi.waitFor(() =>
           expect(f.store.findMessage(7, conversationId, 'git-message')?.status).toBe('INTERRUPTED')
         );
-        expect(await directories()).toEqual([]);
+        expect(await readdir(gitMount)).toEqual([]);
       } finally {
         done.resolve({ status: 'INTERRUPTED', completedAt: 2300 });
         await f.service.dispose();

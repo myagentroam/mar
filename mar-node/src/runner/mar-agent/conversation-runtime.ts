@@ -1,3 +1,4 @@
+import { ConversationSandboxes, type ConversationSandbox } from './conversation-sandboxes.js';
 import { composerVisibleText } from '@myagentroam/protocol';
 import { ConversationApprovals } from './conversation-approvals.js';
 import { conversationAutomationTools } from './conversation-automation-tools.js';
@@ -9,7 +10,6 @@ import { isPlainRecord } from '../../util/records.js';
 import path from 'node:path';
 import {
   LocalAgentHost,
-  type LocalProcessExecutor,
   type AgentHost,
   type ToolExecutionContext,
   type WorkspacePathMount
@@ -19,7 +19,6 @@ import {
   createAgent,
   generateSessionTitle,
   openAgentSessionCatalog,
-  type CreateAgentOptions,
   type Agent,
   type AgentEvent,
   type AgentSessionHistoryEntry,
@@ -87,22 +86,8 @@ import { ConnectorExecutionLoader } from '../../connectors/execution-loader.js';
 import type { LoadedConnectorExecution } from '../../connectors/execution-loader.js';
 import { MAR_AGENT_HISTORY_PRUNE_POLICY } from './history-prune-policy.js';
 
-export interface HostedLocalAgentHostInput {
-  readonly approval?: AgentHost['requestToolApproval'];
-  readonly publishModelResource?: AgentHost['publishModelResource'];
-  readonly modelUsage?: import('@myagentroam/agent').ModelUsageObserver;
-  readonly mode: 'node';
-  readonly homeDirectory: string;
-  readonly workspace: string;
-  readonly environment: NodeJS.ProcessEnv;
-  readonly guaranteedCommands: Readonly<Record<string, string>>;
-  readonly processExecutor: LocalProcessExecutor;
-  readonly restrictPaths: true;
-  readonly workspaceWritable: false;
-  readonly pathMounts: readonly WorkspacePathMount[];
-  readonly modelFactory?: Pick<MarAgentRuntimeModelFactory, 'create'>;
-  readonly extensions?: import('@myagentroam/agent/host').LocalAgentExecutionExtensions;
-}
+export type { HostedLocalAgentHostInput } from './conversation-sandboxes.js';
+import type { HostedLocalAgentHostInput } from './conversation-sandboxes.js';
 
 interface MarAgentConversationRuntimeOptions {
   readonly recordSystemStatus?: MarAgentStatusRecorder;
@@ -140,8 +125,7 @@ interface ActiveExecution {
 }
 
 /**
- * Opens one short-lived MAR Agent Host per hosted Run so template mounts cannot leak across Run
- * boundaries. Execution-local tools are provided by the Host; template snapshots never supply MCP tools.
+ * Owns hosted Run bindings and event projection. ConversationSandboxes owns idle SDK and Linux resources.
  */
 export class MarAgentConversationRuntime implements ConversationRuntime {
   readonly #createAgent: typeof createAgent;
@@ -160,6 +144,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     | undefined;
   readonly #webFetch: WebFetchHandler | undefined;
   readonly #invalidateWebSession: MarAgentConversationRuntimeOptions['invalidateWebSession'];
+  readonly #sandboxes = new ConversationSandboxes();
   readonly #active = new Map<string, ActiveExecution>();
   readonly #modelFactory: Pick<MarAgentRuntimeModelFactory, 'create'>;
   readonly #connectorLoader: ConnectorExecutionLoader | undefined;
@@ -178,14 +163,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     this.#createAgent = options.createAgent ?? createAgent;
     this.#generateTitle = options.generateTitle ?? generateSessionTitle;
     this.#createHost =
-      options.createHost ??
-      (({ extensions, ...input }) => {
-        const host = new LocalAgentHost(input);
-        // Each hosted run owns a fresh Host. Only an execution binding supplies script
-        // handles to its child processes; static extensions only describe the catalog.
-        if (extensions) host.bindExecutionExtensions(extensions);
-        return host;
-      });
+      options.createHost ?? (({ extensions: _extensions, ...input }) => new LocalAgentHost(input));
     this.#openCatalog = options.openCatalog ?? openAgentSessionCatalog;
     this.#now = options.now ?? Date.now;
     this.#onEvent = options.onEvent;
@@ -229,7 +207,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         await catalog.close();
       }
     }
-    const { agent, closeImages } = await this.#createRuntime(input);
+    const { agent, closeConnectors } = await this.#createRuntime(input);
     try {
       const session = await agent.createSession({
         workspace: '/workspace'
@@ -237,7 +215,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       return { sessionId: session.id };
     } finally {
       await agent.dispose().catch(() => undefined);
-      await closeImages();
+      await closeConnectors();
     }
   }
 
@@ -278,7 +256,10 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
             }
           : MAR_AGENT_HISTORY_PRUNE_POLICY
       );
-      if (result.pruned) this.#invalidateWebSession?.(input.homeDirectory, input.sessionId);
+      if (result.pruned) {
+        await this.#sandboxes.release(input.sessionId);
+        this.#invalidateWebSession?.(input.homeDirectory, input.sessionId);
+      }
       return result;
     } finally {
       await catalog.close();
@@ -418,7 +399,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       if (item.status === 'PENDING')
         input.onApproval?.(executionId, String(item.payload.approvalId));
     }, this.#now);
-    const { agent, closeImages, models } = await this.#createRuntime(
+    const { agent, closeConnectors, models, sandbox } = await this.#createRuntime(
       input,
       input.signal,
       approvals.request
@@ -446,8 +427,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         images: input.images ?? []
       });
     } catch (error) {
-      await agent.dispose().catch(() => undefined);
-      await closeImages();
+      await (sandbox ?? agent).dispose().catch(() => undefined);
+      await closeConnectors();
       throw error;
     }
     const startedAt = this.#now();
@@ -522,6 +503,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       })
       .catch(() => undefined);
     const completion = (async () => {
+      let finished = false;
       try {
         for await (const event of execution) {
           if (this.#recordSystemStatus !== undefined)
@@ -542,6 +524,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
             await input.onEvent?.(projected);
         }
         const result = await execution.result();
+        finished = true;
         titleInputCommitted.resolve(false);
         await automaticTitle;
         return {
@@ -563,9 +546,13 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         titleInputCommitted.resolve(false);
         await automaticTitle;
         settled = true;
-        this.#active.delete(input.sessionId);
-        await agent.dispose().catch(() => undefined);
-        await closeImages();
+        try {
+          if (sandbox && finished) await this.#sandboxes.park(input.sessionId, sandbox);
+          else await (sandbox ?? agent).dispose().catch(() => undefined);
+          await closeConnectors();
+        } finally {
+          this.#active.delete(input.sessionId);
+        }
       }
     })();
     const bindings = connectorBindingsForScene(input.connectors ?? [], 'HOSTED');
@@ -627,9 +614,11 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
 
   async releaseSession(input: ConversationRuntimeHistoryInput): Promise<void> {
     const active = this.#active.get(input.sessionId);
-    if (active === undefined) return;
-    active.handle.cancel('shutdown');
-    await active.completion.catch(() => undefined);
+    if (active) {
+      active.handle.cancel('shutdown');
+      await active.completion.catch(() => undefined);
+    }
+    await this.#sandboxes.release(input.sessionId);
   }
 
   async dispose(): Promise<void> {
@@ -638,6 +627,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       execution.handle.cancel('shutdown');
     }
     await Promise.allSettled(active.map((execution) => execution.completion));
+    await this.#sandboxes.dispose();
   }
 
   async #readGeneratedTitle(homeDirectory: string, sessionId: string): Promise<string | undefined> {
@@ -670,7 +660,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     approval?: AgentHost['requestToolApproval']
   ): Promise<{
     readonly agent: Agent;
-    readonly closeImages: () => Promise<void>;
+    readonly closeConnectors: () => Promise<void>;
+    readonly sandbox: ConversationSandbox | undefined;
     readonly models: readonly MarAgentRuntimeModel[];
   }> {
     signal?.throwIfAborted();
@@ -678,14 +669,14 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       'sessionId' in input
         ? conversationGeneratedImagesDisplayDirectory(input.sessionId)
         : undefined;
-    let host: AgentHost;
+    let host: AgentHost | undefined;
     let models: MarAgentRuntimeModel[] = [];
     const runInput = 'clientMessageId' in input ? input : undefined;
     let connectorExecution: LoadedConnectorExecution | undefined;
     let connectorResourcesTransferred = false;
     const compact = 'compact' in input ? input.compact : undefined;
-    const compactState: MarAgentCompactState = { revision: 0 };
-    const closeImages = async () => {
+    let sandbox: ConversationSandbox | undefined;
+    const closeConnectors = async () => {
       if (connectorExecution !== undefined) await connectorExecution.dispose();
       else if (runInput?.connectorReferences !== undefined && !connectorResourcesTransferred)
         await Promise.allSettled(
@@ -694,6 +685,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     };
     try {
       signal?.throwIfAborted();
+      sandbox = runInput ? await this.#sandboxes.acquire(runInput) : undefined;
+      const compactState: MarAgentCompactState = sandbox?.compact ?? { revision: 0 };
       models = this.#modelFactory.create(compactRuntimeConfigurations(input.models, compact), {
         ...(input.runtimeScopeId === undefined ? {} : { runtimeScopeId: input.runtimeScopeId }),
         executionId: 'clientMessageId' in input ? input.clientMessageId : input.conversationId
@@ -725,7 +718,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
             ? {}
             : { displayDirectory: generatedImageDisplayDirectory }),
           readImage: async (imagePath, executionContext: ToolExecutionContext) => {
-            const result = await host.executeTool(
+            const result = await host!.executeTool(
               { name: 'view_image', arguments: { path: imagePath } },
               executionContext
             );
@@ -797,21 +790,14 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
           ...connectorExecution?.environment
         }
       };
-      host = this.#createHost({
-        approval,
+      const conversationId = input.conversationId;
+      const options: HostedLocalAgentHostInput = {
         ...(this.#publishModelResource === undefined
           ? {}
           : {
               publishModelResource: (image, context) =>
-                this.#publishModelResource!(image, {
-                  ...context,
-                  conversationId: input.conversationId
-                })
+                this.#publishModelResource!(image, { ...context, conversationId })
             }),
-        ...('onModelUsage' in input && input.onModelUsage !== undefined
-          ? { modelUsage: input.onModelUsage }
-          : {}),
-        extensions,
         mode: 'node',
         homeDirectory: input.homeDirectory,
         workspace: input.workspaceDirectory,
@@ -821,44 +807,53 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         restrictPaths: true,
         workspaceWritable: false,
         pathMounts: hostedPathMounts(input)
-      });
-    } catch (error) {
-      await closeImages();
-      await Promise.allSettled(
-        models.flatMap((model) =>
-          model.credentialProvider ? [model.credentialProvider.close()] : []
-        )
-      );
-      throw error;
-    }
-    try {
-      const options: CreateAgentOptions = {
-        mode: 'node',
-        host,
+      };
+      host =
+        sandbox?.host ??
+        this.#createHost({
+          ...options,
+          ...(sandbox
+            ? sandbox.ports
+            : {
+                approval,
+                ...(runInput?.onModelUsage ? { modelUsage: runInput.onModelUsage } : {})
+              }),
+          extensions
+        });
+      if (sandbox && runInput) sandbox.bind(host, runInput, approval, extensions);
+      else if (host instanceof LocalAgentHost) host.bindExecutionExtensions(extensions);
+      const defaultModelId = 'defaultModelId' in input ? input.defaultModelId : input.modelId;
+      const catalog = {
+        defaultModelId,
         models: sdkModelConfigurations(
           models.filter((model) => input.models.some((candidate) => candidate.id === model.id))
-        ),
-        extensions: marAgentRuntimeExtensionSource(
-          compactState,
-          (sessionId) =>
-            'sessionId' in input && sessionId === input.sessionId && input.intelligentUi === true,
-          'sessionId' in input ? input : undefined
-        ),
-        defaultModelId: 'defaultModelId' in input ? input.defaultModelId : input.modelId,
-        workspaceMapping: {
-          logicalPath: '/workspace',
-          physicalPath: input.workspaceDirectory
-        },
-        systemInstruction: input.systemInstruction
+        )
       };
-      return {
-        agent: await this.#createAgent(options),
-        models,
-        closeImages
-      };
+      let agent = sandbox?.agent;
+      if (agent) {
+        await agent.reconfigureModels(catalog);
+        agent.setSystemInstruction(input.systemInstruction);
+      } else {
+        agent = await this.#createAgent({
+          mode: 'node',
+          host,
+          ...catalog,
+          extensions:
+            sandbox?.extensions() ??
+            marAgentRuntimeExtensionSource(
+              compactState,
+              (sessionId) => sessionId === runInput?.sessionId && runInput.intelligentUi === true,
+              runInput ? () => runInput : undefined
+            ),
+          workspaceMapping: { logicalPath: '/workspace', physicalPath: input.workspaceDirectory },
+          systemInstruction: input.systemInstruction
+        });
+        if (sandbox) sandbox.agent = agent;
+      }
+      return { agent, models, closeConnectors, sandbox };
     } catch (error) {
-      await host.dispose().catch(() => undefined);
-      await closeImages();
+      await (sandbox ?? host)?.dispose().catch(() => undefined);
+      await closeConnectors();
       await Promise.allSettled(
         models.flatMap((model) =>
           model.credentialProvider ? [model.credentialProvider.close()] : []
