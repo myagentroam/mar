@@ -1087,6 +1087,99 @@ test('Related files keep foreground pagination while an expanded branch refreshe
   expect(cursors).toEqual(['old', 'new']);
 });
 
+for (const retry of [false, true]) {
+  test(`Related files replay interrupted pagination with the new publication cursor${retry ? ' after a failed replay' : ''}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const cursors: string[] = [];
+    let roots = 0;
+    await page.route('**/conversations/conversation-1/files?*', async (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get('cursor');
+      if (!cursor) {
+        const initial = ++roots === 1;
+        return route.fulfill({
+          json: {
+            directories: initial ? ['original'] : ['original', 'added'],
+            files: [],
+            nextCursor: initial ? 'old' : retry && roots === 2 ? 'failed' : 'new'
+          }
+        });
+      }
+      cursors.push(cursor);
+      if (cursor === 'old') await pending;
+      if (cursor === 'failed') return route.fulfill({ status: 500, json: {} });
+      await route.fulfill({
+        json: {
+          directories: ['extra-' + cursor],
+          files: [],
+          nextCursor: cursor === 'new' ? 'later' : undefined
+        }
+      });
+    });
+    const chat = await openHostedSend(page, { paged: true });
+    const panel = page.locator('.files-list');
+    const more = panel.getByRole('button', { name: 'Load more' });
+    try {
+      await more.click();
+      await expect.poll(() => cursors).toEqual(['old']);
+      await chat.emit({ kind: 'files', files: [], error: null });
+      if (retry) {
+        const retryButton = panel.getByRole('button', { name: /retry/i });
+        await expect(retryButton).toBeVisible();
+        await expect(panel.getByText('original')).toBeVisible();
+        await expect(panel.getByText('added')).toHaveCount(0);
+        await retryButton.click();
+      }
+      await expect(panel.getByText('extra-new')).toBeVisible();
+      await expect(panel.getByText('added')).toBeVisible();
+      expect(cursors).toEqual(retry ? ['old', 'failed', 'new'] : ['old', 'new']);
+    } finally {
+      release();
+    }
+    await more.click();
+    await expect(panel.getByText('extra-later')).toBeVisible();
+    await expect(panel.getByText('extra-old')).toHaveCount(0);
+    expect(cursors).toEqual(retry ? ['old', 'failed', 'new', 'later'] : ['old', 'new', 'later']);
+  });
+}
+
+test('Related files do not turn automatic range recovery into a new pagination request', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const cursors: string[] = [];
+  let publication = 0;
+  await page.route('**/conversations/conversation-1/files?*', (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor');
+    if (cursor) {
+      cursors.push(cursor);
+      return route.fulfill({ json: { directories: ['extra-' + cursor], files: [] } });
+    }
+    publication++;
+    return route.fulfill({
+      json: {
+        directories: publication === 2 ? ['short'] : ['first', 'second'],
+        files: [],
+        nextCursor: 'page-' + publication
+      }
+    });
+  });
+  const chat = await openHostedSend(page, { paged: true });
+  const panel = page.locator('.files-list');
+  await expect(panel.getByText('second')).toBeVisible();
+  await chat.emit({ kind: 'files', files: [], error: null });
+  await expect(panel.getByText('extra-page-2')).toBeVisible();
+  await chat.emit({ kind: 'files', files: [], error: null });
+  await expect(panel.getByText('second')).toBeVisible();
+  expect(cursors).toEqual(['page-2']);
+  await expect(panel.getByRole('button', { name: 'Load more' })).toBeVisible();
+});
+
 test('Related files fetch one visible directory page, retry inline and refresh expanded paths', async ({
   page
 }) => {

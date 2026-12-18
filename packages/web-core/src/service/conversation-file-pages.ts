@@ -10,6 +10,9 @@ import type { ConversationFileTreeNode } from './conversation-file-tree-service.
 
 type Query = Omit<ConversationFilesInput, 'conversationId'>;
 interface Page {
+  pageCount: number;
+  // Only an explicit Load more sets this target. A successful replacement consumes it.
+  requestedPages?: number;
   nodes: readonly ConversationFileTreeNode[];
   loading: boolean;
   cursor?: string | undefined;
@@ -77,7 +80,12 @@ export function useConversationFilePages(options: {
       });
     for (const file of data.files)
       nodes.push({ kind: 'FILE', name: file.displayName, path: file.relativePath, file });
-    return { nodes, loading: false, cursor: data.nextCursor };
+    return {
+      nodes,
+      pageCount: (previous?.pageCount ?? 0) + 1,
+      loading: false,
+      cursor: data.nextCursor
+    };
   }
   // As in Work, publish a replacement tree only after its expanded branches are ready.
   async function stage(
@@ -87,9 +95,16 @@ export function useConversationFilePages(options: {
     refresh = false
   ) {
     let result = next.get(path) ?? (await readPage(path, signal, refresh));
-    // Preserve the range already browsed, but use only the new publication's cursors.
-    const count = page(path)?.nodes.length ?? 0;
-    while (!signal.aborted && result.cursor && result.nodes.length < count) {
+    // Page sizes vary with the byte limit. Restore both the requested depth and
+    // the visible range, following only cursors from the replacement tree.
+    const current = page(path);
+    while (
+      !signal.aborted &&
+      result.cursor &&
+      current &&
+      (result.pageCount < (current.requestedPages ?? 0) ||
+        result.nodes.length < current.nodes.length)
+    ) {
       const cursor = result.cursor;
       result = await readPage(path, signal, false, result);
       if (result.cursor === cursor) break;
@@ -132,7 +147,13 @@ export function useConversationFilePages(options: {
       if (signal.aborted) return;
       if (foreground.size) await Promise.all(foreground);
       if (!signal.aborted)
-        pages.set('', { nodes: page('')!.nodes, loading: false, error, retryRefresh: refresh });
+        pages.set('', {
+          ...page('')!,
+          cursor: undefined,
+          loading: false,
+          error,
+          retryRefresh: refresh
+        });
     }
   }
   function load(path: string, more = false, refresh = false) {
@@ -144,18 +165,27 @@ export function useConversationFilePages(options: {
       return replaceTree(refresh, false);
     }
     const { signal } = controller;
-    pages.set(path, { ...previous, nodes: previous?.nodes ?? [], loading: true, error: undefined });
+    const pageCount = previous?.pageCount ?? 0;
+    pages.set(path, {
+      ...previous,
+      pageCount,
+      ...(cursor ? { requestedPages: pageCount + 1 } : {}),
+      nodes: previous?.nodes ?? [],
+      loading: true,
+      error: undefined
+    });
     const task = readPage(path, signal, refresh, cursor ? previous : undefined)
       .then(
         (result) => {
           if (signal.aborted) return;
           viewRevision += 1;
-          pages.set(path, result);
+          pages.set(path, cursor ? { ...result, requestedPages: result.pageCount } : result);
           openChildren(result.nodes);
         },
         (error) => {
           if (signal.aborted) return;
           pages.set(path, {
+            pageCount,
             nodes: previous?.nodes ?? [],
             loading: false,
             error,
@@ -198,7 +228,7 @@ export function useConversationFilePages(options: {
       retire();
       for (const [path, value] of pages) {
         if (!value.loading) continue;
-        if (value.nodes.length) pages.set(path, { ...value, loading: false });
+        if (value.nodes.length) pages.set(path, { ...value, cursor: undefined, loading: false });
         else pages.delete(path);
       }
       if (target !== oldTarget) {
