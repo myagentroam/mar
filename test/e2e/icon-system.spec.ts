@@ -1188,21 +1188,36 @@ for (const width of [390, 1280]) {
       const role = width === 390 ? 'menuitemradio' : 'button';
       const chat = page.getByRole(role, { name: 'Conversations', exact: true });
       const icon = chat.locator('svg[data-mar-icon="conversation"]');
-      if (width === 390) await expect(chat).toBeChecked();
-      else await expect(chat).toHaveAttribute('aria-current', 'page');
+      const work = page.getByRole(role, { name: 'Work', exact: true });
+      // Conversations share the Work navigation entry, even in the expanded icon fixture.
+      if (width === 390) {
+        await expect(work).toBeChecked();
+        await expect(chat).not.toBeChecked();
+      } else {
+        await expect(work).toHaveAttribute('aria-current', 'page');
+        await expect(chat).not.toHaveAttribute('aria-current', 'page');
+      }
       await expect(icon).toBeVisible();
       await expect(icon).toHaveAttribute('aria-hidden', 'true');
-      const workIcon = page
-        .getByRole(role, { name: 'Work', exact: true })
-        .locator('[data-mar-icon=workspace]');
+      const workIcon = work.locator('[data-mar-icon=workspace]');
+      await expect(workIcon).toHaveCSS(
+        'stroke',
+        await work.evaluate((el) => getComputedStyle(el).color)
+      );
       await expect(icon).toHaveCSS(
         'width',
         await workIcon.evaluate((el) => getComputedStyle(el).width)
       );
-      await expect(icon).toHaveCSS(
-        'stroke',
-        await chat.evaluate((el) => getComputedStyle(el).color)
-      );
+      const expectedStroke = await chat.evaluate((item, mobile) => {
+        if (!mobile) return getComputedStyle(item).color;
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--mar-ui-text-secondary)';
+        item.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      }, width === 390);
+      await expect(icon).toHaveCSS('stroke', expectedStroke);
       // The lightning keeps its own width even though it now matches the menu default.
       await expect(page.locator('[data-mar-icon="automation"] path').last()).toHaveAttribute(
         'stroke-width',
@@ -1212,8 +1227,18 @@ for (const width of [390, 1280]) {
       const notes = rail.getByRole('button', { name: 'Notes', exact: true });
       const diagnostics = rail.getByRole('button', { name: 'Web performance diagnostics' });
       const help = rail.getByRole('link', { name: 'Help', exact: true });
-      await expect(notes.locator('[data-mar-icon="sticky-note"]')).toBeVisible();
+      const noteIcon = notes.locator('[data-mar-icon="sticky-note"]');
+      await expect(noteIcon).toBeVisible();
       if (width === 390) {
+        // Compare the drawn outlines, not the differently sized SVG canvases.
+        const outlineHeight = (svg: SVGSVGElement) =>
+          (svg.getBBox().height + parseFloat(getComputedStyle(svg).strokeWidth)) *
+          svg.getScreenCTM()!.d;
+        const noteHeight = await noteIcon.evaluate(outlineHeight);
+        const inboxHeight = await rail
+          .locator('[data-mar-icon="activity-inbox"]')
+          .evaluate(outlineHeight);
+        expect(Math.abs(noteHeight - inboxHeight)).toBeLessThan(1);
         await expect(diagnostics).toHaveCount(0);
         await expect(help).toHaveCount(0);
       } else {
