@@ -94,7 +94,7 @@ Switching doesn't move your conversation or change the environment preference fo
 
 **Work content can enter the chat history and be sent to the selected model.** Choose a conversation whose environment and model you trust. The assistant can read work sessions you can access and approve or reject requests from work you initiated. Approval may start an operation immediately.
 
-1. Open **… → Set as Personal Agent** and confirm. Your account has one assistant above Projects. Choosing a different chat restores the previous one to a regular chat without deleting it.
+1. Open **… → Set as Personal Agent** and confirm. If the chat has a system-generated title, it changes to **MAR Assistant**. You can rename the chat at any time. Removing or re-enabling the assistant keeps your custom title. Your account has one assistant above Projects. Choosing a different chat restores the previous one to a regular chat without deleting it.
 2. Ask, for example, “Which sessions in the development workspace are waiting for approval?” If the assistant asks you to confirm, review the operation first. If the outcome is unclear, check the work session before asking again. Scheduled runs can query work but cannot decide approvals.
 3. Select **… → Remove Personal Agent** to return to a regular chat, even if the assistant is listed as **Unavailable**. This does not undo completed actions. After a role change, wait for the current reply to finish before sending another message.
 

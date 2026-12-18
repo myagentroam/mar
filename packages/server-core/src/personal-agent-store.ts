@@ -1,6 +1,7 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import type { PersonalAgentChange } from '@myagentroam/protocol';
 import { lockDirectory } from './conversation-directory-store-common.js';
+import { updateLockedConversation } from './conversation-entry-store.js';
 import { removeMemorySource } from './memory/memory-store.js';
 import { withMysqlTransaction, lockMysqlUsers } from './mysql-reference-store.js';
 
@@ -38,15 +39,17 @@ export async function changeBinding(
   pool: Pool,
   userId: number,
   change: PersonalAgentChange,
+  now: number,
   templateId?: string
 ) {
   return withMysqlTransaction(pool, async (db) => {
     const { target } = change;
     await lockMysqlUsers(db, [userId], true);
-    if (target) {
-      const row = await lockDirectory(db, userId, target.nodeId, target.conversationId);
-      if (!row || row.item.templateId !== templateId) throw new Error('CONVERSATION_NOT_FOUND');
-    }
+    const row = target
+      ? await lockDirectory(db, userId, target.nodeId, target.conversationId)
+      : null;
+    if (target && (!row || row.item.templateId !== templateId))
+      throw new Error('CONVERSATION_NOT_FOUND');
     const before = await readBinding(db, userId, true);
     if (before.revision !== change.revision) throw new Error('PERSONAL_AGENT_REVISION_CONFLICT');
     if (change.autoHandle !== undefined && before.autoRevision !== change.autoRevision)
@@ -58,7 +61,7 @@ export async function changeBinding(
     const autoHandle = targetChanged ? false : (change.autoHandle ?? before.autoHandle);
     const autoChanged = autoHandle !== before.autoHandle;
     if (autoHandle && !before.target) throw new Error('PERSONAL_AGENT_AUTO_TARGET_REQUIRED');
-    if (!targetChanged && !autoChanged) return false;
+    if (!targetChanged && !autoChanged) return null;
     await db.execute(
       `INSERT INTO personal_agents
        (user_id,revision,node_id,conversation_id,auto_handle,auto_revision)
@@ -75,11 +78,16 @@ export async function changeBinding(
         before.autoRevision + Number(autoChanged)
       ]
     );
+    // Hold the entry lock through binding and naming so a concurrent manual rename always wins.
+    const renamed =
+      targetChanged && row && row.item.titleSource !== 'CUSTOM'
+        ? await updateLockedConversation(db, userId, row, { title: 'MAR Assistant' }, now)
+        : null;
     if (targetChanged) {
       // Late settlements and claimed batches must not cross a binding change.
       for (const address of [before.target, target])
         if (address) await removeMemorySource(db, { userId, ...address });
     }
-    return true;
+    return { renamed };
   });
 }
