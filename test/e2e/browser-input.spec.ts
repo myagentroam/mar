@@ -1066,6 +1066,25 @@ test('Browser opens the context menu for text, fields, and links and preserves a
     await clickAt(110, 88);
     await expect(remote.locator('body')).toHaveAttribute('data-context-events', '1');
     await expect(menu.locator('kbd')).toHaveText([/^(Ctrl\+|⌘)C$/u, /^(Ctrl\+|⌘)V$/u]);
+    async function expectCommandSurface(mobile: boolean) {
+      await expect(menu).toHaveCSS('border-radius', mobile ? '16px' : '12px');
+      await expect(menu.getByRole('menuitem').first()).toHaveCSS(
+        'height',
+        mobile ? '38px' : '32px'
+      );
+      const surface = await page.evaluate(() => {
+        const sample = document.createElement('div');
+        sample.style.backgroundColor = CSS.supports('backdrop-filter', 'blur(1px)')
+          ? 'color-mix(in srgb, var(--mar-ui-overlay-surface) 92%, transparent)'
+          : 'var(--mar-ui-overlay-surface)';
+        document.body.append(sample);
+        const color = getComputedStyle(sample).backgroundColor;
+        sample.remove();
+        return color;
+      });
+      await expect(menu).toHaveCSS('background-color', surface);
+    }
+    await expectCommandSurface(false);
     await menu.screenshot({
       path: testInfo.outputPath('chrome-context-menu-light.png'),
       animations: 'disabled'
@@ -1117,7 +1136,7 @@ test('Browser opens the context menu for text, fields, and links and preserves a
     await page.setViewportSize({ width: 390, height: 700 });
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
     await clickAt(780, 560);
-    await expect(menu).toHaveCSS('background-color', 'rgb(41, 42, 45)');
+    await expectCommandSurface(true);
     const menuBox = (await menu.boundingBox())!;
     expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(390);
     expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(700);

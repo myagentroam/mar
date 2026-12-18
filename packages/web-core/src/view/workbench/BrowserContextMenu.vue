@@ -96,52 +96,16 @@ onMounted(() => menu.value?.handleOpen());
 
 <style>
 .browser-context-menu.mar-ui-popup {
-  --mar-ui-popup-padding: 6px 0;
-  --mar-ui-popup-radius: 8px;
-  --mar-ui-overlay-surface: #fff;
-  --mar-ui-overlay-border: #dadce0;
-  --mar-ui-overlay-shadow: 0 4px 12px rgb(0 0 0 / 24%);
-  --mar-ui-text-primary: #202124;
-  --mar-ui-text-secondary: var(--mar-ui-text-primary);
-  --mar-ui-text-disabled: #6c7075;
-  --mar-ui-border-subtle: var(--mar-ui-overlay-border);
-  --mar-ui-overlay-row-hover: #f1f3f4;
-  --mar-ui-font-size-control: max(13px, 0.75rem);
   min-inline-size: min(13rem, var(--mar-ui-popup-width-limit));
-  font-family: Arial, system-ui, sans-serif;
-}
-.browser-context-menu .mar-ui-dropdown-item {
-  gap: 1rem;
-  justify-content: space-between;
-  min-block-size: 26px;
-  padding-inline: 1rem;
-}
-.browser-context-menu .mar-ui-dropdown-item:has(> .mar-icon) {
-  justify-content: flex-start;
-  gap: 0.5rem;
 }
 .browser-context-menu:focus {
   /* Pointer opening focuses the container only, so arrow keys can enter the menu. */
   outline: none;
 }
-.browser-context-menu .mar-ui-dropdown-item:disabled {
-  cursor: default;
-}
-.browser-context-menu .mar-ui-dropdown-item:has(> .mar-icon) kbd {
-  margin-inline-start: auto;
-}
 .browser-context-menu kbd {
+  margin-inline-start: auto;
   color: var(--mar-ui-text-disabled);
   font: inherit;
   white-space: nowrap;
-}
-@supports (color: light-dark(#000, #fff)) {
-  .browser-context-menu.mar-ui-popup {
-    --mar-ui-overlay-surface: light-dark(#fff, #292a2d);
-    --mar-ui-overlay-border: light-dark(#dadce0, #4b4c4f);
-    --mar-ui-text-primary: light-dark(#202124, #e8eaed);
-    --mar-ui-text-disabled: light-dark(#6c7075, #a1a5ab);
-    --mar-ui-overlay-row-hover: light-dark(#f1f3f4, #3c4043);
-  }
 }
 </style>

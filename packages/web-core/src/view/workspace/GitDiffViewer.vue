@@ -877,7 +877,7 @@ defineExpose({
                   >{{ translate('generated.gitDiffViewer.nextChange') }}</MarDropdownItem
                 >
               </template>
-              <MarDropdownItem icon="download" @click="emit('download')">{{
+              <MarDropdownItem divided icon="download" @click="emit('download')">{{
                 translate('generated.gitDiffViewer.downloadDiff')
               }}</MarDropdownItem>
             </MarDropdownMenu>

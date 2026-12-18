@@ -2191,7 +2191,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                           <MarDropdownItem @click="renameProject(section.project!)">
                             <MarIcon name="edit" />{{ translate('conversations.renameProject') }}
                           </MarDropdownItem>
-                          <MarDropdownItem divided @click="deleteProject(section.project!)">
+                          <MarDropdownItem divided danger @click="deleteProject(section.project!)">
                             <MarIcon name="delete" />{{
                               translate('conversations.deleteProjectAction')
                             }}
@@ -3039,10 +3039,6 @@ p.history-empty-text {
 .history-more-button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
-}
-
-:global(.session-action-menu .mar-ui-dropdown-item) {
-  gap: 0.4rem;
 }
 
 .conversation-main {

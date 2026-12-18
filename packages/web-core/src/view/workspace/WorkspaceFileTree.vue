@@ -885,13 +885,13 @@ defineExpose({ reveal });
                       translate('generated.workspaceFileTree.uploadFiles')
                     }}</MarDropdownItem
                   >
-                  <MarDropdownItem command="COPY_PATH"
-                    ><MarIcon name="path-relative" :size="14" />{{
+                  <MarDropdownItem command="COPY_PATH" divided
+                    ><MarIcon name="path-relative" />{{
                       translate('generated.workspaceFileTree.copyRelativePath')
                     }}</MarDropdownItem
                   >
                   <MarDropdownItem command="COPY_ABSOLUTE_PATH" :disabled="!rootPath"
-                    ><MarIcon name="path-absolute" :size="14" />{{
+                    ><MarIcon name="path-absolute" />{{
                       translate('generated.workspaceFileTree.copyAbsolutePath')
                     }}</MarDropdownItem
                   >
@@ -908,6 +908,7 @@ defineExpose({ reveal });
                   <MarDropdownItem
                     v-if="mutationsEnabled && row.node.path !== '.'"
                     command="DELETE"
+                    danger
                     divided
                     ><MarIcon name="delete" />{{
                       translate('generated.workspaceFileTree.delete')

@@ -248,8 +248,8 @@ test('MAR choice and command menus keep selection and actions separate', async (
       after: itemRect.top - (dividerTop + parseFloat(divider.height))
     };
   });
-  expect(layout.leftInset).toBeCloseTo(0, 0);
-  expect(layout.rightInset).toBeCloseTo(0, 0);
+  expect(layout.leftInset).toBeCloseTo(5, 0);
+  expect(layout.rightInset).toBeCloseTo(5, 0);
   expect(layout.dividerInset).toBeGreaterThan(0);
   expect(layout.before).toBeGreaterThan(0);
   expect(layout.after).toBeCloseTo(layout.before, 1);
@@ -312,7 +312,7 @@ test('MAR choice and command menus keep selection and actions separate', async (
 });
 
 for (const motion of ['no-preference', 'reduce'] as const) {
-  test(`MAR anchored menus provide an arrow and entrance with motion ${motion}`, async ({
+  test(`MAR anchored surfaces reserve the arrow for selects and honor entrance with motion ${motion}`, async ({
     page
   }, testInfo) => {
     await page.emulateMedia({ reducedMotion: motion });
@@ -337,26 +337,35 @@ for (const motion of ['no-preference', 'reduce'] as const) {
       }
       await trigger.press('Enter');
       await expect(entered).toBeVisible();
-      await expect(entered).toHaveAttribute('data-arrow', '');
+
       await expect(entered).toHaveAttribute('data-side', 'bottom');
       await expect(entered).toHaveCSS('overflow', 'visible');
-      const arrow = await entered.evaluate((el) => {
-        const style = getComputedStyle(el, '::before');
-        return {
-          top: style.top,
-          fill: style.backgroundColor,
-          surface: getComputedStyle(el).backgroundColor
-        };
-      });
-      expect(arrow.top).toBe('-5px');
-      expect(arrow.fill).toBe(arrow.surface);
+      if (name === 'dropdown') {
+        await expect(entered).not.toHaveAttribute('data-arrow');
+        expect(await entered.evaluate((el) => getComputedStyle(el, '::before').content)).toBe(
+          'none'
+        );
+        await expect(entered.getByRole('menuitem').first()).toHaveCSS('height', '32px');
+      } else {
+        await expect(entered).toHaveAttribute('data-arrow', '');
+        const arrow = await entered.evaluate((el) => {
+          const style = getComputedStyle(el, '::before');
+          return {
+            top: style.top,
+            fill: style.backgroundColor,
+            surface: getComputedStyle(el).backgroundColor
+          };
+        });
+        expect(arrow.top).toBe('-5px');
+        expect(arrow.fill).toBe(arrow.surface);
+      }
       if (motion === 'no-preference') {
         await expect(page.locator('html')).toHaveAttribute('data-popup-entered', '');
         await expect(entered).toHaveCSS('opacity', '1');
         const bounds = (await entered.boundingBox())!;
         await page.screenshot({
           clip: { ...bounds, y: bounds.y - 16, height: bounds.height + 16 },
-          path: testInfo.outputPath(`${name}-arrow.png`)
+          path: testInfo.outputPath(`${name}-surface.png`)
         });
       } else {
         await expect(entered).toHaveCSS('transition-duration', '0s');

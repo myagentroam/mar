@@ -1299,7 +1299,9 @@ test('Workspace Tab context menu fits its short commands without an anchor arrow
       rootFontSize: parseFloat(getComputedStyle(document.documentElement).fontSize),
       rowsFit: [...element.querySelectorAll('[role=menuitem]')].every((item) => {
         const row = item.getBoundingClientRect();
-        return Math.abs(row.width - (bounds.width - 2)) < 0.5;
+        return (
+          Math.abs(row.left - bounds.left - 6) < 0.5 && Math.abs(bounds.right - row.right - 6) < 0.5
+        );
       })
     };
   });

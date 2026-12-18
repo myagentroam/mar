@@ -120,9 +120,13 @@ defineExpose({ openAt, close });
           <MarDropdownItem command="quote" icon="quote" :disabled="!props.quoteEnabled">{{
             translate('composer.quote')
           }}</MarDropdownItem>
-          <MarDropdownItem command="reload" icon="refresh" :disabled="!props.reloadEnabled">{{
-            translate('filePreviewContext.reload')
-          }}</MarDropdownItem>
+          <MarDropdownItem
+            command="reload"
+            divided
+            icon="refresh"
+            :disabled="!props.reloadEnabled"
+            >{{ translate('filePreviewContext.reload') }}</MarDropdownItem
+          >
         </MarDropdownMenu>
       </div>
     </template>

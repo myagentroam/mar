@@ -308,9 +308,14 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
                 <MarDropdownItem command="duplicate" icon="copy">{{
                   t('customThemes.duplicate')
                 }}</MarDropdownItem>
-                <MarDropdownItem v-if="!item.builtin" command="remove" icon="delete" divided>{{
-                  t('customThemes.remove')
-                }}</MarDropdownItem>
+                <MarDropdownItem
+                  v-if="!item.builtin"
+                  command="remove"
+                  danger
+                  icon="delete"
+                  divided
+                  >{{ t('customThemes.remove') }}</MarDropdownItem
+                >
               </MarDropdownMenu>
             </template>
           </MarDropdown>

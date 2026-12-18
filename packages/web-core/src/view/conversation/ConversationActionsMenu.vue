@@ -72,7 +72,7 @@ defineProps<{
         }}</MarDropdownItem
       ></template
     >
-    <MarDropdownItem @click="actions.schedule(conversation)">
+    <MarDropdownItem divided @click="actions.schedule(conversation)">
       <MarIcon name="automation" />{{ translate('generated.automation.chatTitle') }}
     </MarDropdownItem>
     <MarDropdownItem @click="actions.editConversationTitle(conversation)"
@@ -80,12 +80,13 @@ defineProps<{
     >
     <MarDropdownItem
       v-if="conversation.projectId !== null"
+      divided
       @click="actions.moveConversationToProject(conversation, null)"
     >
-      <MarIcon name="folder" />{{ translate('conversations.moveToUngrouped') }}
+      <MarIcon name="folder-open" />{{ translate('conversations.moveToUngrouped') }}
     </MarDropdownItem>
     <MarDropdown submenu :persistent="false">
-      <MarDropdownItem icon="folder">{{
+      <MarDropdownItem :divided="conversation.projectId === null" icon="folder">{{
         translate('conversations.moveToProject')
       }}</MarDropdownItem>
       <template #dropdown>
@@ -106,7 +107,7 @@ defineProps<{
         </MarDropdownMenu>
       </template>
     </MarDropdown>
-    <MarDropdownItem divided @click="actions.deleteConversation(conversation)"
+    <MarDropdownItem divided danger @click="actions.deleteConversation(conversation)"
       ><MarIcon name="delete" />{{ translate('conversations.delete') }}</MarDropdownItem
     >
   </MarDropdownMenu>

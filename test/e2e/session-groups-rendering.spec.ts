@@ -73,32 +73,18 @@ test('Session rows keep their desktop and mobile density', async ({ page }, test
     await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
     const menu = page.locator('.session-action-menu');
     await expect(menu).toHaveAttribute('data-side', 'bottom');
-    await expect(menu).toHaveAttribute('data-arrow', '');
-    const { center, clearance } = await menu.evaluate((element) => {
-      const panel = element.getBoundingClientRect();
-      const surface = getComputedStyle(element);
-      const arrow = getComputedStyle(element, '::before');
-      const width = parseFloat(arrow.width) + parseFloat(arrow.borderLeftWidth);
-      const height = parseFloat(arrow.height) + parseFloat(arrow.borderTopWidth);
-      const center =
-        panel.left + parseFloat(surface.borderLeftWidth) + parseFloat(arrow.left) + width / 2;
-      return {
-        center,
-        clearance:
-          panel.right -
-          center -
-          Math.hypot(width, height) / 2 -
-          parseFloat(surface.borderTopRightRadius)
-      };
-    });
-    expect(clearance).toBeGreaterThanOrEqual(1);
+    await expect(menu).toBeVisible();
+    await expect(menu).not.toHaveAttribute('data-point');
+    await expect(menu).not.toHaveAttribute('data-arrow');
+    await expect(menu).toHaveCSS('border-radius', '12px');
     const trigger = (await more.boundingBox())!;
-    expect(center).toBeGreaterThan(trigger.x);
-    expect(center).toBeLessThan(trigger.x + trigger.width);
     const menuBounds = (await menu.boundingBox())!;
+    expect(menuBounds.y - trigger.y - trigger.height).toBeCloseTo(6, 0);
+    expect(menuBounds.x).toBeLessThan(trigger.x + trigger.width);
+    expect(menuBounds.x + menuBounds.width).toBeGreaterThan(trigger.x);
     await page.screenshot({
       clip: { ...menuBounds, y: menuBounds.y - 12, height: menuBounds.height + 12 },
-      path: testInfo.outputPath('session-menu-arrow.png')
+      path: testInfo.outputPath('session-menu.png')
     });
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 390, height: 850 });

@@ -337,7 +337,7 @@ async function confirmRemoval(urls: string[]): Promise<void> {
                 <MarDropdownMenu
                   :aria-label="t('browser.historyActions', { title: item.title || item.url })"
                 >
-                  <MarDropdownItem command="remove" icon="delete">{{
+                  <MarDropdownItem command="remove" danger icon="delete">{{
                     t('browser.removeHistoryEntry')
                   }}</MarDropdownItem>
                 </MarDropdownMenu>

@@ -73,7 +73,7 @@ function canMove(sessions: readonly Session[], direction: 'up' | 'down'): boolea
           </MarDropdownItem>
         </template>
       </template>
-      <MarDropdownItem :disabled="mutating" @click="emit('dialog', 'share')">
+      <MarDropdownItem divided :disabled="mutating" @click="emit('dialog', 'share')">
         <MarIcon name="share" />{{ translate('sessionShare.title') }}
       </MarDropdownItem>
       <MarDropdownItem :disabled="mutating" @click="emit('rename')">
@@ -104,6 +104,7 @@ function canMove(sessions: readonly Session[], direction: 'up' | 'down'): boolea
     <template #destructive>
       <MarDropdownItem
         v-if="listContext?.canDelete"
+        danger
         :disabled="mutating"
         divided
         @click="emit('delete')"

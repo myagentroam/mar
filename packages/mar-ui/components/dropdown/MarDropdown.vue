@@ -43,7 +43,8 @@ const props = withDefaults(
 const emit = defineEmits<{ command: [command: Command]; 'visible-change': [visible: boolean] }>();
 const slots = defineSlots<{ default?(): VNode[]; dropdown(): VNode[] }>();
 const parent = inject(dropdownContext, undefined);
-const submenuGap = () => props.offset ?? 4;
+// The trigger is inset by the panel border and row gutter. Leave 4px between panels.
+const submenuGap = () => props.offset ?? 10;
 const id = useId();
 const fallbackTriggerId = `${id}-trigger`;
 const triggerId = shallowRef<string>();
@@ -57,15 +58,18 @@ let focusOrigin: HTMLElement | undefined;
 let pointerOpened = false;
 let announcedOpen = false;
 let tabLeavingMenu = false;
-const { open, show, close } = usePopup(() => {
-  clearTimeout(leaveTimer);
-  renderRequested.value = false;
-  focusOrigin = undefined;
-  if (announcedOpen) {
-    announcedOpen = false;
-    emit('visible-change', false);
-  }
-});
+const { open, show, close } = usePopup(
+  () => {
+    clearTimeout(leaveTimer);
+    renderRequested.value = false;
+    focusOrigin = undefined;
+    if (announcedOpen) {
+      announcedOpen = false;
+      emit('visible-change', false);
+    }
+  },
+  { arrow: false }
+);
 
 const items = () =>
   [
@@ -80,7 +84,7 @@ function focusItem(item?: HTMLButtonElement, pointer = false) {
   // item, so do not force focusVisible:false for the lifetime of its focus.
   menu?.toggleAttribute('data-pointer-driven', pointer);
   (item ?? menu)?.focus({ preventScroll: true });
-  // Only scroll the contents; the outer surface lets the arrow extend past its edge.
+  // Only scroll the contents; the outer surface lets the submenu bridge extend past its edge.
   const content = menu?.querySelector<HTMLElement>(':scope > .mar-ui-popup__content');
   if (!item || !content) return;
   const row = item.getBoundingClientRect();
@@ -128,7 +132,7 @@ function expand(
       return;
     }
     const wasOpen = open.value;
-    // Only the button path uses the button's alignment and arrow gap.
+    // Only the button path uses the button's alignment and custom gap.
     show(
       anchor,
       menu,

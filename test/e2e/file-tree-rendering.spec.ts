@@ -13,11 +13,22 @@ test('File tree anchors context menus to the pointer or the focused row', async 
       const y = Math.floor(box.y + box.height / 2);
       await page.mouse.click(Math.floor(box.x) + x, y, { button: 'right' });
       await expect(menu).toBeVisible();
+      await expect(menu).toHaveAttribute('data-point');
       await expect(menu).not.toHaveAttribute('data-arrow');
       await expect
         .poll(async () => Math.abs((await menu.boundingBox())!.x - box.x - x))
         .toBeLessThan(2);
-      await expect.poll(async () => Math.abs((await menu.boundingBox())!.y - y)).toBeLessThan(6);
+      expect((await menu.boundingBox())!.y - y).toBeCloseTo(4, 0);
+      expect(
+        await menu.evaluate((panel) =>
+          panel
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation instanceof CSSTransition && animation.transitionProperty === 'translate'
+            )
+        )
+      ).toBe(false);
     }
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
@@ -25,7 +36,8 @@ test('File tree anchors context menus to the pointer or the focused row', async 
 
     await file.press('Shift+F10');
     await expect(menu).toBeVisible();
-    await expect(menu).toHaveAttribute('data-arrow');
+    await expect(menu).not.toHaveAttribute('data-point');
+    await expect(menu).not.toHaveAttribute('data-arrow');
     await page.keyboard.press('Escape');
     await expect(file).toBeFocused();
     await page.keyboard.press('ArrowDown');
@@ -37,7 +49,9 @@ test('File tree anchors context menus to the pointer or the focused row', async 
     await expect(more).toBeVisible();
     await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await more.click();
-    await expect(menu).toHaveAttribute('data-arrow');
+    await expect(menu).toBeVisible();
+    await expect(menu).not.toHaveAttribute('data-point');
+    await expect(menu).not.toHaveAttribute('data-arrow');
     await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const menuItem = menu.getByRole('menuitem', { name: 'Copy relative path' });
     await menuItem.hover();
@@ -104,7 +118,9 @@ test('File tree dismisses a point menu when scrolling moves its source row', asy
     await expect(menu).toBeHidden();
 
     await file.press('Shift+F10');
-    await expect(menu).toHaveAttribute('data-arrow');
+    await expect(menu).toBeVisible();
+    await expect(menu).not.toHaveAttribute('data-point');
+    await expect(menu).not.toHaveAttribute('data-arrow');
     const before = (await menu.boundingBox())!.y;
     await scroller.evaluate((element) => (element.scrollTop += 12));
     await expect.poll(async () => (await menu.boundingBox())?.y).toBeCloseTo(before - 12, 0);
@@ -488,6 +504,7 @@ test.describe('Compact paths on touch', () => {
       // The contextual action targets the touched segment without moving the selection.
       await expect(last).toHaveClass(/is-selected/u);
       await expect(tree.getByRole('menu')).toBeVisible();
+      await expect(tree.getByRole('menu')).toHaveAttribute('data-point');
       await expect(tree.getByRole('menu')).not.toHaveAttribute('data-arrow');
       await tree.getByRole('menuitem', { name: 'Copy relative path' }).tap();
       await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText(
@@ -498,7 +515,9 @@ test.describe('Compact paths on touch', () => {
       await expect.poll(lastVisible).toBe(true);
       await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await more.tap();
-      await expect(tree.getByRole('menu')).toHaveAttribute('data-arrow');
+      await expect(tree.getByRole('menu')).toBeVisible();
+      await expect(tree.getByRole('menu')).not.toHaveAttribute('data-point');
+      await expect(tree.getByRole('menu')).not.toHaveAttribute('data-arrow');
       await tree.getByRole('menuitem', { name: 'New folder' }).tap();
       await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText(
         'CREATE_DIRECTORY: src/main/enterprise-workspace/common-infrastructure/application-services/service'

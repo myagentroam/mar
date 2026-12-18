@@ -307,8 +307,14 @@ test.describe('Conversation project directory', () => {
     );
     const row = (await move.boundingBox())!;
     const panel = (await moveGroup.boundingBox())!;
+    const parentRight = await move.evaluate(
+      (item) => item.closest('[role=menu]')!.getBoundingClientRect().right
+    );
+    expect(panel.x - parentRight).toBeCloseTo(4, 0);
+    const chevron = (await move.locator('[data-mar-icon="chevron-right"]').boundingBox())!;
+    expect(chevron.width).toBe(12);
+    expect(chevron.y + chevron.height / 2).toBeCloseTo(row.y + row.height / 2, 0);
     const gap = panel.x - row.x - row.width;
-    expect(gap).toBeCloseTo(4, 0);
     // A slow pointer must remain inside the menu while crossing the visual gap.
     await page.mouse.move(panel.x - gap / 2, row.y + row.height / 2);
     expect(await moveGroup.evaluate((menu) => menu.matches(':hover'))).toBe(true);

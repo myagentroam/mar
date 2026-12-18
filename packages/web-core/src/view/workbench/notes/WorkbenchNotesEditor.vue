@@ -299,9 +299,14 @@ async function saveCopy(): Promise<void> {
                     <MarDropdownItem command="rename" icon="edit" :disabled="saving">{{
                       t('notes.rename')
                     }}</MarDropdownItem>
-                    <MarDropdownItem command="remove" icon="delete" :disabled="saving">{{
-                      t('notes.remove')
-                    }}</MarDropdownItem>
+                    <MarDropdownItem
+                      command="remove"
+                      divided
+                      danger
+                      icon="delete"
+                      :disabled="saving"
+                      >{{ t('notes.remove') }}</MarDropdownItem
+                    >
                   </MarDropdownMenu>
                 </template>
               </MarDropdown>

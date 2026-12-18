@@ -778,6 +778,18 @@ for (const { theme, width } of [
         await workspace.click({ button: 'right', position: { x: 26, y: 10 } });
         const menu = page.getByRole('menu', { name: 'Workspace actions' });
         await expect(menu.getByRole('menuitem', { name: 'Rename', exact: true })).toBeEnabled();
+        const remove = menu.getByRole('menuitem', { name: 'Remove workspace' });
+        await expect(remove).toHaveClass(/mar-ui-dropdown-item--danger/);
+        await expect(remove).toBeDisabled();
+        const disabledColor = await remove.evaluate((element) => {
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--mar-ui-text-disabled)';
+          element.append(probe);
+          const color = getComputedStyle(probe).color;
+          probe.remove();
+          return color;
+        });
+        await expect(remove).toHaveCSS('color', disabledColor);
         await expect(menu).not.toHaveAttribute('data-arrow');
         expect(
           Math.abs((await menu.boundingBox())!.x - (await workspace.boundingBox())!.x - 26)
@@ -1759,6 +1771,9 @@ for (const scenario of [
         await expect(absoluteAction.locator('[data-mar-icon="path-absolute"]')).toBeVisible();
         if (path === '.') {
           const relativeGlyph = relativeAction.locator('svg');
+          const iconSize = scenario.width < 768 ? '17px' : '16px';
+          await expect(relativeGlyph).toHaveCSS('width', iconSize);
+          await expect(absoluteAction.locator('svg')).toHaveCSS('width', iconSize);
           await expect(relativeGlyph.locator('circle')).toHaveCount(1);
           await expect(absoluteAction.locator('circle')).toHaveCount(0);
           const geometry = await relativeGlyph.evaluate((element) => {

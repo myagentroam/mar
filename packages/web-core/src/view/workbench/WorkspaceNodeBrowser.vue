@@ -1832,14 +1832,19 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.125rem 0.75rem;
-  color: var(--mar-ui-text-secondary);
+  padding: 0.125rem var(--mar-ui-menu-row-padding);
+  min-height: var(--mar-ui-menu-row-height);
+  color: var(--mar-ui-text-primary);
   font-size: var(--mar-ui-font-size-control);
 }
 .node-browser-zoom-label {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--mar-ui-menu-row-gap);
+}
+.node-browser-zoom-label :deep(.mar-icon) {
+  font-size: var(--mar-ui-menu-icon-size);
+  color: var(--mar-ui-text-secondary);
 }
 .node-browser-zoom-controls {
   display: inline-flex;

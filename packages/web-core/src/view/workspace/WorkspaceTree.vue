@@ -622,6 +622,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                 >
                 <MarDropdownItem
                   command="up"
+                  divided
                   :icon="marIcon('chevron-up')"
                   :disabled="filterActive || nodeIndex === 0"
                   >{{ translate('generated.workspaceTree.moveUp') }}</MarDropdownItem
@@ -632,7 +633,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                   :disabled="filterActive || nodeIndex === groupedNodes.length - 1"
                   >{{ translate('generated.workspaceTree.moveDown') }}</MarDropdownItem
                 >
-                <MarDropdownItem command="refresh" :icon="marIcon('refresh')">{{
+                <MarDropdownItem command="refresh" divided :icon="marIcon('refresh')">{{
                   translate('generated.workspaceTree.refreshWorkspaces')
                 }}</MarDropdownItem>
                 <MarDropdownItem
@@ -751,6 +752,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                         }}</MarDropdownItem>
                         <MarDropdownItem
                           command="up"
+                          divided
                           :icon="marIcon('chevron-up')"
                           :disabled="filterActive || workspaceIndex === 0"
                           >{{ translate('generated.workspaceTree.moveUp') }}</MarDropdownItem
@@ -777,6 +779,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                         >
                         <MarDropdownItem
                           command="delete"
+                          danger
                           :icon="marIcon('delete')"
                           :disabled="loading || workspace.manageable !== true"
                           divided
@@ -948,6 +951,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                             }}</MarDropdownItem>
                             <MarDropdownItem
                               command="up"
+                              divided
                               :icon="marIcon('chevron-up')"
                               :disabled="filterActive || workspaceIndex === 0"
                               >{{ translate('generated.workspaceTree.moveUp') }}</MarDropdownItem
@@ -976,6 +980,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                             >
                             <MarDropdownItem
                               command="delete"
+                              danger
                               :icon="marIcon('delete')"
                               :disabled="loading || workspace.manageable !== true"
                               divided

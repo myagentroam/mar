@@ -38,9 +38,3 @@ async function copySessionId(): Promise<void> {
     <slot name="destructive" />
   </MarDropdownMenu>
 </template>
-
-<style scoped>
-.session-navigation-menu :deep(.mar-ui-dropdown-item) {
-  gap: 0.4rem;
-}
-</style>

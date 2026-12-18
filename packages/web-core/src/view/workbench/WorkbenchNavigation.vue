@@ -942,13 +942,10 @@ function runBlankMenuCommand(command: string): void {
 
   :global(.mar-ui-dropdown__popup.brand-mode-menu) {
     --mar-ui-font-size-control: 1rem;
-    padding: 6px 10px;
-    border-radius: 12px;
   }
 
   .brand-mode-item {
     min-width: 184px;
-    border-radius: var(--mar-radius-selection);
   }
 
   .brand-mode-item:enabled[aria-checked='true'] {
@@ -964,19 +961,15 @@ function runBlankMenuCommand(command: string): void {
   .brand-menu-trigger {
     display: flex;
     width: auto;
-    min-width: 104px;
+    min-width: 0;
     max-width: 100%;
     height: var(--mobile-nav-button-size);
     align-items: center;
     justify-content: center;
-    gap: 5px;
+    gap: 3px;
     box-sizing: border-box;
     border-radius: 8px;
-    background-color: light-dark(
-      var(--mar-fill-selection),
-      color-mix(in srgb, var(--mar-bg-chrome) 48%, var(--mar-fill-selection))
-    );
-    padding: 0 10px;
+    padding: 0 6px;
     color: var(--mar-text-primary);
     font: inherit;
     font-size: 0.9375rem;
@@ -985,7 +978,8 @@ function runBlankMenuCommand(command: string): void {
   }
 
   .brand-menu-trigger img {
-    margin-inline-end: 1px;
+    --mar-brand-logo-size: 24px;
+    margin-inline-end: 3px;
   }
 
   .brand-menu-trigger[aria-expanded='true'] .mar-icon {
@@ -993,7 +987,7 @@ function runBlankMenuCommand(command: string): void {
   }
 
   .brand-menu-trigger .mar-icon {
-    color: var(--mar-text-secondary);
+    color: var(--mar-text-muted);
     font-size: 14px;
     stroke-width: 2.25;
   }
@@ -1010,7 +1004,8 @@ function runBlankMenuCommand(command: string): void {
   }
   .activity-rail {
     position: static;
-    flex: 1 0 auto;
+    flex: none;
+    margin-inline-start: auto;
     width: auto;
     height: 100%;
     flex-direction: row;

@@ -26,10 +26,6 @@ const surface = dropdown?.surface ?? shallowRef(null);
 </template>
 
 <style scoped>
-/* The parent row's chevron already indicates the submenu. */
-.mar-ui-dropdown--submenu > .mar-ui-dropdown__popup::before {
-  content: none;
-}
 /* Bridge the visual gap without covering adjacent commands when placement flips. */
 .mar-ui-dropdown--submenu > .mar-ui-dropdown__popup[data-side='right']::after {
   content: '';
@@ -43,7 +39,31 @@ const surface = dropdown?.surface ?? shallowRef(null);
   outline-style: none;
 }
 .mar-ui-dropdown__popup {
+  --mar-ui-popup-radius: 12px;
+  --mar-ui-menu-row-height: 32px;
+  --mar-ui-menu-row-padding: 10px;
+  --mar-ui-menu-row-gap: 8px;
+  --mar-ui-menu-icon-size: 16px;
+  --mar-ui-menu-chevron-size: 12px;
   width: max-content;
-  padding-inline: 0;
+  padding: 0;
+}
+.mar-ui-dropdown__popup > .mar-ui-popup__content {
+  padding: var(--mar-ui-popup-padding, 5px);
+}
+/* Keep the opaque theme surface when the backdrop cannot be blurred. */
+@supports (backdrop-filter: blur(1px)) {
+  .mar-ui-dropdown__popup {
+    background-color: color-mix(in srgb, var(--mar-ui-overlay-surface) 92%, transparent);
+    backdrop-filter: blur(18px) saturate(120%);
+  }
+}
+@media (max-width: 767px) {
+  .mar-ui-dropdown__popup {
+    --mar-ui-popup-radius: 16px;
+    --mar-ui-menu-row-height: 38px;
+    --mar-ui-menu-icon-size: 17px;
+    --mar-ui-menu-chevron-size: 13px;
+  }
 }
 </style>

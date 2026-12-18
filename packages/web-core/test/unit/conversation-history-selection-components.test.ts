@@ -573,7 +573,7 @@ describe('Hosted history selection during initial opening', () => {
     }
   });
 
-  it('separates the delete action without a special danger style', async () => {
+  it('marks the separated delete action as destructive', async () => {
     const f = await fixture();
     try {
       await trigger(f.view.findAll('article')[0]!, 'onMouseenter');
@@ -585,7 +585,9 @@ describe('Hosted history selection during initial opening', () => {
       ).toBe(true);
       const deleteItem = items.find((item) => /delete|删除/iu.test(textContent(item)));
       expect(deleteItem).toBeDefined();
-      expect(deleteItem!.props.class).toBe('mar-ui-dropdown-item mar-ui-dropdown-item--divided');
+      expect(deleteItem!.props.class).toBe(
+        'mar-ui-dropdown-item mar-ui-dropdown-item--divided mar-ui-dropdown-item--danger'
+      );
       expect(deleteItem!.props.onClick).toBeTypeOf('function');
     } finally {
       f.view.unmount();

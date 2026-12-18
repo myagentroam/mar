@@ -32,7 +32,9 @@ test('Queue grip opens reorder commands for its own row', async ({ page }) => {
   const moveDown = menu.getByRole('menuitem', { name: 'Move down' });
   await expect(moveDown).toBeEnabled();
   await expect(moveDown).toBeFocused();
-  await expect(menu).toHaveAttribute('data-arrow');
+  await expect(menu).toBeVisible();
+  await expect(menu).not.toHaveAttribute('data-point');
+  await expect(menu).not.toHaveAttribute('data-arrow');
   await expect(page.getByTestId('events')).toHaveText('');
   await page.keyboard.press('Enter');
   await expect(menu).toBeHidden();

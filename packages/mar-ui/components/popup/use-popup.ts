@@ -18,7 +18,7 @@ function anchorElement(anchor: PopupAnchor) {
 }
 
 /** Owns placement and outside dismissal for one nonmodal, anchored surface. */
-export function usePopup(onClose: () => void) {
+export function usePopup(onClose: () => void, { arrow = true } = {}) {
   const open = shallowRef(false);
   let anchor: PopupAnchor | undefined;
   let surface: HTMLElement | undefined;
@@ -32,8 +32,21 @@ export function usePopup(onClose: () => void) {
   const pendingExits = new WeakMap<HTMLElement, symbol>();
 
   function place() {
-    if (!anchor || !surface) return;
+    if (anchor && surface) position(anchor, surface);
+  }
+
+  function position(anchor: PopupAnchor, surface: HTMLElement, reveal = false) {
     const rect = anchor.getBoundingClientRect();
+    // The entry style is resolved as soon as the popover enters the top layer.
+    // Point menus must never slide over the source of a second context click.
+    const point = rect.width === 0 || rect.height === 0;
+    surface.toggleAttribute('data-point', point);
+    surface.toggleAttribute('data-arrow', arrow && !point);
+    if (reveal) {
+      if (surface.showPopover) surface.showPopover();
+      else surface.setAttribute('data-open', '');
+      open.value = true;
+    }
     const { clientWidth: width, clientHeight: height } = surface.ownerDocument.documentElement;
     const edge = 8;
     // A zero-size pointer anchor exactly on the viewport edge is still visible.
@@ -48,8 +61,7 @@ export function usePopup(onClose: () => void) {
       return;
     }
     const { style } = surface;
-    const hasArrow = rect.width > 0 && rect.height > 0;
-    const gap = offset ?? (hasArrow ? 12 : 4);
+    const gap = offset ?? (point ? 4 : arrow ? 12 : 6);
     style.setProperty('--mar-ui-popup-anchor-width', `${rect.width}px`);
     style.setProperty('--mar-ui-popup-max-width', `${Math.max(0, width - 2 * edge)}px`);
     const below = height - rect.bottom - gap - edge;
@@ -73,7 +85,6 @@ export function usePopup(onClose: () => void) {
             : rect.top + (rect.height - panelHeight) / 2;
       const top = Math.max(edge, Math.min(desired, height - edge - panelHeight));
       surface.dataset.side = 'right';
-      surface.toggleAttribute('data-arrow', hasArrow);
       style.setProperty('--mar-ui-popup-left', String(rect.right + gap) + 'px');
       style.setProperty('--mar-ui-popup-top', String(top) + 'px');
       style.setProperty('--mar-ui-popup-arrow-y', `${rect.top + rect.height / 2 - top}px`);
@@ -96,7 +107,6 @@ export function usePopup(onClose: () => void) {
           : rect.left;
     const fittedLeft = Math.max(edge, Math.min(left, width - edge - menuWidth));
     surface.dataset.side = flip ? 'top' : 'bottom';
-    surface.toggleAttribute('data-arrow', hasArrow);
     style.setProperty('--mar-ui-popup-arrow-x', `${rect.left + rect.width / 2 - fittedLeft}px`);
     style.setProperty('--mar-ui-popup-left', `${fittedLeft}px`);
     style.setProperty(
@@ -185,17 +195,13 @@ export function usePopup(onClose: () => void) {
       place();
       return;
     }
-    if (surface.showPopover) {
-      if (surface.classList.contains('mar-ui-popup--animated-exit')) {
-        pendingExits.delete(surface);
-        surface.removeAttribute('data-closing');
-        surface.removeAttribute('aria-hidden');
-        surface.inert = false;
-      }
-      surface.showPopover();
-    } else surface.setAttribute('data-open', '');
-    open.value = true;
-    place();
+    if (surface.classList.contains('mar-ui-popup--animated-exit')) {
+      pendingExits.delete(surface);
+      surface.removeAttribute('data-closing');
+      surface.removeAttribute('aria-hidden');
+      surface.inert = false;
+    }
+    position(reference, popup, true);
     if (!open.value) return;
     listeners = new AbortController();
     const { signal } = listeners;

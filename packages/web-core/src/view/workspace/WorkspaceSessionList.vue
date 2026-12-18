@@ -459,6 +459,7 @@ function submitSessionSearch(): void {
             </MarDropdownItem>
             <MarDropdownItem
               v-if="cleanupSessionsSupported"
+              divided
               :disabled="loading || !nodeReady || !workspaceManageable"
               @click="emit('cleanupSessions')"
             >

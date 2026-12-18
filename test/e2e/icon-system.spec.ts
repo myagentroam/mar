@@ -2205,13 +2205,16 @@ for (const theme of ['dark', 'light'])
       for (const item of await menu.getByRole('menuitem').all()) {
         await expect(item).toHaveCSS('font-size', mobile ? '13px' : '12px');
       }
-      await expect(menu).toHaveAttribute('data-arrow', '');
+      await expect(menu).toBeVisible();
+      await expect(menu).not.toHaveAttribute('data-point');
+      await expect(menu).not.toHaveAttribute('data-arrow');
+      await expect(menu).toHaveCSS('border-radius', mobile ? '16px' : '12px');
       await expect(menu).toHaveCSS('opacity', '1');
       const menuBounds = (await menu.boundingBox())!;
       const moreBounds = (await more.boundingBox())!;
       const top = Math.min(menuBounds.y, moreBounds.y);
       await page.screenshot({
-        path: testInfo.outputPath('session-more-arrow.png'),
+        path: testInfo.outputPath('session-more-menu.png'),
         animations: 'disabled',
         clip: {
           x: menuBounds.x,

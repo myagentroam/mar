@@ -33,21 +33,15 @@ for (const theme of ['daylight', 'dark']) {
       const menu = page.getByRole('menu', { name: 'MyAgentRoam 菜单' });
       await expect(page.locator('.documentation-link')).toHaveCount(0);
       await expect(brand.locator('img')).toBeVisible();
-      await expect(brand.locator('img')).toHaveCSS('width', '26px');
-      await expect(brand.locator('img')).toHaveCSS('height', '26px');
+      await expect(brand.locator('img')).toHaveCSS('width', '24px');
+      await expect(brand.locator('img')).toHaveCSS('height', '24px');
       await expect(brand).toHaveText('工作');
       await expect(brand.locator('[data-mar-icon=chevron-down]')).toBeVisible();
       await expect(brand).toHaveAttribute('aria-expanded', 'false');
       await brand.tap();
       await expect(brand).toHaveAttribute('aria-expanded', 'true');
       await expect(menu.getByRole('menuitem')).toHaveText(['版本 v0.10.1', 'Web性能', '帮助']);
-      await expect(menu.getByRole('menuitemradio')).toHaveText([
-        '工作',
-        '对话',
-        '自动化',
-        '管理',
-        '设置'
-      ]);
+      await expect(menu.getByRole('menuitemradio')).toHaveText(['工作', '自动化', '管理', '设置']);
       await expect(menu.getByRole('menuitemradio', { checked: true })).toHaveText('工作');
       await expect(brand).toHaveCSS('font-size', '15px');
       for (const item of await menu
@@ -65,6 +59,13 @@ for (const theme of ['daylight', 'dark']) {
       }
       await expect(icons).toHaveCount(3);
       await expect(version).not.toHaveAttribute('title');
+      const divider = await version.evaluate((item) => {
+        const style = getComputedStyle(item, '::before');
+        return [style.height, style.insetInlineStart, style.insetInlineEnd];
+      });
+      expect(divider).toEqual(['1px', '10px', '10px']);
+      await expect(menu).toHaveCSS('border-radius', '16px');
+      await expect(menu).toHaveCSS('padding', '0px');
       await expect(menu).toBeInViewport();
       await page.screenshot({
         path: testInfo.outputPath(`mobile-brand-${theme}.png`),
@@ -76,7 +77,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(menu).toBeHidden();
       await expect(brand).toBeFocused();
       await page.keyboard.press('ArrowDown');
-      for (const name of ['工作', '对话', '自动化', '管理', '设置']) {
+      for (const name of ['工作', '自动化', '管理', '设置']) {
         await expect(menu.getByRole('menuitemradio', { name })).toBeFocused();
         await page.keyboard.press('ArrowDown');
       }
@@ -149,7 +150,7 @@ test('Mobile brand menu dismisses over the resource drawer and omits unavailable
   await expect(brand).toHaveCSS('border-radius', '8px');
   await expect(brand).toHaveCSS('border-top-width', '0px');
   const resting = await brand.evaluate((button) => getComputedStyle(button).backgroundColor);
-  expect(resting).not.toBe('rgba(0, 0, 0, 0)');
+  expect(resting).toBe('rgba(0, 0, 0, 0)');
   await brand.hover();
   const highlight = await brand.evaluate((button) => getComputedStyle(button).backgroundColor);
   expect(highlight).not.toBe('rgba(0, 0, 0, 0)');

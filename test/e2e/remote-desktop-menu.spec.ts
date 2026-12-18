@@ -19,10 +19,13 @@ test('Node menu opens a same-origin desktop tab without an opener or Workspace',
       page.getByRole('menuitem', { name: /Node details|节点详情/u }).locator('svg')
     ).toHaveAttribute('data-mar-icon', 'view');
     const menu = page.getByRole('menu');
-    await expect(menu).toHaveAttribute('data-arrow');
+    await expect(menu).toBeVisible();
+    await expect(menu).not.toHaveAttribute('data-point');
+    await expect(menu).not.toHaveAttribute('data-arrow');
     await page.keyboard.press('Escape');
     const node = page.getByRole('button', { name: 'Available Node' });
     await node.click({ button: 'right', position: { x: 30, y: 12 } });
+    await expect(menu).toHaveAttribute('data-point');
     await expect(menu).not.toHaveAttribute('data-arrow');
     expect(
       Math.abs((await menu.boundingBox())!.x - (await node.boundingBox())!.x - 30)
