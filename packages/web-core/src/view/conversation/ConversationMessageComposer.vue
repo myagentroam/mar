@@ -100,7 +100,14 @@ const messagePlaceholder = computed(() => {
     ? translate('conversations.projectChatPlaceholder', { name: props.draftProjectName })
     : translate('conversations.messagePlaceholder');
 });
-const input = props.draft && props.entry ? props.entry.prompt : props.workspace.composerDraft.text;
+// The existing-chat Composer is keyed by node and chat, independent of Watch readiness.
+const chatDraft = props.draft
+  ? undefined
+  : props.workspace.composerDraft.forConversation(
+      props.workspace.selectedNodeId.value!,
+      props.workspace.selectedConversationId.value!
+    );
+const input = chatDraft?.text ?? props.entry!.prompt;
 const references = ref<readonly ComposerReference[]>([]);
 const conversationWindow = ref<InstanceType<typeof ConversationWindow>>();
 const modelSelect = ref<InstanceType<typeof ComposerModelEffortSelect>>();
@@ -712,7 +719,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
   try {
     if (snapshot.value === undefined) return;
     const submittedContext = selectedSubmissionContext.value;
-    const clearSubmittedText = props.workspace.composerDraft.captureSubmission();
+    const clearSubmittedText = chatDraft!.captureSubmission();
     const submittedMessage = messageFingerprint();
     const submittedAttachments = attachments.value;
     const fingerprint = JSON.stringify({ intent, message: submittedMessage });

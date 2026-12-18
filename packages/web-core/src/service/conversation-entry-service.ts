@@ -134,7 +134,8 @@ export function createConversationEntryService(
     selectedModelId.value = undefined;
     draftEffort.value = undefined;
   }
-  const draft = options.submission?.workspace.composerDraft ?? createConversationDraftService();
+  const draft = (options.submission?.workspace.composerDraft ?? createConversationDraftService())
+    .newChat;
   const prompt = draft.text;
   const attachments = ref<ConversationAttachment[]>([]);
   const submitting = ref(false);
@@ -287,7 +288,7 @@ export function createConversationEntryService(
     const expectedGeneration = generation;
     requireActive(expectedGeneration);
     submitting.value = true;
-    // An earlier chat can acknowledge the shared draft during creation, Watch or upload.
+    // Keep the new-chat draft through creation, Watch and upload until the first send succeeds.
     const submittedPrompt = prompt.value;
     const clearSubmittedText = draft.captureSubmission();
     let submittedIntent: typeof messageIntent;

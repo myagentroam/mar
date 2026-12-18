@@ -546,7 +546,7 @@ describe('Web Conversation Workspace Service', () => {
     }
   });
 
-  it('keeps parked windows until tab release without restoring Watch authority or forking the text draft', () => {
+  it('keeps parked windows until tab release without restoring Watch authority or losing independent drafts', () => {
     const workspace = service(async () => undefined as never);
     const open = (id: string) =>
       workspace.selectConversation('node-1', id, {
@@ -554,7 +554,7 @@ describe('Web Conversation Workspace Service', () => {
         conversation: { ...snapshot.conversation, id }
       } as never);
     for (let i = 1; i <= 8; i++) open(String(i));
-    workspace.composerDraft.text.value = 'shared';
+    workspace.composerDraft.forConversation('node-1', '2').text.value = 'second';
     workspace.selectConversation('node-1', '1');
     expect(workspace.snapshot.value?.conversation.id).toBe('1');
     expect(workspace.watchReady.value).toBe(false);
@@ -562,11 +562,12 @@ describe('Web Conversation Workspace Service', () => {
     workspace.clearSelectedConversation();
     workspace.selectConversation('node-1', '1');
     expect(workspace.snapshot.value?.conversation.id).toBe('1');
-    expect(workspace.composerDraft.text.value).toBe('shared');
+    expect(workspace.composerDraft.forConversation('node-1', '1').text.value).toBe('');
     workspace.selectConversation('node-1', '2');
     expect(workspace.snapshot.value?.conversation.id).toBe('2');
     workspace.clearSelectedConversation();
     workspace.releaseWindow('node-1', '2');
+    expect(workspace.composerDraft.forConversation('node-1', '2').text.value).toBe('second');
     workspace.selectConversation('node-1', '2');
     expect(workspace.snapshot.value).toBeUndefined();
     workspace.clear();

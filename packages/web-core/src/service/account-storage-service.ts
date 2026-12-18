@@ -9,6 +9,7 @@ export const ACCOUNT_STORAGE_KEY: InjectionKey<Readonly<Ref<AccountStorage>>> =
  */
 export interface AccountStorage extends Storage {
   physicalKey(key: string): string;
+  logicalKeys(): readonly string[];
 }
 
 export function createAccountStorage(storage: Storage, userId: number): AccountStorage {
@@ -24,6 +25,7 @@ export function createAccountStorage(storage: Storage, userId: number): AccountS
   };
   return {
     physicalKey,
+    logicalKeys: keys,
     get length() {
       return keys().length;
     },
@@ -41,6 +43,7 @@ export function createAccountStorage(storage: Storage, userId: number): AccountS
 export const unboundAccountStorage: AccountStorage = {
   length: 0,
   physicalKey: (key) => key,
+  logicalKeys: () => [],
   key: () => null,
   getItem: () => null,
   setItem: () => {},

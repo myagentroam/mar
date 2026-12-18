@@ -18,7 +18,7 @@ If no environment is available, ask the administrator to check publication and a
 
 ## Send messages and attachments
 
-All chats in the same browser tab share one unsent text draft. The text stays in the message box when you switch chats, select **New chat**, close and reopen the chat tab, or reload the page. **Check the current chat and attachments before sending.** Attachments and quotes don’t follow the text to another chat. Add them again after a reload. Sending successfully, clearing the text, or signing out removes the draft.
+Each chat has its own unsent text draft, and **New chat** has a separate one. In the same browser tab, you can pick up where you left off after switching back, reloading the page, or reopening a closed chat from history. Attachments and quotes stay with their original chat. Add them again after a reload. Sending successfully, clearing the text, or deleting a chat clears only that draft. Signing out clears all chat drafts in this browser tab.
 
 This browser remembers your last environment and the model and reasoning effort you chose for new chats in each environment, separately for each account. Changes in existing chats don’t affect these preferences. They don’t sync across devices. If the saved model is missing or unavailable, Chat tries the environment default, then the remaining models in environment order, then an available personal model in Enterprise. An unsupported effort resets to the model default.
 
@@ -149,7 +149,7 @@ To try a different approach without changing the original chat, wait until the c
 - Choose your own message to keep the history before that turn.
 - Choose an Agent reply to keep the entire turn, including anything that followed that reply in the same turn.
 
-Select **Create branch** to open the new chat. The composer keeps your draft. It does not insert or send the selected message. The title adds a suffix such as `(Copy 1)`. “Branched from the original chat” marks the end of the inherited history. If the page doesn't switch, refresh the history and look for the numbered chat before trying again.
+Select **Create branch** to open the new chat. Your draft stays in the original chat. The new chat does not insert or send the selected message. The title adds a suffix such as `(Copy 1)`. “Branched from the original chat” marks the end of the inherited history. If the page doesn't switch, refresh the history and look for the numbered chat before trying again.
 
 ## Roll back conversation history
 

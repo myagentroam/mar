@@ -37,32 +37,73 @@ describe('account-scoped browser storage', () => {
     const bob = createAccountStorage(tab, 29);
     const draft = createConversationDraftService();
     draft.bindStorage(alice);
-    draft.text.value = 'unsent';
+    draft.newChat.text.value = 'unsent';
     const restored = createConversationDraftService();
     restored.bindStorage(bob);
-    expect(restored.text.value).toBe('');
+    expect(restored.newChat.text.value).toBe('');
     restored.bindStorage(alice);
-    expect(restored.text.value).toBe('unsent');
-    const accepted = restored.captureSubmission();
+    expect(restored.newChat.text.value).toBe('unsent');
+    const accepted = restored.newChat.captureSubmission();
     restored.clear();
     restored.bindStorage(bob);
-    restored.text.value = 'unsent';
+    restored.newChat.text.value = 'unsent';
     accepted();
-    expect(restored.text.value).toBe('unsent');
+    expect(restored.newChat.text.value).toBe('unsent');
     restored.bindStorage(alice);
-    expect(restored.text.value).toBe('');
+    expect(restored.newChat.text.value).toBe('');
+  });
+
+  it('restores drafts by node and chat and clears unopened drafts on deletion or logout', () => {
+    const tab = new MemoryStorage();
+    const drafts = createConversationDraftService();
+    const account = createAccountStorage(tab, 17);
+    drafts.bindStorage(account);
+    drafts.forConversation('a', '1').text.value = 'first';
+    drafts.forConversation('b', '1').text.value = 'second';
+    const restored = createConversationDraftService();
+    restored.bindStorage(account);
+    restored.remove('a', '1');
+    drafts.bindStorage(account);
+    expect(drafts.forConversation('a', '1').text.value).toBe('');
+    expect(drafts.forConversation('b', '1').text.value).toBe('second');
+    restored.clear();
+    expect(tab.length).toBe(0);
+  });
+
+  it('clears all chat drafts on logout even when removing a key reorders storage', () => {
+    const tab = new MemoryStorage();
+    const alice = createAccountStorage(tab, 17);
+    const bob = createAccountStorage(tab, 29);
+    const drafts = createConversationDraftService();
+    drafts.bindStorage(alice);
+    drafts.newChat.text.value = 'new';
+    alice.setItem('layout', 'keep');
+    bob.setItem('layout', 'other');
+    drafts.forConversation('node', 'chat').text.value = 'existing';
+    alice.setItem('theme', 'light');
+    bob.setItem('theme', 'dark');
+    const key = tab.key.bind(tab);
+    tab.key = (index) => key(tab.length % 2 ? tab.length - 1 - index : index);
+    drafts.clear();
+    drafts.bindStorage(alice);
+    expect(drafts.newChat.text.value).toBe('');
+    expect(drafts.forConversation('node', 'chat').text.value).toBe('');
+    expect(alice.getItem('layout')).toBe('keep');
+    expect(bob.getItem('layout')).toBe('other');
+    expect(alice.getItem('theme')).toBe('light');
+    expect(bob.getItem('theme')).toBe('dark');
   });
 
   it('keeps chat text in memory without restoring stale text after a failed write', () => {
     const tab = new MemoryStorage();
     const draft = createConversationDraftService();
-    draft.bindStorage(tab);
-    draft.text.value = 'before';
+    draft.bindStorage(createAccountStorage(tab, 17));
+    draft.newChat.text.value = 'before';
     tab.setItem = () => {
       throw new Error('quota');
     };
-    draft.text.value = 'after';
-    expect(draft.text.value).toBe('after');
+    draft.newChat.text.value = 'after';
+    expect(draft.newChat.text.value).toBe('after');
     expect(tab.length).toBe(0);
   });
 

@@ -3189,8 +3189,7 @@ test('Running hosted chats synchronize automatic titles before interruption and 
     modelId: 'model-1',
     fork: { conversationId: conversation.id, turnId: retainedTurn.id, itemId: 'retained-assistant' }
   });
-  await expect(composer).toHaveValue('保留我的草稿');
-  await composer.fill('');
+  await expect(composer).toHaveValue('');
   await page.screenshot({
     animations: 'disabled',
     path: test.info().outputPath('fork-desktop.png')
@@ -3256,9 +3255,11 @@ test('Running hosted chats synchronize automatic titles before interruption and 
   });
   await expect(page.getByText('已从原对话创建分支', { exact: true })).toBeVisible();
   await expect(page.getByText('这段历史会被保留。', { exact: true })).toHaveCount(0);
+  await page.locator('[data-tab-id="chat/node-1/conversation-1"] [role=tab]').click();
+  await expect(composer).toHaveValue('保留我的草稿');
 });
 for (const mobile of [false, true])
-  test(`Mixed Chat tabs with shared text and independent files (${mobile ? 'phone' : 'desktop'})`, async ({
+  test(`Mixed Chat tabs with independent drafts and files (${mobile ? 'phone' : 'desktop'})`, async ({
     page
   }) => {
     await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
@@ -3437,8 +3438,9 @@ for (const mobile of [false, true])
     await row(second.title).click();
     const other = page.locator('[data-type=chat]').filter({ hasText: second.title });
     await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
-    await expect(text).toHaveValue('再核对一下变更清单');
+    await expect(text).toHaveValue('');
     await expect(text).toBeEnabled();
+    await text.fill('第二个对话');
     await expect(page.locator('.workspace-tab')).toHaveCount(3);
     if (!mobile) await expect(files).toBeVisible();
     await expect(titleButton).toHaveAccessibleName(second.title);
@@ -3489,11 +3491,13 @@ for (const mobile of [false, true])
     await row('新建对话').click();
     const draft = page.locator('[data-tab-id=chat]');
     await expect(draft).toContainText('新建对话');
+    await expect(text).toHaveValue('');
+    await text.fill('新建草稿');
     await menu();
     await row('新建对话').click();
     await expect(draft).toHaveCount(1);
     await expect(page.locator('.workspace-tab')).toHaveCount(3);
-    await expect(text).toHaveValue('再核对一下变更清单');
+    await expect(text).toHaveValue('新建草稿');
     await expect(titleButton).toHaveCount(0);
     await expect(header.locator('svg').first()).toBeVisible();
     await shot('new');
@@ -3503,8 +3507,9 @@ for (const mobile of [false, true])
     await page.keyboard.press('Escape');
     await other.getByRole('tab').click();
     await expect(titleButton).toHaveAccessibleName(second.title);
+    await expect(text).toHaveValue('第二个对话');
     await draft.getByRole('tab').click();
-    await expect(text).toHaveValue('再核对一下变更清单');
+    await expect(text).toHaveValue('新建草稿');
     await draft.locator('.tab-close').click();
     await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
     await workspace.getByRole('tab').click();
@@ -3513,7 +3518,11 @@ for (const mobile of [false, true])
     await expect(page.locator('.workspace-tab')).toHaveCount(1);
     await page.reload();
     await expect(other.locator('.tab-pin')).toBeVisible();
+    await expect(text).toHaveValue('第二个对话');
     await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('.workspace-tab')).toHaveCount(1);
+    await menu();
+    await row(conversation.title).click();
+    await expect(text).toHaveValue('再核对一下变更清单');
     expect(errors.map((error) => error.stack ?? error.message)).toEqual([]);
   });

@@ -407,14 +407,17 @@ describe('Hosted first message ownership', () => {
     expect(f.entry.prompt.value).toBe('');
     expect(f.entry.attachments.value).toEqual([]);
   });
-  it('captures the first prompt before an earlier chat acknowledges the shared draft', async () => {
+  it('keeps the first prompt when another chat acknowledges its own draft', async () => {
     const f = fixture();
-    const earlierAccepted = f.workspace.composerDraft.captureSubmission();
+    const earlier = f.workspace.composerDraft.forConversation('node-1', 'earlier');
+    earlier.text.value = 'Original draft';
+    const earlierAccepted = earlier.captureSubmission();
     const gate = deferred();
     f.setCreateGate(gate.promise);
     const pending = f.entry.submit();
     earlierAccepted();
-    expect(f.entry.prompt.value).toBe('');
+    expect(earlier.text.value).toBe('');
+    expect(f.entry.prompt.value).toBe('Original draft');
     gate.resolve();
     await pending;
     expect(f.writes.at(-1)?.body).toMatchObject({ prompt: 'Original draft', attachmentIds: ['f'] });

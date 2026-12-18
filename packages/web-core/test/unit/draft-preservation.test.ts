@@ -558,13 +558,17 @@ describe('hosted message draft preservation', () => {
       composer.input.value = 'submitted';
       const pending = composer.send();
       apps.pop()!.unmount();
+      const source = workspace.composerDraft.forConversation('node-1', 'conversation-1');
+      const other = workspace.composerDraft.forConversation('node-1', 'conversation-2');
+      other.text.value = 'submitted';
       if (edited) {
-        workspace.composerDraft.text.value = '';
-        workspace.composerDraft.text.value = 'submitted';
+        source.text.value = '';
+        source.text.value = 'submitted';
       }
       responses[0]!.resolve();
       await pending;
-      expect(workspace.composerDraft.text.value).toBe(edited ? 'submitted' : '');
+      expect(source.text.value).toBe(edited ? 'submitted' : '');
+      expect(other.text.value).toBe('submitted');
     }
   );
 

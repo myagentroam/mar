@@ -148,6 +148,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       const key = targetKey(nodeId, conversationId);
       if (sameSelectedContext({ nodeId, conversationId })) clearSelectedConversation(false);
       windows.delete(key);
+      composerDraft.remove(nodeId, conversationId);
       options.onRemoved?.(nodeId, conversationId);
     }
   });

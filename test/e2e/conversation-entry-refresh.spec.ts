@@ -1733,7 +1733,7 @@ test('Hosted Composer opens models and recalls only accepted text with right Alt
   expect(f.requests).toHaveLength(3);
 });
 
-test('Hosted shared text draft follows navigation and reload until accepted', async ({ page }) => {
+test('Hosted chat drafts survive navigation and reload independently', async ({ page }) => {
   await page.route('**/api/conversation-templates', (route) =>
     route.fulfill({ json: { templates: [template] } })
   );
@@ -1745,18 +1745,20 @@ test('Hosted shared text draft follows navigation and reload until accepted', as
   await f.input.fill(text);
   await page.getByRole('button', { name: 'New chat', exact: true }).click();
   const draft = page.locator('.conversation-entry-page textarea');
-  await expect(draft).toHaveValue(text);
+  await expect(draft).toHaveValue('');
   await draft.fill(text + 'edited');
   await page.getByRole('button', { name: /Existing conversation/ }).click();
-  await expect(f.input).toHaveValue(text + 'edited');
+  await expect(f.input).toHaveValue(text);
   await page.reload();
-  await expect(f.input).toHaveValue(text + 'edited');
+  await expect(f.input).toHaveValue(text);
   await f.send.click();
   await expect.poll(() => f.requests.length).toBe(1);
   f.reply();
   await expect(f.input).toHaveValue('');
   await page.reload();
   await expect(f.input).toHaveValue('');
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await expect(draft).toHaveValue(text + 'edited');
 });
 
 test('Hosted timeline shows Running and recovers the final reply without reloading', async ({

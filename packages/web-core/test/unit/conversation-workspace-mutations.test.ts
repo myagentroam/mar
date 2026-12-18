@@ -238,9 +238,12 @@ describe('Web Conversation Workspace Service', () => {
       pinnedAt: 2
     });
     await expect(workspace.interrupt()).resolves.toBe(true);
+    const draft = workspace.composerDraft.forConversation(conversation.nodeId, conversation.id);
+    draft.text.value = 'remove';
     await expect(workspace.deleteConversation()).resolves.toEqual({
       deletedConversationId: 'conversation-1'
     });
+    expect(draft.text.value).toBe('');
     expect(workspace.selectedConversationId.value).toBeUndefined();
     expect(workspace.snapshot.value).toBeUndefined();
     expect(workspace.findConversation(conversation.nodeId, conversation.id)).toBeUndefined();
@@ -1185,7 +1188,10 @@ describe('Web Conversation Workspace Service', () => {
     });
     await initial;
 
+    const draft = workspace.composerDraft.forConversation('node-1', 'conversation-1');
+    draft.text.value = 'keep';
     await expect(workspace.deleteConversation()).rejects.toThrow('NETWORK_RESPONSE_LOST');
+    expect(draft.text.value).toBe('keep');
     await Promise.resolve();
 
     expect(
