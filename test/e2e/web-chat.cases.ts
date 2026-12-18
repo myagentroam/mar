@@ -1609,7 +1609,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   });
   let olderHistoryReads = 0;
   await page.route(
-    /\/api\/nodes\/node-1\/conversations\/conversation-1\/history\?limit=10&cursor=hosted-history-older$/,
+    /\/api\/nodes\/node-1\/conversations\/conversation-1\/history\?limit=3&cursor=hosted-history-older$/,
     (route) => {
       olderHistoryReads += 1;
       if (olderHistoryReads === 1)
@@ -3314,7 +3314,7 @@ for (const mobile of [false, true])
     );
     // Scrolling up requests the previous page; reloading a pinned tab locates its target.
     await page.route(
-      '**/api/nodes/node-1/conversations/conversation-1/history?limit=10&cursor=hosted-history-older',
+      '**/api/nodes/node-1/conversations/conversation-1/history?limit=3&cursor=hosted-history-older',
       (route) => json(route, { turns: [], nextCursor: null })
     );
     for (const item of makeConversationDirectoryPage([conversation, second]).items)

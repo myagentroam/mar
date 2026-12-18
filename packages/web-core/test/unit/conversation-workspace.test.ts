@@ -1906,14 +1906,48 @@ describe('Web Conversation Workspace Service', () => {
     }
   });
 
+  it('requests three older turns per page and stops at the end of hosted history', async () => {
+    const requests: { cursor: string | null; limit: number }[] = [];
+    const turns = [1, 2, 3, 4, 5].map((id) => conversationTurn(`turn-${id}`, id, `Reply ${id}`));
+    const workspace = service(async (path) => {
+      const query = new URLSearchParams(path.split('?')[1]);
+      const cursor = query.get('cursor');
+      const limit = Number(query.get('limit'));
+      requests.push({ cursor, limit });
+      const end = Number(cursor);
+      const start = Math.max(0, end - limit);
+      return { turns: turns.slice(start, end), nextCursor: start ? String(start) : null } as never;
+    });
+    workspace.selectConversation('node-1', 'conversation-1', {
+      ...snapshot,
+      turns: turns.slice(-1),
+      historyNextCursor: '4'
+    } as never);
+
+    await workspace.loadOlderHistory();
+    expect(workspace.turns.value.map((turn) => turn.id)).toEqual(
+      turns.slice(1).map((turn) => turn.id)
+    );
+    expect(workspace.historyNextCursor.value).toBe('1');
+    await workspace.loadOlderHistory();
+    expect(workspace.turns.value.map((turn) => turn.id)).toEqual(turns.map((turn) => turn.id));
+    expect(workspace.historyNextCursor.value).toBeNull();
+    await workspace.loadOlderHistory();
+    expect(requests).toEqual([
+      { cursor: '4', limit: 3 },
+      { cursor: '1', limit: 3 }
+    ]);
+  });
+
   it('loads older hosted turns by cursor and preserves them when a recent Watch snapshot arrives', async () => {
     let watchId = '';
     const latest = conversationTurn('turn-latest', 20, 'Latest');
     const older = conversationTurn('turn-older', 10, 'Older');
     const workspace = service(async (path, init) => {
       if (path.includes('/history?')) {
-        expect(path).toContain('limit=10');
-        expect(path).toContain('cursor=older-cursor');
+        const query = new URLSearchParams(path.split('?')[1]);
+        expect(query.get('limit')).toBe('3');
+        expect(query.get('cursor')).toBe('older-cursor');
         return { turns: [older], nextCursor: null } as never;
       }
       if (path.endsWith('/watch')) {

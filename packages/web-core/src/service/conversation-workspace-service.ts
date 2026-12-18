@@ -411,7 +411,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     try {
       const parsed = conversationHistoryPageSchema.safeParse(
         await options.request<unknown>(
-          `${conversationBasePath(context)}/history?limit=10&cursor=${encodeURIComponent(cursor)}`
+          `${conversationBasePath(context)}/history?limit=3&cursor=${encodeURIComponent(cursor)}`
         )
       );
       if (!parsed.success) throw responseInvalid();
