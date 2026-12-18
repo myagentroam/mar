@@ -1,3 +1,5 @@
+import { retainedMedia } from './attachments.js';
+import type { ModelMedia } from '../../model/media.js';
 import { THOUGHT_TOOL_NAME } from '../../runtime/context/thought-contract.js';
 import { permissionStopFromError } from '../permissions.js';
 import { RuntimeResourceHandles } from '../runtime-resource-handles.js';
@@ -28,6 +30,7 @@ export interface CellOutput {
   call(value: CodeToolCallRecord): void;
   observe(value: CodeObservation, display?: CodeObservation, displayHeadTruncated?: boolean): void;
   text(value: string, originalBytes?: number): void;
+  media(value: ModelMedia): void;
   image(value: NonNullable<ToolExecutionResult['images']>[number]): void;
   yield(): void;
 }
@@ -56,6 +59,7 @@ interface Cell {
   controller: AbortController;
   status: Status;
   text: BoundedTextOutput;
+  media: ModelMedia[];
   images: NonNullable<ToolExecutionResult['images']>[number][];
   observations: CodeObservation[];
   display?: CodeCellEventData;
@@ -252,6 +256,7 @@ export class CodeCells {
       controller,
       status: 'running',
       text: new BoundedTextOutput(limits.codeMaxOutputBytes),
+      media: [],
       images: [],
       observations: [],
       calls: new Map(),
@@ -304,6 +309,7 @@ export class CodeCells {
               );
             },
             text: (text, originalBytes) => cell.text.append(text, originalBytes),
+            media: (part) => cell.media.push(part),
             image: (image) => cell.images.push(image),
             yield: () => {
               cell.yielded = true;
@@ -485,6 +491,7 @@ export class CodeCells {
           ...cell.terminal,
           observations: visible.observations,
           images: visible.images,
+          ...retainedMedia(cell.terminal.media, visible.observations),
           content: JSON.stringify({
             ...data,
             output: undefined,
@@ -586,6 +593,7 @@ export class CodeCells {
         executionSource: cell.source
       },
       truncated: cell.truncated || structured.truncated,
+      ...retainedMedia(cell.media.splice(0), remapped),
       ...(visibleImages.length ? { images: visibleImages } : {})
     };
     if (cell.status !== 'running')

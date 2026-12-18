@@ -106,6 +106,7 @@ export interface McpToolCallContext extends Pick<
   'sessionId' | 'executionId'
 > {
   readonly mode?: ExecutionMode;
+  readonly caller?: ToolCaller;
   readonly expectedTool?: {
     readonly sourceIdentity: string;
     readonly definitionRevision: string;

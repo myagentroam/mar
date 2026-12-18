@@ -174,7 +174,7 @@ function createCell(quickjs, Scope, shared, retained = false) {
           ["'text' is not defined", "'console' is not defined"].includes(message)
         )
           message =
-            `${message} Code Mode has no console or standalone text/image helpers; use observe.text(value) or observe.image(value).`.slice(
+            `${message} Code Mode has no console or standalone text/image helpers; use observe.text(value) or observe.result(result).`.slice(
               0,
               4096
             );
@@ -450,13 +450,6 @@ function createCell(quickjs, Scope, shared, retained = false) {
               `observe.result requires an original tool result or error; received ${handle ? vm.typeof(handle) : 'undefined'}. Pass the awaited tools.NAME(...) result; use observe.text(value) for derived values.`
             )
           };
-        // A standalone image is a value, never an original tool-result observation.
-        if (kind === 'image') {
-          const parsed = jsonValue(handle);
-          if (parsed.error) return parsed;
-          input.onObserve({ type: 'image', value: parsed.value });
-          return vm.undefined;
-        }
         const separatorBytes = textCalls ? 1 : 0;
         const capture = new BoundedTextOutput(
           Math.max(0, input.limits.outputBytes - outputBytes - separatorBytes),
@@ -506,7 +499,7 @@ function createCell(quickjs, Scope, shared, retained = false) {
         return vm.undefined;
       };
       const observe = vm.newObject();
-      for (const kind of ['result', 'text', 'image'])
+      for (const kind of ['result', 'text'])
         method(observe, kind, (handle) => observeValue(handle, kind));
       vm.setProp(vm.global, 'observe', observe);
       observe.dispose();
@@ -893,7 +886,7 @@ function streamText(value, emit) {
       emit('{');
       let first = true;
       const names = Object.keys(item);
-      // Special-case view_image and native MCP image objects: text omits Base64; observe.image keeps pixels.
+      // Do not echo image payloads constructed by guest code as text.
       const imagePayload =
         names.includes('mimeType') &&
         typeof item.mimeType === 'string' &&
@@ -909,7 +902,7 @@ function streamText(value, emit) {
           imagePayload &&
             (name === 'dataBase64' || (name === 'data' && item.type === 'image')) &&
             typeof field === 'string'
-            ? '[image payload omitted; use observe.image]'
+            ? '[image payload omitted]'
             : field,
           `${path}[${JSON.stringify(name.slice(0, 64))}]`.slice(0, 256)
         );

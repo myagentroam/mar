@@ -305,6 +305,7 @@ function createRoundToolExecutor(scope: RoundToolScope) {
                 failureData
               ).content
             : boundedModelToolOutput(call.name, partial.content, partial.data).content,
+        ...(partial?.media?.length ? { media: partial.media } : {}),
         ...(partial?.images?.length ? { images: partial.images } : {}),
         ...(partialResult?.images?.length ? { sourceImages: partialResult.images } : {}),
         failed: true,

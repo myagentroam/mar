@@ -1,6 +1,6 @@
 ---
 title: 配置和使用 MAR Agent
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-18
 ---
 
 # 配置和使用 MAR Agent
@@ -381,7 +381,9 @@ observe.text(args.message);
 
 要让保存的函数自带原文，请把原文块写在函数内；函数外的变量不会一起保存。若保存时提示值过大，请缩短正文或在调用时传入。上下文压缩会保留已保存的状态和 Todo 清单，也不会撤销已完成的工具操作。
 
-cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、模块导入或直接文件/网络 API。通过获准的 `tools.NAME(input)` 调用所需工具；每个工具仍执行自己的权限检查。用 `observe.result(result)`、`observe.text(value)` 或 `observe.image(value)` 选择要返回给模型的证据。查找文件原文时使用 `result.data.results[0].text`，不要把带行号的 `content` 当作原文。
+cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、模块导入或直接文件/网络 API。通过获准的 `tools.NAME(input)` 调用所需工具；每个工具仍执行自己的权限检查。用 `observe.result(result)` 或 `observe.text(value)` 选择要返回给模型的证据。查找文件原文时使用 `result.data.results[0].text`，不要把带行号的 `content` 当作原文。
+
+要让模型看到图片、听到音频或查看本地视频采样，请将原始结果传给 `observe.result()`，例如 `observe.result(await tools.view_image({ path: 'chart.png' }))`。JavaScript 只收到媒体元数据，不接收媒体字节。要在一个 cell 中比较多个视频片段，对每个区间调用一次 `tools.view_video`，按希望模型查看的顺序逐个传入结果。若超限，请缩短区间或降低采样帧率。模型支持时，`view_video` 和 `audio_read` 也可直接调用。原生 `video_read` 仅支持直接调用。
 
 把工具返回的对象或捕获的工具错误直接传给 `observe.result()`，模型看到的是原始输出。若只想展示修改后的字段，用 `observe.text(result.content)` 等方式单独传入该字段。
 

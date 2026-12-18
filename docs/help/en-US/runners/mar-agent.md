@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-18
 ---
 
 # Configure and Use MAR Agent
@@ -385,7 +385,9 @@ Assigning to the same name replaces its value, even when switching between data 
 
 Write the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions.
 
-Cells support top-level `await` and `Promise.all`, but have no Node.js globals, module imports, or direct file/network APIs. Call permitted tools with `tools.NAME(input)`; each tool still applies its own authorization checks. Use `observe.result(result)`, `observe.text(value)`, or `observe.image(value)` to select evidence for the model. For file contents, use `result.data.results[0].text`, not the line-numbered `content` display.
+Cells support top-level `await` and `Promise.all`, but have no Node.js globals, module imports, or direct file/network APIs. Call permitted tools with `tools.NAME(input)`; each tool still applies its own authorization checks. Use `observe.result(result)` or `observe.text(value)` to select evidence for the model. For file contents, use `result.data.results[0].text`, not the line-numbered `content` display.
+
+For images, audio, or local video samples, pass the original result to `observe.result()`, for example `observe.result(await tools.view_image({ path: 'chart.png' }))`. JavaScript receives metadata, not media bytes. To compare several intervals in one cell, call `tools.view_video` for each interval and observe the results in the order you want the model to see them. If the batch is too large, shorten the intervals or reduce the frame rate. When available, `view_video` and `audio_read` also work directly. Native `video_read` is direct only.
 
 Pass the returned object or caught tool error directly to `observe.result()` to show the original output. To show an edited field instead, pass just that field, for example `observe.text(result.content)`.
 

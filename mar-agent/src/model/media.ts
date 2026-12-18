@@ -34,7 +34,7 @@ export type ModelMedia = (
       frames: readonly MediaFrame[];
       audio?: MediaAudio & { startSeconds: number };
     }
-) & { position?: number };
+) & { position?: number; observationId?: string };
 
 /** A sampled segment is one observation, including its soundtrack. */
 export async function mapMediaBytes(
@@ -52,11 +52,11 @@ export async function mapMediaBytes(
   }
 }
 
-/** Expand only at the wire boundary: storage and GC keep a single sampled observation. */
-export function localVideoResult(message: ModelMessage): ModelMessage {
-  if (message.role !== 'tool' || message.name !== 'view_video') return message;
-  const clip = message.media?.[0];
-  if (clip?.type !== 'video_segment') return message;
+export function mediaLabel(index: number) {
+  return `Media ${index + 1}:`;
+}
+
+function videoParts(clip: Extract<ModelMedia, { type: 'video_segment' }>) {
   const content = `Video [${clip.startSeconds}, ${clip.endSeconds})s. Sample times are playback positions, not frame onset times. ${clip.audio ? `Audio starts at ${clip.audio.startSeconds}s.` : 'No audio included.'}`;
   const contentParts: ModelContentPart[] = [{ type: 'text', text: content }];
   for (const frame of clip.frames) {
@@ -65,6 +65,30 @@ export function localVideoResult(message: ModelMessage): ModelMessage {
       { type: 'image', image: frame }
     );
   }
+  return { content, contentParts };
+}
+
+/** Expand only at the wire boundary. Keep each sampled segment atomic for storage and GC. */
+export function localVideoResult(message: ModelMessage): ModelMessage {
+  if (message.role !== 'tool' || !message.media?.length) return message;
+  if (message.media.some((m) => m.observationId)) {
+    // Keep the original order for the separate audio channel, even for silent clips.
+    const byObservation = Map.groupBy(message.media.entries(), ([, m]) => m.observationId);
+    const contentParts: ModelContentPart[] = [];
+    for (const part of message.contentParts ?? []) {
+      contentParts.push(part);
+      if (part.type !== 'text' || !part.observationId) continue;
+      for (const [index, item] of byObservation.get(part.observationId) ?? []) {
+        contentParts.push({ type: 'text', text: mediaLabel(index) });
+        if (item.type === 'video_segment') contentParts.push(...videoParts(item).contentParts);
+      }
+    }
+    return { ...message, contentParts };
+  }
+  if (message.name !== 'view_video') return message;
+  const clip = message.media[0];
+  if (clip?.type !== 'video_segment') return message;
+  const { content, contentParts } = videoParts(clip);
   const { textBlocks: _blocks, ...rest } = message;
   return {
     ...rest,

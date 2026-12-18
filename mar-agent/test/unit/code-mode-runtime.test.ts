@@ -1,3 +1,4 @@
+import { openAiInput } from '../../src/model/responses-request.js';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -484,7 +485,7 @@ describe('Code Mode SDK and protocol integration', () => {
               };
               yield { type: 'completed', reason: 'tool_use' };
             } else if (requests.length === 2) {
-              const source = `const r=await tools.view_image({path:"image.png"}); ${overrides.emitText ? 'observe.result(r);' : 'observe.image(r.images[0]);'}`;
+              const source = `const r=await tools.view_image({path:"image.png"}); if('dataBase64' in r.images[0] || 'url' in r.images[0]) throw Error('Guest received pixels'); ${overrides.emitText ? 'observe.result(r);' : 'observe.text(r);'}`;
               yield {
                 type: 'client_tool.call',
                 name: 'run_code',
@@ -538,14 +539,10 @@ describe('Code Mode SDK and protocol integration', () => {
               (item.payload as { role?: string }).role === 'tool'
           );
           expect(record?.payload.observations).toEqual([
-            expect.objectContaining(
-              overrides.emitText
-                ? {
-                    type: 'tool_result',
-                    source: expect.objectContaining({ toolName: 'view_image' })
-                  }
-                : { type: 'value', format: 'image' }
-            )
+            expect.objectContaining({
+              type: 'tool_result',
+              source: expect.objectContaining({ toolName: 'view_image' })
+            })
           ]);
         } finally {
           await store.close();
@@ -1909,4 +1906,98 @@ describe('Code Mode SDK and protocol integration', () => {
       }
     }
   );
+});
+
+it('delivers selected video segments and audio in observation order through SDK and history', async () => {
+  const { home, workspace } = await fixture();
+  const host = new LocalAgentHost({ homeDirectory: home, workspace });
+  host.media.open = async (input) => ({
+    durationSeconds: 10,
+    width: 'path' in input && input.path === 'clip.mp4' ? 320 : 0,
+    height: 0,
+    fps: 4,
+    hasAudio: true,
+    async read({ frames, audio, startSeconds }) {
+      return {
+        frames: frames
+          ? [
+              {
+                timestampSeconds: startSeconds,
+                mimeType: 'image/jpeg',
+                byteSize: 3,
+                dataBase64: startSeconds === 3 ? 'YWJj' : 'ZGVm'
+              }
+            ]
+          : [],
+        ...(audio
+          ? {
+              audio: {
+                mimeType: 'audio/mp4',
+                startSeconds,
+                durationSeconds: 1,
+                sampleRate: 24000,
+                channels: 1,
+                byteSize: 3,
+                dataBase64: frames ? 'Z2hp' : 'amts'
+              }
+            }
+          : {})
+      };
+    }
+  });
+  const configuration = {
+    ...model,
+    inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO', 'AUDIO'] as const,
+    responsesNativeVideo: false
+  };
+  const requests: ModelRequest[] = [];
+  const agent = await createMarAgent({ mode: 'normal', host, models: [configuration] }, () => ({
+    configuration,
+    async *start(request): AsyncIterable<ModelEvent> {
+      requests.push(request);
+      if (requests.length === 1) {
+        yield {
+          type: 'client_tool.call',
+          name: 'run_code',
+          callId: 'samples',
+          arguments: `
+        const meta=await tools.view_video({action:'metadata',path:'clip.mp4'});
+        if(meta.data.durationSeconds!==10 || typeof observe.image!=='undefined')throw Error('bad interface');
+        const clips=[];
+        for(const startSeconds of [0,3,6]) clips.push(await tools.view_video({action:'read',path:'clip.mp4',startSeconds,endSeconds:startSeconds+1,frames:{fps:1},modalities:['frames','audio']}));
+        const audio=await tools.audio_read({path:'sound.m4a',resourceId:null,startSeconds:null,endSeconds:null});
+        if (clips.some(r=>r.media||r.data.frameCount!==1)||audio.media||audio.data.channels!==1) throw Error('guest payload');
+        observe.result(clips[1]);observe.result(audio);observe.result(clips[0]);`
+        };
+        yield { type: 'completed', reason: 'tool_use' };
+      } else {
+        yield { type: 'text.completed', itemId: 'answer', text: 'done' };
+        yield { type: 'completed', reason: 'completed' };
+      }
+    }
+  }));
+  try {
+    const session = await agent.createSession({ workspace, title: 'Media' });
+    await session.run({ prompt: 'sample' }).result();
+    const msg = requests[1]!.messages.find((m) => m.role === 'tool' && m.callId === 'samples')!;
+    expect(msg.isError, msg.content).toBe(false);
+    expect(msg.media?.map((m) => m.type)).toEqual(['video_segment', 'audio', 'video_segment']);
+    const wire = JSON.stringify(openAiInput(requests[1]!.messages, undefined, 'test', false));
+    expect(wire).toMatch(/Sample at 3s.*YWJj.*Sample at 0s.*ZGVm/);
+    expect(wire).not.toContain('Sample at 6s');
+    expect(wire).toMatch(/Media 1:.*base64,Z2hp.*Media 2:.*base64,amts.*Media 3:.*base64,Z2hp/);
+    const store = await JsonlSessionStore.open(home);
+    try {
+      const record = (await store.read(session.id)).find(
+        (r) =>
+          r.type === 'model.context' && r.payload.role === 'tool' && r.payload.callId === 'samples'
+      );
+      expect(record?.payload.media).toHaveLength(3);
+      expect(JSON.stringify(record?.payload.media)).not.toContain('dataBase64');
+    } finally {
+      await store.close();
+    }
+  } finally {
+    await agent.dispose();
+  }
 });

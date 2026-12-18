@@ -112,7 +112,8 @@ export class LocalMcpClient {
         throw new AgentError('MAR_AGENT_MCP_FAILED', 'MCP tool names conflict.');
       lease = second;
     }
-    const invoke = () => lease.pool.call(call.name, call.arguments, signal, context?.expectedTool);
+    const invoke = () =>
+      lease.pool.call(call.name, call.arguments, signal, context?.expectedTool, context?.caller);
     return lease.withRequestHeaders?.(invoke) ?? invoke();
   }
 

@@ -9,6 +9,7 @@ import { projectModelRequest } from '../../src/sdk/model-input-projection.js';
 import { boundObservations } from '../../src/tools/code-mode/observations.js';
 import {
   observationModelParts,
+  parseObservations,
   renderObservations,
   type CodeObservation
 } from '../../src/session/code-observation-projection.js';
@@ -58,6 +59,26 @@ function modelText(message: ModelMessage) {
 }
 
 describe('Code Mode model observation projection', () => {
+  it('restores multi-image observations independently of the observation count limit', () => {
+    const message = fixture();
+    const first = message.observations![0] as Extract<CodeObservation, { type: 'tool_result' }>;
+    const image = { mimeType: 'image/png', dataBase64: 'first' };
+    const last = { ...image, dataBase64: 'last' };
+    const images = [...Array(4096).fill(image), last];
+    first.result.imageIndices = images.map((_, index) => index);
+    const observations = parseObservations(message.observations);
+    expect(observations).toHaveLength(2);
+    const parts = observationModelParts({ ...message, images, observations: observations! });
+    expect(parts?.filter((part) => part.type === 'image').at(-1)).toEqual({
+      type: 'image',
+      image: last
+    });
+    for (const invalid of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      first.result.imageIndices = [invalid];
+      expect(parseObservations(message.observations)).toBeUndefined();
+    }
+  });
+
   it('projects ordered images and nested tool declarations without changing logical input', () => {
     const message = fixture();
     const first = message.observations![0] as Extract<CodeObservation, { type: 'tool_result' }>;

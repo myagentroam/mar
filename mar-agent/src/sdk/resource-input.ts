@@ -83,6 +83,7 @@ function projectMedia(
 ) {
   if (!message.media?.length) return message;
   const notices: string[] = [];
+  const omitted = new Map<string, string>();
   const media = message.media.flatMap((m, index) => {
     const selected = select(m, index);
     if (selected)
@@ -98,8 +99,23 @@ function projectMedia(
           ? `Video ${m.startSeconds}–${m.endSeconds}s omitted. Request this interval again.`
           : 'Video input unavailable.'
     );
+    if (m.observationId) omitted.set(m.observationId, notices.at(-1)!);
     return [];
   });
+  if (omitted.size && message.observations) {
+    const observations = message.observations.map((o) => {
+      const notice = omitted.get(o.id);
+      return o.type === 'tool_result' && notice
+        ? { ...o, result: { ...o.result, content: o.result.content + '\n' + notice } }
+        : o;
+    });
+    return {
+      ...message,
+      media,
+      observations,
+      content: renderObservationResult(observations, message.content)
+    };
+  }
   if (!notices.length) return { ...message, media };
   const suffix = '\n' + notices.join('\n');
   return {
@@ -447,7 +463,7 @@ export class ResourceInputProjection {
 
   #allowed(m: ModelMedia, tools: boolean, local: boolean) {
     if (m.type === 'audio') return this.options.audio === false ? undefined : m;
-    if (local && m.type === 'video_segment') {
+    if ((local || m.observationId) && m.type === 'video_segment') {
       if (!this.options.localVideo || !tools) return undefined;
       if (this.options.audio === false && m.audio) {
         const { audio: _audio, ...visual } = m;

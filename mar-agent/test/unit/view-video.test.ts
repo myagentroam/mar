@@ -1,3 +1,4 @@
+import { projectModelRequest } from '../../src/sdk/model-input-projection.js';
 import { executeCapturedTool } from '../../src/tools/runtime.js';
 import { it, expect, vi } from 'vitest';
 import { ExecutionMedia, viewVideo, viewVideoWithAudio } from '../../src/tools/local/media.js';
@@ -123,4 +124,57 @@ it('samples the requested modalities and replays timestamped images without nati
   expect(replay).not.toContain('ZGVm');
   expect(plain.messages[1]?.media?.[0]).not.toHaveProperty('audio');
   expect(result.media?.[0]).toHaveProperty('audio');
+});
+
+it('keeps later cell samples aligned when replay omits an earlier recording and strips a soundtrack', async () => {
+  const observations = ['first', 'second'].map((id) => ({
+    id,
+    type: 'tool_result' as const,
+    source: { callId: id, toolName: id === 'first' ? 'audio_read' : 'view_video', input: {} },
+    outcome: 'completed' as const,
+    result: { content: id }
+  }));
+  const messages = [
+    {
+      role: 'tool' as const,
+      name: 'run_code_wait',
+      callId: 'batch',
+      content: '[]',
+      observations,
+      media: [
+        { type: 'audio' as const, audio, observationId: 'first' },
+        {
+          type: 'video_segment' as const,
+          startSeconds: 3,
+          endSeconds: 4,
+          frames: [frame],
+          audio,
+          observationId: 'second'
+        }
+      ]
+    }
+  ];
+  const projection = new ResourceInputProjection(
+    false,
+    { readResource: async () => undefined },
+    's',
+    messages,
+    { localVideo: true, video: false, audio: false }
+  );
+  const prepared = await projection.prepare({ messages, tools: [], system: '' });
+  const wire = JSON.stringify(
+    anthropicMessages([
+      {
+        role: 'tool_call',
+        name: 'run_code_wait',
+        callId: 'batch',
+        arguments: { cellId: 'c_123456789012' },
+        content: ''
+      },
+      ...projectModelRequest(prepared).messages
+    ])
+  );
+  expect(wire).toMatch(/Audio omitted.*second.*Sample at 3.5s.*YWJj/);
+  expect(wire).not.toContain('ZGVm');
+  expect(messages[0]!.media[1]).toHaveProperty('audio');
 });
