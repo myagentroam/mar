@@ -238,12 +238,11 @@ function pageFixture() {
       workspaceTarget: { nodeId: 'node', workspaceId: 'one' },
       openSession: vi.fn(),
       workspaceTabs: tabs,
+      strip: { directory: 'nodes', tabs, activeId: 'one' },
       activeWorkspaceTabId: 'one',
       workspaceStartupStatus: 'ready' as 'loading' | 'failed' | 'ready',
       workspaceSelectionLoading: false,
-      workspaceTabNodeLabel: () => 'Node',
-      moveWorkspaceTab: vi.fn(),
-      pinWorkspaceTab: vi.fn()
+      workspaceTabNodeLabel: () => 'Node'
     }),
     resources: shallowReactive({
       workspaceHost: { connected: false },
@@ -721,8 +720,14 @@ describe('Workbench surface composition behavior', () => {
         .filter((node) => String(node.props.class).split(/\s+/u).includes('change-entry'));
     try {
       await nextTick();
-      expect(rows()).toHaveLength(200);
+      expect(rows()).toHaveLength(100);
       expect(intersection).toBeDefined();
+      intersection!(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver
+      );
+      await nextTick();
+      expect(rows()).toHaveLength(200);
       const oldIntersection = intersection!;
       page.selection.workspaceTarget = { nodeId: 'node', workspaceId: 'two' };
       await nextTick();

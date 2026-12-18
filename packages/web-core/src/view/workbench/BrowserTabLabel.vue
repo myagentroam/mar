@@ -3,7 +3,12 @@ import { onBeforeUnmount, onMounted, ref } from 'vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 
-defineProps<{ label: string; loading: boolean; icon?: string | undefined }>();
+defineProps<{
+  label: string;
+  loading: boolean;
+  icon?: string | undefined;
+  imageUrl?: string | undefined;
+}>();
 const clip = ref<HTMLElement>();
 const text = ref<HTMLElement>();
 const overflowing = ref(false);
@@ -25,6 +30,7 @@ onBeforeUnmount(() => observer?.disconnect());
   <span class="browser-tab-label">
     <span class="browser-tab-icon" aria-hidden="true">
       <MarBusyIndicator v-if="loading" />
+      <img v-else-if="imageUrl" :src="imageUrl" alt="" />
       <img v-else-if="icon" :src="`data:image/png;base64,${icon}`" alt="" />
       <MarIcon v-else name="web" />
     </span>

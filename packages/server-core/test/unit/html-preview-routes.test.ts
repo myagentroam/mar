@@ -147,7 +147,8 @@ describe('Executable HTML preview', () => {
       const html = await app.inject({ method: 'GET', url: url.pathname });
       expect(html.statusCode).toBe(200);
       expect(html.headers['content-type']).toContain('text/html');
-      expect(html.headers['content-security-policy']).toContain('sandbox allow-scripts');
+      expect(html.headers['content-security-policy']).toContain('sandbox;');
+      expect(html.headers['content-security-policy']).not.toContain('allow-same-origin');
       expect(html.body).toContain('type="module"');
       relayBusy = true;
       const busy = await app.inject({ url: url.pathname });
@@ -190,6 +191,15 @@ describe('Executable HTML preview', () => {
         payload: { nodeId: 'node', workspaceId: 'workspace', path: 'pages/demo/index.html' }
       });
       expect(separate.statusCode).toBe(200);
+      const resource = new URL(separate.json().url as string).pathname;
+      const cors = async (origin: string, url = resource) =>
+        (await app.inject({ url, headers: { host: 'preview.example.test', origin } })).headers[
+          'access-control-allow-origin'
+        ];
+      expect(await cors('http://localhost')).toBe('http://localhost');
+      expect(await cors('https://other.invalid')).toBeUndefined();
+      expect(await cors('null')).toBeUndefined();
+      expect(await cors('null', resource.replace('index.html', 'js/app.mjs'))).toBe('null');
       expect(
         (
           await app.inject({

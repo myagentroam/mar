@@ -338,7 +338,6 @@ onBeforeUnmount(() => {
       :view="navigation.view.value"
       :navigation-items="[
         { id: 'nodes', label: translate('navigation.nodes') },
-        { id: 'conversations', label: translate('navigation.conversations') },
         { id: 'automations', label: translate('generated.automation.panelTitle') },
         { id: 'management', label: translate('navigation.management') },
         { id: 'settings', label: translate('navigation.settings') }

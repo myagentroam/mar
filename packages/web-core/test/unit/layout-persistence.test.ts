@@ -111,14 +111,14 @@ describe('Public Workbench Layout Persistence', () => {
   it('restores pins beyond the normal quota and rejects malformed pin flags', () => {
     const f = fixture();
     const first = f.options.workspaceTabs.value[0]!;
-    const pin = { ...first, id: 'pinned', pinned: true };
+    const pin = { ...first, id: 'node:pinned', workspaceId: 'pinned', pinned: true };
     f.local.setItem(
       'mar.workbench.tabs.v1',
       JSON.stringify([
         first,
-        { ...first, id: 'extra' },
+        { ...first, id: 'node:extra', workspaceId: 'extra' },
         pin,
-        { ...first, id: 'bad-pin', pinned: 'true' }
+        { ...first, id: 'node:bad-pin', workspaceId: 'bad-pin', pinned: 'true' }
       ])
     );
     f.service.restore();
@@ -126,6 +126,33 @@ describe('Public Workbench Layout Persistence', () => {
     f.options.workspaceTabs.value = [pin, first];
     f.service.persist();
     expect(JSON.parse(f.local.getItem('mar.workbench.tabs.v1')!)).toEqual([pin, first]);
+  });
+
+  it('restores pinned conversations and one unpinned draft within the shared quota', () => {
+    const f = fixture();
+    const chat = {
+      nodeId: 'node',
+      conversationId: 'id',
+      id: 'chat/node/id',
+      label: 'Notes',
+      pinned: true,
+      lastActiveAt: 3
+    };
+    const draft = { nodeId: '', conversationId: '', id: 'chat', label: '', lastActiveAt: 4 };
+    f.local.setItem(
+      'mar.workbench.tabs.v1',
+      JSON.stringify([
+        { ...draft, pinned: true },
+        draft,
+        chat,
+        chat,
+        { ...f.options.workspaceTabs.value[0], id: draft.id },
+        { ...f.options.workspaceTabs.value[0], id: chat.id },
+        f.options.workspaceTabs.value[0]
+      ])
+    );
+    f.service.restore();
+    expect(f.options.restoreTabs).toHaveBeenCalledWith([chat, draft]);
   });
 
   it('Writes layout to sessionStorage and tab and native-session selection to localStorage', () => {
@@ -150,7 +177,7 @@ describe('Public Workbench Layout Persistence', () => {
     const first = f.options.workspaceTabs.value[0]!;
     f.local.setItem(
       'mar.workbench.tabs.v1',
-      JSON.stringify([{}, first, { ...first, id: 'second' }])
+      JSON.stringify([{}, first, { ...first, id: 'node:second', workspaceId: 'second' }])
     );
     f.service.restore();
     expect(f.options.restoreTree).toHaveBeenCalledWith([], {}, []);

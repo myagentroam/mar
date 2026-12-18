@@ -266,10 +266,18 @@ export function registerHtmlPreviewRoutes(input: {
           .header('x-content-type-options', 'nosniff')
           .header('accept-ranges', 'bytes')
           .header('content-disposition', 'inline');
+        // The Console reads the granted document; its sandbox has an opaque
+        // origin for module, font and fetch requests. No cookies or API CORS.
+        const origin = request.headers.origin;
+        if (
+          origin &&
+          (origin === publicOrigin || (origin === 'null' && !contentType.startsWith('text/html')))
+        )
+          reply.header('access-control-allow-origin', origin).header('vary', 'Origin');
         if (contentType.startsWith('text/html'))
           reply.header(
             'content-security-policy',
-            "sandbox allow-scripts allow-same-origin; base-uri 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'"
+            "sandbox; base-uri 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'"
           );
         else if (contentType === 'image/svg+xml')
           reply.header('content-security-policy', 'sandbox');

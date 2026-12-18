@@ -1,0 +1,275 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { MarButton } from '@myagentroam/mar-ui/button';
+import HtmlPreviewFrame from './HtmlPreviewFrame.vue';
+import HtmlPreviewToolbar from './HtmlPreviewToolbar.vue';
+import BrowserContextMenu from '../workbench/BrowserContextMenu.vue';
+import { translate as t } from '../../service/locale-preference-service.js';
+import { showMessage } from '../../service/message-feedback-service.js';
+import { isHtmlFile } from '../../util/file-preview.js';
+
+import {
+  htmlPreviewShell,
+  previewLocation,
+  type HtmlPresentation,
+  type HtmlDocumentLoader
+} from './html-preview-document.js';
+const props = defineProps<{
+  path: string;
+  load: HtmlDocumentLoader;
+  standalone?: boolean;
+  hidden?: boolean;
+  errorMessage?: (error: unknown, path: string) => string;
+}>();
+const emit = defineEmits<{ presentation: [value: HtmlPresentation]; close: [] }>();
+const surface = ref<HTMLElement>();
+const fullscreen = typeof document !== 'undefined' && document.fullscreenEnabled;
+const page = shallowRef<{ document: string; icon?: string | undefined }>();
+const loading = ref(false),
+  failure = shallowRef<unknown>();
+const menu = shallowRef<{
+  contextId: number;
+  anchor: DOMRect;
+  text: string;
+  paste: boolean;
+  keyboard: boolean;
+}>();
+const entries = shallowRef([{ path: props.path, hash: '' }]);
+const index = ref(0);
+const current = computed(() => entries.value[index.value]!);
+const history = computed(() => ({
+  back: index.value > 0,
+  forward: index.value + 1 < entries.value.length
+}));
+let task: AbortController | undefined;
+let port: MessagePort | undefined;
+
+function present(title = '') {
+  emit('presentation', {
+    label: title.trim() || current.value.path.split('/').pop()!,
+    loading: loading.value,
+    imageUrl: page.value?.icon
+  });
+}
+// Permission prompts can outlive their menu, even when the frame stays mounted.
+let pendingPaste: number | undefined;
+function dismiss() {
+  menu.value = undefined;
+  pendingPaste = undefined;
+}
+watch(() => props.hidden, dismiss);
+function disconnect() {
+  port?.close();
+  port = undefined;
+  dismiss();
+}
+onBeforeUnmount(() => {
+  task?.abort();
+  disconnect();
+});
+async function reload() {
+  task?.abort();
+  disconnect();
+  const controller = new AbortController();
+  task = controller;
+  loading.value = true;
+  // Drop an unfinished replacement; the frame retains its last loaded page.
+  page.value = undefined;
+  failure.value = undefined;
+  present();
+  try {
+    const next = await props.load(current.value.path, controller.signal);
+    if (!controller.signal.aborted)
+      page.value = { document: htmlPreviewShell(next, current.value.path), icon: next.icon };
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    failure.value = error;
+    loading.value = false;
+    page.value = undefined;
+    present();
+  }
+}
+function activateEntry() {
+  if (current.value.path !== props.path || current.value.hash) move(0);
+}
+defineExpose({ activateEntry });
+function move(next: number) {
+  if (!entries.value[next]) return;
+  dismiss();
+  const previous = current.value.path;
+  index.value = next;
+  if (port && previous === current.value.path) scroll();
+  else void reload();
+}
+function traverse(direction: 'back' | 'forward') {
+  move(index.value + (direction === 'back' ? -1 : 1));
+}
+function scroll() {
+  port?.postMessage({ type: 'scroll', value: current.value.hash });
+}
+function navigate(href: string) {
+  const from = current.value;
+  const destination = previewLocation(from.path, href);
+  if (!destination || !isHtmlFile(destination.path)) return;
+  if (from.path === destination.path && destination.hash === from.hash) return scroll();
+  entries.value = [...entries.value.slice(0, index.value + 1), destination];
+  move(index.value + 1);
+}
+function loaded(element: HTMLIFrameElement) {
+  const child = element.contentWindow?.frames[0];
+  if (!child || !page.value) return;
+  disconnect();
+  const channel = new MessageChannel();
+  port = channel.port1;
+  port.onmessage = ({ data }) => {
+    if (port !== channel.port1 || !data) return;
+    const { type, value } = data;
+    if (type === 'title' && typeof value === 'string') present(value.slice(0, 256));
+    if (type === 'navigate' && typeof value === 'string') void navigate(value);
+    if (type === 'dismiss') dismiss();
+    if (type === 'close' && props.standalone) emit('close');
+    if (
+      type === 'menu' &&
+      !props.hidden &&
+      value &&
+      Number.isSafeInteger(value.contextId) &&
+      Number.isFinite(value.x) &&
+      Number.isFinite(value.y) &&
+      typeof value.text === 'string'
+    ) {
+      pendingPaste = undefined;
+      const box = element.getBoundingClientRect();
+      menu.value = {
+        contextId: value.contextId,
+        anchor: new DOMRect(box.left + value.x, box.top + value.y, 1, 1),
+        text: value.text,
+        paste: value.paste === true,
+        keyboard: value.keyboard === true
+      };
+    }
+  };
+  // Opaque sandbox has no target origin. Transfer only a fresh capability to
+  // this document; never transfer credentials or accept global window messages.
+  child.postMessage('mar-html-preview', '*', [channel.port2]);
+  loading.value = false;
+  present();
+  scroll();
+}
+async function command(action: string) {
+  const context = menu.value;
+  menu.value = undefined;
+  const destination = port;
+  if (!context || !destination) return;
+  if (action === 'back' || action === 'forward') return traverse(action);
+  if (action === 'reload') return reload();
+  try {
+    if (action === 'copy' && context.text) await navigator.clipboard.writeText(context.text);
+    if (action === 'paste' && context.paste) {
+      pendingPaste = context.contextId;
+      const value = await navigator.clipboard.readText();
+      if (port !== destination || pendingPaste !== context.contextId) return;
+      pendingPaste = undefined;
+      destination.postMessage({ type: 'paste', contextId: context.contextId, value });
+    }
+  } catch {
+    showMessage(
+      t(action === 'copy' ? 'browser.copyFailed' : 'browser.contextPasteFailed'),
+      'error'
+    );
+  }
+}
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await surface.value?.requestFullscreen();
+  } catch {
+    showMessage(t('browser.fullscreenUnavailable'), 'warning');
+  }
+}
+void reload();
+</script>
+<template>
+  <section ref="surface" class="html-browser" :class="{ standalone: standalone }">
+    <HtmlPreviewToolbar
+      :path="current.path"
+      :history="history"
+      :loading="loading"
+      @traverse="traverse"
+      @reload="reload"
+    >
+      <slot :path="current.path" />
+      <MarButton
+        v-if="fullscreen"
+        class="mar-icon-action"
+        text
+        circle
+        icon="fullscreen"
+        :aria-label="t('browser.fullscreen')"
+        v-tooltip="t('browser.fullscreen')"
+        @click="toggleFullscreen"
+      />
+    </HtmlPreviewToolbar>
+    <p
+      v-if="failure"
+      role="alert"
+      class="html-browser-error"
+      :class="{ 'standalone-error': standalone }"
+    >
+      {{ errorMessage ? errorMessage(failure, current.path) : t('browser.previewUnavailable') }}
+    </p>
+    <HtmlPreviewFrame
+      v-else
+      :inline="page"
+      :loading="loading"
+      :title="current.path"
+      @load="loaded"
+    />
+    <BrowserContextMenu
+      v-if="menu"
+      :key="menu.contextId"
+      show-icons
+      :options="{ copy: !!menu.text, paste: menu.paste }"
+      :anchor="menu.anchor"
+      :keyboard="menu.keyboard"
+      :can-open-tab="false"
+      :can-go-back="history.back"
+      :can-go-forward="history.forward"
+      @command="command"
+      @close="menu = undefined"
+    />
+  </section>
+</template>
+<style scoped>
+.html-browser {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--mar-ui-bg-panel);
+}
+.standalone {
+  align-self: stretch;
+  background: white;
+}
+.standalone :deep(header) {
+  background: #f6f8fa;
+  color: #57606a;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid #d0d7de;
+}
+.standalone :deep(.mar-icon-action) {
+  color: var(--mar-text-secondary);
+}
+.standalone :deep(.html-browser-file-name) {
+  color: inherit;
+}
+.standalone :deep(.html-preview-body) {
+  background: white;
+}
+[role='alert'] {
+  margin: 0.5rem;
+  white-space: pre-wrap;
+  color: var(--mar-color-warning-text);
+}
+</style>

@@ -42,7 +42,7 @@ for (const theme of ['dark', 'daylight']) {
         return;
       }
       const work = rail.getByRole('button', { name: 'Work', exact: true });
-      const chat = rail.getByRole('button', { name: 'Chat', exact: true });
+      const chat = rail.getByRole('button', { name: 'Settings', exact: true });
       const colors = (button: Locator) =>
         button.evaluate((element) => {
           const { backgroundColor, color } = getComputedStyle(element);
@@ -270,9 +270,14 @@ for (const layout of ['desktop', 'mobile']) {
         ? selectMobileMode(page, 'Settings')
         : rail.getByRole('button', { name: 'Settings', exact: true }).click();
     const sidebar = page.locator('.workspace-tree');
-    const scrollTop = () => sidebar.evaluate((element) => element.scrollTop);
+    const scrollTop = () =>
+      sidebar.evaluate((element) =>
+        element.querySelector<HTMLElement>('.work-tree-scroll')?.offsetHeight
+          ? element.querySelector('.work-tree-scroll')!.scrollTop
+          : element.scrollTop
+      );
     const scrollToBottom = () =>
-      sidebar.evaluate((element) => {
+      sidebar.locator('.work-tree-scroll').evaluate((element) => {
         element.scrollTop = element.scrollHeight;
         return element.scrollTop;
       });
@@ -307,7 +312,7 @@ for (const layout of ['desktop', 'mobile']) {
     await expect.poll(scrollTop).toBe(settingsOffset);
 
     if (mobile) await settings();
-    else await rail.getByRole('button', { name: 'Chat', exact: true }).click();
+    else await page.getByRole('button', { name: 'Toggle resource sidebar' }).click();
     await expect(sidebar).toBeHidden();
     await settings();
     await expect(sidebar).toBeVisible();
@@ -651,10 +656,10 @@ for (const theme of ['daylight', 'dark']) {
     await page.goto(
       `${fixture.url}conversation-entry.html?existing&workspace-page&watch-events&theme=${theme}`
     );
-    const history = page.getByRole('complementary', { name: 'Chats', exact: true });
+    const history = page.getByRole('region', { name: 'Chats', exact: true });
     await expect(history).toBeVisible();
-    expect(await sidebarGeometry(history)).toEqual(geometry);
-    const header = (await history.locator('.history-header').boundingBox())!;
+    expect(await sidebarGeometry(page.locator('.mar-workbench-sidebar'))).toEqual(geometry);
+    const header = (await history.locator('.history-controls').boundingBox())!;
     expect(header.y).toBeCloseTo(geometry.top, 1);
     const expectHistoryTitles = async () => {
       const { primary, secondary, muted, selection, fontSize } = await history.evaluate(
@@ -913,7 +918,9 @@ for (const theme of ['daylight', 'dark']) {
 
     for (const path of ['mar-main', 'mar-main/.git', 'mar-main/.git/hooks'])
       await files.getByRole('button', { name: 'Expand folder “' + path + '”' }).click();
-    const refreshFiles = files.getByRole('button', { name: 'Refresh files', exact: true });
+    const refreshFiles = page
+      .locator('#conversation-aside')
+      .getByRole('button', { name: 'Refresh files', exact: true });
     expect(refreshes).toBe(0);
     await files.getByRole('button', { name: 'Expand folder “assets-old”' }).click();
     await refreshFiles.click();

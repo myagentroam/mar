@@ -93,7 +93,7 @@ export function createWorkbenchEntityController(options: {
   async function deleteNode(node: NodeSummary): Promise<void> {
     if (!(await options.actions.deleteNode(node))) return;
     options.removeNode(node.id);
-    options.tabs.removeWhere((tab) => tab.nodeId === node.id);
+    options.tabs.collection.removeWhere((tab) => tab.nodeId === node.id);
     options.discardNodeCaches(node.id);
     options.tree.removeNode(node.id);
     if (options.workspaceTarget.value?.nodeId === node.id) {

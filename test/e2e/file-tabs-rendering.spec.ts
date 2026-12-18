@@ -260,7 +260,7 @@ test('HTML preview waits for a pending save without handing off the editor', asy
     }
     await page.getByRole('button', { name: 'Reload' }).click();
     await expect(
-      page.frameLocator('iframe[title="index.html"]').getByText('Recovered')
+      page.frameLocator('iframe[title="index.html"]').frameLocator('iframe').getByText('Recovered')
     ).toBeVisible();
     await expect(failure).toHaveCount(0);
     expect(grants).toBe(2);
@@ -365,7 +365,10 @@ for (const width of [1280, 390]) {
       await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
       // Unload protection belongs to the page controller and is covered by its composition tests.
       await expect(
-        page.frameLocator('iframe[title="index.html"]').getByText('saved disk')
+        page
+          .frameLocator('iframe[title="index.html"]')
+          .frameLocator('iframe')
+          .getByText('saved disk')
       ).toBeVisible();
       expect(
         await page

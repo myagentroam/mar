@@ -58,7 +58,7 @@ export function createConversationDirectoryService(options: {
   // restore the same version. A confirmed local delete cannot be restored.
   const removed = new Map<string, { version: number; revision: number }>();
   // Only buffer activity while a conversation has no directory entry.
-  const pendingActivity = new Map<string, ConversationActivity>();
+  const pendingActivity = reactive(new Map<string, ConversationActivity>());
   const rangeRevision = ref(0);
   let session = 0;
   const binding = ref<PersonalAgentBindingState>();
@@ -246,7 +246,9 @@ export function createConversationDirectoryService(options: {
     const moved = previous !== undefined && previous.projectId !== item.projectId;
     if (moved) invalidateRange(scopeForProject(previous.projectId));
     const orderChanged = previous
-      ? moved || previous.pinnedAt !== item.pinnedAt
+      ? moved ||
+        previous.pinnedAt !== item.pinnedAt ||
+        (item.pinnedAt === null && previous.lastActivityAt !== item.lastActivityAt)
       : source === 'change';
     if (source !== 'page' && orderChanged) invalidateRange(scopeForProject(item.projectId));
     return true;
@@ -654,6 +656,11 @@ export function createConversationDirectoryService(options: {
     loadLatestConversation,
     locateConversation,
     applyDirectoryMessage,
+    conversationRunning(nodeId: string, id: string) {
+      const activity =
+        findConversation(nodeId, id)?.activity ?? pendingActivity.get(targetKey(nodeId, id));
+      return !!activity && conversationHasActiveRun({ activity });
+    },
     conversationHasActiveRun,
     readRevision: () => readClock,
     upsertDirectoryItem: applyDirectoryItem,

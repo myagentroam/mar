@@ -21,8 +21,8 @@ export function createWorkbenchPageShortcuts(
         ) !== null &&
           !consoleKeyboardShortcutService.isWithin('pane', target)));
     return (
-      options.view.value === 'nodes' &&
-      options.workspaceStartupReady.value &&
+      (options.view.value === 'conversations' ||
+        (options.view.value === 'nodes' && options.workspaceStartupReady.value)) &&
       !quickOpenFileVisible.value &&
       !blocked
     );
@@ -54,6 +54,7 @@ export function createWorkbenchPageShortcuts(
     workspaceBinding('workspace.newSession', workspaceKeys.newSession, (event) => {
       if (
         event.repeat ||
+        options.view.value !== 'nodes' ||
         !options.nodeReady.value ||
         options.workspaceTarget.value?.workspaceId === undefined
       )

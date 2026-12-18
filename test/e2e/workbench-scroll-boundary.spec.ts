@@ -103,46 +103,35 @@ for (const { width, theme } of [
         clip: { x: 0, y: 0, width, height: 100 }
       });
       await work.click();
-      await expect(page.getByRole('menuitemradio')).toHaveText([
-        '工作',
-        '对话',
-        '自动化',
-        '管理',
-        '设置'
-      ]);
+      await expect(page.getByRole('menuitemradio')).toHaveText(['工作', '自动化', '管理', '设置']);
       await page.screenshot({
         path: testInfo.outputPath('mode-' + theme + '.png'),
         animations: 'disabled',
         clip: { x: 0, y: 0, width, height: 402 }
       });
-      await page.getByRole('menuitemradio', { name: '对话' }).click();
-      await expect(work).toHaveText('对话');
-      await expect(rail.locator('.conversation-mobile-files-button')).toHaveCount(0);
-      const header = page.locator('.workbench-header');
-      const files = header.getByRole('button', { name: '文件', exact: true });
-      await expect(files).toBeVisible();
-      const left = (await header.locator('.workbench-tree-toggle').boundingBox())!;
-      expect(await files.boundingBox()).toEqual({ ...left, x: width - left.x - left.width });
+      await page.getByRole('menuitemradio', { name: '工作' }).click();
+      await page.getByRole('radio', { name: '对话', exact: true }).check();
+      await expect(work).toHaveText('工作');
+      await page.getByRole('button', { name: '新建对话', exact: true }).first().click();
+      const files = page.locator('.chat-main-title [aria-controls="conversation-aside"]');
+      await expect(files).toBeInViewport();
       await page.screenshot({
         path: testInfo.outputPath('chat-' + theme + '.png'),
         animations: 'disabled',
-        clip: { x: 0, y: 0, width, height: 100 }
+        clip: { x: 0, y: 0, width, height: 150 }
       });
       await files.click();
       await expect(files).toHaveAttribute('aria-expanded', 'true');
-      await expect(page.locator('.conversation-files.mobile-open')).toBeVisible();
+      await expect(page.locator('#conversation-aside')).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(files).toHaveAttribute('aria-expanded', 'false');
-      await work.click();
-      await page.getByRole('menuitemradio', { name: '工作' }).click();
       expect(Math.abs(inboxBox.y - workBox.y)).toBeLessThanOrEqual(1);
     } else {
       const automationBox = (await automation.boundingBox())!;
       await expect(dividers).toHaveCount(1);
       const line = (await dividers.boundingBox())!;
-      const conversationsBox = (await conversations.boundingBox())!;
-      expect(workBox.y).toBeLessThan(conversationsBox.y);
-      expect(conversationsBox.y).toBeLessThan(automationBox.y);
+      await expect(conversations).toHaveCount(0);
+      expect(workBox.y).toBeLessThan(automationBox.y);
       expect(line.height).toBe(1);
       expect(line.width).toBeLessThan(inboxBox.width);
       expect(line.x + line.width / 2).toBeCloseTo(inboxBox.x + inboxBox.width / 2, 0);
@@ -174,22 +163,23 @@ test('Chat resizes the shared desktop sidebar by dragging and keyboard', async (
   );
   await page.setViewportSize({ width: 1440, height: 800 });
   await page.goto(fixture.url + 'new-session-group.html');
-  await page.locator('.activity-rail').getByRole('button', { name: '对话', exact: true }).click();
+  await page.getByRole('radio', { name: '对话', exact: true }).check();
   const history = page.locator('#conversation-pane-history');
   const handle = page.locator('.workbench-sidebar-resize');
-  await expect(handle).toHaveAttribute('aria-controls', 'conversation-pane-history');
-  const before = (await history.boundingBox())!;
+  await expect(handle).toHaveAttribute('aria-controls', 'workbench-secondary-sidebar');
+  await expect(history).toBeVisible();
+  const before = (await page.locator('#workbench-secondary-sidebar').boundingBox())!;
   const grip = (await handle.boundingBox())!;
   await page.mouse.move(grip.x + grip.width / 2, grip.y + 100);
   await page.mouse.down();
   await page.mouse.move(grip.x + grip.width / 2 + 42, grip.y + 100, { steps: 5 });
   await expect
-    .poll(async () => (await history.boundingBox())?.width)
+    .poll(async () => (await page.locator('#workbench-secondary-sidebar').boundingBox())?.width)
     .toBeCloseTo(before.width + 42, 0);
   await page.mouse.up();
   await handle.press('ArrowLeft');
   await expect
-    .poll(async () => (await history.boundingBox())?.width)
+    .poll(async () => (await page.locator('#workbench-secondary-sidebar').boundingBox())?.width)
     .toBeCloseTo(before.width + 32, 0);
   const toggle = page.locator('.workbench-header .workbench-tree-toggle');
   await toggle.click();
@@ -217,14 +207,16 @@ test('Workbench restores the last mode per account across mobile and desktop', a
   await page.goto(home);
   await expect(brand).toHaveText('工作');
   await brand.click();
-  await page.getByRole('menuitemradio', { name: '对话' }).click();
-  await expect(brand).toHaveText('对话');
+  await page.getByRole('menuitemradio', { name: '工作' }).click();
+  await page.getByRole('radio', { name: '对话' }).check();
+  await page.getByRole('button', { name: '新建对话', exact: true }).first().click();
+  await expect(brand).toHaveText('工作');
   await brand.click();
   await page.getByRole('menuitemradio', { name: '设置' }).click();
   await expect(page).toHaveURL(/view=settings/);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(home);
-  await expect(rail.getByRole('button', { name: '对话', exact: true })).toHaveAttribute(
+  await expect(rail.getByRole('button', { name: '工作', exact: true })).toHaveAttribute(
     'aria-current',
     'page'
   );
@@ -235,7 +227,7 @@ test('Workbench restores the last mode per account across mobile and desktop', a
   userId = 1;
   await page.goto(home);
   await expect(page).toHaveURL(/view=conversations/);
-  await work.click();
+  await page.locator('[data-tab-id=chat] .tab-close').click();
   await expect(page).toHaveURL(home);
   await page.setViewportSize({ width: 390, height: 700 });
   await page.goto(home);
@@ -258,18 +250,21 @@ test('Returning from Settings records the latest mode across two tabs', async ({
   const button = (tab: Page, name: string) =>
     tab.locator('.activity-rail').getByRole('button', { name, exact: true });
   await page.goto(home);
-  await button(page, '对话').click();
+  await page.getByRole('radio', { name: '对话' }).check();
+  await page.getByRole('button', { name: '新建对话', exact: true }).first().click();
   await expect(page).toHaveURL(/view=conversations/);
   await other.goto(home);
   await expect(other).toHaveURL(/view=conversations/);
   await button(page, '设置').click();
   await expect(page).toHaveURL(/view=settings/);
-  await button(other, '工作').click();
+  await other.locator('[data-tab-id=chat] .tab-close').click();
   await expect(other).toHaveURL(home);
-  await button(page, '对话').click();
+  await button(page, '工作').click();
+  await page.locator('[data-tab-id=chat] [role=tab]').click();
   await expect(page).toHaveURL(/view=conversations/);
   await other.reload();
-  await expect(button(other, '对话')).toHaveAttribute('aria-current', 'page');
+  await expect(other.getByRole('radio', { name: '对话' })).toBeChecked();
+  await expect(button(other, '工作')).toHaveAttribute('aria-current', 'page');
 });
 
 test('Workbench mobile navigation reaches Settings without horizontal scrolling', async ({

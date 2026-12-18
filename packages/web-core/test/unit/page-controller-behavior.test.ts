@@ -586,11 +586,12 @@ describe('Workbench controller composition behavior', () => {
     expect(page.conversation.restoringConversationRoute).toBe(false);
   });
 
-  it('does not queue a hidden mobile Work drawer during startup or failure', async () => {
+  it('keeps the Chat directory accessible when Workspace startup is blocked', async () => {
     const { page } = controller();
     page.layout.mobileViewport = true;
     page.application.selectNavigation('nodes');
-    expect(page.layout.mobileSidebarOpen).toBe(false);
+    expect(page.layout.mobileSidebarOpen).toBe(true);
+    page.layout.closeMobileSidebar();
 
     vi.mocked(fetch).mockImplementation(async (path) =>
       path === '/api/nodes'
@@ -600,7 +601,8 @@ describe('Workbench controller composition behavior', () => {
     await captured.authenticated!();
     expect(page.selection.workspaceStartupStatus).toBe('failed');
     page.application.selectNavigation('nodes');
-    expect(page.layout.mobileSidebarOpen).toBe(false);
+    expect(page.layout.mobileSidebarOpen).toBe(true);
+    page.layout.closeMobileSidebar();
 
     vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ nodes: [] })));
     page.selection.retryWorkspaceStartup();
@@ -1211,7 +1213,7 @@ describe('Workbench controller composition behavior', () => {
           expect(page.selection.workspaceTabs).toHaveLength(0);
         } else {
           expect(page.selection.workspaceTabs).toHaveLength(1);
-          page.selection.closeWorkspaceTab(page.selection.workspaceTabs[0]!);
+          page.selection.strip.close(page.selection.workspaceTabs[0]!);
           await flushComponent();
         }
         storage.setItem.mockClear();
@@ -1401,7 +1403,7 @@ describe('Workbench controller composition behavior', () => {
       try {
         await vi.waitFor(() => expect(writes).toBe(1));
         if (closed) {
-          page.selection.closeWorkspaceTab(
+          page.selection.strip.close(
             page.selection.workspaceTabs.find((tab) => tab.workspaceId === workspace.id)!
           );
           await flushComponent();
@@ -1413,7 +1415,7 @@ describe('Workbench controller composition behavior', () => {
           expect(page.selection.workspaceTabs.some((tab) => tab.workspaceId === workspace.id)).toBe(
             true
           );
-          page.selection.closeWorkspaceTab(
+          page.selection.strip.close(
             page.selection.workspaceTabs.find((tab) => tab.workspaceId === workspace.id)!
           );
         }
@@ -1486,7 +1488,7 @@ describe('Workbench controller composition behavior', () => {
     captured.setTarget!(b);
     await nextTick();
     const first = owner.forTarget(a);
-    page.selection.closeWorkspaceTab(
+    page.selection.strip.close(
       page.selection.workspaceTabs.find((tab) => tab.workspaceId === 'a')!
     );
     expect(owner.forTarget(a)).not.toBe(first);
@@ -3673,7 +3675,7 @@ describe('Workbench controller composition behavior', () => {
     });
     for (const workspace of workspaces) {
       captured.tabs!.remember(node.id, node, workspace);
-      await page.selection.activateWorkspaceTab(
+      await page.selection.strip.activate(
         page.selection.workspaceTabs.find((tab) => tab.workspaceId === workspace.id)!
       );
       await page.sessionList.refreshWorkspaceSessions();
@@ -3682,7 +3684,7 @@ describe('Workbench controller composition behavior', () => {
       ]);
     }
     holdRegistration = true;
-    const switching = page.selection.activateWorkspaceTab(
+    const switching = page.selection.strip.activate(
       page.selection.workspaceTabs.find((tab) => tab.workspaceId === 'workspace-a')!
     );
     await flushComponent();
@@ -3733,13 +3735,13 @@ describe('Workbench controller composition behavior', () => {
       expect(page.layout.mobileSidebarOpen).toBe(false);
     }
     page.application.selectNavigation('conversations');
-    expect(page.conversation.conversationMobileHistoryOpen).toBe(false);
+    expect(page.layout.mobileSidebarOpen).toBe(false);
     page.application.selectNavigation('conversations');
-    expect(page.conversation.conversationMobileHistoryOpen).toBe(true);
+    expect(page.layout.mobileSidebarOpen).toBe(true);
     page.application.selectNavigation('conversations');
-    expect(page.conversation.conversationMobileHistoryOpen).toBe(false);
+    expect(page.layout.mobileSidebarOpen).toBe(false);
     page.application.selectNavigation('conversations');
-    expect(page.conversation.conversationMobileHistoryOpen).toBe(true);
+    expect(page.layout.mobileSidebarOpen).toBe(true);
   });
 
   it.each(['nodes', 'conversations'] as const)(
@@ -3753,17 +3755,15 @@ describe('Workbench controller composition behavior', () => {
       page.application.selectNavigation(view);
       expect(page.application.view).toBe(view);
       expect(page.layout.mobileSidebarOpen).toBe(false);
-      expect(page.conversation.conversationMobileHistoryOpen).toBe(false);
       expect(page.layout.mobileUtilityPanel).toBeUndefined();
       expect(page.layout.mobileWorkspaceSurface).toBe('conversation');
 
       page.application.selectNavigation(view);
-      expect(page.layout.mobileSidebarOpen).toBe(view === 'nodes');
-      expect(page.conversation.conversationMobileHistoryOpen).toBe(view === 'conversations');
+      expect(page.layout.mobileSidebarOpen).toBe(true);
+      expect(page.layout.mobileUtilityPanel).toBeUndefined();
       page.layout.selectMobileUtilityPanel('activity');
       page.application.selectNavigation(view === 'nodes' ? 'conversations' : 'nodes');
       expect(page.layout.mobileSidebarOpen).toBe(false);
-      expect(page.conversation.conversationMobileHistoryOpen).toBe(false);
       expect(page.layout.mobileUtilityPanel).toBeUndefined();
     }
   );
@@ -3773,13 +3773,13 @@ describe('Workbench controller composition behavior', () => {
     page.layout.mobileViewport = true;
     page.application.selectNavigation('conversations');
     page.application.selectNavigation('conversations');
-    expect(page.conversation.conversationMobileHistoryOpen).toBe(true);
+    expect(page.layout.mobileSidebarOpen).toBe(true);
     page.layout.selectMobileUtilityPanel('activity');
-    expect(page.conversation.conversationMobileHistoryOpen).toBe(false);
+    expect(page.layout.mobileSidebarOpen).toBe(true);
     expect(page.layout.mobileUtilityPanel).toBe('activity');
     page.application.selectNavigation('conversations');
     expect(page.layout.mobileUtilityPanel).toBeUndefined();
-    expect(page.conversation.conversationMobileHistoryOpen).toBe(true);
+    expect(page.layout.mobileSidebarOpen).toBe(true);
     page.layout.selectMobileUtilityPanel('activity');
     page.application.selectNavigation('settings');
     expect(page.layout.mobileUtilityPanel).toBeUndefined();

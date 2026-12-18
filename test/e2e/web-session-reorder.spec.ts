@@ -11,6 +11,7 @@ import {
   mockConsoleApi
 } from './support/web-console-api.js';
 
+import { makeConversationDirectoryPage } from './support/conversation-directory-fixture.js';
 async function observeMoves(page: Page, pauseNewMoves = false): Promise<void> {
   await page.addInitScript((pauseNewMoves) => {
     const moves: { title: string; transform: string; cancelled: boolean }[] = [];
@@ -267,7 +268,7 @@ test('Workspace snapshots and repeated searches keep loaded rows mounted and pre
   }
 });
 
-test('Hosted session activity moves keyed history cards and filtering stays static', async ({
+test('Hosted session activity follows Server order and filtering stays static', async ({
   page
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -312,9 +313,16 @@ test('Hosted session activity moves keyed history cards and filtering stays stat
     lastActivityAt: 200,
     updatedAt: 200
   };
-  await page.route(/\/api\/conversations\?limit=20$/, (route) =>
-    json(route, { items: [first, second], nextCursor: null })
-  );
+  const updated = { ...first, directoryVersion: 2, updatedAt: 300, lastActivityAt: 300 };
+  let refresh = false;
+  const gate = Promise.withResolvers<void>();
+  await page.route(/\/api\/conversations\?/, async (route) => {
+    if (refresh) await gate.promise;
+    return json(
+      route,
+      makeConversationDirectoryPage(refresh ? [updated, second] : [second, first])
+    );
+  });
   await page.route('**/api/conversation-templates', (route) =>
     json(route, { templates: [template] })
   );
@@ -340,35 +348,33 @@ test('Hosted session activity moves keyed history cards and filtering stays stat
   });
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await page.getByRole('radio', { name: '对话', exact: true }).check();
   const history = page.getByRole('region', { name: '对话历史列表' });
-  const list = history.locator('.history-list');
-  const titles = history.getByRole('button', { name: /hosted session/u });
+
+  const titles = history.getByRole('button', { name: /hosted session$/u });
   const orderedTitles = () =>
     titles.evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label')));
   await expect.poll(orderedTitles).toEqual(['Earlier hosted session', 'Active hosted session']);
   const activeRow = history.getByRole('button', { name: 'Active hosted session', exact: true });
   await activeRow.click();
   await expect(activeRow).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.conversation-main textarea')).toBeVisible();
   expect(await moves(page)).toEqual([]);
+  refresh = true;
   await emitMockConversationEvent(page, {
     conversationId: first.id,
     kind: 'conversation',
-    conversation: { ...first, updatedAt: 300, lastActivityAt: 300 }
+    conversation: updated
   });
-  await expect.poll(orderedTitles).toEqual(['Active hosted session', 'Earlier hosted session']);
-  await expect.poll(async () => (await moves(page)).length).toBe(2);
+  await expect(activeRow.locator('time')).toHaveAttribute('datetime', new Date(300).toISOString());
+  await renderFrames(page);
+  expect(await orderedTitles()).toEqual(['Earlier hosted session', 'Active hosted session']);
   await expect(activeRow).toHaveAttribute('aria-current', 'page');
-  await expect
-    .poll(() =>
-      list.evaluate((element) =>
-        element.getAnimations({ subtree: true }).map((animation) => animation.playState)
-      )
-    )
-    .toEqual(['paused', 'paused']);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await moves(page)).toEqual([]);
+  gate.resolve();
+  await expect.poll(orderedTitles).toEqual(['Active hosted session', 'Earlier hosted session']);
+  await expect(activeRow).toHaveAttribute('aria-current', 'page');
   await finishMoves(page);
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.locator('.history-search-row input').fill('Earlier');
   await expect.poll(orderedTitles).toEqual(['Earlier hosted session']);
   await renderFrames(page);

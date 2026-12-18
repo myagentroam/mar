@@ -849,7 +849,7 @@ test('Standalone rendered HTML supports content shortcuts and mobile Back to clo
     route.fulfill({
       contentType: 'text/html',
       body: `<input aria-label="Preview input">
-          <div class="mar-ui-dialog-overlay[open]"><input aria-label="Nested input"></div>
+          <div class="mar-ui-dialog-overlay" open><input aria-label="Nested input"></div>
           <script>document.addEventListener('keydown', (event) => {
             if (event.key === 'Escape') event.target.closest('.mar-ui-dialog-overlay[open]')?.remove();
           });</script>`
@@ -865,11 +865,13 @@ test('Standalone rendered HTML supports content shortcuts and mobile Back to clo
     );
     const input = popup
       .frameLocator('.html-preview-frame')
+      .frameLocator('iframe')
       .getByRole('textbox', { name: 'Preview input' });
     await expect(input).toBeVisible();
     if (shortcut === 'Escape') {
       const nested = popup
         .frameLocator('.html-preview-frame')
+        .frameLocator('iframe')
         .getByRole('textbox', { name: 'Nested input' });
       await nested.press('Escape');
       await expect(nested).toHaveCount(0);

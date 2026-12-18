@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { reactive, ref } from 'vue';
 import { unusedConversationFileDownloads } from '../support/conversation-file-downloads.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation, ConversationSummary } from '@myagentroam/protocol';
@@ -199,16 +199,35 @@ async function fixture(hasUnread = false, failedRead?: 'projects' | 'ungrouped')
     markRead: vi.fn(),
     coordinator: () => coordinator
   });
-  const select = vi.fn(selection.select);
+  const strip = reactive({
+    tabs: [],
+    draft: false,
+    startDraft() {
+      this.draft = true;
+    },
+    newChat() {
+      this.draft = true;
+      selection.clear();
+    },
+    capturePromotion: () => () => {
+      strip.draft = false;
+    }
+  });
+  const select = vi.fn((item: Parameters<typeof selection.select>[0]) => {
+    strip.draft = false;
+    return selection.select(item);
+  });
   const view = renderComponent(ConversationWorkspace, {
     workspace,
     request,
     selectConversation: select,
-    clearConversation: selection.clear,
     connected: true,
     mobileViewport: false,
     mobileHistoryOpen: false,
-    sidebarCollapsed: false,
+    active: true,
+    directoryOpen: true,
+    strip,
+    asideWidth: () => 320,
     restoringRoute: false,
     conversationUnreadKind: () => (hasUnread ? 'unread' : undefined)
   });

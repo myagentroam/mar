@@ -1,13 +1,13 @@
 ---
 title: Continue on Mobile
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-18
 ---
 
 # Continue on Mobile
 
-Tap the logo in the upper left to choose **Work**, **Chat**, **Automations**, **Admin**, or **Settings**. A check mark identifies the current page. Switching to **Work** or **Chat** restores your previous content without opening a drawer. To browse Nodes and Workspaces, tap **Expand sidebar** to the left of the Workspace tabs. If no Workspace is selected, the button is next to the **Work** heading. The same button next to the page title opens chat history in **Chat** or the category menu in **Automations**, **Admin**, and **Settings**.
+Tap the logo and choose **Work**, **Automations**, **Admin**, or **Settings**. In **Work**, tap **Expand sidebar** on the left of the tab bar or next to the Work heading. Choose **Workspace** or **Chat** above the search field. Switching directories keeps the current tab open. Select an item to close the drawer and open it. Other pages use the same button for their category menu.
 
-**Sessions & notifications** and **Notes** sit next to the logo. In **Chat**, tap the folder at the right end of the chat title bar to open or close **Files**.
+**Sessions & notifications** and **Notes** sit next to the logo. In a chat, tap the split-pane icon on the right of the title to open **Related files**. Tap the back arrow to return to the chat.
 
 In a work conversation, the title is on the left. The menu (which opens the session list), current session search, collaboration network, and auxiliary workspace icons appear in that order on the right when available. Tap the split-pane icon on the far right to reopen the auxiliary workspace at its last active tab. Choose Files, Search, Git, or Terminal there.
 

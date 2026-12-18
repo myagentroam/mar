@@ -366,6 +366,13 @@ export const workbenchShellEnUS = {
     }
   },
   workspaceTabs: {
+    openTabs: 'Open tabs',
+    allOpenTabs: 'All open tabs',
+    tabActions: 'More tab actions',
+    previousTabs: 'Browse previous tabs',
+    nextTabs: 'Browse next tabs',
+    chatRunning: 'Chat has an active task',
+    chatUnread: 'Chat has unread notifications',
     newTab: 'New tab',
     pin: 'Pin',
     unpin: 'Unpin',

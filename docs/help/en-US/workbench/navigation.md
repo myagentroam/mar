@@ -1,13 +1,17 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-18
 ---
 
 # Work Mode, Nodes, and Workspaces
 
 To work on a project, open **Work**, expand a Node in the left sidebar, and select a registered Workspace you can access. Selecting a Node name only expands or collapses the group. It doesn't switch Workspaces. To start with a preset environment, use [Chat](hosted-conversations.md).
 
-When you reopen the workbench in the same browser with the same account, it returns to the last mode you used: **Work** or **Chat**. Visiting **Admin**, **Settings**, or **Automations** does not change that preference. Links to specific pages take priority.
+In **Work**, use **Workspace** or **Chat** above the search field to browse either list without switching tabs. Each chat opens in its own tab beside your Workspaces. Selecting an open chat returns to that tab. Closing a chat tab keeps the chat, running task, and shared unsent text. Reopen it from **Chat**.
+
+**New chat** reuses a single tab. You can move it but not pin it. After the first message is sent, the chat takes its place. Pinning a chat tab doesn’t pin the chat in history.
+
+When you reopen the workbench in the same browser with the same account, it returns to the last mode you used: **Workspace** or **Chat** under **Work**. Visiting **Admin**, **Settings**, or **Automations** does not change that preference. Links to specific pages take priority.
 
 **Choose an entry by task:** select a Workspace from the Work resource tree; open a session in that Workspace to continue work; use **Sessions & notifications** for recent runs and notifications; or choose **Automations** for schedules and execution records. In **My automations**, **Task scope** switches between **Only mine** and **All visible** (limited to tasks you can access). When creating an automation, choose its run target explicitly; the active Workspace is not assumed.
 
@@ -33,17 +37,17 @@ Aside keeps Workspace tools, including Files, Search, Git Changes, Git History, 
 
 On desktop, drag the divider at the right edge of the left sidebar to resize it. **Work**, **Chat**, **Automations**, **Settings**, and **Admin** share one width, which stays the same when you switch menus and is restored after a refresh. In Work mode, you can also drag the divider at the left edge of Aside. Aside keeps a compact width for tools such as Files and a separate content width for sessions, Terminal, and Browser. Widths are limited by the available space and each panel's minimum and maximum. Preferences are saved in the current browser; first use or invalid values use the corresponding defaults. Aside temporarily hides when desktop space is too limited, and mobile drawers cannot be resized. Neither changes your saved desktop widths.
 
-**Closing a Workspace tab, even automatically, ends that tab's terminals.** Pin the Workspaces you need to keep open. You can have up to eight unpinned tabs. Opening another closes the least recently used unpinned tab. If unpinning would exceed the limit, the newly unpinned tab stays open and another unpinned tab may close.
+**Closing a Workspace tab, even automatically, ends that tab's terminals.** Pin the Workspaces you need to keep open. Workspaces, chats, and the **New chat** tab share a limit of eight unpinned tabs. Opening another closes the least recently used unpinned tab. If unpinning would exceed the limit, the newly unpinned tab stays open and another unpinned tab may close.
 
-Use a Workspace tab's menu to pin, unpin, move, or close it. Right-click a tab on desktop or use **More** at the end of the mobile tab strip. Pin state and order survive refresh. Pinned tabs do not count toward the limit.
+Use the tab menu for a Workspace or an existing chat to pin, unpin, move, or close it. Right-click a tab on desktop or use **More** at the end of the mobile tab strip. Pin state and order survive refresh. Pinned tabs do not count toward the limit.
 
 Use `Ctrl+W` / `Alt+W` to close the active normal tab and `Ctrl+Shift+W` / `Alt+Shift+W` to close all normal tabs; on macOS, use `Option` instead of `Alt`. Unpin a tab before closing it. Browsers may intercept Ctrl shortcuts; use Alt if needed. Closing a Workspace tab closes its page tab and terminals, but does not unregister the Workspace or stop Agent runs. Other inputs, editors, terminals, and dialogs keep their native shortcuts. See [Keyboard Shortcuts](../reference/keyboard-shortcuts.md).
 
 An offline or disabled Node keeps its registered resources visible but blocks live operations. Existing tabs still activate immediately; reconnect or enable the host before using files, sessions, or terminals.
 
-A green dot next to a Node means it is available. In workspace tabs and session lists, a green dot means a task is active, including while stopping; no active tasks means no dot. A green dot on the collaboration network button means another session in the same network is running.
+A green dot next to a Node means it is available. In Workspace tabs, chat tabs, and session lists, a green dot means a task is active, including while stopping; no active tasks means no dot. A green dot on the collaboration network button means another session in the same network is running.
 
-On mobile, open the logo menu and select **Work** again to open the resource tree. Selecting a Workspace closes the drawer and returns to the Agent conversation. In **Chat**, select **Chat** again from the logo menu to open the chat-history drawer. Admin no longer has a separate Skill Center entry. Skill Configuration, Skill Sources, and Environment Secrets appear consecutively, while MCP Sources remains a separate Admin section; Skill Configuration switches between Skill and MCP in the page.
+On mobile, select **Work** again from the logo menu to open the drawer. Choose **Workspace** for the resource tree or **Chat** for chat history. Admin no longer has a separate Skill Center entry. Skill Configuration, Skill Sources, and Environment Secrets appear consecutively, while MCP Sources remains a separate Admin section; Skill Configuration switches between Skill and MCP in the page.
 
 Settings contains Account Security, Appearance, Notification preferences, Quick Prompts, Personal Instructions, Keyboard Shortcuts, and About. In **Settings → Personal Instructions**, Work combines **Common** with the selected Agent's instructions. **Chat** is independent: [set preferences for all your conversations](hosted-conversations.md#automatically-maintain-conversation-requirements) without changing any Workspace files. Appearance defaults to the dark color theme. Under **Settings → Appearance → Icon theme**, MAR File Icons is the only option. File icons are independent of interface colors, and appearance preferences stay in the current browser. About shows the current Web version, links to the documentation center, and groups major open-source components across Web, Server, Node/MAR Agent, bundled tools, icons, and the optional Computer Use Runtime. This is a selection, not a complete dependency inventory. "View Web third-party notices" covers Web only; consult the corresponding Server, Node, and optional runtime distributions for their license and notice files. The `@myagentroam/binaries` package used by Node contains tool materials under `vendor/ripgrep/` and `vendor/ctags/`. External Agents, SDKs, and separately installed tools remain subject to their own terms. Runtime status and License management remain under Admin > System Information.
 

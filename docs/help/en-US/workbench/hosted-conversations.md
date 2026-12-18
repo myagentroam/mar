@@ -5,11 +5,11 @@ lastUpdated: 2026-12-18
 
 # Choose an Environment and Start a Chat
 
-Use **Chat** to work on documents or analyze attachments with a published environment. You don't need to select a Node or register a Workspace. To edit project files directly, use Git, or open a terminal, switch to [Work](navigation.md). Environment access doesn't grant those permissions.
+Use **Work → Chat** to work on documents or analyze attachments with a published environment. You don't need to select a Node or register a Workspace. To edit project files directly, use Git, or open a terminal, switch to [Work](navigation.md). Environment access doesn't grant those permissions.
 
 ## Create a conversation
 
-1. Open **Chat**. If you're reading a conversation, select the **New chat** bubble with a plus next to **Chats**.
+1. Open **Work** and select **Chat** above the sidebar search field. Select the **New chat** bubble with a plus next to **Chats**.
 2. Check the environment below the message box on the right, then choose a model and reasoning effort on the left. New chats start with the environment you last chose. If you haven’t chosen one or it’s no longer available, the first available environment in the list is selected. In Enterprise, you can use authorized organization models selected for this environment or your own enabled personal chat models. **Check the selection before sending.** A personal provider may receive conversation history, environment instructions and file contents used in the request.
 3. Write a request or add attachments. For example, attach meeting notes and ask, “Group the action items by owner and create a spreadsheet I can download.” On desktop, press `Enter` to send or `Shift+Enter` for a new line. On mobile, tap **Send**. `Enter` adds a new line.
 4. The first send creates the conversation, uploads the attachments, then sends the message. **A new title alone doesn't confirm delivery.** Check that your message appears in the conversation. **Related files** becomes available after creation.
@@ -18,7 +18,7 @@ If no environment is available, ask the administrator to check publication and a
 
 ## Send messages and attachments
 
-All chats in the same browser tab share one unsent text draft. The text stays in the message box when you switch chats, select **New chat**, or reload the page. **Check the current chat and attachments before sending.** Attachments and quotes don’t follow the text to another chat. Add them again after a reload. Sending successfully, clearing the text, or signing out removes the draft.
+All chats in the same browser tab share one unsent text draft. The text stays in the message box when you switch chats, select **New chat**, close and reopen the chat tab, or reload the page. **Check the current chat and attachments before sending.** Attachments and quotes don’t follow the text to another chat. Add them again after a reload. Sending successfully, clearing the text, or signing out removes the draft.
 
 This browser remembers your last environment and the model and reasoning effort you chose for new chats in each environment, separately for each account. Changes in existing chats don’t affect these preferences. They don’t sync across devices. If the saved model is missing or unavailable, Chat tries the environment default, then the remaining models in environment order, then an available personal model in Enterprise. An unsupported effort resets to the model default.
 
@@ -49,6 +49,8 @@ New tasks run without completion notifications by default. To get a notification
 
 ## Manage related files
 
+Use the split-pane button beside the chat title to open **Related files**. On a narrow desktop, collapse the left sidebar or widen the window first. On mobile, tap the back arrow to return to messages.
+
 **File changes** lists edits to your files, not internal working files or the chat’s preferences file. If a file is later deleted, you can still [review a saved diff](conversation.md#inspect-this-file-change) but can no longer open the source file.
 
 | What you want to do              | How it works                                                                                                                                                                                                                                                                             |
@@ -63,6 +65,16 @@ Expand a folder and select **Load more** to see the next page. If loading fails,
 If a new file is missing, select **Refresh files** beside **Related files**. Expanded folders stay open.
 
 **Deletion can’t be undone.** Select the delete button beside a file or folder. Check the folder path before confirming. Deleting a folder removes it and everything inside it, including collapsed subfolders and files you haven’t loaded. If the Agent is writing files, wait for it to finish. If deletion fails or the result is unclear, refresh **Related files** and check before retrying. If the original path was already in use during recovery, look for a folder starting with `recovered-` in the same parent folder and check it for your original files.
+
+### Preview an HTML page
+
+Only preview trusted files. Scripts run inside the page. Click an `.html` or `.htm` file link in a reply to preview it under its page title, or its filename if untitled. Another HTML file replaces the current preview and discards unsaved input. Close the tab to return to Related files.
+
+To inspect the source first, select the filename in **Related files**. Choose **Run HTML preview** or press `Ctrl/⌘ + Shift + V` to run it. Hold `Ctrl` (`⌘` on macOS) while clicking a file link in a message to open the file in a separate window.
+
+Follow relative HTML links in this chat, then use **Back**, **Forward** or **Reload** on the toolbar or the right-click menu. Right-click selected text to copy it or an editable field to paste plain text. If the browser blocks clipboard access, use keyboard shortcuts instead.
+
+External sites and network resources are unavailable. If styles or charts are missing, ask the Agent to embed them or use relative paths to files in this chat. Keep the HTML and supporting files within 16 MiB in total, then reload.
 
 ## Switch environments in a conversation
 
@@ -155,9 +167,9 @@ A project is a private group that syncs across your devices. Conversations in it
 2. Hover over the project row or focus it with the keyboard to reveal **New chat** and **…**. Both are always visible on touchscreens. Select the **New chat** bubble with a plus on the project row to start a conversation there. The **New chat** button beside **Chats** starts one outside any project. In both cases, send the first message to create the conversation.
 3. To file an existing conversation, use **… → Move to project**. Choose **Remove from project** to return it to the list below the projects. On desktop, you can also drag it to another project.
 
-When no chat is selected, the newest chat opens. Opening a chat in a project expands **Projects** and the project itself. Opening an ungrouped chat expands **Chats**. Reloading the page reveals the current chat’s group again without restoring which groups you manually expanded or collapsed.
+When no chat is selected, the most recently active chat opens. Opening a chat in a project expands **Projects** and the project itself. Opening an ungrouped chat expands **Chats**. Reloading the page reveals the current chat’s group again without restoring which groups you manually expanded or collapsed.
 
-Projects appear above chats outside projects. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned items appear in creation order, newest first. Replies don’t change that order.
+Projects appear above chats outside projects. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned chats appear in order of most recent activity. Sending a message or receiving a reply can move a chat up. Unpinned projects remain in creation order, newest first.
 
 To reorder pins, clear the search field. On desktop, drag a pinned project above or below another pinned project and release when the insertion line appears. You can reorder pinned chats the same way within one project or within the ungrouped list. Dropping a chat on a project name moves it into that project. You can also choose **… → Move up** or **Move down**.
 
@@ -167,7 +179,7 @@ If the project was deleted, look under **Chats** for the conversation. If it has
 
 ## Titles, pinning, and deletion
 
-Your first text message may appear as a temporary title. If you send only attachments, the title starts as **New conversation**. Use **…** beside a history entry to edit the title, pin it, or unpin it. Manual titles take precedence over automatic ones. Renaming or pinning doesn't update the last interaction time or back up the conversation.
+Your first text message may appear as a temporary title. If you send only attachments, the title starts as **New conversation**. Select the title with the down arrow above the messages or **…** beside the chat in history. Both open the same menu to edit the title, pin the chat, or unpin it. Manual titles take precedence over automatic ones. Renaming or pinning doesn't update the last interaction time or back up the conversation.
 
 **Deleting a conversation stops active tasks and uploads and permanently removes history and related files. There is no recovery period.** Deletion doesn’t clear your [personal memory](#review-and-update-personal-memory) summary or retrieval notes. Download what you need before confirming **… → Delete**. Inactive conversations can also be permanently removed under the Node's cleanup policy. The default automatic cleanup threshold is 60 days. Viewing or downloading files doesn't reset it.
 

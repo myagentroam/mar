@@ -14,8 +14,7 @@ import WorkspaceTextFilePage from './WorkspaceTextFilePage.vue';
 import WorkspaceFormatFilePage from './WorkspaceFormatFilePage.vue';
 import WorkspaceFileTabs from './WorkspaceFileTabs.vue';
 import FilePreviewLoading from './FilePreviewLoading.vue';
-import HtmlPreviewFrame from './HtmlPreviewFrame.vue';
-import { createHtmlPreviewService } from '../../service/html-preview-service.js';
+import WorkspaceHtmlBrowser from './WorkspaceHtmlBrowser.vue';
 import { filePreviewErrorMessage } from '../../util/error-presentation.js';
 import MarkdownFilePreview from './MarkdownFilePreview.vue';
 import { markdownPreviewPreferenceService } from '../../service/markdown-preview-preference-service.js';
@@ -142,15 +141,8 @@ const conversationFiles =
         openStream: conversationConnections.openStream,
         activeWorker: pwaApplication.activeWorker
       });
-const htmlPreview = createHtmlPreviewService(http);
-const htmlState = htmlPreview.state;
-const error = computed(() =>
-  htmlState.value.error !== undefined
-    ? filePreviewErrorMessage(htmlState.value.error, query.get('path') ?? '')
-    : errorKey.value === ''
-      ? ''
-      : translate(errorKey.value)
-);
+const error = computed(() => (errorKey.value === '' ? '' : translate(errorKey.value)));
+const htmlTarget = ref<{ nodeId: string; workspaceId: string; path: string }>();
 const preference = markdownPreviewPreferenceService().preference;
 const watermarkStyle = computed(() => ({
   backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(
@@ -362,7 +354,7 @@ onMounted(async () => {
   if (htmlPreviewMode) {
     loading.value = true;
     if (!conversationMode && isHtmlFile(path) && Object.keys(fileTarget).length === 0) {
-      await htmlPreview.open({ nodeId, workspaceId, path });
+      htmlTarget.value = { nodeId, workspaceId, path };
     } else {
       errorKey.value = 'htmlPreview.unavailable';
     }
@@ -551,7 +543,7 @@ async function saveFile(content: string, expectedRevision: string): Promise<stri
 onBeforeUnmount(() => {
   conversationLifetime.abort();
   conversationConnections?.reset();
-  htmlPreview.release();
+
   if (renderedPreviewMode) windowInteraction.dispose();
   else window.removeEventListener('mar-before-standalone-navigation', captureDirtyDrafts);
   window.removeEventListener('online', handleNetworkChange);
@@ -639,10 +631,6 @@ const windowInteraction = createFilePreviewWindowInteractionService({
   closeTab: closeRenderedPreview
 });
 
-function bindHtmlFrame(frame: HTMLIFrameElement): void {
-  windowInteraction.bindFrame(frame);
-}
-
 function workspaceResourceUrl(path: string): string {
   const nodeId = query.get('nodeId');
   const workspaceId = query.get('workspaceId');
@@ -702,15 +690,14 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
   <main v-if="renderedPreviewMode" ref="standaloneRoot" class="standalone-file-preview">
     <p v-if="error" class="standalone-error">{{ error }}</p>
     <template v-else-if="htmlPreviewMode">
-      <header class="standalone-markdown-header html-preview-header">
-        <code v-tooltip="query.get('path') ?? ''">{{ query.get('path') }}</code>
-      </header>
-      <HtmlPreviewFrame
-        class="standalone-html-preview-body"
-        :url="htmlState.url"
-        :loading="loading || htmlState.loading"
-        :title="query.get('path') ?? ''"
-        @load="bindHtmlFrame"
+      <WorkspaceHtmlBrowser
+        v-if="htmlTarget"
+        v-bind="htmlTarget"
+        :http="http"
+        :csrf-token="csrfToken"
+        :renew-csrf-token="renewCsrfToken"
+        standalone
+        @close="closeRenderedPreview"
       />
     </template>
     <template v-else-if="markdownPreviewMode">
@@ -768,7 +755,7 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
       :target-line="line"
       :target-column="column"
       :write-enabled="writeEnabled"
-      :html="isHtmlFile(file.path) && Object.keys(fileTarget).length === 0"
+      :html="!conversationMode && isHtmlFile(file.path) && Object.keys(fileTarget).length === 0"
       :external-markdown="!query.has('repositoryPath') && isMarkdownFile(file.path)"
       :save-file="saveFile"
       :tab-identity="tab.identity"
@@ -859,13 +846,6 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
 .standalone-markdown-header small {
   flex: none;
   font-variant-numeric: tabular-nums;
-}
-.html-preview-header {
-  width: 100%;
-  box-sizing: border-box;
-}
-.standalone-html-preview-body {
-  align-self: stretch;
 }
 .markdown-preview-page {
   position: relative;

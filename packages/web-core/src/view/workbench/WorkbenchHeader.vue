@@ -9,21 +9,21 @@ import type { AutomationSection } from '../automation/automation-navigation.js';
 type ManagementSection = string;
 
 const props = defineProps<{
-  readonly mobileFilesOpen?: boolean;
   readonly mobileViewport: boolean;
   readonly view: WorkbenchView;
   readonly scheduleSection?: AutomationSection | undefined;
   readonly scheduleSessionScoped?: boolean;
   readonly sidebarCollapsed: boolean;
-  readonly workspaceStartupBlocked?: boolean;
+
   readonly settingsSection: SettingsSection;
   readonly managementSection: ManagementSection;
   readonly settingsItems: readonly { readonly id: SettingsSection; readonly label: string }[];
   readonly managementItems: readonly { readonly id: ManagementSection; readonly label: string }[];
-  readonly conversationTitle: string | undefined;
 }>();
 
-const workspaceTabsActive = computed(() => props.view === 'nodes' && !props.mobileViewport);
+const workspaceTabsActive = computed(
+  () => (props.view === 'nodes' || props.view === 'conversations') && !props.mobileViewport
+);
 const rootLabelKey = computed(() =>
   props.view === 'nodes'
     ? 'navigation.nodes'
@@ -42,7 +42,7 @@ const currentLabel = computed(() => {
         ? 'generated.automation.sessionTitle'
         : `generated.automation.${props.scheduleSection ?? 'mine'}`
     );
-  if (props.view === 'conversations') return props.conversationTitle;
+
   if (props.view === 'settings')
     return props.settingsItems.find((item) => item.id === props.settingsSection)?.label;
   if (props.view === 'management')
@@ -52,17 +52,12 @@ const currentLabel = computed(() => {
 
 const emit = defineEmits<{
   toggleSidebar: [];
-  toggleMobileFiles: [];
 }>();
 </script>
 
 <template>
   <header :class="['workbench-header', { 'workspace-tabs-active': workspaceTabsActive }]">
-    <WorkbenchSidebarToggle
-      v-if="view !== 'nodes' || !workspaceStartupBlocked"
-      :expanded="!sidebarCollapsed"
-      @toggle="emit('toggleSidebar')"
-    />
+    <WorkbenchSidebarToggle :expanded="!sidebarCollapsed" @toggle="emit('toggleSidebar')" />
     <div v-if="workspaceTabsActive" class="workspace-tabs-slot">
       <slot name="workspace-tabs"></slot>
     </div>
@@ -75,24 +70,9 @@ const emit = defineEmits<{
           size="0.65rem"
           aria-hidden="true"
         />
-        <component
-          :is="view === 'automations' ? 'h1' : 'strong'"
-          v-tooltip="view === 'conversations' ? currentLabel : undefined"
-          >{{ currentLabel }}</component
-        >
+        <component :is="view === 'automations' ? 'h1' : 'strong'">{{ currentLabel }}</component>
       </template>
     </div>
-    <button
-      v-if="mobileViewport && view === 'conversations'"
-      type="button"
-      class="conversation-mobile-files-button mar-workbench-action mar-icon-button mar-icon-action mar-icon-action--panel-toggle"
-      :aria-label="$t('conversations.mobileFiles')"
-      aria-controls="conversation-pane-files"
-      :aria-expanded="mobileFilesOpen"
-      @click="emit('toggleMobileFiles')"
-    >
-      <MarIcon name="folder-open" aria-hidden="true" />
-    </button>
   </header>
 </template>
 
@@ -159,13 +139,6 @@ const emit = defineEmits<{
 }
 
 @media (max-width: 767px) {
-  .workbench-header:has(.conversation-mobile-files-button) {
-    padding-inline-end: 4px;
-  }
-  .conversation-mobile-files-button {
-    margin-inline-start: auto;
-    flex: none;
-  }
   .breadcrumb {
     font-size: var(--mar-font-size-body);
   }

@@ -72,6 +72,7 @@ interface WorkbenchWorkspaceSelectionOptions {
   readonly refreshVisibleTool: (nodeId: string, workspaceId: string) => void;
   readonly initializePaging: (tabId: string) => void;
   readonly tabId: (nodeId: string, workspaceId: string) => string;
+  readonly refreshTabLabel: (nodeId: string, workspace: Workspace) => void;
   readonly rememberWorkspace: (nodeId: string, workspace: Workspace) => void;
   readonly viewCache: (nodeId: string, workspaceId: string) => WorkspaceCacheView;
   readonly resetQueue: () => void;
@@ -235,7 +236,7 @@ export function createWorkbenchWorkspaceSelectionService(
       }
       options.replaceWorkspaces([...result.workspaces]);
       workspaceConfirmed = true;
-      options.rememberWorkspace(target.nodeId, workspace);
+      options.refreshTabLabel(target.nodeId, workspace);
       if (startWatch) void options.startWatch(target.workspaceId);
       const failure = await manifest;
       if (!current()) return;
