@@ -73,10 +73,31 @@ reconnectTerminal = terminalService.reconnect;
 function send(frame: object): void {
   terminalService.send(frame);
 }
+function asideIsMoving(element: HTMLElement): boolean {
+  const aside = element.closest('.workspace-aside');
+  if (!aside) return false;
+  return [aside, aside.closest('.workspace-grid'), aside.closest('.workbench')].some((panel) =>
+    panel
+      ?.getAnimations()
+      .some(
+        (animation) =>
+          animation.playState === 'running' && animation.effect?.getTiming().iterations !== Infinity
+      )
+  );
+}
 function resize(): void {
   const terminal = xterm;
   const addon = fitAddon;
   if (!props.active || !props.visible || terminal === undefined || addon === undefined) return;
+  if (!host.value?.clientWidth || !host.value.clientHeight) return;
+  // Fitting a transient Aside width irreversibly clamps the cursor. Recheck on
+  // the next frame even if the animation ends without another ResizeObserver event.
+  const size = addon.proposeDimensions();
+  if (!size) return;
+  if (size.cols < terminal.cols && asideIsMoving(host.value)) {
+    scheduleResize();
+    return;
+  }
   const previous = { cols: terminal.cols, rows: terminal.rows };
   addon.fit();
   const next = { cols: terminal.cols, rows: terminal.rows };
