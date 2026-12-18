@@ -36,7 +36,16 @@ type Pager = number | 'back' | 'forward';
 const locale = useMarUiLocale();
 const navigation = useTemplateRef<HTMLElement>('navigation');
 let previousFocus: Element | undefined;
-const sections = computed(() => props.layout.split(',').map((part) => part.trim()));
+// Keep adjacent navigation buttons together when the total needs its own line.
+const sections = computed(() => {
+  const groups: string[][] = [];
+  for (const section of props.layout.split(',').map((part) => part.trim())) {
+    const last = groups.at(-1);
+    if (section === 'total' || !last || last[0] === 'total') groups.push([section]);
+    else last.push(section);
+  }
+  return groups;
+});
 const pageCount = computed(() => Math.max(1, Math.ceil(props.total / Math.max(1, props.pageSize))));
 const page = computed(() => clamp(props.currentPage));
 const pagerCount = computed(() => {
@@ -107,51 +116,60 @@ function caption(template: string, value: number): string {
     :aria-label="locale.pagination.label"
   >
     <div class="mar-ui-pagination__controls">
-      <template v-for="section in sections" :key="section">
-        <span v-if="section === 'total'" class="mar-ui-pagination__total">
+      <template v-for="group in sections" :key="group[0]">
+        <span v-if="group[0] === 'total'" class="mar-ui-pagination__total">
           {{ caption(locale.pagination.total, total) }}
         </span>
-        <MarButton
-          v-else-if="section === 'prev' || section === 'next'"
-          class="mar-ui-pagination__button"
-          :class="section === 'prev' ? 'mar-ui-pagination__previous' : 'mar-ui-pagination__next'"
-          :text="!background"
-          :icon="section === 'prev' ? prevIcon : nextIcon"
-          :aria-label="section === 'prev' ? locale.pagination.previous : locale.pagination.next"
-          :disabled="section === 'prev' ? page === 1 : page === pageCount"
-          :aria-disabled="disabled || undefined"
-          :tabindex="disabled ? -1 : undefined"
-          @click="request(page + (section === 'prev' ? -1 : 1))"
-        />
-        <ul v-else-if="section === 'pager'" class="mar-ui-pagination__pages">
-          <li v-for="item in pagers" :key="item">
+        <div v-else class="mar-ui-pagination__navigation">
+          <template v-for="section in group" :key="section">
             <MarButton
-              v-if="typeof item === 'number'"
-              class="mar-ui-pagination__button mar-ui-pagination__page"
-              :text="!background"
-              :type="item === page ? 'primary' : 'default'"
-              :aria-current="item === page ? 'page' : undefined"
-              :aria-disabled="disabled || undefined"
-              :tabindex="disabled ? -1 : undefined"
-              :aria-label="caption(locale.pagination.page, item)"
-              @click="request(item)"
-              >{{ item }}</MarButton
-            >
-            <MarButton
-              v-else
-              class="mar-ui-pagination__button mar-ui-pagination__jump"
-              :text="!background"
-              :aria-disabled="disabled || undefined"
-              :tabindex="disabled ? -1 : undefined"
-              :aria-label="
-                caption(item === 'back' ? locale.pagination.back : locale.pagination.forward, jump)
+              v-if="section === 'prev' || section === 'next'"
+              class="mar-ui-pagination__button"
+              :class="
+                section === 'prev' ? 'mar-ui-pagination__previous' : 'mar-ui-pagination__next'
               "
-              :icon="item === 'back' ? 'chevrons-left' : 'chevrons-right'"
-              @click="request(page + (item === 'back' ? -jump : jump))"
-              ><span aria-hidden="true">…</span></MarButton
-            >
-          </li>
-        </ul>
+              :text="!background"
+              :icon="section === 'prev' ? prevIcon : nextIcon"
+              :aria-label="section === 'prev' ? locale.pagination.previous : locale.pagination.next"
+              :disabled="section === 'prev' ? page === 1 : page === pageCount"
+              :aria-disabled="disabled || undefined"
+              :tabindex="disabled ? -1 : undefined"
+              @click="request(page + (section === 'prev' ? -1 : 1))"
+            />
+            <ul v-else-if="section === 'pager'" class="mar-ui-pagination__pages">
+              <li v-for="item in pagers" :key="item">
+                <MarButton
+                  v-if="typeof item === 'number'"
+                  class="mar-ui-pagination__button mar-ui-pagination__page"
+                  :text="!background"
+                  :type="background && item === page ? 'primary' : 'default'"
+                  :aria-current="item === page ? 'page' : undefined"
+                  :aria-disabled="disabled || undefined"
+                  :tabindex="disabled ? -1 : undefined"
+                  :aria-label="caption(locale.pagination.page, item)"
+                  @click="request(item)"
+                  >{{ item }}</MarButton
+                >
+                <MarButton
+                  v-else
+                  class="mar-ui-pagination__button mar-ui-pagination__jump"
+                  :text="!background"
+                  :aria-disabled="disabled || undefined"
+                  :tabindex="disabled ? -1 : undefined"
+                  :aria-label="
+                    caption(
+                      item === 'back' ? locale.pagination.back : locale.pagination.forward,
+                      jump
+                    )
+                  "
+                  :icon="item === 'back' ? 'chevrons-left' : 'chevrons-right'"
+                  @click="request(page + (item === 'back' ? -jump : jump))"
+                  ><span aria-hidden="true">…</span></MarButton
+                >
+              </li>
+            </ul>
+          </template>
+        </div>
       </template>
     </div>
   </nav>
@@ -163,16 +181,21 @@ function caption(template: string, value: number): string {
   min-inline-size: 0;
 }
 .mar-ui-pagination__controls,
+.mar-ui-pagination__navigation,
 .mar-ui-pagination__pages {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
-.mar-ui-pagination__controls {
-  flex-wrap: wrap;
+.mar-ui-pagination__navigation {
+  min-inline-size: 0;
+  /* Wrap page numbers between the arrows, not each arrow onto a row of its own. */
+  flex-wrap: nowrap;
+  align-items: flex-start;
 }
 .mar-ui-pagination__pages {
-  flex-wrap: wrap;
+  justify-content: center;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -187,6 +210,14 @@ function caption(template: string, value: number): string {
   min-block-size: var(--mar-ui-compact-control-size, 24px);
   padding-inline: 4px;
   font-variant-numeric: tabular-nums;
+}
+/* A text-only pager needs a persistent selection surface, not just link color. */
+.mar-ui-pagination:not(.is-background) .mar-ui-pagination__page[aria-current='page'] {
+  --mar-ui-button-bg: var(--mar-ui-fill-selection);
+  --mar-ui-button-hover-bg: var(--mar-ui-button-bg);
+  --mar-ui-button-active-bg: var(--mar-ui-button-bg);
+  --mar-ui-button-fg: var(--mar-ui-text-primary);
+  font-weight: 600;
 }
 .mar-ui-pagination__button[aria-disabled='true']:not([aria-current]) {
   --mar-ui-button-fg: var(--mar-ui-text-disabled);

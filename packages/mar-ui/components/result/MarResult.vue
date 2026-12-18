@@ -23,8 +23,9 @@ withDefaults(
 .mar-ui-result {
   display: grid;
   justify-items: center;
-  gap: 0.5rem;
-  padding: 1.5rem;
+  gap: 8px;
+  line-height: 1.5;
+  padding: 1.5rem min(1.5rem, 8%);
   color: var(--mar-ui-text-primary);
   text-align: center;
   overflow-wrap: anywhere;
@@ -44,6 +45,9 @@ withDefaults(
 p {
   margin: 0;
   font-size: var(--mar-ui-font-size-body);
+}
+p:not(.mar-ui-result__subtitle) {
+  font-weight: 500;
 }
 .mar-ui-result__subtitle {
   color: var(--mar-ui-text-secondary);

@@ -361,39 +361,6 @@ async function clear(): Promise<void> {
   margin-bottom: 12px;
 }
 
-.instruction-scopes :deep(.mar-ui-check-tag) {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  min-height: 30px;
-  border: 1px solid transparent;
-  border-radius: var(--mar-radius-selection);
-  background: transparent;
-  color: var(--mar-text-secondary);
-  font-size: inherit;
-  font-weight: 500;
-  line-height: inherit;
-  padding: 0 8px;
-  transition:
-    border-color 120ms ease,
-    background-color 120ms ease,
-    color 120ms ease;
-}
-
-.instruction-scopes :deep(.mar-ui-check-tag:hover) {
-  background: var(--mar-fill-row-hover);
-  color: var(--mar-text-primary);
-}
-
-.instruction-scopes :deep(.mar-ui-check-tag[aria-selected='true']) {
-  background: var(--mar-fill-selection);
-  color: var(--mar-text-primary);
-}
-
-.instruction-scopes :deep(.mar-ui-check-tag[aria-selected='true']:hover) {
-  background: var(--mar-fill-selection);
-}
-
 .instruction-scopes img {
   width: 16px;
   height: 16px;

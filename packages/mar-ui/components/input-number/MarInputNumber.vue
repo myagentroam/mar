@@ -115,6 +115,7 @@ function preventWheelStep(event: WheelEvent) {
   >
     <button
       v-if="controls"
+      class="mar-ui-field-action"
       type="button"
       tabindex="-1"
       :aria-label="locale.decrease"
@@ -147,6 +148,7 @@ function preventWheelStep(event: WheelEvent) {
     />
     <button
       v-if="controls"
+      class="mar-ui-field-action"
       type="button"
       tabindex="-1"
       :aria-label="locale.increase"
@@ -185,28 +187,18 @@ input::-webkit-outer-spin-button {
   appearance: none;
   margin: 0;
 }
-button {
-  display: grid;
-  place-items: center;
-  flex: 0 0 30px;
-  border: 0;
+.mar-ui-input-number > .mar-ui-field-action {
+  inline-size: 30px;
+  align-self: stretch;
+  block-size: auto;
   background: var(--mar-ui-bg-subtle);
-  color: var(--mar-ui-text-secondary);
-  padding: 0;
-  cursor: pointer;
 }
-button:first-child {
+.mar-ui-input-number > .mar-ui-field-action:first-child {
   border-inline-end: 1px solid var(--mar-ui-input-border);
 }
-button:last-child {
+.mar-ui-input-number > .mar-ui-field-action:last-child {
   border-inline-start: 1px solid var(--mar-ui-input-border);
 }
-@media (hover: hover) {
-  button:not(:disabled):hover {
-    color: var(--mar-ui-control-link-hover);
-  }
-}
-button:disabled,
 input:disabled {
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;

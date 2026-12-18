@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '../form/choice.css';
 import { nextTick } from 'vue';
 import { MarIcon } from '../../icons/index.js';
 import { useMarFormControl } from '../form/form-context.js';
@@ -34,7 +35,7 @@ async function onChange(event: Event) {
 </script>
 
 <template>
-  <span class="mar-ui-switch" :class="$attrs.class" :style="$attrs.style">
+  <span class="mar-ui-switch mar-ui-choice" :class="$attrs.class" :style="$attrs.style">
     <input
       v-bind="{
         ...$attrs,
@@ -86,7 +87,7 @@ async function onChange(event: Event) {
   position: relative;
   inline-size: 100%;
   block-size: 18px;
-  border: 1px solid var(--mar-ui-border-medium);
+  border: 1px solid var(--mar-ui-choice-edge);
   border-radius: 999px;
   background: var(--mar-ui-fill-soft);
   color: var(--mar-ui-text-secondary);

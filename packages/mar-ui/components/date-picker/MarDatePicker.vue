@@ -274,7 +274,7 @@ function onFocusOut(event: FocusEvent) {
       :data-invalid="field.ariaInvalid($attrs['aria-invalid'])"
     >
       <button
-        class="mar-ui-date-picker__action"
+        class="mar-ui-field-action"
         type="button"
         :disabled="field.disabled.value"
         :aria-label="locale.datePicker.calendar"
@@ -324,7 +324,7 @@ function onFocusOut(event: FocusEvent) {
       </template>
       <button
         v-if="clearable !== false && !field.disabled.value && draft.some(Boolean)"
-        class="mar-ui-date-picker__action mar-ui-date-picker__clear"
+        class="mar-ui-field-action mar-ui-date-picker__clear"
         type="button"
         :aria-label="locale.clear"
         @pointerdown.prevent
@@ -426,19 +426,14 @@ function onFocusOut(event: FocusEvent) {
 [data-range='true'] .mar-ui-date-picker__input {
   text-align: center;
 }
+/* Balance the calendar while empty so the separator stays put on first input. */
+.mar-ui-date-picker__field[data-range='true']:not(:has(.mar-ui-date-picker__clear))::after {
+  content: '';
+  flex: 0 0 var(--mar-ui-field-action-size);
+}
 .mar-ui-date-picker__input::placeholder {
   color: var(--mar-ui-text-secondary);
   font-weight: 400;
-}
-.mar-ui-date-picker__action {
-  display: grid;
-  place-items: center;
-  flex: 0 0 26px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--mar-ui-text-secondary);
-  cursor: pointer;
 }
 .mar-ui-date-picker__separator {
   padding-inline: 0.375rem;
@@ -447,8 +442,13 @@ function onFocusOut(event: FocusEvent) {
 @container mar-date-range (inline-size < 20rem) {
   .mar-ui-date-picker__field[data-range='true'] {
     display: grid;
-    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    grid-template-columns: var(--mar-ui-field-action-size) minmax(0, 1fr) var(
+        --mar-ui-field-action-size
+      );
     grid-template-rows: repeat(2, minmax(var(--mar-ui-compact-control-size, 24px), auto));
+  }
+  .mar-ui-date-picker__field[data-range='true']::after {
+    display: none;
   }
   [data-range='true'] .mar-ui-date-picker__input {
     inline-size: 100%;
@@ -464,7 +464,7 @@ function onFocusOut(event: FocusEvent) {
   }
   .mar-ui-date-picker__clear {
     grid-area: 1 / 3 / span 2;
-    inline-size: 26px;
+    justify-self: center;
   }
 }
 .mar-ui-date-picker__popup {
@@ -505,12 +505,10 @@ function onFocusOut(event: FocusEvent) {
   font: inherit;
   font-size: var(--mar-ui-font-size-control);
 }
-.mar-ui-date-picker__action:disabled,
 input:disabled {
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
 }
-.mar-ui-date-picker__action:focus-visible,
 .mar-ui-date-picker__footer input:focus-visible {
   outline-offset: -2px;
 }

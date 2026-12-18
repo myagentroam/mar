@@ -33,7 +33,8 @@ const clicks = ref('');
 const sorts = ref('');
 const page = ref(1);
 const requested = ref(1);
-const total = ref(200);
+const plain = new URLSearchParams(location.search).has('plain');
+const total = ref(plain ? 50 : 200);
 const disabled = ref(false);
 const pageChanges = ref<number[]>([]);
 
@@ -126,7 +127,7 @@ function filterOrganizations(): void {
       :pager-count="5"
       :disabled="disabled"
       layout="total, prev, pager, next"
-      background
+      :background="!plain"
       @current-change="requestPage"
     />
     <button type="button" @click="page = requested">Accept page</button>

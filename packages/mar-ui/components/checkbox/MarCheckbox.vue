@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '../form/choice.css';
 import { computed, inject, nextTick, useId } from 'vue';
 import { MarIcon } from '../../icons/index.js';
 import { useMarFormControl } from '../form/form-context.js';
@@ -42,7 +43,7 @@ async function change(event: Event) {
 </script>
 
 <template>
-  <span class="mar-ui-checkbox" :class="$attrs.class" :style="$attrs.style">
+  <span class="mar-ui-checkbox mar-ui-choice" :class="$attrs.class" :style="$attrs.style">
     <span class="mar-ui-checkbox__box">
       <input
         v-bind="{ ...$attrs, class: undefined, style: undefined }"
@@ -68,7 +69,7 @@ async function change(event: Event) {
 .mar-ui-checkbox {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
   min-block-size: var(--mar-ui-compact-control-size, 24px);
   color: var(--mar-ui-text-primary);
   font-size: var(--mar-ui-font-size-control);
@@ -81,8 +82,8 @@ async function change(event: Event) {
 }
 input {
   grid-area: 1 / 1;
-  inline-size: 14px;
-  block-size: 14px;
+  inline-size: var(--mar-ui-choice-size);
+  block-size: var(--mar-ui-choice-size);
   margin: 0;
 }
 .mar-ui-checkbox__check {
@@ -109,14 +110,9 @@ input:disabled,
 input {
   appearance: none;
   /* The outline alone identifies an unchecked box. */
-  border: 1px solid color-mix(in srgb, var(--mar-ui-border-medium) 60%, var(--mar-ui-text-muted));
+  border: 1px solid var(--mar-ui-choice-edge);
   border-radius: min(3px, var(--mar-ui-radius-control));
   background: var(--mar-ui-bg-panel);
-}
-@media (hover: hover) {
-  .mar-ui-checkbox:hover input:enabled:not(:checked) {
-    border-color: color-mix(in srgb, var(--mar-ui-border-medium) 45%, var(--mar-ui-text-muted));
-  }
 }
 input:checked {
   border-color: var(--mar-ui-control-primary-bg);

@@ -44,6 +44,9 @@ const showSubmenu = new URLSearchParams(location.search).has('submenu');
 const showCommandMenu = new URLSearchParams(location.search).has('command-menu');
 const showButtonRow = new URLSearchParams(location.search).has('button-row');
 const showInputs = new URLSearchParams(location.search).has('inputs');
+const longChoice = new URLSearchParams(location.search).has('long-choices')
+  ? 'WorkspaceOperations'.repeat(3)
+  : '';
 const showRemoteSelect = new URLSearchParams(location.search).has('remote-select');
 const remoteLoading = ref(showRemoteSelect);
 const remoteOptions = ref<{ value: string; label: string }[]>([]);
@@ -152,16 +155,18 @@ const organizations = [
     <section aria-label="Interaction controls">
       <MarCheckbox v-model="checked" aria-label="Select row" />
       <MarCheckboxGroup v-model="selected" aria-label="Permissions"
-        ><MarCheckbox value="read">Read</MarCheckbox
+        ><MarCheckbox value="read">{{ longChoice || 'Read' }}</MarCheckbox
         ><MarCheckbox value="write" disabled>Write</MarCheckbox></MarCheckboxGroup
       >
       <MarRadioGroup v-model="scope" aria-label="Search scope">
-        <MarRadio value="session">Current session</MarRadio>
+        <MarRadio value="session">{{ longChoice || 'Current session' }}</MarRadio>
         <MarRadio value="workspace">Entire workspace</MarRadio>
       </MarRadioGroup>
       <MarRadioGroup v-model="radio" aria-label="Metric"
-        ><MarRadioButton value="a">Tokens</MarRadioButton
-        ><MarRadioButton value="b">Requests</MarRadioButton></MarRadioGroup
+        ><MarRadioButton value="a">{{ longChoice ? 'Total requests' : 'Tokens' }}</MarRadioButton
+        ><MarRadioButton value="b">{{
+          longChoice ? 'Tokens consumed' : 'Requests'
+        }}</MarRadioButton></MarRadioGroup
       >
       <MarInputNumber
         v-model="quantity"
@@ -184,9 +189,10 @@ const organizations = [
       <MarSegmented
         v-model="segment"
         label="Period"
+        :block="!!longChoice"
         :options="[
-          { value: 'day', label: 'Day' },
-          { value: 'week', label: 'Week' }
+          { value: 'day', label: longChoice || 'Day' },
+          { value: 'week', label: longChoice ? 'Entire workspace' : 'Week' }
         ]"
       />
       <output aria-label="Metric value">{{ radio }}</output>

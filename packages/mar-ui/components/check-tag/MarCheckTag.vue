@@ -20,6 +20,11 @@ const emit = defineEmits<{ change: [checked: boolean]; 'update:checked': [checke
 
 <style scoped>
 .mar-ui-check-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-inline-size: 100%;
   min-block-size: var(--mar-ui-compact-control-size, 24px);
   padding: 0 0.625rem;
   border: 1px solid var(--mar-ui-border-default);
@@ -29,19 +34,34 @@ const emit = defineEmits<{ change: [checked: boolean]; 'update:checked': [checke
   font: inherit;
   font-size: var(--mar-ui-font-size-control);
   line-height: 1.35;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
+/* Standalone tabs use navigation density rather than the filter field scale. */
+.mar-ui-check-tag[role='tab'] {
+  min-block-size: 30px;
+  padding-inline: 8px;
+  border-color: transparent;
+  border-radius: var(--mar-ui-radius-selection);
+  background: transparent;
+  font-size: var(--mar-ui-font-size-body);
+}
 @media (hover: hover) {
-  .mar-ui-check-tag:hover {
+  .mar-ui-check-tag:enabled:not([data-checked='true']):hover {
     color: var(--mar-ui-text-primary);
     background: var(--mar-ui-fill-row-hover);
   }
 }
 .mar-ui-check-tag[data-checked='true'] {
-  border-color: var(--mar-ui-border-medium);
   color: var(--mar-ui-text-primary);
   background: var(--mar-ui-fill-selection);
+}
+.mar-ui-check-tag[data-checked='true']:not([role='tab']) {
+  border-color: var(--mar-ui-border-medium);
+}
+.mar-ui-check-tag:disabled {
+  color: var(--mar-ui-text-disabled);
+  cursor: not-allowed;
 }
 .mar-ui-check-tag:focus-visible {
   outline-offset: -2px;

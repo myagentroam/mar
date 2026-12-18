@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '../form/choice.css';
 import { computed, inject, nextTick, useId } from 'vue';
 import { radioGroupKey, type RadioValue } from './radio-context.js';
 
@@ -26,7 +27,7 @@ async function change(event: Event) {
 
 <template>
   <span
-    class="mar-ui-radio"
+    class="mar-ui-radio mar-ui-choice"
     :class="[button && 'mar-ui-radio--button', $attrs.class]"
     :style="$attrs.style"
   >
@@ -49,14 +50,14 @@ async function change(event: Event) {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 8px;
   min-block-size: var(--mar-ui-compact-control-size, 24px);
   color: var(--mar-ui-text-primary);
   font-size: var(--mar-ui-font-size-control);
 }
 input {
-  inline-size: 14px;
-  block-size: 14px;
+  inline-size: var(--mar-ui-choice-size);
+  block-size: var(--mar-ui-choice-size);
   margin: 0;
   flex: none;
 }
@@ -67,21 +68,16 @@ input {
     appearance: none;
     box-sizing: border-box;
     padding: 3px;
-    border: 1px solid color-mix(in srgb, var(--mar-ui-border-medium) 60%, var(--mar-ui-text-muted));
+    border: 1px solid var(--mar-ui-choice-edge);
     border-radius: 50%;
     background: transparent content-box;
-  }
-  @media (hover: hover) {
-    .mar-ui-radio:not(.mar-ui-radio--button):hover input:enabled:not(:checked) {
-      border-color: color-mix(in srgb, var(--mar-ui-border-medium) 45%, var(--mar-ui-text-muted));
-    }
   }
   .mar-ui-radio:not(.mar-ui-radio--button) input:checked {
     border-color: var(--mar-ui-control-primary-bg);
     background-color: var(--mar-ui-control-primary-bg);
   }
   .mar-ui-radio:not(.mar-ui-radio--button) input:disabled {
-    border-color: var(--mar-ui-text-disabled);
+    border-color: var(--mar-ui-border-subtle);
   }
   .mar-ui-radio:not(.mar-ui-radio--button) input:disabled:checked {
     background-color: var(--mar-ui-text-disabled);
@@ -100,6 +96,10 @@ input:disabled + label {
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
 }
+.mar-ui-radio--button {
+  min-inline-size: 0;
+  align-items: stretch;
+}
 .mar-ui-radio--button input {
   position: absolute;
   inline-size: 1px;
@@ -108,9 +108,13 @@ input:disabled + label {
 }
 .mar-ui-radio--button label {
   display: grid;
+  flex: 1;
+  min-inline-size: 0;
+  text-align: center;
   place-items: center;
   min-block-size: var(--mar-ui-compact-control-size, 24px);
-  padding-inline: 0.5rem;
+  padding-inline: var(--mar-ui-compact-option-padding-inline);
+  line-height: 1.35;
   border: 1px solid var(--mar-ui-input-border);
   background: var(--mar-ui-bg-panel);
 }
@@ -124,6 +128,18 @@ input:disabled + label {
 .mar-ui-radio--button:last-child label {
   border-start-end-radius: var(--mar-ui-radius-control);
   border-end-end-radius: var(--mar-ui-radius-control);
+}
+.mar-ui-radio--button input:enabled + label {
+  color: var(--mar-ui-text-secondary);
+}
+@media (hover: hover) {
+  .mar-ui-radio--button input:enabled:not(:checked) + label:hover {
+    color: var(--mar-ui-text-primary);
+    background: var(--mar-ui-fill-row-hover);
+  }
+}
+.mar-ui-radio--button input:enabled:checked + label {
+  color: var(--mar-ui-text-primary);
 }
 .mar-ui-radio--button input:checked + label {
   background: var(--mar-ui-fill-selection);

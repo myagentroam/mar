@@ -324,6 +324,7 @@ function activate(name: Name): void {
 @media (hover: hover) {
   .mar-ui-tabs__list [role='tab']:not([aria-selected='true']):hover:enabled {
     background: var(--mar-ui-fill-row-hover);
+    color: var(--mar-ui-text-primary);
   }
 }
 .mar-ui-tabs__list [role='tab'][aria-selected='true'] {
@@ -446,11 +447,18 @@ function activate(name: Name): void {
 @media (hover: hover) {
   .mar-tab-strip-item:not(.is-active):has(.mar-tab-strip-tab:enabled):hover {
     background: var(--mar-ui-fill-row-hover);
+    color: var(--mar-ui-text-primary);
   }
 }
 
 .mar-tab-strip-item + .mar-tab-strip-item {
   margin-inline-start: -1px;
+}
+
+.mar-ui-tabs__list [role='tab']:disabled,
+.mar-tab-strip-tab:disabled {
+  color: var(--mar-ui-text-disabled);
+  cursor: not-allowed;
 }
 
 /* Keep the shared outline inside the controls in a clipped tab header. */

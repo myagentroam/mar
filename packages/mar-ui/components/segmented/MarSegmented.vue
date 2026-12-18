@@ -11,6 +11,8 @@ const model = defineModel<Value>({ required: true });
 const emit = defineEmits<{ change: [value: Value] }>();
 const name = useId();
 const track = useTemplateRef('track');
+// WebKit can move native radio focus without matching :focus-visible after a click.
+const keyboardFocus = shallowRef(false);
 const position = shallowRef<{ x: number; width: number }>();
 
 function placeIndicator(): void {
@@ -67,7 +69,15 @@ function navigateToEdge(event: KeyboardEvent): void {
     "
     role="radiogroup"
     :aria-label="label"
+    :data-keyboard-focus="keyboardFocus || undefined"
+    @keydown.left.right.up.down.home.end="keyboardFocus = true"
     @keydown="navigateToEdge"
+    @pointerdown="keyboardFocus = false"
+    @focusout="
+      (event) => {
+        if (!track?.contains(event.relatedTarget as Node | null)) keyboardFocus = false;
+      }
+    "
   >
     <span v-if="position" class="mar-segmented-indicator" aria-hidden="true"></span>
     <label
@@ -99,6 +109,7 @@ function navigateToEdge(event: KeyboardEvent): void {
   position: relative;
   display: inline-flex;
   width: max-content;
+  max-inline-size: 100%;
   min-block-size: var(--mar-ui-compact-control-size, 24px);
   gap: 2px;
   padding: var(--mar-segmented-inset);
@@ -129,10 +140,13 @@ function navigateToEdge(event: KeyboardEvent): void {
   color: inherit;
   font-size: inherit;
   font-weight: 400;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 .is-block .mar-segmented-option {
   flex: 1 1 0;
+  padding-inline: 4px;
 }
 .is-compact .mar-segmented-option {
   /* Keep the same outer height after reducing the track padding. */
@@ -141,8 +155,10 @@ function navigateToEdge(event: KeyboardEvent): void {
 }
 .mar-segmented-label {
   display: inline-flex;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   pointer-events: none;
 }
 .mar-segmented-option input {
@@ -158,13 +174,20 @@ function navigateToEdge(event: KeyboardEvent): void {
   color: var(--mar-ui-text-primary);
 }
 @media (hover: hover) {
-  .mar-segmented-option:hover {
+  .mar-segmented-option:has(> input:enabled):hover {
     color: var(--mar-ui-text-primary);
   }
-  .mar-segmented-option:not(.is-selected):hover {
+  .mar-segmented-option:has(> input:enabled):not(.is-selected):hover {
     background: var(--mar-ui-fill-row-hover);
   }
 }
+.mar-segmented-option:has(> input:disabled) {
+  color: var(--mar-ui-text-disabled);
+}
+.mar-segmented-option input:disabled {
+  cursor: not-allowed;
+}
+.mar-segmented[data-keyboard-focus] .mar-segmented-option:focus-within,
 .mar-segmented-option:has(:focus-visible) {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: -2px;

@@ -16,6 +16,7 @@ withDefaults(defineProps<TagProps>(), { type: 'primary', effect: 'light' });
   display: inline-flex;
   max-inline-size: 100%;
   flex: none;
+  gap: 4px;
   align-items: center;
   min-block-size: 20px;
   padding-inline: 0.375rem;
@@ -27,7 +28,7 @@ withDefaults(defineProps<TagProps>(), { type: 'primary', effect: 'light' });
   font-size: var(--mar-ui-font-size-meta);
   line-height: 1.3;
   vertical-align: middle;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 [data-type='info'] {
   --tag-fg: var(--mar-ui-text-secondary);

@@ -616,11 +616,11 @@ watch(controlDisabled, (disabled) => {
           <span :id="`${id}-clear-label`" hidden>{{ locale.clear }}</span>
         </template>
       </div>
-      <span class="mar-ui-select__suffix" :data-clearable="clearable || undefined">
+      <span class="mar-ui-select__suffix">
         <button
           v-if="canClear"
           type="button"
-          class="mar-ui-select__action mar-ui-select__clear"
+          class="mar-ui-field-action mar-ui-select__clear"
           :aria-label="locale.clear"
           @mousedown.prevent
           @click="clear"
@@ -786,9 +786,9 @@ input.mar-ui-select__trigger {
   display: grid;
   flex: none;
   place-items: center;
-}
-.mar-ui-select__suffix[data-clearable] {
-  min-inline-size: 24px;
+  min-inline-size: var(--mar-ui-field-action-size);
+  margin-inline-end: calc(1px - var(--mar-ui-select-padding));
+  font-size: var(--mar-ui-field-icon-size);
 }
 .mar-ui-select__suffix > * {
   grid-area: 1 / 1;
@@ -807,12 +807,7 @@ input.mar-ui-select__trigger {
     visibility: visible;
   }
 }
-.mar-ui-select__clear {
-  justify-self: stretch;
-  min-height: var(--mar-ui-select-height);
-}
 @media (hover: hover) {
-  .mar-ui-select__clear:hover,
   .mar-ui-select__tag-remove:hover {
     color: var(--mar-ui-text-primary);
   }
@@ -820,6 +815,9 @@ input.mar-ui-select__trigger {
 .mar-ui-select__icon {
   flex: none;
   width: 1.25rem;
+}
+.mar-ui-select__suffix > .mar-ui-select__icon {
+  width: 1em;
 }
 .mar-ui-select__trigger:not(.mar-ui-select__trigger--selected):enabled::placeholder,
 .mar-ui-select__field:not([data-disabled])

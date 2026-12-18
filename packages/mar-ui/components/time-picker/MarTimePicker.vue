@@ -189,6 +189,7 @@ function onFocusOut(event: FocusEvent) {
       :data-invalid="field.ariaInvalid($attrs['aria-invalid'])"
     >
       <button
+        class="mar-ui-field-action"
         type="button"
         :aria-label="locale.datePicker.time"
         :aria-controls="popupId"
@@ -218,6 +219,7 @@ function onFocusOut(event: FocusEvent) {
       />
       <button
         v-if="clearable !== false && draft && !field.disabled.value"
+        class="mar-ui-field-action"
         type="button"
         :aria-label="locale.clear"
         @pointerdown.prevent
@@ -275,14 +277,18 @@ function onFocusOut(event: FocusEvent) {
 .mar-ui-time-picker {
   display: inline-block;
   inline-size: 10rem;
+  min-inline-size: 0;
   max-inline-size: 100%;
 }
 .mar-ui-time-picker__field {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 2px;
   min-block-size: var(--mar-ui-compact-control-size, 24px);
-  padding-inline: 0.5rem;
+  padding-inline-end: 0.5rem;
+}
+.mar-ui-time-picker__field:has(> button:last-child) {
+  padding-inline-end: 0;
 }
 .mar-ui-time-picker__field:not([data-disabled='true']) {
   color: var(--mar-ui-text-secondary);
@@ -300,7 +306,6 @@ input {
 input:disabled {
   color: var(--mar-ui-text-disabled);
 }
-.mar-ui-time-picker__field > button,
 .mar-ui-time-picker__column > button {
   display: grid;
   place-items: center;
@@ -353,9 +358,5 @@ input:disabled {
 }
 .mar-ui-time-picker__footer > .mar-ui-button + .mar-ui-button {
   margin-inline-start: 0;
-}
-.mar-ui-time-picker__field > button:disabled {
-  color: var(--mar-ui-text-disabled);
-  cursor: not-allowed;
 }
 </style>

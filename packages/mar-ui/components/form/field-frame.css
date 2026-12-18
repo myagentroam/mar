@@ -1,4 +1,6 @@
 .mar-ui-field-frame {
+  --mar-ui-field-action-size: clamp(24px, var(--mar-ui-compact-control-size, 26px) - 2px, 30px);
+  --mar-ui-field-icon-size: 14px;
   --mar-ui-field-value-size: var(--mar-ui-font-size-control);
   --mar-ui-field-frame-edge: var(--mar-ui-input-border);
   border-radius: var(--mar-ui-radius-control);
@@ -61,6 +63,41 @@
   --mar-ui-field-frame-edge: var(--mar-ui-border-subtle);
   outline: none;
   background: var(--mar-ui-fill-soft);
+  color: var(--mar-ui-text-disabled);
+  cursor: not-allowed;
+}
+
+@media (max-width: 767px) {
+  .mar-ui-field-frame {
+    --mar-ui-field-icon-size: 16px;
+  }
+}
+
+/* Keep the target independent of the glyph and of multi-line field height. */
+.mar-ui-field-frame .mar-ui-field-action {
+  --mar-ui-action-icon-size: var(--mar-ui-field-icon-size);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--mar-ui-field-action-size);
+  block-size: var(--mar-ui-field-action-size);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--mar-ui-text-secondary);
+  font-size: var(--mar-ui-field-icon-size);
+  cursor: pointer;
+}
+.mar-ui-field-frame .mar-ui-field-action:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .mar-ui-field-frame:not([data-disabled='true']) .mar-ui-field-action:not(:disabled):hover {
+    color: var(--mar-ui-text-primary);
+  }
+}
+.mar-ui-field-frame .mar-ui-field-action:disabled,
+.mar-ui-field-frame[data-disabled='true'] .mar-ui-field-action {
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
 }

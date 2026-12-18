@@ -489,6 +489,12 @@ for (const width of [1280, 390]) {
           if (box === null) throw new Error('Tab strip is missing');
           if (browserName === 'chromium') {
             const cdp = await context.newCDPSession(page);
+            // TouchEnd starts inertia. Finish the swipe before testing keyboard reveal and resize.
+            const swipe = await tabs.evaluateHandle((list) => ({
+              finished: new Promise<void>((resolve) =>
+                list.addEventListener('scrollend', () => resolve(), { once: true })
+              )
+            }));
             try {
               const y = box.y + box.height / 2;
               const x = box.x + box.width * 0.2;
@@ -503,7 +509,9 @@ for (const width of [1280, 390]) {
                 });
               }
               await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+              await swipe.evaluate((state) => state.finished);
             } finally {
+              await swipe.dispose();
               await cdp.detach();
             }
           } else {

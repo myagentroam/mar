@@ -208,7 +208,7 @@ function onFocusOut(event: FocusEvent) {
       <button
         v-if="clearable && selected && !form.disabled.value"
         type="button"
-        class="mar-ui-cascader__action"
+        class="mar-ui-field-action"
         :aria-label="locale.clear"
         @pointerdown.prevent
         @click="select(undefined)"
@@ -217,7 +217,7 @@ function onFocusOut(event: FocusEvent) {
       </button>
       <span
         v-else
-        class="mar-ui-cascader__action"
+        class="mar-ui-field-action"
         aria-hidden="true"
         @pointerdown.prevent
         @click="
@@ -323,20 +323,6 @@ input:disabled {
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
 }
-.mar-ui-cascader__action {
-  display: grid;
-  place-items: center;
-  flex: 0 0 28px;
-  border: 0;
-  background: transparent;
-  color: var(--mar-ui-text-secondary);
-  padding: 0;
-  cursor: pointer;
-}
-[data-disabled='true'] .mar-ui-cascader__action {
-  color: var(--mar-ui-text-disabled);
-  cursor: not-allowed;
-}
 .mar-ui-cascader__columns {
   display: flex;
   overflow: auto;
@@ -403,8 +389,7 @@ input:disabled {
   background: var(--mar-ui-fill-selection);
 }
 .mar-ui-cascader__option:focus-visible,
-.mar-ui-cascader__choose:focus-visible,
-.mar-ui-cascader__action:focus-visible {
+.mar-ui-cascader__choose:focus-visible {
   outline-offset: -2px;
 }
 .mar-ui-cascader__option:disabled,

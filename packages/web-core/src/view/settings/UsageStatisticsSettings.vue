@@ -932,12 +932,8 @@ p:where(:not(.mar-settings-page-summary)) {
   font-size: var(--mar-font-size-meta);
   color: var(--mar-text-secondary);
 }
-.section-heading :deep(.mar-ui-radio--button label) {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-}
-.section-heading :deep(.mar-ui-radio--button input:checked + label) {
-  color: var(--mar-text-primary);
+.section-heading .mar-ui-radio-group {
+  --mar-ui-font-size-control: var(--mar-font-size-meta);
 }
 .trend {
   padding: 0.5rem 0 1rem;

@@ -251,6 +251,33 @@ test('Table keeps narrow overflow local and offers one enterable full-value hint
   await expect(hint).toHaveCount(0);
 });
 
+test('Plain pagination wraps the total before separating adjacent controls', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  await page.goto(`${fixture.url}mar-table-pagination.html?plain`);
+  const pager = page.getByRole('navigation', { name: 'Pagination' });
+  await pager.evaluate((el) => (el.style.width = '288px'));
+  const current = pager.locator('[aria-current="page"]');
+  await expect(current).toBeVisible();
+  const rows = await pager
+    .getByRole('button')
+    .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top));
+  expect(rows).toHaveLength(7);
+  expect(new Set(rows).size).toBe(1);
+  expect(await pager.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  const fill = await current.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(fill).not.toBe('rgba(0, 0, 0, 0)');
+  await current.hover();
+  await expect(current).toHaveCSS('background-color', fill);
+  await pager.evaluate((el) => {
+    el.style.width = '200px';
+  });
+  const [prev, next] = await pager
+    .locator('.mar-ui-pagination__previous, .mar-ui-pagination__next')
+    .evaluateAll((items) => items.map((el) => el.getBoundingClientRect().y));
+  expect(next).toBe(prev);
+  expect(await pager.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
 test('Pagination keeps confirmed page, supports jumps and emits once when the range shrinks', async ({
   page
 }) => {
@@ -331,9 +358,11 @@ test('Click does not reopen a cell hint from pointer focus, and scrolling dismis
 }) => {
   const link = page.getByRole('link', { name: /^Long unbroken value/ });
   const hint = page.getByRole('tooltip');
-  await link.hover();
+  // The inline link extends past the clipped cell. Target its visible text in WebKit.
+  const position = { x: 8, y: 8 };
+  await link.hover({ position });
   await expect(hint).toBeVisible();
-  await link.click();
+  await link.click({ position });
   await expect(link).toBeFocused();
   await page.mouse.move(5, 5);
   await expect(hint).toHaveCount(0);

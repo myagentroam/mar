@@ -109,7 +109,9 @@ for (const theme of ['dark', 'daylight'] as const) {
     await expect(aside).toBeVisible();
     const bottom = ({ y, height }: { y: number; height: number }) => y + height;
     const frameBottom = bottom((await page.locator('.workbench').boundingBox())!);
-    const primary = await aside.evaluate((element) => getComputedStyle(element).borderLeftColor);
+    const dividerColor = await aside.evaluate(
+      (element) => getComputedStyle(element).borderLeftColor
+    );
     await expect(aside).toHaveCSS('border-left-width', '1px');
     for (const panel of [page.locator('.conversation-sidebar'), aside]) {
       expect(bottom((await panel.boundingBox())!)).toBeCloseTo(frameBottom, 1);
@@ -117,15 +119,13 @@ for (const theme of ['dark', 'daylight'] as const) {
     for (const [divider, edge] of [
       [page.locator('.mar-workbench-sidebar'), 'right'],
       [page.locator('.conversation-sidebar'), 'right'],
-      [aside.locator('.workbench-aside-header'), 'bottom']
+      [aside.locator('.workbench-aside-header'), 'bottom'],
+      [aside.locator('.file-explorer > .explorer-toolbar'), 'bottom']
     ] as const) {
-      await expect(divider).toHaveCSS(`border-${edge}-color`, primary);
+      await expect(divider).toHaveCSS(`border-${edge}-color`, dividerColor);
       await expect(divider).toHaveCSS(`border-${edge}-width`, '1px');
     }
 
-    const secondary = await aside
-      .locator('.file-explorer > .explorer-toolbar')
-      .evaluate((element) => getComputedStyle(element).borderBottomColor);
     const categories = page.locator('.conversation-sidebar').getByRole('radiogroup');
     const trackBorder = await categories.evaluate(
       (element) => getComputedStyle(element).borderTopColor
@@ -134,14 +134,22 @@ for (const theme of ['dark', 'daylight'] as const) {
     // Tabs use a selection fill, not the independent outline of an input or segmented track.
     const activeTab = aside.locator('.mar-tab-strip-item:has([aria-selected="true"])');
     const inactiveTab = aside.locator('.mar-tab-strip-item:has([aria-selected="false"])').first();
-    const selection = await aside.evaluate((element) => {
+    const { selection, standardEdge, dividerToken } = await aside.evaluate((element) => {
       const probe = document.createElement('span');
-      probe.style.color = 'var(--mar-fill-selection)';
       element.append(probe);
-      const color = getComputedStyle(probe).color;
+      const resolve = (name: string) => {
+        probe.style.color = `var(${name})`;
+        return getComputedStyle(probe).color;
+      };
+      const colors = {
+        selection: resolve('--mar-fill-selection'),
+        standardEdge: resolve('--mar-border-default'),
+        dividerToken: resolve('--mar-workbench-divider')
+      };
       probe.remove();
-      return color;
+      return colors;
     });
+    expect(dividerColor).toBe(dividerToken);
     await expect(activeTab).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
     await expect(inactiveTab).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(activeTab).toHaveCSS('background-color', selection);
@@ -172,10 +180,8 @@ for (const theme of ['dark', 'daylight'] as const) {
       expect(await hoverContrast()).toBeCloseTo(theme === 'dark' ? 1.5 : 1.33, 1);
       await page.mouse.move(0, 0);
     }
-    expect(trackBorder).not.toBe(primary);
-    if (theme === 'daylight') {
-      expect(primary).toBe(secondary);
-    } else {
+    expect(trackBorder).not.toBe(dividerColor);
+    if (theme === 'dark') {
       await expect(page.locator('.conversation-panel')).toHaveCSS(
         'background-color',
         'rgb(22, 22, 22)'
@@ -184,8 +190,9 @@ for (const theme of ['dark', 'daylight'] as const) {
         'background-color',
         'rgb(37, 37, 37)'
       );
-      expect(contrast(secondary)).toBeGreaterThanOrEqual(1.3);
-      expect(contrast(primary)).toBeGreaterThanOrEqual(1.7);
+      // Compare with the standard edge, not the toolbar's deliberately muted track.
+      expect(contrast(dividerColor)).toBeGreaterThanOrEqual(1.3);
+      expect(contrast(dividerColor)).toBeLessThan(contrast(standardEdge));
     }
     const newSession = page
       .locator('.conversation-sidebar')

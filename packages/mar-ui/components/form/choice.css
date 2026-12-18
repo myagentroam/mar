@@ -1,0 +1,25 @@
+/* Mark controls share an idle edge; their selected shapes remain distinct. */
+.mar-ui-choice {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  --mar-ui-choice-edge: color-mix(
+    in srgb,
+    var(--mar-ui-border-medium) 60%,
+    var(--mar-ui-text-muted)
+  );
+  --mar-ui-choice-size: 14px;
+}
+@media (pointer: coarse) {
+  .mar-ui-choice {
+    --mar-ui-choice-size: 16px;
+  }
+}
+@media (hover: hover) {
+  .mar-ui-choice:hover {
+    --mar-ui-choice-edge: color-mix(
+      in srgb,
+      var(--mar-ui-border-medium) 45%,
+      var(--mar-ui-text-muted)
+    );
+  }
+}

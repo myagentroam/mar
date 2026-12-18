@@ -69,8 +69,12 @@ async function setupNodes(page: Page, failSecond = false) {
   await page.route('**/api/admin/users', (route) => json(route, { users: [] }));
   await page.route('**/api/organizations', (route) => json(route, { organizations: [] }));
   await page.goto('/console');
-  await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理', exact: true }).click();
+  if (await page.evaluate(() => matchMedia('(max-width: 767px)').matches)) {
+    await page.getByRole('button', { name: '前往节点管理', exact: true }).click();
+  } else {
+    await page.getByRole('button', { name: '管理', exact: true }).click();
+    await page.getByRole('button', { name: '节点管理', exact: true }).click();
+  }
   return queries;
 }
 

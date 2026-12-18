@@ -130,6 +130,87 @@ for (const [theme, width] of [
   ['light', 1280],
   ['dark', 390]
 ] as const) {
+  test(`Alert aligns both icons with the first line of wrapped feedback at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 930 });
+    await page.goto(`${fixture.url}mar-controls.html?theme=${theme}`);
+    const alert = page.getByRole('alert');
+    await alert.evaluate((el) => {
+      el.style.width = '220px';
+    });
+    const title = alert.locator('.mar-ui-alert__title');
+    const description = alert.locator('.mar-ui-alert__description');
+    const line = parseFloat(await title.evaluate((el) => getComputedStyle(el).lineHeight));
+    const text = (await description.boundingBox())!;
+    expect(text.height).toBeGreaterThan(line);
+    const box = (await alert.boundingBox())!;
+    const heading = (await title.boundingBox())!;
+    const icon = (await alert.locator('.mar-ui-alert__icon').boundingBox())!;
+    const dismiss = (await alert.getByRole('button').boundingBox())!;
+    expect(text.x).toBe(heading.x);
+    expect(icon.x + icon.width / 2 - box.x).toBeCloseTo(
+      box.x + box.width - dismiss.x - dismiss.width / 2,
+      1
+    );
+    for (const item of [icon, dismiss])
+      expect(item.y + item.height / 2).toBeCloseTo(heading.y + line / 2, 1);
+    expect(text.y - heading.y - heading.height).toBe(2);
+  });
+
+  test(`Range trigger keeps its alignment while typing at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 930 });
+    await page.goto(`${fixture.url}mar-controls.html?theme=${theme}`);
+    const field = page.locator('.mar-ui-date-picker__field[data-range=true]');
+    const start = field.locator('input').first();
+    await start.focus();
+    const center = () =>
+      field.locator('.mar-ui-date-picker__separator').evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.x + r.width / 2;
+      });
+    const before = await center();
+    await start.fill('2');
+    await expect(field.getByRole('button', { name: 'Clear' })).toBeVisible();
+    expect(await center()).toBeCloseTo(before, 1);
+    const calendar = (await field.getByRole('button', { name: 'Calendar' }).boundingBox())!;
+    if (await field.evaluate((el) => getComputedStyle(el).display === 'grid'))
+      expect(before).toBeCloseTo(calendar.x + calendar.width / 2, 1);
+  });
+
+  test(`Field actions and alert dismissal keep usable targets at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 930 });
+    await page.goto(`${fixture.url}mar-controls.html?theme=${theme}`);
+    const time = page.locator('.mar-ui-time-picker');
+    await time.evaluate((el) => {
+      el.parentElement!.style.cssText = 'display:grid;grid-template-columns:144px';
+      el.style.width = '100%';
+    });
+    expect((await time.boundingBox())!.width).toBeLessThanOrEqual(144);
+    const actions = page.locator(
+      '.mar-ui-time-picker__field > button, .mar-ui-date-picker__field > button, .mar-ui-input-number > button, .mar-ui-cascader__field > span'
+    );
+    await expect(actions).toHaveCount(7);
+    const size = width < 768 ? 30 : 24;
+    for (const action of await actions.all()) {
+      const box = (await action.boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(size);
+    }
+    const alert = page.getByRole('alert');
+    const close = alert.getByRole('button');
+    const target = (await close.boundingBox())!;
+    expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(24);
+    const icon = (await alert.locator('.mar-ui-alert__icon').boundingBox())!;
+    expect(Math.abs(target.y + target.height / 2 - icon.y - icon.height / 2)).toBeLessThan(1);
+    await close.click();
+    await expect(alert).toBeHidden();
+    await page
+      .locator('.mar-ui-time-picker')
+      .getByRole('button', { name: 'Clear' })
+      .click({ position: { x: 2, y: 2 } });
+    await expect(page.getByLabel('Time value')).toHaveText('null');
+  });
+
   test(`MAR Input uses compact typography by default at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 930 });
     await page.goto(`${fixture.url}mar-controls.html?theme=${theme}&inputs`);
@@ -259,7 +340,11 @@ for (const [theme, width] of [
     await expect(requests).toHaveCSS('font-size', width < 768 ? '13px' : '12px');
     await expect(requests).toHaveCSS('font-weight', '400');
     const restingBackground = await requests.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await requests.hover();
+    await expect(requests).not.toHaveCSS('background-color', restingBackground);
+    const hoverFill = await requests.evaluate((el) => getComputedStyle(el).backgroundColor);
     await page.getByRole('radio', { name: 'Requests' }).check();
+    await expect(requests).not.toHaveCSS('background-color', hoverFill);
     await expect(page.getByLabel('Metric value')).toHaveText('b');
     await expect(requests).toHaveCSS('font-weight', '400');
     await expect(requests).not.toHaveCSS('background-color', restingBackground);
@@ -304,12 +389,47 @@ for (const [theme, width] of [
     await expect(week).toBeChecked();
     await day.click();
     await expect(day).toBeChecked();
+    const options = period.locator('.mar-segmented-option');
+    await day.press('ArrowRight');
+    await expect(week).toBeFocused();
+    await expect(options.last()).toHaveCSS('outline-style', 'solid');
+    await expect(options.last()).toHaveCSS('outline-color', focusColor);
+    await day.click();
+    await expect(options.first()).toHaveCSS('outline-style', 'none');
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
       .toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath(`${theme}-${width}.png`) });
   });
 }
+
+test('Narrow choices wrap text inside each target without breaking joined buttons', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto(`${fixture.url}mar-controls.html?long-choices`);
+  const section = page.getByRole('region', { name: 'Interaction controls' });
+  await section.evaluate((el) => {
+    el.style.width = '200px';
+  });
+  const choices = section.locator(
+    '.mar-ui-checkbox-group, .mar-ui-radio-group, .mar-segmented-option'
+  );
+  await expect(choices).toHaveCount(5);
+  expect(
+    await choices.evaluateAll((items) => items.map((el) => el.scrollWidth - el.clientWidth))
+  ).toEqual([0, 0, 0, 0, 0]);
+  const buttons = section.getByRole('radiogroup', { name: 'Metric' }).locator('label');
+  const first = (await buttons.first().boundingBox())!;
+  const last = (await buttons.last().boundingBox())!;
+  expect(last.y).toBe(first.y);
+  expect(last.height).toBe(first.height);
+  await buttons.last().click();
+  await expect(page.getByLabel('Metric value')).toHaveText('b');
+  const group = section.getByRole('radiogroup', { name: 'Period' });
+  await group.getByRole('radio').first().press('End');
+  await expect(group.getByRole('radio').last()).toBeChecked();
+});
 
 for (const [reducedMotion, title] of [
   ['no-preference', 'Segmented fades the hover surface as the indicator starts sliding'],

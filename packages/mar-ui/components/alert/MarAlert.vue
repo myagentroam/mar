@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { MarButton } from '../button/index.js';
+import '../../styles/feedback-close.css';
 import { MarIcon } from '../../icons/index.js';
 import { useMarUiLocale } from '../../locale/index.js';
 
@@ -29,17 +31,18 @@ const dismissed = ref(false);
         <slot>{{ description }}</slot>
       </div>
     </div>
-    <button
+    <MarButton
       v-if="closable"
-      type="button"
+      class="mar-ui-feedback-close mar-icon-action"
+      text
+      icon="close"
+      :disabled="false"
       :aria-label="locale.close"
       @click="
         dismissed = true;
         emit('close', $event);
       "
-    >
-      <MarIcon name="close" />
-    </button>
+    />
   </div>
 </template>
 
@@ -49,14 +52,20 @@ const dismissed = ref(false);
   --alert-bg: var(--mar-ui-fill-subtle);
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
+  gap: 8px;
   inline-size: 100%;
-  padding: 0.5rem 1rem;
+  padding: 8px 12px;
   border-radius: var(--mar-ui-radius-control);
   background: var(--alert-bg);
   color: var(--alert-fg);
   font-size: var(--mar-ui-font-size-body);
   line-height: 1.5;
+}
+.mar-ui-alert:has(> .mar-ui-alert__icon) {
+  padding-inline-start: 8px;
+}
+.mar-ui-alert:has(> .mar-ui-feedback-close) {
+  padding-inline-end: 8px;
 }
 [data-type='success'] {
   --alert-fg: var(--mar-ui-color-success-text);
@@ -72,9 +81,10 @@ const dismissed = ref(false);
 }
 .mar-ui-alert__icon {
   flex: none;
-  inline-size: 1em;
-  block-size: 1em;
-  margin-block-start: 0.25em;
+  /* Match the close target's column without enlarging the glyph. */
+  inline-size: max(24px, 1.5em);
+  block-size: 16px;
+  margin-block-start: calc(0.75em - 8px);
 }
 .mar-ui-alert__content {
   min-inline-size: 0;
@@ -84,16 +94,11 @@ const dismissed = ref(false);
 .mar-ui-alert__title {
   font-weight: 500;
 }
-.mar-ui-alert__title + .mar-ui-alert__description {
-  margin-block-start: 0.25rem;
+.mar-ui-alert__title:has(+ .mar-ui-alert__description) {
+  font-weight: 600;
 }
-button {
-  display: inline-flex;
-  padding: 0.125rem;
-  border: 0;
-  border-radius: var(--mar-ui-radius-control);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
+.mar-ui-alert__title + .mar-ui-alert__description {
+  margin-block-start: 2px;
+  font-weight: 400;
 }
 </style>

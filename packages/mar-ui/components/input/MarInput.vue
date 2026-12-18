@@ -305,7 +305,7 @@ defineExpose({
           v-if="canClear"
           v-show="text"
           type="button"
-          class="mar-ui-input__action mar-ui-input__clear"
+          class="mar-ui-field-action mar-ui-input__clear"
           :aria-label="locale.clear"
           @mousedown.prevent
           @click="clear"
@@ -315,7 +315,7 @@ defineExpose({
         <button
           v-if="canReveal && text"
           type="button"
-          class="mar-ui-input__action"
+          class="mar-ui-field-action"
           :aria-label="passwordToggleLabel ?? 'Show password'"
           :aria-pressed="passwordVisible"
           @mousedown.prevent
@@ -371,6 +371,10 @@ defineExpose({
   min-width: 0;
   padding-inline: 7px;
 }
+.mar-ui-input:not(.mar-ui-input--textarea)
+  .mar-ui-input__body:has(> .mar-ui-input__tools:last-child > .mar-ui-field-action:last-child) {
+  padding-inline-end: 1px;
+}
 .mar-ui-input--textarea .mar-ui-input__body {
   display: block;
   padding: 0;
@@ -424,19 +428,6 @@ defineExpose({
 }
 .mar-ui-input--over-limit .mar-ui-input__count {
   color: var(--mar-ui-control-color-danger);
-}
-.mar-ui-input__action {
-  display: inline-grid;
-  place-items: center;
-  width: max(24px, 1.5em);
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--mar-ui-radius-control);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
 }
 .mar-ui-input__action-icon {
   display: inline-flex;

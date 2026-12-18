@@ -17,8 +17,10 @@ const locale = useMarUiLocale();
 .mar-ui-empty {
   display: grid;
   justify-items: center;
-  gap: 0.5rem;
+  gap: 8px;
+  line-height: 1.5;
   padding-block: 1.5rem;
+  overflow-wrap: anywhere;
   color: var(--mar-ui-text-secondary);
   font-size: var(--mar-ui-font-size-body);
   text-align: center;

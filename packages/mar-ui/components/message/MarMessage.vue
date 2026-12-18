@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { MarIcon } from '../../icons/index.js';
 import { useMarUiLocale } from '../../locale/index.js';
+import '../../styles/feedback-close.css';
 import { MarButton } from '../button/index.js';
 
 /** Presents one transient result, owning its display timer and exit before notifying its host. */
@@ -65,7 +66,7 @@ onBeforeUnmount(pause);
       <MarIcon :name="type" class="mar-ui-message__icon" />
       <div class="mar-ui-message__text mar-message-text">{{ message }}</div>
       <MarButton
-        class="mar-ui-message__close mar-message-close mar-icon-action"
+        class="mar-ui-message__close mar-ui-feedback-close mar-message-close mar-icon-action"
         text
         icon="close"
         :aria-label="locale.close"
@@ -129,16 +130,5 @@ onBeforeUnmount(pause);
   white-space: pre-line;
   text-align: start;
   user-select: text;
-}
-.mar-ui-message__close {
-  align-self: start;
-  font-size: inherit;
-  min-inline-size: 24px;
-  inline-size: 1.5em;
-  min-block-size: 24px;
-  block-size: 1.5em;
-  /* Center the larger hit target on the first line, using the message's block padding. */
-  margin-block: min(0px, 0.75em - 12px);
-  padding: 0;
 }
 </style>

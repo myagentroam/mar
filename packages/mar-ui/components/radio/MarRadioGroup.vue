@@ -58,9 +58,14 @@ provide(radioGroupKey, {
 }
 .mar-ui-radio-group:has(> :deep(.mar-ui-radio--button)) {
   gap: 0;
+  flex-wrap: nowrap;
 }
 .mar-ui-radio-group[data-arrow-focus] :deep(.mar-ui-radio:not(.mar-ui-radio--button) input:focus) {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: 2px;
+}
+.mar-ui-radio-group[data-arrow-focus] :deep(.mar-ui-radio--button input:focus + label) {
+  outline: 2px solid var(--mar-ui-control-focus);
+  outline-offset: -2px;
 }
 </style>

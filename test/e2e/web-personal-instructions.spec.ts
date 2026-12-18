@@ -10,7 +10,7 @@ for (const viewport of [
   test(`Personal instructions keep a bounded editor and scope drafts at ${viewport.width}px in ${viewport.theme}`, async ({
     page
   }, testInfo) => {
-    await page.setViewportSize({ width: 1440, height: viewport.height });
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
     await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
     await page.route('**/api/auth/me', (route) =>
       json(route, {
@@ -46,7 +46,15 @@ for (const viewport of [
       }
       return json(route, { instructions });
     });
-    await page.goto('/console?view=settings&settings=personal-instructions');
+    await page.goto('/console?view=settings');
+    if (viewport.width < 768) {
+      await page
+        .getByRole('button', {
+          name: viewport.locale === 'zh-CN' ? '展开侧栏' : 'Expand sidebar',
+          exact: true
+        })
+        .click();
+    }
     await page
       .getByRole('button', {
         name: viewport.locale === 'zh-CN' ? '个性化提示词' : 'Personal Instructions',
@@ -62,7 +70,6 @@ for (const viewport of [
     );
     await expect(help).not.toContainText('AGENTS.md');
     await expect(help).not.toContainText('CLAUDE.md');
-    await page.setViewportSize(viewport);
     const scopes = panel.getByRole('tab');
     const common = scopes.first();
     const marAgent = panel.getByRole('tab', { name: 'MAR Agent', exact: true });
