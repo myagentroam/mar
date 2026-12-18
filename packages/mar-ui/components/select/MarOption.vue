@@ -71,7 +71,7 @@ if (unregister) onBeforeUnmount(unregister);
 .mar-ui-option {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: var(--mar-ui-menu-row-gap);
   min-height: var(--mar-ui-menu-row-height, var(--mar-ui-compact-control-size));
   border-radius: var(--mar-ui-menu-row-radius);
   padding-inline: var(--mar-ui-compact-option-padding-inline);
@@ -89,6 +89,7 @@ if (unregister) onBeforeUnmount(unregister);
   overflow-wrap: anywhere;
 }
 .mar-ui-option__check {
+  font-size: var(--mar-ui-menu-icon-size);
   flex: none;
 }
 @media (hover: hover) and (pointer: fine) {

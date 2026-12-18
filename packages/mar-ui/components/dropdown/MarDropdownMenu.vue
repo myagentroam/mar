@@ -39,16 +39,6 @@ const surface = dropdown?.surface ?? shallowRef(null);
   outline-style: none;
 }
 .mar-ui-dropdown__popup {
-  --mar-ui-menu-row-padding: 10px;
-  --mar-ui-menu-row-gap: 8px;
-  --mar-ui-menu-icon-size: 16px;
-  --mar-ui-menu-chevron-size: 12px;
   width: max-content;
-}
-@media (max-width: 767px) {
-  .mar-ui-dropdown__popup {
-    --mar-ui-menu-icon-size: 17px;
-    --mar-ui-menu-chevron-size: 13px;
-  }
 }
 </style>

@@ -311,43 +311,45 @@ input:disabled {
   cursor: pointer;
 }
 .mar-ui-time-picker__popup {
-  inline-size: 10rem;
+  inline-size: max-content;
+  min-inline-size: min(10rem, var(--mar-ui-popup-width-limit));
   font-size: var(--mar-ui-font-size-control);
 }
 .mar-ui-time-picker__columns {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+}
+.mar-ui-time-picker__columns::before {
+  content: '';
+  grid-area: 1 / 2;
+  margin-block: var(--mar-ui-menu-inset);
+  background: var(--mar-ui-border-subtle);
 }
 .mar-ui-time-picker__column {
-  max-block-size: 10rem;
+  /* Keep five complete choices visible when the selected time scrolls into view. */
+  max-block-size: calc(5 * var(--mar-ui-menu-row-height));
+  margin-block: var(--mar-ui-menu-inset);
+  padding-inline: var(--mar-ui-menu-inset);
   overflow: auto;
-}
-.mar-ui-time-picker__column + .mar-ui-time-picker__column {
-  border-inline-start: 1px solid var(--mar-ui-border-subtle);
 }
 .mar-ui-time-picker__column button {
   inline-size: 100%;
-  min-block-size: var(--mar-ui-compact-control-size, 24px);
+  min-block-size: var(--mar-ui-menu-row-height);
   font: inherit;
   font-variant-numeric: tabular-nums;
+  outline-offset: -2px;
 }
 @media (hover: hover) {
   .mar-ui-time-picker__column button:hover {
-    background: var(--mar-ui-fill-row-hover);
+    background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
   }
 }
 .mar-ui-time-picker__column button[aria-pressed='true'] {
   background: var(--mar-ui-fill-selection);
 }
 .mar-ui-time-picker__footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.5rem;
-  padding-block-start: 0.375rem;
-  padding-inline: 0.5rem;
-  border-block-start: 1px solid var(--mar-ui-border-subtle);
+  margin-inline: var(--mar-ui-picker-padding);
+  padding-block-end: var(--mar-ui-picker-gap);
 }
 .mar-ui-time-picker__footer > .mar-ui-button + .mar-ui-button {
   margin-inline-start: 0;

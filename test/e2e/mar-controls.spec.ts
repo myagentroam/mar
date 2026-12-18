@@ -457,7 +457,10 @@ test('Dropdown grows toward the free space when a label expands near the right e
     };
   });
   expect(compact.rowWidth).toBeCloseTo(compact.labelAndPadding, 0);
-  expect(initial.width - compact.rowWidth).toBeCloseTo(2, 0);
+  const row = (await rename.boundingBox())!;
+  // One border pixel and five inset pixels on each side.
+  expect(row.x - initial.x).toBeCloseTo(6, 0);
+  expect(initial.x + initial.width - row.x - row.width).toBeCloseTo(6, 0);
   await menu.screenshot({ path: testInfo.outputPath('compact-dropdown.png') });
 
   await rename.evaluate((item) => {
@@ -541,6 +544,7 @@ test('Organization cascader highlights the entire row and shows the confirmed pa
     .and(page.locator('[aria-pressed]'));
   const choose = popup.locator(chooseControl);
   const row = popup.locator('.mar-ui-cascader__row').filter({ has: chooseControl });
+  await expect(row).toHaveCSS('border-radius', '6px');
   const hoverFill = await row.evaluate((node) => {
     const probe = document.createElement('div');
     probe.style.backgroundColor = 'var(--mar-ui-overlay-row-hover)';
@@ -556,7 +560,17 @@ test('Organization cascader highlights the entire row and shows the confirmed pa
   await expect(row).toHaveCSS('background-color', hoverFill);
 
   await expand.click();
-  await popup.getByRole('button', { name: 'Release', exact: true }).click();
+  const release = popup.getByRole('button', { name: 'Release', exact: true });
+  const operations = popup.getByRole('button', { name: 'Operations', expanded: false });
+  await expect(operations).toBeVisible();
+  const textStart = (button: typeof release) =>
+    button.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element.firstChild!);
+      return range.getBoundingClientRect().left;
+    });
+  expect(await textStart(release)).toBeCloseTo(await textStart(operations), 0);
+  await release.click();
   await expect(owner).toHaveValue('Platform / Release');
   await expect(page.getByLabel('Owner value')).toHaveText('2');
   await owner.click();
@@ -574,6 +588,55 @@ test('Organization cascader highlights the entire row and shows the confirmed pa
   await choose.click();
   await expect(owner).toHaveValue('Platform');
   await expect(page.getByLabel('Owner value')).toHaveText('1');
+});
+
+test('Cascader wraps a long branch without squeezing its parent on a narrow screen', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(`${fixture.url}mar-controls.html`);
+  await page.getByRole('combobox', { name: 'Owner' }).click();
+  const popup = page.getByRole('dialog', { name: 'Select' });
+  await popup.getByRole('button', { name: 'Platform', expanded: false }).click();
+  const parent = popup.getByRole('button', { name: 'Platform', expanded: true });
+  const branch = popup.getByRole('button', { name: 'Operations', expanded: false });
+  await branch.evaluate((button) => {
+    button.firstChild!.textContent = 'EngineeringOperations'.repeat(4);
+  });
+  await expect(parent).toHaveCSS('height', '38px');
+  const columns = popup.locator('.mar-ui-cascader__column');
+  await expect(columns).toHaveCount(2);
+  expect(
+    await columns.evaluateAll((items) => items.map((el) => el.scrollWidth - el.clientWidth))
+  ).toEqual([0, 0]);
+  await popup.getByRole('button', { expanded: false }).click();
+  await popup.getByRole('button', { name: 'Support' }).click();
+  await expect(page.getByLabel('Owner value')).toHaveText('4');
+});
+
+test('Empty range time fields align with both ends of the calendar divider', async ({ page }) => {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${fixture.url}mar-controls.html?theme=light`);
+    await page.getByRole('button', { name: 'Calendar', exact: true }).first().click();
+    const calendar = page.getByRole('dialog', { name: 'Calendar' });
+    // Measure in one frame so the entrance animation cannot skew relative positions.
+    const [divider, start, end, confirm] = await calendar
+      .locator('.mar-ui-date-picker__footer')
+      .evaluate((footer) =>
+        [footer, ...footer.querySelectorAll('input,button')].map((el) => {
+          const { left, right, top, bottom, width } = el.getBoundingClientRect();
+          return { left, right, top, bottom, width };
+        })
+      );
+    expect(start.left).toBeCloseTo(divider.left, 1);
+    expect(end.right).toBeCloseTo(divider.right, 1);
+    expect(start.top).toBe(end.top);
+    expect(start.width).toBeCloseTo(end.width, 1);
+    expect(end.left - start.right).toBeCloseTo(8, 1);
+    expect(confirm.top - end.bottom).toBeCloseTo(8, 1);
+    expect(confirm.right).toBeCloseTo(divider.right, 1);
+  }
 });
 
 test('MAR complex fields keep scalar values, explicit commits and localized UI', async ({
@@ -596,6 +659,8 @@ test('MAR complex fields keep scalar values, explicit commits and localized UI',
   await rangeButton.click();
   let calendar = page.getByRole('dialog', { name: 'Calendar' });
   await expect(calendar.locator('.mar-ui-calendar-month')).toHaveCount(1);
+  await expect(calendar).toHaveCSS('padding', '0px');
+  await expect(calendar.locator('.mar-ui-popup__content')).toHaveCSS('padding', '8px 10px');
   const days = calendar.locator('.mar-ui-calendar-month__days button');
   // The calendar grid retains its reading size; only the footer controls are compact.
   await expect(days.nth(3)).toHaveCSS('font-size', '14px');
@@ -677,18 +742,19 @@ test('MAR time picker aligns and separates its footer actions at desktop and mob
   page
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  const english = {
+    theme: 'light',
+    time: 'Time',
+    clear: 'Clear',
+    cancel: 'Cancel',
+    confirm: 'Confirm',
+    hours: 'Hours',
+    minutes: 'Minutes',
+    surface: '#ffffff'
+  };
   for (const { width, theme, time, clear, cancel, confirm, hours, minutes, surface } of [
-    {
-      width: 1280,
-      theme: 'light',
-      time: 'Time',
-      clear: 'Clear',
-      cancel: 'Cancel',
-      confirm: 'Confirm',
-      hours: 'Hours',
-      minutes: 'Minutes',
-      surface: '#ffffff'
-    },
+    { width: 1280, ...english },
+    { width: 320, ...english },
     {
       width: 390,
       theme: 'dark',
@@ -740,13 +806,33 @@ test('MAR time picker aligns and separates its footer actions at desktop and mob
     );
     const hourChoice = hourColumn.getByRole('button', { name: '03', exact: true });
     const minuteChoice = minuteColumn.getByRole('button', { name: '03', exact: true });
+    expect((await hourChoice.boundingBox())!.width).toBeCloseTo(
+      (await minuteChoice.boundingBox())!.width,
+      0
+    );
+    await expect(panel).toHaveCSS('padding', '0px');
+    await expect(panel).toHaveCSS('border-radius', width < 768 ? '16px' : '12px');
+    await expect(hourChoice).toHaveCSS('border-radius', width < 768 ? '10px' : '6px');
+    await expect(hourChoice).toHaveCSS('height', width < 768 ? '38px' : '32px');
+    await expect(hourColumn).toHaveCSS('padding-inline-start', '5px');
+    await expect(hourColumn).toHaveCSS('height', width < 768 ? '190px' : '160px');
     await expect(hourChoice).toHaveCSS('font-variant-numeric', 'tabular-nums');
     expect((await hourChoice.boundingBox())!.y).toBe((await minuteChoice.boundingBox())!.y);
-    await hourChoice.click();
+    await hourChoice.hover();
+    await page.mouse.down();
+    try {
+      await expect(hourChoice).not.toHaveCSS('background-image', 'none');
+      await expect(hourChoice).toHaveAttribute('aria-pressed', 'false');
+      await expect(confirmAction).toBeDisabled();
+    } finally {
+      await page.mouse.up();
+    }
+    await expect(hourChoice).toHaveAttribute('aria-pressed', 'true');
+    await expect(hourChoice).toHaveCSS('background-image', 'none');
     await expect(confirmAction).toBeEnabled();
     await expect(confirmAction).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(confirmAction).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-    await panel.screenshot({ path: testInfo.outputPath(`time-picker-${theme}.png`) });
+    await panel.screenshot({ path: testInfo.outputPath(`time-picker-${theme}-${width}.png`) });
     await confirmAction.click();
     await expect(input).toHaveValue('03:00');
     await expect(input).toBeFocused();
@@ -1027,7 +1113,17 @@ for (const [width, theme, font, control] of [
     const result = popup.getByRole('button', { name: 'Platform / Release' });
     await expect(result).toBeVisible();
     await expect(result).toHaveCSS('font-size', font);
+    await expect(result).toHaveCSS('border-radius', width < 768 ? '10px' : '6px');
+    await expect(result).toHaveCSS('min-block-size', width < 768 ? '38px' : '32px');
     await expect(empty).toHaveCount(0);
     expect((await popup.boundingBox())!.width).toBeCloseTo(emptyWidth, 1);
+    const column = popup.locator('.mar-ui-cascader__column');
+    const initialHeight = (await result.boundingBox())!.height;
+    await result.evaluate((button) => {
+      button.textContent = 'Platform / ' + 'EngineeringOperations'.repeat(14);
+    });
+    await expect(column).toBeVisible();
+    expect(await column.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect((await column.getByRole('button').boundingBox())!.height).toBeGreaterThan(initialHeight);
   });
 }

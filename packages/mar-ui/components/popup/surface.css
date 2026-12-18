@@ -37,7 +37,13 @@
 }
 
 .mar-ui-select__popup,
-.mar-ui-dropdown__popup {
+.mar-ui-dropdown__popup,
+.mar-ui-cascader__popup,
+.mar-ui-time-picker__popup {
+  --mar-ui-menu-row-padding: 10px;
+  --mar-ui-menu-row-gap: 8px;
+  --mar-ui-menu-icon-size: 16px;
+  --mar-ui-menu-chevron-size: 12px;
   --mar-ui-menu-inset: 5px;
   --mar-ui-menu-row-radius: max(
     0px,
@@ -46,14 +52,71 @@
   --mar-ui-menu-row-height: 32px;
   --mar-ui-popup-padding: var(--mar-ui-menu-inset);
   padding: 0;
+}
+
+.mar-ui-select__popup,
+.mar-ui-dropdown__popup {
+  --mar-ui-compact-option-padding-inline: var(--mar-ui-menu-row-padding);
   --mar-ui-popup-default-width-cap: max(24rem, var(--mar-ui-popup-min-width, 0px));
 }
 
 @media (max-width: 767px) {
   .mar-ui-select__popup,
-  .mar-ui-dropdown__popup {
+  .mar-ui-dropdown__popup,
+  .mar-ui-cascader__popup,
+  .mar-ui-time-picker__popup {
     --mar-ui-menu-row-height: 38px;
+    --mar-ui-menu-icon-size: 17px;
+    --mar-ui-menu-chevron-size: 13px;
   }
+}
+
+/* Picker columns own their insets so each side of a divider gets equal space. */
+.mar-ui-cascader__popup,
+.mar-ui-time-picker__popup {
+  --mar-ui-popup-padding: 0;
+}
+.mar-ui-cascader__column {
+  padding: var(--mar-ui-menu-inset);
+}
+.mar-ui-cascader__row,
+.mar-ui-cascader__column > .mar-ui-cascader__option,
+.mar-ui-time-picker__column > button {
+  border-radius: var(--mar-ui-menu-row-radius);
+}
+.mar-ui-date-picker__popup,
+.mar-ui-time-picker__popup {
+  --mar-ui-picker-padding: 10px;
+  --mar-ui-picker-gap: 8px;
+  padding: 0;
+}
+.mar-ui-date-picker__footer,
+.mar-ui-time-picker__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--mar-ui-picker-gap);
+  padding-block-start: var(--mar-ui-picker-gap);
+  border-block-start: 1px solid var(--mar-ui-border-subtle);
+  font-size: var(--mar-ui-font-size-control);
+}
+
+/* A held pointer gives transient feedback without changing the committed selection. */
+.mar-ui-popup
+  :is(
+    .mar-ui-dropdown-item:enabled,
+    .mar-ui-option:not([aria-disabled='true']),
+    .mar-ui-cascader__column > .mar-ui-cascader__option:enabled,
+    .mar-ui-cascader__row:has(> button:enabled:active),
+    .mar-ui-time-picker__column > button,
+    .mar-ui-calendar-month__header > button:enabled
+  ):active,
+.mar-ui-calendar-month__day:enabled:active .mar-ui-calendar-month__day-number {
+  background-image: linear-gradient(
+    var(--mar-ui-action-hover-overlay),
+    var(--mar-ui-action-hover-overlay)
+  );
 }
 
 /* Arrow tips and their panels need the same opaque fill at the seam. */

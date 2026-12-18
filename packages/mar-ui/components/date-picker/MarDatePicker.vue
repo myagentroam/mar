@@ -369,7 +369,7 @@ function onFocusOut(event: FocusEvent) {
           </MarCalendarMonth>
         </div>
         <div class="mar-ui-date-picker__footer">
-          <template v-if="hasTime">
+          <div v-if="hasTime" class="mar-ui-date-picker__times" :data-range="range">
             <input
               v-for="index in range ? [0, 1] : [0]"
               :key="index"
@@ -386,7 +386,7 @@ function onFocusOut(event: FocusEvent) {
               "
               @change="setTime(index, $event)"
             />
-          </template>
+          </div>
           <MarButton text :disabled="!valid" @click="confirm">
             {{ locale.datePicker.confirm }}
           </MarButton>
@@ -468,7 +468,7 @@ function onFocusOut(event: FocusEvent) {
   }
 }
 .mar-ui-date-picker__popup {
-  --mar-ui-popup-padding: 0.625rem;
+  --mar-ui-popup-padding: var(--mar-ui-picker-gap) var(--mar-ui-picker-padding);
   inline-size: min(18rem, calc(100vw - 16px));
 }
 .mar-ui-date-picker__popup--range {
@@ -480,21 +480,26 @@ function onFocusOut(event: FocusEvent) {
   gap: 0.5rem;
 }
 .mar-ui-date-picker__footer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-  justify-content: flex-end;
-  padding-block-start: 0.625rem;
-  margin-block-start: 0.5rem;
-  border-block-start: 1px solid var(--mar-ui-border-subtle);
-  font-size: var(--mar-ui-font-size-control);
+  margin-block-start: var(--mar-ui-picker-gap);
 }
-.mar-ui-date-picker__footer > input {
+.mar-ui-date-picker__times {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--mar-ui-picker-gap);
+  flex: 1 1 9rem;
   min-inline-size: 0;
+}
+.mar-ui-date-picker__times[data-range='true'] {
+  /* Wrap the action, never one end of the range, regardless of native input sizing. */
+  flex-basis: 18rem;
+}
+.mar-ui-date-picker__times > input {
+  min-inline-size: 0;
+  block-size: var(--mar-ui-compact-control-size);
   border: 1px solid var(--mar-ui-input-border);
   border-radius: var(--mar-ui-radius-control);
-  padding: 0.25rem 0.375rem;
+  padding: 0.125rem 0.375rem;
   background: var(--mar-ui-bg-panel);
   color: var(--mar-ui-text-primary);
   font: inherit;

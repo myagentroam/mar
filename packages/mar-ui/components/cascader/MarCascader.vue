@@ -343,7 +343,7 @@ input:disabled {
 }
 .mar-ui-cascader__column,
 .mar-ui-cascader__empty {
-  min-inline-size: min(10rem, 35vw);
+  min-inline-size: calc(clamp(8rem, 35vw, 10rem) + 2 * var(--mar-ui-menu-inset));
 }
 .mar-ui-cascader__column {
   display: grid;
@@ -357,22 +357,40 @@ input:disabled {
 }
 .mar-ui-cascader__row {
   display: flex;
-  align-items: center;
-  padding-inline-start: 0.375rem;
+  align-items: stretch;
+}
+/* Keep leaf and parent labels aligned without indenting leaf-only columns. */
+.mar-ui-cascader__column:has(.mar-ui-cascader__choose) {
+  --choice-size: 14px;
+  --leaf-indent: calc(var(--choice-size) + var(--mar-ui-menu-row-gap));
+}
+.mar-ui-cascader__row:has(.mar-ui-cascader__choose) {
+  padding-inline-start: var(--mar-ui-menu-row-padding);
+}
+.mar-ui-cascader__choose + .mar-ui-cascader__option {
+  padding-inline-start: var(--mar-ui-menu-row-gap);
+}
+.mar-ui-cascader__row > .mar-ui-cascader__option:only-child {
+  padding-inline-start: calc(var(--mar-ui-menu-row-padding) + var(--leaf-indent, 0px));
 }
 .mar-ui-cascader__option {
+  min-block-size: var(--mar-ui-menu-row-height);
   display: flex;
   flex: 1;
-  gap: 0.5rem;
+  gap: var(--mar-ui-menu-row-gap);
   align-items: center;
   justify-content: space-between;
-  padding: 0.375rem 0.625rem;
+  padding: 0.25rem var(--mar-ui-menu-row-padding);
+  overflow-wrap: anywhere;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: start;
   cursor: pointer;
+}
+.mar-ui-cascader__option :deep(.mar-icon) {
+  font-size: var(--mar-ui-menu-chevron-size);
 }
 @media (hover: hover) {
   .mar-ui-cascader__column > .mar-ui-cascader__option:enabled:hover,
@@ -395,9 +413,10 @@ input:disabled {
   cursor: not-allowed;
 }
 .mar-ui-cascader__choose {
+  align-self: center;
   flex: none;
-  inline-size: 14px;
-  block-size: 14px;
+  inline-size: var(--choice-size);
+  block-size: var(--choice-size);
   border: 1px solid var(--mar-ui-input-border);
   border-radius: 50%;
   background: transparent;
@@ -413,7 +432,7 @@ input:disabled {
   place-items: center;
   min-block-size: var(--mar-ui-compact-control-size, 24px);
   padding: 4px var(--mar-ui-compact-option-padding-inline);
-  margin: 0;
+  margin-block: var(--mar-ui-menu-inset);
   color: var(--mar-ui-text-secondary);
   font-size: var(--mar-ui-font-size-control);
   line-height: 1.45;

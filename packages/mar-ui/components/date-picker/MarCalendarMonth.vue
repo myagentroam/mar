@@ -164,7 +164,7 @@ button[data-outside='true'] {
 @media (hover: hover) {
   .mar-ui-calendar-month__header button:hover,
   .mar-ui-calendar-month__day:not([aria-pressed='true']):hover .mar-ui-calendar-month__day-number {
-    background: var(--mar-ui-fill-row-hover);
+    background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
   }
 }
 .mar-ui-calendar-month__day {
