@@ -1242,6 +1242,10 @@ for (const width of [1440, 390]) {
         await page.locator('.workspace-aside').screenshot({ path: testInfo.outputPath(name) });
     };
     await capture('terminal-dark.png');
+    const aside = page.locator('.workspace-aside');
+    await expect(aside.locator('.workbench-aside-header')).toHaveCSS('border-bottom-width', '1px');
+    await expect(aside.locator('.admin-terminal:visible')).toHaveCSS('border-top-width', '0px');
+    await expect(body).toHaveCSS('border-top-width', '1px');
     if (width >= 768) {
       const line = rows.getByText('Keeps output when the theme changes');
       const { left, right, y } = await line.evaluate((element) => {

@@ -2891,6 +2891,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(strip).toHaveCSS('overflow-x', 'auto');
       const terminal = page.getByRole('region', { name: 'Terminal fixture' });
       await expect(terminal.getByRole('heading', { name: 'Terminal', exact: true })).toBeVisible();
+      await expect(terminal.locator('.admin-terminal')).toHaveCSS('border-top-width', '1px');
       await expect(terminal.getByRole('combobox')).toHaveCount(0);
       await terminal.getByRole('button', { name: 'Expand terminal', exact: true }).click();
       await terminal.locator('.terminal-tab-add').click();

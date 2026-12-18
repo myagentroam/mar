@@ -622,8 +622,11 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
 
 <style scoped>
 .admin-terminal {
-  border-top: 1px solid var(--mar-border-subtle);
   background: var(--mar-bg-chrome);
+}
+
+.admin-terminal:not(.is-embedded) {
+  border-top: 1px solid var(--mar-border-subtle);
 }
 
 .admin-terminal.is-embedded,
