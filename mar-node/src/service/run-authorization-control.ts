@@ -221,14 +221,21 @@ export class RunAuthorizationControl {
   }
 
   invokeAutomationTool(input: unknown, signal: AbortSignal) {
+    const request = scopedAutomationToolSchema.parse(input);
     return this.exchange(
       'automation.tool.call',
-      scopedAutomationToolSchema.parse(input),
+      request,
       'SCHEDULE',
-      (payload) => {
+      (payload, requestId) => {
         const parsed = automationToolResponseSchema.safeParse(payload);
         if (!parsed.success) throw new Error('SCHEDULE_TOOL_RESPONSE_INVALID');
-        if ('error' in parsed.data) throw new Error(parsed.data.error.code);
+        if ('error' in parsed.data) {
+          const { code, message } = parsed.data.error;
+          // Hosted tools report SDK diagnostics; Workspace MCP retains its code-only contract.
+          if ('conversationId' in request)
+            throw new AgentError(code, message, { details: { requestId } });
+          throw new Error(code);
+        }
         return parsed.data.result;
       },
       signal

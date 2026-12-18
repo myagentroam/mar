@@ -41,7 +41,8 @@ const actions = Object.keys(inputs) as (keyof typeof inputs)[];
 const schedules = actions.map((action) => ({
   name: names[action],
   parallelSafety: 'serial' as const,
-  allowedCallers: ['direct' as const],
+  // The SDK hides the direct listing when Code Mode is enabled.
+  allowedCallers: ['direct' as const, 'programmatic' as const],
   description: 'Only for this chat. Creation enables the task immediately. ' + descriptions[action],
   inputSchema: toJsonSchemaCompat(
     inputs[action] as unknown as Parameters<typeof toJsonSchemaCompat>[0]
@@ -94,7 +95,8 @@ export function conversationAutomationTools(
       });
       if (!parsed.success || !invoke)
         throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Invalid chat automation command.');
-      return { content: JSON.stringify(await invoke(parsed.data, ctx.signal)) };
+      const data = await invoke(parsed.data, ctx.signal);
+      return { content: JSON.stringify(data), data };
     }
   };
 }

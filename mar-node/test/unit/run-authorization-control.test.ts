@@ -13,6 +13,40 @@ const request = {
 afterEach(() => vi.useRealTimers());
 
 describe('execution resource control', () => {
+  it('preserves the hosted schedule error code, public message and request ID', async () => {
+    const sent: NodeEnvelope[] = [];
+    const control = new RunAuthorizationControl((e) => sent.push(e));
+    control.connected();
+    const pending = control.invokeAutomationTool(
+      {
+        userId: 1,
+        conversationId: 'chat',
+        templateId: 'template',
+        command: {
+          action: 'create',
+          name: 'Morning',
+          objective: 'Report',
+          triggers: [{ kind: 'daily', time: '07:00' }]
+        }
+      },
+      new AbortController().signal
+    );
+    const requestId = sent[0]!.id;
+    const error = {
+      code: 'CONVERSATION_TEMPLATE_CONFLICT',
+      message: 'The conversation template changed.'
+    };
+    control.handle(
+      createEnvelope('automation.tool.call.response', { error }, { replyTo: requestId })
+    );
+    await expect(pending).rejects.toMatchObject({
+      code: error.code,
+      publicMessage: error.message,
+      details: { requestId }
+    });
+    control.close();
+  });
+
   it('keeps only public and correlated Personal Agent failure fields', async () => {
     const sent: NodeEnvelope[] = [];
     const control = new RunAuthorizationControl((e) => sent.push(e));

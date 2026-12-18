@@ -10,6 +10,7 @@ import {
   safeFileTimestamp
 } from './conversation-file-projection.js';
 import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -103,6 +104,7 @@ export class ConversationStore {
   readonly garbageDirectory: string;
   readonly temporaryRootDirectory: string;
   private readonly temporaryNodeDirectory: string;
+  private readonly bindingAcks = new EventTarget();
   // Last published revisions protect deletes and resolve opaque IDs; directories own the files.
   private readonly fileViews = new Map<string, ConversationFileView>();
   private readonly pendingFilePages = new Map<
@@ -324,6 +326,36 @@ export class ConversationStore {
     return { root, workDirectory, temporaryDirectory: tmp };
   }
 
+  /** Ordered delivery makes the latest pending binding sufficient, even behind unrelated changes. */
+  async waitForDirectoryBinding(conversationId: string, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const pending = this.options.database.raw
+      .prepare(
+        `SELECT version FROM conversation_directory_changes
+         WHERE conversation_id=? AND channel='directory'
+           AND json_extract(change_json,'$.kind') IN ('created','template')
+         ORDER BY version DESC LIMIT 1`
+      )
+      .get(conversationId) as SqlRow | undefined;
+    if (!pending) return;
+    const timeout = AbortSignal.timeout(15_000);
+    try {
+      await once(this.bindingAcks, `${conversationId}:${numberColumn(pending.version)}`, {
+        signal: AbortSignal.any([signal, timeout])
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (timeout.aborted)
+        throw Object.assign(
+          new Error('Conversation directory sync timed out before the schedule request was sent.'),
+          {
+            code: 'CONVERSATION_DIRECTORY_SYNC_TIMEOUT'
+          }
+        );
+      throw error;
+    }
+  }
+
   acknowledgeDirectoryChange(
     conversationId: string,
     version: number,
@@ -363,11 +395,13 @@ export class ConversationStore {
           )
           .run(conversationId, version, conversationId);
       database.exec('COMMIT');
-      return true;
     } catch (error) {
       database.exec('ROLLBACK');
       throw error;
     }
+    if (channel === 'directory')
+      this.bindingAcks.dispatchEvent(new Event(`${conversationId}:${version}`));
+    return true;
   }
 
   async permanentDeleteConversation(

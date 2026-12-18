@@ -621,6 +621,52 @@ describe('Node hosted conversation store', () => {
     expect(await readdir(outside)).toEqual([]);
   });
 
+  it('waits for the latest pending template binding independently of earlier directory changes', async () => {
+    const { database, store } = await storeFixture();
+    const conversationId = 'chat';
+    const enqueue = database.raw.prepare(
+      'INSERT INTO conversation_directory_changes(conversation_id,version,channel,change_json) VALUES (?,?,?,?)'
+    );
+    const timeout = new AbortController();
+    const clock = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal);
+    try {
+      for (const version of [2, 3]) {
+        enqueue.run(
+          conversationId,
+          version,
+          'directory',
+          JSON.stringify({
+            kind: 'template',
+            conversationId,
+            version,
+            userId: 42,
+            previousTemplateId: `template-${version - 1}`,
+            templateId: `template-${version}`,
+            templateName: 'Research'
+          })
+        );
+      }
+      const { signal } = new AbortController();
+      const expired = store.waitForDirectoryBinding(conversationId, signal);
+      timeout.abort();
+      await expect(expired).rejects.toMatchObject({
+        code: 'CONVERSATION_DIRECTORY_SYNC_TIMEOUT',
+        message: expect.stringContaining('timed out')
+      });
+      const ready = vi.fn();
+      const pending = store.waitForDirectoryBinding(conversationId, signal).then(ready);
+      expect(store.acknowledgeDirectoryChange(conversationId, 2)).toBe(true);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(ready).not.toHaveBeenCalled();
+      expect(store.acknowledgeDirectoryChange(conversationId, 3)).toBe(true);
+      await pending;
+      expect(ready).toHaveBeenCalledOnce();
+    } finally {
+      clock.mockRestore();
+      database.close();
+    }
+  });
+
   it('writes directory changes in version order, normalizes old manifests, and retires tombstones on ack', async () => {
     const fixture = await storeFixture();
     seedVersion(fixture.database);

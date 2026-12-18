@@ -476,8 +476,13 @@ export class ConversationRuns {
           : {}),
         ...(!payload.automation && scheduling?.supportsAutomation() && automationTool
           ? {
-              automationTool: (command, signal) =>
-                automationTool(
+              automationTool: async (command, signal) => {
+                // Only create and resume bind a task to the Server's current directory template.
+                if (command.action === 'create' || command.action === 'resume') {
+                  await this.options.store.waitForDirectoryBinding(conversation.id, signal);
+                  signal.throwIfAborted();
+                }
+                return automationTool(
                   {
                     userId: payload.userId,
                     conversationId: conversation.id,
@@ -485,7 +490,8 @@ export class ConversationRuns {
                     command
                   },
                   signal
-                )
+                );
+              }
             }
           : {}),
         executionEnvironment: { ...(git?.environment ?? environment), ...bundled.environment },

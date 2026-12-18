@@ -36,6 +36,54 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation watch', () => {
+  it('waits for the hosted binding before creating a task but not for activity or title sync', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      await f.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: randomUUID(),
+        prompt: 'Schedule a check',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModel: model,
+        __marAgentModels: [model]
+      });
+      const invoke = f.runtime.startRun.mock.calls[0]![0].automationTool!;
+      const command = {
+        action: 'create' as const,
+        name: 'Morning',
+        objective: 'Report',
+        triggers: [{ kind: 'daily' as const, time: '07:00' }]
+      };
+      const cancel = new AbortController();
+      const cancelled = invoke(command, cancel.signal);
+      cancel.abort();
+      await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+      const { signal } = new AbortController();
+      const lateCancel = new AbortController();
+      const cancelledAtAck = invoke(command, lateCancel.signal);
+      const pending = invoke(command, signal);
+      await invoke({ action: 'list' }, signal);
+      expect(f.automationTool).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ command: { action: 'list' } }),
+        signal
+      );
+      expect(f.store.acknowledgeDirectoryChange(conversationId, 1)).toBe(true);
+      lateCancel.abort();
+      await expect(cancelledAtAck).rejects.toMatchObject({ name: 'AbortError' });
+      await pending;
+      expect(f.automationTool).toHaveBeenCalledTimes(2);
+      expect(f.automationTool).toHaveBeenLastCalledWith(
+        { userId: 7, conversationId, templateId: 'template-1', command },
+        signal
+      );
+    } finally {
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await f.service.dispose();
+    }
+  });
+
   it.each(['ordinary', 'manual', 'scheduled', 'review', 'approval'])(
     'limits the PA command source to the prepared chat: %s',
     async (mode) => {
@@ -3576,10 +3624,11 @@ async function watchFixture(
       _input: import('../../src/hosting/conversation-templates.js').ConversationProcessExecutorInput
     ) => ({ spawn: vi.fn() }) as never
   );
+  const automationTool = vi.fn();
   const service = new ConversationNodeService({
     scheduling,
     personalAgentTool: async (request) => request,
-    automationTool: vi.fn(),
+    automationTool,
     recentRuns,
     database,
     store,
@@ -3596,6 +3645,7 @@ async function watchFixture(
     readImage: vi.fn(async () => undefined)
   });
   return {
+    automationTool,
     processExecutorFactory,
     database,
     store,

@@ -4,6 +4,7 @@ import mysql, { type RowDataPacket } from 'mysql2/promise';
 import type { AutomationRunsBefore } from '../../packages/protocol/src/index.js';
 import type { AuditEvent } from '../../packages/server-core/src/audit.js';
 import { conversationAutomationScope } from '../../packages/protocol/src/index.js';
+import { CONVERSATION_DIRECTORY_SCHEMA } from '../../packages/server-core/src/conversation-directory-migration.js';
 import { pauseConversationTasks } from '../../packages/server-core/src/conversation-automation-store.js';
 import { AutomationCommands } from '../../packages/server-core/src/automation-commands.js';
 import { AUTOMATION_SCHEMA_MIGRATION } from '../../packages/server-core/src/automation-schema.js';
@@ -62,11 +63,13 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     const page = { page: 3, limit: 1 };
     expect(await store.taskPage([scope], {}, page)).toMatchObject({ total: 0, page: 1 });
     await test.step('keep hosted scheduling, updates, retention and unbinding isolated by owner', async () => {
+      await pool.query(CONVERSATION_DIRECTORY_SCHEMA.conversation_directory);
       await pool.query(
-        'CREATE TABLE conversation_directory (user_id BIGINT, node_id VARCHAR(128), conversation_id VARCHAR(128), template_id VARCHAR(128), title VARCHAR(160))'
-      );
-      await pool.query(
-        "INSERT INTO conversation_directory VALUES (1,'node','chat','template','Daily briefing'),(3,'node','chat','template','Private')"
+        `INSERT INTO conversation_directory
+         (user_id,node_id,conversation_id,template_id,template_name,title,title_source,
+          created_at,last_activity_at,updated_at,source_version,directory_version) VALUES
+         (1,'node','chat','previous','Template','Daily briefing','DEFAULT',1,1,1,1,1),
+         (3,'node','chat','template','Template','Private','DEFAULT',1,1,1,1,1)`
       );
       const hosted = { nodeId: 'node', workspaceId: conversationAutomationScope(1) };
       const commandsForChat = new AutomationCommands({
@@ -89,6 +92,12 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       await expect(
         commandsForChat.invokeConversation('node', { ...createChatTask, userId: 2 })
       ).rejects.toThrow('CONVERSATION_TEMPLATE_CONFLICT');
+      await expect(commandsForChat.invokeConversation('node', createChatTask)).rejects.toThrow(
+        'CONVERSATION_TEMPLATE_CONFLICT'
+      );
+      await pool.query(
+        "UPDATE conversation_directory SET template_id='template' WHERE user_id=1 AND node_id='node' AND conversation_id='chat'"
+      );
       const created = (await commandsForChat.invokeConversation('node', createChatTask)) as {
         taskId: string;
       };
@@ -102,6 +111,13 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       expect(
         await store.get({ ...hosted, workspaceId: conversationAutomationScope(2) }, created.taskId)
       ).toBeUndefined();
+      for (const command of [{ action: 'list' }, { action: 'list', limit: 30 }] as const) {
+        expect(
+          await commandsForChat.invokeConversation('node', { ...chat, command })
+        ).toMatchObject({
+          items: [{ taskId: created.taskId }]
+        });
+      }
       const active = (await store.get(hosted, created.taskId))!;
       expect(active.notifyOnTerminal).toBe(false);
       const chatSecrets = new AutomationWebhookStore(pool, Buffer.alloc(32, 2));

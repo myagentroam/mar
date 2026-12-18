@@ -1569,6 +1569,96 @@ describe('MAR Agent hosted conversation runtime', () => {
     expect(delta.itemId).toBe(item.item.itemId);
   });
 
+  it.each([true, false])(
+    'routes hosted automation tools with Code Mode enabled: %s',
+    async (codeMode) => {
+      const root = await mkdtemp(join(tmpdir(), 'mar-chat-schedule-'));
+      const automationTool = vi.fn(async () => ({ items: [{ name: 'Morning digest' }] }));
+      let calls = 0;
+      const runtime = new MarAgentConversationRuntime({
+        generateTitle: async () => undefined,
+        createAgent: (options) =>
+          createAgentWithAdapter(options, (configuration) => ({
+            configuration,
+            async *start(request): AsyncIterable<ModelEvent> {
+              if (calls++ === 0) {
+                const names = request.tools.map((tool) => tool.name);
+                expect(names.filter((name) => name.includes('automation'))).toHaveLength(
+                  codeMode ? 0 : 7
+                );
+                if (codeMode) {
+                  const catalog = JSON.stringify(
+                    request.tools.find((tool) => tool.name === 'run_code')
+                  );
+                  for (const name of [
+                    'create_automation',
+                    'get_automation',
+                    'list_automations',
+                    'update_automation',
+                    'pause_automation',
+                    'resume_automation',
+                    'list_automation_runs'
+                  ])
+                    expect(catalog).toContain(name);
+                }
+                yield {
+                  type: 'client_tool.call',
+                  callId: 'list',
+                  name: codeMode ? 'run_code' : 'list_automations',
+                  arguments: codeMode
+                    ? {
+                        code: 'observe.text((await tools.list_automations({})).data.items[0].name);',
+                        permission: null
+                      }
+                    : {}
+                };
+                yield { type: 'completed', reason: 'tool_use' };
+                return;
+              }
+              expect(JSON.stringify(request.messages)).toContain('Morning digest');
+              yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
+              yield { type: 'completed', reason: 'completed' };
+            }
+          }))
+      });
+      try {
+        const workspaceDirectory = join(root, 'workspace');
+        await mkdir(workspaceDirectory);
+        const base = {
+          conversationId: 'chat',
+          workspaceDirectory,
+          homeDirectory: join(root, 'home'),
+          systemInstruction: 'Hosted.',
+          models: [{ ...model, codeMode }],
+          pathMounts: [],
+          processExecutor: directLocalProcessExecutor
+        };
+        const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
+        const handle = await runtime.startRun({
+          ...base,
+          sessionId,
+          clientMessageId: 'list-message',
+          prompt: 'List tasks',
+          userPrompt: 'List tasks',
+          attachmentIds: [],
+          access: 'auto',
+          modelId: model.id,
+          temporaryDirectory: root,
+          webAccess: false,
+          automationTool
+        });
+        await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
+        expect(automationTool).toHaveBeenCalledExactlyOnceWith(
+          { action: 'list' },
+          expect.any(AbortSignal)
+        );
+      } finally {
+        await runtime.dispose();
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  );
+
   it('keeps public attachment tags in hosted history and sandbox paths only in model input', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-attachment-'));
     const rounds: (readonly { role: string; content: string }[])[] = [];

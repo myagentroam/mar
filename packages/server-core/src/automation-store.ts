@@ -505,7 +505,8 @@ export class AutomationStore {
       where.push('id>?');
       params.push(after);
     }
-    const [rows] = await this.pool.execute<TaskRow[]>(
+    // mysql2 binds JS numbers as doubles in execute(), which MySQL rejects for LIMIT.
+    const [rows] = await this.pool.query<TaskRow[]>(
       `SELECT * FROM workspace_automations WHERE ${where.join(' AND ')} ORDER BY id LIMIT ?`,
       [...params, limit + 1]
     );
