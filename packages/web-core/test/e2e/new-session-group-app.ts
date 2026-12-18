@@ -5,7 +5,7 @@ import { createWorkbenchPageController } from '../../src/service/workbench-page-
 import { createWorkbenchNavigationService } from '../../src/service/workbench-navigation-service.js';
 import type { ManagementComposition } from '../../src/service/management-composition.js';
 import type { SettingsSection } from '../../src/model/settings.js';
-import type { WorkbenchView } from '../../src/util/workbench-route.js';
+import { parseWorkbenchRoute, type WorkbenchView } from '../../src/util/workbench-route.js';
 
 // Real core page and lifecycle; browser tests supply the Node/Server HTTP and Watch boundaries.
 const management: ManagementComposition = {
@@ -19,7 +19,7 @@ const workbench = defineComponent({
     const page = proxyRefs(
       createWorkbenchPageController({
         navigation: createWorkbenchNavigationService<WorkbenchView, SettingsSection, string>({
-          initialView: 'nodes',
+          initialView: parseWorkbenchRoute(window.location).view ?? 'nodes',
           initialSettingsSection: 'account',
           initialManagementSection: 'system',
           opensMobileSidebar: (view) => view === 'nodes'

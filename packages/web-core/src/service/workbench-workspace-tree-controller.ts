@@ -527,6 +527,7 @@ export function createWorkbenchWorkspaceTreeController(
 }
 
 export interface WorkbenchTreeView {
+  readonly startupStatus: 'loading' | 'failed' | 'ready';
   draggingWorkspace: { readonly nodeId: string; readonly workspaceId: string } | undefined;
   expandedNodeIds: string[];
   workspaceTreeRevealTarget: WorkspaceTarget | undefined;

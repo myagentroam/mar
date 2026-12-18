@@ -941,6 +941,10 @@ function activate(tab: WorkbenchTab): void {
 }
 
 @media (max-width: 767px) {
+  .workspace-tab-strip-body {
+    flex: none;
+  }
+
   .workspace-tab-strip,
   .workspace-tabs {
     min-height: 44px;

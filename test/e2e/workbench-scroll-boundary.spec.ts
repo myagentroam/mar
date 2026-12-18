@@ -194,6 +194,106 @@ test('Chat resizes the shared desktop sidebar by dragging and keyboard', async (
   await expect(handle).toHaveCount(0);
 });
 
+test('Mobile mixed tabs keep their height when switching to a tall conversation', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+  );
+  await page.goto(`${fixture.url}new-session-group.html`);
+  await page.locator('.workbench-header .workbench-tree-toggle').click();
+  const resources = page.locator('.workspace-tree');
+  await resources.getByRole('button', { name: /node-1/ }).click();
+  await resources.getByRole('button', { name: 'project' }).click();
+  const strip = page.locator('.workspace-tab-strip-body');
+  await strip.locator('.workbench-tree-toggle').click();
+  await page.getByRole('radio', { name: '对话', exact: true }).check();
+  await page.getByRole('button', { name: '新建对话', exact: true }).first().click();
+  const chat = strip.locator('[data-type=chat] [role=tab]');
+  const workspace = strip.locator('[data-type=workspace] [role=tab]');
+  await expect(chat).toBeVisible();
+  // Model an intrinsically tall transcript without relying on a specific message fixture.
+  await page.addStyleTag({
+    content: '.conversation-main::before { content: ""; flex: none; height: 1800px; }'
+  });
+  const geometry = () =>
+    strip.evaluate((el) => [
+      el.clientHeight,
+      el.querySelector('.active')!.clientHeight,
+      el.getBoundingClientRect().bottom
+    ]);
+  await workspace.click();
+  await expect(workspace).toHaveAttribute('aria-selected', 'true');
+  const baseline = await geometry();
+  await chat.click();
+  await expect(chat).toHaveAttribute('aria-selected', 'true');
+  expect(await geometry()).toEqual(baseline);
+  await workspace.click();
+  await expect(workspace).toHaveAttribute('aria-selected', 'true');
+  expect(await geometry()).toEqual(baseline);
+});
+
+test('Workspace directory after a chat reload shows confirmed nodes without leaving chat', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+  );
+  await page.goto(`${fixture.url}new-session-group.html`);
+  await page.getByRole('radio', { name: '对话', exact: true }).check();
+  await page.getByRole('button', { name: '新建对话', exact: true }).first().click();
+  await expect(page).toHaveURL(/view=conversations/);
+  await expect(page.locator('.conversation-draft')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.conversation-workspace')).toBeVisible();
+  await page.getByRole('radio', { name: '工作区', exact: true }).check();
+  const tree = page.locator('.workspace-tree');
+  const node = tree.getByRole('button', { name: /node-1/ });
+  await expect(node).toBeVisible();
+  await expect(page).toHaveURL(/view=conversations/);
+  await node.click();
+  await tree.getByRole('button', { name: 'project' }).click();
+  await expect(page.locator('.workspace-tab[data-type=workspace].active')).toBeVisible();
+});
+
+test('Mobile chat directory follows a delayed Node inventory without another request', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+  );
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  await page.route('**/api/nodes', async (route) => {
+    reads++;
+    await gate;
+    await route.fallback();
+  });
+  try {
+    await page.goto(`${fixture.url}new-session-group.html?view=conversations`);
+    await expect(page.locator('.conversation-workspace')).toBeVisible();
+    await page.locator('.workbench-tree-toggle:visible').first().click();
+    await page.getByRole('radio', { name: '工作区', exact: true }).check();
+    await expect(page.getByText('正在读取节点…', { exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(
+    page.locator('.workspace-tree').getByRole('button', { name: /node-1/ })
+  ).toBeVisible();
+  await expect(page).toHaveURL(/view=conversations/);
+  expect(reads).toBe(1);
+});
+
 test('Workbench restores the last mode per account across mobile and desktop', async ({ page }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   let userId = 1;
@@ -826,6 +926,58 @@ async function openWorkbenchTerminal(page: Page, width: number, height: number, 
   await expect.poll(() => connections.length).toBe(1);
   return { body, connections, output: (data: string) => output(data) };
 }
+
+test('Returning to Work restores the Aside without replaying its expand transition', async ({
+  page
+}) => {
+  const { body } = await openWorkbenchTerminal(page, 1440, 760);
+  const grid = page.locator('.workspace-grid');
+  const aside = grid.locator('.workspace-aside');
+  await expect(aside).toBeVisible();
+  const width = (await aside.boundingBox())!.width;
+  await page.getByRole('radio', { name: '对话', exact: true }).check();
+  await page.getByRole('button', { name: '新建对话', exact: true }).first().click();
+  await expect(body).toBeHidden();
+  await page.evaluate(() => {
+    const observer = new MutationObserver((records) => {
+      const grid = document.querySelector<HTMLElement>('.workspace-grid');
+      if (!grid) return;
+      document.body.dataset.initialAsideWidth =
+        records.find((record) => record.target === grid && record.attributeName === 'style')
+          ?.oldValue ?? grid.style.cssText;
+      observer.disconnect();
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ['style'],
+      attributeOldValue: true
+    });
+    document.addEventListener('transitionrun', (event) => {
+      if (
+        event.propertyName === 'grid-template-columns' &&
+        (event.target as Element).matches('.workspace-grid')
+      )
+        document.body.dataset.gridTransition = 'true';
+    });
+  });
+  await page.locator('.workspace-tab[data-type=workspace] [role=tab]').click();
+  await expect(body).toBeVisible();
+  expect(await page.locator('body').getAttribute('data-initial-aside-width')).toContain(
+    `--aside-width: ${width}px`
+  );
+  await expect(aside).toHaveCSS('width', `${width}px`);
+  await grid.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished));
+  });
+  await expect(page.locator('body')).not.toHaveAttribute('data-grid-transition', 'true');
+  await grid
+    .getByRole('button', { name: /Collapse auxiliary workspace|收起辅助工作面/ })
+    .first()
+    .click();
+  await expect(aside).toBeHidden();
+  await expect(page.locator('body')).toHaveAttribute('data-grid-transition', 'true');
+});
 
 test('Terminal preserves the prompt cursor across workspace and chat switches', async ({
   page

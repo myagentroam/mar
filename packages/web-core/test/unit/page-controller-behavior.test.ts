@@ -533,8 +533,40 @@ describe('Workbench controller composition behavior', () => {
       'old-conversation'
     );
     expect(page.conversation.restoringConversationRoute).toBe(false);
+    expect(page.tree.startupStatus).toBe('loading');
     finishNodes(new Response(JSON.stringify({ nodes: [] })));
     await restoring;
+    expect(page.tree.startupStatus).toBe('ready');
+    expect(page.tree.orderedNodes).toEqual([]);
+    expect(page.application.view).toBe('conversations');
+  });
+
+  it('recovers the node directory in Chat without restoring the cached Workspace', async () => {
+    const workspace = { nodeId: node.id, workspaceId: 'workspace-a' };
+    vi.spyOn(localStorage, 'getItem').mockImplementation((key) =>
+      key.endsWith('mar.workbench.selection.v1') ? JSON.stringify({ workspace }) : null
+    );
+    const { page } = controller(undefined, 'conversations');
+    vi.mocked(fetch).mockImplementation(async (path) =>
+      path === '/api/nodes'
+        ? new Response('{}', { status: 503 })
+        : new Response(JSON.stringify({ notifications: [], recentRuns: [] }))
+    );
+    await captured.authenticated!();
+    expect(page.tree.startupStatus).toBe('failed');
+    vi.mocked(fetch).mockImplementation(
+      async () => new Response(JSON.stringify({ nodes: [{ ...node, connected: false }] }))
+    );
+    const retry = page.resources.refreshNodes();
+    expect(page.tree.startupStatus).toBe('loading');
+    await retry;
+    expect(page.tree.startupStatus).toBe('ready');
+    expect(page.tree.orderedNodes.map((item) => item.id)).toEqual([node.id]);
+    expect(page.selection.workspaceTarget).toBeUndefined();
+    expect(page.application.view).toBe('conversations');
+    page.application.selectNavigation('nodes');
+    await flushComponent();
+    expect(page.selection.workspaceTarget).toEqual(workspace);
   });
 
   it('does not let a late directory lookup replace a newer selection while live is unavailable', async () => {

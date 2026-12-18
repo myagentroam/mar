@@ -119,7 +119,8 @@ describe('Public workbench capabilities', () => {
     const request = vi
       .fn()
       .mockRejectedValueOnce(new Error('Node inventory unavailable'))
-      .mockResolvedValueOnce({ nodes: [] });
+      .mockResolvedValueOnce({ nodes: [] })
+      .mockRejectedValueOnce(new Error('Background refresh failed'));
     const { service } = state(request);
     const first = service.refreshNodes();
     expect(service.refreshNodes()).toBe(first);
@@ -129,7 +130,10 @@ describe('Public workbench capabilities', () => {
     await service.refreshNodes();
     expect(service.nodeListConfirmed.value).toBe(true);
     expect(service.nodes.value).toEqual([]);
+    await service.refreshNodes();
+    expect(service.nodeListStatus.value).toBe('ready');
     service.resetResources();
+    expect(service.nodeListStatus.value).toBe('loading');
     expect(service.nodeListConfirmed.value).toBe(false);
   });
 

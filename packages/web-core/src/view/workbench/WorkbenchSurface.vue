@@ -293,11 +293,10 @@ const mainMinWidth = 360;
 watch(
   workspaceGrid,
   (element, _previous, onCleanup) => {
-    if (element == null) {
-      asideAvailableWidth.value = 0;
-      return;
-    }
+    // A detached grid has no new measurement. Seed its next render with the last layout.
+    if (element == null) return;
     const measure = () => {
+      if (!element.clientWidth) return;
       const sidebar =
         element.querySelector<HTMLElement>('.conversation-sidebar')?.getBoundingClientRect()
           .width ?? 0;
@@ -387,7 +386,7 @@ function desktopAsideWidth(mode: 'compact' | 'content'): number | undefined {
 }
 watch(
   [
-    () => asideAvailableWidth.value > 0,
+    () => workspaceGrid.value != null && asideAvailableWidth.value > 0,
     () => desktopAsideWidth('compact') !== undefined,
     () => desktopAsideWidth('content') !== undefined
   ],

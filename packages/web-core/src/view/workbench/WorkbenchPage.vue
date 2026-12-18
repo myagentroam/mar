@@ -166,7 +166,7 @@ function closeStandaloneFileWindow(): void {
         :mobile-sidebar-open="page.layout.mobileSidebarOpen"
         :sidebar-content-visible="page.layout.sidebarContentVisible"
         :nodes="page.tree.orderedNodes"
-        :workspace-startup-status="page.selection.workspaceStartupStatus"
+        :workspace-startup-status="page.tree.startupStatus"
         :mobile-viewport="page.layout.mobileViewport"
         :mobile-utility-panel="page.layout.mobileUtilityPanel"
         :mobile-files-open="page.conversation.conversationMobileFilesOpen"

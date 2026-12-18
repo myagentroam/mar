@@ -27,7 +27,8 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
   options: WorkbenchCapabilityServiceOptions
 ) {
   const nodes = ref<NodeSummary[]>([]);
-  const nodeListConfirmed = ref(false);
+  const nodeListStatus = ref<'loading' | 'failed' | 'ready'>('loading');
+  const nodeListConfirmed = computed(() => nodeListStatus.value === 'ready');
   const serverVersion = ref('');
   const workspaces = ref<WorkspaceType[]>([]) as Ref<WorkspaceType[]>;
   const manifest = ref<NodeWorkbenchManifest>();
@@ -71,7 +72,7 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
     nodesRequest += 1;
     initialNodesRequest = undefined;
     initialNodeConnections = undefined;
-    nodeListConfirmed.value = false;
+    nodeListStatus.value = 'loading';
     nodes.value = [];
     serverVersion.value = '';
     clearUpgradeProgress();
@@ -103,6 +104,7 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
   function refreshNodes(): Promise<void> {
     if (nodeListConfirmed.value) return readNodes();
     if (initialNodesRequest !== undefined) return initialNodesRequest;
+    nodeListStatus.value = 'loading';
     // The startup caller and any concurrent refresh must see the same first result.
     const connections = (initialNodeConnections = new Map<string, boolean>());
     const pending = readNodes(
@@ -138,13 +140,16 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
         nodes.value.filter((node) => !node.connected).map((node) => node.id)
       );
       nodes.value = next;
-      nodeListConfirmed.value = true;
+      nodeListStatus.value = 'ready';
       for (const node of next)
         if (node.connected && disconnected.has(node.id)) options.onNodeConnected?.(node.id);
     } catch (error) {
       if (requestId !== nodesRequest) return;
       // The Work surface owns initial-load error feedback and offers retry.
-      if (!nodeListConfirmed.value) return;
+      if (!nodeListConfirmed.value) {
+        nodeListStatus.value = 'failed';
+        return;
+      }
       if (errorCode(error) === 'NETWORK_UNAVAILABLE' && options.isNetworkUnavailable()) return;
       options.notice(
         translate('generated.workbenchCapabilityService.unableToLoadNodes', {
@@ -202,7 +207,8 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
 
   return {
     nodes: computed(() => nodes.value),
-    nodeListConfirmed: computed(() => nodeListConfirmed.value),
+    nodeListStatus: computed(() => nodeListStatus.value),
+    nodeListConfirmed,
     serverVersion: computed(() => serverVersion.value),
     workspaces: computed(() => workspaces.value),
     replaceNode,

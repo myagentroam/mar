@@ -2499,6 +2499,7 @@ export function createWorkbenchPageController<
     },
     browserConnectionReady: () => workbenchLiveConnection.connected.value,
     tree: proxyRefs({
+      startupStatus: workbenchCapabilityService.nodeListStatus,
       draggingWorkspace,
       expandedNodeIds,
       workspaceTreeRevealTarget: workspaceTreeService.revealTarget,
