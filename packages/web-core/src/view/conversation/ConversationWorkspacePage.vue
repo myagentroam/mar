@@ -3133,14 +3133,14 @@ p.history-empty-text {
   display: flex;
   flex: 1;
   min-width: 0;
-  min-height: 54px;
+  min-height: 36px;
   align-items: center;
   justify-content: center;
   gap: 8px;
   border: 1px dashed var(--mar-border-medium);
   border-radius: 8px;
   background: transparent;
-  padding: 10px 12px;
+  padding: 6px 12px;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   line-height: 1.45;
