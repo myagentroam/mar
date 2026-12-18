@@ -3923,6 +3923,45 @@ for (const name of ['shrink.html', 'over.html', 'repeat.html', 'repeat-css.html'
     expect(source.reads).toEqual(entry ? [name] : [name, name, 'large.png']);
   });
 
+test('Conversation mobile Aside animates both directions unless motion is reduced', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await openHostedSend(page, {});
+  const toggle = page.locator('[aria-controls="conversation-aside"]');
+  const aside = page.locator('#conversation-aside');
+  await toggle.evaluate((button) => {
+    document.addEventListener('transitionrun', (event) => {
+      const panel = event.target;
+      if (!(panel instanceof HTMLElement) || panel.id !== 'conversation-aside') return;
+      if (event.propertyName !== 'transform') return;
+      if (panel.inert) {
+        const { x, y, width, height } = panel.getBoundingClientRect();
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+        button.setAttribute('data-background-blocked', String(hit === panel.parentElement));
+      }
+      button.setAttribute('data-motion', panel.inert ? 'closing' : 'opening');
+    });
+  });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('data-motion', 'opening');
+  await expect(aside).toBeFocused();
+  await expect.poll(() => aside.evaluate((panel) => panel.getAnimations().length)).toBe(0);
+  await aside.locator('.workbench-aside-back').click();
+  await expect(toggle).toHaveAttribute('data-motion', 'closing');
+  await expect(toggle).toHaveAttribute('data-background-blocked', 'true');
+  await expect(toggle).toBeFocused();
+  await expect(aside).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await toggle.evaluate((button) => button.removeAttribute('data-motion'));
+  await toggle.click();
+  await expect(aside).toBeVisible();
+  await aside.locator('.workbench-aside-back').click();
+  await expect(aside).toHaveCount(0);
+  await expect(toggle).not.toHaveAttribute('data-motion');
+});
+
 for (const width of [1280, 800, 390])
   test(`Conversation HTML replaces the single preview at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 });

@@ -32,6 +32,7 @@ import { useConversationPinOrder, vPinOrderFocus } from './conversation-pin-orde
 import ConversationActionsMenu from './ConversationActionsMenu.vue';
 import ConversationBranch from './ConversationBranch.vue';
 import WorkbenchAside from '../workbench/WorkbenchAside.vue';
+import WorkbenchAsideTransition from '../workbench/WorkbenchAsideTransition.vue';
 import { WORKBENCH_PANEL_LIMITS } from '../../service/workbench-layout-service.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { conversationAttachmentId } from '@myagentroam/protocol';
@@ -2604,151 +2605,156 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       />
     </main>
 
-    <WorkbenchAside
-      v-if="filesVisible"
-      id="conversation-aside"
-      :mobile="mobileViewport || narrowPreview"
-      :class="{ 'narrow-preview': narrowPreview }"
-      :state="{
-        tools: html.target.value ? ['files', 'node-browser'] : ['files'],
-        browserOpen: !!html.target.value,
-        sessions: [],
-        active: {
-          kind: 'tool',
-          id: html.active.value && html.target.value ? 'node-browser' : 'files'
-        }
-      }"
-      :tools="[
-        { id: 'files', label: translate('conversations.filesTitle') },
-        { id: 'node-browser', label: html.label.value.label }
-      ]"
-      @select-local-tool="html.active.value = $event === 'node-browser'"
-      @close-local-tool="closeHtmlPreview"
-      :sessions="[]"
-      :tab-label="translate('generated.workbenchAside.tabs')"
-      :close-label="(title) => translate('generated.workbenchAside.close', { value0: title })"
-      :resize-label="translate('generated.workbenchAside.resize')"
-      :close-surface-label="translate('workbench.closeWorkspaceTools')"
-      :width="
-        mobileViewport || narrowPreview ? available : (width ?? WORKBENCH_PANEL_LIMITS.compact.min)
-      "
-      :min-width="WORKBENCH_PANEL_LIMITS.compact.min"
-      :max-width="
-        Math.max(
-          WORKBENCH_PANEL_LIMITS.compact.min,
-          Math.min(WORKBENCH_PANEL_LIMITS.compact.max, available - 360)
-        )
-      "
-      mode="compact"
-      @resize="emit('resizeAside', $event)"
-      @close-surface="narrowPreview ? closeHtmlPreview() : (mobileFilesOpen = false)"
-    >
-      <template #label="{ tab }">
-        <BrowserTabLabel v-if="tab.name === 'tool:node-browser'" v-bind="html.label.value" />
-        <span v-else class="workbench-aside-label mar-tab-label">{{ tab.label }}</span>
-      </template>
-      <template #tool="{ tool, visible }">
-        <ConversationHtmlBrowser
-          :visible="visible"
-          :ref="html.browser"
-          v-if="tool === 'node-browser' && html.target.value"
-          :key="html.key.value"
-          :file="html.target.value"
-          :resolve="resolveFile"
-          :read="workspace.readFile"
-          @presentation="html.present"
-        />
-        <section
-          v-else-if="tool === 'files'"
-          id="conversation-pane-files"
-          class="conversation-files"
-          :aria-label="translate('conversations.filesTitle')"
-          @dragenter.prevent="updateFilesDropTarget"
-          @dragover.prevent="updateFilesDropTarget"
-          @dragleave="handleFilesDragLeave"
-          @drop.prevent="handleFilesDrop"
-        >
-          <template v-if="selectedSummary !== undefined">
-            <input
-              :key="filePicker.key"
-              ref="relatedFilesInput"
-              class="related-files-input"
-              type="file"
-              multiple
-              :disabled="!filesWritable || uploadingDroppedFiles"
-              @change="filePicker.change"
-            />
-            <div class="files-actions">
-              <button
-                class="files-drop-target"
-                :class="{ active: filesDropActive, disabled: !filesWritable }"
-                :aria-disabled="!filesWritable"
-                type="button"
+    <WorkbenchAsideTransition :enabled="active && mobileViewport">
+      <WorkbenchAside
+        v-if="filesVisible"
+        id="conversation-aside"
+        :tabindex="mobileViewport ? -1 : undefined"
+        :mobile="mobileViewport || narrowPreview"
+        :class="{ 'narrow-preview': narrowPreview }"
+        :state="{
+          tools: html.target.value ? ['files', 'node-browser'] : ['files'],
+          browserOpen: !!html.target.value,
+          sessions: [],
+          active: {
+            kind: 'tool',
+            id: html.active.value && html.target.value ? 'node-browser' : 'files'
+          }
+        }"
+        :tools="[
+          { id: 'files', label: translate('conversations.filesTitle') },
+          { id: 'node-browser', label: html.label.value.label }
+        ]"
+        @select-local-tool="html.active.value = $event === 'node-browser'"
+        @close-local-tool="closeHtmlPreview"
+        :sessions="[]"
+        :tab-label="translate('generated.workbenchAside.tabs')"
+        :close-label="(title) => translate('generated.workbenchAside.close', { value0: title })"
+        :resize-label="translate('generated.workbenchAside.resize')"
+        :close-surface-label="translate('workbench.closeWorkspaceTools')"
+        :width="
+          mobileViewport || narrowPreview
+            ? available
+            : (width ?? WORKBENCH_PANEL_LIMITS.compact.min)
+        "
+        :min-width="WORKBENCH_PANEL_LIMITS.compact.min"
+        :max-width="
+          Math.max(
+            WORKBENCH_PANEL_LIMITS.compact.min,
+            Math.min(WORKBENCH_PANEL_LIMITS.compact.max, available - 360)
+          )
+        "
+        mode="compact"
+        @resize="emit('resizeAside', $event)"
+        @close-surface="narrowPreview ? closeHtmlPreview() : (mobileFilesOpen = false)"
+      >
+        <template #label="{ tab }">
+          <BrowserTabLabel v-if="tab.name === 'tool:node-browser'" v-bind="html.label.value" />
+          <span v-else class="workbench-aside-label mar-tab-label">{{ tab.label }}</span>
+        </template>
+        <template #tool="{ tool, visible }">
+          <ConversationHtmlBrowser
+            :visible="visible"
+            :ref="html.browser"
+            v-if="tool === 'node-browser' && html.target.value"
+            :key="html.key.value"
+            :file="html.target.value"
+            :resolve="resolveFile"
+            :read="workspace.readFile"
+            @presentation="html.present"
+          />
+          <section
+            v-else-if="tool === 'files'"
+            id="conversation-pane-files"
+            class="conversation-files"
+            :aria-label="translate('conversations.filesTitle')"
+            @dragenter.prevent="updateFilesDropTarget"
+            @dragover.prevent="updateFilesDropTarget"
+            @dragleave="handleFilesDragLeave"
+            @drop.prevent="handleFilesDrop"
+          >
+            <template v-if="selectedSummary !== undefined">
+              <input
+                :key="filePicker.key"
+                ref="relatedFilesInput"
+                class="related-files-input"
+                type="file"
+                multiple
                 :disabled="!filesWritable || uploadingDroppedFiles"
-                @click="chooseRelatedFiles"
-              >
-                <MarIcon name="upload" />
-                <span>
-                  {{
-                    filesDropActive
-                      ? translate('conversations.filesDropNow')
-                      : translate('conversations.filesDropHint')
-                  }}
-                </span>
-              </button>
-              <MarButton
-                v-tooltip="translate('conversations.refreshFiles')"
-                class="mar-icon-action mar-workbench-action"
-                :aria-label="translate('conversations.refreshFiles')"
-                :disabled="
-                  !interactionReady ||
-                  deletingFiles ||
-                  refreshingFiles ||
-                  filePages.page('')?.loading === true
-                "
-                :loading="refreshingFiles"
-                :aria-busy="refreshingFiles"
-                :icon="marIcon('refresh')"
-                text
-                @click="refreshFiles"
+                @change="filePicker.change"
               />
-            </div>
-            <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
-              <p v-if="!workspace.snapshot.value && waitingForSnapshot" role="status">
-                <MarIcon name="loading-action" />
-                {{ translate('generated.workspaceInspector.loading') }}
-              </p>
-              <div
-                v-else-if="
-                  fileTree.length === 0 &&
-                  !filePages.page('')?.loading &&
-                  !filePages.page('')?.error &&
-                  workspace.snapshot.value
-                "
-                class="files-empty"
-              >
-                <p>{{ translate('conversations.noFiles') }}</p>
+              <div class="files-actions">
+                <button
+                  class="files-drop-target"
+                  :class="{ active: filesDropActive, disabled: !filesWritable }"
+                  :aria-disabled="!filesWritable"
+                  type="button"
+                  :disabled="!filesWritable || uploadingDroppedFiles"
+                  @click="chooseRelatedFiles"
+                >
+                  <MarIcon name="upload" />
+                  <span>
+                    {{
+                      filesDropActive
+                        ? translate('conversations.filesDropNow')
+                        : translate('conversations.filesDropHint')
+                    }}
+                  </span>
+                </button>
+                <MarButton
+                  v-tooltip="translate('conversations.refreshFiles')"
+                  class="mar-icon-action mar-workbench-action"
+                  :aria-label="translate('conversations.refreshFiles')"
+                  :disabled="
+                    !interactionReady ||
+                    deletingFiles ||
+                    refreshingFiles ||
+                    filePages.page('')?.loading === true
+                  "
+                  :loading="refreshingFiles"
+                  :aria-busy="refreshingFiles"
+                  :icon="marIcon('refresh')"
+                  text
+                  @click="refreshFiles"
+                />
               </div>
-              <ConversationFileTree
-                v-else
-                :key="selectedConversationKey"
-                :nodes="fileTree"
-                :pages="pagedFiles ? filePages : undefined"
-                :directory-expanded="fileDirectoryExpanded"
-                :directory-label="fileDirectoryActionLabel"
-                :toggle-directory="toggleFileDirectory"
-                :open-file="filePreview.openFile"
-                :delete-branch="deleteBranch"
-                :delete-disabled="!filesWritable || deletingFiles"
-              />
+              <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
+                <p v-if="!workspace.snapshot.value && waitingForSnapshot" role="status">
+                  <MarIcon name="loading-action" />
+                  {{ translate('generated.workspaceInspector.loading') }}
+                </p>
+                <div
+                  v-else-if="
+                    fileTree.length === 0 &&
+                    !filePages.page('')?.loading &&
+                    !filePages.page('')?.error &&
+                    workspace.snapshot.value
+                  "
+                  class="files-empty"
+                >
+                  <p>{{ translate('conversations.noFiles') }}</p>
+                </div>
+                <ConversationFileTree
+                  v-else
+                  :key="selectedConversationKey"
+                  :nodes="fileTree"
+                  :pages="pagedFiles ? filePages : undefined"
+                  :directory-expanded="fileDirectoryExpanded"
+                  :directory-label="fileDirectoryActionLabel"
+                  :toggle-directory="toggleFileDirectory"
+                  :open-file="filePreview.openFile"
+                  :delete-branch="deleteBranch"
+                  :delete-disabled="!filesWritable || deletingFiles"
+                />
+              </div>
+            </template>
+            <div v-else class="files-draft-empty files-empty">
+              <p>{{ translate('conversations.filesAvailableAfterCreate') }}</p>
             </div>
-          </template>
-          <div v-else class="files-draft-empty files-empty">
-            <p>{{ translate('conversations.filesAvailableAfterCreate') }}</p>
-          </div>
-        </section></template
-      ></WorkbenchAside
-    >
+          </section></template
+        ></WorkbenchAside
+      >
+    </WorkbenchAsideTransition>
 
     <Teleport to="body">
       <ToolChangeReviewWindow

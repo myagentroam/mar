@@ -57,6 +57,7 @@ import { translate } from '../../service/locale-preference-service.js';
 import { useManagementComposition } from '../../service/management-composition.js';
 import WorkspaceSessionPane from './WorkspaceSessionPane.vue';
 import WorkbenchAside from './WorkbenchAside.vue';
+import WorkbenchAsideTransition from './WorkbenchAsideTransition.vue';
 import WorkspaceCollaborationDialog from '../workspace/WorkspaceCollaborationDialog.vue';
 import type { AsideTool, AsideWorkspace } from '../../service/workbench-aside-service.js';
 import {
@@ -1040,9 +1041,8 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             @open-html-preview="page.aside.openHtmlAside"
             @notice="page.application.notice"
           />
-          <Transition
-            name="workspace-aside"
-            :css="
+          <WorkbenchAsideTransition
+            :enabled="
               page.layout.mobileViewport &&
               page.selection.workspaceTarget !== undefined &&
               !workspaceOffline
@@ -1274,7 +1274,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                 </template>
               </WorkbenchAside>
             </div>
-          </Transition>
+          </WorkbenchAsideTransition>
         </div>
       </template>
       <Teleport :to="terminalMount ?? 'body'" :disabled="terminalMount === undefined">
@@ -1932,19 +1932,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
     transform: none;
     visibility: visible;
     pointer-events: auto;
-  }
-}
-@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
-  .workspace-aside-enter-active,
-  .workspace-aside-leave-active {
-    transition:
-      transform var(--mar-motion-duration-collapse) var(--mar-motion-easing-collapse),
-      opacity var(--mar-motion-duration-collapse) var(--mar-motion-easing-collapse);
-  }
-  .workspace-aside-enter-from,
-  .workspace-aside-leave-to {
-    transform: translateX(0.75rem);
-    opacity: 0;
   }
 }
 :global(.workspace-selection-hint .mar-ui-button) {
