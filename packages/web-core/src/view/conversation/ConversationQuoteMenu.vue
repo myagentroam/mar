@@ -185,8 +185,8 @@ function inspectSelection(): void {
   // Keep the original receiver even if a handle temporarily crosses a reply boundary.
   if (touchOrigin && selected.value) {
     const current = readSelection();
-    if (current && adjustedSelection(selected.value, current)) {
-      selected.value = withQuote(current, touchOrigin);
+    if (current && current.root === touchOrigin.root) {
+      if (!sameSelection(selected.value, current)) selected.value = withQuote(current, touchOrigin);
       return;
     }
   }
@@ -204,14 +204,7 @@ function inspectSelection(): void {
   const value = selection && withQuote(selection);
   if (!value?.quote || !value.receive) {
     const current = selected.value;
-    if (
-      mode.value === 'menu' &&
-      value &&
-      current &&
-      value.root === current.root &&
-      value.text === current.text &&
-      sameRange(value.range, current.range)
-    ) {
+    if (mode.value === 'menu' && value && current && sameSelection(value, current)) {
       selected.value = value;
       return;
     }
@@ -230,30 +223,25 @@ function inspectSelection(): void {
   bubbleAnchor.value = value.range.getClientRects()[0] ?? value.range.getBoundingClientRect();
   mode.value = 'bubble';
 }
-// Ignore unrelated replacements; native handle edits overlap the preceding range.
-function adjustedSelection(previous: TimelineSelection, current: TimelineSelection): boolean {
-  const { range } = previous;
+function sameSelection(previous: TimelineSelection, current: TimelineSelection): boolean {
   return (
-    !range.collapsed &&
-    !sameRange(range, current.range) &&
-    range.compareBoundaryPoints(Range.START_TO_END, current.range) > 0 &&
-    range.compareBoundaryPoints(Range.END_TO_START, current.range) < 0
+    previous.root === current.root &&
+    previous.text === current.text &&
+    sameRange(previous.range, current.range)
   );
 }
 
 function runAction(command: string): void {
   const value = selected.value;
   const current = readSelection();
-  // The final handle movement can precede selectionchange. Recheck it at activation.
-  const follow =
-    mode.value === 'bubble' ||
-    (touchOrigin && value && current && adjustedSelection(value, current));
+  // Touch handles can move beyond the original range before selectionchange arrives.
+  // Only desktop menus require an unchanged snapshot; quotes still bind to the original reply.
+  const followSelection = mode.value === 'bubble' || touchOrigin !== undefined;
   dismiss();
   if (
     !value ||
     !current ||
-    value.root !== current.root ||
-    (!follow && (!sameRange(current.range, value.range) || current.text !== value.text))
+    (followSelection ? value.root !== current.root : !sameSelection(value, current))
   )
     return;
   dismissedRange = current.range;

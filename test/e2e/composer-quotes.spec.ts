@@ -2566,6 +2566,41 @@ test.describe('touch quote actions', () => {
     expect(await result(page, 'references')).toEqual([]);
   });
 
+  for (const timing of ['before release', 'after release', 'during activation'] as const) {
+    test(`Copy follows a disjoint selection ${timing}`, async ({ page }) => {
+      const paragraph = page.locator('[data-quote-message-id] p').first();
+      await startSelectionTouch(paragraph);
+      await paragraph.evaluate((p) => {
+        const text = p.firstChild!;
+        window.getSelection()!.setBaseAndExtent(text, 0, text, 'Select'.length);
+      });
+      expect(await dispatchTouchContextMenu(paragraph)).toBe(true);
+      const release = () =>
+        paragraph.evaluate((p) => p.dispatchEvent(new Event('touchend', { bubbles: true })));
+      const copy = page.getByRole('menuitem', { name: 'Copy', exact: true });
+      if (timing !== 'before release') {
+        await release();
+        await expect(copy).toBeFocused();
+      }
+      await paragraph.evaluate((p, timing) => {
+        const replace = () => {
+          const text = p.firstChild!;
+          const offset = text.textContent!.indexOf('reply');
+          window.getSelection()!.setBaseAndExtent(text, offset, text, offset + 'reply'.length);
+        };
+        // Change the range inside the tap, before selectionchange can close the menu.
+        if (timing === 'during activation')
+          document.addEventListener('click', replace, { capture: true, once: true });
+        else replace();
+      }, timing);
+      if (timing === 'before release') await release();
+      await copy.tap();
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      expect(await page.evaluate(() => window.getSelection()!.toString())).toBe('reply');
+      expect(await result(page, 'copied')).toBe('reply');
+    });
+  }
+
   test('only a released long press opens the menu with the final selection', async ({ page }) => {
     const paragraph = page.locator('[data-quote-message-id] p').first();
     const menu = page.getByRole('menu');
