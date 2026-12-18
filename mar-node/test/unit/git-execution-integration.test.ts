@@ -662,6 +662,16 @@ describe('GitExecutionService real Git integration', () => {
       const plainKey = await ssh.createKey('plain');
       const encryptedKey = await ssh.createKey('encrypted', passphrase);
       const baseEnvironment = await createGitEnvironment(root);
+      // Only the SSH helper sees win32. POSIX SSH treats NUL as a relative filename,
+      // just like Git for Windows. Keep Windows temp files outside the checkout.
+      const windowsSsh =
+        "if (process.argv[2] === 'ssh') Object.defineProperty(process, 'platform', { value: 'win32' });";
+      const windowsEnvironment = {
+        ...baseEnvironment,
+        TEMP: root,
+        TMP: root,
+        NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(windowsSsh)}`
+      };
       const plainRuntime = runtime(
         'Plain Key Fixture',
         'plain@example.invalid',
@@ -673,10 +683,10 @@ describe('GitExecutionService real Git integration', () => {
         sshCredential('encrypted-key', ssh, encryptedKey.privateKey, encryptedKey.passphrase)
       );
 
-      const plainLease = await service.acquire(707, plainRuntime, baseEnvironment);
+      const plainLease = await service.acquire(707, plainRuntime, windowsEnvironment);
       assertNoSecretInEnvironment(plainLease.environment, [plainKey.privateKey]);
       try {
-        const environment = executionEnvironment(baseEnvironment, plainLease.environment);
+        const environment = executionEnvironment(windowsEnvironment, plainLease.environment);
         environment.GIT_SSH_COMMAND = "sh -c 'echo AGENT_SSH_COMMAND_BYPASS >&2; exit 1'";
         const checkout = join(root, 'plain');
         await runGitOperation(
@@ -687,9 +697,10 @@ describe('GitExecutionService real Git integration', () => {
         );
         // Enumerate entries because Windows can resolve NUL as a device in path lookups.
         expect(await readdir(root)).not.toContain('NUL');
-        expect(await readdir(checkout)).not.toContain('NUL');
+        const entries = await readdir(checkout);
+        expect(entries).not.toContain('NUL');
         await runGit(checkout, ['fetch', 'origin'], environment);
-        expect(await readdir(checkout)).not.toContain('NUL');
+        expect((await readdir(checkout)).sort()).toEqual(entries.sort());
       } finally {
         plainLease.release();
       }
@@ -716,16 +727,17 @@ describe('GitExecutionService real Git integration', () => {
       const denied = await service.acquire(
         909,
         runtime('Denied', 'denied@example.invalid', sshCredential('denied', ssh, unauthorizedKey)),
-        baseEnvironment
+        windowsEnvironment
       );
       try {
         await expect(
           runGit(
             root,
             ['ls-remote', remote],
-            executionEnvironment(baseEnvironment, denied.environment)
+            executionEnvironment(windowsEnvironment, denied.environment)
           )
         ).rejects.toThrow('SSH_PUBLIC_KEY_REJECTED');
+        expect(await readdir(root)).not.toContain('NUL');
       } finally {
         denied.release();
       }
