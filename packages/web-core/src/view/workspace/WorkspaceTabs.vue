@@ -791,7 +791,7 @@ function activate(tab: WorkbenchTab): void {
   min-height: 27px;
   width: fit-content;
   min-width: 124px;
-  max-width: 236px;
+  max-width: 184px;
   border-radius: var(--mar-radius-selection);
   background: transparent;
   touch-action: pan-y;
@@ -973,7 +973,7 @@ function activate(tab: WorkbenchTab): void {
     min-height: 43px;
     width: fit-content;
     min-width: 6.5rem;
-    max-width: min(68vw, 18rem);
+    max-width: min(50vw, 10.5rem);
     touch-action: pan-x;
   }
 }
