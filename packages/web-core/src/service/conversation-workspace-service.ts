@@ -23,7 +23,7 @@ import {
   type ConversationSnapshot,
   type ConversationSummary
 } from '@myagentroam/protocol';
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import type {
   ComposerDeliveryIntent,
   ConversationItem as WorkbenchConversationItem,
@@ -401,7 +401,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     upsertConversation(conversation);
   }
 
-  async function loadOlderHistory(): Promise<void> {
+  async function loadOlderHistory(capturePrependAnchor?: () => () => void): Promise<void> {
     const context = requireSelectedContext();
     const cursor = projectionNextCursor.value;
     const revision = historyWindowRevision;
@@ -424,12 +424,18 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         return;
       if (parsed.data.pruned === true) historyPruned.value = true;
       const older = projectHostedTurns(parsed.data.turns);
+      // The reader may have moved while the request was in flight.
+      const restoreAnchor = capturePrependAnchor?.();
       conversationProjection.mergeOlderPage({
         turns: older,
         nextCursor: parsed.data.nextCursor
       });
       historyExpanded = true;
       commitHistoryMetadata(snapshot.value);
+      if (restoreAnchor) {
+        await nextTick();
+        if (historyWindowRevision === revision) restoreAnchor();
+      }
     } catch (error) {
       if (
         sameSelectedContext(context) &&

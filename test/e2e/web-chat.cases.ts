@@ -1608,9 +1608,13 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     await fulfillMockConversationWatch(page, route, conversation.id, snapshot);
   });
   let olderHistoryReads = 0;
+  let releaseOlder!: () => void;
+  const olderGate = new Promise<void>((resolve) => {
+    releaseOlder = resolve;
+  });
   await page.route(
     /\/api\/nodes\/node-1\/conversations\/conversation-1\/history\?limit=3&cursor=hosted-history-older$/,
-    (route) => {
+    async (route) => {
       olderHistoryReads += 1;
       if (olderHistoryReads === 1)
         return json(
@@ -1618,6 +1622,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
           { code: 'HISTORY_UNAVAILABLE', message: 'Fixture history failure' },
           503
         );
+      await olderGate;
       return json(route, {
         turns: [
           {
@@ -2238,8 +2243,21 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await conversationScroll.evaluate((element) => element.dispatchEvent(new Event('scroll')));
   await expect(retryOlder).toBeEnabled();
   expect(olderHistoryReads).toBe(1);
-  await retryOlder.click();
+  const reading = conversationScroll.getByRole('link', { name: '查看结果文件' }).first();
+  const readingTop = () => reading.evaluate((element) => element.getBoundingClientRect().top);
+  let beforePrepend: number;
+  try {
+    await retryOlder.click();
+    await expect.poll(() => olderHistoryReads).toBe(2);
+    await conversationScroll.evaluate((element) => {
+      element.scrollTop = 90;
+    });
+    beforePrepend = await readingTop();
+  } finally {
+    releaseOlder();
+  }
   await expect(page.getByText('这是按需加载的更早托管消息。', { exact: true })).toBeVisible();
+  await expect.poll(async () => Math.abs((await readingTop()) - beforePrepend)).toBeLessThan(1);
   expect(olderHistoryReads).toBe(2);
   await expect(loadEarlier).toHaveCount(0);
   await expect

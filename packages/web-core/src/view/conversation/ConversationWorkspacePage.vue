@@ -773,16 +773,8 @@ function setConversationScrollElement(element: HTMLElement | undefined): void {
     void conversationScrollService.scrollToLatestAfterLayout();
 }
 
-async function loadOlderConversationHistory(): Promise<void> {
-  const restoreAnchor = conversationScrollService.capturePrependAnchor();
-  const target = selectedConversationKey.value;
-  await props.workspace.loadOlderHistory();
-  await nextTick();
-  if (
-    target === selectedConversationKey.value &&
-    props.workspace.olderHistoryError.value === undefined
-  )
-    restoreAnchor();
+function loadOlderConversationHistory(): Promise<void> {
+  return props.workspace.loadOlderHistory(conversationScrollService.capturePrependAnchor);
 }
 
 async function changeAssistant(item?: Conversation) {
