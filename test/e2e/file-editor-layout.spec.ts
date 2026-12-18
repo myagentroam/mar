@@ -1215,6 +1215,19 @@ for (const [notice, message, width] of [
     if (notice === 'LIMITED') {
       const keyword = dropdown.locator('.file-navigation-preview .hljs-keyword');
       await expect(keyword).toHaveText('const');
+      const offsets = await dropdown.evaluate((el) =>
+        [
+          '.file-navigation-loading',
+          '.file-navigation-title',
+          '.file-navigation-group-title',
+          '.file-navigation-path',
+          '.file-navigation-preview'
+        ].map((selector) => {
+          const item = el.querySelector(selector)!;
+          return item.getBoundingClientRect().left + parseFloat(getComputedStyle(item).paddingLeft);
+        })
+      );
+      expect(Math.max(...offsets) - Math.min(...offsets)).toBeLessThanOrEqual(1);
       await expect(keyword).toHaveCSS('color', 'rgb(155, 188, 242)');
       await dropdown.getByRole('option').click();
       await expect(page.locator('html')).toHaveAttribute(
@@ -1237,6 +1250,26 @@ for (const [notice, message, width] of [
     );
   });
 }
+
+test('Long navigation scopes keep the path readable on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(
+    `${fixture.url}file-editor-layout.html?text=code&navigationNotice=LIMITED&navigationCandidate=1&longScope`
+  );
+  const row = page.locator('.file-navigation-option');
+  await expect(row.locator('small')).toContainText('WorkspaceNavigationResultController'.repeat(3));
+  await expect(row.locator('.file-navigation-path')).toHaveText('src/target.ts');
+  expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  const path = (await row.locator('.file-navigation-path').boundingBox())!;
+  const scope = (await row.locator('small').boundingBox())!;
+  expect(path.width).toBeGreaterThanOrEqual(scope.width);
+  expect(path.x + path.width).toBeLessThanOrEqual(scope.x);
+  await row.click();
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-opened-navigation-target',
+    'src/target.ts'
+  );
+});
 
 test('Restored drafts render immediately and preserve their original revision on save', async ({
   page

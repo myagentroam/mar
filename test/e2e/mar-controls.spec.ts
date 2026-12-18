@@ -805,6 +805,7 @@ test('Cascader wraps a long branch without squeezing its parent on a narrow scre
   await popup.getByRole('button', { name: 'Platform', expanded: false }).click();
   const parent = popup.getByRole('button', { name: 'Platform', expanded: true });
   const branch = popup.getByRole('button', { name: 'Operations', expanded: false });
+  await expect(branch).toHaveCSS('height', '38px');
   await branch.evaluate((button) => {
     button.firstChild!.textContent = 'EngineeringOperations'.repeat(4);
   });
@@ -1330,5 +1331,45 @@ for (const [width, theme, font, control] of [
     await expect(column).toBeVisible();
     expect(await column.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     expect((await column.getByRole('button').boundingBox())!.height).toBeGreaterThan(initialHeight);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`Picker actions separate the parent choice from expansion at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${fixture.url}mar-controls.html`);
+    await page.getByRole('button', { name: 'Calendar', exact: true }).first().click();
+    const arrows = page
+      .getByRole('dialog', { name: 'Calendar' })
+      .locator('.mar-ui-calendar-month__header button:visible');
+    await expect(arrows.first()).toBeVisible();
+    for (const arrow of await arrows.all()) {
+      const bounds = (await arrow.boundingBox())!;
+      expect(Math.min(bounds.width, bounds.height)).toBeGreaterThanOrEqual(24);
+    }
+    // A standalone picker may not inherit the host's compact size token.
+    await arrows
+      .first()
+      .evaluate((button) => button.style.setProperty('--mar-ui-compact-control-size', 'initial'));
+    const standalone = (await arrows.first().boundingBox())!;
+    expect(Math.min(standalone.width, standalone.height)).toBeGreaterThanOrEqual(24);
+    await page.keyboard.press('Escape');
+    const owner = page.getByRole('combobox', { name: 'Owner' });
+    await owner.click();
+    const choose = page.locator('.mar-ui-cascader__choose').first();
+    const expand = page.getByRole('button', { name: 'Platform', expanded: false });
+    const box = (await choose.boundingBox())!;
+    const adjacent = (await expand.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(24);
+    expect(box.height).toBeCloseTo(adjacent.height, 0);
+    expect(box.x + box.width).toBeLessThanOrEqual(adjacent.x);
+    await choose.click({ position: { x: box.width / 2, y: 3 } });
+    await expect(page.getByLabel('Owner value')).toHaveText('1');
+    await owner.click();
+    await page.locator('.mar-ui-cascader__option').first().click();
+    await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Owner value')).toHaveText('1');
   });
 }

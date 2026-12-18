@@ -175,16 +175,13 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
   overscroll-behavior: contain;
   list-style: none;
 }
-.recent-sessions-list > li + li {
-  border-top: 1px solid var(--mar-border-subtle);
-}
 .recent-sessions-list button {
   display: grid;
   width: 100%;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.12rem 0.6rem;
-  padding: 0.5rem 0.65rem;
+  gap: var(--activity-row-gap);
+  padding: var(--activity-row-inset);
   border: 0;
   background: transparent;
   color: var(--mar-text-primary);

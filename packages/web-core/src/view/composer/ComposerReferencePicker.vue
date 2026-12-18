@@ -172,11 +172,17 @@ watch(
 </template>
 <style scoped>
 .file-reference-picker [role='option'] {
-  grid-template-columns: 1rem var(--composer-candidate-name-width) minmax(0, 1fr) max-content;
+  grid-template-columns:
+    var(--mar-ui-menu-icon-size) var(--composer-candidate-name-width)
+    minmax(0, 1fr) max-content;
 }
 
 .file-reference-picker .session-candidate {
-  grid-template-columns: 1rem minmax(0, 1fr) fit-content(50%);
+  grid-template-columns: var(--mar-ui-menu-icon-size) minmax(0, 1fr) fit-content(50%);
+}
+
+.file-reference-picker [role='option'] > :first-child {
+  font-size: var(--mar-ui-menu-icon-size);
 }
 
 .candidate-meta {

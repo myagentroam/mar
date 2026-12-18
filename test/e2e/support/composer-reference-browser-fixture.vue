@@ -14,7 +14,8 @@ import { consoleKeyboardShortcutService } from '../../../packages/web-core/src/s
 import { createComposerSendHistory } from '../../../packages/web-core/src/service/composer-send-history-service.js';
 import type {
   ComposerAttachment,
-  ComposerSkillToken
+  ComposerSkillToken,
+  RunnerProfile
 } from '../../../packages/web-core/src/model/workbench.js';
 
 const input = ref('');
@@ -141,7 +142,25 @@ const runner = createRunnerInteractionService({
   input,
   draftSessionOpen: ref(true),
   selectedSession: ref(undefined),
-  profile: ref(undefined),
+  profile: ref<RunnerProfile>({
+    runner: 'codex',
+    models: [],
+    accessOptions: [],
+    capabilities: [],
+    commands: [
+      {
+        id: 'compact',
+        runner: 'codex',
+        label: '/compact',
+        description: 'Compact the current session context',
+        inputHint: '/compact',
+        source: 'CODEX_APP_SERVER',
+        interaction: 'IMMEDIATE_ACTION',
+        available: true,
+        reasonCode: null
+      }
+    ]
+  }),
   quickPrompts: showQuickPromptSettings
     ? quickPrompts.prompts
     : ref([{ id: 'review', phrase: 'review', prompt: 'Review\nchanges', updatedAt: 1 }])

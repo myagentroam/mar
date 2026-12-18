@@ -697,6 +697,11 @@ test('Workspace tree rows reserve their background for hover and selection', asy
   await expect(node).toBeFocused();
   await expect(row).toHaveCSS('background-color', idleColor);
 
+  // Traverse the whole row by keyboard, including its trailing action.
+  await page.keyboard.press('Tab');
+  await expect(row.locator('.tree-more-button')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(node).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   const expand = row.locator('.node-expand-button');
   await expect(expand).toBeFocused();

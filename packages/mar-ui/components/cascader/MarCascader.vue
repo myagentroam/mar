@@ -17,6 +17,7 @@ import { useMarFormControl } from '../form/form-context.js';
 import '../form/field-frame.css';
 import { usePopup } from '../popup/use-popup.js';
 import '../popup/surface.css';
+import '../form/choice.css';
 
 type Option = {
   readonly value: Value;
@@ -264,7 +265,7 @@ function onFocusOut(event: FocusEvent) {
               <button
                 v-if="props.props?.checkStrictly && option.children?.length"
                 type="button"
-                class="mar-ui-cascader__choose"
+                class="mar-ui-cascader__choose mar-ui-choice"
                 :disabled="option.disabled"
                 :aria-label="option.label"
                 :aria-pressed="modelValue === option.value"
@@ -347,17 +348,17 @@ input:disabled {
 }
 /* Keep leaf and parent labels aligned without indenting leaf-only columns. */
 .mar-ui-cascader__column:has(.mar-ui-cascader__choose) {
-  --choice-size: 14px;
-  --leaf-indent: calc(var(--choice-size) + var(--mar-ui-menu-row-gap));
+  --choice-column: var(--mar-ui-menu-row-height);
 }
-.mar-ui-cascader__row:has(.mar-ui-cascader__choose) {
-  padding-inline-start: var(--mar-ui-menu-row-padding);
+/* Nested choices need room for both the touch target and the trailing arrow. */
+.mar-ui-cascader__column + .mar-ui-cascader__column:has(.mar-ui-cascader__choose) {
+  min-inline-size: calc(clamp(9rem, 35vw, 10rem) + 2 * var(--mar-ui-menu-inset));
 }
 .mar-ui-cascader__choose + .mar-ui-cascader__option {
-  padding-inline-start: var(--mar-ui-menu-row-gap);
+  padding-inline-start: 0;
 }
 .mar-ui-cascader__row > .mar-ui-cascader__option:only-child {
-  padding-inline-start: calc(var(--mar-ui-menu-row-padding) + var(--leaf-indent, 0px));
+  padding-inline-start: var(--choice-column, var(--mar-ui-menu-row-padding));
 }
 .mar-ui-cascader__option {
   min-block-size: var(--mar-ui-menu-row-height);
@@ -398,19 +399,36 @@ input:disabled {
   cursor: not-allowed;
 }
 .mar-ui-cascader__choose {
-  align-self: center;
-  flex: none;
-  inline-size: var(--choice-size);
-  block-size: var(--choice-size);
-  border: 1px solid var(--mar-ui-input-border);
-  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--choice-column);
+  padding: 0;
+  border: 0;
+  border-radius: var(--mar-ui-menu-row-radius);
   background: transparent;
+}
+.mar-ui-cascader__choose:enabled {
   cursor: pointer;
 }
-.mar-ui-cascader__choose[aria-pressed='true'] {
+.mar-ui-cascader__choose::before {
+  content: '';
+  box-sizing: border-box;
+  inline-size: var(--mar-ui-choice-size);
+  block-size: var(--mar-ui-choice-size);
+  padding: 3px;
+  border: 1px solid var(--mar-ui-choice-edge);
+  border-radius: 50%;
+  background-clip: content-box;
+}
+.mar-ui-cascader__choose[aria-pressed='true']::before {
   border-color: var(--mar-ui-control-primary-bg);
-  background: var(--mar-ui-control-primary-bg);
-  box-shadow: inset 0 0 0 3px var(--mar-ui-overlay-surface);
+  background-color: var(--mar-ui-control-primary-bg);
+}
+.mar-ui-cascader__choose:disabled::before {
+  border-color: var(--mar-ui-border-subtle);
+}
+.mar-ui-cascader__choose:disabled[aria-pressed='true']::before {
+  background-color: var(--mar-ui-text-disabled);
 }
 .mar-ui-cascader__empty {
   display: grid;

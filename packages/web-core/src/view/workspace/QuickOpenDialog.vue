@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '@myagentroam/mar-ui/disclosure.css';
+import '@myagentroam/mar-ui/surface-chrome.css';
 import './git-inline-loading.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -468,7 +469,12 @@ function onKeydown(event: KeyboardEvent): void {
       :placeholder="translate('generated.quickOpenDialog.enterANameOrPath')"
       @keydown="onKeydown"
     />
-    <ul v-if="entries.length > 0" ref="results" class="quick-open-results" role="listbox">
+    <ul
+      v-if="entries.length > 0"
+      ref="results"
+      class="quick-open-results mar-option-list"
+      role="listbox"
+    >
       <li
         v-for="(entry, index) in entries"
         :key="entry.key"
@@ -658,8 +664,10 @@ function onKeydown(event: KeyboardEvent): void {
   overflow: auto;
   list-style: none;
 }
-.quick-open-results li button:hover {
-  background: var(--mar-fill-row-hover);
+@media (hover: hover) {
+  .quick-open-results li button:hover {
+    background: var(--mar-fill-row-hover);
+  }
 }
 .quick-open-results li[aria-selected='true'] button,
 .quick-open-results li[aria-selected='true'] button:hover {
@@ -668,15 +676,16 @@ function onKeydown(event: KeyboardEvent): void {
 }
 .quick-open-results button {
   display: grid;
+  min-block-size: var(--mar-ui-menu-row-height);
   width: 100%;
   grid-template-columns: max-content minmax(0, 1fr) max-content;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--mar-ui-menu-row-gap);
   border: 0;
   border-radius: var(--mar-radius-selection);
-  padding: 0.25rem 0.5rem;
+  padding: 0.25rem var(--mar-ui-menu-row-padding);
   background: transparent;
-  color: var(--mar-text-secondary);
+  color: var(--mar-text-primary);
   font: inherit;
   font-size: var(--mar-font-size-body);
   line-height: 1.35;

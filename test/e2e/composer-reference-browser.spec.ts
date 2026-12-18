@@ -97,7 +97,7 @@ test('Settings and Composer share alphabetical quick-prompt order while matches 
   );
   await page.goto(`${fixture.url}composer-reference-browser.html?quick-prompt-settings`);
   const alphabetical = ['#Arch', '#pre-review', '#review', '#review-code', '#review-plan', '#Zulu'];
-  await expect(page.locator('.quick-prompts .prompt-heading code')).toHaveText(alphabetical);
+  await expect(page.locator('.quick-prompts .prompt-item code')).toHaveText(alphabetical);
 
   const editor = page.locator('textarea.composer-input');
   const listbox = page.getByRole('listbox', { name: 'Quick Prompts', exact: true });
@@ -409,8 +409,17 @@ for (const [width, theme] of [
           )
         )
         .toBe(theme === 'daylight' ? '#ffffff' : '#2b2b2b');
-      if (name !== 'commands')
-        await expect(picker.getByRole('option')).toHaveCount(name === 'references' ? 2 : 1);
+      await expect(picker.getByRole('option')).toHaveCount(name === 'references' ? 2 : 1);
+      const row = picker.getByRole('option').first();
+      const height = width < 768 ? 32 : 26;
+      await expect(row.locator('.candidate-name')).toHaveCSS('font-size', '14px');
+      await expect(row).toHaveCSS('min-height', `${height}px`);
+      for (const option of await picker.getByRole('option').all()) {
+        expect((await option.boundingBox())!.height).toBeCloseTo(height, 0);
+      }
+      await expect(row).toHaveCSS('padding-inline-start', '10px');
+      await expect(row).toHaveCSS('border-radius', width < 768 ? '10px' : '6px');
+      if (name === 'commands') await expect(row).toContainText('/compact');
       if (name === 'quick-prompts') {
         const option = picker.getByRole('option', { selected: true });
         await expect(option).toHaveCSS(
@@ -436,6 +445,12 @@ for (const [width, theme] of [
       expect(bounds.x).toBeGreaterThanOrEqual(8);
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(width - 8);
       await page.screenshot({ path: info.outputPath(`${name}.png`), animations: 'disabled' });
+      if (name === 'commands') {
+        await editor.fill('/missing');
+        await placeCursor(page, '/missing'.length);
+        await expect(picker.getByRole('option')).toHaveCount(0);
+        await expect(picker).toHaveText('This Agent has no available slash commands.');
+      }
     }
   });
 }

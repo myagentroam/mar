@@ -433,13 +433,12 @@ async function retrySnapshot(): Promise<void> {
 .workbench-notification-list > li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.125rem 0.5rem;
+  gap: var(--activity-row-gap);
   align-items: start;
-  padding: 0.5rem 0.65rem;
+  padding: var(--activity-row-inset);
   font-size: var(--mar-font-size-meta);
 }
 .workbench-notification-upload + .workbench-notification-upload,
-.workbench-notification-list > li + li,
 .workbench-notification-section > * + * > :first-child {
   border-top: 1px solid var(--mar-border-subtle);
 }

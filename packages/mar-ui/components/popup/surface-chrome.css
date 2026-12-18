@@ -5,3 +5,34 @@
   background: var(--mar-ui-overlay-surface);
   box-shadow: var(--mar-ui-overlay-shadow);
 }
+
+/* Share option geometry with inline overlays that do not use popup placement. */
+.mar-option-list,
+.mar-compact-overlay,
+.mar-ui-select__popup,
+.mar-ui-dropdown__popup,
+.mar-ui-cascader__popup,
+.mar-ui-time-picker__popup {
+  --mar-ui-menu-row-padding: 10px;
+  --mar-ui-menu-row-gap: 8px;
+  --mar-ui-menu-icon-size: 16px;
+  --mar-ui-menu-chevron-size: 12px;
+  --mar-ui-menu-inset: 5px;
+  --mar-ui-menu-row-radius: max(
+    0px,
+    calc(var(--mar-ui-popup-radius, var(--mar-ui-radius-surface)) - 1px - var(--mar-ui-menu-inset))
+  );
+  --mar-ui-menu-row-height: 32px;
+}
+@media (max-width: 767px) {
+  .mar-option-list,
+  .mar-compact-overlay,
+  .mar-ui-select__popup,
+  .mar-ui-dropdown__popup,
+  .mar-ui-cascader__popup,
+  .mar-ui-time-picker__popup {
+    --mar-ui-menu-row-height: 38px;
+    --mar-ui-menu-icon-size: 17px;
+    --mar-ui-menu-chevron-size: 13px;
+  }
+}

@@ -9,6 +9,7 @@ import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
 import '@myagentroam/mar-ui/code-syntax.css';
+import '@myagentroam/mar-ui/surface-chrome.css';
 import './file-preview.css';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import {
@@ -1521,7 +1522,7 @@ defineExpose({
     <div
       v-if="symbolsOpen && codeEditorEnabled"
       ref="symbolDropdown"
-      class="file-symbol-dropdown"
+      class="mar-compact-overlay file-symbol-dropdown"
       @pointerdown.stop
     >
       <MarInput
@@ -1546,7 +1547,9 @@ defineExpose({
           :aria-selected="index === selectedSymbolIndex"
           :class="{ 'is-selected': index === selectedSymbolIndex }"
           :data-symbol-index="index"
-          :style="{ paddingInlineStart: `${0.65 + Math.min(symbol.depth, 4) * 0.75}rem` }"
+          :style="{
+            paddingInlineStart: `calc(var(--mar-ui-menu-row-padding) + ${Math.min(symbol.depth, 4) * 0.75}rem)`
+          }"
           @mousemove="selectedSymbolIndex = index"
           @click="selectSymbol(symbol)"
         >
@@ -1564,7 +1567,7 @@ defineExpose({
         (navigationTargets?.length ?? 0) > 0
       "
       ref="navigationDropdown"
-      class="file-symbol-dropdown file-navigation-dropdown"
+      class="mar-compact-overlay file-symbol-dropdown file-navigation-dropdown"
       @pointerdown.stop
     >
       <!-- Keep one live region mounted as a query moves from waiting to a result. -->
@@ -1844,11 +1847,9 @@ defineExpose({
   top: 3.5rem;
   right: 0.75rem;
   width: min(22rem, calc(100vw - 1.5rem));
-  padding: 0.6rem;
-  border: 1px solid var(--mar-border-medium);
-  border-radius: 4px;
-  background: var(--mar-bg-panel);
-  box-shadow: var(--mar-control-shadow-light);
+  box-sizing: border-box;
+  max-inline-size: calc(100% - 1.5rem);
+  padding: var(--mar-ui-menu-inset);
 }
 
 .file-navigation-dropdown {
@@ -1863,8 +1864,8 @@ defineExpose({
 }
 
 .file-navigation-group {
-  margin: 0.45rem -0.6rem 0;
-  padding: 0.45rem 0.6rem 0;
+  margin: 0.45rem 0 0;
+  padding: 0.45rem 0 0;
   border-top: 1px solid var(--mar-border-subtle);
 }
 
@@ -1872,7 +1873,23 @@ defineExpose({
   margin-top: 0.2rem;
 }
 
+.file-navigation-title,
+.file-navigation-loading,
+.file-symbol-list p {
+  margin: 0;
+  padding: 0.25rem var(--mar-ui-menu-row-padding);
+  font-size: var(--mar-ui-font-size-control);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.file-navigation-title {
+  font-weight: 600;
+}
+.file-navigation-loading {
+  color: var(--mar-text-secondary);
+}
 .file-navigation-group-title {
+  padding-inline: var(--mar-ui-menu-row-padding);
   margin: 0 0 0.2rem;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
@@ -1881,26 +1898,19 @@ defineExpose({
   text-transform: uppercase;
 }
 
-.file-navigation-group.is-definition .file-navigation-option {
-  border-inline-start: 2px solid var(--mar-border-medium);
-}
-
-.file-navigation-group.is-reference .file-navigation-option {
-  border-inline-start: 2px solid var(--mar-text-secondary);
-}
-
-.file-navigation-group.is-file .file-navigation-option {
-  border-inline-start: 2px solid var(--mar-border-medium);
-}
-
 .file-symbol-list button {
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 2rem;
+  min-height: var(--mar-ui-menu-row-height);
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--mar-ui-menu-row-gap);
+  padding: 0.25rem var(--mar-ui-menu-row-padding);
+  border-radius: var(--mar-ui-menu-row-radius);
+  font: inherit;
+  font-size: var(--mar-ui-font-size-control);
+  outline-offset: -2px;
   border: 0;
   background: transparent;
   color: var(--mar-text-primary);
@@ -1914,20 +1924,22 @@ defineExpose({
   word-break: break-word;
 }
 
-.file-symbol-list button:hover {
-  background: var(--mar-fill-row-hover);
+@media (hover: hover) {
+  .file-symbol-list button:hover {
+    background: var(--mar-ui-overlay-row-hover, var(--mar-fill-row-hover));
+  }
 }
 
 .file-symbol-list button.is-selected {
   background: var(--mar-fill-selection);
 }
 
-.file-navigation-option {
-  display: grid !important;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start !important;
-  column-gap: 0.5rem;
-  padding: 0.4rem 0.45rem;
+.file-symbol-list .file-navigation-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  align-items: start;
+  row-gap: 4px;
+  padding-block: 0.4rem;
 }
 
 .file-navigation-path {
@@ -1938,13 +1950,13 @@ defineExpose({
 
 .file-navigation-option small {
   padding-top: 0.05rem;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-.file-navigation-preview {
+.file-navigation-option .file-navigation-preview.mar-code-syntax {
+  background: transparent;
   grid-column: 1 / -1;
   min-width: 0;
-  margin-top: 0.2rem;
   color: var(--mar-text-secondary);
   font-family: var(--mar-font-mono);
   font-size: var(--mar-font-size-meta);

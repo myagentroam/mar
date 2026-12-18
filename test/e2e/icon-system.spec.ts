@@ -2102,6 +2102,13 @@ for (const theme of ['dark', 'light']) {
       const grouped = tree.getByRole('button', { name: 'Service', exact: true });
       await group.click();
       await expect(grouped).toBeVisible();
+      const expand = tree.locator('.node-expand-button');
+      const hit = (await expand.boundingBox())!;
+      expect(hit.width).toBeGreaterThanOrEqual(24);
+      expect(hit.x + hit.width).toBeLessThanOrEqual(
+        (await tree.locator('.tree-node').boundingBox())!.x
+      );
+      await expect(expand.locator('svg')).toHaveCSS('width', '12px');
       const rowHeight = 30;
       const rowMargin = width >= 768 ? '1px' : '2px';
       for (const row of [

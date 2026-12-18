@@ -1071,7 +1071,8 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
   --workspace-tree-row-margin: 2px;
   --workspace-tree-row-padding: 4px;
   --workspace-tree-indent: 16px;
-  --workspace-tree-leading: 4px;
+  --node-toggle-size: 24px;
+  --workspace-tree-leading: calc(var(--node-toggle-size) - var(--workspace-tree-indent));
   --workspace-tree-control: 12px;
   --workspace-tree-icon: 16px;
   --workspace-tree-arrow-content-gap: 4px;
@@ -1393,11 +1394,9 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
   --mar-icon-status-surface: var(--mar-bg-panel);
   display: grid;
   min-width: 0;
-  grid-template-columns: var(--workspace-tree-control) minmax(0, 1fr);
+  grid-template-columns: var(--node-toggle-size) minmax(0, 1fr);
   align-items: center;
-  column-gap: var(--workspace-tree-arrow-content-gap);
   margin: var(--workspace-tree-row-margin) 6px;
-  padding-left: var(--workspace-tree-leading);
   border-radius: var(--mar-radius-selection);
   -webkit-touch-callout: none;
   -webkit-user-select: none;
@@ -1406,7 +1405,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 
 .tree-node-row.actions-visible {
   grid-template-columns:
-    var(--workspace-tree-control) minmax(0, 1fr)
+    var(--node-toggle-size) minmax(0, 1fr)
     24px;
 }
 
@@ -1458,7 +1457,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 
 .node-expand-button {
   display: inline-grid;
-  width: var(--workspace-tree-control);
+  width: var(--node-toggle-size);
   height: var(--workspace-tree-row-height);
   flex: 0 0 auto;
   place-items: center;
@@ -1474,7 +1473,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 }
 
 .node-expand-spacer {
-  width: var(--workspace-tree-control);
+  width: var(--node-toggle-size);
   height: var(--workspace-tree-row-height);
   flex: 0 0 auto;
 }

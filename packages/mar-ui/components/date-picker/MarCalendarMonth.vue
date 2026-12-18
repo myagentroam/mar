@@ -128,6 +128,10 @@ async function navigate(event: KeyboardEvent, day: Date) {
   align-items: center;
   gap: 0.125rem;
 }
+.mar-ui-calendar-month__header button {
+  min-inline-size: max(24px, var(--mar-ui-compact-control-size, 24px));
+  min-block-size: max(25px, var(--mar-ui-compact-control-size, 24px));
+}
 strong {
   flex: 1;
   text-align: center;

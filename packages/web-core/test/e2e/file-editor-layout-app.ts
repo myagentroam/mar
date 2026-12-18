@@ -29,7 +29,17 @@ const navigationNotice = ref<WorkspaceNavigationNotice | undefined>(
 );
 const navigationTargets = ref<WorkspaceNavigationTarget[]>(
   query.has('navigationCandidate')
-    ? [{ source: 'DEFINITION', path: 'src/target.ts', line: 4, preview: 'const target = true;' }]
+    ? [
+        {
+          source: 'DEFINITION',
+          path: 'src/target.ts',
+          line: 4,
+          ...(query.has('longScope')
+            ? { scope: 'WorkspaceNavigationResultController'.repeat(3) }
+            : {}),
+          preview: 'const target = true;'
+        }
+      ]
     : []
 );
 themePreferenceService().setTheme(query.get('theme') === 'light' ? 'daylight' : 'dark');

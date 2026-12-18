@@ -104,8 +104,11 @@ onMounted(() => menu.value?.handleOpen());
 }
 .browser-context-menu kbd {
   margin-inline-start: auto;
-  color: var(--mar-ui-text-disabled);
   font: inherit;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.browser-context-menu button:enabled kbd {
+  color: var(--mar-ui-text-secondary);
 }
 </style>

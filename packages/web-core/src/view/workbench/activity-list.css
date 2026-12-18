@@ -1,3 +1,12 @@
+.mar-activity-list {
+  --activity-row-inset: 0.5rem 0.65rem;
+  --activity-row-gap: 0.125rem 0.5rem;
+}
+
+.mar-activity-list > li + li {
+  border-block-start: 1px solid var(--mar-border-subtle);
+}
+
 .mar-activity-empty {
   display: flex;
   align-items: center;
