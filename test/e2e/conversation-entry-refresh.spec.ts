@@ -3098,6 +3098,55 @@ for (const [width, decision] of [
   });
 }
 
+test('Closing a conversation HTML tab cancels a pending replacement lookup', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const source = await previewFiles(page);
+  const turn = conversationHistoryTurn('session-1', 'Generate HTML');
+  turn.items.push({
+    ...turn.items[0]!,
+    id: 'final-html',
+    kind: 'assistant_message',
+    payload: {
+      text: '[Current](/workspace/files/two.htm) [Replacement](/workspace/files/one.html)',
+      format: 'markdown',
+      model: null
+    }
+  });
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/conversations/conversation-1/files?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('view') === 'lookup' && params.get('path') === 'files/one.html') {
+      pending.resolve();
+      await release.promise;
+    }
+    await route.fulfill({ json: { files: source.projections } });
+  });
+  await openHostedSend(page, { paged: true, historyTurns: [turn] });
+  const aside = page.locator('#conversation-aside');
+  await page.getByText('Current', { exact: true }).click();
+  await expect(aside.getByRole('tab', { name: /Ready: two.htm/ })).toBeVisible();
+  const replacement = page.getByText('Replacement', { exact: true });
+  await replacement.click();
+  await pending.promise;
+  try {
+    await aside.getByRole('button', { name: /Close.*two.htm/i }).click();
+    await expect(aside.getByRole('tab')).toHaveCount(1);
+  } finally {
+    release.resolve();
+  }
+  // Opening the same link externally waits for the shared lookup without changing the Aside.
+  const popup = page.waitForEvent('popup');
+  await replacement.click({ modifiers: ['Control'] });
+  const external = await popup;
+  await expect(external).toHaveURL(/standaloneFile=1.*fileId=one.html/u);
+  await external.close();
+  await expect(aside.getByRole('tab')).toHaveCount(1);
+  await expect(aside.locator('iframe')).toHaveCount(0);
+  await replacement.click();
+  await expect(aside.getByRole('tab', { name: /Ready: one.html/ })).toBeVisible();
+});
+
 for (const width of [1280, 800, 390])
   test(`Conversation HTML replaces the single preview at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 });

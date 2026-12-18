@@ -1575,10 +1575,14 @@ function markdownResourceUrl(path: string): string {
   return !file ? '' : `${props.workspace.contentUrl(file)}?revision=${file.updatedAt}-${file.size}`;
 }
 
-function closePreview(): void {
-  // Leaving the chat also revokes pending link lookups and source-to-preview handoffs.
+function closeHtmlPreview(): void {
+  // Closing wins over pending link lookups and source-to-preview handoffs.
   linkSequence++;
   html.close();
+}
+
+function closePreview(): void {
+  closeHtmlPreview();
   filePreview.close();
   conversationImages.previewOpen.value = false;
   conversationImages.preview.value = undefined;
@@ -2589,7 +2593,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         { id: 'node-browser', label: html.label.value.label }
       ]"
       @select-local-tool="html.active.value = $event === 'node-browser'"
-      @close-local-tool="html.close"
+      @close-local-tool="closeHtmlPreview"
       :sessions="[]"
       :tab-label="translate('generated.workbenchAside.tabs')"
       :close-label="(title) => translate('generated.workbenchAside.close', { value0: title })"
@@ -2607,7 +2611,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       "
       mode="compact"
       @resize="emit('resizeAside', $event)"
-      @close-surface="narrowPreview ? html.close() : (mobileFilesOpen = false)"
+      @close-surface="narrowPreview ? closeHtmlPreview() : (mobileFilesOpen = false)"
     >
       <template #label="{ tab }">
         <BrowserTabLabel v-if="tab.name === 'tool:node-browser'" v-bind="html.label.value" />
