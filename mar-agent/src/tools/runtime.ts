@@ -77,6 +77,7 @@ export async function executeCapturedTool(
       sessionId: context.sessionId,
       executionId: context.executionId,
       mode: context.mode,
+      ...(context.parentCallId === undefined ? {} : { caller: 'programmatic' }),
       ...(context.expectedMcpTool ? { expectedTool: context.expectedMcpTool } : {})
     });
   }

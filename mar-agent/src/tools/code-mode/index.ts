@@ -32,8 +32,7 @@ import type { ToolCall, ToolExecutionContext, ToolExecutionResult } from '../con
 import { TOOL_EXECUTION_LIMITS as limits } from '../execution-limits.js';
 import { createToolCallScheduler } from '../scheduler.js';
 import { WorkspacePathResolver } from '../shared/path-resolver.js';
-import { detectImageMime } from '../local/view-image.js';
-import { isModelImageUrl } from '../../model/image.js';
+import { guestResult, CellAttachments } from './attachments.js';
 import { structuredToolFailureData } from '../output-projection.js';
 import { failedToolResultExtensions } from '../result-extensions.js';
 
@@ -73,14 +72,14 @@ Tool calls:
 - tools.NAME(input) returns an awaitable. Input must match the tool's inputSchema; only parameterless tools accept omitted input.
 - For light text processing, use JS split/match, filter/map, Set for deduplication and Map or reduce for grouped totals. Observe only the needed output.
 - Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. run_command streams {channel, text} chunks during its initial wait. Chunks may split lines. Don't double-count final output. Breaking doesn't cancel the call.
-- Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,dataBase64:string,url?:string,urlExpiresAt?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
+- Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,byteSize?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
 - A cell cannot finish successfully with unconsumed tool calls or pending operations.
 - Tool execution errors reject with code/message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
 - Call a known tool by name without searching first. Use tools.tool_search when you need its schema.
 
 Built-in namespaces:
-- observe.result(result) shows the original tool output or caught tool error.
-- observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. observe.image(image) emits one image (e.g. \`observe.image(r.images[0])\`) and requires image input support. Both show the full tool output when passed an original result; pass a field or derived value for partial output.
+- observe.result(result) shows the original tool output or caught tool error. Use it on each original media result to see images, video samples or audio. JavaScript receives metadata only, not media bytes.
+- observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. Passing an original result includes its media; pass a field or derived value for partial output.
 - Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
 - Use state to share data and define reusable helper functions across cells in this Session. State changes survive cell failures.
   Example: state.n = 2; state.add = x => x + state.n; observe.text(state.add(3));
@@ -426,6 +425,7 @@ export class CodeModeTool {
     const text = new BoundedTextOutput(limits.codeMaxOutputBytes);
     const images: NonNullable<ToolExecutionResult['images']>[number][] = [];
     const observations: CodeObservation[] = [];
+    const attachments = new CellAttachments();
     let observationBytes = 0;
     const appendObservation = (
       value: CodeObservation,
@@ -560,18 +560,6 @@ export class CodeModeTool {
         const value = frame.observation as Record<string, unknown>;
         if (observations.length >= 4096)
           throw new AgentError('MAR_AGENT_TOOL_OUTPUT_LIMIT', 'Too many Code Mode observations.');
-        const addImage = (raw: unknown) => {
-          if (!context.codeMode?.supportsImages)
-            throw new AgentError(
-              'MAR_AGENT_INPUT_CAPABILITY_UNSUPPORTED',
-              'The current model cannot receive image observations.'
-            );
-          const image = parseImage(raw);
-          const index = images.length;
-          images.push(image);
-          output?.image(image);
-          return index;
-        };
         let observation: CodeObservation;
         let displayObservation: CodeObservation | undefined;
         if (value.type === 'tool_result' && typeof value.operationId === 'string') {
@@ -582,7 +570,17 @@ export class CodeModeTool {
             content: original.result.content,
             truncated: original.result.truncated === true
           };
-          const indices = original.result.images?.map(addImage);
+          const id = newObservationId();
+          const { media, pictures } = attachments.observe(
+            original.result,
+            id,
+            context.codeMode?.supportsImages === true
+          );
+          const indices = pictures.map((image) => {
+            output?.image(image);
+            return images.push(image) - 1;
+          });
+          for (const part of media) output?.media(part);
           const data = [
             'run_command',
             'run_command_wait',
@@ -599,7 +597,7 @@ export class CodeModeTool {
             : undefined;
           observation = {
             type: 'tool_result',
-            id: newObservationId(),
+            id,
             source: original.source,
             outcome: original.outcome,
             result: {
@@ -630,14 +628,6 @@ export class CodeModeTool {
                   ('stderrDroppedBytes' in display && Number(display.stderrDroppedBytes) > 0)
               }
             };
-        } else if (value.type === 'image') {
-          observation = {
-            type: 'value',
-            id: newObservationId(),
-            format: 'image',
-            value: '',
-            imageIndices: [addImage(value.value)]
-          };
         } else if (
           value.type === 'value' &&
           typeof value.value === 'string' &&
@@ -699,6 +689,7 @@ export class CodeModeTool {
         const recordCall = (value: CodeToolCallRecord) => output?.call(value);
         recordCall({ ...source, status: 'running' });
         const job = (async () => {
+          let rawOutput: ToolExecutionResult;
           try {
             if (frame.name === 'run_code' || !available.has(frame.name as string))
               throw new AgentError(
@@ -706,50 +697,13 @@ export class CodeModeTool {
                 'The requested nested tool is unavailable.'
               );
             if (frame.stream === true) streams.add(id);
-            const rawOutput = await invoke({
+            rawOutput = await invoke({
               name: frame.name as string,
               arguments: frame.arguments,
               callId: source.callId,
               ...(frame.stream === true ? { onData: (data: unknown) => publish(id, data) } : {})
             }).finally(() => streams.delete(id));
-            const { resultExtensions, calls: retainedCalls, ...output } = rawOutput;
-            if (source.toolName === 'run_code_wait')
-              for (const nested of retainedCalls ?? []) {
-                if (nested.toolName === THOUGHT_TOOL_NAME && nested.status === 'completed')
-                  recordCall(nested);
-              }
-            toolResults.set(operationId, { source, outcome: 'completed', result: output });
-            recordCall({
-              ...source,
-              status: 'completed',
-              ...(resultExtensions ? { resultExtensions } : {}),
-              result: {
-                content: '',
-                truncated: output.truncated === true,
-                data: [
-                  'apply_patch',
-                  'todo',
-                  'todo_read',
-                  'todo_write',
-                  'agent_start',
-                  'agent_wait',
-                  'agent_message',
-                  'agent_cancel'
-                ].includes(source.toolName)
-                  ? output.data
-                  : undefined
-              }
-            });
-            const { eventData: _eventData, ...guestOutput } = output;
-            const { content, ...structured } = guestOutput;
-            const projected =
-              output.data !== undefined && content === JSON.stringify(output.data)
-                ? structured
-                : guestOutput;
-            await write({ id, ok: true, output: projected });
           } catch (error) {
-            // Serialization/transport failures cannot undo an already completed tool call.
-            if (toolResults.get(operationId)?.outcome === 'completed') throw error;
             const diagnostic = describeAgentError(error, 'MAR_AGENT_HOST_OPERATION_FAILED');
             recordCall({
               ...source,
@@ -790,7 +744,39 @@ export class CodeModeTool {
                 message: diagnostic.message
               }
             });
+            return;
           }
+          // Delivery limits fail the cell, not the tool whose side effects already completed.
+          const { resultExtensions, calls: retainedCalls, ...output } = rawOutput;
+          if (source.toolName === 'run_code_wait')
+            for (const nested of retainedCalls ?? []) {
+              if (nested.toolName === THOUGHT_TOOL_NAME && nested.status === 'completed')
+                recordCall(nested);
+            }
+          recordCall({
+            ...source,
+            status: 'completed',
+            ...(resultExtensions ? { resultExtensions } : {}),
+            result: {
+              content: '',
+              truncated: output.truncated === true,
+              data: [
+                'apply_patch',
+                'todo',
+                'todo_read',
+                'todo_write',
+                'agent_start',
+                'agent_wait',
+                'agent_message',
+                'agent_cancel'
+              ].includes(source.toolName)
+                ? output.data
+                : undefined
+            }
+          });
+          attachments.retain(output);
+          toolResults.set(operationId, { source, outcome: 'completed', result: output });
+          await write({ id, ok: true, output: guestResult(output) });
         })().catch(fail);
         pending.add(job);
         void job.finally(() => pending.delete(job));
@@ -894,6 +880,7 @@ export class CodeModeTool {
           outputDroppedBytes: captured.droppedBytes
         },
         truncated: captured.droppedBytes > 0,
+        ...(attachments.media.length ? { media: attachments.media } : {}),
         ...(images.length ? { images } : {})
       };
       return result;
@@ -917,61 +904,4 @@ export class CodeModeTool {
       await Promise.allSettled(pending);
     }
   }
-}
-
-function parseImage(value: unknown): NonNullable<ToolExecutionResult['images']>[number] {
-  const invalid = () =>
-    new AgentError(
-      'MAR_AGENT_IMAGE_FORMAT_UNSUPPORTED',
-      'Code Mode image must contain valid PNG, JPEG or WebP base64 with matching MIME.'
-    );
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
-  const image = value as Record<string, unknown>;
-  if (
-    Object.keys(image).some(
-      (key) =>
-        !['mimeType', 'dataBase64', 'url', 'urlExpiresAt', 'resourceId', 'byteSize'].includes(key)
-    ) ||
-    typeof image.mimeType !== 'string' ||
-    (image.resourceId !== undefined &&
-      (typeof image.resourceId !== 'string' || !/^[a-f0-9]{64}$/u.test(image.resourceId))) ||
-    (image.byteSize !== undefined &&
-      (!Number.isSafeInteger(image.byteSize) || (image.byteSize as number) <= 0)) ||
-    (image.url !== undefined && !isModelImageUrl(image.url)) ||
-    (image.urlExpiresAt !== undefined &&
-      (typeof image.urlExpiresAt !== 'number' ||
-        !Number.isSafeInteger(image.urlExpiresAt) ||
-        image.urlExpiresAt <= 0))
-  )
-    throw invalid();
-  if (image.dataBase64 === undefined && isModelImageUrl(image.url))
-    return {
-      mimeType: image.mimeType,
-      url: image.url,
-      ...(image.urlExpiresAt === undefined ? {} : { urlExpiresAt: image.urlExpiresAt as number }),
-      ...(typeof image.resourceId === 'string' ? { resourceId: image.resourceId } : {}),
-      ...(typeof image.byteSize === 'number' ? { byteSize: image.byteSize } : {})
-    };
-  if (
-    typeof image.dataBase64 !== 'string' ||
-    image.dataBase64.length === 0 ||
-    image.dataBase64.length > Math.ceil(limits.viewImageMaxBytes / 3) * 4 ||
-    image.dataBase64.length % 4 !== 0
-  )
-    throw invalid();
-  const bytes = Buffer.from(image.dataBase64, 'base64');
-  if (
-    bytes.length > limits.viewImageMaxBytes ||
-    bytes.toString('base64') !== image.dataBase64 ||
-    detectImageMime(bytes) !== image.mimeType
-  )
-    throw invalid();
-  return {
-    mimeType: image.mimeType,
-    dataBase64: image.dataBase64,
-    ...(typeof image.resourceId === 'string' ? { resourceId: image.resourceId } : {}),
-    ...(typeof image.byteSize === 'number' ? { byteSize: image.byteSize } : {}),
-    ...(image.url === undefined ? {} : { url: image.url }),
-    ...(image.urlExpiresAt === undefined ? {} : { urlExpiresAt: image.urlExpiresAt })
-  };
 }

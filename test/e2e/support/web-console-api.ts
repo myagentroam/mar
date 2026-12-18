@@ -73,6 +73,8 @@ export async function mockConsoleApi(
 ): Promise<void> {
   const routing = routeInContext ? page.context() : page;
   await routing.addInitScript(() => {
+    // Sandboxed previews have an opaque origin and must not inherit Console mocks.
+    if (window.origin === 'null') return;
     const BrowserWebSocket = window.WebSocket;
     if (localStorage.getItem('mar.locale.v2') === null)
       localStorage.setItem('mar.locale.v2', 'zh-CN');

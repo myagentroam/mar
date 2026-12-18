@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   safePublicError,
   memoryPageSchema,
+  parseMemoryPart,
   memoryRecallSchema,
   memorySettlementSchema,
   type MemoryReady,
@@ -12,6 +13,7 @@ import {
 import { cueLimit, rankCues, reviewCandidates } from './memory-cues.js';
 import type { MemoryService } from './memory-service.js';
 import { NodeRequestError } from '../node-request-error.js';
+import { memoryTaskTimeoutMs } from './memory-dreaming.js';
 import { memoryQuietMs, type MemoryOwner, type MemorySource } from './memory-store.js';
 import type { SystemStatusOutcome, SystemStatusSink } from '../system-status/system-status-sink.js';
 
@@ -344,7 +346,8 @@ export class MemoryRuntime {
   ): Promise<boolean> {
     const started = performance.now();
     const owner = signal;
-    signal = AbortSignal.any([signal, this.memory.userSignal(s.userId)]);
+    const cancellation = AbortSignal.any([owner, this.memory.userSignal(s.userId)]);
+    signal = AbortSignal.any([cancellation, AbortSignal.timeout(memoryTaskTimeoutMs)]);
     let reason = 'MEMORY_SOURCE_READ_FAILED';
     try {
       const before = await this.memory.store.read(s.userId);
@@ -379,9 +382,9 @@ export class MemoryRuntime {
       }
       signal.throwIfAborted();
       // Only the first record can continue a split message from the preceding page.
-      const part = /^#part:(\d+):(.+)$/u.exec(s.position);
+      const part = parseMemoryPart(s.position);
       const messages = page.messages.map((msg, i) =>
-        i === 0 && part && part[2] === msg.id ? { ...msg, offset: Number(part[1]) } : msg
+        i === 0 && part && part.recordId === msg.id ? { ...msg, offset: part.offset } : msg
       );
       const users = messages.filter((m) => m.role === 'user');
       const items = users.length ? await this.memory.store.index(s.userId) : [];
@@ -404,7 +407,7 @@ export class MemoryRuntime {
           result = await this.memory.dream.learn(
             s.userId,
             model,
-            AbortSignal.any([signal, AbortSignal.timeout(90000)]),
+            signal,
             before.summary,
             { candidates, messages, remaining: Math.max(0, cueLimit - items.length) },
             effort
@@ -423,7 +426,7 @@ export class MemoryRuntime {
         if (!owner.aborted) this.#gauge({ commitAt: Date.now() });
         this.#record('memoryCommit', 'success', undefined, performance.now() - commitStarted);
       } catch (error) {
-        const skip = memorySkipReason(error, signal);
+        const skip = memorySkipReason(error, cancellation);
         this.#record(
           'memoryCommit',
           skip ? 'skip' : 'failure',
@@ -437,7 +440,7 @@ export class MemoryRuntime {
       this.#record('memory', 'success', undefined, performance.now() - started);
       return true;
     } catch (error) {
-      const skip = memorySkipReason(error, signal);
+      const skip = memorySkipReason(error, cancellation);
       const unavailable = error instanceof NodeRequestError && error.source === 'node';
       this.#record(
         'memory',

@@ -1,3 +1,4 @@
+import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
@@ -14,6 +15,9 @@ test('Console title stays on the Web version across Workspaces and pages', async
   const consoleTitle = `MyAgentRoam - v${version}`;
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await mockEmptyWorkspaceFiles(page, ['workspace-2']);
+  await page.route('**/api/workspaces/workspace-2/changes?*', (route) =>
+    json(route, { changes: [] })
+  );
   await page.route('**/api/workspaces?nodeId=node-1', (route) =>
     json(route, {
       workspaces: [
@@ -41,16 +45,8 @@ test('Console title stays on the Web version across Workspaces and pages', async
   await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
   await expect(page).toHaveTitle(consoleTitle);
 
-  await page.route('**/api/workspaces/workspace-1/files/read?*', (route) =>
-    json(route, {
-      file: {
-        path: 'README.md',
-        encoding: 'utf-8',
-        content: '# Versioned preview',
-        truncated: false,
-        nextOffset: null
-      }
-    })
+  await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', () =>
+    Buffer.from('# Versioned preview')
   );
   await page.goto(
     '/console?standaloneFile=1&nodeId=node-1&workspaceId=workspace-1&path=README.md&markdownPreview=1'
@@ -70,6 +66,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       await mockEmptyWorkspaceFiles(
         page,
         Array.from({ length: 7 }, (_, i) => 'workspace-' + (i + 2))
+      );
+      await page.route(/\/api\/workspaces\/workspace-[2-8]\/changes\?/, (route) =>
+        json(route, { changes: [] })
       );
       await page.route('**/api/workspaces?nodeId=node-1', (route) =>
         json(route, {

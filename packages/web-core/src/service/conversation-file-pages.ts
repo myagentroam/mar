@@ -60,6 +60,7 @@ export function useConversationFilePages(options: {
       for (const child of data.directories ?? [])
         nodes.push({
           kind: 'DIRECTORY',
+          directoryRevision: data.directoryRevision,
           path: child,
           name: child.split('/').at(-1)!,
           children: []
@@ -111,23 +112,6 @@ export function useConversationFilePages(options: {
     else open('');
   });
   onScopeDispose(() => controller.abort());
-  async function branch(path: string, isCurrent: () => boolean) {
-    const files: ConversationFileProjection[] = [];
-    const { signal } = controller;
-    let cursor: string | undefined;
-    do {
-      const data = await options.read({ path, view: 'branch', cursor }, signal);
-      if (signal.aborted || !isCurrent()) throw new Error('CONVERSATION_FILE_CONFLICT');
-      if (
-        data.files.some((file) => !file.relativePath.startsWith(path + '/')) ||
-        (data.nextCursor && (data.nextCursor === cursor || !data.files.length))
-      )
-        throw new Error('CONVERSATION_RESPONSE_INVALID');
-      files.push(...data.files);
-      cursor = data.nextCursor;
-    } while (cursor);
-    return files;
-  }
   function lookup(path: string) {
     if (!options.target() || links.has(path)) return Promise.resolve(links.get(path) ?? undefined);
     const existing = pendingLinks.get(path);
@@ -156,7 +140,6 @@ export function useConversationFilePages(options: {
     open,
     load,
     refresh: () => load('', false, true),
-    branch,
     lookup,
     image,
     root: computed(() => page('')?.nodes ?? [])

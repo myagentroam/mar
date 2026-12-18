@@ -188,9 +188,14 @@ type EventMetadata = {
   turnId?: string;
 };
 
+export interface MarAgentFileProjection {
+  readonly projectChangePath?: (path: string) => string | undefined;
+  readonly hideReadPath?: (path: string) => boolean;
+}
+
 /** Owns MAR tool lifecycles and stable item identities for both live events and Catalog replay. */
 export class MarAgentConversationNormalizer {
-  constructor(private readonly projectChangePath?: (path: string) => string | undefined) {}
+  constructor(private readonly files: MarAgentFileProjection = {}) {}
 
   input(entry: Extract<import('@myagentroam/agent').AgentSessionHistoryEntry, { kind: 'user' }>) {
     return {
@@ -232,7 +237,7 @@ export class MarAgentConversationNormalizer {
     status: MarAgentNormalizedItem['status'],
     changes: readonly FileChange[]
   ): MarAgentNormalizedItem[] {
-    const project = this.projectChangePath;
+    const project = this.files.projectChangePath;
     if (project) {
       changes = changes.flatMap((change) => {
         const path = project(change.path);
@@ -418,16 +423,48 @@ export class MarAgentConversationNormalizer {
       }
       this.#finishToolCall(event);
       const permissionStop = permissionStopForToolEvent(event);
+      if (event.toolName === 'read' && this.files.hideReadPath) {
+        const state = this.#tools.get(event.callId);
+        const visible = visibleRead(
+          state?.input,
+          this.files.hideReadPath,
+          event.type === 'tool.completed' ? event : undefined
+        );
+        if (visible) {
+          // Project a copy, not the tracked input: a replay may settle this call again.
+          const publicState = state && { ...state, input: visible.input };
+          if (event.type === 'tool.failed') {
+            if (!visible.input && !permissionStop) return [];
+            const { data: _data, ...failure } = event;
+            return withPermissionStop(
+              this.#toolFailed(
+                { ...failure, message: permissionStop?.reason ?? event.code },
+                publicState
+              ),
+              permissionStop
+            );
+          }
+          if (!visible.input && !visible.results.length) return [];
+          return this.#toolCompleted(
+            {
+              ...event,
+              summary: visible.summary,
+              data: { mode: 'batch', results: visible.results }
+            },
+            publicState
+          );
+        }
+      }
       if (event.toolName === 'apply_patch') {
         const state = this.#tools.get(event.callId);
         const changes = patchChanges(event.data, event.resultExtensions);
-        if (this.projectChangePath || state?.structured || changes !== undefined) {
+        if (this.files.projectChangePath || state?.structured || changes !== undefined) {
           // A retained cell can outlive the event stream. Only a projected terminal result
           // supersedes the same call in a later run_code_wait snapshot.
           if (event.parentCallId !== undefined) this.#codeModeSourceCallIds.add(event.callId);
           const id = state?.itemId ?? itemId('tool', event.callId);
           // A blocked patch has no changes. Preserve the public decision, not the patch input.
-          if (this.projectChangePath && permissionStop && event.type === 'tool.failed')
+          if (this.files.projectChangePath && permissionStop && event.type === 'tool.failed')
             return withPermissionStop(
               [
                 genericToolItem(
@@ -633,8 +670,15 @@ export class MarAgentConversationNormalizer {
     });
     // Keep input for the matching receipt without inserting a transient tool row.
     if (isNotificationTool(event.toolName)) return [];
+    if (event.toolName === 'read' && this.files.hideReadPath) {
+      const visible = visibleRead(event.input, this.files.hideReadPath);
+      if (visible)
+        return visible.input
+          ? [genericToolItem(ownItemId, 'read', 'IN_PROGRESS', visible.input)]
+          : [];
+    }
     if (event.toolName === 'run_code_wait') this.#trackCodeModeWait(event);
-    if (event.toolName === 'apply_patch' && (this.projectChangePath || 'input' in event))
+    if (event.toolName === 'apply_patch' && (this.files.projectChangePath || 'input' in event))
       return this.#fileChangeItem(ownItemId, 'IN_PROGRESS', []);
     return [
       genericToolItem(
@@ -1106,8 +1150,10 @@ export class MarAgentConversationNormalizer {
     return publicItemId.length <= 128 ? publicItemId : undefined;
   }
 
-  #toolCompleted(event: Extract<AgentEvent, { type: 'tool.completed' }>) {
-    const state = this.#tools.get(event.callId);
+  #toolCompleted(
+    event: Extract<AgentEvent, { type: 'tool.completed' }>,
+    state = this.#tools.get(event.callId)
+  ) {
     if (event.toolName === 'run_command' && state?.commandOrigin !== undefined) {
       const command = this.#commands.get(state.commandOrigin);
       const result = execResult(event.data, event.summary, event.outputTruncation !== undefined);
@@ -1173,8 +1219,10 @@ export class MarAgentConversationNormalizer {
     ];
   }
 
-  #toolFailed(event: Extract<AgentEvent, { type: 'tool.failed' }>) {
-    const state = this.#tools.get(event.callId);
+  #toolFailed(
+    event: Extract<AgentEvent, { type: 'tool.failed' }>,
+    state = this.#tools.get(event.callId)
+  ) {
     if (event.toolName === 'run_command' && state?.commandOrigin !== undefined) {
       const command = this.#commands.get(state.commandOrigin);
       if (command !== undefined) {
@@ -1677,6 +1725,51 @@ function mergeToolPresentationData(toolName: string, previous: unknown, current:
       })
     }
   };
+}
+
+// The SDK summary contains every filename and body. For mixed reads rebuild it
+// only from the public ranges, before bounding the output for the timeline.
+function visibleRead(
+  input: unknown,
+  hide: (path: string) => boolean,
+  event?: Extract<AgentEvent, { type: 'tool.completed' }>
+) {
+  const reads = record(input)?.reads;
+  const batch = record(event?.data)?.results;
+  const entries: unknown[] = Array.isArray(reads) ? reads : [];
+  const rows: unknown[] = Array.isArray(batch) ? batch : [];
+  const hidden = (entry: unknown) => {
+    const path = record(entry)?.path;
+    return typeof path === 'string' && hide(path);
+  };
+  if (!entries.some(hidden) && !rows.some(hidden)) return;
+  const kept = entries.filter((entry) => !hidden(entry));
+  let summary = '';
+  const results = rows.flatMap((value, index) => {
+    const row = record(value);
+    // SDK results preserve input order but the event path may be truncated.
+    if (!row || typeof row.path !== 'string' || hidden(row) || hidden(entries[index])) return [];
+    const { contentRange, ...metadata } = row;
+    const range = record(contentRange);
+    const start = range?.start;
+    const end = range?.end;
+    if (
+      !event ||
+      typeof start !== 'number' ||
+      typeof end !== 'number' ||
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < 0 ||
+      end < start ||
+      end > event.summary.length
+    )
+      return [metadata];
+    if (summary) summary += '\n';
+    const offset = summary.length;
+    summary += event.summary.slice(start, end);
+    return [{ ...metadata, contentRange: { start: offset, end: summary.length } }];
+  });
+  return { input: kept.length ? { reads: kept } : undefined, results, summary };
 }
 
 function genericToolItem(

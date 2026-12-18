@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Presents a resolved remote page context; the Browser Aside owns input and clipboard actions.
+// The invoking browser owns page input and clipboard actions.
 import { computed, onMounted, ref } from 'vue';
 import {
   MarDropdown,
@@ -7,6 +7,7 @@ import {
   MarDropdownMenu,
   type MarDropdownInstance
 } from '@myagentroam/mar-ui/dropdown';
+import type { MarIconName } from '@myagentroam/mar-ui/icons';
 import type { BrowserContextOptions } from '@myagentroam/protocol';
 import { translate as t } from '../../service/locale-preference-service.js';
 
@@ -19,7 +20,9 @@ const props = defineProps<{
   canGoForward: boolean;
   canOpenTab: boolean;
   keyboard: boolean;
+  showIcons?: boolean;
 }>();
+const itemIcon = (icon: MarIconName) => (props.showIcons ? { icon } : {});
 const emit = defineEmits<{
   command: [command: Command];
   close: [];
@@ -53,21 +56,39 @@ onMounted(() => menu.value?.handleOpen());
           }}</MarDropdownItem>
           <MarDropdownItem command="copyLink">{{ t('browser.contextCopyLink') }}</MarDropdownItem>
         </template>
-        <MarDropdownItem command="copy" :disabled="!options.copy" :divided="!!options.link">
+        <MarDropdownItem
+          command="copy"
+          v-bind="itemIcon('copy')"
+          :disabled="!options.copy"
+          :divided="!!options.link"
+        >
           <span>{{ t('browser.contextCopy') }}</span>
           <kbd aria-hidden="true">{{ modifier }}C</kbd>
         </MarDropdownItem>
-        <MarDropdownItem command="paste" :disabled="!options.paste || !clipboard?.readText">
+        <MarDropdownItem
+          command="paste"
+          v-bind="itemIcon('paste')"
+          :disabled="!options.paste || !clipboard?.readText"
+        >
           <span>{{ t('browser.contextPaste') }}</span>
           <kbd aria-hidden="true">{{ modifier }}V</kbd>
         </MarDropdownItem>
-        <MarDropdownItem command="back" divided :disabled="!canGoBack">{{
-          t('browser.back')
+        <MarDropdownItem
+          command="back"
+          v-bind="itemIcon('chevron-left')"
+          divided
+          :disabled="!canGoBack"
+          >{{ t('browser.back') }}</MarDropdownItem
+        >
+        <MarDropdownItem
+          command="forward"
+          v-bind="itemIcon('chevron-right')"
+          :disabled="!canGoForward"
+          >{{ t('browser.forward') }}</MarDropdownItem
+        >
+        <MarDropdownItem command="reload" v-bind="itemIcon('refresh')">{{
+          t('browser.reload')
         }}</MarDropdownItem>
-        <MarDropdownItem command="forward" :disabled="!canGoForward">{{
-          t('browser.forward')
-        }}</MarDropdownItem>
-        <MarDropdownItem command="reload">{{ t('browser.reload') }}</MarDropdownItem>
       </MarDropdownMenu>
     </template>
   </MarDropdown>
@@ -95,12 +116,19 @@ onMounted(() => menu.value?.handleOpen());
   min-block-size: 26px;
   padding-inline: 1rem;
 }
+.browser-context-menu .mar-ui-dropdown-item:has(> .mar-icon) {
+  justify-content: flex-start;
+  gap: 0.5rem;
+}
 .browser-context-menu:focus {
   /* Pointer opening focuses the container only, so arrow keys can enter the menu. */
   outline: none;
 }
 .browser-context-menu .mar-ui-dropdown-item:disabled {
   cursor: default;
+}
+.browser-context-menu .mar-ui-dropdown-item:has(> .mar-icon) kbd {
+  margin-inline-start: auto;
 }
 .browser-context-menu kbd {
   color: var(--mar-ui-text-disabled);

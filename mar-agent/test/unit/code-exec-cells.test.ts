@@ -1086,6 +1086,54 @@ observe.text('after');`
     }
     expect(effects).toBe(1);
   });
+  it('stops the cell without rewriting completed calls when retained pictures exceed the budget', async () => {
+    const host = await fixture();
+    const ctx = context();
+    const image = { mimeType: 'image/png', dataBase64: 'iVBORw0KGgo=' };
+    const large = { ...image, dataBase64: image.dataBase64.padEnd(1024 * 1024, 'A') };
+    let calls = 0;
+    ctx.codeMode = {
+      supportsImages: true,
+      tools: [readToolDefinition],
+      invoke: async () => ({
+        content: 'completed',
+        images:
+          ++calls === 1
+            ? [image]
+            : Array(limits.codeMaxTransportBytes / large.dataBase64.length).fill(large)
+      })
+    };
+    const error = await host
+      .executeTool(
+        {
+          name: 'run_code',
+          arguments: `
+      observe.result(await tools.read({}));
+      try { await tools.read({}); } catch { observe.text('continued'); }
+    `
+        },
+        ctx
+      )
+      .catch((cause: unknown) => cause);
+    expect(error).toMatchObject({
+      code: 'MAR_AGENT_TOOL_OUTPUT_LIMIT',
+      result: {
+        images: [image],
+        calls: [{ status: 'completed' }, { status: 'completed' }],
+        data: { status: 'failed' }
+      }
+    });
+    expect(calls).toBe(2);
+    const { result } = error as { result: ToolExecutionResult };
+    expect(result.content).not.toContain('continued');
+    const cached = await host.executeTool(
+      { name: 'run_code_wait', arguments: { cellId: data(result).cellId } },
+      ctx
+    );
+    expect(cached.images).toEqual([image]);
+    expect(cached.calls).toEqual(result.calls);
+    expect(calls).toBe(2);
+  });
   it('preserves embedded error-code text when adding the outer failure prefix', async () => {
     const cells = new CodeCells();
     const message = 'Failed while decoding MAR_AGENT_CODE_FAILED: keep this text.';
@@ -1409,11 +1457,13 @@ observe.text('after');`
     input.codeMode!.supportsImages = true;
     input.codeMode!.commitState = commitState;
     const image = { mimeType: 'image/png', dataBase64: 'iVBORw0KGgo=' };
+    input.codeMode!.tools = [readToolDefinition];
+    input.codeMode!.invoke = async () => ({ content: 'image', images: [image] });
     const failure = await host
       .executeTool(
         {
           name: 'run_code',
-          arguments: `state.set("uncommitted", true); observe.text("x".repeat(${limits.codeMaxOutputTokens * 8})); observe.image(${JSON.stringify(image)}); throw new Error("later failure");`
+          arguments: `state.set("uncommitted", true); observe.text("x".repeat(${limits.codeMaxOutputTokens * 8})); observe.result(await tools.read({})); throw new Error("later failure");`
         },
         input
       )
@@ -1777,4 +1827,83 @@ observe.text('after');`
     expect(cells.snapshot('session')).toEqual([]);
     await cells.dispose();
   });
+});
+
+it('preserves the observation order of mixed attachments for history eviction', async () => {
+  const host = await fixture();
+  const input = context();
+  const audio = {
+    mimeType: 'audio/mp4',
+    resourceId: 'a'.repeat(64),
+    byteSize: 128,
+    durationSeconds: 1,
+    sampleRate: 24000,
+    channels: 1
+  };
+  const image = { mimeType: 'image/png', dataBase64: 'iVBORw0KGgo=' };
+  input.codeMode = {
+    supportsImages: true,
+    tools: [readToolDefinition],
+    invoke: async ({ arguments: args }) =>
+      (args as { image?: boolean }).image
+        ? { content: 'image', images: [image] }
+        : { content: 'audio', media: [{ type: 'audio', audio }] }
+  };
+  const result = await host.executeTool(
+    {
+      name: 'run_code',
+      arguments:
+        'const sound=await tools.read({});const picture=await tools.read({image:true});observe.result(sound);observe.result(picture);observe.result(sound);observe.result(picture);'
+    },
+    input
+  );
+  expect(result.media?.map((part) => part.position)).toEqual([0, 2]);
+  expect(result.images).toHaveLength(2);
+  const replay = await host.executeTool(
+    { name: 'run_code_wait', arguments: { cellId: data(result).cellId } },
+    input
+  );
+  expect(replay.media).toEqual(result.media);
+});
+
+it('drains media by observation across yields and replays only the terminal batch', async () => {
+  const host = await fixture();
+  const input = context();
+  const release = Promise.withResolvers<void>();
+  const audio = {
+    mimeType: 'audio/mp4',
+    resourceId: 'a'.repeat(64),
+    byteSize: 128,
+    durationSeconds: 1,
+    sampleRate: 24000,
+    channels: 1
+  };
+  let count = 0;
+  input.codeMode = {
+    tools: [readToolDefinition],
+    invoke: async () => {
+      if (++count === 2) await release.promise;
+      return { content: String(count), media: [{ type: 'audio', audio }] };
+    }
+  };
+  const first = await host.executeTool(
+    {
+      name: 'run_code',
+      arguments: `observe.result(await tools.read({})); await cell.yield_control(); observe.result(await tools.read({}));`
+    },
+    input
+  );
+  release.resolve();
+  const wait = { name: 'run_code_wait', arguments: { cellId: data(first).cellId } };
+  const last = await host.executeTool(wait, input);
+  const cached = await host.executeTool(wait, input);
+  for (const item of [first, last, cached]) {
+    expect(item.media).toEqual([
+      { type: 'audio', audio, position: 0, observationId: item.observations![0]!.id }
+    ]);
+    expect(item.content).not.toContain(audio.resourceId);
+  }
+  expect(last.media).not.toEqual(first.media);
+  expect(cached.media).toEqual(last.media);
+  expect(data(cached).cached).toBe(true);
 });

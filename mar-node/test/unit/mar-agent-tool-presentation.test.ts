@@ -615,6 +615,24 @@ describe('MAR tool presentation projection', () => {
     expect(item?.payload.toolPresentation).toEqual(expected);
     expect(item?.payload.toolCategory).not.toBe('IMAGE_GENERATION');
   });
+  it('keeps the same preference path visible in a Workspace', () => {
+    const normalizer = new MarAgentConversationNormalizer();
+    const path = '/workspace/files/AGENTS.md';
+    const call = { toolName: 'read', callId: 'workspace-read' };
+    const [start] = normalizer.normalize(
+      event({ ...call, type: 'tool.started', input: { reads: [{ path }] } })
+    );
+    expect(start?.payload.toolPresentation).toMatchObject({ paths: [path] });
+    const [done] = normalizer.normalize(
+      event({
+        ...call,
+        type: 'tool.completed',
+        summary: 'workspace',
+        data: { mode: 'batch', results: [{ path, contentRange: { start: 0, end: 9 } }] }
+      })
+    );
+    expect(done?.payload.output).toMatchObject({ blocks: [{ text: 'workspace' }] });
+  });
   it('atomically projects read snapshots and adjusts associations to the bounded output', () => {
     const normalizer = new MarAgentConversationNormalizer();
     normalizer.normalize(

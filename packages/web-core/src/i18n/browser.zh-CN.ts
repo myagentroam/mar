@@ -1,4 +1,7 @@
 export const browserZhCN = {
+  previewUnavailable: '无法加载 HTML 预览。请检查文件和大小后重新加载。',
+  fullscreen: '切换全屏',
+  fullscreenUnavailable: '当前无法切换全屏。',
   title: '浏览器',
   close: '关闭浏览器',
   back: '后退',

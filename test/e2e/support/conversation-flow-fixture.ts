@@ -118,8 +118,10 @@ export async function startResponsesServer(
             `printf 'HOSTED_GENERATED_IMAGE_COPY=ok\\n'`;
       const memoryTool = serialized.includes('"name":"submit_cues"')
         ? 'submit_cues'
-        : serialized.includes('"name":"submit_patch"')
-          ? 'submit_patch'
+        : serialized.includes('"name":"finish_profile"')
+          ? serialized.includes('Hosted memory fixture')
+            ? 'finish_profile'
+            : 'edit_section'
           : undefined;
       const memoryCall = memoryTool
         ? {
@@ -142,10 +144,9 @@ export async function startResponsesServer(
                       ],
                       retire: []
                     }
-                  : {
-                      patch:
-                        '*** Begin Patch\n*** Add File: memory.md\n+Hosted memory fixture\n*** End Patch'
-                    }
+                  : memoryTool === 'edit_section'
+                    ? { section: 'workflow', items: ['Hosted memory fixture'] }
+                    : {}
               )
             }
           }

@@ -13,6 +13,7 @@ import {
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import type { WorkspaceTab } from '../../model/workbench.js';
+import { draftTab, type WorkbenchTab } from '../../service/workbench-tab-collection.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
@@ -21,20 +22,22 @@ import { isSupportContextMenu, preventNativeContextMenu } from '../../util/conte
 
 const props = defineProps<{
   readonly placement: 'header' | 'body';
-  readonly tabs: readonly WorkspaceTab[];
+  readonly tabs: readonly WorkbenchTab[];
   readonly activeTabId: string | undefined;
   readonly emptyLabel?: string;
   readonly emptyContext?: string;
   readonly nodeLabel: (tab: WorkspaceTab) => string;
   readonly directAvailable: (nodeId: string) => boolean;
   readonly directDescription: (nodeId: string) => string | undefined;
+  readonly conversationUnread?: (node: string, id: string) => NotificationUnreadKind | undefined;
+  readonly conversationRunning?: (node: string, id: string) => boolean;
   readonly runActivity: (nodeId: string, workspaceId: string) => 'running' | undefined;
   readonly unreadKind: (nodeId: string, workspaceId: string) => NotificationUnreadKind | undefined;
 }>();
 
 const emit = defineEmits<{
-  activate: [tab: WorkspaceTab];
-  close: [tab: WorkspaceTab];
+  activate: [tab: WorkbenchTab];
+  close: [tab: WorkbenchTab];
   reorder: [tabId: string, targetIndex: number];
   pin: [tabId: string, pinned: boolean];
 }>();
@@ -62,10 +65,21 @@ const contextTabIndex = computed(() =>
     ? activeTabIndex.value
     : props.tabs.findIndex((tab) => tab.id === contextMenu.value?.tabId)
 );
+const mixed = computed(() => props.tabs.some((tab) => 'conversationId' in tab));
+const contextDraft = computed(() => props.tabs[contextTabIndex.value]?.id === draftTab.id);
 const contextTabPinned = computed(() => props.tabs[contextTabIndex.value]?.pinned === true);
-function tabStatusDescription(tab: WorkspaceTab): string | undefined {
-  const kind = props.unreadKind(tab.nodeId, tab.workspaceId);
-  const unread = kind === undefined ? undefined : translate('workspaceTabs.unreadDescription');
+function tabUnread(tab: WorkbenchTab) {
+  return 'workspaceId' in tab
+    ? props.unreadKind(tab.nodeId, tab.workspaceId)
+    : props.conversationUnread?.(tab.nodeId, tab.conversationId);
+}
+function tabStatusDescription(tab: WorkbenchTab): string | undefined {
+  const kind = tabUnread(tab);
+  const workspace = 'workspaceId' in tab;
+  const unread =
+    kind === undefined
+      ? undefined
+      : translate(workspace ? 'workspaceTabs.unreadDescription' : 'workspaceTabs.chatUnread');
   const category =
     kind === undefined || kind === 'unread' ? undefined : translate(unreadLabelKey(kind));
   return (
@@ -77,8 +91,14 @@ const runActivityByTab = computed(
     new Map(
       props.tabs.map((tab) => [
         tab.id,
-        props.runActivity(tab.nodeId, tab.workspaceId)
-          ? translate('workspaceTabs.running')
+        (
+          'workspaceId' in tab
+            ? props.runActivity(tab.nodeId, tab.workspaceId)
+            : props.conversationRunning?.(tab.nodeId, tab.conversationId)
+        )
+          ? 'workspaceId' in tab
+            ? translate('workspaceTabs.running')
+            : translate('workspaceTabs.chatRunning')
           : undefined
       ])
     )
@@ -87,7 +107,7 @@ let pointerId: number | undefined;
 let pointerStartX = 0;
 let pointerStartY = 0;
 let pointerMoved = false;
-let pointerTab: WorkspaceTab | undefined;
+let pointerTab: WorkbenchTab | undefined;
 let resizeObserver: ResizeObserver | undefined;
 
 function mobileViewport(): boolean {
@@ -167,7 +187,7 @@ function activateFromMenu(tabId: string | number | object): void {
 
 type ContextMenuSource = NonNullable<ReturnType<typeof readContextMenuTrigger>>;
 
-async function openContextMenuAt(tab: WorkspaceTab, source: ContextMenuSource): Promise<void> {
+async function openContextMenuAt(tab: WorkbenchTab, source: ContextMenuSource): Promise<void> {
   contextMenu.value = { tabId: tab.id };
   const request = contextMenu.value;
   await nextTick();
@@ -185,7 +205,7 @@ function tabActionsVisibilityChanged(visible: boolean): void {
   if (!visible) contextMenu.value = undefined;
 }
 
-function openContextMenu(event: MouseEvent | KeyboardEvent, tab: WorkspaceTab): void {
+function openContextMenu(event: MouseEvent | KeyboardEvent, tab: WorkbenchTab): void {
   if (!props.tabs.some((candidate) => candidate.id === tab.id)) return;
   const source = readContextMenuTrigger(event);
   if (source === undefined) return;
@@ -268,7 +288,7 @@ function resetPointerInteraction(): void {
   pointerTab = undefined;
 }
 
-function beginDragging(element: HTMLElement, event: PointerEvent, tab: WorkspaceTab): void {
+function beginDragging(element: HTMLElement, event: PointerEvent, tab: WorkbenchTab): void {
   pointerId = event.pointerId;
   pointerStartX = event.clientX;
   pointerStartY = event.clientY;
@@ -285,7 +305,7 @@ function suppressNextActivation(): void {
   }, 0);
 }
 
-function handlePointerDown(event: PointerEvent, tab: WorkspaceTab): void {
+function handlePointerDown(event: PointerEvent, tab: WorkbenchTab): void {
   if (event.button !== 0 || (event.target as HTMLElement).closest('.tab-close, .tab-pin') !== null)
     return;
   if (mobileViewport()) return;
@@ -367,7 +387,7 @@ function handlePointerCancel(event: PointerEvent): void {
   resetPointerInteraction();
 }
 
-function activate(tab: WorkspaceTab): void {
+function activate(tab: WorkbenchTab): void {
   if (suppressActivation.value) return;
   if (tab.id === props.activeTabId) scrollTabIntoView(tab.id);
   emit('activate', tab);
@@ -384,8 +404,8 @@ function activate(tab: WorkspaceTab): void {
     <button
       v-if="hasOverflow"
       class="tab-strip-scroll mar-icon-action"
-      v-tooltip="translate('workspaceTabs.scrollPrevious')"
-      :aria-label="translate('workspaceTabs.scrollPrevious')"
+      v-tooltip="translate(mixed ? 'workspaceTabs.previousTabs' : 'workspaceTabs.scrollPrevious')"
+      :aria-label="translate(mixed ? 'workspaceTabs.previousTabs' : 'workspaceTabs.scrollPrevious')"
       :disabled="!canScrollLeft"
       type="button"
       @click="scrollTabs(-1)"
@@ -396,7 +416,9 @@ function activate(tab: WorkspaceTab): void {
       ref="tabList"
       class="workspace-tabs"
       role="tablist"
-      :aria-label="translate('generated.workspaceTabs.openWorkspaces')"
+      :aria-label="
+        translate(mixed ? 'workspaceTabs.openTabs' : 'generated.workspaceTabs.openWorkspaces')
+      "
       @scroll.passive="updateOverflowState"
     >
       <div
@@ -415,6 +437,7 @@ function activate(tab: WorkspaceTab): void {
         :key="tab.id"
         class="workspace-tab"
         :data-tab-id="tab.id"
+        :data-type="'conversationId' in tab ? 'chat' : 'workspace'"
         :class="{
           active: activeTabId === tab.id,
           'menu-open': contextMenu?.tabId === tab.id,
@@ -444,14 +467,19 @@ function activate(tab: WorkspaceTab): void {
             <small class="workspace-tab-meta">
               <span
                 v-tooltip="directDescription(tab.nodeId)"
-                v-if="activeTabId === tab.id && directAvailable(tab.nodeId)"
+                v-if="'workspaceId' in tab && activeTabId === tab.id && directAvailable(tab.nodeId)"
                 class="workspace-tab-node direct-available-node"
                 :aria-description="directDescription(tab.nodeId)"
               >
                 <span class="workspace-tab-node-label">{{ nodeLabel(tab) }}</span>
                 <MarIcon name="link" class="workspace-tab-direct-icon" aria-hidden="true" />
               </span>
-              <span v-else class="workspace-tab-node">{{ nodeLabel(tab) }}</span>
+              <span v-else-if="'workspaceId' in tab" class="workspace-tab-node">{{
+                nodeLabel(tab)
+              }}</span>
+              <span v-else class="workspace-tab-node">{{
+                translate('navigation.conversations')
+              }}</span>
               <span
                 v-if="runActivityByTab.get(tab.id)"
                 v-tooltip="runActivityByTab.get(tab.id)"
@@ -461,7 +489,7 @@ function activate(tab: WorkspaceTab): void {
               /></span>
               <NotificationUnreadBadge
                 class="workspace-tab-unread"
-                :kind="unreadKind(tab.nodeId, tab.workspaceId)"
+                :kind="tabUnread(tab)"
                 aria-hidden="true"
               />
             </small>
@@ -497,8 +525,8 @@ function activate(tab: WorkspaceTab): void {
     <div v-if="hasOverflow" class="workspace-tab-overflow-actions">
       <button
         class="tab-strip-scroll mar-icon-action"
-        v-tooltip="translate('workspaceTabs.scrollNext')"
-        :aria-label="translate('workspaceTabs.scrollNext')"
+        v-tooltip="translate(mixed ? 'workspaceTabs.nextTabs' : 'workspaceTabs.scrollNext')"
+        :aria-label="translate(mixed ? 'workspaceTabs.nextTabs' : 'workspaceTabs.scrollNext')"
         :disabled="!canScrollRight"
         type="button"
         @click="scrollTabs(1)"
@@ -508,8 +536,12 @@ function activate(tab: WorkspaceTab): void {
       <MarDropdown trigger="click" @command="activateFromMenu">
         <button
           class="workspace-tab-menu mar-icon-action"
-          v-tooltip="translate('workspaceTabs.allOpenWorkspaces')"
-          :aria-label="translate('workspaceTabs.allOpenWorkspaces')"
+          v-tooltip="
+            translate(mixed ? 'workspaceTabs.allOpenTabs' : 'workspaceTabs.allOpenWorkspaces')
+          "
+          :aria-label="
+            translate(mixed ? 'workspaceTabs.allOpenTabs' : 'workspaceTabs.allOpenWorkspaces')
+          "
           type="button"
         >
           <MarIcon name="chevron-down" />
@@ -527,14 +559,21 @@ function activate(tab: WorkspaceTab): void {
               <small class="workspace-tab-meta">
                 <span
                   v-tooltip="directDescription(tab.nodeId)"
-                  v-if="activeTabId === tab.id && directAvailable(tab.nodeId)"
+                  v-if="
+                    'workspaceId' in tab && activeTabId === tab.id && directAvailable(tab.nodeId)
+                  "
                   class="workspace-tab-node direct-available-node"
                   :aria-description="directDescription(tab.nodeId)"
                 >
                   <span class="workspace-tab-node-label">{{ nodeLabel(tab) }}</span>
                   <MarIcon name="link" class="workspace-tab-direct-icon" aria-hidden="true" />
                 </span>
-                <span v-else class="workspace-tab-node">{{ nodeLabel(tab) }}</span>
+                <span v-else-if="'workspaceId' in tab" class="workspace-tab-node">{{
+                  nodeLabel(tab)
+                }}</span>
+                <span v-else class="workspace-tab-node">{{
+                  translate('navigation.conversations')
+                }}</span>
                 <span
                   v-if="runActivityByTab.get(tab.id)"
                   v-tooltip="runActivityByTab.get(tab.id)"
@@ -544,7 +583,7 @@ function activate(tab: WorkspaceTab): void {
                 /></span>
                 <NotificationUnreadBadge
                   class="workspace-tab-unread"
-                  :kind="unreadKind(tab.nodeId, tab.workspaceId)"
+                  :kind="tabUnread(tab)"
                   aria-hidden="true"
                 />
               </small>
@@ -566,8 +605,8 @@ function activate(tab: WorkspaceTab): void {
       <button
         v-if="activeTabIndex >= 0"
         class="workspace-tab-mobile-more mar-icon-action"
-        v-tooltip="translate('workspaceTabs.moreActions')"
-        :aria-label="translate('workspaceTabs.moreActions')"
+        v-tooltip="translate(mixed ? 'workspaceTabs.tabActions' : 'workspaceTabs.moreActions')"
+        :aria-label="translate(mixed ? 'workspaceTabs.tabActions' : 'workspaceTabs.moreActions')"
         type="button"
         @pointerdown.left="contextMenu !== undefined && closeTabActions()"
       >
@@ -575,12 +614,17 @@ function activate(tab: WorkspaceTab): void {
       </button>
       <template #dropdown>
         <MarDropdownMenu :aria-label="tabs[contextTabIndex]?.label">
-          <MarDropdownItem command="pin">
+          <MarDropdownItem v-if="contextTabIndex >= 0 && !contextDraft" command="pin">
             <MarIcon :name="contextTabPinned ? 'pin-off' : 'pin'" />{{
               translate(contextTabPinned ? 'workspaceTabs.unpin' : 'workspaceTabs.pin')
             }}
           </MarDropdownItem>
-          <MarDropdownItem command="previous" :disabled="contextTabIndex <= 0">
+          <MarDropdownItem
+            command="previous"
+            :disabled="
+              contextTabIndex <= 0 || (contextDraft && tabs[contextTabIndex - 1]?.pinned === true)
+            "
+          >
             <MarIcon name="chevron-left" />{{ translate('workspaceTabs.movePrevious') }}
           </MarDropdownItem>
           <MarDropdownItem

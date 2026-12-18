@@ -1,30 +1,34 @@
 /** Projects the persistent file tree. The store owns authorization and commits. */
-import { regularFileMetadata, withPinnedDirectory } from './conversation-file-identity.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { readdir } from 'node:fs/promises';
-import { join, posix, relative, sep } from 'node:path';
+import { basename, posix } from 'node:path';
 import {
   conversationFileProjectionSchema,
   type ConversationFileProjection
 } from '@myagentroam/protocol';
 
-const preferenceFile = 'AGENTS.md';
+export const preferenceFile = 'AGENTS.md';
+
+function mountedFile(path: string, sourceWorkspacePath?: string) {
+  const logical = posix.join(path.startsWith('/') ? '/' : '/workspace', path.replaceAll('\\', '/'));
+  for (const workspace of ['/workspace', sourceWorkspacePath]) {
+    if (!workspace) continue;
+    const prefix = workspace + '/files/';
+    if (logical.startsWith(prefix)) return logical.slice(prefix.length);
+  }
+  return undefined;
+}
+
+export function isConversationPreferencePath(path: string, sourceWorkspacePath?: string) {
+  return mountedFile(path, sourceWorkspacePath) === preferenceFile;
+}
 
 /** Use logical mounts, not the current tree: a deleted deliverable still owns its Diff. */
 export function conversationChangePath(
   path: string,
   sourceWorkspacePath?: string
 ): string | undefined {
-  const logical = posix.join(path.startsWith('/') ? '/' : '/workspace', path.replaceAll('\\', '/'));
+  const name = mountedFile(path, sourceWorkspacePath);
   const root = '/workspace/files/';
-  const alias = sourceWorkspacePath && `${sourceWorkspacePath}/files/`;
-  const prefix = logical.startsWith(root)
-    ? root
-    : alias && logical.startsWith(alias)
-      ? alias
-      : undefined;
-  if (!prefix) return undefined;
-  const name = logical.slice(prefix.length);
   if (
     !name ||
     name.split('/', 1)[0] === preferenceFile ||
@@ -73,63 +77,39 @@ export function projectionId(
     .digest('base64url')}`;
 }
 
-export async function projectConversationFiles(
+/** Only materialize a file that the caller is about to publish. */
+export function projectConversationFile(
   nodeId: string,
   conversationId: string,
-  paths: { readonly filesDirectory: string },
+  relativePath: string,
+  metadata: import('node:fs').Stats,
   existing: ReadonlyMap<string, ConversationFileProjection>
-): Promise<readonly ConversationFileProjection[]> {
-  const files: ConversationFileProjection[] = [];
-  const root = paths.filesDirectory;
+): ConversationFileProjection {
   const category = 'FILE';
-  await scanDirectory(root);
-  return files.sort(compareFiles);
-
-  async function scanDirectory(directory: string): Promise<void> {
-    await withPinnedDirectory(directory, async (pinned) => {
-      for (const entry of await readdir(pinned, { withFileTypes: true })) {
-        if (directory === root && entry.name === preferenceFile) continue;
-        const path = join(directory, entry.name);
-        if (entry.isSymbolicLink()) throw new Error('CONVERSATION_FILE_INVALID');
-        if (entry.isDirectory()) {
-          await scanDirectory(path);
-          continue;
-        }
-        if (!entry.isFile()) throw new Error('CONVERSATION_FILE_INVALID');
-        const relativePath = relative(root, path).split(sep).join('/');
-        if (relativePath.trim() !== relativePath) throw new Error('CONVERSATION_FILE_INVALID');
-        const metadata = await regularFileMetadata(join(pinned, entry.name));
-        const previous = existing.get(relativePath);
-        if (previous && matchesPublishedFile(previous, metadata)) {
-          files.push(previous);
-          continue;
-        }
-        const modifiedAt = safeFileTimestamp(metadata.mtimeMs);
-        const createdAt = Math.min(
-          previous?.createdAt ?? safeFileTimestamp(metadata.birthtimeMs || metadata.ctimeMs),
-          modifiedAt
-        );
-        files.push(
-          fileProjection(
-            {
-              id: projectionId(nodeId, conversationId, category, relativePath),
-              conversationId,
-              category,
-              relativePath,
-              displayName: entry.name,
-              mimeType: previous?.mimeType ?? inferMimeType(relativePath),
-              size: metadata.size,
-              ...(previous?.turnId === undefined ? {} : { turnId: previous.turnId }),
-              ...(previous?.itemId === undefined ? {} : { itemId: previous.itemId }),
-              createdAt,
-              updatedAt: modifiedAt
-            },
-            metadata.ctimeMs
-          )
-        );
-      }
-    });
-  }
+  const id = projectionId(nodeId, conversationId, category, relativePath);
+  const previous = existing.get(id);
+  if (previous && matchesPublishedFile(previous, metadata)) return previous;
+  const modifiedAt = safeFileTimestamp(metadata.mtimeMs);
+  const createdAt = Math.min(
+    previous?.createdAt ?? safeFileTimestamp(metadata.birthtimeMs || metadata.ctimeMs),
+    modifiedAt
+  );
+  return fileProjection(
+    {
+      id,
+      conversationId,
+      category,
+      relativePath,
+      displayName: basename(relativePath),
+      mimeType: previous?.mimeType ?? inferMimeType(relativePath),
+      size: metadata.size,
+      ...(previous?.turnId === undefined ? {} : { turnId: previous.turnId }),
+      ...(previous?.itemId === undefined ? {} : { itemId: previous.itemId }),
+      createdAt,
+      updatedAt: modifiedAt
+    },
+    metadata.ctimeMs
+  );
 }
 export function safeFileTimestamp(value: number): number {
   if (!Number.isFinite(value) || value < 0) return 0;

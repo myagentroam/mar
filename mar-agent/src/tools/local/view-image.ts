@@ -15,7 +15,7 @@ export const viewImageToolDefinition: ClientToolDefinition = {
   allowedCallers: ['direct', 'programmatic'],
   parallelSafety: 'safe',
   description:
-    'View a PNG, JPEG, or WebP. Specify exactly one source: a workspace-relative or absolute path, or a Session resourceId. Returns images[0], data.width and data.height. Cropping and resizing affect only the returned image.',
+    'View a PNG, JPEG, or WebP. Specify exactly one source: a workspace-relative or absolute path, or a Session resourceId. Returns images[0], data.width and data.height. In Code Mode, pass the whole result to observe.result to see the image. Cropping and resizing affect only the returned image.',
   inputSchema: {
     type: 'object',
     properties: {

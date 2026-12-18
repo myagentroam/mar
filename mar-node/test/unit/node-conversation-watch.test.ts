@@ -881,7 +881,7 @@ describe('Node hosted conversation watch', () => {
           __requestUserId: userId
         });
       f.runtime.history.mockClear();
-      const files = vi.spyOn(f.store, 'listFiles');
+      const files = vi.spyOn(f.store, 'filePage');
       await expect(read(true, 8)).rejects.toThrow();
       await expect(read(true)).resolves.toMatchObject({
         conversation: { id: conversationId },
@@ -1080,18 +1080,21 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
-  it('settles files before the terminal run and its refreshed snapshot', async () => {
+  it('invalidates files before the terminal run and snapshot without reading any directory', async () => {
     const fixture = await watchFixture();
+    const pages = vi.spyOn(fixture.store, 'filePage');
     const conversationId = await createConversation(fixture);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const reconcile = fixture.store.reconcileFiles.bind(fixture.store);
-    const scan = vi.spyOn(fixture.store, 'reconcileFiles').mockImplementation(async (...args) => {
-      await gate;
-      return reconcile(...args);
-    });
+    const reconcile = fixture.store.invalidateFilePages.bind(fixture.store);
+    const scan = vi
+      .spyOn(fixture.store, 'invalidateFilePages')
+      .mockImplementation(async (...args) => {
+        await gate;
+        return reconcile(...args);
+      });
     try {
       await fixture.service.operations()['conversation.runtime.watch']!({
         conversationId,
@@ -1127,6 +1130,7 @@ describe('Node hosted conversation watch', () => {
         .filter((frame) => frame.type === 'watch.conversation.event')
         .map((frame) => (frame.event as WorkbenchEvent).payload as { kind: string });
       expect(payloads.slice(0, 2).map((payload) => payload.kind)).toEqual(['files', 'run']);
+      expect(pages).not.toHaveBeenCalled();
       expect(
         fixture.frames.findIndex((frame) => frame.type === 'watch.conversation.snapshot')
       ).toBeGreaterThan(1);
@@ -1911,6 +1915,7 @@ describe('Node hosted conversation watch', () => {
     const conversationId = await createConversation(fixture);
     const createInstruction = fixture.runtime.createSession.mock.calls[0]![0].systemInstruction;
     const requiredGuidance = [
+      'Use the injected snapshot instead of rereading the file',
       'Proactively maintain /workspace/files/AGENTS.md through ordinary conversation',
       'Do not wait for an explicit request to remember',
       'statements and corrections',
@@ -2940,10 +2945,9 @@ describe('Node hosted conversation watch', () => {
     const reconcileReleased = new Promise<void>((resolve) => {
       releaseReconcile = resolve;
     });
-    vi.spyOn(fixture.store, 'reconcileFiles').mockImplementationOnce(async () => {
+    vi.spyOn(fixture.store, 'invalidateFilePages').mockImplementationOnce(async () => {
       reportReconcileStarted();
       await reconcileReleased;
-      return [];
     });
 
     await fixture.service.operations()['conversation.runtime.watch']!({
@@ -3102,7 +3106,7 @@ describe('Node hosted conversation watch', () => {
     const conversationId = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversationId);
     await writeFile(join(paths.filesDirectory, 'remove.txt'), 'remove');
-    const [file] = await fixture.store.reconcileFiles(7, conversationId);
+    const [file] = (await fixture.store.filePage(7, { conversationId, path: '' })).files;
     await fixture.service.operations()['conversation.runtime.watch']!({
       conversationId,
       mode: 'initial',

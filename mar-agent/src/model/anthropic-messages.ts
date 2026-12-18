@@ -16,6 +16,7 @@ import {
   type AgentModelConfiguration
 } from './configuration.js';
 import type {
+  ModelTextBlock,
   ModelAdapter,
   ModelEvent,
   ModelRequest,
@@ -874,7 +875,7 @@ export function anthropicMessages(
           (observation.textBlocks === undefined ? observation.contentParts : undefined)?.map(
             (part) =>
               part.type === 'text'
-                ? { type: 'text', text: part.text }
+                ? anthropicTextBlock(part)
                 : {
                     type: 'image',
                     source: anthropicImageSource(part.image)
@@ -946,12 +947,16 @@ export function anthropicMessages(
   return result;
 }
 
-function anthropicTextBlocks(text: string, blocks: NonNullable<ModelRequest['systemBlocks']>) {
-  return resolveModelTextBlocks(text, blocks).map((block) => ({
+function anthropicTextBlock(block: ModelTextBlock) {
+  return {
     type: 'text',
     text: block.text,
     ...(block.cache ? { cache_control: { type: 'ephemeral' } } : {})
-  }));
+  };
+}
+
+function anthropicTextBlocks(text: string, blocks: readonly ModelTextBlock[]) {
+  return resolveModelTextBlocks(text, blocks).map(anthropicTextBlock);
 }
 
 function anthropicImageSource(image: NonNullable<ModelRequest['images']>[number]) {

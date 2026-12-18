@@ -20,10 +20,11 @@ const text = { type: 'string', minLength: 1 };
 const seconds = { type: 'number', minimum: 0 };
 export const audioRead: ClientToolDefinition = {
   name: 'audio_read',
-  allowedCallers: ['direct'],
+  allowedCallers: ['direct', 'programmatic'],
+  codeModeExposure: 'both',
   parallelSafety: 'serial',
   description:
-    'Listen to a local audio file or saved audio resource. Use exactly one of path or resourceId. Optional startSeconds inclusive, endSeconds exclusive. Request shorter intervals for large files.',
+    'Listen to a local audio file or saved audio resource. Use exactly one of path or resourceId. Optional startSeconds inclusive, endSeconds exclusive. Omit unused fields. For the entire file pass only path or resourceId. Request shorter intervals for large files.',
   inputSchema: {
     type: 'object',
     properties: { path: text, resourceId: text, startSeconds: seconds, endSeconds: seconds },
@@ -58,10 +59,11 @@ function localVideoDefinition(audio: boolean): ClientToolDefinition {
   const offset = { type: 'integer', minimum: 0 };
   return {
     name: 'view_video',
-    allowedCallers: ['direct'],
+    allowedCallers: ['direct', 'programmatic'],
+    codeModeExposure: 'both',
     parallelSafety: 'serial',
     description:
-      'Inspect a local video by path. Use metadata for duration and dimensions, or read [startSeconds, endSeconds) in source time. Frame reads require frames.fps (max 64 frames per read). Preview long videos at low fps with a small frames.size. Revisit short intervals at higher fps or set frames.crop before resizing. ' +
+      'Inspect a local video by path. Use metadata for data.durationSeconds and dimensions, or read [startSeconds, endSeconds) in source time. Frame reads require frames.fps (max 64 frames per read). Preview long videos at low fps with a small frames.size. Revisit short intervals at higher fps or set frames.crop before resizing. ' +
       (audio
         ? 'Defaults to frames only. Request audio alone or alongside frames via modalities.'
         : 'Visual samples only.'),
@@ -121,10 +123,14 @@ const positive = z.number().int().positive();
 const size = z.object({ width: positive, height: positive });
 const audioInput = z
   .object({
-    path: z.string().min(1).optional(),
-    resourceId: z.string().min(1).optional(),
-    startSeconds: z.number().nonnegative().default(0),
-    endSeconds: z.number().positive().optional()
+    path: z.string().min(1).nullish(),
+    resourceId: z.string().min(1).nullish(),
+    startSeconds: z
+      .number()
+      .nonnegative()
+      .nullish()
+      .transform((value) => value ?? 0),
+    endSeconds: z.number().positive().nullish()
   })
   .refine((i) => !!i.path !== !!i.resourceId);
 const videoReadInput = z.object({
@@ -215,6 +221,15 @@ export class ExecutionMedia {
       if (!audio) invalid('Audio track is unavailable.');
       const saved = await this.#save({ type: 'audio', audio });
       return {
+        data: {
+          startSeconds,
+          endSeconds: end,
+          durationSeconds: audio.durationSeconds,
+          sampleRate: audio.sampleRate,
+          channels: audio.channels,
+          mimeType: audio.mimeType,
+          byteSize: audio.byteSize
+        },
         content: `Audio ${startSeconds}–${end}s (${audio.mimeType}); resourceId: ${saved.type === 'audio' ? saved.audio.resourceId : ''}`,
         media: [saved]
       };
@@ -247,6 +262,7 @@ export class ExecutionMedia {
     const { width, height, durationSeconds, fps, hasAudio } = source;
     if (input.action === 'metadata')
       return {
+        data: { durationSeconds, width, height, fps, hasAudio },
         content: `${durationSeconds}s, ${width}×${height}, ${fps} fps, audio: ${hasAudio}`,
         ...(name === 'video_read'
           ? {
@@ -282,6 +298,17 @@ export class ExecutionMedia {
     );
     const saved = await this.#save({ type: 'video_segment', startSeconds, endSeconds, ...result });
     return {
+      data: {
+        startSeconds,
+        endSeconds,
+        frameCount: result.frames.length,
+        hasAudio: !!result.audio,
+        frames: result.frames.map(({ timestampSeconds, mimeType, byteSize }) => ({
+          timestampSeconds,
+          mimeType,
+          byteSize
+        }))
+      },
       content: `Video ${startSeconds}–${endSeconds}s: ${result.frames.length} frames, audio: ${!!result.audio}`,
       media: [saved]
     };

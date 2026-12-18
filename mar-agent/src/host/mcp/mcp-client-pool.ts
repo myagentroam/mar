@@ -339,7 +339,8 @@ export class MarAgentMcpClientPool {
     name: string,
     arguments_: unknown,
     signal?: AbortSignal,
-    expectedTool?: McpToolCallContext['expectedTool']
+    expectedTool?: McpToolCallContext['expectedTool'],
+    caller: McpToolCallContext['caller'] = 'direct'
   ): Promise<ToolExecutionResult> {
     let binding = this.#tools.get(name);
     if (!binding || this.#closed)
@@ -418,6 +419,19 @@ export class MarAgentMcpClientPool {
           const { data: _pixels, ...metadata } = value;
           if (Object.keys(metadata).some((key) => key !== 'type' && key !== 'mimeType'))
             remaining.push(metadata);
+        } else if (caller === 'programmatic' && value.type === 'audio') {
+          // Only native blocks have known payload fields. structuredContent is business JSON.
+          const { data: _bytes, ...metadata } = value;
+          remaining.push(metadata);
+        } else if (
+          caller === 'programmatic' &&
+          value.type === 'resource' &&
+          value.resource &&
+          typeof value.resource === 'object' &&
+          'blob' in value.resource
+        ) {
+          const { blob: _bytes, ...resource } = value.resource;
+          remaining.push({ ...value, resource });
         } else {
           remaining.push(item);
         }

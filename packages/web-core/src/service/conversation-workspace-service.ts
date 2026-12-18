@@ -103,6 +103,7 @@ interface ConversationWorkspaceServiceOptions {
   readonly requestTimeoutMs: number;
   readonly confirmationTimeoutMs: number;
   readonly pageSize?: number;
+  readonly onRemoved?: (node: string, id: string) => void;
   readonly onWatchExpired?: () => void;
 }
 
@@ -140,7 +141,10 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     request: options.request,
     pageSize: options.pageSize ?? 20,
     onRemoved: (nodeId, conversationId) => {
-      if (sameSelectedContext({ nodeId, conversationId })) clearSelectedConversation();
+      const key = targetKey(nodeId, conversationId);
+      if (sameSelectedContext({ nodeId, conversationId })) clearSelectedConversation(false);
+      windows.delete(key);
+      options.onRemoved?.(nodeId, conversationId);
     }
   });
   const {
@@ -170,6 +174,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     deleteProject,
     locateConversation,
     applyDirectoryMessage,
+    conversationRunning,
     conversationHasActiveRun,
     upsertConversation,
     clearActivity
@@ -240,6 +245,34 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       : targetKey(nodeId, conversationId);
   }
 
+  // Only inactive projections live here. Never retain a Watch, editor or write capability.
+  const windows = new Map<
+    string,
+    { view: ConversationView; expanded: boolean; sequence: number }
+  >();
+  function parkWindow() {
+    const key = selectedTarget();
+    if (
+      !key ||
+      !snapshotMetadata.value ||
+      [
+        'CONVERSATION_NOT_AUTHORIZED',
+        'CONVERSATION_NOT_FOUND',
+        'CONVERSATION_TEMPLATE_NOT_AUTHORIZED'
+      ].includes(watchFailureCode.value ?? '')
+    )
+      return;
+    conversationProjection.flushPendingTextDeltas();
+    windows.set(key, {
+      view: {
+        ...snapshotMetadata.value,
+        turns: projectedTurns.value,
+        historyNextCursor: projectionNextCursor.value
+      },
+      expanded: historyExpanded,
+      sequence: runSequence
+    });
+  }
   function selectConversation(
     nodeId: string,
     conversationId: string,
@@ -255,6 +288,11 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       if (initialSnapshot !== undefined) installSnapshot(nodeId, conversationId, initialSnapshot);
       return;
     }
+    parkWindow();
+    const key = targetKey(nodeId, conversationId);
+    const cached = windows.get(key);
+    windows.delete(key);
+
     stopSelectedConversationWatch();
     historyPruned.value = false;
     effortOverride.value = undefined;
@@ -267,12 +305,21 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     olderHistoryError.value = undefined;
     recentHistoryRefresh = undefined;
     watch.clearFailure();
+    if (cached && !initialSnapshot) {
+      const { turns, ...metadata } = cached.view;
+      snapshotMetadata.value = metadata;
+      conversationProjection.restoreWindow(turns, metadata.historyNextCursor);
+      historyExpanded = cached.expanded;
+      historyPruned.value = metadata.pruned === true;
+      runSequence = cached.sequence;
+    }
     if (initialSnapshot !== undefined) installSnapshot(nodeId, conversationId, initialSnapshot);
     selectedNodeId.value = nodeId;
     selectedConversationId.value = conversationId;
   }
 
-  function clearSelectedConversation(): void {
+  function clearSelectedConversation(keep = true): void {
+    if (keep) parkWindow();
     stopSelectedConversationWatch();
     selectedConversationId.value = undefined;
     selectedNodeId.value = undefined;
@@ -1020,6 +1067,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
 
   const {
     listFiles,
+    deleteDirectory,
     deleteFile,
     readFile,
     contentUrl,
@@ -1067,7 +1115,8 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     composerDraft,
     clear: () => {
       composerDraft.clear();
-      clearSelectedConversation();
+      clearSelectedConversation(false);
+      windows.clear();
       directory.clear();
       messageSubmission.clear();
       templateChanges.value = new Set();
@@ -1124,9 +1173,11 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     applyDirectoryMessage,
     clearActivity,
     invalidateHistory: directory.invalidateHistory,
+    conversationRunning,
     conversationHasActiveRun,
     rememberConversation: upsertConversation,
     selectConversation,
+    releaseWindow: (node: string, id: string) => windows.delete(targetKey(node, id)),
     clearSelectedConversation,
     beginSelectedConversationWatch,
     restartSelectedConversationWatch,
@@ -1147,6 +1198,11 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     refreshFiles,
     readFilePage: (page: Omit<ConversationFilesInput, 'conversationId'>, signal: AbortSignal) =>
       listFiles(requireSelectedContext(), page, signal),
+    async deleteDirectory(path: string, expectedRevision: string) {
+      const context = await deleteDirectory(path, expectedRevision);
+      if (sameSelectedContext(context) && snapshot.value?.fileListing)
+        replaceSnapshot({ ...snapshot.value, files: [] });
+    },
     deleteFile,
     readFile,
     downloadFile,
@@ -1273,8 +1329,6 @@ function record(value: unknown): value is Record<string, unknown> {
 
 export interface WorkbenchConversationView {
   clearConversation: () => void;
-  closeConversationMobileHistory: () => void;
-  conversationMobileHistoryOpen: boolean;
   conversationMobileFilesOpen: boolean;
   conversationWorkspace: ReturnType<typeof createConversationWorkspaceService>;
   restoringConversationRoute: boolean;

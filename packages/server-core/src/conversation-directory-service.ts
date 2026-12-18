@@ -80,7 +80,7 @@ interface ProjectCursorState {
 
 type CursorState = DirectoryCursorState | ProjectCursorState;
 
-const DIRECTORY_SORT_VERSION = 1;
+const DIRECTORY_SORT_VERSION = 2;
 const CURSOR_TTL_MS = 10 * 60 * 1000;
 const MAX_CURSOR_COUNT = 2_048;
 const DIRECTORY_SCAN_BATCH_SIZE = 100;
@@ -243,7 +243,7 @@ export class ConversationDirectoryService {
       if (batch.length === 0) break;
       for (const item of batch) {
         const key = directoryCursorKey(item);
-        scanAfter = scope === 'latest' ? { ...key, sortAt: item.createdAt } : key;
+        scanAfter = scope === 'latest' ? { ...key, sortAt: item.lastActivityAt } : key;
         const authKey = `${item.nodeId}\0${item.templateId}`;
         let allowed = authorization.get(authKey);
         if (allowed === undefined) {
@@ -559,7 +559,7 @@ function projectCursorKey(project: ConversationProject): ConversationProjectCurs
 function directoryCursorKey(item: Conversation): ConversationDirectoryCursorKey {
   return {
     pinned: item.pinnedAt !== null,
-    sortAt: item.pinnedAt ?? item.createdAt,
+    sortAt: item.pinnedAt ?? item.lastActivityAt,
     nodeId: item.nodeId,
     conversationId: item.id
   };

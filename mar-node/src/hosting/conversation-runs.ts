@@ -1373,7 +1373,7 @@ export class ConversationRuns {
         completion.completedAt
       );
       try {
-        await this.options.store.reconcileFiles(userId, conversationId);
+        await this.options.store.invalidateFilePages(userId, conversationId);
         this.options.conversationWatch.publishEvent(conversationId, {
           conversationId,
           kind: 'files',

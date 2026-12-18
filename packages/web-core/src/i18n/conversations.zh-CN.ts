@@ -111,10 +111,9 @@ export const conversationsZhCN = {
     folderDelete: '删除文件夹',
     folderDeleteNamed: '删除文件夹“{name}”',
     folderDeleteTitle: '删除文件夹？',
-    folderDeleteConfirmation:
-      '将永久删除“{name}”及其子文件夹中当前列出的 {count} 个文件，无法恢复。是否继续？',
-    folderDeleted: '已删除“{name}”中的 {count} 个文件。',
-    folderDeleteStopped: '已删除 {deleted}/{count} 个文件，操作已停止。{reason} 请核对剩余文件。',
+    folderDeleteConfirmation: '将永久删除文件夹“{name}”及其全部内容，无法恢复。是否继续？',
+    folderDeleted: '已删除文件夹“{name}”。',
+    folderDeleteStopped: '删除文件夹失败。{reason} 请刷新后核对。',
     fileDelete: '删除文件',
     fileDeleteNamed: '删除文件“{name}”',
     fileDeleteTitle: '删除文件？',

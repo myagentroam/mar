@@ -361,7 +361,7 @@ createTooltipApp({
           kind: 'text',
           downloading: false,
           targetLine: undefined,
-          markdown: true,
+          externalMarkdown: true,
           onOpenMarkdownPreview: () => {
             formatOpens.value += 1;
           }

@@ -18,7 +18,8 @@ import { isAllowedOrigin } from '../auth.js';
 import { sendError } from '../http-errors.js';
 import { withMysqlTransaction } from '../mysql-reference-store.js';
 import { MemoryStore } from './memory-store.js';
-import { MemoryDreaming } from './memory-dreaming.js';
+import { rankCues } from './memory-cues.js';
+import { MemoryDreaming, memoryTaskTimeoutMs } from './memory-dreaming.js';
 import { MemoryModel, type MemoryModelAccess } from './memory-model.js';
 import type { SystemStatusSink } from '../system-status/system-status-sink.js';
 
@@ -68,7 +69,18 @@ export class MemoryService {
                 : 'MEMORY_SUMMARY_FAILED'
               : undefined,
           ms
-        )
+        ),
+      async (user, terms, signal, excluded) => {
+        const index = await this.store.index(user);
+        signal.throwIfAborted();
+        // Pending changes are not visible in the store until commit. Exclude stale
+        // rows before ranking, then decrypt only the most relevant candidates.
+        const ranked = rankCues(
+          index.filter((cue) => !excluded.has(cue.id)),
+          terms
+        );
+        return this.store.bodies(user, ranked.slice(0, 10));
+      }
     );
   }
   get signal() {
@@ -133,7 +145,7 @@ export class MemoryService {
   async revise(user: number, revision: number, request: string) {
     const started = performance.now();
     const owner = this.userSignal(user);
-    const signal = AbortSignal.any([owner, AbortSignal.timeout(90000)]);
+    const signal = AbortSignal.any([owner, AbortSignal.timeout(memoryTaskTimeoutMs)]);
     try {
       const cfg = await this.configuration();
       if (!cfg.enabled || !cfg.modelId) throw new MemoryError('MEMORY_DISABLED');

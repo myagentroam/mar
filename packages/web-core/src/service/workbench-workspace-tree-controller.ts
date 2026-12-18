@@ -25,6 +25,8 @@ export interface WorkbenchWorkspaceTreeControllerOptions {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly selectedSessionId: Readonly<Ref<string | undefined>>;
   readonly activeTabId: Ref<string | undefined>;
+  readonly allowTabFallback?: () => boolean;
+  readonly activateChat?: (tab: import('./workbench-tab-collection.js').ConversationTab) => void;
   readonly showWorkbench: () => void;
   readonly notice: MessageFeedback;
   readonly isNetworkUnavailable: () => boolean;
@@ -121,26 +123,44 @@ export function createWorkbenchWorkspaceTreeController(
     }
     if (!wasActive && !wasPending) return;
     options.clearWorkspace();
-    void activateMostRecentWorkspaceTab();
+    if (options.allowTabFallback?.() !== false) void activateMostRecentTab();
   }
 
-  async function activateMostRecentWorkspaceTab(): Promise<void> {
+  async function activateMostRecentTab(): Promise<void> {
     const revision = ++fallbackRevision;
     const attempted = new Set<string>();
     pendingFallbackTabId = undefined;
     for (;;) {
-      const replacement = options.tabs.mostRecentlyUsed(attempted);
-      if (replacement === undefined) return;
+      const replacement = options.tabs.collection.mostRecent(attempted);
+      if (replacement === undefined) {
+        if (options.allowTabFallback?.() === false) options.showWorkbench();
+        return;
+      }
+      if ('conversationId' in replacement) {
+        options.activateChat?.(replacement);
+        return;
+      }
+      // Reject removed Nodes synchronously before a cleared chat can trigger auto-selection.
+      if (!resolveTabNode(replacement)) {
+        if (options.nodeListConfirmed.value) continue;
+        if (options.allowTabFallback?.() === false) options.showWorkbench();
+        return;
+      }
       attempted.add(replacement.id);
       pendingFallbackTabId = replacement.id;
-      const activation = activateWorkspaceTab(replacement);
+      const activation = activateWorkspaceTarget(replacement);
       // Activation changes the Workspace identity synchronously before background requests.
       const selectionRevision = options.currentSelectionRevision();
       pendingFallbackSelectionRevision = selectionRevision;
       const activated = await activation;
       if (revision !== fallbackRevision) return;
       pendingFallbackTabId = undefined;
-      if (activated || selectionRevision !== options.currentSelectionRevision()) return;
+      if (
+        activated ||
+        selectionRevision !== options.currentSelectionRevision() ||
+        options.allowTabFallback?.() === false
+      )
+        return;
     }
   }
 
@@ -191,12 +211,14 @@ export function createWorkbenchWorkspaceTreeController(
     restoreSession: import('./workbench-workspace-selection-service.js').WorkspaceSessionRestoration = true
   ): Promise<boolean> {
     const current = options.workspaceTarget.value;
-    const activation =
-      current?.nodeId === target.nodeId && current.workspaceId === target.workspaceId
-        ? Promise.resolve(true)
-        : restoreSession === true
-          ? options.activateWorkspace(target)
-          : options.activateWorkspace(target, restoreSession);
+    const same = current?.nodeId === target.nodeId && current.workspaceId === target.workspaceId;
+    if (same && options.activeTabId.value) options.tabs.collection.touch(options.activeTabId.value);
+    const activation = same
+      ? Promise.resolve(true)
+      : restoreSession === true
+        ? options.activateWorkspace(target)
+        : options.activateWorkspace(target, restoreSession);
+
     options.tree.revealWorkspace(target);
     options.closeMobileSidebar();
     options.showWorkbench();
@@ -485,6 +507,7 @@ export function createWorkbenchWorkspaceTreeController(
     closeWorkspaceTab,
     closeUnpinnedWorkspaceTabs,
     activateWorkspaceTab,
+    activateMostRecentTab,
     openWorkspaceTab,
     cacheNodeWorkspaces,
     workspacesForNode,

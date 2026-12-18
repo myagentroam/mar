@@ -6,6 +6,15 @@ interface ConversationTarget {
   readonly conversationId: string;
 }
 
+export function conversationUnavailable(error: unknown): boolean {
+  const code = errorCode(error);
+  return (
+    code === 'CONVERSATION_NOT_FOUND' ||
+    code === 'CONVERSATION_NOT_AUTHORIZED' ||
+    code === 'CONVERSATION_TEMPLATE_NOT_AUTHORIZED'
+  );
+}
+
 /** Owns Conversation selection and fences route restoration against newer selection intents. */
 export function createConversationSelectionService(options: {
   readonly workspace: {
@@ -17,6 +26,8 @@ export function createConversationSelectionService(options: {
     locateConversation(nodeId: string, conversationId: string): Promise<unknown>;
     clearSelectedConversation(): void;
   };
+  readonly onSelect?: (nodeId: string, id: string, snapshot?: ConversationSnapshot) => void;
+  readonly onUnavailable?: (nodeId: string, id: string) => void;
   readonly markRead: (nodeId: string, conversationId: string) => void;
   readonly coordinator: () =>
     | {
@@ -34,6 +45,7 @@ export function createConversationSelectionService(options: {
   ): Promise<void> {
     const generation = ++selectionGeneration;
     options.workspace.selectConversation(nodeId, conversationId, snapshot);
+    options.onSelect?.(nodeId, conversationId, snapshot);
     await options.coordinator()?.beginConversation();
     if (generation === selectionGeneration) options.markRead(nodeId, conversationId);
   }
@@ -58,15 +70,9 @@ export function createConversationSelectionService(options: {
     try {
       await options.workspace.locateConversation(target.nodeId, target.conversationId);
     } catch (error) {
-      const code = errorCode(error);
-      if (
-        generation !== selectionGeneration ||
-        (code !== 'CONVERSATION_NOT_FOUND' &&
-          code !== 'CONVERSATION_NOT_AUTHORIZED' &&
-          code !== 'CONVERSATION_TEMPLATE_NOT_AUTHORIZED')
-      )
-        return;
+      if (generation !== selectionGeneration || !conversationUnavailable(error)) return;
       clear();
+      options.onUnavailable?.(target.nodeId, target.conversationId);
       syncRoute();
     }
   }

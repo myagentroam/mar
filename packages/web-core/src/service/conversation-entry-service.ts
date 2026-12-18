@@ -28,6 +28,7 @@ export interface ConversationAttachment {
 }
 
 interface FirstMessageSubmission {
+  readonly capturePromotion?: (nodeId: string, id: string) => () => void;
   readonly onProjectFallback: () => void;
   readonly workspace: {
     readonly composerDraft: ReturnType<typeof createConversationDraftService>;
@@ -316,6 +317,10 @@ export function createConversationEntryService(
       if (messageIntent?.fingerprint !== fingerprint)
         messageIntent = { fingerprint, clientMessageId: createUuid() };
       submittedIntent = messageIntent;
+      const promote = submission.capturePromotion?.(
+        current.conversation.nodeId,
+        current.conversation.id
+      );
       await submission.workspace.sendMessage({
         ...input,
         clientMessageId: submittedIntent.clientMessageId
@@ -325,6 +330,7 @@ export function createConversationEntryService(
       messageIntent = undefined;
       target.value = undefined;
       retryEffort.value = undefined;
+      if (!disposed) promote?.();
       return active && expectedGeneration === generation;
     } catch (error) {
       if (

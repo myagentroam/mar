@@ -25,7 +25,6 @@ export function createFilePreviewWindowInteractionService(
     isOpen: options.isOpen,
     close: () => requestClose(true)
   });
-  const frameBindings = new Map<HTMLIFrameElement, () => void>();
 
   function isOwnOverlay(element: Element): boolean {
     return element === options.root?.()?.closest('.mar-ui-dialog-overlay[open]');
@@ -116,27 +115,6 @@ export function createFilePreviewWindowInteractionService(
     event.stopPropagation();
   }
 
-  function bindFrame(frame: HTMLIFrameElement): void {
-    frameBindings.get(frame)?.();
-    frameBindings.delete(frame);
-    let frameDocument: Document | null;
-    try {
-      frameDocument = frame.contentDocument;
-    } catch {
-      // An isolated cross-origin preview cannot expose its keyboard events.
-      return;
-    }
-    const frameWindow = frameDocument?.defaultView;
-    if (frameDocument === null || frameWindow === null || frameWindow === undefined) return;
-    // Events from a same-origin preview must not fall through to its background Workspace.
-    const onKeydown = (event: KeyboardEvent): void =>
-      consoleKeyboardShortcutService.handle(event, 'file-preview');
-    frameDocument.addEventListener('keydown', onKeydown, { capture: true });
-    frameBindings.set(frame, () => {
-      frameDocument.removeEventListener('keydown', onKeydown, { capture: true });
-    });
-  }
-
   function mount(): void {
     if (mounted) return;
     mounted = true;
@@ -152,10 +130,8 @@ export function createFilePreviewWindowInteractionService(
     unregisterShortcut = undefined;
     unregisterEscape?.();
     unregisterEscape = undefined;
-    for (const unbind of frameBindings.values()) unbind();
-    frameBindings.clear();
     history.dispose();
   }
 
-  return { mount, dispose, handleShortcut, handleEscape, isEscapeBlocked, bindFrame };
+  return { mount, dispose, handleShortcut, handleEscape, isEscapeBlocked };
 }

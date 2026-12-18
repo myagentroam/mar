@@ -42,7 +42,7 @@ for (const theme of ['dark', 'daylight']) {
         return;
       }
       const work = rail.getByRole('button', { name: 'Work', exact: true });
-      const chat = rail.getByRole('button', { name: 'Chat', exact: true });
+      const chat = rail.getByRole('button', { name: 'Settings', exact: true });
       const colors = (button: Locator) =>
         button.evaluate((element) => {
           const { backgroundColor, color } = getComputedStyle(element);
@@ -270,9 +270,14 @@ for (const layout of ['desktop', 'mobile']) {
         ? selectMobileMode(page, 'Settings')
         : rail.getByRole('button', { name: 'Settings', exact: true }).click();
     const sidebar = page.locator('.workspace-tree');
-    const scrollTop = () => sidebar.evaluate((element) => element.scrollTop);
+    const scrollTop = () =>
+      sidebar.evaluate((element) =>
+        element.querySelector<HTMLElement>('.work-tree-scroll')?.offsetHeight
+          ? element.querySelector('.work-tree-scroll')!.scrollTop
+          : element.scrollTop
+      );
     const scrollToBottom = () =>
-      sidebar.evaluate((element) => {
+      sidebar.locator('.work-tree-scroll').evaluate((element) => {
         element.scrollTop = element.scrollHeight;
         return element.scrollTop;
       });
@@ -307,7 +312,7 @@ for (const layout of ['desktop', 'mobile']) {
     await expect.poll(scrollTop).toBe(settingsOffset);
 
     if (mobile) await settings();
-    else await rail.getByRole('button', { name: 'Chat', exact: true }).click();
+    else await page.getByRole('button', { name: 'Toggle resource sidebar' }).click();
     await expect(sidebar).toBeHidden();
     await settings();
     await expect(sidebar).toBeVisible();
@@ -533,7 +538,8 @@ for (const theme of ['daylight', 'dark']) {
       template,
       turns: [],
       historyNextCursor: null,
-      files: projection,
+      fileListing: 'paged',
+      files: [],
       models: [],
       run: null,
       error: null,
@@ -548,28 +554,25 @@ for (const theme of ['daylight', 'dark']) {
     const chatPins = [...chats];
     const moves: unknown[] = [];
     const lastMove = Promise.withResolvers<void>();
-    let failSecond = false;
+    let revision = 1;
+    let failFolder = false;
+    let removed = false;
     let refreshes = 0;
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (
         route.request().method() === 'DELETE' &&
-        path.startsWith('/api/nodes/node-1/conversations/chat-0/files/')
+        path.startsWith('/api/nodes/node-1/conversations/chat-0/') &&
+        !path.endsWith('/watch')
       ) {
-        const id = path.split('/').at(-1)!;
-        expect(route.request().postDataJSON()).toEqual({
-          expectedRevision: id.replace('file-', 'rev-')
-        });
-        deleted.push(id);
+        expect(path).toBe('/api/nodes/node-1/conversations/chat-0/directories');
+        const { path: folder, expectedRevision } = route.request().postDataJSON();
+        deleted.push(folder);
         await beforeDeleteResponse?.();
-        if (failSecond && id === 'file-2')
+        if (failFolder || expectedRevision !== 'dir-' + revision)
           return route.fulfill({ status: 409, json: { code: 'CONVERSATION_FILE_CONFLICT' } });
-        return route.fulfill({
-          json: {
-            deletedFileId: id,
-            files: projection.filter((file) => !deleted.includes(file.id))
-          }
-        });
+        if (folder === 'assets') removed = true;
+        return route.fulfill({ json: { deletedPath: folder } });
       }
       if (pinFixture) {
         if (path === '/api/conversation-projects')
@@ -599,19 +602,32 @@ for (const theme of ['daylight', 'dark']) {
           )
         });
       if (path === '/api/nodes/node-1/conversations/chat-0/files') {
-        refreshes++;
+        const params = new URL(route.request().url()).searchParams;
+        if (params.has('refresh')) refreshes++;
+        const parent = params.get('path');
+        const prefix = parent ? parent + '/' : '';
+        const directories = new Set<string>();
+        const files = [];
+        const items = [...projection];
+        if (refreshes)
+          items.push({
+            ...projection[0]!,
+            id: 'refreshed',
+            relativePath: 'assets-old/refreshed.txt',
+            displayName: 'refreshed.txt'
+          });
+        for (const file of items) {
+          if (
+            !file.relativePath.startsWith(prefix) ||
+            (removed && file.relativePath.startsWith('assets/'))
+          )
+            continue;
+          const rest = file.relativePath.slice(prefix.length);
+          if (rest.includes('/')) directories.add(prefix + rest.split('/')[0]);
+          else files.push(file);
+        }
         return route.fulfill({
-          json: {
-            files: [
-              ...projection,
-              {
-                ...projection[0],
-                id: 'refreshed',
-                relativePath: 'assets-old/refreshed.txt',
-                displayName: 'refreshed.txt'
-              }
-            ]
-          }
+          json: { files, directories: [...directories], directoryRevision: 'dir-' + revision }
         });
       }
       if (path === '/api/conversations/node-1/chat-0')
@@ -640,10 +656,10 @@ for (const theme of ['daylight', 'dark']) {
     await page.goto(
       `${fixture.url}conversation-entry.html?existing&workspace-page&watch-events&theme=${theme}`
     );
-    const history = page.getByRole('complementary', { name: 'Chats', exact: true });
+    const history = page.getByRole('region', { name: 'Chats', exact: true });
     await expect(history).toBeVisible();
-    expect(await sidebarGeometry(history)).toEqual(geometry);
-    const header = (await history.locator('.history-header').boundingBox())!;
+    expect(await sidebarGeometry(page.locator('.mar-workbench-sidebar'))).toEqual(geometry);
+    const header = (await history.locator('.history-controls').boundingBox())!;
     expect(header.y).toBeCloseTo(geometry.top, 1);
     const expectHistoryTitles = async () => {
       const { primary, secondary, muted, selection, fontSize } = await history.evaluate(
@@ -902,7 +918,9 @@ for (const theme of ['daylight', 'dark']) {
 
     for (const path of ['mar-main', 'mar-main/.git', 'mar-main/.git/hooks'])
       await files.getByRole('button', { name: 'Expand folder “' + path + '”' }).click();
-    const refreshFiles = files.getByRole('button', { name: 'Refresh files', exact: true });
+    const refreshFiles = page
+      .locator('#conversation-aside')
+      .getByRole('button', { name: 'Refresh files', exact: true });
     expect(refreshes).toBe(0);
     await files.getByRole('button', { name: 'Expand folder “assets-old”' }).click();
     await refreshFiles.click();
@@ -935,7 +953,7 @@ for (const theme of ['daylight', 'dark']) {
     const deleteFolder = files.getByRole('button', { name: 'Delete folder “assets”', exact: true });
     const confirmFolder = page.getByRole('button', { name: 'Delete folder', exact: true });
     await deleteFolder.click();
-    await expect(page.getByText(/“assets”.*Files to delete: 2/)).toBeVisible();
+    await expect(page.getByText(/“assets”.*all its contents/)).toBeVisible();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     expect(deleted).toEqual([]);
     await expect(assets).toHaveAttribute('aria-expanded', 'false');
@@ -958,28 +976,30 @@ for (const theme of ['daylight', 'dark']) {
           }
         }
       );
+    revision++;
     await publishFiles(2, changed);
     await confirmFolder.click();
-    await expect(page.getByText(/Files deleted: 0 of 2/)).toBeVisible();
-    expect(deleted).toEqual([]);
+    await expect(page.getByText(/Could not delete the folder/)).toBeVisible();
+    expect(deleted).toEqual(['assets']);
+    deleted.length = 0;
     await deleteFolder.click();
     await confirmFolder.click();
     await expect(assets).toHaveCount(0);
-    expect(deleted).toEqual(['file-1', 'file-2']);
+    expect(deleted).toEqual(['assets']);
     await expect(files.getByRole('button', { name: 'Expand folder “assets-old”' })).toBeVisible();
-    // The last target changes while the first request is pending. Do not delete the middle one.
+    // A conflicting update while the request is pending must not start any child deletes.
     deleted.length = 0;
-    beforeDeleteResponse = () =>
-      publishFiles(
+    beforeDeleteResponse = async () => {
+      revision++;
+      await publishFiles(
         3,
-        changed
-          .filter((file) => !['file-1', 'file-2', 'file-6'].includes(file.id))
-          .map((file) => (file.id === 'file-5' ? { ...file, size: 20 } : file))
+        changed.filter((file) => !file.relativePath.startsWith('assets/'))
       );
+    };
     await files.getByRole('button', { name: 'Delete folder “mar-main”', exact: true }).click();
     await confirmFolder.click();
-    await expect(page.getByText(/Files deleted: 1 of 3/)).toBeVisible();
-    expect(deleted).toEqual(['file-6']);
+    await expect(page.getByText(/Could not delete the folder/).last()).toBeVisible();
+    expect(deleted).toEqual(['mar-main']);
     // Keep the first delete pending across a chat switch. Its lock belongs only to the old chat.
     deleted.length = 0;
     let release!: () => void;
@@ -997,12 +1017,12 @@ for (const theme of ['daylight', 'dark']) {
     });
     const oldResponse = page.waitForResponse(
       (response) =>
-        response.request().method() === 'DELETE' && response.url().endsWith('/chat-0/files/file-4')
+        response.request().method() === 'DELETE' && response.url().endsWith('/chat-0/directories')
     );
     try {
       await files.getByRole('button', { name: 'Delete folder “mar-main”', exact: true }).click();
       await confirmFolder.click();
-      await expect.poll(() => deleted).toEqual(['file-4']);
+      await expect.poll(() => deleted).toEqual(['mar-main']);
       const nextWatch = page.waitForRequest(
         (request) => request.method() === 'POST' && request.url().endsWith('/chat-1/watch')
       );
@@ -1022,6 +1042,7 @@ for (const theme of ['daylight', 'dark']) {
           payload: {
             ...initialSnapshot,
             conversation: { ...initialSnapshot.conversation, ...next },
+            fileListing: undefined,
             files: [{ ...projection[6], conversationId: next.id }]
           }
         }
@@ -1047,10 +1068,11 @@ for (const theme of ['daylight', 'dark']) {
     }
     await expect(rootFile).toHaveCount(0);
     await expect(refreshFiles).toBeEnabled();
-    expect(deleted).toEqual(['file-4']);
+    expect(deleted).toEqual(['mar-main']);
     beforeDeleteResponse = undefined;
     deleted.length = 0;
-    failSecond = true;
+    removed = false;
+    failFolder = true;
     pinFixture = true;
     await page.reload();
     await expect(group).toHaveCount(2);
@@ -1255,13 +1277,13 @@ for (const theme of ['daylight', 'dark']) {
       animations: 'disabled'
     });
     await confirmFolder.click();
-    await expect(page.getByText(/Files deleted: 1 of 2/)).toBeVisible();
-    await expect(reports).toHaveCount(0);
+    await expect(page.getByText(/Could not delete the folder/)).toBeVisible();
+    await expect(summary).toBeVisible();
     await expect(
       files.getByRole('button', { name: 'assets/notes.txt', exact: true })
     ).toBeVisible();
     await expect(deleteFolder).toBeEnabled();
-    expect(deleted).toEqual(['file-1', 'file-2']);
+    expect(deleted).toEqual(['assets']);
     await assets.click();
     await expect(files.getByRole('button', { name: 'assets/notes.txt', exact: true })).toHaveCount(
       0

@@ -13,6 +13,7 @@ export interface StreamingToolRound {
 export type ExecutedToolCall = {
   call: ClientToolCall;
   content: string;
+  media?: ToolExecutionResult['media'];
   images?: ToolExecutionResult['images'];
   sourceImages?: ToolExecutionResult['images'];
   observations?: ToolExecutionResult['observations'];

@@ -1,3 +1,4 @@
+import { ConversationFileView } from './conversation-file-page.js';
 import { upgradeConversationFiles } from './conversation-layout-upgrade.js';
 import { withPinnedDirectory } from './conversation-file-identity.js';
 import type { ConversationQuota } from './conversation-quota.js';
@@ -5,7 +6,6 @@ import {
   compareFiles,
   fileProjection,
   matchesPublishedFile,
-  projectConversationFiles,
   projectionId,
   safeFileTimestamp
 } from './conversation-file-projection.js';
@@ -20,6 +20,8 @@ import {
   type MemoryReady,
   conversationManifestSchema,
   type ConversationFileProjection,
+  type ConversationFilesInput,
+  type ConversationFiles,
   type ConversationDirectoryChange,
   type ConversationManifest
 } from '@myagentroam/protocol';
@@ -102,7 +104,11 @@ export class ConversationStore {
   readonly temporaryRootDirectory: string;
   private readonly temporaryNodeDirectory: string;
   // Last published revisions protect deletes and resolve opaque IDs; directories own the files.
-  private readonly fileViews = new Map<string, readonly ConversationFileProjection[]>();
+  private readonly fileViews = new Map<string, ConversationFileView>();
+  private readonly pendingFilePages = new Map<
+    string,
+    { key: string; request: Promise<ConversationFiles> }
+  >();
   private readonly conversationMutations = new Map<string, Promise<void>>();
 
   constructor(private readonly options: ConversationStoreOptions) {
@@ -805,53 +811,61 @@ export class ConversationStore {
     return projectionId(this.options.nodeId, conversationId, category, relativePath);
   }
 
-  private scanConversationFiles(
+  private fileView(manifest: ConversationManifest, paths: ConversationPaths) {
+    let view = this.fileViews.get(manifest.id);
+    if (!view) {
+      view = new ConversationFileView(this.options.nodeId, manifest.id, paths.filesDirectory);
+      this.fileViews.set(manifest.id, view);
+    }
+    return view;
+  }
+
+  private async scanConversationFiles(
     manifest: ConversationManifest,
     paths: ConversationPaths,
-    existing: ReadonlyMap<string, ConversationFileProjection>
+    input: ConversationFilesInput
   ) {
-    return projectConversationFiles(this.options.nodeId, manifest.id, paths, existing);
-  }
-
-  async reconcileFiles(
-    userId: number,
-    conversationId: string
-  ): Promise<readonly ConversationFileProjection[]> {
-    return this.withConversationMutation(conversationId, () =>
-      this.refreshFilesUnlocked(this.requireConversation(userId, conversationId))
-    );
-  }
-
-  private async refreshFilesUnlocked(manifest: ConversationManifest) {
-    const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
     await this.assertConversationLayout(paths);
-    const files = await this.scanConversationFiles(
-      manifest,
-      paths,
-      this.existingFiles(manifest.id)
-    );
-    const previous = this.fileViews.get(manifest.id);
-    if (previous?.length === files.length && files.every((file, index) => file === previous[index]))
-      return previous;
-    this.fileViews.set(manifest.id, files);
-    return files;
+    return this.fileView(manifest, paths).page(input);
   }
 
-  listFiles(userId: number, conversationId: string): readonly ConversationFileProjection[] {
-    this.requireConversation(userId, conversationId);
-    return this.fileViews.get(conversationId) ?? [];
-  }
-
-  async filesForRead(
-    userId: number,
-    conversationId: string
-  ): Promise<readonly ConversationFileProjection[]> {
-    if (this.fileViews.has(conversationId)) return this.listFiles(userId, conversationId);
-    return this.withConversationMutation(conversationId, () => {
+  async filePage(userId: number, input: ConversationFilesInput): Promise<ConversationFiles> {
+    const { conversationId } = input;
+    const key = JSON.stringify([
+      userId,
+      conversationId,
+      input.path,
+      input.view,
+      input.cursor,
+      input.refresh
+    ]);
+    const pending = this.pendingFilePages.get(conversationId);
+    if (pending?.key === key) return pending.request;
+    const request = this.withConversationMutation(conversationId, () => {
       const manifest = this.requireConversation(userId, conversationId);
-      // An earlier reader may already have populated this view while we were queued.
-      return this.fileViews.get(conversationId) ?? this.refreshFilesUnlocked(manifest);
+      const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
+      return this.scanConversationFiles(manifest, paths, input);
     });
+    this.pendingFilePages.set(conversationId, { key, request });
+    try {
+      return await request;
+    } finally {
+      if (this.pendingFilePages.get(conversationId)?.request === request)
+        this.pendingFilePages.delete(conversationId);
+    }
+  }
+
+  // Run settlement retires continuations, not the files referenced by active previews.
+  async invalidateFilePages(userId: number, conversationId: string): Promise<void> {
+    return this.withConversationMutation(conversationId, () => {
+      this.requireConversation(userId, conversationId);
+      this.fileViews.get(conversationId)?.invalidate();
+    });
+  }
+
+  publishedFiles(userId: number, conversationId: string): readonly ConversationFileProjection[] {
+    this.requireConversation(userId, conversationId);
+    return this.fileViews.get(conversationId)?.publishedFiles().sort(compareFiles) ?? [];
   }
 
   async requireFile(
@@ -859,14 +873,12 @@ export class ConversationStore {
     conversationId: string,
     fileId: string
   ): Promise<ConversationFileProjection> {
-    return this.findProjectedFile(await this.filesForRead(userId, conversationId), fileId);
+    this.requireConversation(userId, conversationId);
+    return this.findProjectedFile(conversationId, fileId);
   }
 
-  private findProjectedFile(
-    files: readonly ConversationFileProjection[],
-    fileId: string
-  ): ConversationFileProjection {
-    const file = files.find((candidate) => candidate.id === fileId);
+  private findProjectedFile(conversationId: string, fileId: string) {
+    const file = this.fileViews.get(conversationId)?.find(fileId);
     if (!file) throw new Error('CONVERSATION_FILE_NOT_FOUND');
     return file;
   }
@@ -874,6 +886,50 @@ export class ConversationStore {
   filePath(userId: number, file: ConversationFileProjection): string {
     const paths = this.pathsForConversation(userId, file.conversationId);
     return safeRelativePath(paths.filesDirectory, file.relativePath);
+  }
+
+  async deleteDirectory(
+    userId: number,
+    conversationId: string,
+    path: string,
+    expectedRevision: string,
+    deletedAt: number
+  ) {
+    const staged = await this.withConversationMutation(conversationId, async () => {
+      const manifest = this.requireConversation(userId, conversationId);
+      const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
+      await this.assertConversationLayout(paths);
+      const target = safeRelativePath(paths.filesDirectory, path);
+      const view = this.fileView(manifest, paths);
+      return withPinnedDirectory(dirname(target), async (dir) => {
+        const source = join(dir, basename(target));
+        const parent = dirname(path);
+        // Keep the target open across rename. The parent stamp alone cannot
+        // detect another directory swapped in after the revision check.
+        return withPinnedDirectory(target, async (pinned) => {
+          await view.assertDirectoryRevision(parent === '.' ? '' : parent, dir, expectedRevision);
+          // Detach the whole directory in one rename. Cleanup must never revisit the
+          // original path: the running Agent can already have recreated it.
+          const tombstone = join(paths.temporaryRootDirectory, `.deleted-${randomUUID()}`);
+          await rename(source, tombstone);
+          try {
+            if ((await realpath(pinned).catch(() => undefined)) !== tombstone)
+              throw new Error('CONVERSATION_FILE_CONFLICT');
+            await this.commitFileChange(manifest, paths, undefined, deletedAt);
+          } catch (error) {
+            // A writer can recreate the name during the manifest transaction.
+            // Do not leave the original in tmp for restart cleanup on a collision.
+            await restoreDeletedDirectory(tombstone, source);
+            throw error;
+          }
+          view.forgetDirectory(path);
+          return tombstone;
+        });
+      });
+    });
+    // Startup also removes unfinished temporary entries. Do not hold the
+    // conversation mutation lock while reclaiming a large directory.
+    await rm(staged, { recursive: true, force: true }).catch(() => undefined);
   }
 
   async deleteFile(
@@ -899,7 +955,7 @@ export class ConversationStore {
   ): Promise<readonly ConversationFileProjection[]> {
     const manifest = this.requireConversation(userId, conversationId);
     // A delete must match a previously published revision, never a fresh self-confirming stat.
-    const file = this.findProjectedFile(this.fileViews.get(conversationId) ?? [], fileId);
+    const file = this.findProjectedFile(conversationId, fileId);
     if (file.deleteRevision !== expectedRevision) throw new Error('CONVERSATION_FILE_CONFLICT');
     const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
     await this.assertConversationLayout(paths);
@@ -916,7 +972,6 @@ export class ConversationStore {
     source: string,
     deletedAt: number
   ): Promise<readonly ConversationFileProjection[]> {
-    const conversationId = manifest.id;
     const metadata = await lstat(source).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') throw new Error('CONVERSATION_FILE_NOT_FOUND');
       throw error;
@@ -940,16 +995,18 @@ export class ConversationStore {
         safeFileTimestamp(moved.mtimeMs) !== file.updatedAt
       )
         throw new Error('CONVERSATION_FILE_CONFLICT');
-      const existing = this.existingFiles(conversationId);
-      const files = await this.scanConversationFiles(manifest, paths, existing);
-      if (files.some((candidate) => candidate.id === file.id)) {
+      // Recheck only the moved name: a concurrent writer can recreate it before commit.
+      const view = this.fileView(manifest, paths);
+      const replacement = await view.lookupFile(file.relativePath);
+      if (replacement) {
         await rm(tombstone, { force: true }).catch(() => undefined);
-        await this.replaceConversationFiles(manifest, paths, files);
+        await this.commitFileChange(manifest, paths, replacement);
         throw new Error('CONVERSATION_FILE_CONFLICT');
       }
-      await this.replaceConversationFiles(manifest, paths, files, deletedAt);
+      await this.commitFileChange(manifest, paths, undefined, deletedAt);
+      view.forget(file);
       await rm(tombstone, { force: true }).catch(() => undefined);
-      return files;
+      return [];
     } catch (error) {
       const sourceState = await lstat(source).catch((sourceError: NodeJS.ErrnoException) => {
         if (sourceError.code === 'ENOENT') return undefined;
@@ -1018,14 +1075,10 @@ export class ConversationStore {
       },
       metadata.ctimeMs
     );
-    const files = [
-      ...(this.fileViews.get(manifest.id) ?? []).filter((file) => file.id !== parsed.id),
-      parsed
-    ].sort(compareFiles);
-    await this.replaceConversationFiles(
+    await this.commitFileChange(
       manifest,
       this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey),
-      files,
+      parsed,
       parsed.updatedAt
     );
     return parsed;
@@ -1275,13 +1328,6 @@ export class ConversationStore {
     return rebuilt;
   }
 
-  private existingFiles(conversationId: string): ReadonlyMap<string, ConversationFileProjection> {
-    const existing = new Map<string, ConversationFileProjection>();
-    for (const file of this.fileViews.get(conversationId) ?? [])
-      existing.set(file.relativePath, file);
-    return existing;
-  }
-
   private async cleanupRestartTransients(
     paths: ConversationPaths,
     conversationId: string
@@ -1300,13 +1346,13 @@ export class ConversationStore {
     }
   }
 
-  private async replaceConversationFiles(
+  private async commitFileChange(
     manifest: ConversationManifest,
     paths: ConversationPaths,
-    files: readonly ConversationFileProjection[],
+    file: ConversationFileProjection | undefined,
     activityAt = 0
   ): Promise<void> {
-    const latestFileAt = files[0]?.updatedAt ?? 0;
+    const latestFileAt = file?.updatedAt ?? 0;
     const next = conversationManifestSchema.parse({
       ...manifest,
       updatedAt: Math.max(manifest.updatedAt, latestFileAt, activityAt),
@@ -1325,7 +1371,9 @@ export class ConversationStore {
           });
         return queued;
       });
-      this.fileViews.set(manifest.id, files);
+      const view = this.fileView(manifest, paths);
+      view.invalidate();
+      if (file) view.publish(file);
       if (queued) this.notifyDirectoryChangeQueued();
     } catch (error) {
       await this.writeManifest(paths.manifestPath, manifest).catch(() => undefined);
@@ -1449,6 +1497,8 @@ export class ConversationStore {
     conversationId: string,
     operation: () => Promise<T> | T
   ): Promise<T> {
+    // Never join an earlier page read across a queued mutation.
+    this.pendingFilePages.delete(conversationId);
     const previous = this.conversationMutations.get(conversationId) ?? Promise.resolve();
     const result = previous.then(operation);
     const settled = result.then(
@@ -1791,6 +1841,26 @@ function childPath(parent: string, key: string): string {
 
 function opaqueStorageKey(prefix: string, domain: string, value: string): string {
   return `${prefix}_${createHash('sha256').update(`${domain}\0${value}`).digest('base64url')}`;
+}
+
+async function restoreDeletedDirectory(staged: string, source: string) {
+  const occupied = await lstat(source).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw new Error('CONVERSATION_STORAGE_INVALID');
+    return undefined;
+  });
+  if (!occupied) {
+    try {
+      await rename(staged, source);
+      return;
+    } catch (error) {
+      // The destination may have appeared since lstat.
+      if (!['EEXIST', 'ENOTEMPTY', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        throw new Error('CONVERSATION_STORAGE_INVALID');
+    }
+  }
+  await rename(staged, join(dirname(source), 'recovered-' + randomUUID())).catch(() => {
+    throw new Error('CONVERSATION_STORAGE_INVALID');
+  });
 }
 
 function safeRelativePath(root: string, relativePath: string): string {

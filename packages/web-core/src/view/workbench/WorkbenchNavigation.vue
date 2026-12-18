@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="ManagementSection extends string">
+import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { MarLink } from '@myagentroam/mar-ui/link';
 import {
   MarDropdown,
@@ -97,7 +98,6 @@ const props = defineProps<{
   readonly workspaces: (nodeId: string) => readonly Workspace[];
   readonly mobileViewport: boolean;
   readonly mobileUtilityPanel?: MobileUtilityPanel | undefined;
-  readonly mobileHistoryOpen?: boolean;
   readonly mobileFilesOpen?: boolean;
   readonly notificationService: WorkbenchNotificationView;
   readonly performanceDiagnostics: ReturnType<typeof createWebPerformanceDiagnostics>;
@@ -105,7 +105,8 @@ const props = defineProps<{
   readonly uploadStatusLabel: (task: WorkspaceUploadTask) => string;
 }>();
 
-const sidebarView = computed(() => props.view);
+const directory = defineModel<'nodes' | 'conversations'>('directory', { default: 'nodes' });
+const sidebarView = computed(() => (props.view === 'conversations' ? 'nodes' : props.view));
 const version = computed(() => `v${props.webVersion}`);
 const mobileVersionLabel = computed(() =>
   translate('navigation.brandVersion', { version: version.value })
@@ -125,7 +126,9 @@ const viewIcons = {
   management: 'administration',
   settings: 'settings'
 } as const satisfies Record<WorkbenchView, string>;
-const currentMode = computed(() => props.navigationItems.find((item) => item.id === props.view));
+const currentMode = computed(() =>
+  props.navigationItems.find((item) => item.id === sidebarView.value)
+);
 type BrandCommand = WorkbenchView | 'reload' | 'performance' | 'help';
 function runBrandCommand(command: BrandCommand): void {
   switch (command) {
@@ -156,19 +159,12 @@ const displayKey = computed(() => displayUtility.value ?? displayView.value);
 const workspaceStartupBlocked = computed(
   () => props.workspaceStartupStatus === 'loading' || props.workspaceStartupStatus === 'failed'
 );
-const mobileMenuOpen = computed(
-  () =>
-    props.mobileSidebarOpen &&
-    !(
-      workspaceStartupBlocked.value &&
-      sidebarView.value === 'nodes' &&
-      props.mobileUtilityPanel === undefined
-    )
-);
+const mobileMenuOpen = computed(() => props.mobileSidebarOpen);
 const sidebarVisible = computed(() =>
-  props.mobileViewport
-    ? mobileMenuOpen.value
-    : props.sidebarContentVisible && sidebarView.value !== 'conversations'
+  props.mobileViewport ? mobileMenuOpen.value : props.sidebarContentVisible
+);
+const directoryVisible = computed(
+  () => displayUtility.value === undefined && displayView.value === 'nodes'
 );
 function finishMenuLeave(): void {
   displayView.value = sidebarView.value;
@@ -236,7 +232,9 @@ const menuLabel = computed(() =>
           ? 'navigation.settingsCategories'
           : displayView.value === 'management'
             ? 'navigation.managementCategories'
-            : 'navigation.nodeWorkspace'
+            : directory.value === 'conversations'
+              ? 'conversations.historyTitle'
+              : 'navigation.nodeWorkspace'
   )
 );
 
@@ -325,7 +323,7 @@ function runBlankMenuCommand(command: string): void {
               :key="item.id"
               :command="item.id"
               :icon="viewIcons[item.id]"
-              :checked="item.id === view"
+              :checked="item.id === sidebarView"
               >{{ item.label }}</MarDropdownItem
             >
             <MarDropdownItem
@@ -364,9 +362,7 @@ function runBlankMenuCommand(command: string): void {
           :mobile-open="mobileUtilityPanel === 'activity'"
           :mobile-presented="displayUtility === 'activity'"
           :mobile-panel-target="mobilePanelTarget"
-          :preview-suppressed="
-            mobileViewport && (mobileSidebarOpen || mobileHistoryOpen || mobileFilesOpen)
-          "
+          :preview-suppressed="mobileViewport && (mobileSidebarOpen || mobileFilesOpen)"
           @update:mobile-open="setMobileUtilityPanel('activity', $event)"
           @open-recent-run="emit('openRecentRun', $event)"
           @open-notification="emit('openNotification', $event)"
@@ -449,7 +445,7 @@ function runBlankMenuCommand(command: string): void {
   >
     <WorkbenchSidebarPanel
       :id="sidebarId"
-      v-show="mobileViewport ? mobileMenuOpen : sidebarView !== 'conversations'"
+      v-show="!mobileViewport || mobileMenuOpen"
       ref="sidebarPanel"
       :collapsed="sidebarCollapsed"
       class="workspace-tree"
@@ -459,6 +455,7 @@ function runBlankMenuCommand(command: string): void {
       tabindex="-1"
       @contextmenu="
         sidebarView === 'nodes' &&
+        directory === 'nodes' &&
         !workspaceStartupBlocked &&
         mobileUtilityPanel === undefined &&
         openBlankMenu($event)
@@ -469,6 +466,77 @@ function runBlankMenuCommand(command: string): void {
         ref="mobilePanelTarget"
         class="mobile-menu-content"
       />
+      <div v-show="directoryVisible" class="work-directory">
+        <div class="work-directory-switch">
+          <MarSegmented
+            block
+            v-model="directory"
+            :label="$t('navigation.nodes')"
+            :options="[
+              { value: 'nodes', label: $t('common.workspace') },
+              { value: 'conversations', label: $t('navigation.conversations') }
+            ]"
+          />
+        </div>
+        <div id="work-conversation-directory" v-show="directory === 'conversations'" />
+        <div v-show="directory === 'nodes'" class="work-tree-scroll">
+          <MarDropdown
+            v-if="!workspaceStartupBlocked && sidebarVisible"
+            ref="blankMenu"
+            virtual-triggering
+            :persistent="false"
+            trigger="contextmenu"
+            placement="bottom-start"
+            :offset="2"
+            @command="runBlankMenuCommand"
+          >
+            <template #dropdown>
+              <MarDropdownMenu :aria-label="menuLabel">
+                <MarDropdownItem
+                  v-if="canRegisterNode"
+                  command="register"
+                  :icon="marIcon('plus')"
+                  >{{ $t('generated.resourceSharingPage.registerNode') }}</MarDropdownItem
+                >
+                <MarDropdownItem command="refresh" :icon="marIcon('refresh')">{{
+                  $t('generated.workspaceTree.refreshWorkspaces')
+                }}</MarDropdownItem>
+              </MarDropdownMenu>
+            </template>
+          </MarDropdown>
+          <WorkspaceTree
+            v-if="directoryVisible"
+            :nodes="nodes"
+            :startup-status="workspaceStartupStatus"
+            :expanded-node-ids="expandedNodeIds"
+            :reveal-target="workspaceTreeRevealTarget"
+            :claim-reveal-scroll="claimRevealScroll"
+            :visible="directory === 'nodes' && sidebarVisible"
+            :workspace-target="workspaceTarget"
+            :dragging-workspace="draggingWorkspace"
+            :mobile-viewport="mobileViewport"
+            :loading="loading"
+            :node-label="nodeLabel"
+            :workspace-label="workspaceLabel"
+            :workspaces="workspaces"
+            @move-node="forwardNodeMove"
+            @move-workspace="forwardWorkspaceMove"
+            @toggle-node="emit('toggleNode', $event)"
+            @refresh-node-workspaces="emit('refreshNodeWorkspaces', $event)"
+            @add-workspace="emit('addWorkspace', $event)"
+            @open-node-details="emit('openNodeDetails', $event)"
+            @open-workspace="forwardOpenWorkspace"
+            @start-workspace-drag="forwardWorkspaceDrag"
+            @end-workspace-drag="emit('endWorkspaceDrag')"
+            @reorder-workspace="forwardWorkspaceTarget"
+            @move-workspace-to-group="forwardWorkspaceGroupTarget"
+            @move-workspace-group="forwardWorkspaceGroupMove"
+            @remove-workspace="forwardWorkspaceRemoval"
+            @open-workspace-details="forwardWorkspaceDetails"
+            @rename-workspace="forwardWorkspaceRename"
+          />
+        </div>
+      </div>
       <nav
         v-if="
           displayUtility !== 'activity' &&
@@ -490,60 +558,6 @@ function runBlankMenuCommand(command: string): void {
           <span>{{ $t(`generated.automation.${section}`) }}</span>
         </button>
       </nav>
-      <template v-else-if="displayUtility === undefined && displayView === 'nodes'">
-        <MarDropdown
-          v-if="!workspaceStartupBlocked && sidebarVisible"
-          ref="blankMenu"
-          virtual-triggering
-          :persistent="false"
-          trigger="contextmenu"
-          placement="bottom-start"
-          :offset="2"
-          @command="runBlankMenuCommand"
-        >
-          <template #dropdown>
-            <MarDropdownMenu :aria-label="menuLabel">
-              <MarDropdownItem v-if="canRegisterNode" command="register" :icon="marIcon('plus')">{{
-                $t('generated.resourceSharingPage.registerNode')
-              }}</MarDropdownItem>
-              <MarDropdownItem command="refresh" :icon="marIcon('refresh')">{{
-                $t('generated.workspaceTree.refreshWorkspaces')
-              }}</MarDropdownItem>
-            </MarDropdownMenu>
-          </template>
-        </MarDropdown>
-        <WorkspaceTree
-          v-if="sidebarContentVisible || mobileViewport"
-          :nodes="nodes"
-          :startup-status="workspaceStartupStatus"
-          :expanded-node-ids="expandedNodeIds"
-          :reveal-target="workspaceTreeRevealTarget"
-          :claim-reveal-scroll="claimRevealScroll"
-          :visible="mobileViewport ? mobileSidebarOpen : !sidebarCollapsed"
-          :workspace-target="workspaceTarget"
-          :dragging-workspace="draggingWorkspace"
-          :mobile-viewport="mobileViewport"
-          :loading="loading"
-          :node-label="nodeLabel"
-          :workspace-label="workspaceLabel"
-          :workspaces="workspaces"
-          @move-node="forwardNodeMove"
-          @move-workspace="forwardWorkspaceMove"
-          @toggle-node="emit('toggleNode', $event)"
-          @refresh-node-workspaces="emit('refreshNodeWorkspaces', $event)"
-          @add-workspace="emit('addWorkspace', $event)"
-          @open-node-details="emit('openNodeDetails', $event)"
-          @open-workspace="forwardOpenWorkspace"
-          @start-workspace-drag="forwardWorkspaceDrag"
-          @end-workspace-drag="emit('endWorkspaceDrag')"
-          @reorder-workspace="forwardWorkspaceTarget"
-          @move-workspace-to-group="forwardWorkspaceGroupTarget"
-          @move-workspace-group="forwardWorkspaceGroupMove"
-          @remove-workspace="forwardWorkspaceRemoval"
-          @open-workspace-details="forwardWorkspaceDetails"
-          @rename-workspace="forwardWorkspaceRename"
-        />
-      </template>
       <template v-else-if="displayUtility === undefined">
         <nav
           v-if="(sidebarContentVisible || mobileViewport) && displayView === 'settings'"
@@ -594,6 +608,24 @@ function runBlankMenuCommand(command: string): void {
 </template>
 
 <style scoped>
+.work-directory {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.work-directory-switch {
+  margin: 10px 10px 0;
+  flex: none;
+}
+.work-tree-scroll,
+#work-conversation-directory {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
 .workbench-navigation-bar {
   display: contents;
 }

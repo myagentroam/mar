@@ -121,6 +121,70 @@ test('patch menu navigation returns arrow keys to the diff body', async ({ page 
   await expect(menu).toBeHidden();
 });
 
+test('Markdown switches between rendered drafts and source without saving or losing the external action', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}file-editor-layout.html?text=markdown&draft&shortcuts`);
+  const preview = page.locator('.markdown-file-preview');
+  const external = page.getByRole('button', { name: 'Open Markdown preview' });
+  const edit = page.getByRole('button', { name: 'Edit file', exact: true });
+  await expect(preview).toHaveText('Recovered unsaved content');
+  await expect(external).toBeVisible();
+  await expect(page.locator('[data-file-symbol-toggle]:visible')).toHaveCount(0);
+  await edit.click();
+  await expect(external).toBeVisible();
+  const editor = page.locator('.cm-content');
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText('# Draft **heading**');
+  await page.getByRole('button', { name: 'Read-only file' }).click();
+  await expect(preview.getByRole('heading')).toHaveText('Draft heading');
+  await expect(page.locator('html')).not.toHaveAttribute('data-saved-draft');
+  await page.getByRole('button', { name: 'Find in file', exact: true }).click();
+  const query = page.getByPlaceholder('Find', { exact: true });
+  await expect(page.locator('.inline-find-bar')).toBeVisible();
+  await expect(query).toBeVisible();
+  await query.fill('draft heading');
+  await expect(page.locator('.inline-find-count')).toHaveText('1 / 1');
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Array.from(CSS.highlights.get('mar-file-find') ?? [], (range) => range.toString())
+      )
+    )
+    .toEqual(['Draft heading']);
+  await query.fill('**');
+  await expect(page.locator('.inline-find-count')).toHaveText('0 / 0');
+  await edit.click();
+  await expect(query).toBeHidden();
+  expect(await page.evaluate(() => CSS.highlights.has('mar-file-find'))).toBe(false);
+  await expect(editor).toHaveText('# Draft **heading**');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-saved-draft',
+    JSON.stringify({ value: '# Draft **heading**', revision: 'draft-revision' })
+  );
+});
+
+test('Markdown navigation history restores the source location after reading the rendered document', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}file-editor-layout.html?text=markdown&long&shortcuts`);
+  await expect(page.locator('.markdown-file-preview')).toBeVisible();
+  await page.getByRole('button', { name: 'Return to source location' }).click();
+  await expect(page.locator('.cm-activeLine')).toContainText('Last line of the long file');
+  await expect(page.locator('.cm-content')).toBeFocused();
+  await expect(page.locator('.cm-activeLine')).toBeInViewport();
+});
+
+test('Markdown line targets open read-only source instead of the rendered document', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}file-editor-layout.html?text=markdown&line`);
+  await expect(page.locator('.cm-content')).toHaveAttribute('contenteditable', 'false');
+  await expect(page.locator('.cm-activeLine')).toHaveText('Original content');
+});
+
 test('Markdown download moves into More at narrow widths and settings returns focus', async ({
   page
 }) => {

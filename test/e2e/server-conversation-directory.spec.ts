@@ -405,6 +405,34 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
     await expect(directory.list(actor, { scope: 'latest', limit: 2 })).rejects.toThrow(
       'CONVERSATION_INPUT_INVALID'
     );
+    // A newer activity on an older chat changes both latest and the unpinned cursor boundary.
+    await directory.applyNodeChange('Node-A', {
+      userId: 71,
+      conversationId: 'Conversation-B',
+      version: 2,
+      templateId: 'template-a',
+      kind: 'activity',
+      lastActivityAt: 40
+    });
+    const reordered = await directory.list(actor, {
+      scope: 'project',
+      projectId: project.id,
+      limit: 2
+    });
+    expect(reordered.items.map((item) => item.id)).toEqual(['Conversation-A', 'Conversation-B']);
+    expect(reordered.nextCursor).not.toBeNull();
+    const tail = await directory.list(actor, {
+      scope: 'project',
+      projectId: project.id,
+      limit: 2,
+      cursor: reordered.nextCursor!
+    });
+    expect(tail.items.map((item) => item.id)).toEqual(['Conversation-C']);
+    expect(tail.nextCursor).toBeNull();
+    await expect(directory.list(actor, { scope: 'latest', limit: 1 })).resolves.toMatchObject({
+      items: [{ id: 'Conversation-B' }],
+      nextCursor: null
+    });
     const location = await directory.getLocation(actor, 'Node-A', 'Conversation-A');
     expect(location.project?.id).toBe(project.id);
     await directory.applyNodeChange('Node-A', {
@@ -544,7 +572,7 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
       operation: 'deleted'
     });
     const ungrouped = await directory.list(actor, { limit: 10, scope: 'ungrouped' });
-    expect(ungrouped.items.map((item) => item.id)).toEqual(['Conversation-C', 'Conversation-B']);
+    expect(ungrouped.items.map((item) => item.id)).toEqual(['Conversation-B', 'Conversation-C']);
   });
 });
 

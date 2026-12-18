@@ -62,6 +62,7 @@ async function renderOfflineSurface() {
     selection: {
       workspaceTarget: { nodeId: 'node-1', workspaceId: 'workspace-1' },
       workspaceTabs: [],
+      strip: { directory: 'nodes', tabs: [] },
       workspaceTabNodeLabel: () => 'Node'
     },
     resources: {
@@ -170,77 +171,84 @@ describe('Shared workbench shell', () => {
   });
 
   it.each([
-    ['en-US', 'Chat', 'MyAgentRoam menu'],
-    ['zh-CN', '对话', 'MyAgentRoam 菜单']
+    ['en-US', 'Work', 'MyAgentRoam menu'],
+    ['zh-CN', '工作', 'MyAgentRoam 菜单']
   ] as const)(
     'renders the mobile brand menu trigger with an accessible label: %s',
     async (locale, label, brandLabel) => {
       localePreferenceService().setLocale(locale);
-      const app = createSSRApp({
-        render: () =>
-          h(WorkbenchNavigation, {
-            webVersion: 'test',
-            view: 'conversations',
-            navigationItems: [
-              { id: 'nodes', label: 'Work' },
-              {
-                id: 'automations',
-                label: commonMessages[locale].generated.automation.panelTitle
-              },
-              { id: 'conversations', label },
-              { id: 'management', label: 'Management' },
-              { id: 'settings', label: 'Settings' }
-            ],
-            settingsSection: 'account',
-            settingsItems: [],
-            managementSection: 'overview',
-            managementItems: [],
-            sidebarCollapsed: true,
-            mobileSidebarOpen: true,
-            sidebarContentVisible: false,
-            nodes: [],
-            expandedNodeIds: [],
-            workspaceTarget: undefined,
-            draggingWorkspace: undefined,
-            loading: false,
-            nodeLabel: () => '',
-            workspaceLabel: () => '',
-            workspaces: () => [],
-            mobileViewport: true,
-            notificationService: {
-              recentRuns: ref([]),
-              load: async () => undefined,
-              unreadCount: ref(0),
-              notificationRevision: ref(0),
-              previewNotificationId: ref(undefined),
-              webUpdatePreviewId: ref(undefined),
-              takeWebUpdatePreview: () => false,
-              notifications: ref([]),
-              sessionUnreadKind: () => undefined
-            } as unknown as WorkbenchNotificationService,
-            performanceDiagnostics: createWebPerformanceDiagnostics(),
-            uploads: [],
-            uploadStatusLabel: () => ''
-          })
-      });
+      const renderNavigation = (mobileViewport: boolean) =>
+        createSSRApp({
+          render: () =>
+            h(WorkbenchNavigation, {
+              webVersion: 'test',
+              view: 'conversations',
+              navigationItems: [
+                { id: 'nodes', label },
+                {
+                  id: 'automations',
+                  label: commonMessages[locale].generated.automation.panelTitle
+                },
+                { id: 'management', label: 'Management' },
+                { id: 'settings', label: 'Settings' }
+              ],
+              settingsSection: 'account',
+              settingsItems: [],
+              managementSection: 'overview',
+              managementItems: [],
+              sidebarCollapsed: true,
+              mobileSidebarOpen: true,
+              sidebarContentVisible: false,
+              nodes: [],
+              expandedNodeIds: [],
+              workspaceTarget: undefined,
+              draggingWorkspace: undefined,
+              loading: false,
+              nodeLabel: () => '',
+              workspaceLabel: () => '',
+              workspaces: () => [],
+              mobileViewport,
+              notificationService: {
+                recentRuns: ref([]),
+                load: async () => undefined,
+                unreadCount: ref(0),
+                notificationRevision: ref(0),
+                previewNotificationId: ref(undefined),
+                webUpdatePreviewId: ref(undefined),
+                takeWebUpdatePreview: () => false,
+                notifications: ref([]),
+                sessionUnreadKind: () => undefined
+              } as unknown as WorkbenchNotificationService,
+              performanceDiagnostics: createWebPerformanceDiagnostics(),
+              uploads: [],
+              uploadStatusLabel: () => ''
+            })
+        });
+      const app = renderNavigation(true);
       app.use(i18n);
       app.directive('tooltip', { getSSRProps: () => ({}) });
 
       const html = await renderToString(app);
       expect(html).toContain(`aria-label="${label}"`);
       expect(html).not.toContain(`title="${label}"`);
-      const navigationButtons = [...html.matchAll(/<button\b([^>]*)>(.*?)<\/button>/gsu)].filter(
-        (match) => match[1]!.includes('nav-menu-button')
+      const desktop = renderNavigation(false);
+      desktop.use(i18n);
+      desktop.directive('tooltip', { getSSRProps: () => ({}) });
+      const desktopHtml = await renderToString(desktop);
+      const navigationButtons = [
+        ...desktopHtml.matchAll(/<button\b([^>]*)>(.*?)<\/button>/gsu)
+      ].filter(
+        (match) =>
+          match[1]!.includes('nav-menu-button') && !match[1]!.includes('web-performance-indicator')
       );
-      expect(navigationButtons).toHaveLength(5);
+      expect(navigationButtons).toHaveLength(4);
       expect(navigationButtons.map((match) => match[1]!.includes('utility'))).toEqual([
-        false,
         false,
         false,
         true,
         true
       ]);
-      expect(navigationButtons[2]![1]).toContain('aria-current="page"');
+      expect(navigationButtons[0]![1]).toContain('aria-current="page"');
       for (const button of navigationButtons) {
         expect(button[1]).toMatch(/aria-label="[^"]+"/u);
         expect(button[1]).not.toMatch(/title="[^"]+"/u);
@@ -252,7 +260,7 @@ describe('Shared workbench shell', () => {
       expect(brandButton?.[1]).toContain(`aria-label="${brandLabel}"`);
       expect(brandButton?.[1]).toContain('aria-haspopup="menu"');
       expect(brandButton?.[2]).toMatch(/^<img\b/u);
-      expect(brandButton?.[2]).not.toContain('<svg');
+      expect(brandButton?.[2]).toContain('chevron-down');
       expect(html).not.toContain('documentation-link');
     }
   );
@@ -533,7 +541,7 @@ describe('Shared workbench shell', () => {
     }
   );
 
-  it('leaves the shared header out of the mobile Work surface', async () => {
+  it('provides a sidebar trigger on the no-tab mobile Work surface', async () => {
     const html = await renderComponent(WorkbenchHeader, {
       mobileViewport: true,
       view: 'nodes',
@@ -544,7 +552,7 @@ describe('Shared workbench shell', () => {
       managementItems: [],
       conversationTitle: undefined
     });
-    expect(html).not.toContain('workbench-header');
+    expect(html).toContain('workbench-tree-toggle');
     expect(html).not.toContain('workspace-tabs-slot');
   });
 

@@ -114,6 +114,7 @@ function fixture(create = createWorkbenchWorkspaceSelectionService) {
     isNetworkUnavailable,
     cachedWorkspaces: (nodeId) => cached.get(nodeId) ?? [],
     cacheWorkspaces,
+    refreshTabLabel: vi.fn(),
     rememberWorkspace,
     rememberTarget,
     invalidateWorkspace,
@@ -318,6 +319,7 @@ describe('Workspace-only foreground selection', () => {
     pending.resolve({ workspaces: [workspace('uncached')] });
     await vi.waitFor(() => expect(f.startWatch).toHaveBeenCalledWith('uncached'));
     expect(f.workspaces.value).toEqual([workspace('uncached')]);
+    expect(f.rememberWorkspace).not.toHaveBeenCalled();
     expect(f.service.loading.value).toBe(false);
   });
 

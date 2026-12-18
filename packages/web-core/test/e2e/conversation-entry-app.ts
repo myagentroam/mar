@@ -1,5 +1,5 @@
 import { createAccountStorage } from '../../src/service/account-storage-service.js';
-import { h } from 'vue';
+import { h, reactive } from 'vue';
 import { createTooltipApp } from './tooltip-app.js';
 import ConversationEntryPage from '../../src/view/conversation/ConversationEntryPage.vue';
 import ConversationMessageComposer from '../../src/view/conversation/ConversationMessageComposer.vue';
@@ -119,6 +119,21 @@ if (existing) {
   else await watch;
 }
 
+import WorkbenchSidebarPanel from '../../src/view/workbench/WorkbenchSidebarPanel.vue';
+const strip = reactive({
+  tabs: [],
+  draft: false,
+  startDraft() {
+    this.draft = true;
+  },
+  newChat() {
+    this.draft = true;
+    workspace.clearSelectedConversation();
+  },
+  capturePromotion: () => () => {
+    strip.draft = false;
+  }
+});
 createTooltipApp({
   render: () =>
     workspacePage
@@ -131,6 +146,20 @@ createTooltipApp({
               : 'display:flex;height:calc(100dvh - 18px);margin:9px 9px 9px var(--mar-workbench-sidebar-total-width)'
           },
           [
+            h(
+              WorkbenchSidebarPanel,
+              {
+                collapsed: location.search.includes('sidebar-collapsed'),
+                ...(matchMedia('(max-width:767px)').matches
+                  ? {
+                      style:
+                        'position:fixed;left:0;bottom:0;width:77vw;top:var(--mar-sidebar-header-height);z-index:10;' +
+                        (location.search.includes('history-open') ? '' : 'display:none;')
+                    }
+                  : {})
+              },
+              () => h('div', { id: 'work-conversation-directory', style: 'height:100%' })
+            ),
             h(ConversationWorkspacePage, {
               workspace,
               request,
@@ -138,12 +167,15 @@ createTooltipApp({
               mobileViewport: matchMedia('(max-width: 767px)').matches,
               mobileFilesOpen: new URL(location.href).searchParams.has('files-open'),
               mobileHistoryOpen: new URL(location.href).searchParams.has('history-open'),
-              sidebarCollapsed: new URL(location.href).searchParams.has('sidebar-collapsed'),
+              active: true,
+              strip,
+              directoryOpen: !location.search.includes('sidebar-collapsed'),
+              asideWidth: () => 320,
               restoringRoute: false,
               routeTarget: undefined,
               conversationUnreadKind: () => undefined,
-              clearConversation: workspace.clearSelectedConversation,
               selectConversation: async (conversation: ConversationSummary) => {
+                strip.draft = false;
                 workspace.selectConversation(conversation.nodeId, conversation.id);
                 await workspace.restartSelectedConversationWatch();
               }

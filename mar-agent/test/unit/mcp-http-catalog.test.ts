@@ -20,6 +20,7 @@ async function fixture(serverCount = 5, stateful = false, firstToolName = 'find_
   let nextCallStatus: number | undefined;
   let pendingLists = 0;
   let malformed = false;
+  let responseData: unknown;
   let release!: () => void;
   const barrier = new Promise<void>((resolve) => {
     release = resolve;
@@ -94,7 +95,7 @@ async function fixture(serverCount = 5, stateful = false, firstToolName = 'find_
         response.writeHead(status).end();
         return;
       }
-      result = { content: [{ type: 'text', text: 'ok' }] };
+      result = responseData ?? { content: [{ type: 'text', text: 'ok' }] };
     } else result = {};
     response.writeHead(200, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({ jsonrpc: '2.0', id: input.id, result }), () => {
@@ -112,6 +113,9 @@ async function fixture(serverCount = 5, stateful = false, firstToolName = 'find_
       url: `http://127.0.0.1:${address.port}/mcp/${index}`
     })),
     stats: () => ({ maximum, initializeCount, listCount }),
+    reply: (result: unknown) => {
+      responseData = result;
+    },
     callCount: () => callCount,
     callAuthorizations,
     expireSession: () => {
@@ -142,6 +146,36 @@ async function refreshAfterTtl(pool: MarAgentMcpClientPool) {
 }
 
 describe('HTTP MCP catalog', () => {
+  it('keeps native MCP binary blocks out of programmatic data without changing direct or business data', async () => {
+    const f = await fixture(1);
+    const client = new LocalMcpClient({ servers: f.servers, cwd: '/fixture' });
+    const signal = new AbortController().signal;
+    const call = { name: 'mcp__records0__find_record', arguments: {} };
+    const structuredContent = { type: 'audio', data: 'ordinary' };
+    const audio = { type: 'audio', mimeType: 'audio/wav' };
+    const resource = { uri: 'file:///report.pdf', mimeType: 'application/pdf' };
+    const content = [
+      { ...audio, data: 'YWJj' },
+      { type: 'resource', resource: { ...resource, blob: 'ZGVm' } }
+    ];
+    try {
+      f.reply({ content, structuredContent });
+      await client.prepare(signal);
+      expect((await client.call(call, signal)).data).toEqual({ structuredContent, content });
+      const nested = await client.call(call, signal, {
+        sessionId: 's',
+        executionId: 'e',
+        caller: 'programmatic'
+      });
+      expect(nested.data).toEqual({
+        structuredContent,
+        content: [audio, { type: 'resource', resource }]
+      });
+    } finally {
+      await client.close();
+      await f.close();
+    }
+  });
   it('publishes and dispatches Host tools alongside a prepared HTTP client', async () => {
     const f = await fixture(1);
     const host = new LocalAgentHost({ homeDirectory: '/fixture', workspace: '/fixture' });

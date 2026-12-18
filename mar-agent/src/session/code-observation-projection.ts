@@ -1,3 +1,4 @@
+import type { ModelContentPart } from '../model/contracts.js';
 import type { ModelImage } from '../model/image.js';
 import type { CodeToolCallRecord, CodeObservation } from './code-observation-contract.js';
 export type { CodeToolCallRecord, CodeObservation } from './code-observation-contract.js';
@@ -105,18 +106,12 @@ export function observationModelParts(message: {
   content?: string;
   textBlocks?: readonly { readonly text: string }[];
   observations?: readonly CodeObservation[];
+  media?: readonly import('../model/media.js').ModelMedia[];
   images?: readonly import('../model/image.js').ModelImage[];
-}):
-  | Array<
-      | { type: 'text'; text: string }
-      | { type: 'image'; image: import('../model/image.js').ModelImage }
-    >
-  | undefined {
+}): ModelContentPart[] | undefined {
   if (message.textBlocks !== undefined || message.observations === undefined) return undefined;
-  const prefix: Array<
-    | { type: 'text'; text: string }
-    | { type: 'image'; image: import('../model/image.js').ModelImage }
-  > = [];
+  const prefix: ModelContentPart[] = [];
+  const attached = new Set(message.media?.map((m) => m.observationId));
   try {
     const parsed = JSON.parse(message.content ?? '');
     if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
@@ -143,10 +138,13 @@ export function observationModelParts(message: {
   return [
     ...prefix,
     ...message.observations.flatMap((value) => {
-      const parts: Array<
-        | { type: 'text'; text: string }
-        | { type: 'image'; image: import('../model/image.js').ModelImage }
-      > = [{ type: 'text', text: visibleObservationText(value) }];
+      const parts: ModelContentPart[] = [
+        {
+          type: 'text',
+          text: visibleObservationText(value),
+          ...(attached.has(value.id) ? { observationId: value.id } : {})
+        }
+      ];
       for (const index of observationImages(value)) {
         const image = message.images?.[index];
         if (image) parts.push({ type: 'image', image });
@@ -192,7 +190,7 @@ export function parseObservations(value: unknown): CodeObservation[] | undefined
     if (
       indices !== undefined &&
       (!Array.isArray(indices) ||
-        indices.some((i: unknown) => !Number.isSafeInteger(i) || Number(i) < 0 || Number(i) >= 5))
+        indices.some((i: unknown) => !Number.isSafeInteger(i) || Number(i) < 0))
     )
       return undefined;
   }

@@ -52,14 +52,14 @@ export class ConversationEntryStore {
     }
     const latest = filter.scope === 'latest';
     if (latest && after) {
-      conditions.push('(created_at,node_id,conversation_id) < (?,?,?)');
+      conditions.push('(last_activity_at,node_id,conversation_id) < (?,?,?)');
       values.push(after.sortAt, after.nodeId, after.conversationId);
     } else if (after !== undefined) {
       conditions.push(`(
         (pinned_at IS NULL) > ? OR
         ((pinned_at IS NULL) = ? AND (
-          (CASE WHEN pinned_at IS NULL THEN created_at ELSE pinned_at END) < ? OR
-          ((CASE WHEN pinned_at IS NULL THEN created_at ELSE pinned_at END) = ? AND (
+          (CASE WHEN pinned_at IS NULL THEN last_activity_at ELSE pinned_at END) < ? OR
+          ((CASE WHEN pinned_at IS NULL THEN last_activity_at ELSE pinned_at END) = ? AND (
             node_id < ? OR (node_id = ? AND conversation_id < ?)
           ))
         ))
@@ -79,7 +79,7 @@ export class ConversationEntryStore {
     const [rows] = await this.pool.execute<DirectoryRow[]>(
       `SELECT ${DIRECTORY_COLUMNS} FROM conversation_directory
        WHERE ${conditions.join(' AND ')}
-       ORDER BY ${latest ? 'created_at DESC' : '(pinned_at IS NULL) ASC, (CASE WHEN pinned_at IS NULL THEN created_at ELSE pinned_at END) DESC'},
+       ORDER BY ${latest ? 'last_activity_at DESC' : '(pinned_at IS NULL) ASC, (CASE WHEN pinned_at IS NULL THEN last_activity_at ELSE pinned_at END) DESC'},
          node_id DESC,conversation_id DESC
        LIMIT ?`,
       values

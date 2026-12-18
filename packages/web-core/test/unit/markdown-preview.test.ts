@@ -29,11 +29,29 @@ describe('Markdown preview', () => {
     expect(resolveMarkdownWorkspacePath('docs/guide/readme.md', '../logo.svg')).toBe(
       'docs/logo.svg'
     );
+    expect(resolveMarkdownWorkspacePath('/reports/a.md', 'image.png')).toBeUndefined();
+    expect(resolveMarkdownWorkspacePath('C:/reports/a.md', 'image.png')).toBeUndefined();
     expect(resolveMarkdownWorkspacePath('readme.md', '../secret.md')).toBeUndefined();
     expect(resolveMarkdownWorkspacePath('readme.md', 'https://example.test')).toBeUndefined();
     expect(resolveMarkdownWorkspacePath('readme.md', '/etc/passwd')).toBeUndefined();
     expect(isExternalMarkdownImageUrl('https://example.test/image.png')).toBe(true);
     expect(isExternalMarkdownImageUrl('data:image/png;base64,abc')).toBe(false);
+  });
+
+  it('Decodes Markdown URL paths once before enforcing the Workspace boundary', () => {
+    expect(resolveMarkdownWorkspacePath('docs/a.md', '图%20片.png')).toBe('docs/图 片.png');
+    expect(resolveMarkdownWorkspacePath('a.md', '%E6%96%87.md')).toBe('文.md');
+    expect(resolveMarkdownWorkspacePath('a.md', '%2520.md')).toBe('%20.md');
+    for (const path of [
+      '%2e%2e/other',
+      '%2froot',
+      '%5croot',
+      'C%3A/secret',
+      './C:/secret',
+      'bad%00name',
+      '%E0%A4'
+    ])
+      expect(resolveMarkdownWorkspacePath('a.md', path)).toBeUndefined();
   });
 
   it('Finds Chinese and formatted headings by their source line, ignoring fenced examples', () => {

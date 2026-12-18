@@ -245,7 +245,7 @@ describe('QuickJS Code Mode', () => {
         'await tools.read_value(undefined);',
         'await tools.read_value({ values: [undefined] });',
         'state.set("invalid", { omitted: undefined });',
-        'observe.image({ mimeType: "image/png", dataBase64: "iVBORw0KGgo=", omitted: undefined });'
+        'observe.result({ images: [] });'
       ])
         await expect(runner.execute(source, input)).rejects.toMatchObject({
           code: 'MAR_AGENT_TOOL_INPUT_INVALID'
@@ -405,8 +405,7 @@ describe('QuickJS Code Mode', () => {
       'A good Code Mode cell should perform meaningful computation'
     );
     expect(description).not.toMatch(/freeform|JSON input|JSON wrapper|markdown code fence/iu);
-    for (const method of ['observe.result', 'observe.text', 'observe.image'])
-      expect(description).toContain(method);
+    for (const method of ['observe.result', 'observe.text']) expect(description).toContain(method);
     expect(description).not.toContain('String.raw');
     expect(description).toContain('restricted ECMAScript context');
     expect(description).toContain('not Node.js or a browser');
@@ -442,7 +441,7 @@ describe('QuickJS Code Mode', () => {
       'deadline'
     ])
       expect(description).not.toContain(internal);
-    expect(description).not.toContain('observe.image(result.content[0])');
+    expect(description).not.toContain('observe.image');
     for (const unsupported of ['ALL_TOOLS', 'generatedImage(', 'store(', 'load('])
       expect(description).not.toContain(unsupported);
     expect(applyPatchToolDefinition.description).toContain('data.files');
@@ -822,9 +821,7 @@ HDOC_TEXT
     const legacyControls = new Set(['agent_start', 'agent_wait', 'agent_message', 'agent_cancel']);
     for (const tool of BUILTIN_TOOL_DEFINITIONS)
       expect(tool.allowedCallers, tool.name).toEqual(
-        controls.has(tool.name) ||
-          legacyControls.has(tool.name) ||
-          ['audio_read', 'video_read', 'view_video'].includes(tool.name)
+        controls.has(tool.name) || legacyControls.has(tool.name) || tool.name === 'video_read'
           ? ['direct']
           : ['direct', 'programmatic']
       );
@@ -903,6 +900,8 @@ HDOC_TEXT
     expect(programmaticNames).toEqual(
       expect.arrayContaining([
         'programmatic_only',
+        'audio_read',
+        'view_video',
         'apply_patch',
         'run_command',
         'run_command_wait',
@@ -1126,33 +1125,27 @@ HDOC_TEXT
     );
     const input = context();
     input.codeMode!.supportsImages = true;
-    const imageOnly = await runner.execute(`observe.image(${JSON.stringify(png)})`, input);
+    const observeImage = (image: unknown, ctx = input) => {
+      ctx.codeMode!.invoke = async () => ({ content: 'image', images: [image as typeof png] });
+      return runner.execute('observe.result(await tools.read_value({}));', ctx);
+    };
+    const imageOnly = await observeImage(png);
     expect(imageOnly.images).toEqual([png]);
     expect(imageOnly.observations).toMatchObject([
-      { type: 'value', format: 'image', value: '', imageIndices: [0] }
+      { type: 'tool_result', result: { imageIndices: [0] } }
     ]);
     const published = { ...png, url: 'https://example.com/image', urlExpiresAt: Date.now() + 1000 };
-    expect(
-      (await runner.execute(`observe.image(${JSON.stringify(published)})`, input)).images
-    ).toEqual([published]);
+    expect((await observeImage(published, input)).images).toEqual([published]);
     const { dataBase64: _bytes, ...urlOnly } = published;
     const identified = { ...png, resourceId: 'a'.repeat(64), byteSize: 8 };
-    expect(
-      (await runner.execute(`observe.image(${JSON.stringify(identified)})`, input)).images
-    ).toEqual([identified]);
-    expect(
-      (await runner.execute(`observe.image(${JSON.stringify(urlOnly)})`, input)).images
-    ).toEqual([urlOnly]);
+    expect((await observeImage(identified, input)).images).toEqual([identified]);
+    expect((await observeImage(urlOnly, input)).images).toEqual([urlOnly]);
     for (const image of [
       { ...urlOnly, url: 'file:///private/image.png' },
       { ...urlOnly, urlExpiresAt: 0 }
     ])
-      await expect(
-        runner.execute(`observe.image(${JSON.stringify(image)})`, input)
-      ).rejects.toBeDefined();
-    await expect(
-      runner.execute(`observe.image(${JSON.stringify(png)})`, context())
-    ).rejects.toMatchObject({
+      await expect(observeImage(image, input)).rejects.toBeDefined();
+    await expect(observeImage(png, context())).rejects.toMatchObject({
       code: 'MAR_AGENT_INPUT_CAPABILITY_UNSUPPORTED'
     });
     for (const image of [
@@ -1161,13 +1154,11 @@ HDOC_TEXT
       { ...png, dataBase64: '===' },
       { ...png, extra: 'must-not-leak' }
     ])
-      await expect(
-        runner.execute(`observe.image(${JSON.stringify(image)})`, input)
-      ).rejects.toBeDefined();
+      await expect(observeImage(image, input)).rejects.toBeDefined();
     await runner.dispose();
   });
 
-  it.each(['result', 'text', 'image', 'value'])(
+  it.each(['result', 'text'])(
     'observes seven images through %s without a fixed image-count cap',
     async (method) => {
       const { workspace } = await fixture();
@@ -1185,13 +1176,11 @@ HDOC_TEXT
         images: Array(7).fill(png)
       });
       try {
-        const code =
-          method === 'value'
-            ? `for (let index = 0; index < 7; index++) observe.image(${JSON.stringify(png)});`
-            : `observe.${method}(await tools.read_value({}));`;
-        const result = await runner.execute(code, input);
-        const imageValues = method === 'value';
-        expect(JSON.parse(result.content)).toHaveLength(imageValues ? 7 : 1);
+        const result = await runner.execute(
+          `observe.${method}(await tools.read_value({}));`,
+          input
+        );
+        expect(JSON.parse(result.content)).toHaveLength(1);
         expect(result.images).toEqual(Array(7).fill(png));
         expect(
           result.observations?.flatMap((observation) =>
@@ -1200,9 +1189,9 @@ HDOC_TEXT
               : (observation.imageIndices ?? [])
           )
         ).toEqual([0, 1, 2, 3, 4, 5, 6]);
-        expect(result.observations?.map((observation) => observation.type)).toEqual(
-          imageValues ? Array(7).fill('value') : ['tool_result']
-        );
+        expect(result.observations?.map((observation) => observation.type)).toEqual([
+          'tool_result'
+        ]);
       } finally {
         await runner.dispose();
       }
@@ -1220,6 +1209,7 @@ HDOC_TEXT
     const png = { mimeType: 'image/png', dataBase64: 'iVBORw0KGgo=' };
     const input = context();
     input.codeMode!.supportsImages = true;
+    input.codeMode!.invoke = async () => ({ content: 'image', images: [png] });
     try {
       const result = await runner.execute(
         `
@@ -1228,7 +1218,7 @@ HDOC_TEXT
         observe.text(envelope);
         observe.text(image);
         observe.text([image]);
-        observe.image(image);
+        observe.result(await tools.read_value({}));
         observe.text({ unchanged: image.dataBase64 === ${JSON.stringify(png.dataBase64)} });
       `,
         input
@@ -1237,7 +1227,7 @@ HDOC_TEXT
       const lines = observedValues(result);
       const summary = {
         mimeType: 'image/png',
-        dataBase64: '[image payload omitted; use observe.image]'
+        dataBase64: '[image payload omitted]'
       };
       expect(JSON.parse(lines[0]!)).toEqual({
         content: 'Viewed image.',
@@ -1275,7 +1265,7 @@ HDOC_TEXT
         context()
       );
       const text = observedText(result);
-      expect(text).toContain('[image payload omitted; use observe.image]');
+      expect(text).toContain('[image payload omitted]');
       expect(text).toContain('ordinary');
       expect(text).toContain('no-image-type');
       expect(text).toContain('"dataBase64":123');
@@ -1317,7 +1307,7 @@ HDOC_TEXT
           {
             type: 'image',
             mimeType: 'image/png',
-            data: '[image payload omitted; use observe.image]'
+            data: '[image payload omitted]'
           }
         ]
       });
@@ -1331,7 +1321,7 @@ HDOC_TEXT
         data: 'binary'
       });
       expect(JSON.parse(lines[6]!)).toEqual({ type: 'image', mimeType: 'image/png', data: 123 });
-      expect(JSON.parse(lines[7]!).data).toBe('[image payload omitted; use observe.image]');
+      expect(JSON.parse(lines[7]!).data).toBe('[image payload omitted]');
       expect(result.images).toBeUndefined();
       expect(result.truncated).toBe(false);
     } finally {

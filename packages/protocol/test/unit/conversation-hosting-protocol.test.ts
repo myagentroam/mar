@@ -3,6 +3,8 @@ import {
   recentRunProjectionMessageSchema,
   recentRunSchema,
   memoryReadSchema,
+  memoryPartPosition,
+  parseMemoryPart,
   conversationFileProjectionSchema,
   conversationQueueSchema,
   conversationHostingCleanupExecuteInputSchema,
@@ -25,6 +27,8 @@ import {
   conversationCreateInputSchema,
   conversationDeleteResultSchema,
   conversationDirectoryPageSchema,
+  conversationDirectoryDeleteInputSchema,
+  conversationDirectoryDeleteResultSchema,
   conversationFileDeleteInputSchema,
   conversationFileDeleteResultSchema,
   conversationFileReadInputSchema,
@@ -1286,6 +1290,30 @@ describe('conversation hosting protocol', () => {
     const query = { conversationId: file.conversationId, path: 'reports' };
     expect(conversationFilesInputSchema.parse({ ...query, extra: 1 })).toEqual(query);
     // Whitespace can distinguish siblings on disk, including in delete previews.
+    const deletion = { ...query, expectedRevision: 'rev' };
+    expect(conversationDirectoryDeleteInputSchema.parse({ ...deletion, extra: 1 })).toEqual(
+      deletion
+    );
+    for (const path of [
+      '',
+      '.',
+      '..',
+      'a/../b',
+      '/root',
+      'AGENTS.md',
+      'AGENTS.md/x',
+      'a\\b',
+      'a\0b'
+    ])
+      expect(conversationDirectoryDeleteInputSchema.safeParse({ ...deletion, path }).success).toBe(
+        false
+      );
+    expect(
+      conversationDirectoryDeleteResultSchema.parse({ deletedPath: 'reports', extra: 1 })
+    ).toEqual({ deletedPath: 'reports' });
+    expect(conversationDirectoryDeleteResultSchema.safeParse({ deletedPath: '' }).success).toBe(
+      false
+    );
     const siblings = ['reports', 'reports '];
     expect(conversationFilesSchema.parse({ files: [], directories: siblings }).directories).toEqual(
       siblings
@@ -1435,4 +1463,18 @@ it('keeps legacy Work snapshots and hosted targets distinct and strips unknown f
     { ...hosted, status: 'FAILED', pendingAttention: 'BOTH' }
   ])
     expect(recentRunProjectionMessageSchema.safeParse({ kind: 'UPDATE', run }).success).toBe(false);
+});
+
+it('keeps colon-bearing admission and evidence IDs distinct in memory continuations', () => {
+  expect(parseMemoryPart(memoryPartPosition(24000, 'rec:2', 'client:1'))).toEqual({
+    offset: 24000,
+    recordId: 'rec:2',
+    clientId: 'client:1'
+  });
+  expect(parseMemoryPart('#part:24000:rec:2')).toEqual({
+    offset: 24000,
+    recordId: 'rec:2',
+    clientId: undefined
+  });
+  expect(parseMemoryPart('#start:client:1')).toBeUndefined();
 });

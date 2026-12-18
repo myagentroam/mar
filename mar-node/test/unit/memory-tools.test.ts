@@ -1,3 +1,4 @@
+import { parseMemoryPart } from '@myagentroam/protocol';
 import { expect, it } from 'vitest';
 import {
   readMemoryPage,
@@ -139,19 +140,68 @@ it('treats a client ID resembling a start marker as an exclusive boundary', asyn
   expect(page.messages.map((m) => m.text)).toEqual(['new']);
 });
 
+const answer = (sequence: number, text: string) =>
+  ({
+    kind: 'event',
+    sequence,
+    historyRecordId: 'rec:' + sequence,
+    event: {
+      type: 'message.completed',
+      phase: 'final_answer',
+      timestamp: new Date(0).toISOString(),
+      text
+    }
+  }) as AgentSessionHistoryEntry;
+
+it.each([1, 2])('recovers every new input after rollback on answer page %i', async (pages) => {
+  const request = { kind: 'learn' as const, conversationId: 'c' };
+  const follows = (id: string, anchor: string) => Number(id.slice(1)) > Number(anchor.slice(1));
+  let position = '#start:c3';
+  const old = [user(1, 'retained'), answer(2, 'previous answer')];
+  for (let i = 0; i < pages; i++) {
+    const page = await readMemoryPage(
+      async () => ({ entries: [...old, user(3, 'question'), answer(4, 'x'.repeat(25000))] }),
+      { ...request, position, upper: 'c3' },
+      follows
+    );
+    expect(page.messages[0]?.text.length).toBe(i ? 24000 : 8);
+    position = page.position;
+  }
+  const page = await readMemoryPage(
+    async (cursor) =>
+      cursor
+        ? { entries: [...old, user(5, 'Use English comments')] }
+        : { entries: [user(6, 'Check the file'), user(7, 'later')], nextCursor: 'older' },
+    { ...request, position, upper: 'c6' },
+    follows
+  );
+  expect(page.messages.map((m) => m.text)).toEqual(['Use English comments', 'Check the file']);
+  expect(page.position).toBe('c6');
+});
+
+it('restarts a long replacement at zero even when no older input survives', async () => {
+  const request = { kind: 'learn' as const, conversationId: 'c' };
+  const first = await readMemoryPage(async () => ({ entries: [user(1, 'x'.repeat(25000))] }), {
+    ...request,
+    position: '#start:c1',
+    upper: 'c1'
+  });
+  const replacement = 'y'.repeat(25000);
+  const read = async () => ({ entries: [user(2, replacement), user(3, 'tail')] });
+  const next = (position: string) =>
+    readMemoryPage(
+      read,
+      { ...request, position, upper: 'c3' },
+      (id, anchor) => Number(id.slice(1)) > Number(anchor.slice(1))
+    );
+  const page = await next(first.position);
+  expect(page.messages.map((m) => m.text.length)).toEqual([24000]);
+  const last = await next(page.position);
+  expect(last.messages.map((m) => m.text)).toEqual([replacement.slice(24000), 'tail']);
+  expect(last.position).toBe('c3');
+});
+
 it('finishes a trailing answer across pages without replaying the previous answer', async () => {
-  const answer = (sequence: number, text: string) =>
-    ({
-      kind: 'event',
-      sequence,
-      historyRecordId: 'rec:' + sequence,
-      event: {
-        type: 'message.completed',
-        phase: 'final_answer',
-        timestamp: new Date(0).toISOString(),
-        text
-      }
-    }) as AgentSessionHistoryEntry;
   const read = async () => ({
     entries: [user(1, 'first'), answer(2, 'x'.repeat(25000)), user(3, 'second')]
   });
@@ -210,4 +260,34 @@ it('checks the user bound on an older SDK page before returning an answer contin
   await expect(readMemoryPage(read, { ...request, upper: 'missing' })).rejects.toThrow(
     'CONVERSATION_MEMORY_BOUNDARY_UNAVAILABLE'
   );
+});
+
+it('keeps the actual answer owner when an attachment-only input has no text', async () => {
+  const request = { kind: 'learn' as const, conversationId: 'c' };
+  const retained = [user(1, 'old'), user(2, 'already processed')];
+  const first = await readMemoryPage(
+    async () => ({ entries: [...retained, user(3, ''), answer(4, 'x'.repeat(25000))] }),
+    { ...request, position: '#start:c1', upper: 'c3' }
+  );
+  expect(parseMemoryPart(first.position)?.clientId).toBe('c3');
+  const page = await readMemoryPage(
+    async () => ({ entries: [...retained, user(5, 'first'), user(6, 'second')] }),
+    { ...request, position: first.position, upper: 'c6' },
+    (id, start) => Number(id.slice(1)) > Number(start.slice(1))
+  );
+  expect(page.messages.map((m) => m.text)).toEqual(['first', 'second']);
+});
+
+it('upgrades a legacy split answer when its user is still available', async () => {
+  const request = { kind: 'learn' as const, conversationId: 'c' };
+  const first = await readMemoryPage(
+    async () => ({ entries: [user(1, 'question'), answer(2, 'x'.repeat(49000))] }),
+    { ...request, position: '#part:24000:rec:2', upper: 'c1' }
+  );
+  const page = await readMemoryPage(
+    async () => ({ entries: [user(3, 'first'), user(4, 'second')] }),
+    { ...request, position: first.position, upper: 'c4' },
+    (id, start) => Number(id.slice(1)) > Number(start.slice(1))
+  );
+  expect(page.messages.map((m) => m.text)).toEqual(['first', 'second']);
 });

@@ -131,7 +131,12 @@ const audio = resource.extend({
 const position = z.number().int().nonnegative().optional();
 const storedMedia = z.array(
   z.discriminatedUnion('type', [
-    z.strictObject({ type: z.literal('audio'), position, audio }),
+    z.strictObject({
+      type: z.literal('audio'),
+      position,
+      observationId: z.string().uuid().optional(),
+      audio
+    }),
     z.strictObject({
       type: z.literal('video_reference'),
       position,
@@ -148,6 +153,7 @@ const storedMedia = z.array(
     }),
     z.strictObject({
       type: z.literal('video_segment'),
+      observationId: z.string().uuid().optional(),
       position,
       startSeconds: seconds,
       endSeconds: z.number().positive(),

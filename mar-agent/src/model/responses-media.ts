@@ -1,4 +1,4 @@
-import type { ModelMedia, MediaBytes } from './media.js';
+import { mediaLabel, type ModelMedia, type MediaBytes } from './media.js';
 import type { ModelMessage } from './contracts.js';
 import { record } from './sse.js';
 import { AgentError } from '../error.js';
@@ -52,7 +52,15 @@ function dataUrl(part: MediaBytes) {
 }
 export function mediaParts(items: readonly ModelMedia[], images: unknown[] = []) {
   const parts = [...images];
-  for (const m of items) {
+  for (const [index, m] of items.entries()) {
+    if (m.observationId && (m.type === 'audio' || m.type === 'video_segment')) {
+      if (m.audio)
+        parts.push(
+          { type: 'input_text', text: mediaLabel(index) },
+          { type: 'input_audio', audio_url: dataUrl(m.audio) }
+        );
+      continue;
+    }
     const part =
       m.type === 'audio'
         ? { type: 'input_audio', audio_url: dataUrl(m.audio) }

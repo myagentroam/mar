@@ -29,7 +29,7 @@ import {
 } from 'vue';
 import type { Session, Workspace } from '../../model/workbench.js';
 import type { WorkbenchSurfaceView } from '../workbench-contract.js';
-import { errorMessage, conversationTitle } from '../../util/workbench-presentation.js';
+import { errorMessage } from '../../util/workbench-presentation.js';
 import WorkspaceFileWorkbench from '../workspace/WorkspaceFileWorkbench.vue';
 import WorkspaceGitChanges from '../workspace/WorkspaceGitChanges.vue';
 import WorkspaceGitHistory from '../workspace/WorkspaceGitHistory.vue';
@@ -216,19 +216,40 @@ const workStartupBlocked = computed(
     props.page.selection.workspaceStartupStatus === 'failed'
 );
 const sidebarExpanded = computed(() => {
-  const { layout, application, conversation } = props.page;
+  const { layout, application } = props.page;
   if (!layout.mobileViewport) return !layout.sidebarCollapsed;
-  if (application.view === 'conversations') return conversation.conversationMobileHistoryOpen;
+
   if (application.view === 'automations') return layout.mobileUtilityPanel === 'automations';
   return layout.mobileSidebarOpen && layout.mobileUtilityPanel === undefined;
 });
-function toggleMobileFiles(): void {
-  props.page.layout.closeMobileSidebar();
-  const conversation = props.page.conversation;
-  conversation.closeConversationMobileHistory();
-  conversation.conversationMobileFilesOpen = !conversation.conversationMobileFilesOpen;
+const workView = computed(
+  () => props.page.application.view === 'nodes' || props.page.application.view === 'conversations'
+);
+const directoryOpen = computed(
+  () =>
+    workView.value &&
+    props.page.selection.strip.directory === 'conversations' &&
+    sidebarExpanded.value
+);
+// Keep the directory mounted across Work tabs, without mounting a second Watch owner.
+const showTabs = computed(
+  () =>
+    workView.value && (!workStartupBlocked.value || props.page.application.view === 'conversations')
+);
+const chatMounted = ref(false);
+watch(
+  () => directoryOpen.value || props.page.application.view === 'conversations',
+  (open) => {
+    if (open) chatMounted.value = true;
+  },
+  { immediate: true }
+);
+function conversationRunning(node: string, id: string) {
+  return (
+    canShowWorkspaceTabMarkers(node) &&
+    props.page.conversation.conversationWorkspace.conversationRunning(node, id)
+  );
 }
-
 function toggleSidebar(): void {
   const { layout, application } = props.page;
   if (layout.mobileViewport) application.selectNavigation(application.view);
@@ -579,16 +600,6 @@ watch(
   closeCollaboration
 );
 onBeforeUnmount(closeCollaboration);
-const conversationHeader = computed(() => {
-  const workspace = props.page.conversation.conversationWorkspace;
-  const nodeId = workspace.selectedNodeId.value;
-  const id = workspace.selectedConversationId.value;
-  return (
-    workspace.snapshot.value?.conversation ??
-    (nodeId && id ? workspace.findConversation(nodeId, id) : undefined)
-  );
-});
-
 function openWorkspaceSessionCleanupDialog(): void {
   const nodeId = props.page.selection.workspaceTarget?.nodeId;
   const workspace = props.page.resources.selectedWorkspace;
@@ -663,40 +674,25 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       </slot>
     </template>
     <WorkbenchHeader
-      v-if="
-        !page.layout.mobileViewport ||
-        page.application.view !== 'nodes' ||
-        (!workStartupBlocked && page.selection.workspaceTarget === undefined)
-      "
+      v-if="!page.layout.mobileViewport || !showTabs || !page.selection.strip.tabs.length"
       :mobile-viewport="page.layout.mobileViewport"
       :view="page.application.view"
       :schedule-section="schedules?.section"
       :schedule-session-scoped="schedules?.session !== undefined"
       :sidebar-collapsed="!sidebarExpanded"
-      :workspace-startup-blocked="workStartupBlocked"
       :settings-section="page.application.settingsSection"
       :management-section="page.application.managementSection"
       :settings-items="page.application.settingsItems"
       :management-items="page.application.managementItems"
-      :conversation-title="
-        conversationHeader === undefined
-          ? translate('conversations.temporaryTitle')
-          : conversationTitle(conversationHeader)
-      "
-      :mobile-files-open="page.conversation.conversationMobileFilesOpen"
-      @toggle-mobile-files="toggleMobileFiles"
       @toggle-sidebar="toggleSidebar"
     >
-      <template
-        v-if="
-          page.application.view === 'nodes' && !page.layout.mobileViewport && !workStartupBlocked
-        "
-        #workspace-tabs
-      >
+      <template v-if="showTabs && !page.layout.mobileViewport" #workspace-tabs>
         <WorkspaceTabs
           placement="header"
-          :tabs="page.selection.workspaceTabs"
-          :active-tab-id="page.selection.activeWorkspaceTabId"
+          :tabs="page.selection.strip.tabs"
+          :conversation-unread="page.notifications.conversationUnreadKind"
+          :conversation-running="conversationRunning"
+          :active-tab-id="page.selection.strip.activeId"
           :empty-label="
             page.resources.workspaceHost === undefined
               ? translate('workspaceTabs.newTab')
@@ -708,13 +704,34 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           :direct-description="page.resources.workspaceDirectDescription"
           :run-activity="workspaceTabRunActivity"
           :unread-kind="workspaceTabUnreadKind"
-          @activate="page.selection.activateWorkspaceTab"
-          @close="page.selection.closeWorkspaceTab"
-          @reorder="page.selection.moveWorkspaceTab"
-          @pin="page.selection.pinWorkspaceTab"
+          @activate="page.selection.strip.activate"
+          @close="page.selection.strip.close"
+          @reorder="page.selection.strip.move"
+          @pin="page.selection.strip.pin"
         />
       </template>
     </WorkbenchHeader>
+    <WorkspaceTabs
+      v-if="showTabs && page.layout.mobileViewport && page.selection.strip.tabs.length"
+      placement="body"
+      :tabs="page.selection.strip.tabs"
+      :conversation-unread="page.notifications.conversationUnreadKind"
+      :conversation-running="conversationRunning"
+      :active-tab-id="page.selection.strip.activeId"
+      :node-label="page.selection.workspaceTabNodeLabel"
+      :direct-available="page.resources.workspaceDirectAvailable"
+      :direct-description="page.resources.workspaceDirectDescription"
+      :run-activity="workspaceTabRunActivity"
+      :unread-kind="workspaceTabUnreadKind"
+      @activate="page.selection.strip.activate"
+      @close="page.selection.strip.close"
+      @reorder="page.selection.strip.move"
+      @pin="page.selection.strip.pin"
+    >
+      <template #leading>
+        <WorkbenchSidebarToggle :expanded="sidebarExpanded" @toggle="toggleSidebar" />
+      </template>
+    </WorkspaceTabs>
     <AutomationsPanel
       v-if="schedules !== undefined"
       :key="JSON.stringify([page.identity.admin.userId, schedules.session?.scope])"
@@ -782,25 +799,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           page.application.view === 'nodes' && page.selection.workspaceTarget !== undefined
         "
       >
-        <WorkspaceTabs
-          v-if="page.layout.mobileViewport"
-          placement="body"
-          :tabs="page.selection.workspaceTabs"
-          :active-tab-id="page.selection.activeWorkspaceTabId"
-          :node-label="page.selection.workspaceTabNodeLabel"
-          :direct-available="page.resources.workspaceDirectAvailable"
-          :direct-description="page.resources.workspaceDirectDescription"
-          :run-activity="workspaceTabRunActivity"
-          :unread-kind="workspaceTabUnreadKind"
-          @activate="page.selection.activateWorkspaceTab"
-          @close="page.selection.closeWorkspaceTab"
-          @reorder="page.selection.moveWorkspaceTab"
-          @pin="page.selection.pinWorkspaceTab"
-        >
-          <template #leading>
-            <WorkbenchSidebarToggle :expanded="sidebarExpanded" @toggle="toggleSidebar" />
-          </template>
-        </WorkspaceTabs>
         <section
           v-if="
             !workspaceOffline &&
@@ -1318,17 +1316,20 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       </Teleport>
     </section>
     <ConversationWorkspacePage
-      v-if="page.application.view === 'conversations'"
+      v-if="chatMounted"
+      :active="page.application.view === 'conversations'"
+      :directory-open="directoryOpen"
+      :strip="page.selection.strip"
+      :aside-width="page.aside.asideWidth"
+      @resize-aside="page.layout.setPanelWidth('compact', $event)"
       :connected="page.application.liveConnected"
       :workspace="page.conversation.conversationWorkspace"
       :automation-owner="page.identity.admin.userId"
       :automation-invalidation="page.application.scheduleInvalidation"
       :request="page.identity.request"
       :mobile-viewport="page.layout.mobileViewport"
-      :mobile-history-open="page.conversation.conversationMobileHistoryOpen"
+      :mobile-history-open="page.layout.mobileSidebarOpen && directoryOpen"
       v-model:mobile-files-open="page.conversation.conversationMobileFilesOpen"
-      :sidebar-collapsed="page.layout.sidebarCollapsed"
-      @resize-sidebar="page.layout.setPanelWidth('sidebar', $event)"
       @schedule="
         ({ nodeId, id, title }) =>
           page.identity.admin.userId !== undefined &&
@@ -1343,11 +1344,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       "
       :select-conversation="page.conversation.selectConversation"
       :restoring-route="page.conversation.restoringConversationRoute"
-      :clear-conversation="page.conversation.clearConversation"
       :conversation-unread-kind="page.notifications.conversationUnreadKind"
-      @close-mobile-history="page.conversation.closeConversationMobileHistory"
+      @close-mobile-history="page.layout.closeMobileSidebar"
     />
-    <template v-else-if="page.application.view === 'settings'">
+    <template v-if="page.application.view === 'settings'">
       <BrowserSettings
         v-if="page.application.settingsSection === 'browser'"
         :user-id="page.identity.admin.userId"

@@ -739,7 +739,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       .toBe(1);
     await expect
       .poll(() => readJson(adminContext, '/api/memory'), { timeout: 45_000, intervals: [1000] })
-      .toMatchObject({ summary: 'Hosted memory fixture', revision: 1 });
+      .toMatchObject({ summary: '工作与协作：\n- Hosted memory fixture', revision: 1 });
     expect(await readJson(member.context, '/api/memory')).toMatchObject({
       summary: '',
       revision: 0
@@ -747,7 +747,11 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     const [memoryUsage] = await memoryPool.execute<mysql.RowDataPacket[]>(
       "SELECT user_id FROM model_usage_records WHERE purpose='memory'"
     );
-    expect(memoryUsage.map((row) => Number(row['user_id']))).toEqual([adminUserId, adminUserId]);
+    expect(memoryUsage.map((row) => Number(row['user_id']))).toEqual([
+      adminUserId,
+      adminUserId,
+      adminUserId
+    ]);
     const requestsBeforeImageCopy = modelRequests.length;
 
     await sendMessage(
@@ -815,12 +819,34 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       listUrl + '?path=paged&cursor=' + encodeURIComponent(firstPage.nextCursor!)
     );
     expect(lastPage.files).toHaveLength(1);
+    const emptyRoot = join(folder, 'empty');
+    await mkdir(emptyRoot);
+    await Promise.all(Array.from({ length: 101 }, (_, i) => mkdir(join(emptyRoot, String(i)))));
+    const branchUrl = listUrl + '?path=paged%2Fempty&view=branch';
+    const preview = await readJson<ConversationFiles>(admin.context, branchUrl);
+    expect(preview.files).toEqual([]);
+    expect(preview.directories).toHaveLength(100);
+    expect(preview.nextCursor).toBeTruthy();
+    const tail = await readJson<ConversationFiles>(
+      admin.context,
+      branchUrl + '&cursor=' + encodeURIComponent(preview.nextCursor!)
+    );
+    expect(tail.files).toEqual([]);
+    expect(tail.directories).toHaveLength(1);
+    expect(tail.nextCursor).toBeUndefined();
     const exact = await readJson<ConversationFiles>(
       admin.context,
       listUrl + '?path=paged%2F12.txt&view=lookup'
     );
     expect(exact.files.map((f) => f.relativePath)).toEqual(['paged/12.txt']);
-    await rm(folder, { recursive: true });
+    const deletedFolder = await writeJson<{ deletedPath: string }>(
+      admin,
+      'DELETE',
+      `/api/nodes/${nodeId}/conversations/${adminConversation.id}/directories`,
+      { path: 'paged', expectedRevision: rootPage.directoryRevision }
+    );
+    expect(deletedFolder).toEqual({ deletedPath: 'paged' });
+    await expect(readFile(join(folder, '12.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
     await readJson<ConversationFiles>(admin.context, listUrl + '?path=&refresh=1');
     const projectedImageResponse = await admin.context.get(
       `/api/nodes/${nodeId}/conversations/${adminConversation.id}/files/${projectedImage.id}/content`

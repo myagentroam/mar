@@ -88,6 +88,7 @@ async function openDraft(
     failWatch?: boolean;
     createGate?: Promise<void>;
     uploadGate?: Promise<void>;
+    messageGate?: Promise<void>;
     failFirstCreate?: boolean;
     beforeSend?: () => Promise<void>;
   } = {}
@@ -177,6 +178,7 @@ async function openDraft(
     } else if (path.endsWith('/complete')) {
       await json(route, upload(true));
     } else if (path.endsWith('/messages')) {
+      await options.messageGate;
       await json(route, {
         conversation: created.conversation,
         run: { id: 'first-run', status: 'RUNNING', startedAt: 2, completedAt: null }
@@ -217,7 +219,7 @@ async function openDraft(
   });
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await page.getByRole('radio', { name: '对话', exact: true }).check();
   await page.locator('.conversation-ungrouped-group .conversation-section-add').click();
   const composer = page.locator('.conversation-create-panel .composer');
   await composer.locator('textarea').fill('Original first message');
@@ -242,6 +244,118 @@ async function openDraft(
     messages: () => requests.filter((request) => request.path.endsWith('/messages')),
     writes: () => requests.filter((request) => !request.path.endsWith('/watch'))
   };
+}
+
+test('A background first send promotes only its original tab without stealing selection', async ({
+  page
+}) => {
+  const pending = gate();
+  const f = await openDraft(page, { messageGate: pending.promise });
+  const selected = page.getByRole('tab', { name: 'Existing history' });
+  try {
+    await expect.poll(() => f.messages().length).toBe(1);
+    await page.getByRole('button', { name: 'Existing history', exact: true }).click();
+    await expect(selected).toHaveAttribute('aria-selected', 'true');
+    await page.locator('.conversation-main textarea').first().fill('New text');
+  } finally {
+    pending.release();
+  }
+  await expect(page.locator('[data-tab-id=chat]')).toHaveCount(0);
+  await expect(page.locator('.workspace-tab').first()).toHaveAttribute(
+    'data-tab-id',
+    'chat/node-1/created'
+  );
+  await expect(selected).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.conversation-main textarea').first()).toHaveValue('New text');
+});
+
+test('A background first send cannot replace a newly reopened draft after close', async ({
+  page
+}) => {
+  const pending = gate();
+  const f = await openDraft(page, { messageGate: pending.promise });
+  const draft = page.locator('[data-tab-id=chat]');
+  try {
+    await expect.poll(() => f.messages().length).toBe(1);
+    await page.getByRole('button', { name: 'Existing history', exact: true }).click();
+    await draft.hover();
+    await draft.locator('.tab-close').click();
+    await expect(draft).toHaveCount(0);
+    await page.locator('.conversation-ungrouped-group .conversation-section-add').click();
+    await expect(draft.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+  } finally {
+    pending.release();
+  }
+  await expect(page.locator('.conversation-create-panel textarea')).toHaveValue('');
+  await expect(draft.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-tab-id="chat/node-1/created"]')).toHaveCount(0);
+  expect(f.messages()).toHaveLength(1);
+});
+
+test('Reopening the current draft during upload preserves the first-send Watch', async ({
+  page
+}) => {
+  const pending = gate();
+  const f = await openDraft(page, { uploadGate: pending.promise });
+  try {
+    await expect.poll(() => f.uploadedBytes().length).toBeGreaterThan(0);
+    await page.locator('[data-tab-id=chat] [role=tab]').click();
+    await page.locator('.conversation-ungrouped-group .conversation-section-add').click();
+  } finally {
+    pending.release();
+  }
+  await expect.poll(() => f.messages().length).toBe(1);
+  await expect(page.locator('[data-tab-id=chat]')).toHaveCount(0);
+  await expect(page.locator('[data-type=chat]')).toHaveCount(1);
+  expect(f.requests.filter(({ path }) => path.endsWith('/watch'))).toHaveLength(1);
+});
+
+for (const [name, stale] of [
+  ['a removed Workspace', { id: 'gone:removed', nodeId: 'gone', workspaceId: 'removed' }],
+  [
+    'a deleted chat',
+    { id: 'chat/node-1/gone', nodeId: 'node-1', conversationId: 'gone', pinned: true }
+  ]
+] as const) {
+  test(`Closing a draft skips ${name} and selects the surviving chat`, async ({ page }) => {
+    await page.addInitScript(
+      (tab) =>
+        localStorage.setItem(
+          'mar.account.v1.1.mar.workbench.tabs.v1',
+          JSON.stringify([
+            {
+              id: 'chat/node-1/history',
+              nodeId: 'node-1',
+              conversationId: 'history',
+              label: 'Existing history',
+              lastActiveAt: 1
+            },
+            { ...tab, label: 'Removed', lastActiveAt: 2 }
+          ])
+        ),
+      stale
+    );
+    const pending = gate();
+    const f = await openDraft(page, { createGate: pending.promise });
+    await page.route('**/conversations/gone/watch', (route) =>
+      json(route, { error: 'CONVERSATION_NOT_FOUND' }, 404)
+    );
+    const removed = page.locator(`[data-tab-id="${stale.id}"]`);
+    const survivor = page.getByRole('tab', { name: 'Existing history' });
+    try {
+      await expect.poll(() => f.writes().length).toBe(1);
+      await expect(removed).toBeVisible();
+      await page.locator('[data-tab-id=chat] .tab-close').click();
+      await expect(removed).toHaveCount(0);
+      await expect(survivor).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      pending.release();
+    }
+    await expect(page.locator('.mar-message')).toContainText('草稿已保留');
+    await expect(survivor).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.workspace-tab')).toHaveCount(1);
+    expect(f.messages()).toHaveLength(0);
+  });
 }
 
 test('Hosted Composer send uses the conversation activity fill', async ({ page }) => {
@@ -415,7 +529,7 @@ for (const stage of ['create', 'upload'] as const) {
     expect(f.messages()[0]!.body['reasoningEffort']).toBe('low');
   });
 
-  test(`Hosted first send does not cancel submitted writes or change routes after unmount at the ${stage} gate`, async ({
+  test(`Hosted first send does not cancel submitted writes or change routes after closing Chat at the ${stage} gate`, async ({
     page
   }) => {
     const pending = gate();
@@ -430,12 +544,11 @@ for (const stage of ['create', 'upload'] as const) {
           : f.writes().some((request) => request.path.endsWith('/conversations'))
       )
       .toBe(true);
-    await page.getByRole('button', { name: '工作', exact: true }).click();
-    await expect(page.locator('.conversation-workspace')).toHaveCount(0);
+    await page.locator('[data-tab-id=chat] .tab-close').click();
+    await expect(page.locator('.conversation-workspace')).toBeHidden();
     const route = page.url();
     pending.release();
-    await expect(page.locator('.mar-message')).toContainText('已提交的创建或上传不会撤销');
-    await expect(page.locator('.mar-message')).not.toContainText('草稿已保留');
+    await expect(page.locator('.mar-message')).toContainText('草稿已保留');
     expect(page.url()).toBe(route);
     expect(f.messages()).toHaveLength(0);
     expect(f.requests.some((request) => request.path.endsWith('/cancel'))).toBe(false);

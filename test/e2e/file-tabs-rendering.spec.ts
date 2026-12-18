@@ -260,7 +260,7 @@ test('HTML preview waits for a pending save without handing off the editor', asy
     }
     await page.getByRole('button', { name: 'Reload' }).click();
     await expect(
-      page.frameLocator('iframe[title="index.html"]').getByText('Recovered')
+      page.frameLocator('iframe[title="index.html"]').frameLocator('iframe').getByText('Recovered')
     ).toBeVisible();
     await expect(failure).toHaveCount(0);
     expect(grants).toBe(2);
@@ -365,7 +365,10 @@ for (const width of [1280, 390]) {
       await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
       // Unload protection belongs to the page controller and is covered by its composition tests.
       await expect(
-        page.frameLocator('iframe[title="index.html"]').getByText('saved disk')
+        page
+          .frameLocator('iframe[title="index.html"]')
+          .frameLocator('iframe')
+          .getByText('saved disk')
       ).toBeVisible();
       expect(
         await page
@@ -1935,6 +1938,10 @@ for (const [member, path, source, token] of [
       );
       await page.locator('#open-navigation-path').click();
       const frame = page.locator('.workspace-file-page-frame:visible');
+      if (path.endsWith('.md')) {
+        await expect(frame.getByRole('link', { name: 'guide', exact: true })).toBeVisible();
+        await frame.getByRole('button', { name: 'Edit file', exact: true }).click();
+      }
       const line = frame.locator('.cm-line').filter({ hasText: token });
       await expect(line.first()).toBeVisible();
       if (path.endsWith('.md')) {
@@ -2125,6 +2132,7 @@ test('long UTF-8 source lines submit one bounded window that still contains the 
     );
     await page.locator('#open-navigation-path').click();
     const frame = page.locator('.workspace-file-page-frame:visible');
+    await frame.getByRole('button', { name: 'Edit file', exact: true }).click();
     const line = frame.locator('.cm-line').filter({ hasText: '[guide](./target.txt)' });
     await expect(line).toBeVisible();
     const linkPoint = await navigationPoint(line, './target.txt');

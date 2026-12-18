@@ -401,6 +401,19 @@ describe('Personal conversation directory', () => {
     expect(directory.loadedConversations.value).toEqual([]);
     expect(directory.findConversation('n', 'late')).toBeUndefined();
   });
+  it('invalidates an activity cursor without locally sorting the displayed prefix', async () => {
+    const { request, directory } = fixture();
+    const b = { ...item, id: 'b' };
+    request.mockResolvedValueOnce({ items: [item, b], nextCursor: 'old' });
+    await directory.loadDirectoryPage(group);
+    const updated = { ...b, lastActivityAt: 7, directoryVersion: 2 };
+    directory.upsertDirectoryItem(updated);
+    expect(directory.directoryItems(group).map((row) => row.id)).toEqual(['c', 'b']);
+    expect(directory.getRange(group)).toMatchObject({ stale: true, nextCursor: null });
+    request.mockResolvedValueOnce({ items: [updated, item], nextCursor: 'new' });
+    await directory.loadDirectoryPage(group);
+    expect(directory.directoryItems(group).map((row) => row.id)).toEqual(['b', 'c']);
+  });
   it('keeps Server order on activity and title updates, and fences requests at logout', async () => {
     const { request, directory } = fixture();
     request.mockResolvedValueOnce({ items: [item, { ...item, id: 'b' }], nextCursor: 'next' });

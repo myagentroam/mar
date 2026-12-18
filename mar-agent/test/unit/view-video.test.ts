@@ -1,3 +1,5 @@
+import { ExtensionRequestBridge } from '../../src/extensions/model-request.js';
+import { projectModelRequest } from '../../src/sdk/model-input-projection.js';
 import { executeCapturedTool } from '../../src/tools/runtime.js';
 import { it, expect, vi } from 'vitest';
 import { ExecutionMedia, viewVideo, viewVideoWithAudio } from '../../src/tools/local/media.js';
@@ -124,3 +126,128 @@ it('samples the requested modalities and replays timestamped images without nati
   expect(plain.messages[1]?.media?.[0]).not.toHaveProperty('audio');
   expect(result.media?.[0]).toHaveProperty('audio');
 });
+
+it('keeps later cell samples aligned when replay omits an earlier recording and strips a soundtrack', async () => {
+  const observations = ['first', 'second'].map((id) => ({
+    id,
+    type: 'tool_result' as const,
+    source: { callId: id, toolName: id === 'first' ? 'audio_read' : 'view_video', input: {} },
+    outcome: 'completed' as const,
+    result: { content: id }
+  }));
+  const messages = [
+    {
+      role: 'tool' as const,
+      name: 'run_code_wait',
+      callId: 'batch',
+      content: '[]',
+      observations,
+      media: [
+        { type: 'audio' as const, audio, observationId: 'first' },
+        {
+          type: 'video_segment' as const,
+          startSeconds: 3,
+          endSeconds: 4,
+          frames: [frame],
+          audio,
+          observationId: 'second'
+        }
+      ]
+    }
+  ];
+  const projection = new ResourceInputProjection(
+    false,
+    { readResource: async () => undefined },
+    's',
+    messages,
+    { localVideo: true, video: false, audio: false }
+  );
+  const prepared = await projection.prepare({ messages, tools: [], system: '' });
+  const wire = JSON.stringify(
+    anthropicMessages([
+      {
+        role: 'tool_call',
+        name: 'run_code_wait',
+        callId: 'batch',
+        arguments: { cellId: 'c_123456789012' },
+        content: ''
+      },
+      ...projectModelRequest(prepared).messages
+    ])
+  );
+  expect(wire).toMatch(/Audio omitted.*second.*Sample at 3.5s.*YWJj/);
+  expect(wire).not.toContain('ZGVm');
+  expect(messages[0]!.media[1]).toHaveProperty('audio');
+  const edited = {
+    ...messages[0]!,
+    images: [{ mimeType: 'image/png', resourceId: 'a'.repeat(64) }],
+    content: 'edited',
+    textBlocks: [{ text: 'edited', cache: true as const }]
+  };
+  const replay = await projection.prepare({ messages: [edited], tools: [], system: '' });
+  const result = replay.messages[0]!;
+  expect(result.content).toMatch(/^edited\nAudio omitted/);
+  expect(result.textBlocks?.map((block) => block.text).join('')).toBe(result.content);
+  expect(result.content).toContain('Image unavailable');
+  expect(result.content).not.toContain('second');
+});
+
+it.each([false, true])(
+  'preserves Code Mode samples when middleware edits text (blocks: %s)',
+  (blocks) => {
+    const pair = { name: 'run_code', callId: 'batch' };
+    const bridge = new ExtensionRequestBridge('test', {
+      system: '',
+      tools: [],
+      messages: [
+        { ...pair, role: 'tool_call', arguments: 'sample()', content: '' },
+        {
+          ...pair,
+          role: 'tool',
+          content: 'private original',
+          images: [{ mimeType: 'image/png', dataBase64: 'cG5n' }],
+          media: [
+            {
+              type: 'video_segment',
+              observationId: 'clip',
+              startSeconds: 3,
+              endSeconds: 4,
+              frames: [frame]
+            },
+            {
+              type: 'video_segment',
+              observationId: 'next',
+              startSeconds: 5,
+              endSeconds: 6,
+              frames: [{ ...frame, timestampSeconds: 5.5, dataBase64: 'eHl6' }]
+            }
+          ]
+        }
+      ]
+    });
+    const edited = bridge.lower({
+      ...bridge.view,
+      messages: bridge.view.messages.map((m) =>
+        m.role !== 'tool'
+          ? m
+          : {
+              ...m,
+              content: 'edited',
+              ...(blocks ? { textBlocks: [{ text: 'edited', cache: true as const }] } : {})
+            }
+      )
+    });
+    const messages = projectModelRequest(edited).messages;
+    const anthropic = JSON.stringify(anthropicMessages(messages));
+    for (const wire of [
+      anthropic,
+      JSON.stringify(openAiInput(messages, undefined, 'test', false))
+    ]) {
+      expect(wire).not.toContain('private original');
+      expect(wire).toMatch(
+        /edited.*cG5n.*Media 1:.*Sample at 3.5s.*YWJj.*Media 2:.*Sample at 5.5s.*eHl6/
+      );
+    }
+    if (blocks) expect(anthropic).toContain('cache_control');
+  }
+);

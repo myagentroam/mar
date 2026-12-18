@@ -608,13 +608,14 @@ export class ExecutionLoop<TScope = unknown> {
       result.call.name === 'tool_search' && !result.failed
         ? result.output.toolSearchTools
         : undefined;
+    const media = result.failed ? result.media : result.output.media;
     const message: ModelMessage = {
       role: 'tool',
       callId: result.call.callId,
       name: result.call.name,
       isError: result.failed,
       content: result.content,
-      ...(!result.failed && result.output.media ? { media: result.output.media } : {}),
+      ...(media ? { media } : {}),
       ...(result.calls ? { calls: result.calls } : {}),
       ...(result.observations ? { observations: result.observations } : {}),
       ...(toolSearchTools === undefined ? {} : { toolSearchTools }),

@@ -57,6 +57,7 @@ import {
   highlightCodeLines,
   type FilePreviewKind
 } from '../../util/file-preview.js';
+import { createRenderedFileFind } from './rendered-file-find.js';
 import { fileSizeLabel } from '../../util/file-presentation.js';
 import type { EditorSymbol, FileNavigationRequest } from '@myagentroam/code-editor/navigation';
 import type { WorkspaceNavigationNotice } from '../../model/workspace-navigation.js';
@@ -124,7 +125,7 @@ const props = withDefaults(
     readonly downloading: boolean;
     readonly targetLine: number | undefined;
     readonly targetColumn?: number | undefined;
-    readonly markdown?: boolean;
+    readonly externalMarkdown?: boolean;
     readonly html?: boolean;
     readonly renderMarkdown?: boolean;
     readonly markdownResourceUrl?: (path: string) => string;
@@ -497,7 +498,10 @@ const codeEditorEnabled = computed(
 const fallbackTextEnabled = computed(
   () => !props.loadError && props.kind === 'text' && !codeEditorEnabled.value
 );
+const previewBody = ref<HTMLElement>();
+
 const fallbackFindMatches = computed(() => {
+  if (markdownPreview.value) return renderedMatches.value;
   const query = fallbackFindQuery.value;
   if (query.length === 0) return [];
   const expression = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
@@ -520,12 +524,24 @@ const canWrite = computed(
     props.saveFile !== undefined &&
     revision.value !== undefined
 );
-const editing = ref(canWrite.value && editorPreference.mode.value === 'edit');
+function startInEditor(): boolean {
+  return (
+    canWrite.value &&
+    editorPreference.mode.value === 'edit' &&
+    !(props.renderMarkdown && props.targetLine !== undefined)
+  );
+}
+const editing = ref(startInEditor());
 const saving = ref(false);
+// A source location is a navigation intent, not a persistent change to the user's edit preference.
+const sourceLocation = ref(props.targetLine !== undefined);
+watch([() => props.targetLine, () => props.targetColumn], ([line]) => {
+  sourceLocation.value = line !== undefined;
+});
 const markdownPreview = computed(() => {
   const resourceUrl = props.markdownResourceUrl;
   if (
-    props.markdown !== true ||
+    sourceLocation.value ||
     props.renderMarkdown !== true ||
     resourceUrl === undefined ||
     editing.value ||
@@ -534,6 +550,12 @@ const markdownPreview = computed(() => {
     return undefined;
   return { resourceUrl };
 });
+const renderedMatches = createRenderedFileFind(
+  () =>
+    markdownPreview.value && fallbackFindOpen.value && props.active ? previewBody.value : undefined,
+  fallbackFindQuery,
+  fallbackFindIndex
+);
 const reloadCommandEnabled = computed(
   () => props.active !== false && props.loading !== true && !saving.value
 );
@@ -572,7 +594,7 @@ function restoreEditorTabState(file: FileContent): void {
     editorContent.value = file.content;
     savedContent.value = file.content;
     revision.value = file.revision;
-    editing.value = canWrite.value && editorPreference.mode.value === 'edit';
+    editing.value = startInEditor();
     return;
   }
   editorContent.value = state.content;
@@ -591,7 +613,7 @@ watch([() => props.file, () => props.editorIdentity], ([file]) => {
     editorContent.value = file.content;
     savedContent.value = file.content;
     revision.value = file.revision;
-    editing.value = canWrite.value && editorPreference.mode.value === 'edit';
+    editing.value = startInEditor();
   }
 });
 watch(
@@ -650,6 +672,10 @@ function navigationPreviewHtml(target: NavigationTarget): string | undefined {
   if (target.preview === undefined) return undefined;
   return highlightCodeLines(target.preview, target.path)[0] ?? target.preview;
 }
+watch(markdownPreview, () => {
+  fallbackFindOpen.value = false;
+  symbolsOpen.value = false;
+});
 const selectedSymbolIndex = ref(0);
 const dirty = computed(() => editorContent.value !== savedContent.value);
 const pwaApplication = inject(PWA_APPLICATION_SERVICE_KEY, undefined);
@@ -665,7 +691,7 @@ const visibleSymbols = computed(() => {
 const previewPinchZoom = createMobilePreviewPinchZoom();
 const compactMarkdown = ref(false);
 watch(
-  () => props.markdown && !props.renderMarkdown && previewRoot.value?.root,
+  () => props.externalMarkdown && previewRoot.value?.root,
   (root, _, cleanup) => {
     compactMarkdown.value = false;
     if (!root || typeof ResizeObserver === 'undefined') return;
@@ -729,9 +755,29 @@ function cursorPosition(): { readonly line: number; readonly column: number } | 
   return { line: parts.length, column: (parts.at(-1)?.length ?? 0) + 1 };
 }
 
+// Navigation history can supply a position without changing targetLine. The async editor
+// must first replace the rendered document; keep only the latest jump for this page.
+let pendingJump: { line: number; column: number | undefined; moveFocus: boolean } | undefined;
+watch(
+  codeEditor,
+  (editor) => {
+    if (!editor || !pendingJump) return;
+    const { line, column, moveFocus } = pendingJump;
+    pendingJump = undefined;
+    editor.scrollToLine(line, column, moveFocus);
+  },
+  { flush: 'post' }
+);
+watch([() => props.active, () => props.file.path, () => props.editorIdentity, editing], () => {
+  pendingJump = undefined;
+});
+
 function navigateTo(line: number, column?: number, moveFocus = true): void {
+  // A repeated jump may target the same line after the user switched back to reading.
+  if (markdownPreview.value) sourceLocation.value = true;
   if (codeEditorEnabled.value) {
-    codeEditor.value?.scrollToLine(line, column, moveFocus);
+    if (codeEditor.value) codeEditor.value.scrollToLine(line, column, moveFocus);
+    else if (props.renderMarkdown) pendingJump = { line, column, moveFocus };
     return;
   }
   const textarea = fallbackTextArea.value;
@@ -744,11 +790,11 @@ function navigateTo(line: number, column?: number, moveFocus = true): void {
 }
 
 function openFind(): boolean {
-  if (codeEditorEnabled.value && codeEditor.value !== undefined) {
+  if (codeEditorEnabled.value && codeEditor.value) {
     codeEditor.value.openFind();
     return true;
   }
-  if (!fallbackTextEnabled.value) return false;
+  if (!fallbackTextEnabled.value && !markdownPreview.value) return false;
   fallbackFindOpen.value = true;
   void nextTick(() => fallbackFindBar.value?.focus());
   return true;
@@ -773,18 +819,20 @@ function moveFallbackFind(direction: -1 | 1): void {
 function selectFallbackFindMatch(): void {
   const match = fallbackFindMatches.value[fallbackFindIndex.value];
   const textArea = fallbackTextArea.value;
-  if (match === undefined || textArea === undefined) return;
+  if (match === undefined || textArea === undefined || !('from' in match)) return;
   textArea.focus();
   textArea.setSelectionRange(match.from, match.to);
 }
 
 function closeFallbackFind(): void {
   fallbackFindOpen.value = false;
-  fallbackTextArea.value?.focus();
+  if (markdownPreview.value) focus();
+  else fallbackTextArea.value?.focus();
 }
 
 function toggleEdit(): 'CHANGED' | 'UNAVAILABLE' {
   if (!codeEditorEnabled.value || !canWrite.value) return 'UNAVAILABLE';
+  sourceLocation.value = false;
   editing.value = !editing.value;
   return 'CHANGED';
 }
@@ -821,7 +869,7 @@ const fileShortcuts: readonly ConsoleShortcutBinding[] = [
     keys: workspaceKeys.preview,
     when: (event) =>
       editableFileActive() &&
-      (props.markdown === true || props.html === true) &&
+      (props.externalMarkdown === true || props.html === true) &&
       // Preserve paste in find/replace fields, without changing the source editor's command.
       (event.target === fallbackTextArea.value ||
         !(event.target instanceof Element && event.target.matches('input, textarea'))),
@@ -861,7 +909,7 @@ const fileShortcuts: readonly ConsoleShortcutBinding[] = [
     scope: 'file-preview',
     owner: shortcutOwner,
     keys: fileKeys.symbols,
-    when: editableFileActive,
+    when: () => editableFileActive() && !markdownPreview.value,
     execute: () => {
       if (symbolsOpen.value) closeSymbols();
       else void openSymbols();
@@ -1245,6 +1293,7 @@ defineExpose({
         <MarButton
           class="file-toolbar-control"
           v-tooltip="shortcutTooltip(translate('fileEditor.symbols'), fileKeys.symbols)"
+          v-if="!markdownPreview"
           data-file-symbol-toggle
           text
           :aria-label="translate('fileEditor.symbols')"
@@ -1264,7 +1313,7 @@ defineExpose({
           text
           :aria-label="editing ? translate('fileEditor.readOnly') : translate('fileEditor.edit')"
           :icon="editing ? 'lock' : 'edit'"
-          @click="editing = !editing"
+          @click="toggleEdit"
           >{{
             translate(editing ? 'filePreviewDialog.tools.readOnly' : 'filePreviewDialog.tools.edit')
           }}</MarButton
@@ -1302,10 +1351,17 @@ defineExpose({
           >{{ translate('filePreviewDialog.tools.preview') }}</MarButton
         >
       </template>
-      <template v-if="markdown && !renderMarkdown">
+      <template v-if="externalMarkdown">
         <MarButton
           class="file-toolbar-control"
-          v-tooltip="shortcutTooltip(translate('markdownPreview.open'), workspaceKeys.preview)"
+          v-tooltip="
+            [
+              shortcutTooltip(translate('markdownPreview.open'), workspaceKeys.preview),
+              dirty ? translate('htmlPreview.savedVersion') : undefined
+            ]
+              .filter(Boolean)
+              .join('\n')
+          "
           text
           :aria-label="translate('markdownPreview.open')"
           icon="view"
@@ -1326,7 +1382,7 @@ defineExpose({
         @click="emit('download')"
         >{{ translate('filePreviewDialog.tools.download') }}</MarButton
       >
-      <MarDropdown v-if="markdown && !renderMarkdown" placement="bottom-end">
+      <MarDropdown v-if="externalMarkdown" placement="bottom-end">
         <MarButton
           class="file-toolbar-control"
           text
@@ -1393,7 +1449,7 @@ defineExpose({
         v-if="canWrite"
         circle
         :aria-label="editing ? translate('fileEditor.readOnly') : translate('fileEditor.edit')"
-        @click="editing = !editing"
+        @click="toggleEdit"
         ><MarIcon name="lock" v-if="editing" /> <MarIcon name="edit" v-else
       /></MarButton>
       <MarButton
@@ -1409,7 +1465,7 @@ defineExpose({
     </template>
     <template #mobile-menu>
       <MarDropdownItem
-        v-if="codeEditorEnabled"
+        v-if="codeEditorEnabled && !markdownPreview"
         data-file-symbol-toggle
         icon="queue"
         @click="symbolsOpen ? closeSymbols() : openSymbols()"
@@ -1420,9 +1476,10 @@ defineExpose({
         {{ translate('htmlPreview.open') }}
         <template v-if="dirty"> · {{ translate('htmlPreview.savedVersion') }} </template>
       </MarDropdownItem>
-      <template v-if="markdown && !renderMarkdown">
+      <template v-if="externalMarkdown">
         <MarDropdownItem icon="view" @click="emit('open-markdown-preview')">
           {{ translate('markdownPreview.open') }}
+          <template v-if="dirty"> · {{ translate('htmlPreview.savedVersion') }}</template>
         </MarDropdownItem>
         <MarDropdownItem icon="settings" @click="openSettings">
           {{ translate('markdownPreview.settings') }}
@@ -1600,7 +1657,7 @@ defineExpose({
       </template>
     </div>
     <InlineFindBar
-      v-if="fallbackFindOpen && fallbackTextEnabled"
+      v-if="fallbackFindOpen && (fallbackTextEnabled || markdownPreview)"
       ref="fallbackFindBar"
       v-model="fallbackFindQuery"
       :current="fallbackFindNumber"
@@ -1611,6 +1668,7 @@ defineExpose({
       @close="closeFallbackFind"
     />
     <main
+      ref="previewBody"
       class="mar-file-preview-content"
       :class="{
         'file-preview-content-code': codeEditorEnabled && !markdownPreview,
@@ -1733,6 +1791,12 @@ defineExpose({
 <style scoped>
 .file-preview-size {
   font-variant-numeric: tabular-nums;
+}
+
+:global(::highlight(mar-file-find)) {
+  background-color: var(--mar-color-warning-bg);
+  color: var(--mar-color-warning-text);
+  text-decoration: underline;
 }
 
 .mar-file-preview-content {

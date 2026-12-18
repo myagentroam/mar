@@ -475,13 +475,14 @@ describe('restricted Code Mode engine', () => {
       }
     });
 
-    it.each(['result', 'text', 'image'])(
+    it.each(['result', 'text'])(
       'retains original results through %s and releases the grown heap',
       async (method) => {
         const observations: string[] = [];
         const result = await executeFull(
           `
           const before = await tools.echo({ before: true });
+          if ('image' in observe) throw Error('Unexpected image helper');
           observe.${method}(before);
           ${allocate}
           observe.text(items.length);

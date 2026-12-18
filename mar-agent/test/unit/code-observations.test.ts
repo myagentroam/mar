@@ -193,20 +193,17 @@ describe('structured Code Mode observations', () => {
     expect(tiny).toEqual({ observations: [], truncated: true });
   });
 
-  it.each(['result', 'text', 'image'])(
-    'observes whole original results through %s',
-    async (method) => {
-      const result = await run(`observe.${method}(await tools.read_value({}));`, async () => ({
-        content: 'native',
-        data: { hidden: 'programmatic' }
-      }));
-      expect(result.observations?.[0]).toMatchObject({
-        type: 'tool_result',
-        result: { content: 'native' }
-      });
-      expect(result.content).not.toContain('programmatic');
-    }
-  );
+  it.each(['result', 'text'])('observes whole original results through %s', async (method) => {
+    const result = await run(`observe.${method}(await tools.read_value({}));`, async () => ({
+      content: 'native',
+      data: { hidden: 'programmatic' }
+    }));
+    expect(result.observations?.[0]).toMatchObject({
+      type: 'tool_result',
+      result: { content: 'native' }
+    });
+    expect(result.content).not.toContain('programmatic');
+  });
 
   it('rejects copies through result and does not call getters while checking identity', async () => {
     await expect(
@@ -234,7 +231,7 @@ describe('structured Code Mode observations', () => {
       for(const fake of [new Proxy(r,{}), Object.create(r), {operationId:'1'}]) {
         try {observe.result(fake)} catch(e){observe.text(e.code)}
       }
-      r.content='fake'; observe.image(r); observe.result(r);
+      r.content='fake'; observe.text(r); observe.result(r);
     `,
       async () => ({ content: 'real' })
     );
@@ -264,4 +261,21 @@ describe('structured Code Mode observations', () => {
       expect(result.truncated).toBe(true);
     }
   );
+});
+
+it('charges repeated observations even though the guest never receives the recording', async () => {
+  const audio = {
+    mimeType: 'audio/mp4',
+    resourceId: 'b'.repeat(64),
+    durationSeconds: 400,
+    channels: 1,
+    sampleRate: 24000,
+    byteSize: 128
+  };
+  await expect(
+    run(
+      `const r=await tools.read_value({}); if ('media' in r) throw Error('unexpected guest media'); for(let i=0;i<3;i++)observe.result(r);`,
+      async () => ({ content: 'recording', media: [{ type: 'audio', audio }] })
+    )
+  ).rejects.toMatchObject({ code: 'MAR_AGENT_INLINE_MEDIA_LIMIT' });
 });

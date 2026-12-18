@@ -153,6 +153,8 @@ export class MemoryStore {
         'INSERT INTO conversation_memory (user_id,revision,summary) VALUES (?,?,?) ON DUPLICATE KEY UPDATE revision=VALUES(revision),summary=VALUES(summary)',
         [user, revision, this.#cipher.seal(user, 'summary', next)]
       );
+      // The write may have waited on MySQL past the task deadline. Roll back before COMMIT.
+      signal.throwIfAborted();
       return { personalEnabled: true, summary: next, revision };
     });
   }

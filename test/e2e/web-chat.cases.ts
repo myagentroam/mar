@@ -1,3 +1,4 @@
+import { previewFiles } from './support/conversation-preview.js';
 import { selectMobileMode } from './support/mobile-mode.js';
 import { NodeStreamMux } from '../../packages/protocol/src/node-stream-mux.js';
 import { encodeNodeRelayHandshake } from '../../packages/protocol/src/node-stream-wire.js';
@@ -110,12 +111,10 @@ for (const destination of ['conversations', 'settings'] as const) {
       .fill('Late draft Watch admission');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect.poll(() => started).toBe(true);
-    await page
-      .getByRole('button', {
-        name: destination === 'conversations' ? '对话' : '设置',
-        exact: true
-      })
-      .click();
+    if (destination === 'conversations') {
+      await page.locator('.work-directory-switch').getByRole('radio', { name: '对话' }).check();
+      await page.locator('.history-open').first().click();
+    } else await page.getByRole('button', { name: '设置', exact: true }).click();
     if (destination === 'conversations') {
       await expect(page.locator('.conversation-timeline-scroll')).toBeVisible();
       await expect
@@ -136,7 +135,9 @@ for (const destination of ['conversations', 'settings'] as const) {
       .toBe(created.id);
     expect(ordinaryWatches).toHaveLength(0);
     expect(conversationWatches).toEqual(hostedBefore);
-    await page.getByRole('button', { name: '工作', exact: true }).click();
+    if (destination === 'conversations')
+      await page.locator('.workspace-tab[data-tab-id=\"node-1:workspace-1\"] [role=tab]').click();
+    else await page.getByRole('button', { name: '工作', exact: true }).click();
     await page.locator('.workspace-grid > .conversation-panel .conversation-title-button').click();
     await page
       .locator('.conversation-title-menu:visible')
@@ -368,7 +369,12 @@ for (const lateOutcome of ['snapshot', 'failure'] as const) {
     };
     const secondSnapshot = { ...snapshot, conversation: second, turns: [], files: [] };
     await page.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
-      json(route, makeConversationDirectoryPage([conversation, second]))
+      json(
+        route,
+        makeConversationDirectoryPage(
+          route.request().url().includes('scope=latest') ? [conversation] : [conversation, second]
+        )
+      )
     );
     await page.route('**/api/conversation-templates', (route) =>
       json(route, { templates: [snapshot.template] })
@@ -419,9 +425,8 @@ for (const lateOutcome of ['snapshot', 'failure'] as const) {
       await fulfillMockConversationWatch(page, route, second.id, secondSnapshot);
     });
     try {
-      await page.goto('/console');
+      await page.goto('/console?view=conversations');
       await page.getByRole('button', { name: '进入控制台' }).click();
-      await page.getByRole('button', { name: '对话', exact: true }).click();
       const history = page.getByRole('region', { name: '对话历史列表' });
       const rowA = history.getByRole('button', { name: conversation.title, exact: true });
       const rowB = history.getByRole('button', { name: second.title, exact: true });
@@ -529,8 +534,9 @@ test('Conversation menus require a text selection on desktop and touch devices',
       await target.keyboard.press('Escape');
     };
     await verifyMessage('.conversation-panel');
-    if (mobileLayout) await selectMobileMode(target, '对话');
-    else await target.getByRole('button', { name: '对话', exact: true }).click();
+    if (mobileLayout) await selectMobileMode(target, '工作');
+    await target.locator('.work-directory-switch').getByRole('radio', { name: '对话' }).check();
+    await target.locator('.history-open').first().click();
     await verifyMessage('.conversation-workspace');
     if (!mobileLayout) {
       await target.setViewportSize({ width: 390, height: 844 });
@@ -597,9 +603,8 @@ test('Hosted assistant replies keep Workspace session references as Markdown cod
     fulfillMockConversationWatch(page, route, conversation.id, conversationSnapshot)
   );
 
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
 
   const hosted = page.locator('.conversation-timeline-scroll');
   await expect(hosted.locator('pre code')).toContainText(JSON.stringify(reference));
@@ -710,9 +715,8 @@ test('Returning to a selected conversation reconciles only its unread notificati
     }));
     return json(route, {});
   });
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
   await expect(page.locator('.conversation-timeline-scroll')).toBeVisible();
   await page.getByRole('button', { name: '设置', exact: true }).click();
   expect(reads).toEqual([]);
@@ -737,7 +741,8 @@ test('Returning to a selected conversation reconciles only its unread notificati
   await expect(center.locator('.activity-entry-count')).toHaveText('2');
   await center.click();
   const beforeReturn = reads.length;
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await page.locator('[data-type=chat] [role=tab]').click();
   await expect(page.locator('.conversation-timeline-scroll')).toBeVisible();
   await expect(center.locator('.activity-entry-count')).toHaveText('1');
   expect(reads.slice(beforeReturn)).toEqual([
@@ -785,9 +790,8 @@ test('Hosted queue restores paused items and saves edits before immediate execut
     commands.push(route.request().postDataJSON());
     await json(route, { accepted: true });
   });
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
   await expect(page.locator('.composer-queue-paused')).toBeVisible();
   const first = page.locator('[data-queue-item-id="first"]');
   await expect(first).not.toContainText('GitLab');
@@ -861,9 +865,8 @@ test('Hosted process activity stops on disconnect and resumes after synchronizat
   await page.route(/\/api\/nodes\/node-1\/conversations\/conversation-1\/watch$/, (route) =>
     fulfillMockConversationWatch(page, route, conversation.id, activeSnapshot)
   );
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
   const indicator = page.locator('.process-activity-indicator');
   const composerStatus = page.locator('.composer-working');
   await expect(indicator).toBeVisible();
@@ -966,9 +969,8 @@ test('Conversation cards share visual hierarchy across themes and viewport sizes
   await page.route(/\/api\/nodes\/node-1\/conversations\/conversation-1\/watch$/, (route) =>
     fulfillMockConversationWatch(page, route, conversation.id, visualSnapshot)
   );
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
   const newChat = page.locator('.conversation-ungrouped-group .conversation-section-add');
   await expect(newChat).toBeVisible();
   await expect(newChat).not.toHaveClass(/\bmar-ui-button--primary\b/);
@@ -994,7 +996,7 @@ test('Conversation cards share visual hierarchy across themes and viewport sizes
   await expect(messageCopy).toHaveAttribute('aria-label', /复制.*消息/u, { timeout: 2000 });
   await page.setViewportSize({ width: 390, height: 844 });
   await verifyConversationThemes(page, testInfo, 'hosted-mobile');
-  await selectMobileMode(page, '对话');
+  await selectMobileMode(page, '工作');
   await expect(newChat).toBeVisible();
   await expect(newChat).toHaveCSS(
     'height',
@@ -1003,10 +1005,10 @@ test('Conversation cards share visual hierarchy across themes and viewport sizes
   await page.evaluate(() => localStorage.setItem('mar.locale.v2', 'en-US'));
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
-  await expect(page.getByTestId('workbench-brand').getByRole('button')).toHaveText('Chat');
+  await expect(page.getByTestId('workbench-brand').getByRole('button')).toHaveText('Work');
   await verifyConversationThemes(page, testInfo, 'hosted-mobile-en');
   await page.locator('.brand-menu-trigger').click();
-  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText('Chat');
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText('Work');
   await page.screenshot({ path: testInfo.outputPath('chat-menu.png'), animations: 'disabled' });
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 320, height: 720 });
@@ -1106,9 +1108,8 @@ test('Conversation entry aligns compact controls across languages and viewport s
       else await json(route, {});
     }
   );
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
 
   for (const locale of ['zh-CN', 'en-US']) {
     await page.evaluate((value) => localStorage.setItem('mar.locale.v2', value), locale);
@@ -1120,7 +1121,7 @@ test('Conversation entry aligns compact controls across languages and viewport s
     const sendButton = page.locator('.conversation-send-button');
     await expect(templateControl).toBeVisible();
     await expect(templateControl).toContainText(snapshot.template.name);
-    await expect(modelControl).toContainText('Model One');
+    await expect(modelControl).toContainText(locale === 'zh-CN' ? 'Model One' : 'Model Two');
     await expect(modelControl).toBeEnabled();
     await expect(sendButton).toBeDisabled();
     await expect(page.locator('.create-conversation-button')).toHaveCount(0);
@@ -1136,8 +1137,8 @@ test('Conversation entry aligns compact controls across languages and viewport s
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       if (width < 768) {
-        await expect(page.locator('.conversation-history')).toHaveCSS('visibility', 'hidden');
-        await expect(page.locator('.conversation-files')).toHaveCSS('visibility', 'hidden');
+        await expect(page.locator('.conversation-history')).toBeHidden();
+        await expect(page.locator('.conversation-files')).toBeHidden();
       }
       const [templateBox, modelBox, sendBox, composerBox, mainBox] = await Promise.all([
         templateControl.boundingBox(),
@@ -1189,6 +1190,26 @@ test('Conversation entry aligns compact controls across languages and viewport s
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.locator('.conversation-create-panel textarea').fill('First message');
   await page.locator('.conversation-send-button').click();
+  await expect.poll(() => messageBodies.length).toBe(1);
+  await emitMockConversationEvent(page, {
+    conversationId: createdSnapshot.conversation.id,
+    kind: 'runtime',
+    runtimeEvent: {
+      kind: 'ITEM',
+      executionId: 'run-created',
+      turnId: 'turn-created',
+      sequence: 4,
+      createdAt: 4,
+      payload: {
+        item: {
+          itemId: 'message-created',
+          kind: 'user_message',
+          status: 'COMPLETED',
+          payload: { text: messageBodies[0]!.prompt, delivery: 'ACCEPTED' }
+        }
+      }
+    }
+  });
   await expect(page.getByText('First message', { exact: true })).toBeVisible();
   await expect(page.locator('.files-drop-target')).toBeVisible();
   await expect(page.locator('.files-draft-empty')).toHaveCount(0);
@@ -1282,9 +1303,8 @@ async function checkHostedReplyImages(page: Page, paged: boolean) {
     return route.abort();
   });
 
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
   const markdown = page.locator('.agent-markdown').filter({ hasText: 'Private chart' });
   await expect(markdown).toContainText('Output chart');
   await expect(markdown).toContainText('Private chart');
@@ -1389,9 +1409,8 @@ test('Hosted file deletion preserves files published by Watch before the HTTP re
       await json(route, { deletedFileId: target.id, files: [existing] });
     }
   );
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
   const files = page.locator('.conversation-files');
   const targetButton = files.getByRole('button', { name: /^result\.txt/u });
   const addedButton = files.getByRole('button', { name: /^watch-added\.txt/u });
@@ -1834,22 +1853,21 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     await json(route, { deletedConversationId: conversation.id });
   });
 
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
 
-  await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
+  await expect(page.getByRole('radio', { name: '对话' })).toBeChecked();
   await expect(
     page.locator('.conversation-history .history-list').getByText('新建对话', { exact: true })
   ).toBeVisible();
   const workbenchHeader = page.locator('.workbench-header');
-  const breadcrumb = workbenchHeader.locator('.breadcrumb');
+  const breadcrumb = workbenchHeader.locator('[data-type=chat].active');
   await expect(breadcrumb).toContainText('对话');
   await expect(breadcrumb).toContainText('审查发布变更');
   await expect(workbenchHeader.locator('.conversation-heading')).toHaveCount(0);
   await expect(workbenchHeader.locator('.conversation-heading-subtitle')).toHaveCount(0);
-  const historyHeader = page.locator('.history-header');
-  const filesHeader = page.locator('.files-header');
+  const historyHeader = page.locator('.work-directory-switch');
+  const filesHeader = page.locator('#conversation-aside .workbench-aside-header');
   const historySearch = page.locator('.history-search-row');
   const historyCreateButton = page
     .locator('.conversation-ungrouped-group > header')
@@ -1867,7 +1885,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     workbenchHeader.boundingBox(),
     breadcrumb.boundingBox(),
     historyHeader.boundingBox(),
-    historyHeader.getByRole('heading', { name: '对话', exact: true }).boundingBox(),
+    historyHeader.getByRole('radio', { name: '对话', exact: true }).boundingBox(),
     historySearch.boundingBox(),
     page.locator('.conversation-project-directory-heading').boundingBox(),
     page.locator('.workbench').boundingBox(),
@@ -1876,8 +1894,8 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   expect(breadcrumbBox?.x ?? 0).toBeGreaterThan(
     (headerToggleBox?.x ?? 0) + (headerToggleBox?.width ?? 0)
   );
-  expect(breadcrumbBox?.height).toBeLessThanOrEqual(24);
-  expect(historyHeaderBox!.height).toBeCloseTo(44, 1);
+  expect(breadcrumbBox!.height).toBeLessThanOrEqual(headerBox!.height);
+  expect(historyHeaderBox!.height).toBeGreaterThanOrEqual(24);
   expect(headerBox?.height).toBeCloseTo(
     await workbenchHeader.evaluate(() =>
       parseFloat(
@@ -1886,7 +1904,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     ),
     0
   );
-  expect(historyHeaderBox?.y).toBeCloseTo(workbenchBox?.y ?? 0, 0);
+  expect(historyHeaderBox!.y).toBeCloseTo(workbenchBox!.y + 10, 0);
   const historyBox = (await page.locator('.conversation-history').boundingBox())!;
   expect(historyBox.y + historyBox.height).toBeCloseTo(
     (workbenchBox?.y ?? 0) + (workbenchBox?.height ?? 0),
@@ -1898,14 +1916,14 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     (historyHeaderBox?.height ?? 0) -
     ((historyTitleBox?.y ?? 0) + (historyTitleBox?.height ?? 0));
   expect(Math.abs(historyTitleTopSpace - historyTitleBottomSpace)).toBeLessThanOrEqual(1);
-  expect(historySearchBox!.y - (historyHeaderBox!.y + historyHeaderBox!.height)).toBeCloseTo(6, 1);
+  expect(historySearchBox!.y - (historyHeaderBox!.y + historyHeaderBox!.height)).toBeCloseTo(8, 1);
   const controlsBox = (await page.locator('.history-controls').boundingBox())!;
   expect(
     controlsBox.y + controlsBox.height - historySearchBox!.y - historySearchBox!.height
-  ).toBeCloseTo(3, 0);
+  ).toBeCloseTo(0, 0);
   expect(projectHeaderBox!.y - (controlsBox.y + controlsBox.height)).toBeCloseTo(8, 0);
-  expect((historyTitleBox?.x ?? 0) - (historyHeaderBox?.x ?? 0)).toBeCloseTo(12, 0);
-  await expect(historyHeader).toHaveClass(/mar-sidebar-heading.*session-heading.*history-header/);
+  expect(historyTitleBox!.width).toBeCloseTo(historyHeaderBox!.width / 2, -1);
+  await expect(historyHeader.getByRole('radio')).toHaveCount(2);
   const chatsToggle = page.locator('.conversation-ungrouped-toggle');
   const centerY = async (button: typeof historyCreateButton) =>
     button.evaluate((el) => {
@@ -1913,9 +1931,9 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       return box.top + box.height / 2;
     });
   expect(await centerY(historyCreateButton)).toBeCloseTo(await centerY(chatsToggle), 0);
-  await expect(page.locator('.history-controls')).toHaveCSS('padding-top', '0px');
+  await expect(page.locator('.history-controls')).toHaveCSS('padding-top', '8px');
   await expect(historyHeader).toHaveCSS('border-bottom-width', '0px');
-  await expect(filesHeader).toHaveCSS('height', '44px');
+  await expect(filesHeader.getByRole('tab', { name: '相关文件' })).toBeVisible();
   await expect(
     filesHeader.getByRole('button', { name: '刷新文件' }).locator('[data-mar-icon="refresh"]')
   ).toBeVisible();
@@ -1932,11 +1950,11 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       const brand = box('.workbench-brand');
       const rail = box('.activity-rail');
       const workbench = box('.workbench');
-      const history = box('.conversation-history');
+      const history = box('.mar-workbench-sidebar');
       const main = box('.conversation-main');
       const files = box('.conversation-files');
       const toggle = box('.workbench-tree-toggle');
-      const currentBreadcrumb = box('.workbench-header .breadcrumb');
+      const currentBreadcrumb = box('[data-type=chat].active');
       return {
         brandWidth: brand.width,
         railWidth: rail.width,
@@ -1993,7 +2011,9 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       historyWidth: expandedHostedLayout.historyWidth,
       workbenchLeft: expandedHostedLayout.workbenchLeft
     });
-  await expect(page.locator('#conversation-pane-conversation .conversation-header')).toHaveCount(0);
+  await expect(
+    page.locator('#conversation-pane-conversation .conversation-title-button')
+  ).toBeVisible();
   const history = page.getByRole('region', { name: '对话历史列表' });
   const historyRows = [
     history.getByRole('button', { name: conversation.title, exact: true }),
@@ -2056,8 +2076,10 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await historyRefresh.hover();
   await expect(historyRefresh).toHaveCSS('color', utilityHoverColor);
   await page.mouse.move(600, 5);
-  await page.keyboard.press('Tab');
   await historyRefresh.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(historyRefresh).toBeFocused();
   await expect(historyRefresh).toHaveCSS('color', utilityHoverColor);
   const selectedHistoryRow = historyRows[0];
   await expect(selectedHistoryRow).toHaveAttribute('aria-current', 'page');
@@ -2536,9 +2558,10 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await page.setViewportSize({ width: 390, height: 844 });
   await page.mouse.move(389, 843);
   await expect(page.getByRole('alert')).toHaveCount(0);
+  const mobileStrip = page.locator('.workspace-tab-strip-body');
   const [mobileHeaderBox, mobileBreadcrumbBox] = await Promise.all([
-    workbenchHeader.boundingBox(),
-    breadcrumb.boundingBox()
+    mobileStrip.boundingBox(),
+    mobileStrip.locator('[data-type=chat].active').boundingBox()
   ]);
   const hostedMobileHeaderHeight = mobileHeaderBox?.height;
   const mobileComposer = page.locator('textarea.composer-input');
@@ -2546,23 +2569,18 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   expect(
     await mobileComposer.evaluate((field) => getComputedStyle(field, '::placeholder').fontSize)
   ).toBe('14px');
-  const hostedMobileBreadcrumbInset = (mobileBreadcrumbBox?.x ?? 0) - (mobileHeaderBox?.x ?? 0);
-  await expect(workbenchHeader.locator('.workbench-tree-toggle')).toHaveAttribute(
+  expect(mobileBreadcrumbBox!.height).toBeLessThanOrEqual(hostedMobileHeaderHeight!);
+  await expect(mobileStrip.locator('.workbench-tree-toggle')).toHaveAttribute(
     'aria-expanded',
     'false'
   );
   await selectMobileMode(page, '设置');
   await expect(page.locator('.workspace-tree')).toBeVisible();
-  const settingsMobileHeader = await workbenchHeader.boundingBox();
-  const settingsMobileBreadcrumb = await workbenchHeader.locator('.breadcrumb').boundingBox();
-  expect(hostedMobileHeaderHeight).toBe(settingsMobileHeader?.height);
-  expect(hostedMobileBreadcrumbInset).toBeCloseTo(
-    (settingsMobileBreadcrumb?.x ?? 0) - (settingsMobileHeader?.x ?? 0),
-    0
-  );
-  await selectMobileMode(page, '对话');
+  await expect(workbenchHeader.locator('.breadcrumb')).toBeVisible();
+  await selectMobileMode(page, '工作');
   await expect(history).toBeHidden();
-  await selectMobileMode(page, '对话');
+  await mobileStrip.locator('[data-type=chat] [role=tab]').click();
+  await selectMobileMode(page, '工作');
   await expect(history).toBeVisible();
   await expect(page.locator('.history-refresh-button')).toBeEnabled();
   await expect(history).toBeVisible();
@@ -2572,6 +2590,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(standardDrawer).toBeHidden();
   await selectMobileMode(page, '工作');
   await expect(standardDrawer).toBeVisible();
+  await page.getByRole('radio', { name: '工作区', exact: true }).check();
   await standardDrawer.evaluate(async (element) => {
     await Promise.all(element.getAnimations().map((animation) => animation.finished));
   });
@@ -2601,16 +2620,17 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
       backgroundColor: style.backgroundColor
     };
   });
-  await selectMobileMode(page, '对话');
+  await selectMobileMode(page, '工作');
   await expect(history).toBeHidden();
-  await selectMobileMode(page, '对话');
+  await selectMobileMode(page, '工作');
+  await page.getByRole('radio', { name: '对话', exact: true }).check();
   await expect(history).toBeVisible();
-  const chatDrawer = page.locator('#conversation-pane-history');
+  const chatDrawer = page.locator('.workspace-tree');
   await chatDrawer.evaluate(async (element) => {
     await Promise.all(element.getAnimations().map((animation) => animation.finished));
   });
   await expect(chatDrawer).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
-  const hostedScrim = page.locator('.conversation-scrim');
+  const hostedScrim = page.locator('.sidebar-scrim');
   await expect(hostedScrim).toBeVisible();
   const hostedDrawerStyle = await chatDrawer.evaluate((element) => {
     const style = getComputedStyle(element);
@@ -2687,31 +2707,11 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     )
     .toBeLessThanOrEqual(28);
   await expect(history).toBeHidden();
-  const closedMobileHistoryLayout = await page.evaluate(() => {
-    const workspace = document.querySelector<HTMLElement>('.conversation-workspace');
-    const main = document.querySelector<HTMLElement>('.conversation-main');
-    const drawer = document.querySelector<HTMLElement>('.conversation-history');
-    if (workspace === null || main === null || drawer === null)
-      throw new Error('对话移动布局未完整渲染');
-    const drawerStyle = getComputedStyle(drawer);
-    return {
-      workspaceLeft: workspace.getBoundingClientRect().left,
-      mainLeft: main.getBoundingClientRect().left,
-      drawerRight: drawer.getBoundingClientRect().right,
-      drawerVisibility: drawerStyle.visibility,
-      drawerPointerEvents: drawerStyle.pointerEvents,
-      drawerTransitionDuration: drawerStyle.transitionDuration
-    };
-  });
-  expect(closedMobileHistoryLayout.workspaceLeft).toBeCloseTo(0, 0);
-  expect(closedMobileHistoryLayout.mainLeft).toBeCloseTo(0, 0);
-  expect(closedMobileHistoryLayout.drawerRight).toBeLessThanOrEqual(0);
-  expect(closedMobileHistoryLayout.drawerVisibility).toBe('hidden');
-  expect(closedMobileHistoryLayout.drawerPointerEvents).toBe('none');
-  expect(closedMobileHistoryLayout.drawerTransitionDuration).toContain('0.16s');
+  await expect(chatDrawer).toBeHidden();
+  await expect(page.locator('.conversation-main')).toHaveCSS('width', '390px');
   await page.mouse.move(389, 843);
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await selectMobileMode(page, '对话');
+  await selectMobileMode(page, '工作');
   await expect(history).toBeVisible();
   await expect
     .poll(() => chatDrawer.evaluate((element) => Math.abs(element.getBoundingClientRect().left)))
@@ -2727,42 +2727,23 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     .toBeLessThanOrEqual(0);
   await expect(page.locator('.conversation-main')).toHaveCSS('width', '390px');
 
-  await selectMobileMode(page, '对话');
+  await selectMobileMode(page, '工作');
   await expect(history).toBeVisible();
   await historyRows[0].click();
   await expect(history).toBeHidden();
 
-  const mobileFilesButton = page
-    .locator('.workbench-header')
-    .getByRole('button', { name: '文件', exact: true });
-  const mobileFiles = page.locator('.conversation-files');
-  await expect(mobileFilesButton).toBeVisible();
+  const mobileFilesButton = page.locator('.chat-main-title [aria-controls="conversation-aside"]');
   await expect(mobileFilesButton).toHaveCSS('box-shadow', 'none');
-  const filesBox = (await mobileFilesButton.boundingBox())!;
-  const historyToggleBox = (await page
-    .locator('.workbench-header .workbench-tree-toggle')
-    .boundingBox())!;
-  expect(filesBox.x + filesBox.width).toBe(page.viewportSize()!.width - historyToggleBox.x);
-  expect(filesBox.y).toBe(historyToggleBox.y);
-  expect(filesBox.height).toBe(historyToggleBox.height);
   await mobileFilesButton.click();
   await expect(mobileFilesButton).toHaveAttribute('aria-expanded', 'true');
+  const mobileFiles = page.locator('#conversation-aside');
   await expect(mobileFiles).toBeVisible();
-  await expect
-    .poll(() => mobileFiles.evaluate((element) => Math.abs(element.getBoundingClientRect().left)))
-    .toBeLessThanOrEqual(1);
+  await expect(mobileFiles).toHaveCSS('width', '390px');
   await expect(mobileFiles).toHaveCSS('pointer-events', 'auto');
-  await expect(mobileFiles).toHaveCSS('transition-duration', /0\.16s/u);
-  await expect(hostedScrim).toBeVisible();
-  const filesScrimBox = await hostedScrim.boundingBox();
-  expect(filesScrimBox).not.toBeNull();
-  await page.mouse.click(filesScrimBox!.x + filesScrimBox!.width - 8, filesScrimBox!.y + 100);
+  await expect(hostedScrim).toBeHidden();
+  await mobileFiles.locator('.workbench-aside-back').click();
   await expect(mobileFiles).toBeHidden();
-  await expect
-    .poll(() => mobileFiles.evaluate((element) => element.getBoundingClientRect().right))
-    .toBeLessThanOrEqual(0);
-  await expect(mobileFiles).toHaveCSS('visibility', 'hidden');
-  await expect(mobileFiles).toHaveCSS('pointer-events', 'none');
+  await expect(mobileFilesButton).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('combobox', { name: '模型与思考强度' })).toBeVisible();
   await expect(page.getByText('MAR Agent · Full Access', { exact: true })).toHaveCount(0);
 
@@ -2808,7 +2789,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(selectedConversationRow).toHaveCount(0);
   await expect(historyRows[1]).toBeVisible();
   await expect(history.locator('[aria-current="page"]')).toHaveCount(0);
-  await expect(workbenchHeader.locator('.breadcrumb strong')).toContainText('新建对话');
+  await expect(workbenchHeader.locator('[data-type=chat].active')).toContainText('新建对话');
   await expect(page.getByRole('menuitem', { name: '恢复', exact: true })).toHaveCount(0);
   expect(deletedConversationRequests).toEqual([
     {
@@ -2831,21 +2812,45 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await page.mouse.move(389, 843);
   await expect(page.getByRole('alert')).toHaveCount(0);
   for (const menu of ['工作', '管理', '设置']) {
-    if (menu === '工作') {
-      await selectMobileMode(page, menu);
-      await expect(page.locator('.workspace-tree')).toBeHidden();
-      await selectMobileMode(page, menu);
-    } else await selectMobileMode(page, menu);
+    await selectMobileMode(page, menu);
     await expect(page.locator('.workspace-tree')).toBeVisible();
-    await selectMobileMode(page, '对话');
+    await selectMobileMode(page, '工作');
     await expect(history).toBeHidden();
-    await selectMobileMode(page, '对话');
+    await selectMobileMode(page, '工作');
+    await page.getByRole('radio', { name: '对话' }).check();
     await expect(history.getByText('暂无项目', { exact: true })).toBeVisible();
+    await page.locator('.history-refresh-button').click();
     await expect(history.getByText('暂无对话', { exact: true })).toBeVisible();
     await expect(history).toBeVisible();
-    await expect(page.locator('.conversation-scrim')).toBeVisible();
+    await expect(page.locator('.sidebar-scrim')).toBeVisible();
   }
 });
+
+async function publishChatActivity(
+  page: Page,
+  activity: { status: string; version: number; updatedAt: number }
+) {
+  await page.evaluate(
+    (message) => {
+      const { instances, OPEN } = (
+        window as unknown as {
+          __consoleMockWorkbenchWebSocket: { instances: WebSocket[]; OPEN: number };
+        }
+      ).__consoleMockWorkbenchWebSocket;
+      const socket = instances.find(
+        (instance) => instance.url.includes('/api/workbench/live') && instance.readyState === OPEN
+      );
+      if (!socket) throw new Error('Mock Workbench socket is not active');
+      socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+    },
+    {
+      type: 'conversation.activity',
+      nodeId: conversation.nodeId,
+      conversationId: conversation.id,
+      activity
+    }
+  );
+}
 
 test('Running hosted chats synchronize automatic titles before interruption and use Rollback to restore input', async ({
   page
@@ -3008,11 +3013,10 @@ test('Running hosted chats synchronize automatic titles before interruption and 
     return json(route, rolledBackSnapshot);
   });
 
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
 
-  const breadcrumb = page.locator('.workbench-header .breadcrumb');
+  const breadcrumb = page.locator('[data-type=chat].active');
   const history = page.locator('.conversation-history .history-list');
   await expect(breadcrumb).toContainText('首轮用户输入的临时标题');
   const historyRow = history.locator('button[aria-current="page"]');
@@ -3037,32 +3041,15 @@ test('Running hosted chats synchronize automatic titles before interruption and 
   await expect(breadcrumb).toContainText(generatedTitle.title);
   await expect(historyRow).toContainText(generatedTitle.title);
   await expect(historyRow).toHaveAccessibleDescription('运行中');
+  await expect(breadcrumb.locator('.workspace-tab-running')).toBeVisible();
   await expect(rollbackButton).toHaveCount(0);
   await emitMockConversationEvent(page, {
     kind: 'run',
     conversationId: conversation.id,
     run: { ...activeRun, status: 'INTERRUPTED', completedAt: 4 }
   });
-  await page.evaluate(
-    (message) => {
-      const { instances, OPEN } = (
-        window as unknown as {
-          __consoleMockWorkbenchWebSocket: { instances: WebSocket[]; OPEN: number };
-        }
-      ).__consoleMockWorkbenchWebSocket;
-      const socket = instances.find(
-        (instance) => instance.url.includes('/api/workbench/live') && instance.readyState === OPEN
-      );
-      if (!socket) throw new Error('Mock Workbench socket is not active');
-      socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
-    },
-    {
-      type: 'conversation.activity',
-      nodeId: conversation.nodeId,
-      conversationId: conversation.id,
-      activity: idleConversation.activity
-    }
-  );
+  await publishChatActivity(page, idleConversation.activity);
+  await expect(breadcrumb.locator('.workspace-tab-running')).toHaveCount(0);
   expect(watchRequests.filter((request) => request['mode'] === 'initial')).toHaveLength(1);
   await expect(rollbackButton).toBeVisible();
   const composer = page.getByPlaceholder('发消息...');
@@ -3169,7 +3156,7 @@ test('Running hosted chats synchronize automatic titles before interruption and 
   });
   await page.setViewportSize({ width: 390, height: 800 });
   await expect(page.getByText('已从原对话创建分支', { exact: true })).toBeInViewport();
-  await expect(page.locator('.conversation-scrim')).not.toBeVisible();
+  await expect(page.locator('.sidebar-scrim')).not.toBeVisible();
   await page.screenshot({
     animations: 'disabled',
     path: test.info().outputPath('fork-mobile.png')
@@ -3229,3 +3216,235 @@ test('Running hosted chats synchronize automatic titles before interruption and 
   await expect(page.getByText('已从原对话创建分支', { exact: true })).toBeVisible();
   await expect(page.getByText('这段历史会被保留。', { exact: true })).toHaveCount(0);
 });
+for (const mobile of [false, true])
+  test(`Mixed Chat tabs with shared text and independent files (${mobile ? 'phone' : 'desktop'})`, async ({
+    page
+  }) => {
+    await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    const errors: Error[] = [];
+    page.on('pageerror', (error) => errors.push(error));
+    await page.route('**/api/oauth/providers', (route) => json(route, { providers: [] }));
+    const shot = async (name: string) => {
+      if (process.env.SHOTS) {
+        await page.mouse.move(1, 1);
+        await page.screenshot({
+          path: process.env.SHOTS + '/' + (mobile ? 'phone' : 'desktop') + '-' + name + '.png',
+          animations: 'disabled'
+        });
+      }
+    };
+    await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+    const source = mobile ? undefined : await previewFiles(page);
+    const chatSnapshot = {
+      ...snapshot,
+      files: [...snapshot.files, ...(source?.projections ?? [])],
+      turns: snapshot.turns.map((turn) => ({
+        ...turn,
+        items: turn.items.map((item) =>
+          source && item.id === 'assistant-long'
+            ? {
+                ...item,
+                payload: {
+                  ...item.payload,
+                  text: '[Report](/workspace/files/two.htm)\n\n' + item.payload.text
+                }
+              }
+            : item
+        )
+      }))
+    };
+    const second = {
+      ...conversation,
+      id: 'conversation-2',
+      sessionId: 'session-2',
+      title: '需求讨论',
+      pinnedAt: null
+    };
+    await page.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
+      json(route, makeConversationDirectoryPage([conversation, second]))
+    );
+    await page.route('**/api/conversation-templates', (route) =>
+      json(route, { templates: [snapshot.template] })
+    );
+    await page.route(
+      '**/api/nodes/node-1/conversation-templates/template-1/model-options',
+      (route) => json(route, { models: snapshot.models, defaultModelId: 'model-1' })
+    );
+    // Scrolling up requests the previous page; reloading a pinned tab locates its target.
+    await page.route(
+      '**/api/nodes/node-1/conversations/conversation-1/history?limit=10&cursor=hosted-history-older',
+      (route) => json(route, { turns: [], nextCursor: null })
+    );
+    for (const item of makeConversationDirectoryPage([conversation, second]).items)
+      await page.route('**/api/conversations/node-1/' + item.id, (route) =>
+        json(route, { conversation: item, project: null })
+      );
+    const starts: string[] = [];
+    for (const item of [conversation, second])
+      await page.route('**/api/nodes/node-1/conversations/' + item.id + '/watch', async (route) => {
+        if (route.request().method() === 'DELETE') return json(route, {});
+        starts.push(item.id);
+        await fulfillMockConversationWatch(
+          page,
+          route,
+          item.id,
+          item === conversation
+            ? chatSnapshot
+            : { ...snapshot, conversation: item, turns: [], files: [] }
+        );
+      });
+    await page.goto('/console');
+    await page.getByRole('button', { name: '进入控制台' }).click();
+    const menu = async () => {
+      if (mobile) await selectMobileMode(page, '工作');
+      else if (!(await page.locator('.work-directory-switch').isVisible()))
+        await page.getByRole('button', { name: '工作', exact: true }).click();
+    };
+    await menu();
+    const tree = page.locator('.workspace-tree');
+    await tree.getByRole('button', { name: /node-1/ }).click();
+    await expect(tree.getByRole('button', { name: 'project' })).toBeVisible();
+    await shot('workspace');
+    await tree.getByRole('button', { name: 'project' }).click();
+    const workspace = page.locator('.workspace-tab').filter({ hasText: 'project' });
+    await expect(workspace).toBeVisible();
+    await menu();
+    await page.locator('.work-directory-switch').getByRole('radio', { name: '对话' }).check();
+    const history = page.locator('#conversation-pane-history');
+    const row = (title: string) => history.getByRole('button', { name: title, exact: true });
+    await expect(row(conversation.title)).toBeVisible();
+    await shot('directory');
+    expect(starts).toEqual([]);
+    await row(conversation.title).click();
+    const tab = page.locator('[data-type=chat]').filter({ hasText: conversation.title });
+    await expect(page.locator('.workspace-tab').first()).toContainText('project');
+    await expect(tab.locator('.workspace-tab-node svg')).toHaveCount(0);
+    await expect(tab.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(tab).toContainText(conversation.title);
+    await expect(page.locator('.conversation-timeline-scroll')).toBeVisible();
+    const text = page.locator('.conversation-main').getByPlaceholder('发消息...');
+    await expect(text).toBeEnabled();
+    const header = page.locator('.chat-main-title');
+    const titleButton = header.locator('.conversation-title-button');
+    await expect(header).toHaveCSS('border-bottom-width', '0px');
+    await expect(titleButton).toHaveAccessibleName(conversation.title);
+    await expect(titleButton.locator('svg')).toHaveCount(2);
+    await titleButton.click();
+    const actions = page.getByRole('menu');
+    await expect(actions.getByRole('menuitem', { name: '取消置顶', exact: true })).toBeVisible();
+    await expect(actions.getByRole('menuitem', { name: '删除', exact: true })).toBeVisible();
+    await shot('title-menu');
+    await actions.getByRole('menuitem', { name: '编辑标题', exact: true }).click();
+    const prompt = page.locator('.mar-message-box');
+    await expect(prompt.locator('input')).toHaveValue(conversation.title);
+    await prompt.getByRole('button', { name: '取消' }).click();
+    await text.fill('再核对一下变更清单');
+    const files = page.locator('#conversation-pane-files');
+    const toggle = page.locator('.chat-main-title [aria-controls="conversation-aside"]');
+    if (mobile) {
+      await shot('chat');
+      await toggle.click();
+    }
+    await expect(files).toBeVisible();
+    await expect(files.getByText('result.txt', { exact: true })).toBeVisible();
+    await shot('files');
+    if (mobile) await page.locator('#conversation-aside .workbench-aside-back').click();
+    else await toggle.click();
+    await expect(files).toBeHidden();
+    await shot('collapsed');
+    const timeline = page.locator('.conversation-main .conversation-scroll');
+    // Finish paging before measuring: removing the exhausted marker shifts the content.
+    await timeline.evaluate((element) => {
+      element.scrollTop = 0;
+      element.dispatchEvent(new Event('scroll'));
+    });
+    await expect(timeline.locator('.conversation-history-control')).toHaveCount(0);
+    await timeline.dispatchEvent('wheel', { deltaY: -100 });
+    await timeline.evaluate((el) => {
+      el.scrollTop = 50;
+    });
+    await expect.poll(() => timeline.evaluate((el) => el.scrollTop)).toBe(50);
+    await menu();
+    await row(second.title).click();
+    const other = page.locator('[data-type=chat]').filter({ hasText: second.title });
+    await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(text).toHaveValue('再核对一下变更清单');
+    await expect(text).toBeEnabled();
+    await expect(page.locator('.workspace-tab')).toHaveCount(3);
+    if (!mobile) await expect(files).toBeVisible();
+    await expect(titleButton).toHaveAccessibleName(second.title);
+    const actionsMenu = async (target: typeof tab) => {
+      if (mobile) await page.locator('.workspace-tab-mobile-more').click();
+      else await target.click({ button: 'right' });
+      return page.getByRole('menu').last();
+    };
+    const pin = await actionsMenu(other);
+    await pin.getByRole('menuitem', { name: '固定', exact: true }).click();
+    await expect(page.locator('.workspace-tab').first()).toContainText(second.title);
+    await expect(other.locator('.tab-pin')).toBeVisible();
+    await publishChatActivity(page, { status: 'RUNNING', version: 10, updatedAt: 10 });
+    await expect(tab.locator('.workspace-tab-running')).toBeVisible();
+    await expect(other.locator('.workspace-tab-running')).toHaveCount(0);
+    await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    expect(starts).toEqual([conversation.id, second.id]);
+    await expect(other).toBeInViewport({ ratio: 0.99 });
+    await shot('second');
+    await publishChatActivity(page, { status: 'IDLE', version: 11, updatedAt: 11 });
+    await expect(tab.locator('.workspace-tab-running')).toHaveCount(0);
+    await tab.getByRole('tab').click();
+    await expect(page.getByRole('tablist', { name: '已打开标签' })).toBeVisible();
+    await expect(tab).toContainText(conversation.title);
+    await expect(files).toBeHidden();
+    await expect(text).toHaveValue('再核对一下变更清单');
+    await expect.poll(() => timeline.evaluate((el) => el.scrollTop)).toBe(50);
+    await shot('restored');
+    const aside = page.locator('#conversation-aside');
+    if (!mobile) {
+      await timeline.getByText('Report', { exact: true }).click();
+      await expect(aside.getByRole('tab', { name: /Ready: two.htm/ })).toBeVisible();
+    }
+    await workspace.getByRole('tab').click();
+    await expect(page.locator('.conversation-main')).toBeHidden();
+    await shot('return');
+    await tab.getByRole('tab').click();
+    await expect(text).toHaveValue('再核对一下变更清单');
+    if (!mobile) {
+      await expect(files).toBeVisible();
+      await expect(aside.getByRole('tab')).toHaveCount(1);
+    }
+    await tab.locator('.tab-close').click();
+    await expect(page.locator('.workspace-tab')).toHaveCount(2);
+    await expect(workspace.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await menu();
+    await page.locator('.work-directory-switch').getByRole('radio', { name: '对话' }).check();
+    await row('新建对话').click();
+    const draft = page.locator('[data-tab-id=chat]');
+    await expect(draft).toContainText('新建对话');
+    await menu();
+    await row('新建对话').click();
+    await expect(draft).toHaveCount(1);
+    await expect(page.locator('.workspace-tab')).toHaveCount(3);
+    await expect(text).toHaveValue('再核对一下变更清单');
+    await expect(titleButton).toHaveCount(0);
+    await expect(header.locator('svg').first()).toBeVisible();
+    await shot('new');
+    const draftActions = await actionsMenu(draft);
+    await expect(draftActions.getByRole('menuitem', { name: '前移' })).toBeVisible();
+    await expect(draftActions.getByRole('menuitem', { name: '固定', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await other.getByRole('tab').click();
+    await expect(titleButton).toHaveAccessibleName(second.title);
+    await draft.getByRole('tab').click();
+    await expect(text).toHaveValue('再核对一下变更清单');
+    await draft.locator('.tab-close').click();
+    await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await workspace.getByRole('tab').click();
+    await workspace.locator('.tab-close').click();
+    await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.workspace-tab')).toHaveCount(1);
+    await page.reload();
+    await expect(other.locator('.tab-pin')).toBeVisible();
+    await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.workspace-tab')).toHaveCount(1);
+    expect(errors.map((error) => error.stack ?? error.message)).toEqual([]);
+  });
