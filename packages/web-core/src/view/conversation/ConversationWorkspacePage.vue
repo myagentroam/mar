@@ -7,7 +7,8 @@ import './conversation-history.css';
 import '../session/session-markers.css';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
-import { MarInput } from '@myagentroam/mar-ui/input';
+import ConversationDirectoryStatus from './ConversationDirectoryStatus.vue';
+import DirectorySearch from '../workbench/DirectorySearch.vue';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import { MarButton } from '@myagentroam/mar-ui/button';
 // Owns conversation workspace presentation, local upload batches and preview lifetimes.
@@ -160,6 +161,24 @@ interface ConversationHistorySection {
 }
 
 const filter = ref('');
+const searchQuery = computed(() => filter.value.trim());
+const searchRange = computed(() => props.workspace.searchRange.value);
+watch(searchQuery, (query, _, cleanup) => {
+  if (!query) return;
+  const timer = setTimeout(() => void refreshSearch(), 250);
+  cleanup(() => {
+    clearTimeout(timer);
+    void props.workspace.searchDirectory('');
+  });
+});
+async function refreshSearch() {
+  try {
+    await props.workspace.searchDirectory(searchQuery.value);
+  } catch {
+    /* Search failures use the same inline retry as normal pages. */
+  }
+  await nextTick(advanceVisibleWaterfall);
+}
 const loadingDirectory = ref(false);
 const historyList = ref<HTMLElement>();
 const ungroupedScope: ConversationDirectoryScope = { kind: 'ungrouped' };
@@ -284,7 +303,7 @@ const { setWaterfallMarker, retryWaterfallMarker, advanceVisibleWaterfall } =
   useConversationWaterfall(
     historyList,
     props.workspace,
-    () => !loadingDirectory.value && filter.value.trim() === '' && props.directoryOpen
+    () => props.directoryOpen && (!loadingDirectory.value || !!searchQuery.value)
   );
 function toggleProject(projectId: string): void {
   const expanded = !projectExpanded(projectId);
@@ -427,14 +446,11 @@ const assistantBinding = computed(() => props.workspace.personalAgentBinding.val
 function isAssistant(item: Conversation) {
   return assistant.value && conversationKey(assistant.value) === conversationKey(item);
 }
-const assistantVisible = computed(() => {
-  const query = filter.value.trim().toLocaleLowerCase();
-  return (
+const assistantVisible = computed(
+  () =>
     assistantBinding.value?.bound &&
-    (!query ||
-      (assistant.value && conversationTitle(assistant.value).toLocaleLowerCase().includes(query)))
-  );
-});
+    (!searchQuery.value || props.workspace.searchItems.value.some(isAssistant))
+);
 const selectedSummary = computed(
   () =>
     props.workspace.snapshot.value?.conversation ??
@@ -463,40 +479,24 @@ function historyItems(scope: ConversationDirectoryScope): readonly Conversation[
   return items;
 }
 const historySections = computed<readonly ConversationHistorySection[]>(() => {
-  const query = filter.value.trim().toLocaleLowerCase();
-  if (query !== '') {
-    const order = new Map(
-      props.workspace.projects.value.map((project, index) => [project.id, index])
-    );
-    const rank = (scope: ConversationDirectoryScope) =>
-      scope.kind === 'ungrouped' ? order.size + 1 : (order.get(scope.projectId) ?? order.size);
-    const loadedRanges = [...props.workspace.ranges.value.values()].filter(
-      (range) => range.loaded && !range.stale
-    );
-    loadedRanges.sort((left, right) => rank(left.scope) - rank(right.scope));
-    return loadedRanges.flatMap((range): ConversationHistorySection[] => {
-      const { scope } = range;
-      const project =
-        scope.kind === 'project' ? props.workspace.findProject(scope.projectId) : undefined;
-      const items = props.workspace
-        .directoryItems(scope)
-        .filter(
-          (conversation) =>
-            !isAssistant(conversation) &&
-            conversationTitle(conversation).toLocaleLowerCase().includes(query)
-        );
-      return items.length === 0
-        ? []
-        : [
-            {
-              key: conversationDirectoryScopeKey(scope),
-              scope,
-              ...(project === undefined ? {} : { project }),
-              items,
-              expanded: true,
-              range
-            }
-          ];
+  if (searchQuery.value) {
+    const groups = new Map<string | null, Conversation[]>();
+    for (const item of props.workspace.searchItems.value) {
+      if (isAssistant(item)) continue;
+      const group = groups.get(item.projectId);
+      if (group) group.push(item);
+      else groups.set(item.projectId, [item]);
+    }
+    return Array.from(groups, ([id, items]) => {
+      const scope = id === null ? ungroupedScope : projectScope(id);
+      const project = id === null ? undefined : props.workspace.findProject(id);
+      return {
+        key: conversationDirectoryScopeKey(scope),
+        scope,
+        ...(project ? { project } : {}),
+        items,
+        expanded: true
+      };
     });
   }
   const sections: ConversationHistorySection[] = [];
@@ -593,6 +593,7 @@ const historyGroups = computed(() => [
 ]);
 const directoryFirstRead = computed(
   () =>
+    !searchQuery.value &&
     loadingDirectory.value &&
     !assistantVisible.value &&
     !props.workspace.projectsLoaded.value &&
@@ -855,17 +856,14 @@ async function saveAssistantSettings(enabled: boolean): Promise<void> {
   }
 }
 async function loadDirectory(refresh = false): Promise<void> {
-  // A search covers all loaded ranges, not just the current matches. Refresh
-  // those prefixes without fetching any new project or conversation pages.
-  const searching = filter.value.trim() !== '';
   const loaded = [...props.workspace.ranges.value.values()].filter((range) => range.loaded);
   const visibleProjects = loaded.filter(
     ({ scope }) =>
-      scope.kind === 'project' &&
-      (searching || (projectDirectoryExpanded.value && projectExpanded(scope.projectId)))
+      scope.kind === 'project' && projectDirectoryExpanded.value && projectExpanded(scope.projectId)
   );
   if (refresh) props.workspace.invalidateHistory();
   props.workspace.refreshPersonalAgent();
+  if (searchQuery.value) return refreshSearch();
   const sequence = ++directorySequence;
   loadingDirectory.value = true;
   try {
@@ -884,7 +882,7 @@ async function loadDirectory(refresh = false): Promise<void> {
       });
       if (sequence !== directorySequence) return;
     }
-    if (searching ? ungroupedRange.value?.loaded : ungroupedExpanded.value && showUngrouped.value)
+    if (ungroupedExpanded.value && showUngrouped.value)
       await props.workspace.loadDirectoryPage(ungroupedScope);
   } catch (error) {
     if (sequence === directorySequence)
@@ -1837,7 +1835,7 @@ watch(
       connected &&
       previous === false &&
       !loadingDirectory.value &&
-      !props.workspace.projectsError.value
+      (searchQuery.value || !props.workspace.projectsError.value)
     )
       void loadDirectory(true);
   }
@@ -1915,32 +1913,20 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       :aria-label="translate('conversations.historyTitle')"
     >
       <div class="history-controls">
-        <div class="history-search-row">
-          <MarInput
-            v-model="filter"
-            prefix-icon="search"
-            clearable
-            class="mar-quick-filter"
-            :placeholder="translate('conversations.searchHistory')"
-            :aria-label="translate('conversations.searchHistory')"
-            :clear-icon="marIcon('clear-input')"
-          >
-            <template #suffix>
-              <span class="history-refresh-divider" aria-hidden="true" />
-              <MarButton
-                v-tooltip="translate('conversations.refreshHistory')"
-                class="history-refresh-button mar-icon-action mar-workbench-action"
-                :aria-label="translate('conversations.refreshHistory')"
-                :disabled="loadingDirectory"
-                :loading="workspace.loadingProjects.value || ungroupedRange?.loading === true"
-                :aria-busy="workspace.loadingProjects.value || ungroupedRange?.loading === true"
-                :icon="marIcon('refresh')"
-                text
-                @click="loadDirectory(true)"
-              />
-            </template>
-          </MarInput>
-        </div>
+        <DirectorySearch
+          :maxlength="256"
+          v-model="filter"
+          class="history-search-row"
+          :label="translate('conversations.searchHistory')"
+          :refresh-label="translate('conversations.refreshHistory')"
+          :disabled="searchQuery ? !searchRange : loadingDirectory"
+          :refreshing="
+            searchQuery
+              ? searchRange?.loading === true
+              : workspace.loadingProjects.value || ungroupedRange?.loading === true
+          "
+          @refresh="searchQuery ? refreshSearch() : loadDirectory(true)"
+        />
       </div>
       <div
         ref="historyList"
@@ -2010,7 +1996,10 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           </MarDropdown>
         </article>
         <template v-for="group in historyGroups" :key="group.key">
-          <section v-if="group.key === 'projects'" class="conversation-project-directory">
+          <section
+            v-if="group.key === 'projects' && (!searchQuery || group.sections.length)"
+            class="conversation-project-directory"
+          >
             <header class="conversation-project-directory-heading">
               <button
                 v-if="!filter.trim()"
@@ -2418,21 +2407,13 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                       class="mar-list-append-state conversation-range-append-state"
                       :aria-busy="section.range.loading"
                     >
-                      <span
-                        v-if="section.range.loading"
-                        role="status"
-                        :aria-label="translate('common.loading')"
-                        ><MarBusyIndicator class="mar-read-loading-indicator"
-                      /></span>
-                      <MarButton
-                        v-if="section.range.error !== undefined && !section.range.loading"
-                        link
-                        @click="retryWaterfallMarker(section.key)"
-                        >{{ translate('common.loadFailedRetry') }}</MarButton
-                      >
-                    </div>
-                  </div></ConversationBranch
-                >
+                      <ConversationDirectoryStatus
+                        :loading="section.range.loading"
+                        :failed="section.range.error !== undefined"
+                        @retry="retryWaterfallMarker(section.key)"
+                      />
+                    </div></div
+                ></ConversationBranch>
               </section>
               <div
                 v-if="
@@ -2453,18 +2434,11 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                 class="mar-list-append-state conversation-range-append-state"
                 :aria-busy="section.range.loading"
               >
-                <span
-                  v-if="section.range.loading"
-                  role="status"
-                  :aria-label="translate('common.loading')"
-                  ><MarBusyIndicator class="mar-read-loading-indicator"
-                /></span>
-                <MarButton
-                  v-if="section.range.error !== undefined && !section.range.loading"
-                  link
-                  @click="retryWaterfallMarker(section.key)"
-                  >{{ translate('common.loadFailedRetry') }}</MarButton
-                >
+                <ConversationDirectoryStatus
+                  :loading="section.range.loading"
+                  :failed="section.range.error !== undefined"
+                  @retry="retryWaterfallMarker(section.key)"
+                />
               </div>
             </template>
             <div
@@ -2475,34 +2449,47 @@ const timeline = computed<WindowTimeline | undefined>(() => {
               class="mar-list-append-state conversation-project-append-state"
               :aria-busy="workspace.loadingProjects.value || workspace.loadingMoreProjects.value"
             >
-              <span
-                v-if="workspace.loadingProjects.value || workspace.loadingMoreProjects.value"
-                role="status"
-                :aria-label="translate('common.loading')"
-                ><MarBusyIndicator class="mar-read-loading-indicator"
-              /></span>
-              <MarButton
-                v-if="
-                  workspace.projectsError.value &&
-                  !workspace.loadingProjects.value &&
-                  !workspace.loadingMoreProjects.value
-                "
-                link
-                @click="retryWaterfallMarker('projects')"
-                >{{ translate('common.loadFailedRetry') }}</MarButton
-              >
+              <ConversationDirectoryStatus
+                :loading="workspace.loadingProjects.value || workspace.loadingMoreProjects.value"
+                :failed="workspace.projectsError.value !== undefined"
+                @retry="retryWaterfallMarker('projects')"
+              />
             </div>
           </ConversationBranch>
         </template>
         <div
-          v-if="filter.trim() && !assistantVisible && historySections.length === 0"
-          class="history-empty-text"
+          v-if="
+            searchRange &&
+            (searchRange.loading ||
+              searchRange.error !== undefined ||
+              searchRange.nextCursor !== null ||
+              searchRange.stale)
+          "
+          :key="searchQuery"
+          :ref="
+            (element) =>
+              setWaterfallMarker(
+                'search',
+                'directory',
+                element as Element | null,
+                searchRange?.scope
+              )
+          "
+          class="mar-list-append-state"
+          :aria-busy="searchRange.loading"
         >
-          {{ translate('conversations.noLoadedHistoryMatches') }}
+          <ConversationDirectoryStatus
+            :loading="searchRange.loading"
+            :failed="searchRange.error !== undefined"
+            @retry="retryWaterfallMarker('search')"
+          />
         </div>
-        <p v-if="filter.trim()" class="history-filter-note">
-          {{ translate('conversations.filterLoadedOnly') }}
-        </p>
+        <div
+          v-else-if="searchRange?.loaded && !assistantVisible && historySections.length === 0"
+          class="directory-search-empty"
+        >
+          {{ translate('conversations.noHistoryMatches') }}
+        </div>
       </div>
     </section>
   </Teleport>
@@ -2912,20 +2899,6 @@ const timeline = computed<WindowTimeline | undefined>(() => {
   overflow: auto;
 }
 
-.history-search-row {
-  display: flex;
-}
-.history-search-row :deep(.mar-ui-input__body) {
-  padding-inline-end: 0;
-}
-.history-refresh-divider {
-  width: 1px;
-  height: 16px;
-  background: var(--mar-border-default);
-}
-.history-refresh-button {
-  margin-inline-start: -4px;
-}
 .history-list {
   padding: 8px;
 }
@@ -2938,13 +2911,6 @@ const timeline = computed<WindowTimeline | undefined>(() => {
   position: absolute;
   inset: 0;
   pointer-events: none;
-}
-
-.history-filter-note {
-  margin: 0;
-  padding: 0.5rem;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
 }
 
 .history-empty-text {

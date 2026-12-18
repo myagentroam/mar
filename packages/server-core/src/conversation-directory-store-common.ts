@@ -17,6 +17,7 @@ export type ConversationTitleSource = Conversation['titleSource'];
 export type ConversationDirectoryPatch = Omit<ConversationMetadataUpdateInput, 'conversationId'>;
 
 export interface ConversationDirectoryFilter {
+  readonly query?: string | undefined;
   readonly scope?: 'project' | 'ungrouped' | 'latest' | undefined;
   readonly projectId?: string | undefined;
 }

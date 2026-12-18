@@ -6,6 +6,7 @@ import type {
 
 type Directory = Pick<
   ReturnType<typeof createConversationDirectoryService>,
+  | 'searchRange'
   | 'rangeRevision'
   | 'projectRevision'
   | 'projectsLoaded'
@@ -25,7 +26,7 @@ interface Marker {
   readonly scope?: ConversationDirectoryScope;
 }
 
-/** One history viewport, one observer and one request at a time across all visible ranges. */
+/** Serialize ordinary branches. A search has one range and owns its own loading state. */
 export function useConversationWaterfall(
   root: Readonly<Ref<HTMLElement | undefined>>,
   directory: Directory,
@@ -33,7 +34,7 @@ export function useConversationWaterfall(
 ) {
   const markers = new Map<string, Marker>();
   let observer: IntersectionObserver | undefined;
-  let loading = false;
+  let loadingBranch = false;
   let disposed = false;
 
   function setWaterfallMarker(
@@ -81,19 +82,21 @@ export function useConversationWaterfall(
     }
   }
   async function load(candidates: Marker[], retry = false) {
-    if (loading || disposed || !enabled()) return;
+    if (disposed || !enabled()) return;
     for (const marker of candidates) {
+      const search = marker.scope?.kind === 'search';
+      if (search ? marker.scope !== directory.searchRange.value?.scope : loadingBranch) continue;
       const pending = request(marker, retry);
       if (pending === null) return;
       if (!pending) continue;
-      loading = true;
+      if (!search) loadingBranch = true;
       try {
         await pending;
       } catch {
         /* The range owns its inline failure and explicit retry. */
       } finally {
         await nextTick();
-        loading = false;
+        if (!search) loadingBranch = false;
         // Inserting a page can move every later marker out of view. Ask the browser for
         // fresh intersections rather than draining cursors from the previous layout.
         advanceVisibleWaterfall();
@@ -107,7 +110,7 @@ export function useConversationWaterfall(
     const viewport = root.value;
     if (
       disposed ||
-      loading ||
+      (loadingBranch && !directory.searchRange.value) ||
       !viewport ||
       !enabled() ||
       typeof IntersectionObserver === 'undefined'
@@ -135,6 +138,7 @@ export function useConversationWaterfall(
     [
       root,
       enabled,
+      directory.searchRange,
       directory.loadingProjects,
       directory.loadingMoreProjects,
       directory.rangeRevision,

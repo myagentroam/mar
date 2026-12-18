@@ -46,6 +46,11 @@ export class ConversationEntryStore {
   ): Promise<Conversation[]> {
     const conditions = ['user_id=?'];
     const values: (number | string)[] = [userId];
+    if (filter.query !== undefined) {
+      // Match literal substrings before the keyset limit.
+      conditions.push('INSTR(title,?) > 0');
+      values.push(filter.query);
+    }
     if (filter.scope === 'ungrouped') conditions.push('project_id IS NULL');
     if (filter.scope === 'project') {
       conditions.push('project_id=?');

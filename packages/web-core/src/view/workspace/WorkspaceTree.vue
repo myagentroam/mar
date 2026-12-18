@@ -3,7 +3,7 @@ import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../session/session-markers.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
-import { MarInput } from '@myagentroam/mar-ui/input';
+import DirectorySearch from '../workbench/DirectorySearch.vue';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import {
@@ -29,6 +29,7 @@ const props = defineProps<{
   readonly draggingWorkspace: { readonly nodeId: string; readonly workspaceId: string } | undefined;
   readonly mobileViewport: boolean;
   readonly loading: boolean;
+  readonly refreshing?: boolean;
   readonly nodeLabel: (node: NodeSummary) => string;
   readonly workspaceLabel: (workspace: Workspace) => string;
   readonly workspaces: (nodeId: string) => readonly Workspace[];
@@ -306,6 +307,7 @@ const emit = defineEmits<{
   moveNode: [nodeId: string, targetIndex: number];
   moveWorkspace: [nodeId: string, workspaceId: string, direction: -1 | 1];
   toggleNode: [nodeId: string];
+  refreshWorkspaceTree: [];
   refreshNodeWorkspaces: [nodeId: string];
   addWorkspace: [nodeId: string];
   openNodeDetails: [node: NodeSummary];
@@ -507,17 +509,14 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
     }}</span>
   </MarRegionStatus>
   <template v-else>
-    <div class="workspace-tree-filter">
-      <MarInput
-        v-model="filterQuery"
-        class="mar-quick-filter"
-        clearable
-        :aria-label="translate('generated.workspaceTree.filterNodeWorkspaces')"
-        :placeholder="translate('generated.workspaceTree.filterNodeWorkspaces')"
-        prefix-icon="search"
-        :clear-icon="marIcon('clear-input')"
-      />
-    </div>
+    <DirectorySearch
+      v-model="filterQuery"
+      class="workspace-tree-filter"
+      :label="translate('generated.workspaceTree.filterNodeWorkspaces')"
+      :refresh-label="translate('generated.workspaceTree.refreshDirectory')"
+      :refreshing="refreshing === true"
+      @refresh="emit('refreshWorkspaceTree')"
+    />
     <ul v-if="filteredNodes.length" ref="nodeTreeElement" class="node-tree">
       <li v-for="(result, nodeIndex) in groupedNodes" :key="result.node.id">
         <div
@@ -994,10 +993,16 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
         </Transition>
       </li>
     </ul>
-    <p v-else class="tree-filter-empty">
+    <p v-else class="tree-filter-empty directory-search-empty">
       {{ translate('generated.workspaceTree.noMatchingResources') }}
     </p>
-    <p v-if="filteredNodes.length && workspaceTarget?.workspaceId === undefined" class="tree-foot">
+    <p v-if="filterActive" class="directory-search-note">
+      {{ translate('generated.workspaceTree.searchLoadedOnly') }}
+    </p>
+    <p
+      v-if="!filterActive && filteredNodes.length && workspaceTarget?.workspaceId === undefined"
+      class="tree-foot"
+    >
       {{ translate('generated.workspaceTree.selectAWorkspaceToContinueInThe') }}
     </p>
   </template>
@@ -1202,7 +1207,6 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 }
 
 .workspace-tree-filter {
-  display: flex;
   padding: 8px 10px;
 }
 
@@ -1510,23 +1514,13 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
   padding-right: 3px;
 }
 
-.tree-foot,
-.tree-filter-empty {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.5;
-}
-
 .tree-status {
   padding: 12px 16px;
 }
 
-.tree-filter-empty {
-  margin: 1rem 0.9rem;
-  text-align: center;
-}
-
 .tree-foot {
+  font-size: var(--mar-font-size-meta);
+  line-height: 1.5;
   margin: 0 0.9rem;
   padding: 0.25rem 0.1rem 0;
   color: var(--mar-text-muted);

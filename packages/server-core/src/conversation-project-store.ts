@@ -43,6 +43,15 @@ export class ConversationProjectStore {
     return rows.map(toProject);
   }
 
+  async getProjects(userId: number, ids: readonly string[]): Promise<ConversationProject[]> {
+    if (!ids.length) return [];
+    const [rows] = await this.pool.execute<ProjectRow[]>(
+      `SELECT id,owner_user_id,name,pinned_at,created_at FROM conversation_projects WHERE owner_user_id=? AND id IN (${ids.map(() => '?').join(',')})`,
+      [userId, ...ids]
+    );
+    return rows.map(toProject);
+  }
+
   async getProject(userId: number, projectId: string): Promise<ConversationProject | null> {
     const [rows] = await this.pool.execute<ProjectRow[]>(
       'SELECT id,owner_user_id,name,pinned_at,created_at FROM conversation_projects WHERE owner_user_id=? AND id=?',

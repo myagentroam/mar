@@ -840,7 +840,11 @@ describe('Public Workspace tree controller', () => {
         : [workspace('workspace-2')]
     }));
 
+    const refresh = f.controller.refreshWorkspaceTree();
+    expect(f.controller.refreshingTree.value).toBe(true);
     await f.controller.refreshWorkspaceTree();
+    await refresh;
+    expect(f.controller.refreshingTree.value).toBe(false);
 
     expect(f.refreshNodes).toHaveBeenCalledOnce();
     expect(f.request).toHaveBeenCalledWith('/api/workspaces?nodeId=node-1');

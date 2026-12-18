@@ -9,6 +9,8 @@ To work on a project, open **Work**, expand a Node in the left sidebar, and sele
 
 In **Work**, use **Workspace** or **Chat** above the search field to browse either list without switching tabs. Each chat opens in its own tab beside your Workspaces. Selecting an open chat returns to that tab. Closing a chat tab keeps the chat, running task, and shared unsent text. Reopen it from **Chat**.
 
+Under **Workspace**, search loaded Nodes and Workspaces by name, group, or path. If you can't find a Workspace, clear the search, expand its Node, and search again once the list loads. Use **Refresh Nodes and Workspaces** on the right of the search field to update the list without clearing your search. To search chat titles instead, switch to [Chat](hosted-conversations.md).
+
 **New chat** reuses a single tab. You can move it but not pin it. After the first message is sent, the chat takes its place. Pinning a chat tab doesn’t pin the chat in history.
 
 When you reopen the workbench in the same browser with the same account, it returns to the last mode you used: **Workspace** or **Chat** under **Work**. Visiting **Admin**, **Settings**, or **Automations** does not change that preference. Links to specific pages take priority.

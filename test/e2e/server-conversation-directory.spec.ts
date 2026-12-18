@@ -251,6 +251,33 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
       'CONVERSATION_PROJECT_NOT_FOUND'
     );
 
+    const matched = await directory.list(actor, { query: 'ConVerSation', limit: 1 });
+    expect(matched.items).toHaveLength(1);
+    expect(matched.nextCursor).not.toBeNull();
+    await expect(
+      directory.list(actor, { query: 'other', limit: 1, cursor: matched.nextCursor! })
+    ).rejects.toThrow('CONVERSATION_INPUT_INVALID');
+    const nextMatch = await directory.list(actor, {
+      query: 'ConVerSation',
+      limit: 1,
+      cursor: matched.nextCursor!
+    });
+    expect(nextMatch.items[0]?.id).not.toBe(matched.items[0]?.id);
+    await expect(directory.list(actor, { limit: 1, cursor: matched.nextCursor! })).rejects.toThrow(
+      'CONVERSATION_INPUT_INVALID'
+    );
+    const allMatches = await directory.list(actor, { query: 'conversation', limit: 10 });
+    expect(allMatches.items.map((item) => item.id).sort()).toEqual([
+      'Conversation-A',
+      'Conversation-B',
+      'Conversation-C'
+    ]);
+    expect(allMatches.projects?.map((item) => item.id)).toContain(project.id);
+    expect((await directory.list(actor, { query: '%_', limit: 10 })).items).toEqual([]);
+    expect(
+      (await directory.list({ userId: 72 }, { query: 'conversation', limit: 10 })).items
+    ).toEqual([]);
+
     const firstDirectoryPage = await directory.list(actor, {
       limit: 2,
       scope: 'project',

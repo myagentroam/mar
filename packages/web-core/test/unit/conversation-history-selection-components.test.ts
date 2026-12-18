@@ -1,4 +1,4 @@
-import { reactive, ref } from 'vue';
+import { reactive, ref, shallowReactive } from 'vue';
 import { unusedConversationFileDownloads } from '../support/conversation-file-downloads.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation, ConversationSummary } from '@myagentroam/protocol';
@@ -217,20 +217,26 @@ async function fixture(hasUnread = false, failedRead?: 'projects' | 'ungrouped')
     strip.draft = false;
     return selection.select(item);
   });
-  const view = renderComponent(ConversationWorkspace, {
-    workspace,
-    request,
-    selectConversation: select,
-    connected: true,
-    mobileViewport: false,
-    mobileHistoryOpen: false,
-    active: true,
-    directoryOpen: true,
-    strip,
-    asideWidth: () => 320,
-    restoringRoute: false,
-    conversationUnreadKind: () => (hasUnread ? 'unread' : undefined)
-  });
+  const connected = ref(true);
+  const view = renderComponent(
+    ConversationWorkspace,
+    shallowReactive({
+      workspace,
+      request,
+      selectConversation: select,
+      get connected() {
+        return connected.value;
+      },
+      mobileViewport: false,
+      mobileHistoryOpen: false,
+      active: true,
+      directoryOpen: true,
+      strip,
+      asideWidth: () => 320,
+      restoringRoute: false,
+      conversationUnreadKind: () => (hasUnread ? 'unread' : undefined)
+    })
+  );
   const historyList = view.findAll('div').find((node) => node.props['class'] === 'history-list');
   if (historyList === undefined) throw new Error('Expected the rendered history list');
   Object.assign(historyList, { removeEventListener() {} });
@@ -250,7 +256,7 @@ async function fixture(hasUnread = false, failedRead?: 'projects' | 'ungrouped')
           String(node.props.class).includes('conversation-reload') &&
           node.props['aria-busy'] === true
       );
-  return { view, row, busy, workspace, select, openings };
+  return { view, row, busy, workspace, select, openings, connected };
 }
 
 describe('Hosted history selection during initial opening', () => {
@@ -507,13 +513,41 @@ describe('Hosted history selection during initial opening', () => {
     f.view.unmount();
   });
 
+  it('invalidates hidden directory pages on reconnect, but not on manual title refresh', async () => {
+    const f = await fixture();
+    try {
+      const input = f.view
+        .findAll('MarInput')
+        .find((node) => node.props['aria-label'] === translate('conversations.searchHistory'))!;
+      await trigger(input, 'onUpdate:modelValue', 'History');
+      await vi.waitFor(() => expect(f.workspace.searchRange.value?.loaded).toBe(true));
+      const refresh = f.view
+        .findAll('MarButton')
+        .find((node) => String(node.props.class).includes('directory-refresh-button'))!;
+      await trigger(refresh, 'onClick');
+      const normal = f.workspace.getRange({ kind: 'ungrouped' });
+      expect(normal.stale).toBe(false);
+      const binding = vi.spyOn(f.workspace, 'refreshPersonalAgent');
+      f.connected.value = false;
+      await flushComponent();
+      f.connected.value = true;
+      await flushComponent();
+      expect(normal.stale).toBe(true);
+      expect(f.workspace.projectsStale.value).toBe(true);
+      expect(binding).toHaveBeenCalledOnce();
+      expect(f.workspace.searchRange.value?.scope).toEqual({ kind: 'search', query: 'History' });
+    } finally {
+      f.view.unmount();
+    }
+  });
+
   it('replaces the refresh icon with a loading icon while reloading history', async () => {
     const f = await fixture();
     try {
       const refresh = () =>
         f.view
           .findAll('MarButton')
-          .find((node) => String(node.props.class).includes('history-refresh-button'))!;
+          .find((node) => String(node.props.class).includes('directory-refresh-button'))!;
       expect(refresh().props.icon).toBe(marIcon('refresh'));
       expect(refresh().props.loading).toBe(false);
       expect(refresh().children).toHaveLength(0);
@@ -527,7 +561,7 @@ describe('Hosted history selection during initial opening', () => {
           .some(
             (icon) =>
               icon.props['data-mar-icon'] === 'loading-action' &&
-              String(icon.parent?.parent?.props.class).includes('history-refresh-button')
+              String(icon.parent?.parent?.props.class).includes('directory-refresh-button')
           )
       ).toBe(true);
       expect(refresh().children).toHaveLength(0);

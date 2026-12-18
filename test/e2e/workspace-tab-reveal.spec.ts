@@ -242,7 +242,7 @@ test('Workspace Tab highlight transitions between rows that are already visible 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`${fixture.url}workbench-mobile-drawer.html?tree-reveal&locale=en-US`);
-  await page.getByRole('textbox', { name: 'Filter Nodes and Workspaces' }).fill('/');
+  await page.getByRole('textbox', { name: 'Search Nodes and Workspaces' }).fill('/');
   const row = page.getByRole('button', { name: '/plain', exact: true }).locator('..');
   await page.getByRole('tab', { name: 'Target', exact: true }).click();
   await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -276,7 +276,7 @@ test('Workspace Tab highlight transitions between rows that are already visible 
 test('Workspace Tab reveal preserves filters and a closed desktop sidebar', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`${fixture.url}workbench-mobile-drawer.html?tree-reveal&locale=en-US`);
-  const filter = page.getByRole('textbox', { name: 'Filter Nodes and Workspaces' });
+  const filter = page.getByRole('textbox', { name: 'Search Nodes and Workspaces' });
   const targetTab = page.getByRole('tab', { name: 'Target', exact: true });
   const target = page.getByRole('button', { name: '/target', exact: true });
   await filter.fill('plain');
@@ -321,7 +321,7 @@ test('Editing a matching tree filter does not scroll away from the input', async
   await page.getByRole('button', { name: 'node', exact: true }).click();
   await remote.scrollIntoViewIfNeeded();
   await expect(remote).toBeInViewport();
-  const filter = page.getByRole('textbox', { name: 'Filter Nodes and Workspaces' });
+  const filter = page.getByRole('textbox', { name: 'Search Nodes and Workspaces' });
   await filter.click();
   await expect(filter).toBeInViewport();
   await filter.fill('/');
@@ -340,7 +340,7 @@ test('Editing the tree filter during a Tab reveal cancels the pending scroll', a
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`${fixture.url}workbench-mobile-drawer.html?tree-reveal&locale=en-US`);
-  const filter = page.getByRole('textbox', { name: 'Filter Nodes and Workspaces' });
+  const filter = page.getByRole('textbox', { name: 'Search Nodes and Workspaces' });
   await filter.evaluate((element) => {
     const input = element as HTMLInputElement;
     function editDuringExpansion(event: TransitionEvent): void {

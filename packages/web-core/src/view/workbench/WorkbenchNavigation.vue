@@ -86,6 +86,7 @@ const props = defineProps<{
   readonly mobileSidebarOpen: boolean;
   readonly sidebarContentVisible: boolean;
   readonly nodes: readonly NodeSummary[];
+  readonly refreshingTree?: boolean;
   readonly workspaceStartupStatus?: 'loading' | 'failed' | 'ready';
   readonly expandedNodeIds: readonly string[];
   readonly workspaceTreeRevealTarget?: WorkspaceTarget | undefined;
@@ -508,9 +509,12 @@ function runBlankMenuCommand(command: string): void {
                   :icon="marIcon('plus')"
                   >{{ $t('generated.resourceSharingPage.registerNode') }}</MarDropdownItem
                 >
-                <MarDropdownItem command="refresh" :icon="marIcon('refresh')">{{
-                  $t('generated.workspaceTree.refreshWorkspaces')
-                }}</MarDropdownItem>
+                <MarDropdownItem
+                  :disabled="refreshingTree"
+                  command="refresh"
+                  :icon="marIcon('refresh')"
+                  >{{ $t('generated.workspaceTree.refreshWorkspaces') }}</MarDropdownItem
+                >
               </MarDropdownMenu>
             </template>
           </MarDropdown>
@@ -532,6 +536,8 @@ function runBlankMenuCommand(command: string): void {
             @move-node="forwardNodeMove"
             @move-workspace="forwardWorkspaceMove"
             @toggle-node="emit('toggleNode', $event)"
+            :refreshing="refreshingTree === true"
+            @refresh-workspace-tree="emit('refreshWorkspaceTree')"
             @refresh-node-workspaces="emit('refreshNodeWorkspaces', $event)"
             @add-workspace="emit('addWorkspace', $event)"
             @open-node-details="emit('openNodeDetails', $event)"

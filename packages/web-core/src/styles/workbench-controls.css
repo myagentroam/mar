@@ -32,6 +32,23 @@
   text-overflow: ellipsis;
 }
 
+.directory-search-empty,
+.directory-search-note {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  text-align: center;
+  text-wrap: pretty;
+  line-height: 1.6;
+}
+.directory-search-note {
+  color: var(--mar-text-muted);
+}
+.directory-search-empty + .directory-search-note {
+  padding-top: 0;
+}
+
 :is(button, a).mar-workbench-action {
   display: inline-grid;
   flex: none;

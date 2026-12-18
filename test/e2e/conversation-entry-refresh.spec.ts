@@ -298,7 +298,7 @@ for (const [width, theme, createColor] of [
       await expect(settings).toHaveCount(0);
       await page.keyboard.press('Escape');
     }
-    await history.getByRole('button', { name: 'Refresh history' }).click();
+    await history.getByRole('button', { name: 'Refresh chat history' }).click();
     await expect(row.locator('.history-title-row')).toHaveText('Unavailable');
     await expect(row.locator('[data-mar-icon="agent-session"]')).toBeVisible();
     await expect(history).not.toContainText(chat.title);

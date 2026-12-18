@@ -154,7 +154,9 @@ export const workspaceZhCN = {
       unableToUnregisterTheWorkspace: '无法移除工作区：{value0}'
     },
     workspaceTree: {
-      filterNodeWorkspaces: '筛选节点和工作区',
+      filterNodeWorkspaces: '搜索节点和工作区',
+      refreshDirectory: '刷新节点和工作区',
+      searchLoadedOnly: '仅搜索已加载的节点和工作区。',
       noMatchingResources: '没有匹配的节点或工作区。',
       ungrouped: '未分组',
       expandWorkspaceGroup: '展开工作区分组 {value0}',

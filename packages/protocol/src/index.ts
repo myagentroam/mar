@@ -3575,7 +3575,11 @@ export const conversationProjectPageSchema = z
   .strict();
 export type ConversationProjectPage = z.infer<typeof conversationProjectPageSchema>;
 export const conversationDirectoryPageSchema = z
-  .object({ items: z.array(conversationSchema).max(100), nextCursor })
+  .object({
+    items: z.array(conversationSchema).max(100),
+    nextCursor,
+    projects: z.array(conversationProjectSchema).max(100).optional()
+  })
   .strict();
 export type ConversationDirectoryPage = z.infer<typeof conversationDirectoryPageSchema>;
 export const conversationLocationSchema = z

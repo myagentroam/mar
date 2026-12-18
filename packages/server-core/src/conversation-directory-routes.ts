@@ -46,9 +46,11 @@ const paging = conversationListInputSchema.extend({
 });
 const query = paging
   .extend({
+    query: z.string().trim().min(1).max(256).optional(),
     scope: z.enum(['project', 'ungrouped', 'latest']).optional(),
     projectId: id.optional()
   })
+  .refine((q) => q.query === undefined || q.scope === undefined)
   .refine((q) => (q.scope === 'project') === (q.projectId !== undefined));
 const identity = z.object({ nodeId: id, conversationId: id }).strict();
 

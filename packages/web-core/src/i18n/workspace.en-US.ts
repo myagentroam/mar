@@ -163,7 +163,9 @@ export const workspaceEnUS = {
       unableToUnregisterTheWorkspace: 'Unable to remove the workspace: {value0}'
     },
     workspaceTree: {
-      filterNodeWorkspaces: 'Filter Nodes and Workspaces',
+      filterNodeWorkspaces: 'Search Nodes and Workspaces',
+      refreshDirectory: 'Refresh Nodes and Workspaces',
+      searchLoadedOnly: 'Only loaded Nodes and Workspaces are searched.',
       noMatchingResources: 'No matching Nodes or Workspaces.',
       ungrouped: 'Ungrouped',
       expandWorkspaceGroup: 'Expand Workspace group {value0}',

@@ -19,7 +19,9 @@ import {
 } from '@myagentroam/protocol';
 
 export type ConversationDirectoryScope =
-  { readonly kind: 'ungrouped' } | { readonly kind: 'project'; readonly projectId: string };
+  | { readonly kind: 'search'; readonly query: string }
+  | { readonly kind: 'ungrouped' }
+  | { readonly kind: 'project'; readonly projectId: string };
 
 export interface ConversationDirectoryRange {
   readonly scope: ConversationDirectoryScope;
@@ -48,6 +50,22 @@ export function createConversationDirectoryService(options: {
   // Ranges own page membership, never copies of a conversation. A location lookup
   // can therefore resolve a selection without inserting it into an unrelated page.
   const ranges = ref(new Map<string, ConversationDirectoryRange>());
+  // One transient search range shares the page loader but never advances a normal branch.
+  const searchRange = computed(() => ranges.value.get('search'));
+  const searchItems = computed(() =>
+    searchRange.value ? directoryItems(searchRange.value.scope) : []
+  );
+  let searchRequest: AbortController | undefined;
+  async function searchDirectory(query: string) {
+    const previous = searchRange.value;
+    if (previous) {
+      invalidateRange(previous.scope);
+      // Keep the loaded prefix through a refresh, but never show it for a different query.
+      if (previous.scope.kind === 'search' && previous.scope.query !== query)
+        ranges.value.delete('search');
+    }
+    if (query) await loadDirectoryPage({ kind: 'search', query });
+  }
   const entries = reactive(new Map<string, Conversation>());
   // Directory reads may straddle a connection reset. Keep their metadata but not
   // activity from an earlier Node version domain.
@@ -184,13 +202,14 @@ export function createConversationDirectoryService(options: {
   }
   const loadedConversations = computed(() =>
     [...ranges.value.values()]
-      .filter((r) => r.loaded && !r.stale)
+      .filter((r) => r.scope.kind !== 'search' && r.loaded && !r.stale)
       .flatMap((r) => directoryItems(r.scope))
   );
   function invalidateRange(scope: ConversationDirectoryScope) {
     const range = ranges.value.get(conversationDirectoryScopeKey(scope));
     if (!range) return;
     range.generation++;
+    if (scope.kind === 'search') searchRequest?.abort();
     range.nextCursor = null;
     range.stale = true;
     range.loading = range.loadingMore = false;
@@ -200,9 +219,12 @@ export function createConversationDirectoryService(options: {
   // Keep loaded prefixes and let the view decide which ranges are visible.
   function invalidateHistory() {
     invalidateProjectList();
-    for (const range of ranges.value.values()) invalidateRange(range.scope);
+    for (const range of ranges.value.values())
+      if (range.scope.kind !== 'search') invalidateRange(range.scope);
   }
   function invalidateProjectList() {
+    // Search pages own their project labels even when the project list is collapsed.
+    if (searchRange.value) invalidateRange(searchRange.value.scope);
     projectsCursor.value = null;
     projectsStale.value = true;
     loadingProjects.value = loadingMoreProjects.value = false;
@@ -250,6 +272,8 @@ export function createConversationDirectoryService(options: {
         previous.pinnedAt !== item.pinnedAt ||
         (item.pinnedAt === null && previous.lastActivityAt !== item.lastActivityAt)
       : source === 'change';
+    if (source !== 'page' && searchRange.value && (orderChanged || previous?.title !== item.title))
+      invalidateRange(searchRange.value.scope);
     if (source !== 'page' && orderChanged) invalidateRange(scopeForProject(item.projectId));
     return true;
   }
@@ -261,12 +285,16 @@ export function createConversationDirectoryService(options: {
     if (binding.value?.item && targetKey(binding.value.item.nodeId, binding.value.item.id) === key)
       refreshBinding();
     entries.delete(key);
+    if (searchRange.value) invalidateRange(searchRange.value.scope);
     pendingActivity.delete(key);
     if (previous) invalidateRange(scopeForProject(previous.projectId));
     options.onRemoved?.(nodeId, id);
   }
   function directoryPageUrl(scope: ConversationDirectoryScope, cursor?: string | null): string {
     const query = new URLSearchParams({ limit: String(pageSize) });
+    if (scope.kind === 'search') {
+      query.set('query', scope.query);
+    }
     if (scope.kind === 'ungrouped') query.set('scope', 'ungrouped');
     if (scope.kind === 'project') {
       query.set('scope', 'project');
@@ -287,6 +315,7 @@ export function createConversationDirectoryService(options: {
     let cursor: string | null = append ? range.nextCursor : null;
     if (append && cursor === null) return;
     const pages = !append && range.stale ? Math.max(1, Math.ceil(range.keys.size / pageSize)) : 1;
+    if (scope.kind === 'search') searchRequest = new AbortController();
     const generation = range.generation;
     const readRevision = readClock;
 
@@ -296,18 +325,26 @@ export function createConversationDirectoryService(options: {
     try {
       // Publish a refreshed prefix only after its last page, keeping deep rows mounted.
       const items: Conversation[] = [];
+      const labels: ConversationProject[] = [];
       for (let pageIndex = 0; pageIndex < pages; pageIndex++) {
         const parsed = conversationDirectoryPageSchema.safeParse(
-          await options.request<unknown>(directoryPageUrl(scope, cursor))
+          await options.request<unknown>(
+            directoryPageUrl(scope, cursor),
+            scope.kind === 'search' ? { signal: searchRequest!.signal } : undefined
+          )
         );
         if (generation !== range.generation) return;
         if (!parsed.success || parsed.data.items.some((item) => !matchesScope(item, scope)))
           throw responseInvalid();
         if (cursor && parsed.data.nextCursor === cursor)
           throw new Error('SESSION_PAGINATION_NO_PROGRESS');
+        if (scope.kind === 'search') labels.push(...(parsed.data.projects ?? []));
         items.push(...parsed.data.items);
         cursor = parsed.data.nextCursor;
         if (cursor === null) break;
+      }
+      for (const project of labels) {
+        if (!isProjectDeleted(project.id)) projectEntries.set(project.id, project);
       }
       if (!append) range.keys.clear();
       for (const item of items) {
@@ -607,6 +644,7 @@ export function createConversationDirectoryService(options: {
 
   function clear() {
     session++;
+    searchRequest?.abort();
     binding.value = undefined;
     for (const range of ranges.value.values()) range.generation++;
     ranges.value.clear();
@@ -630,6 +668,9 @@ export function createConversationDirectoryService(options: {
     refreshBinding,
     setPersonalAgent,
     ranges,
+    searchRange,
+    searchItems,
+    searchDirectory,
     projects,
     projectsCursor,
     projectsLoaded,
@@ -670,6 +711,7 @@ export function createConversationDirectoryService(options: {
 }
 
 function matchesScope(item: Conversation, scope: ConversationDirectoryScope): boolean {
+  if (scope.kind === 'search') return true;
   if (scope.kind === 'ungrouped') return item.projectId === null;
   return item.projectId === scope.projectId;
 }

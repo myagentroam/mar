@@ -39,6 +39,7 @@ export type ConversationDirectoryScope = 'project' | 'ungrouped' | 'latest';
 export interface ConversationDirectoryInput {
   readonly limit: number;
   readonly cursor?: string | undefined;
+  readonly query?: string | undefined;
   readonly scope?: ConversationDirectoryScope | undefined;
   readonly projectId?: string | undefined;
 }
@@ -63,6 +64,7 @@ interface DirectoryCursorState {
   readonly userId: number;
   readonly limit: number;
   readonly sortVersion: number;
+  readonly query: string | undefined;
   readonly scope: ConversationDirectoryScope | 'all';
   readonly projectId: string | null;
   readonly after: ConversationDirectoryCursorKey;
@@ -237,6 +239,7 @@ export class ConversationDirectoryService {
       const batch = await this.entries.listDirectoryBatch(
         actor.userId,
         {
+          query: input.query,
           ...(input.scope === undefined ? {} : { scope: input.scope }),
           ...(input.projectId === undefined ? {} : { projectId: input.projectId })
         },
@@ -266,7 +269,15 @@ export class ConversationDirectoryService {
       if (!hasMore && batch.length < DIRECTORY_SCAN_BATCH_SIZE) exhausted = true;
     }
 
+    // Hydrate labels only for authorized hits, without walking the user's project pages.
+    const projects =
+      input.query === undefined
+        ? undefined
+        : await this.projects.getProjects(actor.userId, [
+            ...new Set(items.flatMap((item) => (item.projectId === null ? [] : [item.projectId])))
+          ]);
     return {
+      ...(projects === undefined ? {} : { projects }),
       items: items.map((item) => this.present(actor.userId, item)),
       nextCursor:
         hasMore && lastReturned !== undefined
@@ -276,6 +287,7 @@ export class ConversationDirectoryService {
               limit: input.limit,
               sortVersion: DIRECTORY_SORT_VERSION,
               scope,
+              query: input.query,
               projectId,
               after: lastReturned,
               expiresAt: this.now() + CURSOR_TTL_MS
@@ -507,6 +519,7 @@ export class ConversationDirectoryService {
       state.userId !== userId ||
       state.limit !== input.limit ||
       state.sortVersion !== DIRECTORY_SORT_VERSION ||
+      state.query !== input.query ||
       state.scope !== (input.scope ?? 'all') ||
       state.projectId !== (input.projectId ?? null)
     )

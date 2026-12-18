@@ -3032,7 +3032,7 @@ test('Work resource trees support local filtering and desktop and mobile sidebar
   await expect(tree.getByRole('button', { name: '运行手册', exact: true })).toBeVisible();
   expect(workspaceRequests).toBe(2);
 
-  const filter = tree.getByRole('textbox', { name: '筛选节点和工作区' });
+  const filter = tree.getByRole('textbox', { name: '搜索节点和工作区' });
   await filter.fill('console');
   await expect(tree.getByRole('button', { name: '控制台', exact: true })).toBeVisible();
   await expect(tree.getByRole('button', { name: '运维节点', exact: true })).toHaveCount(0);
@@ -3127,21 +3127,22 @@ test('Work resource trees support local filtering and desktop and mobile sidebar
     if (viewport.width > 767) {
       await page.getByRole('button', { name: '展开侧栏' }).click();
     }
-    await expect(tree).toHaveCSS('overflow-y', 'auto');
+    const scroller = tree.locator('.work-tree-scroll');
+    await expect(scroller).toHaveCSS('overflow-y', 'auto');
     await expect
-      .poll(() => tree.evaluate((element) => element.getBoundingClientRect().width))
+      .poll(() => scroller.evaluate((element) => element.getBoundingClientRect().width))
       .toBeGreaterThan(200);
     expect(
-      await tree.evaluate((element) => element.scrollHeight - element.clientHeight)
+      await scroller.evaluate((element) => element.scrollHeight - element.clientHeight)
     ).toBeGreaterThan(0);
-    await tree.evaluate((element) => (element.scrollTop = 0));
-    const bounds = await tree.boundingBox();
+    await scroller.evaluate((element) => (element.scrollTop = 0));
+    const bounds = await scroller.boundingBox();
     if (!bounds) throw new Error('WORKSPACE_TREE_SCROLL_TARGET_MISSING');
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     await page.mouse.wheel(0, 300);
-    await expect.poll(() => tree.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     if (viewport.width <= 767 && page.context().browser()?.browserType().name() === 'chromium') {
-      await tree.evaluate((element) => (element.scrollTop = 0));
+      await scroller.evaluate((element) => (element.scrollTop = 0));
       const client = await page.context().newCDPSession(page);
       try {
         await client.send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -3161,7 +3162,9 @@ test('Work resource trees support local filtering and desktop and mobile sidebar
           );
         }
         await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        await expect.poll(() => tree.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+        await expect
+          .poll(() => scroller.evaluate((element) => element.scrollTop))
+          .toBeGreaterThan(0);
       } finally {
         await client.send('Emulation.setTouchEmulationEnabled', { enabled: false });
         await client.detach();

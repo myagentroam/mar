@@ -1,3 +1,4 @@
+import { makeConversationDirectoryPage } from './support/conversation-directory-fixture.js';
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 import { encodeTerminalMessage } from '../../packages/protocol/src/index.js';
 import { writeTerminalRecord } from '../../packages/protocol/src/terminal-stream.js';
@@ -192,6 +193,104 @@ test('Chat resizes the shared desktop sidebar by dragging and keyboard', async (
     .toBeCloseTo(before.width + 32, 0);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(handle).toHaveCount(0);
+});
+
+test('Directory search refreshes loaded workspaces without losing the search', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+  );
+  await page.goto(`${fixture.url}new-session-group.html`);
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  const tree = page.locator('.workspace-tree');
+  const input = tree.getByRole('textbox', { name: '搜索节点和工作区' });
+  const refresh = tree.getByRole('button', { name: '刷新节点和工作区' });
+  await tree.getByRole('button', { name: /node-1/ }).click();
+  await expect(tree.getByRole('button', { name: 'project' })).toBeVisible();
+  await refresh.hover();
+  await expect(refresh).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.screenshot({ path: testInfo.outputPath('workspace-search.png') });
+  await input.fill('示例');
+  await expect(tree.getByText('没有匹配的节点或工作区。')).toBeVisible();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/workspaces?nodeId=*', async (route) => {
+    await gate;
+    await route.fallback();
+  });
+  const nodes = page.waitForResponse('**/api/nodes');
+  try {
+    await refresh.click();
+    await nodes;
+    await expect(refresh).toBeDisabled();
+    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+  } finally {
+    release();
+  }
+  await expect(refresh).toBeEnabled();
+  await expect(input).toHaveValue('示例');
+  await page.mouse.move(700, 300);
+  await page.screenshot({ path: testInfo.outputPath('workspace-empty.png') });
+  await tree.getByRole('radio', { name: '对话', exact: true }).check();
+  const chat = tree.getByRole('textbox', { name: '搜索对话标题' });
+  await tree.getByRole('button', { name: '刷新对话历史' }).hover();
+  await page.screenshot({ path: testInfo.outputPath('chat-search.png') });
+  await chat.click();
+  await page.mouse.move(700, 300);
+  const searches: string[] = [];
+  await page.route('**/api/conversations?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const query = params.get('query');
+    if (!query) return route.fallback();
+    searches.push(query);
+    if (query === '示例') return json(route, makeConversationDirectoryPage([]));
+    if (searches.length === 2 || searches.length === 5)
+      return route.fulfill({ status: 503, json: { code: 'INTERNAL_ERROR' } });
+    const next = params.get('cursor') === 'more';
+    const item = {
+      nodeId: 'node-1',
+      id: next ? 'older' : 'archive',
+      projectId: 'archived',
+      templateId: 'template',
+      templateName: 'Assistant',
+      titleSource: 'CUSTOM' as const,
+      title: next ? '设备巡检记录' : '设备巡检报告',
+      pinnedAt: null,
+      createdAt: Date.now() - (next ? 3600000 : 300000),
+      updatedAt: Date.now() - (next ? 3600000 : 300000),
+      lastActivityAt: Date.now() - (next ? 3600000 : 300000)
+    };
+    return json(route, {
+      ...makeConversationDirectoryPage([item], next ? null : 'more'),
+      projects: [{ id: 'archived', name: '巡检项目', createdAt: 1, pinnedAt: null }]
+    });
+  });
+  await chat.fill('示例');
+  await expect(tree.getByText('没有匹配的对话。')).toBeVisible();
+  await page.mouse.move(700, 300);
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('chat-empty.png') });
+  await chat.fill('巡检');
+  await tree.locator('.mar-list-append-state button').click();
+  await expect(tree.getByText('设备巡检记录', { exact: true })).toBeVisible();
+  await expect(tree.getByText('设备巡检报告', { exact: true })).toBeVisible();
+  await expect(tree.getByText('巡检项目', { exact: true })).toBeVisible();
+  expect(searches).toEqual(['示例', '巡检', '巡检', '巡检']);
+  await page.screenshot({ path: testInfo.outputPath('chat-result.png') });
+  await tree.getByRole('button', { name: '刷新对话历史' }).click();
+  const retry = tree.locator('.mar-list-append-state button');
+  await expect(retry).toBeVisible();
+  await expect(tree.getByText('设备巡检记录', { exact: true })).toBeVisible();
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect.poll(() => searches.length).toBe(7);
+  await chat.clear();
+  await expect(tree.getByText('巡检项目', { exact: true })).toHaveCount(0);
 });
 
 test('Mobile mixed tabs keep their height when switching to a tall conversation', async ({

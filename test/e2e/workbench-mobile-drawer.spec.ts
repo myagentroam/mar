@@ -918,7 +918,7 @@ test.describe('Touch resource tree', () => {
       await drawer.getByRole('button', { name: 'node', exact: true }).tap();
       const group = drawer.locator('.workspace-group-toggle').filter({ hasText: /^Team$/ });
       await group.tap();
-      const filter = drawer.getByRole('textbox', { name: 'Filter Nodes and Workspaces' });
+      const filter = drawer.getByRole('textbox', { name: 'Search Nodes and Workspaces' });
       await filter.fill('plain');
       const row =
         scenario.kind === 'Node'

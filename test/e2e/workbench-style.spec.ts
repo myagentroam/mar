@@ -972,7 +972,7 @@ for (const [theme, width] of [
     const textbox = historyFilter.getByRole('textbox');
     const font = '13px';
     await expect(historyFilter).toHaveCSS('height', width < 768 ? '32px' : '30px');
-    await expect(page.locator('.history-refresh-button')).toHaveCSS(
+    await expect(page.locator('.history-search-row .directory-refresh-button')).toHaveCSS(
       'height',
       width < 768 ? '32px' : '30px'
     );

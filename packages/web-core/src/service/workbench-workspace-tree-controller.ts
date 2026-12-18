@@ -62,6 +62,7 @@ export function createWorkbenchWorkspaceTreeController(
   options: WorkbenchWorkspaceTreeControllerOptions
 ) {
   const loading = ref(false);
+  const refreshingTree = ref(false);
   const workspaceRequestIds = new Map<string, number>();
   let fallbackRevision = 0;
   let pendingFallbackTabId: string | undefined;
@@ -265,19 +266,25 @@ export function createWorkbenchWorkspaceTreeController(
   }
 
   async function refreshWorkspaceTree(): Promise<void> {
-    await options.refreshNodes();
-    const nodeIds = new Set([
-      ...options.tree.expandedNodeIds.value,
-      ...Object.keys(options.workspacesByNode.value),
-      ...(options.workspaceTarget.value?.nodeId === undefined
-        ? []
-        : [options.workspaceTarget.value?.nodeId])
-    ]);
-    await Promise.all(
-      options.nodes.value
-        .filter((node) => nodeIds.has(node.id))
-        .map((node) => refreshNodeWorkspaces(node.id))
-    );
+    if (refreshingTree.value) return;
+    refreshingTree.value = true;
+    try {
+      await options.refreshNodes();
+      const nodeIds = new Set([
+        ...options.tree.expandedNodeIds.value,
+        ...Object.keys(options.workspacesByNode.value),
+        ...(options.workspaceTarget.value?.nodeId === undefined
+          ? []
+          : [options.workspaceTarget.value?.nodeId])
+      ]);
+      await Promise.all(
+        options.nodes.value
+          .filter((node) => nodeIds.has(node.id))
+          .map((node) => refreshNodeWorkspaces(node.id))
+      );
+    } finally {
+      refreshingTree.value = false;
+    }
   }
 
   async function openWorkspaceFromTree(nodeId: string, workspaceId: string): Promise<void> {
@@ -514,6 +521,7 @@ export function createWorkbenchWorkspaceTreeController(
     orderedWorkspaces,
     toggleNodeExpansion,
     refreshNodeWorkspaces,
+    refreshingTree: readonly(refreshingTree),
     refreshWorkspaceTree,
     openWorkspaceFromTree,
     startWorkspaceDrag,
@@ -536,6 +544,7 @@ export interface WorkbenchTreeView {
   orderedNodes: readonly NodeSummary[];
   moveNode: (nodeId: string, targetIndex: number) => void;
   refreshNodeWorkspaces: (nodeId: string) => Promise<void>;
+  refreshingTree: boolean;
   refreshWorkspaceTree: () => Promise<void>;
   orderedWorkspaces: (nodeId: string) => readonly Workspace[];
   toggleNodeExpansion: (nodeId: string) => Promise<void>;

@@ -431,7 +431,7 @@ test('Unified loading: a successful empty settings page stays ready during refre
   await expect(refresh).not.toHaveAttribute('aria-busy', 'true');
 });
 
-test('Unified loading: hosted history pauses for a local filter and retains retry focus', async ({
+test('Unified loading: hosted history isolates a title search and retains retry focus', async ({
   page
 }) => {
   await page.setViewportSize({ width: 1200, height: 600 });
@@ -460,7 +460,16 @@ test('Unified loading: hosted history pauses for a local filter and retains retr
   const retryResponse = gate();
   let appends = 0;
   await page.route(/\/api\/conversations(?:\?.*)?$/, async (route) => {
-    if (!new URL(route.request().url()).searchParams.has('cursor')) {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('query') === 'History 5') {
+      const more = params.get('cursor') === 'search-next';
+      return json(
+        route,
+        makeConversationDirectoryPage([conversation(more ? 51 : 50)], more ? null : 'search-next')
+      );
+    }
+    if (params.has('query')) return json(route, makeConversationDirectoryPage([]));
+    if (!params.has('cursor')) {
       await json(route, makeConversationDirectoryPage(first, 'second'));
       return;
     }
@@ -514,14 +523,14 @@ test('Unified loading: hosted history pauses for a local filter and retains retr
   await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
   const history = page.getByRole('region', { name: '对话历史列表' });
-  const list = history.locator('.history-list');
+  const list = history;
   const rows = history.getByRole('button', { name: /^History \d+$/u });
   await expect(rows).toHaveCount(20);
   const filter = page.locator('.history-search-row input');
   await filter.fill('not in the loaded directory');
   await expect(rows).toHaveCount(0);
-  await expect(list).toContainText('已加载的历史中没有匹配对话');
-  await expect(list).toContainText('仅筛选已加载的对话');
+  await expect(list).toContainText('没有匹配的对话。');
+  await expect(list).not.toContainText('仅搜索已加载的对话');
   expect(appends).toBe(0);
   await filter.clear();
   await expect(rows).toHaveCount(20);
@@ -539,7 +548,15 @@ test('Unified loading: hosted history pauses for a local filter and retains retr
   await expect(retry).toHaveAccessibleName('正在加载');
   await expect(list.locator('.mar-list-append-state .mar-busy-indicator')).toHaveCount(1);
   await expect(list.locator('.mar-list-append-state .mar-busy-indicator')).toBeVisible();
-  retryResponse.release();
+  // A pending ordinary page must not hold the search waterfall's loading lock.
+  try {
+    await filter.fill('History 5');
+    await expect(rows.locator('.history-title-row')).toHaveText(['History 50', 'History 51']);
+    expect(appends).toBe(2);
+  } finally {
+    retryResponse.release();
+  }
+  await filter.clear();
   await expect(list.locator('article')).toHaveCount(40);
   await expect(retry).toHaveCount(0);
   expect(appends).toBe(2);

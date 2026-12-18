@@ -2067,7 +2067,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await historyRows[0].hover();
   await expect(moreActionButtons).toHaveCount(1);
   await expect(historyRows[0].getByRole('img', { name: '已置顶', exact: true })).toBeVisible();
-  const historyRefresh = page.locator('.history-controls .history-refresh-button');
+  const historyRefresh = page.locator('.history-controls .directory-refresh-button');
   await expect(historyRefresh.locator('svg[data-mar-icon="refresh"]')).toHaveCount(1);
   let releaseHistoryRefresh!: () => void;
   const refreshGate = new Promise<void>((resolve) => {
@@ -2623,7 +2623,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await mobileStrip.locator('[data-type=chat] [role=tab]').click();
   await selectMobileMode(page, '工作');
   await expect(history).toBeVisible();
-  await expect(page.locator('.history-refresh-button')).toBeEnabled();
+  await expect(page.locator('.history-search-row .directory-refresh-button')).toBeEnabled();
   await expect(history).toBeVisible();
   await selectMobileMode(page, '工作');
   const standardDrawer = page.locator('.workspace-tree');
@@ -2860,7 +2860,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     await selectMobileMode(page, '工作');
     await page.getByRole('radio', { name: '对话' }).check();
     await expect(history.getByText('暂无项目', { exact: true })).toBeVisible();
-    await page.locator('.history-refresh-button').click();
+    await page.locator('.history-search-row .directory-refresh-button').click();
     await expect(history.getByText('暂无对话', { exact: true })).toBeVisible();
     await expect(history).toBeVisible();
     await expect(page.locator('.sidebar-scrim')).toBeVisible();

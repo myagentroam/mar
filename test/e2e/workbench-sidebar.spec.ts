@@ -597,6 +597,13 @@ for (const theme of ['daylight', 'dark']) {
         if (folder === 'assets') removed = true;
         return route.fulfill({ json: { deletedPath: folder } });
       }
+      const query = new URL(route.request().url()).searchParams.get('query');
+      if (path === '/api/conversations' && query) {
+        const items = (pinFixture ? [...childPins, ...chatPins] : [projectChat, ...chats]).filter(
+          (item) => item.title.includes(query)
+        );
+        return route.fulfill({ json: makeConversationDirectoryPage(items) });
+      }
       if (pinFixture) {
         if (path === '/api/conversation-projects')
           return route.fulfill({ json: { items: pinProjects, nextCursor: null } });
@@ -871,9 +878,11 @@ for (const theme of ['daylight', 'dark']) {
     await history.screenshot({ path: testInfo.outputPath(`hosted-history-${theme}.png`) });
 
     const searchInput = history.getByRole('textbox', { name: 'Search chat titles' });
-    const refresh = history.locator('.history-refresh-button');
-    await expect(searchControl.locator('.history-refresh-button')).toBeVisible();
+    const refresh = history.locator('.directory-refresh-button');
+    await expect(searchControl.locator('.directory-refresh-button')).toBeVisible();
     await expect(refresh).toBeEnabled();
+    await refresh.hover();
+    await expect(refresh).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const refreshBounds = await refresh.boundingBox();
     await searchInput.fill('Another');
     await expect(history.locator('article')).toHaveCount(1);

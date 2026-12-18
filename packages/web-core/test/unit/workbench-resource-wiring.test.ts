@@ -82,7 +82,7 @@ describe('Workbench default resource details wiring', () => {
       application: { view: 'nodes' },
       layout: { panelWidths: {} },
       tree: { orderedNodes: [], expandedNodeIds: [] },
-      selection: { workspaceTabs: [] },
+      selection: { workspaceTabs: [], strip: { directory: 'nodes' } },
       sessionList: { sessions: [] },
       files: {},
       conversation: {},

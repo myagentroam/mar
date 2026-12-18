@@ -32,6 +32,50 @@ function fixture() {
 }
 
 describe('Personal conversation directory', () => {
+  it('keeps search hits on failed refresh and retries from the first page', async () => {
+    const { request, directory } = fixture();
+    const failure = new Error('offline');
+    request
+      .mockResolvedValueOnce({ items: [item], projects: [project], nextCursor: 'old' })
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce({ items: [], projects: [], nextCursor: null });
+    await directory.searchDirectory('Example');
+    await expect(directory.searchDirectory('Example')).rejects.toBe(failure);
+    expect(directory.searchItems.value).toEqual([item]);
+    expect(directory.searchRange.value).toMatchObject({
+      error: failure,
+      stale: true,
+      nextCursor: null
+    });
+    await directory.loadDirectoryPage(directory.searchRange.value!.scope);
+    expect(request.mock.calls[2]![0]).not.toContain('cursor=');
+    expect(directory.searchItems.value).toEqual([]);
+  });
+  it('invalidates search labels on project updates and discards an in-flight page on deletion', async () => {
+    const { request, directory } = fixture();
+    const late = Promise.withResolvers<unknown>();
+    request
+      .mockResolvedValueOnce({ items: [item], projects: [project], nextCursor: 'old' })
+      .mockReturnValueOnce(late.promise);
+    await directory.searchDirectory('Example');
+    directory.applyDirectoryMessage({
+      type: 'conversation.project',
+      operation: 'updated',
+      projectId: 'p'
+    });
+    expect(directory.searchRange.value).toMatchObject({ stale: true, nextCursor: null });
+    const pending = directory.loadDirectoryPage(directory.searchRange.value!.scope);
+    directory.applyDirectoryMessage({
+      type: 'conversation.project',
+      operation: 'deleted',
+      projectId: 'p'
+    });
+    late.resolve({ items: [item], projects: [project], nextCursor: 'invalid' });
+    await pending;
+    expect(directory.searchRange.value).toMatchObject({ stale: true, nextCursor: null });
+    expect(directory.findProject('p')).toBeUndefined();
+    expect(directory.searchItems.value[0]?.projectId).toBeNull();
+  });
   it('does not restore a revoked assistant from a late read at the same binding revision', async () => {
     const { request, directory } = fixture();
     const late = Promise.withResolvers<unknown>();

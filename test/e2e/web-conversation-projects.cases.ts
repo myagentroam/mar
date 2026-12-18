@@ -441,6 +441,29 @@ test.describe('Conversation project directory', () => {
     });
     await page.route(/\/api\/conversations(?:\?.*)?$/, (route) => {
       const query = new URL(route.request().url()).searchParams;
+      const keyword = query.get('query');
+      if (keyword) {
+        const result = [
+          latestConversation,
+          {
+            ...conversationSummary(
+              'project-02-chat-1',
+              'project-02 conversation 1',
+              'project-02',
+              100
+            ),
+            activity: {
+              status: running ? ('RUNNING' as const) : ('IDLE' as const),
+              version: running ? 1 : 2,
+              updatedAt: 101
+            }
+          }
+        ];
+        return json(
+          route,
+          makeConversationDirectoryPage(result.filter((item) => item.title.includes(keyword)))
+        );
+      }
       const scope = query.get('scope');
       if (scope === 'latest') {
         latestReads += 1;
@@ -557,7 +580,7 @@ test.describe('Conversation project directory', () => {
     const filter = page.getByRole('textbox', { name: '搜索对话标题' });
     await filter.fill('project-02');
     running = false;
-    await page.getByRole('button', { name: '刷新历史' }).click();
+    await page.getByRole('button', { name: '刷新对话历史' }).click();
     await expect(background.locator('.history-run-indicator')).toHaveCount(0);
     await expect(background).toBeVisible();
     await filter.fill('project-01');

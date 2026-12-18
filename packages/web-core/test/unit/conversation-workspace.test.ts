@@ -45,6 +45,41 @@ const template = {
   updatedAt: 1
 } as const;
 
+it('isolates title search pagination and discards late pages after replacing the query', async () => {
+  let finish!: (page: unknown) => void;
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ items: [directoryItem], nextCursor: 'normal' })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    )
+    .mockResolvedValueOnce({
+      items: [{ ...directoryItem, id: 'old', title: 'Archive', projectId: 'p' }],
+      projects: [{ id: 'p', name: 'Archived', createdAt: 1, pinnedAt: null }],
+      nextCursor: 'more'
+    })
+    .mockResolvedValueOnce({ items: [], projects: [], nextCursor: null });
+  const workspace = service(request as ConversationRequest);
+  await workspace.loadDirectoryPage(scope);
+  const first = workspace.searchDirectory('old');
+  await workspace.searchDirectory('Archive');
+  finish({ items: [{ ...directoryItem, id: 'late' }], projects: [], nextCursor: null });
+  await first;
+  expect(workspace.searchItems.value.map((item) => item.id)).toEqual(['old']);
+  expect(workspace.findProject('p')?.name).toBe('Archived');
+  expect(workspace.projects.value).toHaveLength(0);
+  await workspace.loadMoreDirectory(workspace.searchRange.value!.scope);
+  expect(request.mock.calls[3]?.[0]).toContain('query=Archive');
+  expect(request.mock.calls[3]?.[0]).toContain('cursor=more');
+  await workspace.searchDirectory('');
+  expect(workspace.searchItems.value).toEqual([]);
+  expect(workspace.getRange(scope).nextCursor).toBe('normal');
+  expect(workspace.directoryItems(scope)).toEqual([directoryItem]);
+});
+
 it('Retains the ready hosted directory and its cursor when refresh fails', async () => {
   const failure = new Error('Directory temporarily unavailable');
   const request = vi
