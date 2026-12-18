@@ -1,3 +1,7 @@
+import {
+  ConversationSandbox,
+  ConversationSandboxes
+} from '../../src/runner/mar-agent/conversation-sandboxes.js';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,7 +15,7 @@ import { MarAgentConversationRuntime } from '../../src/runner/mar-agent/conversa
 import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
 
 it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
-  'reuses the live sandbox and its managed process across hosted Runs and renews only on a Run',
+  'reuses the live sandbox and its managed process across hosted Runs and renews only on sandbox use',
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-resident-'));
     const workspaceDirectory = join(root, 'workspace');
@@ -49,6 +53,7 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
       });
     const starts = vi.spyOn(BubblewrapSandboxExecutor.prototype, 'openSession');
     let turn = 0;
+    let chatOnly = false;
     const outputs: string[] = [];
     let processId = '';
     const runtime = new MarAgentConversationRuntime({
@@ -58,8 +63,8 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
           configuration,
           async *start(request): AsyncIterable<ModelEvent> {
             const messages = JSON.stringify(request.messages);
-            if (outputs.length === turn) {
-              outputs[turn - 1] = messages;
+            if (chatOnly || outputs.length === turn) {
+              if (!chatOnly) outputs[turn - 1] = messages;
               if (turn === 1) processId = messages.match(/p_[a-z0-9]+/)?.[0] ?? '';
               yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
               yield { type: 'completed', reason: 'completed' };
@@ -108,14 +113,17 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
         processExecutor: sandbox()
       };
       const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
-      const run = async (executor = sandbox()) => {
-        ++turn;
+      let requestId = 0;
+      const run = async (executor = sandbox(), chat = false) => {
+        chatOnly = chat;
+        if (!chat) ++turn;
+        ++requestId;
         const prompt = 'Step ' + turn;
         const handle = await runtime.startRun({
           ...base,
           sessionId,
           processExecutor: executor,
-          clientMessageId: 'msg-' + turn,
+          clientMessageId: 'msg-' + requestId,
           prompt,
           userPrompt: prompt,
           attachmentIds: [],
@@ -127,19 +135,24 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
           conversationPreferences: 'pref-' + turn
         });
         expect(await handle.completion).toMatchObject({ status: 'SUCCEEDED' });
+        if (chat) return '';
         expect(outputs.at(-1)).toContain('pref-' + turn);
         return outputs.at(-1)!;
       };
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+      await run(sandbox(), true);
+      expect(starts).not.toHaveBeenCalled();
       await run();
       expect(processId).toMatch(/^p_/);
       await vi.advanceTimersByTimeAsync(14 * 60000);
       expect(await run()).toContain('same-namespace-2');
-      await vi.advanceTimersByTimeAsync(2 * 60000);
+      await vi.advanceTimersByTimeAsync(14 * 60000);
       await run();
+      await vi.advanceTimersByTimeAsync(2 * 60000);
       expect(await run()).toContain('persisted-seen-stdin');
       expect(starts).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(14 * 60000);
+      await run(sandbox(), true);
       await runtime.history({ ...base, sessionId });
       await vi.advanceTimersByTimeAsync(60000);
       expect(await run()).toContain('clean-5');
@@ -161,3 +174,69 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
   },
   30000
 );
+
+function sandboxFixture() {
+  const policy = new BubblewrapSandboxExecutor({
+    profile: conversationSandboxProfile({
+      workspaceDirectory: '/workspace',
+      filesDirectory: '/files',
+      workDirectory: '/work',
+      temporaryDirectory: '/tmp',
+      networkMode: 'NONE',
+      bundled: { commands: [], mounts: [], environment: {} }
+    })
+  });
+  const session = {
+    closed: false,
+    spawn: vi.fn().mockResolvedValue({}),
+    dispose: vi.fn().mockResolvedValue(undefined)
+  };
+  const open = vi.spyOn(policy, 'openSession').mockResolvedValue(session);
+  const sandbox = new ConversationSandbox('id', 'home', policy, '/workspace');
+  const request = { command: 'true', environment: {}, cwd: '/workspace', detached: true };
+  return { session, sandbox, request, open };
+}
+
+it('shares lazy startup between concurrent commands and retries a failed launch', async () => {
+  const { session, sandbox, request, open } = sandboxFixture();
+  open.mockRejectedValueOnce(new Error('startup failed'));
+  await expect(sandbox.spawn(request)).rejects.toThrow('startup failed');
+  await Promise.all([sandbox.spawn(request), sandbox.spawn(request)]);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(session.spawn).toHaveBeenCalledTimes(2);
+  await sandbox.dispose();
+  expect(session.dispose).toHaveBeenCalledTimes(1);
+});
+
+it('honors a later command started by a retained code cell while the conversation is idle', async () => {
+  const { sandbox, session, request } = sandboxFixture();
+  const registry = new ConversationSandboxes();
+  vi.useFakeTimers();
+  try {
+    await sandbox.spawn(request);
+    await registry.park('session', sandbox);
+    await vi.advanceTimersByTimeAsync(14 * 60000);
+    await sandbox.spawn(request);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(session.dispose).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(14 * 60000);
+    expect(session.dispose).toHaveBeenCalledTimes(1);
+  } finally {
+    await registry.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it('does not launch a command after the owner releases the sandbox during startup', async () => {
+  const { sandbox, session, request, open } = sandboxFixture();
+  const pending = Promise.withResolvers<typeof session>();
+  open.mockReturnValueOnce(pending.promise);
+  const command = sandbox.spawn(request);
+  const closing = sandbox.dispose();
+  pending.resolve(session);
+  await closing;
+  await expect(command).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(sandbox.spawn(request)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(session.spawn).not.toHaveBeenCalled();
+  expect(session.dispose).toHaveBeenCalledTimes(1);
+});

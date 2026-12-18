@@ -506,6 +506,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       let finished = false;
       try {
         for await (const event of execution) {
+          sandbox?.observe(event);
           if (this.#recordSystemStatus !== undefined)
             observeMarAgentCompactEvent(event, this.#compactStarts, this.#recordSystemStatus);
           if (event.type === 'input.committed' && titlePrompt.trim().length > 0)

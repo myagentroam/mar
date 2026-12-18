@@ -1311,11 +1311,11 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect(scheduledRequest).toContain('Hosted automation report');
     expect(scheduledRequest).toContain('Provider: GitHub');
     expect(scheduledRequest).toContain('Provider: GitLab');
-    expect(
-      JSON.stringify(
-        modelRequests.slice(beforeSchedule).map((request) => (request as { tools?: unknown }).tools)
-      )
-    ).not.toContain('create_automation');
+    const scheduledTools = JSON.stringify(
+      modelRequests.slice(beforeSchedule).map((request) => (request as { tools?: unknown }).tools)
+    );
+    expect(scheduledTools).not.toContain('create_automation');
+    expect(scheduledTools).not.toContain('"name":"automation"');
     expect(scheduledRequest).toContain('mar_send_notification');
     expect(
       JSON.stringify(

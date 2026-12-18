@@ -1,9 +1,10 @@
 import { BubblewrapSandboxExecutor } from '@myagentroam/agent/sandbox/linux';
-import type { Agent } from '@myagentroam/agent';
+import type { Agent, AgentEvent } from '@myagentroam/agent';
 import {
   LocalAgentHost,
   type AgentHost,
   type LocalProcessExecutor,
+  type LocalProcessSpawnRequest,
   type WorkspacePathMount,
   type LocalAgentExecutionExtensions
 } from '@myagentroam/agent/host';
@@ -24,7 +25,6 @@ export interface HostedLocalAgentHostInput {
   readonly restrictPaths: true;
   readonly workspaceWritable: false;
   readonly pathMounts: readonly WorkspacePathMount[];
-  readonly resourceIdleTtlMs?: number;
   readonly extensions?: import('@myagentroam/agent/host').LocalAgentExecutionExtensions;
 }
 
@@ -33,7 +33,12 @@ const maxIdle = 16;
 type Sandbox = Awaited<ReturnType<BubblewrapSandboxExecutor['openSession']>>;
 
 /** A conversation owns the namespace and SDK together. Only the current Run supplies authority. */
-export class ConversationSandbox {
+export class ConversationSandbox implements LocalProcessExecutor {
+  readonly #lifetime = new AbortController();
+  #opening: Promise<Sandbox> | undefined;
+  #session: Sandbox | undefined;
+  #expiresAt = 0;
+
   readonly compact: MarAgentCompactState = { revision: 0 };
   agent?: Agent;
   host?: AgentHost;
@@ -44,19 +49,53 @@ export class ConversationSandbox {
     readonly id: string,
     readonly home: string,
     readonly policy: BubblewrapSandboxExecutor,
-    readonly executor: Sandbox
+    private readonly workspace: string
   ) {}
 
-  get ports() {
+  get expiresAt() {
+    return this.#session && !this.#session.closed ? this.#expiresAt : 0;
+  }
+
+  // Share one startup across concurrent commands. A single tool's cancellation must not
+  // abort the other callers; each spawn checks its own signal after the namespace is ready.
+  async spawn(request: LocalProcessSpawnRequest) {
+    request.signal?.throwIfAborted();
+    const { signal } = this.#lifetime;
+    signal.throwIfAborted();
+    this.#opening ??= this.policy
+      .openSession(
+        this.workspace,
+        this.#run?.signal ? AbortSignal.any([signal, this.#run.signal]) : signal
+      )
+      .catch((error) => {
+        this.#opening = undefined;
+        throw error;
+      });
+    this.#session = await this.#opening;
+    signal.throwIfAborted();
+    const child = await this.#session.spawn(request);
+    this.#renew();
+    return child;
+  }
+
+  #renew() {
+    this.#expiresAt = Date.now() + idleMs;
+  }
+
+  // Waiting on an existing process or a warm Code Mode worker does not call spawn.
+  observe(event: AgentEvent) {
+    if (
+      event.type === 'tool.completed' &&
+      ['run_command', 'run_command_wait', 'run_code', 'run_code_wait'].includes(event.toolName)
+    )
+      this.#renew();
+  }
+
+  get ports(): Pick<HostedLocalAgentHostInput, 'processExecutor' | 'approval' | 'modelUsage'> {
     return {
-      processExecutor: this.executor,
-      approval: ((request, signal) => this.#approval!(request, signal)) satisfies NonNullable<
-        AgentHost['requestToolApproval']
-      >,
-      modelUsage: ((usage) => this.#run?.onModelUsage?.(usage)) satisfies NonNullable<
-        AgentHost['modelUsage']
-      >,
-      resourceIdleTtlMs: idleMs
+      processExecutor: this,
+      approval: (request, signal) => this.#approval!(request, signal),
+      modelUsage: (usage) => this.#run?.onModelUsage?.(usage)
     };
   }
   bind(
@@ -88,9 +127,13 @@ export class ConversationSandbox {
     this.#approval = undefined;
   }
   async dispose() {
+    this.#lifetime.abort();
     this.unbind();
     await Promise.all([
-      this.executor.dispose(),
+      this.#opening?.then(
+        (session) => session.dispose(),
+        () => undefined
+      ),
       this.agent ? this.agent.dispose() : this.host?.dispose()
     ]);
   }
@@ -106,7 +149,7 @@ export class ConversationSandboxes {
     if (prior) {
       const { value } = prior;
       if (
-        !value.executor.closed &&
+        value.expiresAt > Date.now() &&
         value.id === conversationId &&
         value.home === homeDirectory &&
         processExecutor instanceof BubblewrapSandboxExecutor &&
@@ -123,15 +166,32 @@ export class ConversationSandboxes {
       conversationId,
       homeDirectory,
       processExecutor,
-      await processExecutor.openSession(input.workspaceDirectory, input.signal)
+      input.workspaceDirectory
     );
   }
   async park(sessionId: string, value: ConversationSandbox) {
     value.unbind();
-    const timer = setTimeout(() => void this.release(sessionId), idleMs);
-    timer.unref();
-    this.#idle.set(sessionId, { value, timer });
-    if (this.#idle.size > maxIdle) await this.release(this.#idle.keys().next().value!);
+    // A text-only turn neither creates an idle entry nor restarts the lease.
+    const remaining = value.expiresAt - Date.now();
+    if (remaining <= 0) {
+      await value.dispose().catch(() => undefined);
+      return;
+    }
+    // A retained Code Mode cell can start a command after park. Check its current deadline
+    // before releasing instead of treating the original timer as proof of expiry.
+    const onExpiry = () => {
+      const delay = value.expiresAt - Date.now();
+      if (delay <= 0) void this.release(sessionId);
+      else entry.timer = setTimeout(onExpiry, delay).unref();
+    };
+    const entry = { value, timer: setTimeout(onExpiry, remaining).unref() };
+    this.#idle.set(sessionId, entry);
+    if (this.#idle.size > maxIdle) {
+      const [oldest] = [...this.#idle].sort(
+        ([, a], [, b]) => a.value.expiresAt - b.value.expiresAt
+      )[0]!;
+      await this.release(oldest);
+    }
   }
   release(sessionId: string) {
     const entry = this.#idle.get(sessionId);

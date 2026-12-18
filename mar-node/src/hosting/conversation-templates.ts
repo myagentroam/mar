@@ -342,7 +342,7 @@ export function systemInstruction(
   return [
     '# Conversation environment',
     'Sandboxed; Host mounts define file access. /workspace is a read-only template changed only by administrator republication. Use /workspace/files for persistent files and user-facing deliverables.',
-    'Use /workspace/work for intermediate files, scripts, cloned repositories and working materials. Message attachments are stored in /tmp/attachments. Move them to /workspace/files if the user requests retention or continued use. Both /workspace/work and /tmp may persist across turns but can be cleared at any time. Commands share a sandbox, including HOME and running processes, for up to 15 idle minutes after a turn. Each command starts a new shell. Check existing processes before restarting work.',
+    'Use /workspace/work for intermediate files, scripts, cloned repositories and working materials. Message attachments are stored in /tmp/attachments. Move them to /workspace/files if the user requests retention or continued use. Both /workspace/work and /tmp may persist across turns but can be cleared at any time. The first process starts a shared sandbox. HOME and running processes are retained for up to 15 idle minutes after the last command, code execution or process interaction. Chat alone does not renew it. Each command starts a new shell. Check existing processes before restarting work.',
     version.draft.networkMode === 'NONE'
       ? 'Network access is disabled for processes and web tools.'
       : 'Processes and available web tools may use the network.',

@@ -202,13 +202,13 @@ export async function startResponsesServer(
             : undefined;
       const toolList = JSON.stringify((parsed as { tools?: unknown }).tools ?? []);
       const notify =
-        !toolList.includes('create_automation') &&
+        !toolList.includes('"name":"automation"') &&
         serialized.includes('Hosted automation report') &&
         toolList.includes('mar_send_notification') &&
         !serialized.includes('"call_id":"chat-notice"');
       const schedule =
         serialized.includes('成员恢复轮') &&
-        toolList.includes('create_automation') &&
+        toolList.includes('"name":"automation"') &&
         !serialized.includes('"call_id":"chat-schedule"') &&
         !serialized.includes('删除后保留轮');
       const toolCall =
@@ -221,7 +221,7 @@ export async function startResponsesServer(
                 id: `function-${requests.length}`,
                 type: 'function_call',
                 call_id: notify ? 'chat-notice' : 'chat-schedule',
-                name: notify ? 'mar_send_notification' : 'create_automation',
+                name: notify ? 'mar_send_notification' : 'automation',
                 arguments: JSON.stringify(
                   notify
                     ? {
@@ -231,6 +231,7 @@ export async function startResponsesServer(
                         permission: { action: 'ask', reason: 'Confirm sending the briefing.' }
                       }
                     : {
+                        action: 'create',
                         name: 'Morning briefing',
                         objective: 'Hosted automation report',
                         triggers: [{ kind: 'daily', time: '09:00' }]
