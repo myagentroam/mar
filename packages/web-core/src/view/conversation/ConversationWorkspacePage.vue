@@ -1576,6 +1576,9 @@ function markdownResourceUrl(path: string): string {
 }
 
 function closePreview(): void {
+  // Leaving the chat also revokes pending link lookups and source-to-preview handoffs.
+  linkSequence++;
+  html.close();
   filePreview.close();
   conversationImages.previewOpen.value = false;
   conversationImages.preview.value = undefined;

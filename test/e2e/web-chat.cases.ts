@@ -1,3 +1,4 @@
+import { previewFiles } from './support/conversation-preview.js';
 import { selectMobileMode } from './support/mobile-mode.js';
 import { NodeStreamMux } from '../../packages/protocol/src/node-stream-mux.js';
 import { encodeNodeRelayHandshake } from '../../packages/protocol/src/node-stream-wire.js';
@@ -3233,6 +3234,25 @@ for (const mobile of [false, true])
       }
     };
     await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+    const source = mobile ? undefined : await previewFiles(page);
+    const chatSnapshot = {
+      ...snapshot,
+      files: [...snapshot.files, ...(source?.projections ?? [])],
+      turns: snapshot.turns.map((turn) => ({
+        ...turn,
+        items: turn.items.map((item) =>
+          source && item.id === 'assistant-long'
+            ? {
+                ...item,
+                payload: {
+                  ...item.payload,
+                  text: '[Report](/workspace/files/two.htm)\n\n' + item.payload.text
+                }
+              }
+            : item
+        )
+      }))
+    };
     const second = {
       ...conversation,
       id: 'conversation-2',
@@ -3269,7 +3289,7 @@ for (const mobile of [false, true])
           route,
           item.id,
           item === conversation
-            ? snapshot
+            ? chatSnapshot
             : { ...snapshot, conversation: item, turns: [], files: [] }
         );
       });
@@ -3378,11 +3398,20 @@ for (const mobile of [false, true])
     await expect(text).toHaveValue('再核对一下变更清单');
     await expect.poll(() => timeline.evaluate((el) => el.scrollTop)).toBe(50);
     await shot('restored');
+    const aside = page.locator('#conversation-aside');
+    if (!mobile) {
+      await timeline.getByText('Report', { exact: true }).click();
+      await expect(aside.getByRole('tab', { name: /Ready: two.htm/ })).toBeVisible();
+    }
     await workspace.getByRole('tab').click();
     await expect(page.locator('.conversation-main')).toBeHidden();
     await shot('return');
     await tab.getByRole('tab').click();
     await expect(text).toHaveValue('再核对一下变更清单');
+    if (!mobile) {
+      await expect(files).toBeVisible();
+      await expect(aside.getByRole('tab')).toHaveCount(1);
+    }
     await tab.locator('.tab-close').click();
     await expect(page.locator('.workspace-tab')).toHaveCount(2);
     await expect(workspace.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
