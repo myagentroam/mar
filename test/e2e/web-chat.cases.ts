@@ -3354,6 +3354,8 @@ for (const mobile of [false, true])
     await shot('collapsed');
     const timeline = page.locator('.conversation-main .conversation-scroll');
     // Finish paging before measuring: removing the exhausted marker shifts the content.
+    // Signal reader intent before scrolling so the Aside resize cannot restore bottom-following.
+    await timeline.dispatchEvent('wheel', { deltaY: -100 });
     await timeline.evaluate((element) => {
       element.scrollTop = 0;
       element.dispatchEvent(new Event('scroll'));

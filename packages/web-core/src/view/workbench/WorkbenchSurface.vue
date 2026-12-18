@@ -1619,6 +1619,12 @@ onBeforeUnmount(mobileToolsFocus.dispose);
   min-width: 0;
   min-height: 0;
 }
+@media (min-width: 768px) {
+  .workspace-aside {
+    /* The grid animates from zero. Reveal the selected file against the final pane width. */
+    min-width: var(--aside-width, 0px);
+  }
+}
 .workspace-aside > :deep(.workbench-aside) {
   flex: 1;
   width: 100% !important;
