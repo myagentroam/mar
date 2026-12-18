@@ -16,7 +16,8 @@ export interface ModelToolDefinition {
 }
 
 export type ModelContentPart =
-  { type: 'text'; text: string; observationId?: string } | { type: 'image'; image: ModelImage };
+  | (ModelTextBlock & { type: 'text'; observationId?: string })
+  | { type: 'image'; image: ModelImage };
 
 export interface ModelTextBlock {
   readonly text: string;

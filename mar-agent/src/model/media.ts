@@ -1,3 +1,4 @@
+import { resolveModelTextBlocks } from './text-blocks.js';
 import type { ModelMessage, ModelContentPart } from './contracts.js';
 /** Media is attached to the original input/result, never duplicated as a user turn. */
 export interface MediaBytes {
@@ -72,18 +73,28 @@ function videoParts(clip: Extract<ModelMedia, { type: 'video_segment' }>) {
 export function localVideoResult(message: ModelMessage): ModelMessage {
   if (message.role !== 'tool' || !message.media?.length) return message;
   if (message.media.some((m) => m.observationId)) {
-    // Keep the original order for the separate audio channel, even for silent clips.
-    const byObservation = Map.groupBy(message.media.entries(), ([, m]) => m.observationId);
+    const { textBlocks, ...rest } = message;
     const contentParts: ModelContentPart[] = [];
-    for (const part of message.contentParts ?? []) {
-      contentParts.push(part);
-      if (part.type !== 'text' || !part.observationId) continue;
-      for (const [index, item] of byObservation.get(part.observationId) ?? []) {
-        contentParts.push({ type: 'text', text: mediaLabel(index) });
-        if (item.type === 'video_segment') contentParts.push(...videoParts(item).contentParts);
+    const append = (index: number, item: ModelMedia) => {
+      contentParts.push({ type: 'text', text: mediaLabel(index) });
+      if (item.type === 'video_segment') contentParts.push(...videoParts(item).contentParts);
+    };
+    if (!textBlocks && message.contentParts) {
+      const byObservation = Map.groupBy(message.media.entries(), ([, m]) => m.observationId);
+      for (const part of message.contentParts) {
+        contentParts.push(part);
+        if (part.type !== 'text' || !part.observationId) continue;
+        for (const [index, item] of byObservation.get(part.observationId) ?? [])
+          append(index, item);
       }
+    } else {
+      // Edited tool text replaces observation anchors, not the retained attachments.
+      for (const block of resolveModelTextBlocks(message.content, textBlocks ?? []))
+        contentParts.push({ type: 'text', ...block });
+      for (const image of message.images ?? []) contentParts.push({ type: 'image', image });
+      for (const [index, item] of message.media.entries()) append(index, item);
     }
-    return { ...message, contentParts };
+    return { ...rest, contentParts };
   }
   if (message.name !== 'view_video') return message;
   const clip = message.media[0];

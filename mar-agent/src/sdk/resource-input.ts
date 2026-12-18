@@ -102,7 +102,7 @@ function projectMedia(
     if (m.observationId) omitted.set(m.observationId, notices.at(-1)!);
     return [];
   });
-  if (omitted.size && message.observations) {
+  if (omitted.size && message.observations && !message.textBlocks) {
     const observations = message.observations.map((o) => {
       const notice = omitted.get(o.id);
       return o.type === 'tool_result' && notice
@@ -171,7 +171,7 @@ function projectRetainedImages(
 ): ModelMessage {
   if (!removed.size) return { ...message, images };
   message = withoutImages(message, removed);
-  if (message.observations) {
+  if (message.observations && !message.textBlocks) {
     const observations = message.observations.map((observation) => {
       const removedIndices = observationImages(observation).filter((index) => removed.has(index));
       if (!removedIndices.length) return observation;
@@ -190,11 +190,11 @@ function projectRetainedImages(
       content: renderObservationResult(selected.observations, message.content)
     };
   }
-  const notice = releasedImageNotice(message, [...removed], unavailable);
+  const notice = '\n' + releasedImageNotice(message, [...removed], unavailable);
   return {
     ...message,
     images: images.filter(Boolean),
-    content: `${message.content}\n${notice}`,
+    content: message.content + notice,
     ...(message.textBlocks ? { textBlocks: [...message.textBlocks, { text: notice }] } : {})
   };
 }
