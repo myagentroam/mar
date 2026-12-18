@@ -142,12 +142,7 @@ export class MemoryDreaming {
       manual ? input.request : input.evidence.map((e) => e.text).join(' '),
       async (terms) => {
         if (!this.search) throw new Error('MEMORY_SEARCH_UNAVAILABLE');
-        // The store still contains superseded cues until the batch commits. Never
-        // expose their old content or any source identifiers to the profile agent.
-        const hits = await this.search(user, terms, signal);
-        return hits
-          .filter((hit) => !excluded.has(hit.id))
-          .map(({ content, occurredAt }) => ({ content, occurredAt }));
+        return this.search(user, terms, signal, excluded);
       }
     );
     return this.#stage<string | null>(

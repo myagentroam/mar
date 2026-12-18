@@ -6,6 +6,7 @@ const response = z.object({ patch: z.string().nullable() }).strict();
 const corrections = {
   MEMORY_PATCH_RESPONSE:
     'Call exactly one available tool with its declared arguments. Use finish_profile to confirm.',
+  MEMORY_SEARCH_QUERY: 'Use concise search terms instead of long passages.',
   MEMORY_SECTION_INVALID:
     'Use a declared section key and plain nonempty single-line items without bullets.',
   MEMORY_DIRECTIVE_EVIDENCE:

@@ -70,10 +70,16 @@ export class MemoryService {
               : undefined,
           ms
         ),
-      async (user, terms, signal) => {
+      async (user, terms, signal, excluded) => {
         const index = await this.store.index(user);
         signal.throwIfAborted();
-        return this.store.bodies(user, rankCues(index, terms));
+        // Pending changes are not visible in the store until commit. Exclude stale
+        // rows before ranking, then decrypt only the most relevant candidates.
+        const ranked = rankCues(
+          index.filter((cue) => !excluded.has(cue.id)),
+          terms
+        );
+        return this.store.bodies(user, ranked.slice(0, 10));
       }
     );
   }

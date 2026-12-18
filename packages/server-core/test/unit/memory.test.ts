@@ -4,6 +4,7 @@ import { MemoryDreaming } from '../../src/memory/memory-dreaming.js';
 import { MemoryError } from '../../src/memory/memory-error.js';
 import { MemoryRuntime } from '../../src/memory/memory-runtime.js';
 import { MemoryCipher } from '../../src/memory/memory-cipher.js';
+import { MemoryModel } from '../../src/memory/memory-model.js';
 import { MemoryService } from '../../src/memory/memory-service.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -1006,7 +1007,7 @@ it('checks the owner, caches identical searches and stops on cancellation inside
     DOMException
   );
   expect(search).toHaveBeenCalledTimes(2);
-  expect(search).toHaveBeenCalledWith(1, ['test'], controller.signal);
+  expect(search).toHaveBeenCalledWith(1, ['test'], controller.signal, new Set());
   expect(generate).toHaveBeenCalledTimes(4);
 });
 
@@ -1114,11 +1115,31 @@ it('does not reintroduce retired or superseded cues through profile search', asy
     )
     .mockResolvedValueOnce(action('search_memory', { keywords: ['gc'] }))
     .mockResolvedValueOnce(finish);
-  const search = vi.fn(async () => [a, b, c]);
-  const dream = new MemoryDreaming({ generate }, undefined, undefined, search);
-  await dream.learn(1, 'm', AbortSignal.timeout(2000), '', batch, 'low');
-  const state = JSON.parse(generate.mock.calls[2]![2].messages[0].content);
-  expect(state.searches[0].results).toEqual([{ content: 'c', occurredAt: 3 }]);
+  const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
+  const eligible = Array.from({ length: 20 }, (_, i) => ({
+    ...cue(String(i), ['gc'], i + 1),
+    attached: true
+  }));
+  vi.spyOn(memory.store, 'index').mockResolvedValue([
+    { ...a, attached: true, occurredAt: 100 },
+    { ...b, attached: true, occurredAt: 101 },
+    ...eligible
+  ]);
+  const bodies = vi.spyOn(memory.store, 'bodies').mockResolvedValue(eligible.slice(-10).reverse());
+  const model = vi.spyOn(MemoryModel.prototype, 'generate').mockImplementation(generate);
+  try {
+    await memory.dream.learn(1, 'm', AbortSignal.timeout(2000), '', batch, 'low');
+    expect(bodies).toHaveBeenCalledWith(1, eligible.slice(-10).reverse());
+    const state = JSON.parse(generate.mock.calls[2]![2].messages[0].content);
+    expect(state.searches[0].results).toEqual(
+      eligible
+        .slice(-10)
+        .reverse()
+        .map(({ content, occurredAt }) => ({ content, occurredAt }))
+    );
+  } finally {
+    model.mockRestore();
+  }
 });
 
 it('does not rewrite existing out-of-order headings on a no-op', async () => {
@@ -1460,4 +1481,84 @@ it('carries a labeled prose agreement verbatim but not unrelated legacy project 
     'low'
   );
   expect(result.summary).toBe('重要约定：\n- 仅当明确要求时才发布。\n\n工作与协作：\n- 使用 GC。');
+});
+
+it('bounds overlapping search snapshots, keeping newest ranked evidence without source IDs', async () => {
+  const rows = Array.from({ length: 2000 }, (_, i) => ({
+    id: `private-${i}`,
+    content: `fact-${i}:` + 'x'.repeat(490),
+    occurredAt: i
+  }));
+  const search = vi.fn(async (_user: number, [term]: string[]) =>
+    term === 'new' ? [...rows].reverse() : rows
+  );
+  const generate = vi.fn();
+  for (const term of ['mar', 'agent', 'workbench', 'new'])
+    generate.mockResolvedValueOnce(action('search_memory', { keywords: [term] }));
+  generate.mockResolvedValueOnce(finish);
+  await new MemoryDreaming({ generate }, undefined, undefined, search).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '',
+    'check',
+    'low'
+  );
+  for (const [, , input] of generate.mock.calls.slice(1)) {
+    const { searches } = JSON.parse(input.messages[0].content);
+    const json = JSON.stringify(searches);
+    expect(json.length).toBeLessThanOrEqual(12000);
+    expect(json).not.toContain('private-');
+    expect(json.split('fact-0:').length).toBeLessThanOrEqual(2);
+    if (searches[0].keywords[0] !== 'new') expect(json).toContain('fact-0:');
+  }
+  expect(generate.mock.calls.at(-1)![2].messages[0].content).toContain('fact-1999:');
+});
+
+it('distinguishes shared evidence from no matches and promotes a cached query', async () => {
+  const generate = vi.fn();
+  for (const term of ['map', 'atlas', 'none', 'map'])
+    generate.mockResolvedValueOnce(action('search_memory', { keywords: [term] }));
+  generate.mockResolvedValueOnce(finish);
+  const search = vi.fn(async (_user: number, [term]: string[]) => (term === 'none' ? [] : [a]));
+  await new MemoryDreaming({ generate }, undefined, undefined, search).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '',
+    'check',
+    'low'
+  );
+  expect(search).toHaveBeenCalledTimes(3);
+  const { searches } = JSON.parse(generate.mock.calls.at(-1)![2].messages[0].content);
+  expect(searches).toMatchObject([
+    { keywords: ['map'], results: [{ content: 'a', occurredAt: 1 }] },
+    { keywords: ['none'], results: [], shared: false },
+    { keywords: ['atlas'], results: [], shared: true }
+  ]);
+});
+
+it('counts JSON escapes, preserves whole cues and recovers from oversized search terms', async () => {
+  const generate = vi.fn();
+  for (const term of ['x'.repeat(6000), 'short'])
+    generate.mockResolvedValueOnce(action('search_memory', { keywords: [term] }));
+  generate.mockResolvedValueOnce(finish);
+  const content = '\u0001'.repeat(500);
+  const search = vi.fn(async () =>
+    Array.from({ length: 10 }, (_, i) => ({ id: String(i), occurredAt: i, content }))
+  );
+  await new MemoryDreaming({ generate }, undefined, undefined, search).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '',
+    'check',
+    'low'
+  );
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(generate.mock.calls[1]![2].system).toContain('MEMORY_SEARCH_QUERY');
+  const { searches } = JSON.parse(generate.mock.calls[2]![2].messages[0].content);
+  expect(JSON.stringify(searches).length).toBeLessThanOrEqual(12000);
+  expect(searches[0].partial).toBe(true);
+  expect(searches[0].results).toEqual([0, 1, 2].map((occurredAt) => ({ content, occurredAt })));
 });
