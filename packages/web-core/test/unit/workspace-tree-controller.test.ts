@@ -390,7 +390,7 @@ describe('Public Workspace tree controller', () => {
     const f = fixture();
     f.tabs.remember('node-1', f.nodes.value[0], workspace('workspace-1'));
     const stale = f.tabs.tabs.value[0]!;
-    f.tabs.setPinned(stale.id, true);
+    f.tabs.collection.setPinned(stale.id, true);
     f.activeTabId.value = stale.id;
     f.tabs.remember('node-1', f.nodes.value[0], workspace('extra-1'));
     f.tabs.remember('node-1', f.nodes.value[0], workspace('extra-2'));
@@ -409,7 +409,7 @@ describe('Public Workspace tree controller', () => {
   it('closes the active normal tab last and falls back to a pin only once', () => {
     const f = fixture();
     f.tabs.remember('node-1', f.nodes.value[0], workspace('workspace-1'));
-    f.tabs.setPinned('node-1:workspace-1', true);
+    f.tabs.collection.setPinned('node-1:workspace-1', true);
     f.tabs.remember('node-1', f.nodes.value[0], workspace('extra-1'));
     f.tabs.remember('node-1', f.nodes.value[0], workspace('extra-2'));
     f.activeTabId.value = 'node-1:extra-1';
@@ -815,7 +815,7 @@ describe('Public Workspace tree controller', () => {
     const f = fixture();
     f.nodeListConfirmed.value = false;
     f.tabs.remember('missing-node', undefined, workspace('orphan'));
-    f.tabs.setPinned('missing-node:orphan', true);
+    f.tabs.collection.setPinned('missing-node:orphan', true);
     const tab = f.tabs.tabs.value[0]!;
     await f.controller.openWorkspaceTab(tab);
     expect(await f.controller.activateWorkspaceTab(tab)).toBe(false);

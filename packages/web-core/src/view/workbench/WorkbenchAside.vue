@@ -10,7 +10,7 @@ import {
   MarDropdownMenu,
   type DropdownCommand
 } from '@myagentroam/mar-ui/dropdown';
-import { MarTabs, tabStripIdentity } from '@myagentroam/mar-ui/tabs';
+import { MarTabs, type MarTabsTab, tabStripIdentity } from '@myagentroam/mar-ui/tabs';
 import { translate as t } from '../../service/locale-preference-service.js';
 import {
   consoleKeyboardShortcutService,
@@ -30,7 +30,7 @@ import type {
 } from '../../service/workbench-aside-service.js';
 
 const props = defineProps<{
-  readonly workspace: AsideWorkspace;
+  readonly workspace?: AsideWorkspace;
   readonly state: AsideState;
   readonly tools: readonly {
     readonly id: AsideTool;
@@ -64,6 +64,12 @@ const emit = defineEmits<{
   closeSurface: [];
 }>();
 const element = ref<HTMLElement>();
+defineSlots<{
+  actions?(): unknown;
+  tool?(props: { tool: AsideTool | undefined; visible: boolean }): unknown;
+  terminal?(props: { visible: boolean }): unknown;
+  session?(props: { target: AsideSession }): unknown;
+}>();
 const tabPrefix = `aside-${useId()}`;
 type AsideTab = {
   id: string;
@@ -121,7 +127,7 @@ const entries = computed<AsideTab[]>(() => [
     active: false
   }))
 ]);
-const tabItems = computed(() =>
+const tabItems = computed<MarTabsTab<string>[]>(() =>
   entries.value.map(({ id, label, tooltip, closeLabel, separatorBefore }) => ({
     name: id,
     label,
@@ -148,8 +154,8 @@ function indicateSessionLocation(target: AsideSession): void {
   if (
     props.mobile ||
     props.inert ||
-    props.workspace.nodeId !== target.nodeId ||
-    props.workspace.workspaceId !== target.workspaceId ||
+    props.workspace?.nodeId !== target.nodeId ||
+    props.workspace?.workspaceId !== target.workspaceId ||
     activeId.value !== id
   )
     return;
@@ -158,8 +164,8 @@ function indicateSessionLocation(target: AsideSession): void {
 }
 watch(
   [
-    () => props.workspace.nodeId,
-    () => props.workspace.workspaceId,
+    () => props.workspace?.nodeId,
+    () => props.workspace?.workspaceId,
     activeId,
     () => props.inert,
     () => props.mobile
@@ -176,12 +182,14 @@ watch(
 
 function activate(id: string | number): void {
   const target = entries.value.find((entry) => entry.id === id)?.target;
+  if (!props.workspace) return;
   if (target?.kind === 'tool') emit('selectTool', { ...props.workspace, id: target.id });
   else if (target?.kind === 'session')
     emit('selectSession', { ...props.workspace, sessionId: target.sessionId });
 }
 function close(id: string | number): void {
   const target = entries.value.find((entry) => entry.id === id)?.target;
+  if (!props.workspace) return;
   if (target?.kind === 'session')
     emit('closeSession', { ...props.workspace, sessionId: target.sessionId });
   else if (target?.kind === 'tool' && target.id === 'node-browser')
@@ -190,6 +198,7 @@ function close(id: string | number): void {
     emit('closeTerminal', props.workspace);
 }
 function addTool(command: DropdownCommand): void {
+  if (!props.workspace) return;
   const tool = optionalTools.value.find(({ id }) => id === command);
   if (tool) emit('selectTool', { ...props.workspace, id: tool.id });
 }
@@ -311,6 +320,7 @@ onBeforeUnmount(() => {
           </MarDropdown>
         </template>
       </MarTabs>
+      <slot name="actions" />
     </header>
     <div class="workbench-aside-content">
       <div
@@ -349,7 +359,7 @@ onBeforeUnmount(() => {
           :visible="entry.id === activeId"
         />
         <slot
-          v-if="entry.target.kind === 'session' && entry.id === activeId"
+          v-if="workspace && entry.target.kind === 'session' && entry.id === activeId"
           name="session"
           :target="{ ...workspace, sessionId: entry.target.sessionId }"
         />

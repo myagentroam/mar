@@ -44,7 +44,6 @@ describe('Public Navigation Layout', () => {
         management: { items: () => [] },
         admin: ref({ authenticated: true, mustChangePassword: false }),
         defaultManagement: 'system',
-        canOpenWorkspaceSidebar: () => true,
         recoverNotifications: vi.fn().mockResolvedValue(undefined),
         layout: { panelWidths: ref({}), setPanelWidth: vi.fn() }
       });
@@ -56,17 +55,14 @@ describe('Public Navigation Layout', () => {
       expect(navigation.view.value).toBe(view);
       expect(navigation.mobileUtilityPanel.value).toBeUndefined();
       expect(navigation.mobileSidebarOpen.value).toBe(false);
-      expect(presentation.conversationMobileHistoryOpen.value).toBe(false);
 
       presentation.selectNavigation(view);
-      expect(navigation.mobileSidebarOpen.value).toBe(view === 'nodes');
-      expect(presentation.conversationMobileHistoryOpen.value).toBe(view === 'conversations');
+      expect(navigation.mobileSidebarOpen.value).toBe(true);
 
       presentation.selectNavigation('automations');
       expect(navigation.view.value).toBe('automations');
       expect(navigation.mobileUtilityPanel.value).toBeUndefined();
       expect(navigation.mobileSidebarOpen.value).toBe(false);
-      expect(presentation.conversationMobileHistoryOpen.value).toBe(false);
     }
   );
 

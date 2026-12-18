@@ -85,6 +85,7 @@ const selection = createWorkbenchWorkspaceSelectionService({
   cacheWorkspaces: noop,
   rememberTarget: noop,
   rememberWorkspace: noop,
+  refreshTabLabel: noop,
   invalidateWorkspace: noop,
   deactivateCache: cache.deactivate,
   clearContent: noop,

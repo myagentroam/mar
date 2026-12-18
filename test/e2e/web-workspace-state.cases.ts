@@ -3534,9 +3534,10 @@ test('Reload restores Workspace Tabs and valid sessions, and defaults to a new d
       await page.route(/\/api\/conversations\?limit=20$/, (route) =>
         json(route, { items: [], nextCursor: null })
       );
-      await page.getByRole('button', { name: '对话', exact: true }).click();
+      await page.getByRole('radio', { name: '对话', exact: true }).check();
+      await page.getByRole('button', { name: '新建对话', exact: true }).first().click();
       await expect(page).toHaveURL(/view=conversations/);
-      await page.getByRole('button', { name: '工作', exact: true }).click();
+      await page.locator('[data-tab-id=chat] .tab-close').click();
       await expect(page.getByRole('progressbar', { name: '正在恢复工作台' })).toBeVisible();
     } finally {
       releaseNodes();

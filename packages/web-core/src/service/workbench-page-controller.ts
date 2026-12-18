@@ -158,6 +158,7 @@ import { sendFileUploadBody } from './workspace-upload-stream.js';
 import { promptCompletionPreferenceService } from './prompt-completion-preference-service.js';
 import { PromptCompletionClientService } from './prompt-completion-client-service.js';
 
+import { createWorkbenchTabs } from './workbench-tabs.js';
 import { createWorkspaceTabService } from './workspace-tab-service.js';
 import { createWorkspaceTreeService } from './workspace-tree-service.js';
 import type { Session, Workspace, NodeWorkbenchManifest } from '../model/workbench.js';
@@ -170,7 +171,7 @@ import {
   sessionTitle
 } from '../util/session-presentation.js';
 
-const MAX_WORKSPACE_TABS = 8;
+const MAX_WORKBENCH_TABS = 8;
 
 const WORKSPACE_WATCH_HEARTBEAT_MS = 15_000;
 
@@ -354,6 +355,7 @@ export function createWorkbenchPageController<
     current?: ReturnType<typeof createConversationWatchCoordinator>;
   } = {};
   const conversationWorkspace = createConversationWorkspaceService({
+    onRemoved: (node, id) => strip.forget(node, id),
     request,
     downloads: createConversationFileDownloadService({
       http: workbenchHttpService,
@@ -733,15 +735,18 @@ export function createWorkbenchPageController<
   }
 
   const workspaceTabService = createWorkspaceTabService({
-    maxTabs: MAX_WORKSPACE_TABS,
+    maxTabs: MAX_WORKBENCH_TABS,
+    onChatEvict: (tab) => strip.release(tab),
     tabId: workspaceTabId,
     workspaceLabel: workspaceTabLabel,
     nodeLabel,
     onEvict: (tab) => {
+      if (activeWorkspaceTabId.value === tab.id) workbenchWorkspaceSelectionService.clear();
       discardWorkspaceViewCache(tab.nodeId, tab.workspaceId);
       drafts.releaseWorkspace(tab.nodeId, tab.workspaceId);
       workbenchAsideService.removeWorkspace(tab);
       void terminalDocks.get(tab.id)?.release();
+      terminalDocks.delete(tab.id);
     },
     onChange: persistWorkbenchState
   });
@@ -754,8 +759,8 @@ export function createWorkbenchPageController<
     expandedNodeIds,
     nodeOrder,
     workspaceOrderByNode,
-    workspaceTabs,
-    maxWorkspaceTabs: MAX_WORKSPACE_TABS,
+    workspaceTabs: workspaceTabService.collection.all,
+    maxWorkspaceTabs: MAX_WORKBENCH_TABS,
     restoreTree: workspaceTreeService.restore,
     restoreTabs: workspaceTabService.restore
   });
@@ -765,7 +770,6 @@ export function createWorkbenchPageController<
     management: managementComposition,
     admin,
     defaultManagement: options.systemManagementSection,
-    canOpenWorkspaceSidebar: () => workspaceStartupStatus.value === 'ready',
     layout: workbenchLayoutService,
     recoverNotifications: () => workbenchNotificationService.recover()
   });
@@ -775,15 +779,12 @@ export function createWorkbenchPageController<
     managementItems,
     selectNavigation,
     conversationMobileFilesOpen,
-    conversationMobileHistoryOpen,
-    closeConversationMobileHistory,
     closeConversationMobileFiles
   } = navigationPresentation;
 
   function setScheduleLocation(location: typeof scheduleLocation.value): void {
     closeMobileSidebar();
     closeMobileWorkspaceSurface();
-    closeConversationMobileHistory();
     closeConversationMobileFiles();
     scheduleLocation.value = location;
   }
@@ -1224,7 +1225,6 @@ export function createWorkbenchPageController<
       if (view.value !== target) {
         closeMobileSidebar();
         closeMobileWorkspaceSurface();
-        closeConversationMobileHistory();
         closeConversationMobileFiles();
       }
       navigationService.selectView(target, 'preserve-layout');
@@ -1326,6 +1326,10 @@ export function createWorkbenchPageController<
   });
 
   const conversationSelection = createConversationSelectionService({
+    onSelect: (node, id, snapshot) => {
+      if (!snapshot || !strip.draft.value) strip.rememberChat(node, id);
+    },
+    onUnavailable: (node, id) => strip.forget(node, id),
     workspace: conversationWorkspace,
     markRead: (nodeId, conversationId) => {
       const target = visibleConversationTarget();
@@ -1338,7 +1342,13 @@ export function createWorkbenchPageController<
     },
     coordinator: () => watchCoordinator.current
   });
-  const selectConversation = conversationSelection.select;
+  const selectConversation: typeof conversationSelection.select = (target, snapshot) => {
+    navigationService.selectView('conversations', 'preserve-layout');
+    closeMobileSidebar();
+    closeMobileWorkspaceSurface();
+    closeConversationMobileFiles();
+    return conversationSelection.select(target, snapshot);
+  };
   const openConversationTarget = conversationSelection.openTarget;
   const clearConversation = conversationSelection.clear;
 
@@ -1583,6 +1593,7 @@ export function createWorkbenchPageController<
     workbenchWorkspaceSelectionService.clear();
     workspaceTreeService.clear();
     workspaceTabService.restore([]);
+    strip.draft.value = false;
     terminalDocks.clear();
     quickPromptService.dispose();
     composerSkillService.clear();
@@ -1609,6 +1620,7 @@ export function createWorkbenchPageController<
     workspaceUploadService.bindStorage(session);
     workbenchNotificationService.bindStorage(local, local.physicalKey);
     restoreWorkbenchState();
+
     restoringConversationRoute.value =
       conversationRoute !== undefined && view.value === 'conversations';
     restoreWorkspaceUploads();
@@ -1630,6 +1642,7 @@ export function createWorkbenchPageController<
     closeWorkspaceTab,
     closeUnpinnedWorkspaceTabs,
     activateWorkspaceTab,
+    activateMostRecentTab,
     openWorkspaceTab,
     orderedWorkspaces,
     toggleNodeExpansion,
@@ -1653,6 +1666,8 @@ export function createWorkbenchPageController<
     workspaceTarget,
     selectedSessionId,
     activeTabId: activeWorkspaceTabId,
+    allowTabFallback: () => view.value === 'nodes',
+    activateChat: (tab) => void strip.activate(tab),
     showWorkbench: () => {
       navigationService.selectView('nodes', 'preserve-layout');
     },
@@ -1701,6 +1716,27 @@ export function createWorkbenchPageController<
       void watchCoordinator.current?.restartWorkspace(value.id);
   }
 
+  const strip = createWorkbenchTabs({
+    view,
+    collection: workspaceTabService.collection,
+    chatRevision: conversationSelection.revision,
+    selectChat: conversationSelection.openTarget,
+    workspaceId: activeWorkspaceTabId,
+    chats: conversationWorkspace,
+    openWorkspace: openWorkspaceTab,
+    closeWorkspace: closeWorkspaceTab,
+    closeWorkspaces: closeUnpinnedWorkspaceTabs,
+    activateMostRecentTab,
+    clearChat: clearConversation,
+    show: (surface) => {
+      const changed = view.value !== surface;
+      navigationService.selectView(surface, 'preserve-layout');
+      if (changed) void workbenchNotificationService.recover().catch(() => undefined);
+      closeMobileSidebar();
+      closeMobileWorkspaceSurface();
+      closeConversationMobileFiles();
+    }
+  });
   const {
     closeQuickOpenFile,
     quickOpenFileVisible,
@@ -1716,11 +1752,11 @@ export function createWorkbenchPageController<
     view,
     workspaceStartupReady: computed(() => workspaceStartupStatus.value === 'ready'),
     nodes,
-    workspaceTabs,
-    activeWorkspaceTabId,
-    activateWorkspaceTab,
-    closeWorkspaceTab,
-    closeUnpinnedWorkspaceTabs,
+    workspaceTabs: strip.tabs,
+    activeWorkspaceTabId: strip.activeId,
+    activateWorkspaceTab: strip.activate,
+    closeWorkspaceTab: strip.close,
+    closeUnpinnedWorkspaceTabs: strip.closeAll,
     workspaceTarget,
     selectedWorkspace,
     nodeReady,
@@ -1938,6 +1974,8 @@ export function createWorkbenchPageController<
     initializePaging: workspaceSessionPaging.initialize,
     tabId: workspaceTabId,
     rememberWorkspace,
+    refreshTabLabel: (node, workspace) =>
+      workspaceTabService.updateLabel(node, workspace.id, workspaceTabLabel(workspace)),
     viewCache: workspaceViewCache,
     resetQueue: queueProjection.reset,
     openSession,
@@ -2033,12 +2071,10 @@ export function createWorkbenchPageController<
     isOpen: () =>
       mobileViewport.value &&
       (mobileSidebarOpen.value ||
-        conversationMobileHistoryOpen.value ||
         conversationMobileFilesOpen.value ||
         mobileWorkspaceSurface.value !== 'conversation'),
     close: () => {
       closeMobileSidebar();
-      closeConversationMobileHistory();
       closeConversationMobileFiles();
       closeMobileWorkspaceSurface();
     },
@@ -2489,8 +2525,6 @@ export function createWorkbenchPageController<
     }),
     conversation: proxyRefs({
       clearConversation,
-      closeConversationMobileHistory,
-      conversationMobileHistoryOpen,
       conversationMobileFilesOpen,
       conversationWorkspace,
       restoringConversationRoute,
@@ -2559,15 +2593,12 @@ export function createWorkbenchPageController<
     selection: proxyRefs({
       workspaceStartupStatus,
       retryWorkspaceStartup,
-      activateWorkspaceTab: openWorkspaceTab,
+      strip: proxyRefs(strip),
       activeWorkspaceTabId,
-      closeWorkspaceTab,
       workspaceTarget,
       workspaceTabs,
       workspaceTabLabel,
       workspaceTabNodeLabel,
-      moveWorkspaceTab: workspaceTabService.move,
-      pinWorkspaceTab: workspaceTabService.setPinned,
       workspaceSelectionLoading: workbenchWorkspaceSelectionService.loading,
       retryWorkspaceSelection: () => {
         if (workspaceTarget.value !== undefined) void selectWorkspace(workspaceTarget.value);

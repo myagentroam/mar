@@ -1,7 +1,8 @@
 import type { MobileWorkspaceSurface } from '../util/mobile-workbench.js';
 import { ref, type Ref } from 'vue';
+import { workspaceTabId } from '../util/workbench-presentation.js';
 import type { WorkspaceTab } from '../model/workbench.js';
-import { restoreWorkspaceTabs } from './workspace-tab-service.js';
+import { chatTab, draftTab, restoreTabs, type WorkbenchTab } from './workbench-tab-collection.js';
 
 interface WorkbenchLayout {
   readonly sidebarCollapsed?: boolean;
@@ -17,14 +18,14 @@ interface WorkbenchLayoutServiceOptions {
   readonly expandedNodeIds: Ref<readonly string[]>;
   readonly nodeOrder: Ref<readonly string[]>;
   readonly workspaceOrderByNode: Ref<Readonly<Record<string, readonly string[]>>>;
-  readonly workspaceTabs: Ref<readonly WorkspaceTab[]>;
+  readonly workspaceTabs: Ref<readonly WorkbenchTab[]>;
   readonly maxWorkspaceTabs: number;
   readonly restoreTree: (
     expandedNodeIds: readonly string[],
     workspaceOrderByNode: Readonly<Record<string, readonly string[]>>,
     nodeOrder: readonly string[]
   ) => void;
-  readonly restoreTabs: (tabs: readonly WorkspaceTab[]) => void;
+  readonly restoreTabs: (tabs: readonly WorkbenchTab[]) => void;
 }
 
 const LAYOUT_STORAGE_KEY = 'mar.workbench.layout.v1';
@@ -146,9 +147,7 @@ export function createWorkbenchLayoutService(options: WorkbenchLayoutServiceOpti
     try {
       const storedTabs = JSON.parse(local.getItem(TABS_STORAGE_KEY) ?? '[]') as unknown;
       if (!Array.isArray(storedTabs)) return;
-      options.restoreTabs(
-        restoreWorkspaceTabs(storedTabs.filter(isWorkspaceTab), options.maxWorkspaceTabs)
-      );
+      options.restoreTabs(restoreTabs(storedTabs.filter(isWorkbenchTab), options.maxWorkspaceTabs));
     } catch {
       options.restoreTabs([]);
     }
@@ -167,18 +166,31 @@ export function createWorkbenchLayoutService(options: WorkbenchLayoutServiceOpti
   };
 }
 
-function isWorkspaceTab(value: unknown): value is WorkspaceTab {
+function isWorkbenchTab(value: unknown): value is WorkbenchTab {
   if (typeof value !== 'object' || value === null) return false;
-  const tab = value as Partial<WorkspaceTab>;
+  const tab = value as Partial<WorkspaceTab> & { conversationId?: string };
+  if (
+    typeof tab.id !== 'string' ||
+    typeof tab.nodeId !== 'string' ||
+    typeof tab.label !== 'string' ||
+    typeof tab.lastActiveAt !== 'number' ||
+    (tab.pinned !== undefined && typeof tab.pinned !== 'boolean')
+  )
+    return false;
+  if ('workspaceId' in tab)
+    return (
+      typeof tab.workspaceId === 'string' &&
+      tab.id === workspaceTabId(tab.nodeId, tab.workspaceId) &&
+      !('conversationId' in tab) &&
+      (tab.selectedSessionId === undefined ||
+        (typeof tab.selectedSessionId === 'string' && tab.selectedSessionId.length > 0))
+    );
+  if (tab.id === draftTab.id) return !tab.pinned && tab.nodeId === '' && tab.conversationId === '';
   return (
-    typeof tab.id === 'string' &&
-    typeof tab.nodeId === 'string' &&
-    typeof tab.workspaceId === 'string' &&
-    typeof tab.label === 'string' &&
-    typeof tab.lastActiveAt === 'number' &&
-    (tab.pinned === undefined || typeof tab.pinned === 'boolean') &&
-    (tab.selectedSessionId === undefined ||
-      (typeof tab.selectedSessionId === 'string' && tab.selectedSessionId.length > 0))
+    typeof tab.conversationId === 'string' &&
+    !!tab.nodeId &&
+    !!tab.conversationId &&
+    tab.id === chatTab(tab.nodeId, tab.conversationId).id
   );
 }
 

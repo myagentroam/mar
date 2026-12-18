@@ -1072,8 +1072,10 @@ test('Mobile menus animate in Chat, preserve their leaving content and isolate s
   await page.goto(`${fixture.url}workbench-mobile-drawer.html`);
   const brand = page.getByTestId('workbench-brand').getByRole('button');
   await brand.click();
-  await page.getByRole('menuitemradio', { name: 'Chat', exact: true }).click();
-  await expect(brand).toHaveText('Chat');
+  await page.getByRole('menuitemradio', { name: 'Work', exact: true }).click();
+  await page.getByRole('radio', { name: 'Chat' }).check();
+  await page.keyboard.press('Escape');
+  await expect(brand).toHaveText('Work');
   const activity = page.getByRole('button', {
     name: 'Sessions & notifications',
     exact: true

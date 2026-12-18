@@ -118,9 +118,8 @@ async function openConversationHistory(page: Page, expectedConversationId: strin
     if (message.type() === 'error')
       console.error(`[conversation-projects console.error] ${message.text()}`);
   });
-  await page.goto('/console');
+  await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '对话', exact: true }).click();
   await expect(page.getByRole('region', { name: '对话历史列表' })).toBeVisible();
   await expect
     .poll(() => new URL(page.url()).searchParams.get('conversation'))
@@ -253,7 +252,7 @@ test.describe('Conversation project directory', () => {
     });
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     const history = page.getByRole('region', { name: '对话历史列表' });
-    await expect(page.getByRole('heading', { name: '对话', exact: true })).toBeVisible();
+    await expect(page.getByRole('radio', { name: '对话', exact: true })).toBeChecked();
     await expect(history.getByRole('button', { name: '新建对话', exact: true })).toBeVisible();
     const createProjectButton = page.getByRole('button', { name: '新建项目', exact: true });
     await expect(createProjectButton).toBeVisible();
@@ -377,19 +376,22 @@ test.describe('Conversation project directory', () => {
     await expandSidebar.click();
     await expect(history).toBeVisible();
     expect(conversationCreates).toHaveLength(0);
+    const initialTabs = await page.locator('.workspace-tab').count();
     await composer.fill('Deploy the release');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect.poll(() => conversationCreates.length).toBe(1);
     expect(conversationCreates[0]).toMatchObject({ projectId: project.id });
+    await expect(page.locator('[data-tab-id=chat]')).toHaveCount(0);
+    await expect(page.locator('.workspace-tab')).toHaveCount(initialTabs);
     await expect(
-      page.getByLabel('当前位置').getByText('Deploy the release', { exact: true })
+      page.locator('[data-type=chat].active').getByText('Deploy the release', { exact: true })
     ).toBeVisible();
     await expect(
       history.getByRole('button', { name: 'Deploy the release', exact: true })
     ).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
-    if (!(await history.isVisible())) await selectMobileMode(page, '对话');
+    if (!(await history.isVisible())) await selectMobileMode(page, '工作');
     await expect(history).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('conversation-history-mobile.png') });
   });
@@ -612,7 +614,7 @@ test.describe('Conversation project directory', () => {
       history.getByRole('button', { name: latestConversation.title, exact: true })
     ).toHaveAttribute('aria-current', 'page');
     await page.setViewportSize({ width: 390, height: 844 });
-    if (!(await history.isVisible())) await selectMobileMode(page, '对话');
+    if (!(await history.isVisible())) await selectMobileMode(page, '工作');
     await expect(history).toBeVisible();
     await page.screenshot({
       path: testInfo.outputPath('conversation-history-mobile-waterfall.png')

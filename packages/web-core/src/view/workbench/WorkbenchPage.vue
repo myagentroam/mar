@@ -157,6 +157,7 @@ function closeStandaloneFileWindow(): void {
         :schedule-section="page.application.scheduleLocation?.section"
         :schedule-session-scoped="page.application.scheduleLocation?.session !== undefined"
         :navigation-items="page.application.navigationItems"
+        v-model:directory="page.selection.strip.directory"
         :settings-section="page.application.settingsSection"
         :settings-items="page.application.settingsItems"
         :management-section="page.application.managementSection"
@@ -169,7 +170,6 @@ function closeStandaloneFileWindow(): void {
         :mobile-viewport="page.layout.mobileViewport"
         :mobile-utility-panel="page.layout.mobileUtilityPanel"
         :mobile-files-open="page.conversation.conversationMobileFilesOpen"
-        :mobile-history-open="page.conversation.conversationMobileHistoryOpen"
         :expanded-node-ids="page.tree.expandedNodeIds"
         :workspace-tree-reveal-target="page.tree.workspaceTreeRevealTarget"
         :workspace-target="page.selection.workspaceTarget"
@@ -184,7 +184,13 @@ function closeStandaloneFileWindow(): void {
         :workspace-label="page.selection.workspaceTabLabel"
         :workspaces="page.tree.orderedWorkspaces"
         @resize-sidebar="page.layout.setPanelWidth('sidebar', $event)"
-        @select-navigation="page.application.selectNavigation"
+        @select-navigation="
+          page.application.selectNavigation(
+            $event === 'nodes' && page.application.view === 'conversations'
+              ? 'conversations'
+              : $event
+          )
+        "
         @select-schedule-section="page.application.selectScheduleSection"
         @select-mobile-utility-panel="page.layout.selectMobileUtilityPanel"
         @close-mobile-sidebar="page.layout.closeMobileSidebar"

@@ -355,6 +355,13 @@ export const workbenchShellZhCN = {
     }
   },
   workspaceTabs: {
+    openTabs: '已打开标签',
+    allOpenTabs: '全部已打开标签',
+    tabActions: '更多标签操作',
+    previousTabs: '向左浏览标签',
+    nextTabs: '向右浏览标签',
+    chatRunning: '对话有正在运行的任务',
+    chatUnread: '对话有未读通知',
     newTab: '新标签页',
     pin: '固定',
     unpin: '取消固定',

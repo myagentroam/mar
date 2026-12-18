@@ -29,8 +29,8 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { useConversationPinOrder, vPinOrderFocus } from './conversation-pin-order.js';
 import ConversationBranch from './ConversationBranch.vue';
-import WorkbenchSidebarResize from '../workbench/WorkbenchSidebarResize.vue';
-import WorkbenchSidebarPanel from '../workbench/WorkbenchSidebarPanel.vue';
+import WorkbenchAside from '../workbench/WorkbenchAside.vue';
+import { WORKBENCH_PANEL_LIMITS } from '../../service/workbench-layout-service.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import type {
   Conversation,
@@ -99,19 +99,25 @@ const props = defineProps<{
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly mobileViewport: boolean;
   readonly mobileHistoryOpen: boolean;
-  readonly sidebarCollapsed: boolean;
+  readonly active: boolean;
+  readonly directoryOpen: boolean;
+  readonly strip: Pick<
+    import('../../service/workbench-tabs.js').WorkbenchStrip,
+    'draft' | 'startDraft' | 'newChat' | 'capturePromotion' | 'tabs'
+  >;
+  readonly asideWidth: import('../../service/workbench-aside-service.js').WorkbenchAsideView['asideWidth'];
   readonly selectConversation: (
     conversation: Pick<ConversationSummary, 'nodeId' | 'id'>,
     initialSnapshot?: ConversationSnapshot
   ) => Promise<void>;
   readonly restoringRoute: boolean;
-  readonly clearConversation: () => void;
+
   readonly conversationUnreadKind: (
     nodeId: string,
     conversationId: string
   ) => NotificationUnreadKind | undefined;
 }>();
-const historyPanel = ref<InstanceType<typeof WorkbenchSidebarPanel>>();
+
 const standaloneFileWindow = createStandaloneFileWindowService();
 const toolReview = createToolChangeReviewService(props.request);
 const toolChangeEnabled = computed(() => interactionReady.value);
@@ -134,7 +140,7 @@ async function openChangeSourceFile(path: string): Promise<void> {
 }
 const emit = defineEmits<{
   schedule: [target: { nodeId: string; id: string; title: string }];
-  resizeSidebar: [width: number];
+  resizeAside: [width: number];
   closeMobileHistory: [];
 }>();
 interface ConversationHistorySection {
@@ -271,10 +277,7 @@ const { setWaterfallMarker, retryWaterfallMarker, advanceVisibleWaterfall } =
   useConversationWaterfall(
     historyList,
     props.workspace,
-    () =>
-      !loadingDirectory.value &&
-      filter.value.trim() === '' &&
-      (props.mobileViewport ? props.mobileHistoryOpen : !props.sidebarCollapsed)
+    () => !loadingDirectory.value && filter.value.trim() === '' && props.directoryOpen
   );
 function toggleProject(projectId: string): void {
   const expanded = !projectExpanded(projectId);
@@ -327,16 +330,53 @@ const actionConversationKey = ref<string>();
 const actionMenuVisible = ref(false);
 const hoveredConversationKey = ref<string>();
 const focusedConversationKey = ref<string>();
-const draftingNewConversation = ref(false);
+const draftingNewConversation = computed(() => props.strip.draft);
 const entry = createConversationEntryService(props.request, {
   storage: inject(ACCOUNT_STORAGE_KEY, shallowRef(unboundAccountStorage)).value,
   submission: {
     workspace: props.workspace,
+    capturePromotion: props.strip.capturePromotion,
     onProjectFallback: () => showMessage(translate('conversations.projectFallback'), 'warning'),
     select: (snapshot) => props.selectConversation(snapshot.conversation, snapshot)
   }
 });
 const mobileFilesOpen = defineModel<boolean>('mobileFilesOpen', { default: false });
+const content = ref<HTMLElement>();
+const available = ref(0);
+const collapsed = ref(new Set<string>());
+const width = computed(() => props.asideWidth('compact', available.value, 360));
+const filesVisible = computed(
+  () =>
+    props.active &&
+    (props.mobileViewport
+      ? mobileFilesOpen.value
+      : width.value !== undefined && !collapsed.value.has(selectedConversationKey.value))
+);
+const toggleLabel = computed(() =>
+  translate(
+    filesVisible.value
+      ? 'generated.conversationHeader.collapseAside'
+      : 'generated.conversationHeader.openAside'
+  )
+);
+function toggleFiles() {
+  if (props.mobileViewport) {
+    closeMobileHistory();
+    mobileFilesOpen.value = !mobileFilesOpen.value;
+    return;
+  }
+  const key = selectedConversationKey.value;
+  if (collapsed.value.has(key)) collapsed.value.delete(key);
+  else collapsed.value.add(key);
+}
+watch(content, (el, _, cleanup) => {
+  if (!el) return;
+  const observer = new ResizeObserver(() => {
+    available.value = el.clientWidth;
+  });
+  observer.observe(el);
+  cleanup(() => observer.disconnect());
+});
 const filesDragging = ref(false);
 const uploadingDroppedFiles = ref(false);
 const relatedFilesInput = ref<HTMLInputElement>();
@@ -598,7 +638,7 @@ const pagedFiles = computed(() => props.workspace.snapshot.value?.fileListing ==
 const filePages = useConversationFilePages({
   target: () => (pagedFiles.value ? selectedConversationKey.value : undefined),
   publication: () => props.workspace.snapshot.value?.files,
-  visible: () => !draftingNewConversation.value && (!props.mobileViewport || mobileFilesOpen.value),
+  visible: () => !draftingNewConversation.value && filesVisible.value,
   expanded: fileDirectoryExpanded,
   read: (query, signal) => props.workspace.readFilePage(query, signal)
 });
@@ -839,6 +879,7 @@ async function loadDirectory(refresh = false): Promise<void> {
 // live target or a draft can suppress fallback after a confirmed removal.
 async function selectLatestIfNeeded(): Promise<void> {
   const canSelect = () =>
+    props.active &&
     !props.restoringRoute &&
     !draftingNewConversation.value &&
     props.workspace.selectedConversationId.value === undefined;
@@ -849,8 +890,7 @@ async function selectLatestIfNeeded(): Promise<void> {
     entry.target.value ||
     entry.projectTargetLocked.value
   ) {
-    entry.resume();
-    draftingNewConversation.value = true;
+    props.strip.startDraft();
     return;
   }
   const sequence = directorySequence;
@@ -867,7 +907,7 @@ async function selectLatestIfNeeded(): Promise<void> {
   else {
     entry.resume();
     entry.setProjectTarget(null);
-    draftingNewConversation.value = true;
+    props.strip.startDraft();
   }
 }
 
@@ -886,7 +926,6 @@ async function openConversation(
   // Keep the inline error mounted during an explicit retry, even with a cached timeline.
   if (openingFailure.value?.key !== key) openingFailure.value = undefined;
   entry.suspend();
-  draftingNewConversation.value = false;
   if (closePanels) closeMobilePanels();
   try {
     await props.selectConversation(conversation);
@@ -917,13 +956,11 @@ function beginNewConversation(projectId: string | null = null): void {
   }
   if (projectId !== null) expandHistoryBranch(projectId);
   entry.resume();
-  draftingNewConversation.value = true;
-  props.clearConversation();
+  props.strip.newChat();
   closeMobilePanels();
 }
 
 function firstMessageStarted(): void {
-  draftingNewConversation.value = false;
   closeMobilePanels();
   scheduleVisibleDirectoryRefresh();
 }
@@ -1563,11 +1600,11 @@ watch(
       draftingNewConversation.value
     )
       return;
-    props.clearConversation();
+    if (!props.active) return;
     // A directory push may confirm our deletion before the HTTP response.
     if (deletingConversationKey === conversationKey({ nodeId, id: previous })) {
       entry.resume();
-      draftingNewConversation.value = true;
+      props.strip.startDraft();
     } else void selectLatestIfNeeded();
   }
 );
@@ -1592,11 +1629,72 @@ watch(
 );
 watch(selectedConversationKey, toolReview.clear);
 watch(timelineTurns, (turns) => conversationImages.retain(turns), { immediate: true });
-watch(selectedConversationKey, () => {
-  expandedFileDirectories.value = new Set();
-  conversationScrollService.following.value = true;
-  void conversationScrollService.scrollToLatestAfterLayout();
+const reading = new Map<
+  string,
+  { top: number | undefined; dirs: ReadonlySet<string>; version: string | number | undefined }
+>();
+watch(
+  [
+    selectedConversationKey,
+    () => props.active,
+    () => props.workspace.snapshot.value?.historyVersion
+  ],
+  ([key, active, version], [old, wasActive, oldVersion]) => {
+    if (key === old && active === wasActive && oldVersion === undefined) return;
+    if (wasActive && old) {
+      reading.set(old, {
+        top: conversationScrollService.following.value
+          ? undefined
+          : conversationScrollService.element.value?.scrollTop,
+        dirs: expandedFileDirectories.value,
+        version: oldVersion
+      });
+    }
+    if (!active) {
+      entry.suspend();
+      closePreview();
+      mobileFilesOpen.value = false;
+      return;
+    }
+    const cached = reading.get(key);
+    reading.delete(key);
+    const position = cached && cached.version === version ? cached : undefined;
+    expandedFileDirectories.value = position?.dirs ?? new Set();
+    conversationScrollService.following.value = position?.top === undefined;
+    void nextTick(() => {
+      if (key !== selectedConversationKey.value || !props.active) return;
+      if (position?.top !== undefined && conversationScrollService.element.value)
+        conversationScrollService.element.value.scrollTop = position.top;
+      else void conversationScrollService.scrollToLatestAfterLayout();
+    });
+  }
+);
+// Release per-tab UI state after selection changes have parked the previous viewport.
+watch(
+  () => props.strip.tabs,
+  (tabs) => {
+    const retained = new Set(
+      tabs.flatMap((tab) =>
+        'conversationId' in tab
+          ? [conversationKey({ nodeId: tab.nodeId, id: tab.conversationId })]
+          : []
+      )
+    );
+    for (const key of reading.keys()) if (!retained.has(key)) reading.delete(key);
+    for (const key of collapsed.value) if (!retained.has(key)) collapsed.value.delete(key);
+  },
+  { flush: 'post' }
+);
+watch([() => props.strip.draft, () => props.active], ([draft, active]) => {
+  if (draft && active) entry.resume();
+  else entry.suspend();
 });
+watch(
+  () => props.directoryOpen,
+  (open) => {
+    if (open) scheduleVisibleDirectoryRefresh();
+  }
+);
 watch(
   () => props.workspace.snapshot.value,
   () => {
@@ -1624,11 +1722,9 @@ watch(
 );
 
 const mobileFocus = createMobileSurfaceFocusService({
-  isOpen: () => props.mobileViewport && (props.mobileHistoryOpen || mobileFilesOpen.value),
+  isOpen: () => props.mobileViewport && mobileFilesOpen.value,
   regions: () => [
-    document.getElementById(
-      props.mobileHistoryOpen ? 'conversation-pane-history' : 'conversation-pane-files'
-    ),
+    document.getElementById('conversation-aside'),
     document.querySelector<HTMLElement>('.workbench-brand'),
     document.querySelector<HTMLElement>('.activity-rail')
   ],
@@ -1640,10 +1736,18 @@ onBeforeUnmount(entry.dispose);
 watch(
   () => props.connected,
   (connected, previous) => {
-    if (connected && previous === false) void loadDirectory(true);
+    if (
+      connected &&
+      previous === false &&
+      !loadingDirectory.value &&
+      !props.workspace.projectsError.value
+    )
+      void loadDirectory(true);
   }
 );
-onMounted(loadDirectory);
+onMounted(() => {
+  if (!props.restoringRoute) void loadDirectory();
+});
 onBeforeUnmount(() => {
   directorySequence++;
   relatedFilesController.abort();
@@ -1707,36 +1811,12 @@ const timeline = computed<WindowTimeline | undefined>(() => {
 </script>
 
 <template>
-  <section :class="['conversation-workspace', { 'history-collapsed': sidebarCollapsed }]">
-    <Transition name="mobile-surface-scrim">
-      <button
-        v-if="mobileViewport && (mobileHistoryOpen || mobileFilesOpen)"
-        class="conversation-scrim"
-        type="button"
-        :aria-label="
-          mobileHistoryOpen
-            ? translate('conversations.closeHistory')
-            : translate('conversations.closeFiles')
-        "
-        @click="closeMobilePanels"
-      ></button>
-    </Transition>
-
-    <WorkbenchSidebarPanel
-      ref="historyPanel"
+  <Teleport defer to="#work-conversation-directory">
+    <section
       id="conversation-pane-history"
-      :collapsed="sidebarCollapsed"
-      tabindex="-1"
       class="conversation-history mar-session-directory"
-      :class="{ 'mobile-open': mobileViewport && mobileHistoryOpen }"
-      :inert="mobileViewport ? !mobileHistoryOpen : sidebarCollapsed"
       :aria-label="translate('conversations.historyTitle')"
     >
-      <header class="mar-sidebar-heading session-heading history-header">
-        <div class="session-heading-meta">
-          <h2>{{ translate('conversations.historyTitle') }}</h2>
-        </div>
-      </header>
       <div class="history-controls">
         <div class="history-search-row mar-session-control-row">
           <MarInput
@@ -2411,20 +2491,37 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           {{ translate('conversations.filterLoadedOnly') }}
         </p>
       </div>
-    </WorkbenchSidebarPanel>
-    <WorkbenchSidebarResize
-      v-if="!mobileViewport && !sidebarCollapsed"
-      :target="historyPanel?.element"
-      sidebar-id="conversation-pane-history"
-      gesture-key="conversations"
-      @resize="emit('resizeSidebar', $event)"
-    />
-
+    </section>
+  </Teleport>
+  <section ref="content" v-show="active" class="conversation-workspace">
     <main
       id="conversation-pane-conversation"
       class="conversation-main"
       :inert="mobileViewport && (mobileHistoryOpen || mobileFilesOpen)"
     >
+      <header class="chat-main-title">
+        <h2>
+          {{
+            draftingNewConversation
+              ? translate('conversations.create')
+              : selectedSummary
+                ? conversationTitle(selectedSummary)
+                : translate('conversations.temporaryTitle')
+          }}
+        </h2>
+        <button
+          v-if="mobileViewport || width !== undefined"
+          type="button"
+          class="mar-icon-button mar-icon-action mar-icon-action--panel-toggle"
+          :aria-label="toggleLabel"
+          v-tooltip="toggleLabel"
+          :aria-expanded="filesVisible"
+          aria-controls="conversation-aside"
+          @click="toggleFiles"
+        >
+          <MarIcon :name="filesVisible ? 'panel-right-expanded' : 'panel-right'" />
+        </button>
+      </header>
       <MarAlert
         v-if="workspace.snapshot.value?.error"
         class="snapshot-error-alert"
@@ -2492,20 +2589,30 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       />
     </main>
 
-    <aside
-      id="conversation-pane-files"
-      tabindex="-1"
-      :inert="mobileViewport && !mobileFilesOpen"
-      class="conversation-files"
-      :class="{ 'mobile-open': mobileViewport && mobileFilesOpen }"
-      :aria-label="translate('conversations.filesTitle')"
-      @dragenter.prevent="updateFilesDropTarget"
-      @dragover.prevent="updateFilesDropTarget"
-      @dragleave="handleFilesDragLeave"
-      @drop.prevent="handleFilesDrop"
+    <WorkbenchAside
+      v-if="filesVisible"
+      id="conversation-aside"
+      :mobile="mobileViewport"
+      :state="{ tools: ['files'], sessions: [], active: { kind: 'tool', id: 'files' } }"
+      :tools="[{ id: 'files', label: translate('conversations.filesTitle') }]"
+      :sessions="[]"
+      :tab-label="translate('generated.workbenchAside.tabs')"
+      :close-label="(title) => translate('generated.workbenchAside.close', { value0: title })"
+      :resize-label="translate('generated.workbenchAside.resize')"
+      :close-surface-label="translate('workbench.closeWorkspaceTools')"
+      :width="mobileViewport ? available : (width ?? WORKBENCH_PANEL_LIMITS.compact.min)"
+      :min-width="WORKBENCH_PANEL_LIMITS.compact.min"
+      :max-width="
+        Math.max(
+          WORKBENCH_PANEL_LIMITS.compact.min,
+          Math.min(WORKBENCH_PANEL_LIMITS.compact.max, available - 360)
+        )
+      "
+      mode="compact"
+      @resize="emit('resizeAside', $event)"
+      @close-surface="mobileFilesOpen = false"
     >
-      <header class="pane-header files-header">
-        <h2>{{ translate('conversations.filesTitle') }}</h2>
+      <template #actions>
         <MarButton
           v-if="selectedSummary"
           v-tooltip="translate('conversations.refreshFiles')"
@@ -2523,67 +2630,80 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           text
           @click="refreshFiles"
         />
-      </header>
-      <template v-if="selectedSummary !== undefined">
-        <input
-          :key="filePicker.key"
-          ref="relatedFilesInput"
-          class="related-files-input"
-          type="file"
-          multiple
-          :disabled="!filesWritable || uploadingDroppedFiles"
-          @change="filePicker.change"
-        />
-        <button
-          class="files-drop-target"
-          :class="{ active: filesDropActive, disabled: !filesWritable }"
-          :aria-disabled="!filesWritable"
-          type="button"
-          :disabled="!filesWritable || uploadingDroppedFiles"
-          @click="chooseRelatedFiles"
-        >
-          <MarIcon name="upload" />
-          <span>
-            {{
-              filesDropActive
-                ? translate('conversations.filesDropNow')
-                : translate('conversations.filesDropHint')
-            }}
-          </span>
-        </button>
-        <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
-          <p v-if="!workspace.snapshot.value && waitingForSnapshot" role="status">
-            <MarIcon name="loading-action" />
-            {{ translate('generated.workspaceInspector.loading') }}
-          </p>
-          <p
-            v-else-if="
-              fileTree.length === 0 &&
-              !filePages.page('')?.loading &&
-              !filePages.page('')?.error &&
-              workspace.snapshot.value
-            "
-          >
-            {{ translate('conversations.noFiles') }}
-          </p>
-          <ConversationFileTree
-            v-else
-            :key="selectedConversationKey"
-            :nodes="fileTree"
-            :pages="pagedFiles ? filePages : undefined"
-            :directory-expanded="fileDirectoryExpanded"
-            :directory-label="fileDirectoryActionLabel"
-            :toggle-directory="toggleFileDirectory"
-            :open-file="filePreview.openFile"
-            :delete-branch="deleteBranch"
-            :delete-disabled="!filesWritable || deletingFiles"
-          />
-        </div>
       </template>
-      <div v-else class="files-draft-empty">
-        <p>{{ translate('conversations.filesAvailableAfterCreate') }}</p>
-      </div>
-    </aside>
+      <template #tool="{ tool }">
+        <section
+          v-if="tool === 'files'"
+          id="conversation-pane-files"
+          class="conversation-files"
+          :aria-label="translate('conversations.filesTitle')"
+          @dragenter.prevent="updateFilesDropTarget"
+          @dragover.prevent="updateFilesDropTarget"
+          @dragleave="handleFilesDragLeave"
+          @drop.prevent="handleFilesDrop"
+        >
+          <template v-if="selectedSummary !== undefined">
+            <input
+              :key="filePicker.key"
+              ref="relatedFilesInput"
+              class="related-files-input"
+              type="file"
+              multiple
+              :disabled="!filesWritable || uploadingDroppedFiles"
+              @change="filePicker.change"
+            />
+            <button
+              class="files-drop-target"
+              :class="{ active: filesDropActive, disabled: !filesWritable }"
+              :aria-disabled="!filesWritable"
+              type="button"
+              :disabled="!filesWritable || uploadingDroppedFiles"
+              @click="chooseRelatedFiles"
+            >
+              <MarIcon name="upload" />
+              <span>
+                {{
+                  filesDropActive
+                    ? translate('conversations.filesDropNow')
+                    : translate('conversations.filesDropHint')
+                }}
+              </span>
+            </button>
+            <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
+              <p v-if="!workspace.snapshot.value && waitingForSnapshot" role="status">
+                <MarIcon name="loading-action" />
+                {{ translate('generated.workspaceInspector.loading') }}
+              </p>
+              <p
+                v-else-if="
+                  fileTree.length === 0 &&
+                  !filePages.page('')?.loading &&
+                  !filePages.page('')?.error &&
+                  workspace.snapshot.value
+                "
+              >
+                {{ translate('conversations.noFiles') }}
+              </p>
+              <ConversationFileTree
+                v-else
+                :key="selectedConversationKey"
+                :nodes="fileTree"
+                :pages="pagedFiles ? filePages : undefined"
+                :directory-expanded="fileDirectoryExpanded"
+                :directory-label="fileDirectoryActionLabel"
+                :toggle-directory="toggleFileDirectory"
+                :open-file="filePreview.openFile"
+                :delete-branch="deleteBranch"
+                :delete-disabled="!filesWritable || deletingFiles"
+              />
+            </div>
+          </template>
+          <div v-else class="files-draft-empty">
+            <p>{{ translate('conversations.filesAvailableAfterCreate') }}</p>
+          </div>
+        </section></template
+      ></WorkbenchAside
+    >
 
     <Teleport to="body">
       <ToolChangeReviewWindow
@@ -2673,12 +2793,10 @@ const timeline = computed<WindowTimeline | undefined>(() => {
 
 <style scoped>
 .conversation-workspace {
-  position: relative;
-  display: grid;
+  display: flex;
   min-width: 0;
   min-height: 0;
   flex: 1 1 auto;
-  grid-template-columns: minmax(420px, 1fr) minmax(260px, 318px);
   overflow: hidden;
   background: var(--mar-bg-page);
 }
@@ -2703,46 +2821,13 @@ const timeline = computed<WindowTimeline | undefined>(() => {
 }
 
 .conversation-files {
-  border-left: 1px solid var(--mar-workbench-divider);
-}
-
-.pane-header {
-  display: flex;
-  min-height: 68px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border-bottom: 1px solid var(--mar-border-subtle);
-  padding: 12px 16px;
-}
-
-.pane-header span {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.pane-header h1,
-.pane-header h2 {
-  margin: 3px 0 0;
-  overflow: hidden;
-  color: var(--mar-text-primary);
-  font-size: var(--mar-font-size-title);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.history-header {
-  justify-content: flex-start;
-  padding-inline: 12px;
+  height: 100%;
 }
 
 .history-controls {
   display: grid;
   gap: 8px;
-  padding: 0 12px 3px;
+  padding: 8px 10px 0;
 }
 
 .history-list,
@@ -2896,6 +2981,7 @@ p.history-empty-text {
 }
 
 .conversation-main {
+  flex: 1;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -2947,17 +3033,6 @@ p.history-empty-text {
 .conversation-empty p {
   max-width: 420px;
   line-height: 1.6;
-}
-
-.conversation-files .pane-header h2 {
-  margin: 0;
-}
-
-.files-header {
-  box-sizing: border-box;
-  min-height: 44px;
-  flex: 0 0 44px;
-  padding: 4px 8px 4px 14px;
 }
 
 .related-files-input {
@@ -3031,89 +3106,35 @@ p.history-empty-text {
   font-size: var(--mar-font-size-meta);
 }
 
-.conversation-scrim {
-  display: none;
+.chat-main-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.25rem 0.55rem;
+  gap: 0.4rem;
 }
-
-@media (max-width: 1023px) {
-  .conversation-workspace {
-    grid-template-columns: minmax(360px, 1fr) 250px;
-  }
+.chat-main-title h2 {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--mar-font-size-body);
+  font-weight: 500;
+}
+.conversation-history {
+  height: 100%;
 }
 
 @media (max-width: 767px) {
-  .conversation-workspace {
-    display: flex;
-  }
-
-  .conversation-scrim {
+  .conversation-workspace :deep(.workbench-aside) {
     position: fixed;
-    z-index: 11;
     inset: var(--mar-sidebar-header-height) 0 0;
-    display: block;
-    border: 0;
-    background: var(--mar-overlay-scrim);
-    cursor: pointer;
-  }
-
-  .conversation-main {
-    width: 100%;
-    flex: 1 1 auto;
+    z-index: 7;
+    width: 100% !important;
     border: 0;
   }
-
-  .conversation-history,
-  .conversation-files {
-    position: fixed;
-    z-index: 12;
-    inset: var(--mar-sidebar-header-height) auto 0 0;
-    width: min(300px, calc(100vw - 48px));
-    flex: none;
-    border: 0;
-    border-right: 1px solid var(--mar-border-subtle);
-    box-shadow: 0 8px 24px var(--mar-shadow-medium);
-    transform: translateX(-100%);
-    visibility: hidden;
-    pointer-events: none;
-    transition:
-      transform 0.16s ease,
-      visibility 0.16s step-end;
-  }
-
-  .conversation-history.mobile-open,
-  .conversation-files.mobile-open {
-    transform: translateX(0);
-    visibility: visible;
-    pointer-events: auto;
-    transition:
-      transform 0.16s ease,
-      visibility 0s;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .conversation-history,
-  .conversation-files {
-    transition: none;
-  }
-}
-</style>
-
-<style scoped>
-@media (max-width: 767px) {
-  .conversation-scrim {
-    transition: opacity var(--mar-motion-duration-collapse) var(--mar-motion-easing-collapse);
-  }
-  .mobile-surface-scrim-enter-from,
-  .mobile-surface-scrim-leave-to {
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .conversation-history,
-  .conversation-files,
-  .conversation-scrim {
-    transition: none;
+  .conversation-workspace :deep(.workbench-aside-resize) {
+    display: none;
   }
 }
 </style>

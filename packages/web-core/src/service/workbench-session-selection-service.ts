@@ -305,26 +305,14 @@ export function createWorkbenchSessionSelection(
 }
 
 export interface WorkbenchSelectionView {
+  strip: import('./workbench-tabs.js').WorkbenchStrip;
   workspaceStartupStatus: 'loading' | 'failed' | 'ready';
   retryWorkspaceStartup: () => void;
-  activateWorkspaceTab: (tab: WorkspaceTab) => Promise<void>;
   activeWorkspaceTabId: string | undefined;
-  closeWorkspaceTab: (tab: WorkspaceTab, force?: boolean) => void;
   workspaceTarget: WorkspaceTarget | undefined;
-  workspaceTabs: {
-    readonly id: string;
-    readonly nodeId: string;
-    readonly nodeLabel?: string;
-    readonly workspaceId: string;
-    readonly label: string;
-    readonly lastActiveAt: number;
-    readonly selectedSessionId?: string;
-    readonly pinned?: boolean;
-  }[];
+  workspaceTabs: WorkspaceTab[];
   workspaceTabLabel: (workspace: Workspace) => string;
   workspaceTabNodeLabel: (tab: WorkspaceTab) => string;
-  moveWorkspaceTab: (tabId: string, targetIndex: number) => void;
-  pinWorkspaceTab: (tabId: string, pinned: boolean) => void;
   workspaceSelectionLoading: boolean;
   retryWorkspaceSelection: () => void;
   selectedSessionId: string | undefined;

@@ -247,25 +247,33 @@ for (const scenario of [
       }
       if (scenario === 'navigation') {
         for (const name of ['设置', '对话']) {
-          await page.getByRole('button', { name, exact: true }).click();
+          if (name === '设置') await page.getByRole('button', { name, exact: true }).click();
+          else {
+            await page.getByRole('button', { name: '工作', exact: true }).click();
+            await page.getByRole('radio', { name: '对话' }).check();
+            await page.getByRole('button', { name: '新建对话', exact: true }).first().click();
+          }
           await expect(page.locator('.terminal-dock')).toHaveCount(1);
           await expect(page.locator('.terminal-dock')).toBeHidden();
           expect(closes).toEqual([]);
         }
-        const conversationNavigation = page.getByRole('button', { name: '对话', exact: true });
+        const conversationNavigation = page.locator('[data-tab-id=chat] [role=tab]');
         await conversationNavigation.focus();
         resolveOpen();
         await expect(page.locator('.xterm-host')).toHaveCount(1);
         await expect(page.locator('.xterm-host')).toBeHidden();
         await expect(conversationNavigation).toBeFocused();
         expect(closes).toEqual([]);
-        await page.getByRole('button', { name: '工作', exact: true }).click();
+        await first.getByRole('tab').click();
         await expect(page.locator('.xterm-host')).toBeVisible();
         for (const name of ['设置', '对话']) {
-          await page.getByRole('button', { name, exact: true }).click();
+          if (name === '设置') await page.getByRole('button', { name, exact: true }).click();
+          else await conversationNavigation.click();
           await expect(page.locator('.xterm-host')).toBeHidden();
           expect(closes).toEqual([]);
-          await page.getByRole('button', { name: '工作', exact: true }).click();
+          if (name === '设置')
+            await page.getByRole('button', { name: '工作', exact: true }).click();
+          else await first.getByRole('tab').click();
           await expect(page.locator('.xterm-host')).toBeVisible();
           await expect(page.locator('.terminal-tab-select')).toHaveCount(1);
         }

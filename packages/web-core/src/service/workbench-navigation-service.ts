@@ -175,7 +175,7 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
   readonly management: Pick<ManagementComposition<ManagementSection>, 'items'>;
   readonly admin: Readonly<Ref<AdminState>>;
   readonly defaultManagement: ManagementSection;
-  readonly canOpenWorkspaceSidebar: () => boolean;
+
   readonly recoverNotifications: () => Promise<unknown>;
   readonly layout: Pick<
     ReturnType<typeof import('./workbench-layout-service.js').createWorkbenchLayoutService>,
@@ -200,12 +200,10 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
   } = navigationService;
   const managementComposition = input.management;
   const admin = input.admin;
-  const conversationMobileHistoryOpen = ref(false);
   const conversationMobileFilesOpen = ref(false);
 
   watch(mobileViewport, (mobile) => {
     if (!mobile) {
-      conversationMobileHistoryOpen.value = false;
       conversationMobileFilesOpen.value = false;
     }
   });
@@ -218,7 +216,6 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     }[]
   >(() => [
     { id: 'nodes', label: translate('navigation.nodes'), icon: '◫' },
-    { id: 'conversations', label: translate('navigation.conversations'), icon: '◉' },
     { id: 'automations', label: translate('generated.automation.panelTitle'), icon: '▣' },
     { id: 'management' as const, label: translate('navigation.management'), icon: '☷' },
     { id: 'settings', label: translate('navigation.settings'), icon: '⚙' }
@@ -257,6 +254,7 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
 
   function selectNavigation(nextView: WorkbenchView): void {
     const previousView = view.value;
+
     const isSessionView = nextView === 'nodes' || nextView === 'conversations';
     const repeatsCurrentView = previousView === nextView;
     conversationMobileFilesOpen.value = false;
@@ -273,23 +271,20 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
       repeatsCurrentView &&
       mobileSidebarOpen.value &&
       mobileUtilityPanel.value === undefined;
-    if (mobileViewport.value && nextView === 'conversations') {
-      const historyWasOpen = conversationMobileHistoryOpen.value;
-      conversationMobileHistoryOpen.value = repeatsCurrentView && !historyWasOpen;
-      if (repeatsCurrentView) {
-        closeMobileSidebar();
-        closeMobileWorkspaceSurface();
-        return;
-      }
-    } else conversationMobileHistoryOpen.value = false;
+    if (mobileViewport.value && repeatsCurrentView && isSessionView) {
+      closeMobileSidebar();
+      closeMobileWorkspaceSurface();
+      mobileSidebarOpen.value = !collapseSidebar;
+      return;
+    }
     if (
       nextView === 'management' &&
       !managementItems.value.some((item) => item.id === managementSection.value)
     )
       managementSection.value = managementItems.value[0]?.id ?? input.defaultManagement;
     const enteringContent = (isSessionView || nextView === 'automations') && !repeatsCurrentView;
-    const restoringWork = nextView === 'nodes' && !input.canOpenWorkspaceSidebar();
-    if (mobileViewport.value && (collapseSidebar || enteringContent || restoringWork)) {
+
+    if (mobileViewport.value && (collapseSidebar || enteringContent)) {
       closeMobileSidebar();
       closeMobileWorkspaceSurface();
       selectWorkbenchView(nextView, 'preserve-layout');
@@ -298,9 +293,6 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
       void input.recoverNotifications().catch(() => undefined);
   }
 
-  function closeConversationMobileHistory(): void {
-    conversationMobileHistoryOpen.value = false;
-  }
   function closeConversationMobileFiles(): void {
     conversationMobileFilesOpen.value = false;
   }
@@ -308,7 +300,6 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
   function selectMobileUtilityPanel(panel: typeof mobileUtilityPanel.value): void {
     if (!mobileViewport.value) return;
     if (panel !== undefined) {
-      closeConversationMobileHistory();
       closeConversationMobileFiles();
     }
     navigationService.selectMobileUtilityPanel(panel);
@@ -321,8 +312,6 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     selectNavigation,
     selectMobileUtilityPanel,
     conversationMobileFilesOpen,
-    conversationMobileHistoryOpen,
-    closeConversationMobileHistory,
     closeConversationMobileFiles,
     layoutView: proxyRefs({
       mobileViewport,

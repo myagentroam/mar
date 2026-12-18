@@ -22,8 +22,8 @@ const emit = defineEmits<{ activate: [name: Name]; close: [name: Name] }>();
 const locale = useMarUiLocale();
 const vTooltip = inject(marUiTooltipDirectiveKey, {});
 const workbench = computed(() => props.appearance === 'workbench');
-const root = ref<HTMLElement>();
-const container = ref<HTMLElement>();
+const root = ref<HTMLElement | null>(null);
+const container = ref<HTMLElement | null>(null);
 const action = ref<HTMLElement>();
 const hasOverflow = ref(false);
 const canScrollPrevious = ref(false);
@@ -43,7 +43,7 @@ let pendingClose: { id: Name; index: number } | undefined;
 function revealTab(tab: HTMLElement | undefined): void {
   const list = root.value;
   const item = tab?.closest('[data-tab-item]');
-  if (list === undefined || item === null || item === undefined) return;
+  if (!list || item === null || item === undefined) return;
   const bounds = item.getBoundingClientRect();
   const viewport = list.getBoundingClientRect();
   const inset = workbench.value ? 4 : 0;
@@ -54,7 +54,7 @@ function revealTab(tab: HTMLElement | undefined): void {
 
 function revealCurrentTab(): void {
   const list = root.value;
-  if (list === undefined) return;
+  if (!list) return;
   const focused = list.contains(document.activeElement)
     ? document.activeElement?.closest('[data-tab-item]')?.querySelector<HTMLElement>('[role="tab"]')
     : undefined;
@@ -64,7 +64,7 @@ function revealCurrentTab(): void {
 function updateOverflow(): void {
   const list = root.value;
   const host = container.value;
-  if (list === undefined || host === undefined) return;
+  if (!list || !host) return;
   // Measure against the full host so removing the controls cannot retain false overflow.
   if (!workbench.value) return;
   hasOverflow.value = list.scrollWidth + (action.value?.offsetWidth ?? 0) > host.clientWidth + 1;
@@ -75,7 +75,7 @@ function updateOverflow(): void {
 
 function observeTabs(): void {
   const list = root.value;
-  if (resizeObserver === undefined || list === undefined) return;
+  if (resizeObserver === undefined || !list) return;
   resizeObserver.disconnect();
   resizeObserver.observe(list);
   if (action.value) resizeObserver.observe(action.value);

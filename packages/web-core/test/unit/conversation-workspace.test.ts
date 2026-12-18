@@ -546,6 +546,34 @@ describe('Web Conversation Workspace Service', () => {
     }
   });
 
+  it('keeps parked windows until tab release without restoring Watch authority or forking the text draft', () => {
+    const workspace = service(async () => undefined as never);
+    const open = (id: string) =>
+      workspace.selectConversation('node-1', id, {
+        ...snapshot,
+        conversation: { ...snapshot.conversation, id }
+      } as never);
+    for (let i = 1; i <= 8; i++) open(String(i));
+    workspace.composerDraft.text.value = 'shared';
+    workspace.selectConversation('node-1', '1');
+    expect(workspace.snapshot.value?.conversation.id).toBe('1');
+    expect(workspace.watchReady.value).toBe(false);
+    open('9');
+    workspace.clearSelectedConversation();
+    workspace.selectConversation('node-1', '1');
+    expect(workspace.snapshot.value?.conversation.id).toBe('1');
+    expect(workspace.composerDraft.text.value).toBe('shared');
+    workspace.selectConversation('node-1', '2');
+    expect(workspace.snapshot.value?.conversation.id).toBe('2');
+    workspace.clearSelectedConversation();
+    workspace.releaseWindow('node-1', '2');
+    workspace.selectConversation('node-1', '2');
+    expect(workspace.snapshot.value).toBeUndefined();
+    workspace.clear();
+    workspace.selectConversation('node-1', '1');
+    expect(workspace.snapshot.value).toBeUndefined();
+  });
+
   it('installs the supplied hosted snapshot before publishing its new identity', () => {
     const workspace = service(async () => undefined as never);
     workspace.selectConversation('node-1', 'conversation-1', snapshot as never);

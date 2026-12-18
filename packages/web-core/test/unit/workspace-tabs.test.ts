@@ -45,8 +45,8 @@ describe('Web Workspace tabs', () => {
   it('pins tabs at the front, retains metadata and activity, and unpins at the normal boundary', () => {
     const { tabs, onChange } = pinnedFixture();
     tabs.rememberSession(node.id, 'b', 'native-b');
-    tabs.setPinned('node-1:b', true);
-    tabs.setPinned('node-1:c', true);
+    tabs.collection.setPinned('node-1:b', true);
+    tabs.collection.setPinned('node-1:c', true);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['b', 'c', 'a']);
     expect(tabs.tabs.value[0]).toMatchObject({
       pinned: true,
@@ -55,26 +55,26 @@ describe('Web Workspace tabs', () => {
     });
     tabs.remember(node.id, node, workspace('b'));
     expect(tabs.tabs.value[0]?.pinned).toBe(true);
-    tabs.setPinned('node-1:b', false);
+    tabs.collection.setPinned('node-1:b', false);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['c', 'b', 'a']);
     const changes = onChange.mock.calls.length;
-    tabs.setPinned('node-1:b', false);
-    tabs.setPinned('missing', true);
+    tabs.collection.setPinned('node-1:b', false);
+    tabs.collection.setPinned('missing', true);
     expect(onChange).toHaveBeenCalledTimes(changes);
   });
 
   it('reorders pins and automatically pins or unpins when crossing the section boundary', () => {
     const { tabs } = pinnedFixture();
-    tabs.setPinned('node-1:a', true);
-    tabs.setPinned('node-1:b', true);
-    tabs.move('node-1:a', 1);
+    tabs.collection.setPinned('node-1:a', true);
+    tabs.collection.setPinned('node-1:b', true);
+    tabs.collection.move('node-1:a', 1);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['b', 'a', 'c']);
     expect(tabs.tabs.value[1]?.pinned).toBe(true);
-    tabs.move('node-1:c', 0);
+    tabs.collection.move('node-1:c', 0);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['c', 'b', 'a']);
     expect(tabs.tabs.value.every((tab) => tab.pinned === true)).toBe(true);
-    tabs.setPinned('node-1:c', false);
-    tabs.move('node-1:a', 2);
+    tabs.collection.setPinned('node-1:c', false);
+    tabs.collection.move('node-1:a', 2);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['b', 'c', 'a']);
     expect(tabs.tabs.value.map((tab) => tab.pinned === true)).toEqual([true, false, false]);
     expect(tabs.tabs.value.map((tab) => tab.lastActiveAt)).toEqual([2, 3, 1]);
@@ -82,51 +82,51 @@ describe('Web Workspace tabs', () => {
 
   it('keeps a normal tab normal at the section boundary and leaves all-normal reorders unchanged', () => {
     const { tabs } = pinnedFixture();
-    tabs.setPinned('node-1:a', true);
-    tabs.move('node-1:c', 1);
+    tabs.collection.setPinned('node-1:a', true);
+    tabs.collection.move('node-1:c', 1);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'c', 'b']);
     expect(tabs.tabs.value[1]?.pinned).not.toBe(true);
-    tabs.setPinned('node-1:a', false);
-    tabs.move('node-1:b', 0);
+    tabs.collection.setPinned('node-1:a', false);
+    tabs.collection.move('node-1:b', 0);
     expect(tabs.tabs.value[0]?.pinned).not.toBe(true);
     expect(tabs.tabs.value.map((tab) => tab.lastActiveAt)).toEqual([2, 1, 3]);
   });
 
   it('selects MRU independently of display order and pinning, with stable ties and empty fallback', () => {
     const { tabs } = pinnedFixture();
-    expect(tabs.mostRecentlyUsed()?.workspaceId).toBe('c');
-    tabs.setPinned('node-1:a', true);
-    tabs.setPinned('node-1:b', true);
-    tabs.move('node-1:c', 0);
-    expect(tabs.mostRecentlyUsed()?.workspaceId).toBe('c');
+    expect(tabs.collection.mostRecent()?.id).toBe('node-1:c');
+    tabs.collection.setPinned('node-1:a', true);
+    tabs.collection.setPinned('node-1:b', true);
+    tabs.collection.move('node-1:c', 0);
+    expect(tabs.collection.mostRecent()?.id).toBe('node-1:c');
     tabs.restore(tabs.tabs.value.map((tab) => ({ ...tab, lastActiveAt: 20 })));
-    expect(tabs.mostRecentlyUsed()?.workspaceId).toBe('c');
+    expect(tabs.collection.mostRecent()?.id).toBe('node-1:c');
     tabs.restore([]);
-    expect(tabs.mostRecentlyUsed()).toBeUndefined();
+    expect(tabs.collection.mostRecent()).toBeUndefined();
   });
 
   it('records activation without Workspace metadata, preserving pinning, identity and sessions', () => {
     const { tabs, onChange } = pinnedFixture();
-    tabs.setPinned('node-1:a', true);
+    tabs.collection.setPinned('node-1:a', true);
     const before = { ...tabs.tabs.value[0]! };
-    tabs.touch('node-1:a');
-    expect(tabs.mostRecentlyUsed()?.id).toBe('node-1:a');
+    tabs.collection.touch('node-1:a');
+    expect(tabs.collection.mostRecent()?.id).toBe('node-1:a');
     expect(tabs.tabs.value[0]).toMatchObject({ ...before, lastActiveAt: expect.any(Number) });
     expect(tabs.tabs.value[0]!.lastActiveAt).toBeGreaterThan(before.lastActiveAt);
-    expect(tabs.mostRecentlyUsed(new Set(['node-1:a']))?.id).toBe('node-1:c');
+    expect(tabs.collection.mostRecent(new Set(['node-1:a']))?.id).toBe('node-1:c');
     const changes = onChange.mock.calls.length;
-    tabs.touch('missing');
+    tabs.collection.touch('missing');
     expect(onChange).toHaveBeenCalledTimes(changes);
   });
 
   it('keeps pinned tabs outside the LRU quota and restores every pin beyond the normal limit', () => {
     const { tabs, onEvict } = pinnedFixture(2);
-    tabs.setPinned('node-1:a', true);
+    tabs.collection.setPinned('node-1:a', true);
     tabs.remember(node.id, node, workspace('c'));
     tabs.remember(node.id, node, workspace('d'));
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'c', 'd']);
     expect(onEvict).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'b' }));
-    for (const tab of [...tabs.tabs.value]) tabs.setPinned(tab.id, true);
+    for (const tab of [...tabs.tabs.value]) tabs.collection.setPinned(tab.id, true);
     tabs.remember(node.id, node, workspace('e'));
     tabs.remember(node.id, node, workspace('f'));
     const snapshot = JSON.parse(JSON.stringify(tabs.tabs.value));
@@ -139,14 +139,14 @@ describe('Web Workspace tabs', () => {
 
   it('retains the explicitly unpinned tab when the normal quota is full', () => {
     const { tabs, onEvict } = pinnedFixture(2);
-    tabs.setPinned('node-1:a', true);
+    tabs.collection.setPinned('node-1:a', true);
     tabs.remember(node.id, node, workspace('c'));
-    tabs.setPinned('node-1:a', false);
+    tabs.collection.setPinned('node-1:a', false);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'c']);
     expect(onEvict).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'b' }));
-    tabs.setPinned('node-1:a', true);
+    tabs.collection.setPinned('node-1:a', true);
     tabs.remember(node.id, node, workspace('d'));
-    tabs.move('node-1:a', 2);
+    tabs.collection.move('node-1:a', 2);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['d', 'a']);
     expect(tabs.tabs.value[1]?.pinned).toBe(false);
   });
@@ -179,7 +179,7 @@ describe('Web Workspace tabs', () => {
     tabs.remember(node.id, node, workspace('b'));
     tabs.rememberSession(node.id, 'b', 'session-b');
     tabs.remember(node.id, node, workspace('a'));
-    tabs.move('node-1:b', 0);
+    tabs.collection.move('node-1:b', 0);
     const snapshot = JSON.parse(JSON.stringify(tabs.tabs.value));
     tabs.restore(snapshot);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['b', 'a']);
@@ -311,7 +311,7 @@ describe('Web Workspace tabs', () => {
       { id: 'node-1:c', nodeId: 'node-1', workspaceId: 'c', label: 'c', lastActiveAt: 30 }
     ]);
 
-    tabs.move('node-1:c', 0);
+    tabs.collection.move('node-1:c', 0);
 
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['c', 'a', 'b']);
     expect(tabs.tabs.value.map((tab) => tab.lastActiveAt)).toEqual([30, 10, 20]);
@@ -333,14 +333,14 @@ describe('Web Workspace tabs', () => {
       { id: 'node-1:b', nodeId: 'node-1', workspaceId: 'b', label: 'b', lastActiveAt: 20 },
       { id: 'node-1:c', nodeId: 'node-1', workspaceId: 'c', label: 'c', lastActiveAt: 30 }
     ]);
-    tabs.move('node-1:b', 0);
+    tabs.collection.move('node-1:b', 0);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['b', 'a', 'c']);
-    tabs.move('node-1:b', 1);
+    tabs.collection.move('node-1:b', 1);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'b', 'c']);
     expect(tabs.tabs.value.map((tab) => tab.lastActiveAt)).toEqual([10, 20, 30]);
-    tabs.move('node-1:a', -1);
-    tabs.move('node-1:c', 3);
-    tabs.move('missing', 0);
+    tabs.collection.move('node-1:a', -1);
+    tabs.collection.move('node-1:c', 3);
+    tabs.collection.move('missing', 0);
     expect(onChange).toHaveBeenCalledTimes(2);
     tabs.remove(tabs.tabs.value[1]!);
     expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'c']);

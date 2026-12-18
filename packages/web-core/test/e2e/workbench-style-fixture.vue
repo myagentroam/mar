@@ -626,7 +626,7 @@ if (composerFixture) {
     );
   void (async () => {
     await panePage.resources.refreshNodes();
-    await panePage.selection.activateWorkspaceTab({
+    await panePage.selection.strip.activate({
       id: 'node:plain',
       nodeId: node.id,
       workspaceId: workspaces[0]!.id,

@@ -5,11 +5,11 @@ lastUpdated: 2026-12-18
 
 # Choose an Environment and Start a Chat
 
-Use **Chat** to work on documents or analyze attachments with a published environment. You don't need to select a Node or register a Workspace. To edit project files directly, use Git, or open a terminal, switch to [Work](navigation.md). Environment access doesn't grant those permissions.
+Use **Work → Chat** to work on documents or analyze attachments with a published environment. You don't need to select a Node or register a Workspace. To edit project files directly, use Git, or open a terminal, switch to [Work](navigation.md). Environment access doesn't grant those permissions.
 
 ## Create a conversation
 
-1. Open **Chat**. If you're reading a conversation, select the **New chat** bubble with a plus next to **Chats**.
+1. Open **Work** and select **Chat** above the sidebar search field. Select the **New chat** bubble with a plus next to **Chats**.
 2. Check the environment below the message box on the right, then choose a model and reasoning effort on the left. New chats start with the environment you last chose. If you haven’t chosen one or it’s no longer available, the first available environment in the list is selected. In Enterprise, you can use authorized organization models selected for this environment or your own enabled personal chat models. **Check the selection before sending.** A personal provider may receive conversation history, environment instructions and file contents used in the request.
 3. Write a request or add attachments. For example, attach meeting notes and ask, “Group the action items by owner and create a spreadsheet I can download.” On desktop, press `Enter` to send or `Shift+Enter` for a new line. On mobile, tap **Send**. `Enter` adds a new line.
 4. The first send creates the conversation, uploads the attachments, then sends the message. **A new title alone doesn't confirm delivery.** Check that your message appears in the conversation. **Related files** becomes available after creation.
@@ -18,7 +18,7 @@ If no environment is available, ask the administrator to check publication and a
 
 ## Send messages and attachments
 
-All chats in the same browser tab share one unsent text draft. The text stays in the message box when you switch chats, select **New chat**, or reload the page. **Check the current chat and attachments before sending.** Attachments and quotes don’t follow the text to another chat. Add them again after a reload. Sending successfully, clearing the text, or signing out removes the draft.
+All chats in the same browser tab share one unsent text draft. The text stays in the message box when you switch chats, select **New chat**, close and reopen the chat tab, or reload the page. **Check the current chat and attachments before sending.** Attachments and quotes don’t follow the text to another chat. Add them again after a reload. Sending successfully, clearing the text, or signing out removes the draft.
 
 This browser remembers your last environment and the model and reasoning effort you chose for new chats in each environment, separately for each account. Changes in existing chats don’t affect these preferences. They don’t sync across devices. If the saved model is missing or unavailable, Chat tries the environment default, then the remaining models in environment order, then an available personal model in Enterprise. An unsupported effort resets to the model default.
 
@@ -48,6 +48,8 @@ Chats always use **Auto**. Unlike work session automations, both scheduled and W
 New tasks run without completion notifications by default. To get a notification after each run, edit the task, turn on **Task notifications**, and save. Approval requests and reminders you ask the Agent to send are independent of this setting. Offline delivery follows your notification preferences. A successful submission confirms an in-app notification, not email or push delivery.
 
 ## Manage related files
+
+Use the split-pane button beside the chat title to open **Related files**. On a narrow desktop, collapse the left sidebar or widen the window first. On mobile, tap the back arrow to return to messages.
 
 **File changes** lists edits to your files, not internal working files or the chat’s preferences file. If a file is later deleted, you can still [review a saved diff](conversation.md#inspect-this-file-change) but can no longer open the source file.
 

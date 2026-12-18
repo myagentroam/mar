@@ -30,14 +30,15 @@ import { isHtmlFile } from '../util/file-preview.js';
 import { needsReadablePreviewCheck } from './workspace-file-preview-service.js';
 import type { ConversationImagePreview } from './conversation-image-service.js';
 
+import type { WorkbenchTab } from './workbench-tabs.js';
 export interface WorkbenchPageInteractionOptions {
   readonly view: Readonly<Ref<WorkbenchView>>;
   readonly workspaceStartupReady: Readonly<Ref<boolean>>;
   readonly nodes: Readonly<Ref<readonly NodeSummary[]>>;
-  readonly workspaceTabs: Readonly<Ref<readonly WorkspaceTab[]>>;
+  readonly workspaceTabs: Readonly<Ref<readonly WorkbenchTab[]>>;
   readonly activeWorkspaceTabId: Readonly<Ref<string | undefined>>;
-  readonly activateWorkspaceTab: (tab: WorkspaceTab) => Promise<unknown>;
-  readonly closeWorkspaceTab: (tab: WorkspaceTab) => void;
+  readonly activateWorkspaceTab: (tab: WorkbenchTab) => Promise<unknown>;
+  readonly closeWorkspaceTab: (tab: WorkbenchTab) => void;
   readonly closeUnpinnedWorkspaceTabs: () => void;
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly selectedWorkspace: Readonly<Ref<Workspace | undefined>>;
