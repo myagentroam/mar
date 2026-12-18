@@ -481,7 +481,7 @@ function runBlankMenuCommand(command: string): void {
             <template #prefix="{ value, selected }">
               <MarIcon
                 :name="value === 'nodes' ? 'workspace' : 'conversation'"
-                :size="15"
+                :size="16"
                 :class="{ 'directory-active-icon': selected }"
                 aria-hidden="true"
               />
@@ -628,6 +628,9 @@ function runBlankMenuCommand(command: string): void {
   --mar-ui-compact-option-padding-inline: 2px;
   margin: 10px 10px 0;
   flex: none;
+}
+.work-directory-switch .mar-workbench-control {
+  line-height: 1;
 }
 .directory-active-icon {
   color: var(--mar-link-text);
