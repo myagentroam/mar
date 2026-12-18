@@ -1,4 +1,4 @@
-import { computed, shallowRef } from 'vue';
+import { computed, shallowRef, toRaw } from 'vue';
 import { conversationProcessGroupSchema } from '@myagentroam/protocol';
 import {
   CONVERSATION_RECENT_SEGMENT_BUFFER_LIMIT,
@@ -29,6 +29,16 @@ import {
 import { isTerminalRunStatus } from '../util/run-state.js';
 
 const deltaEncoder = new TextEncoder();
+
+// Only a live delta owns an append boundary. Keep it off serialized history and snapshots,
+// keyed by immutable payload because display grouping can copy the enclosing Item.
+const liveAppends = new WeakMap<object, { readonly text: string; readonly at: number }>();
+
+export function liveReplyAppend(item: ConversationItem) {
+  if (item.status !== 'IN_PROGRESS') return;
+  const payload = conversationPayload(item.payload);
+  return payload && liveAppends.get(toRaw(payload));
+}
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -719,6 +729,7 @@ export function createConversationProjectionService(options: {
         : candidate
     );
     if (sequence !== undefined) itemSequences.set(sequenceKey, sequence);
+    liveAppends.set(item.payload, { text, at: performance.now() });
     pendingDeltaBytes += deltaEncoder.encode(text).byteLength;
     markLive(turn, sequence);
     if (pendingDeltaBytes >= 64 * 1024) {

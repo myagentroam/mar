@@ -19,6 +19,7 @@ import { themePreferenceService } from '../../src/service/theme-preference-servi
 import { createWorkbenchNotificationService } from '../../src/service/workbench-notification-service.js';
 import { localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { createConversationScrollService } from '../../src/service/conversation-scroll-service.js';
+import { createConversationProjectionService } from '../../src/service/conversation-projection-service.js';
 import { limitConversationHistory } from '../../src/util/conversation-history.js';
 
 const captureRenderAnchor = createConversationScrollService().captureRenderAnchor;
@@ -408,6 +409,26 @@ if (standaloneFenceFixture) {
       ]
     }
   ];
+}
+
+const textStream = new URL(location.href).searchParams.has('text-stream')
+  ? createConversationProjectionService({
+      currentWindow: () => ({ turns: turns.value, nextCursor: null }),
+      publishWindow: (page) => (turns.value = [...page.turns]),
+      limitHistory: limitConversationHistory,
+      onRecentWindowOverflow: () => {}
+    })
+  : undefined;
+if (textStream) {
+  synchronized.value = true;
+  turns.value = [{ ...turns.value[0]!, status: 'RUNNING', items: [] }];
+}
+function appendText(event: Event) {
+  textStream?.mergeTextDelta('run', {
+    itemId: 'reply',
+    text: (event.target as HTMLTextAreaElement).value
+  });
+  textStream?.flushPendingTextDeltas();
 }
 
 if (streamingPreviewsFixture) {
@@ -1162,6 +1183,25 @@ function announceFixtureUpdate() {
       :rollback-enabled="historyActionsFixture"
       @initial-rendered="renderedVersion = $event"
     />
+    <template v-if="textStream">
+      <textarea data-testid="stream-text" @input="appendText" />
+      <button data-testid="toggle-stream" @click="timelineVisible = !timelineVisible">
+        Toggle timeline
+      </button>
+      <button
+        data-testid="finish-text"
+        @click="
+          textStream.mergeItem('run', {
+            itemId: 'reply',
+            kind: 'assistant_message',
+            status: 'COMPLETED',
+            payload: turns[0]?.items[0]?.payload
+          })
+        "
+      >
+        Finish text
+      </button>
+    </template>
     <template v-if="streamingPreviewsFixture">
       <button @click="updatePreviewReply(false)">Stream preview reply</button>
       <button @click="updatePreviewReply(true)">Finish preview reply</button>
@@ -1247,7 +1287,10 @@ function announceFixtureUpdate() {
     <button v-if="mermaidStyleFixture" @click="useMermaidSampleTheme">
       Use custom diagram theme
     </button>
-    <section v-if="!markdownBlocksFixture && !mermaidStyleFixture" class="scroll-sample">
+    <section
+      v-if="!markdownBlocksFixture && !mermaidStyleFixture && !textStream"
+      class="scroll-sample"
+    >
       <ConversationScroll
         :has-older="false"
         :loading-initial="false"
@@ -1265,6 +1308,7 @@ function announceFixtureUpdate() {
     </section>
     <ConversationComposer
       v-if="
+        !textStream &&
         !readFilesFixture &&
         !detailSurfaceFixture &&
         !markdownBlocksFixture &&

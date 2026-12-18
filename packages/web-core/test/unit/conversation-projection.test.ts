@@ -3,6 +3,7 @@ import { watch } from 'vue';
 import {
   createConversationProjectionService,
   createConversationProjectionState,
+  liveReplyAppend,
   type ConversationWindow
 } from '../../src/service/conversation-projection-service.js';
 import type { ConversationTurn } from '../../src/model/workbench.js';
@@ -104,8 +105,15 @@ describe('Web Conversation Projection State', () => {
       true
     );
     expect(full.controller.applyTurnEvent(at(3), { delta })).toBe(true);
+    for (const stream of [segment, full]) {
+      stream.controller.flushPendingTextDeltas();
+      const reply = stream.turns.value[0]!.items[1]!;
+      expect(liveReplyAppend(reply)?.text).toBe(delta.text);
+      expect(liveReplyAppend(structuredClone(reply))).toBeUndefined();
+    }
     expect(segment.controller.mergeItem(owner.runId, { ...location, ...final }, 4, 4)).toBe(true);
     expect(full.controller.applyTurnEvent(at(4), { item: final })).toBe(true);
+    expect(liveReplyAppend(full.turns.value[0]!.items[1]!)).toBeUndefined();
     segment.controller.syncRunStatus(owner.runId, 'SUCCEEDED');
     full.controller.applyTurnEvent(at(5), { status: 'SUCCEEDED' });
     expect(full.turns.value[0]?.items).toEqual(segment.turns.value[0]?.items);
@@ -1173,6 +1181,10 @@ describe('Web Conversation Projection State', () => {
     scheduled[0]?.();
 
     expect(turns.value[0]?.items[0]?.payload).toMatchObject({ text: 'one two' });
+    expect(liveReplyAppend(turns.value[0]!.items[0]!)?.text).toBe('one two');
+    controller.mergeTextDelta('run-1', { itemId: 'assistant-1', text: ' three' }, 4);
+    scheduled[1]?.();
+    expect(liveReplyAppend(turns.value[0]!.items[0]!)?.text).toBe(' three');
   });
 
   it('Flushes buffered deltas before applying a terminal item', () => {

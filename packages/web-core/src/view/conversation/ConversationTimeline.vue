@@ -22,6 +22,8 @@ import {
 import { composerMessagePresentation } from '../../util/composer-message.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { vHistoryMatch } from '../../service/conversation-history-highlight-service.js';
+import { liveReplyAppend } from '../../service/conversation-projection-service.js';
+import { vReplyReveal } from '../../service/conversation-reply-reveal.js';
 import {
   computed,
   nextTick,
@@ -189,22 +191,28 @@ let previousEntrySignature = '';
 let previousMotionSession = props.turns[0]?.sessionId;
 let previousMotionVersion = props.initialRenderVersion;
 let previousMotionReady = (props.synchronized ?? props.nodeReady) && !props.initializing;
+// Cached windows retain their payload identities. A new reading surface must not replay
+// a recent delta from before mount, session change or reconnection.
+let replyLiveSince = performance.now();
 let enteringAfter: Set<string> | undefined;
 onBeforeUpdate(() => {
   if (typeof document === 'undefined') return;
+  const continuingWindow =
+    previousMotionReady &&
+    previousMotionSession === props.turns[0]?.sessionId &&
+    previousMotionVersion === props.initialRenderVersion;
+  if (!continuingWindow) replyLiveSince = performance.now();
   const signature = entrySignature.value;
   enteringAfter = undefined;
   if (
     // A cache restore can replace an empty pane in a separate Vue flush.
     // Those rows are already history, not newly arriving messages.
     previousMotionSession !== undefined &&
-    previousMotionSession === props.turns[0]?.sessionId &&
+    continuingWindow &&
     signature !== previousEntrySignature &&
     !props.initializing &&
     !progressiveRenderPending &&
     synchronized.value &&
-    previousMotionReady &&
-    previousMotionVersion === props.initialRenderVersion &&
     !document.hidden &&
     !window.matchMedia('(prefers-reduced-motion: reduce)').matches
   ) {
@@ -541,6 +549,17 @@ function turnActive(turn: ConversationTurn): boolean {
   return run
     ? !isTerminalRunStatus(run.status)
     : ['PREPARING', 'RUNNING', 'WAITING_INPUT', 'WAITING_APPROVAL'].includes(turn.status);
+}
+
+function replyAppend(turn: ConversationTurn, item: ConversationItem) {
+  const append = liveReplyAppend(item);
+  return append &&
+    append.at > replyLiveSince &&
+    synchronized.value &&
+    !props.initializing &&
+    turnActive(turn)
+    ? append
+    : undefined;
 }
 
 function fileChangeName(path: string): string {
@@ -1327,6 +1346,7 @@ function stepDuration(item: ConversationItem): string | undefined {
           <template v-else-if="displayItem.item.kind === 'assistant_message'">
             <div
               v-history-match="historyMatch(turn, displayItem.item.id)"
+              v-reply-reveal="replyAppend(turn, displayItem.item)"
               :data-history-match-body="historyMatch(turn, displayItem.item.id) ? '' : undefined"
               :data-quote-message-id="displayItem.item.id"
               :data-quote-timestamp="
@@ -1840,6 +1860,10 @@ function stepDuration(item: ConversationItem): string | undefined {
 </template>
 
 <style scoped>
+:global(::highlight(mar-reply-tail)) {
+  color: transparent;
+}
+
 /* Paint the text range without changing the line box or the message's keyboard focus. */
 :global(::highlight(mar-history-match)) {
   color: var(--mar-color-warning-text);

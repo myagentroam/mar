@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
 import { grantClipboardPermissions } from './support/clipboard.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
@@ -8,6 +8,98 @@ test.beforeAll(async () => {
   fixture = await startCustomThemeFixture('test/e2e/support/conversation-style.html');
 });
 test.afterAll(async () => fixture?.close());
+
+async function openTextStream(
+  page: Page,
+  reducedMotion: 'reduce' | 'no-preference' = 'no-preference'
+) {
+  await page.emulateMedia({ reducedMotion });
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.goto(`${fixture.url}conversation-style.html?text-stream`);
+  const input = page.getByTestId('stream-text');
+  await input.waitFor();
+  await page.clock.runFor(48);
+  return input;
+}
+
+// @test-covers packages/web-core/src/service/conversation-reply-reveal.ts
+test('Live prose reveals graphemes without repatching Markdown and finishes immediately', async ({
+  page
+}) => {
+  const input = await openTextStream(page);
+  const hidden = () =>
+    page.evaluate(() => {
+      const range = CSS.highlights.get('mar-reply-tail')?.values().next().value;
+      return range?.toString() ?? '';
+    });
+  const reply = page.locator('[data-reply]');
+  const text = '👩🏽‍💻自然流畅的文字输出';
+  await input.fill(text);
+  await expect(reply).toHaveText(text);
+  expect(await hidden()).toBe('自然流畅的文字输出');
+  const paragraph = await reply.locator('p').elementHandle();
+  await page.clock.runFor(96);
+  const middle = await hidden();
+  expect(middle.length).toBeGreaterThan(0);
+  expect(middle.length).toBeLessThan('自然流畅的文字输出'.length);
+  await page.clock.runFor(104);
+  expect(await hidden()).toBe('');
+  expect(await paragraph!.evaluate((node) => node.isConnected)).toBe(true);
+  await input.fill(' another sentence');
+  expect(await hidden()).not.toBe('');
+  await input.fill(' fast batch');
+  expect(await hidden()).toBe('ast batch');
+  await page.getByTestId('finish-text').click();
+  expect(await hidden()).toBe('');
+  await expect(reply).toHaveText(text + ' another sentence fast batch');
+});
+
+test('A cached timeline never replays a live append after remount', async ({ page }) => {
+  const input = await openTextStream(page);
+  await input.fill('A cached reply');
+  const revealing = () => page.evaluate(() => CSS.highlights.has('mar-reply-tail'));
+  expect(await revealing()).toBe(true);
+  await page.clock.runFor(32);
+  const toggle = page.getByTestId('toggle-stream');
+  await toggle.click();
+  expect(await revealing()).toBe(false);
+  await toggle.click();
+  await expect(page.locator('[data-reply]')).toHaveText('A cached reply');
+  expect(await revealing()).toBe(false);
+  await page.clock.runFor(16);
+  await input.fill(' still live');
+  expect(await revealing()).toBe(true);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  expect(await revealing()).toBe(false);
+  await input.fill(' next batch');
+  expect(await revealing()).toBe(true);
+  await page.clock.runFor(200);
+  expect(await revealing()).toBe(false);
+});
+
+test('Changing motion preference releases pending text without waiting for a frame', async ({
+  page
+}) => {
+  const input = await openTextStream(page);
+  await input.fill('Show this entire reply');
+  const revealing = () => page.evaluate(() => CSS.highlights.has('mar-reply-tail'));
+  expect(await revealing()).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(revealing, { timeout: 2000 }).toBe(false);
+  await expect(page.locator('[data-reply]')).toHaveText('Show this entire reply');
+});
+
+test('Reduced motion, short deltas, bulk text and code render directly', async ({ page }) => {
+  const input = await openTextStream(page, 'reduce');
+  const reply = page.locator('[data-reply]');
+  for (const text of ['Immediate prose', 'OK', 'x'.repeat(1024), '\n\n```ts\nconst n = 7;']) {
+    await input.fill(text);
+    await expect(reply).toContainText(text.split('\n').at(-1)!);
+    expect(await page.evaluate(() => CSS.highlights.has('mar-reply-tail'))).toBe(false);
+    if (text === 'Immediate prose') await page.emulateMedia({ reducedMotion: 'no-preference' });
+  }
+});
 
 // @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
 test('Mermaid, math and React previews fade in and honor reduced motion', async ({ page }) => {
