@@ -84,7 +84,10 @@ function navigateToEdge(event: KeyboardEvent): void {
         :aria-label="option.accessibleLabel"
         @change="select(option.value)"
       />
-      <span>{{ option.label }}</span>
+      <span class="mar-segmented-label">
+        <slot name="prefix" :value="option.value" :selected="model === option.value" />
+        {{ option.label }}
+      </span>
     </label>
   </div>
 </template>
@@ -135,6 +138,12 @@ function navigateToEdge(event: KeyboardEvent): void {
   /* Keep the same outer height after reducing the track padding. */
   min-block-size: calc(var(--mar-ui-compact-control-size) + 2px);
   padding-inline: 0.25rem;
+}
+.mar-segmented-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
 }
 .mar-segmented-option input {
   position: absolute;

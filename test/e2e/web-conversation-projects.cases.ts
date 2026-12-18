@@ -370,6 +370,8 @@ test.describe('Conversation project directory', () => {
       await expect(draft.getByText(`项目：${project.name}`, { exact: true })).toHaveCount(0);
       await expect(draft.locator('> .conversation-entry-page:first-child')).toBeVisible();
     }
+    // Wait for the mobile layout to mount before switching back to desktop.
+    await expect(page.locator('.brand-menu-trigger')).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 960 });
     const expandSidebar = page.getByRole('button', { name: '展开侧栏', exact: true });
     await expect(expandSidebar).toBeVisible();

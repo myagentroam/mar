@@ -1891,7 +1891,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       :aria-label="translate('conversations.historyTitle')"
     >
       <div class="history-controls">
-        <div class="history-search-row mar-session-control-row">
+        <div class="history-search-row">
           <MarInput
             v-model="filter"
             prefix-icon="search"
@@ -1900,18 +1900,22 @@ const timeline = computed<WindowTimeline | undefined>(() => {
             :placeholder="translate('conversations.searchHistory')"
             :aria-label="translate('conversations.searchHistory')"
             :clear-icon="marIcon('clear-input')"
-          />
-          <MarButton
-            v-tooltip="translate('conversations.refreshHistory')"
-            class="history-refresh-button mar-icon-action mar-workbench-action"
-            :aria-label="translate('conversations.refreshHistory')"
-            :disabled="loadingDirectory"
-            :loading="workspace.loadingProjects.value || ungroupedRange?.loading === true"
-            :aria-busy="workspace.loadingProjects.value || ungroupedRange?.loading === true"
-            :icon="marIcon('refresh')"
-            text
-            @click="loadDirectory(true)"
-          />
+          >
+            <template #suffix>
+              <span class="history-refresh-divider" aria-hidden="true" />
+              <MarButton
+                v-tooltip="translate('conversations.refreshHistory')"
+                class="history-refresh-button mar-icon-action mar-workbench-action"
+                :aria-label="translate('conversations.refreshHistory')"
+                :disabled="loadingDirectory"
+                :loading="workspace.loadingProjects.value || ungroupedRange?.loading === true"
+                :aria-busy="workspace.loadingProjects.value || ungroupedRange?.loading === true"
+                :icon="marIcon('refresh')"
+                text
+                @click="loadDirectory(true)"
+              />
+            </template>
+          </MarInput>
         </div>
       </div>
       <div
@@ -1992,9 +1996,14 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                 @click="toggleProjectDirectory"
               >
                 <MarIcon name="chevron-right" class="history-chevron" />
+                <MarIcon name="folder" :size="16" aria-hidden="true" />
                 <strong>{{ translate('conversations.projectsTitle') }}</strong>
               </button>
-              <h3 v-else>{{ translate('conversations.projectsTitle') }}</h3>
+              <h3 v-else>
+                <MarIcon name="folder" :size="16" aria-hidden="true" /><strong>{{
+                  translate('conversations.projectsTitle')
+                }}</strong>
+              </h3>
               <button
                 type="button"
                 class="mar-icon-action mar-icon-action--inline conversation-section-add"
@@ -2060,16 +2069,11 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                     >
                       <MarIcon name="chevron-right" class="history-chevron" />
                       <MarIcon
-                        v-if="section.project && section.project.pinnedAt !== null"
-                        name="pin"
-                        class="history-pin-indicator"
-                        role="img"
-                        aria-hidden="false"
-                        :aria-label="translate('conversations.pinnedLabel')"
+                        :name="section.expanded ? 'folder-open' : 'folder'"
+                        :size="16"
+                        aria-hidden="true"
                       />
                       <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
-                    </button>
-                    <h3 v-else tabindex="-1">
                       <MarIcon
                         v-if="section.project && section.project.pinnedAt !== null"
                         name="pin"
@@ -2078,7 +2082,18 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                         aria-hidden="false"
                         :aria-label="translate('conversations.pinnedLabel')"
                       />
+                    </button>
+                    <h3 v-else tabindex="-1">
+                      <MarIcon name="folder-open" :size="16" aria-hidden="true" />
                       <strong>{{ section.project?.name ?? section.scope.projectId }}</strong>
+                      <MarIcon
+                        v-if="section.project && section.project.pinnedAt !== null"
+                        name="pin"
+                        class="history-pin-indicator"
+                        role="img"
+                        aria-hidden="false"
+                        :aria-label="translate('conversations.pinnedLabel')"
+                      />
                     </h3>
                     <button
                       v-if="section.project"
@@ -2176,9 +2191,14 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                     @click="toggleUngrouped"
                   >
                     <MarIcon name="chevron-right" class="history-chevron" />
+                    <MarIcon name="conversation" :size="16" aria-hidden="true" />
                     <strong>{{ translate('conversations.ungroupedTitle') }}</strong>
                   </button>
-                  <h3 v-else>{{ translate('conversations.ungroupedTitle') }}</h3>
+                  <h3 v-else>
+                    <MarIcon name="conversation" :size="16" aria-hidden="true" /><strong>{{
+                      translate('conversations.ungroupedTitle')
+                    }}</strong>
+                  </h3>
                   <button
                     v-if="section.scope.kind === 'ungrouped'"
                     type="button"
@@ -2855,8 +2875,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
 }
 
 .history-controls {
-  display: grid;
-  gap: 8px;
+  flex: none;
   padding: 8px 10px 0;
 }
 
@@ -2867,6 +2886,20 @@ const timeline = computed<WindowTimeline | undefined>(() => {
   overflow: auto;
 }
 
+.history-search-row {
+  display: flex;
+}
+.history-search-row :deep(.mar-ui-input__body) {
+  padding-inline-end: 0;
+}
+.history-refresh-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--mar-border-default);
+}
+.history-refresh-button {
+  margin-inline-start: -4px;
+}
 .history-list {
   padding: 8px;
 }
@@ -2900,7 +2933,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
 
 p.history-empty-text {
   /* Include the row border so empty groups align with their first item. */
-  padding-inline-start: calc(11px + var(--history-item-indent, 0px));
+  padding-inline-start: calc(27px + var(--history-item-indent, 0px));
   text-align: start;
 }
 
@@ -2941,7 +2974,7 @@ p.history-empty-text {
   border: 0;
   background: transparent;
   padding: var(--mar-session-row-padding-block) 10px;
-  padding-inline-start: calc(10px + var(--history-item-indent, 0px));
+  padding-inline-start: calc(26px + var(--history-item-indent, 0px));
   text-align: left;
   cursor: pointer;
 }
@@ -2954,7 +2987,7 @@ p.history-empty-text {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .history-title-row strong {
@@ -2979,9 +3012,9 @@ p.history-empty-text {
   flex: none;
 }
 
-.history-pin-indicator {
-  width: 14px;
-  height: 14px;
+.history-title-row .history-pin-indicator {
+  width: 12px;
+  height: 12px;
   flex: none;
 }
 

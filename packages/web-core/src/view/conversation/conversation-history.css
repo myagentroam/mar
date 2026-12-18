@@ -47,7 +47,16 @@
 .conversation-project-group {
   --history-item-indent: 16px;
 }
+.conversation-project-group > .conversation-directory-heading {
+  position: relative;
+  padding-inline-start: var(--history-item-indent);
+}
+.conversation-directory-heading .mar-icon,
+.conversation-project-directory-heading .mar-icon {
+  flex: none;
+}
 .history-chevron {
+  font-size: 12px;
   transition: transform var(--mar-motion-duration-collapse) var(--mar-motion-easing-collapse);
 }
 [aria-expanded='true'] > .history-chevron {
@@ -58,21 +67,11 @@
     transition: none;
   }
 }
-.conversation-ungrouped-group {
-  margin-block-start: 6px;
-}
-.conversation-project-directory-heading,
-.conversation-ungrouped-group > .conversation-directory-heading {
-  position: relative;
-  margin-block-end: 4px;
-}
-.conversation-project-directory-heading::after,
-.conversation-ungrouped-group > .conversation-directory-heading::after {
-  content: '';
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: -2px;
-  border-block-end: 1px solid var(--mar-border-subtle);
+.conversation-ungrouped-group:has(> .conversation-directory-heading),
+.history-list:has(.personal-agent-row) .conversation-project-directory {
+  margin-block-start: 8px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--mar-border-subtle);
 }
 .conversation-project-more-button {
   color: var(--mar-text-secondary);
@@ -101,6 +100,9 @@
       :has([aria-expanded='true'].conversation-project-more-button)
     )
     :is(.conversation-project-start, .conversation-project-actions) {
+    /* Leave the full row to the title until hover or keyboard focus reveals the actions. */
+    position: absolute;
+    inset-inline-end: 0;
     opacity: 0;
     pointer-events: none;
   }

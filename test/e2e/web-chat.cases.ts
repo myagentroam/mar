@@ -3352,6 +3352,7 @@ for (const mobile of [false, true])
         const origin = document.querySelector('.work-directory-switch')!.getBoundingClientRect();
         const box = control.getBoundingClientRect();
         return {
+          width: box.width,
           left: box.left - origin.left,
           top: box.top - origin.bottom,
           height: box.height,
@@ -3362,6 +3363,9 @@ for (const mobile of [false, true])
           spacing: placeholder.letterSpacing
         };
       });
+    for (const icon of ['workspace', 'conversation']) {
+      await expect(page.locator(`.work-directory-switch [data-mar-icon=${icon}]`)).toBeVisible();
+    }
     const treeFilter = await filterAppearance('.workspace-tree-filter .mar-ui-input');
     await shot('workspace');
     await tree.getByRole('button', { name: 'project' }).click();
