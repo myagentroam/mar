@@ -152,8 +152,8 @@ function scrollTabIntoView(id: string | undefined): void {
   const bounds = element.getBoundingClientRect();
   const viewport = list.getBoundingClientRect();
   const style = getComputedStyle(list);
-  const left = viewport.left + (Number.parseFloat(style.paddingLeft) || 0);
-  const right = viewport.right - (Number.parseFloat(style.paddingRight) || 0);
+  const left = viewport.left + (Number.parseFloat(style.scrollPaddingLeft) || 0);
+  const right = viewport.right - (Number.parseFloat(style.scrollPaddingRight) || 0);
   const delta =
     bounds.left < left ? bounds.left - left : bounds.right > right ? bounds.right - right : 0;
   if (delta !== 0) list.scrollBy({ left: delta, behavior: 'smooth' });
@@ -415,6 +415,7 @@ function activate(tab: WorkbenchTab): void {
     <div
       ref="tabList"
       class="workspace-tabs"
+      :class="{ 'fade-left': canScrollLeft, 'fade-right': canScrollRight }"
       role="tablist"
       :aria-label="
         translate(mixed ? 'workspaceTabs.openTabs' : 'generated.workspaceTabs.openWorkspaces')
@@ -696,6 +697,8 @@ function activate(tab: WorkbenchTab): void {
 
 .workspace-tabs {
   --workspace-tab-gap: 3px;
+  --workspace-tab-fade: 16px;
+  scroll-padding-inline: var(--workspace-tab-fade);
   display: flex;
   min-width: 0;
   flex: 1 1 auto;
@@ -707,6 +710,25 @@ function activate(tab: WorkbenchTab): void {
   margin: 0;
   padding: 4px 6px;
   scrollbar-width: none;
+}
+
+/* Mask the scrolling content, not the fixed sidebar toggle or overflow actions. */
+.workspace-tabs.fade-left {
+  --fade-left: var(--workspace-tab-fade);
+}
+
+.workspace-tabs.fade-right {
+  --fade-right: var(--workspace-tab-fade);
+}
+
+.workspace-tabs:is(.fade-left, .fade-right) {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-left, 0px),
+    black calc(100% - var(--fade-right, 0px)),
+    transparent
+  );
 }
 
 .tab-strip-scroll,
@@ -818,7 +840,7 @@ function activate(tab: WorkbenchTab): void {
   border-radius: inherit;
   background: transparent;
   color: var(--mar-text-secondary);
-  padding: 3px 34px 2px 8px;
+  padding: 3px 30px 2px 8px;
   text-align: left;
   cursor: pointer;
 }
@@ -959,7 +981,15 @@ function activate(tab: WorkbenchTab): void {
 @media (max-width: 767px) {
   .workspace-tab > button:first-child {
     min-width: 0;
-    padding: 0.35rem calc(0.55rem + var(--mar-utility-control-size)) 0.35rem 0.55rem;
+    padding: 0.35rem 25px 0.35rem 0.55rem;
+  }
+
+  .workspace-tab .tab-close,
+  .workspace-tab .tab-pin {
+    right: 7px;
+    width: var(--mar-ui-action-icon-size);
+    height: var(--mar-ui-action-icon-size);
+    padding: 0;
   }
 }
 

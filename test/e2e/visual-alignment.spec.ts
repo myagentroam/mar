@@ -1398,6 +1398,46 @@ for (const [placement, width] of [
   ['header', 1280],
   ['body', 390]
 ] as const) {
+  test(`Workspace tabs fade only at scrollable edges: ${placement}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${fixture.url}workspace-tabs.html?layout=boundary&placement=${placement}`);
+    const list = page.getByRole('tablist');
+    const edges = () =>
+      list.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return ['left', 'right'].map(
+          (side) =>
+            style.maskImage !== 'none' && parseFloat(style.getPropertyValue(`--fade-${side}`)) > 0
+        );
+      });
+    await expect.poll(edges).toEqual([false, true]);
+    await list.evaluate((el) => {
+      el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
+    });
+    await expect.poll(edges).toEqual([true, true]);
+    // A fully visible tab can still sit underneath the fade. Focus must reveal its outline.
+    const third = list.getByRole('tab').nth(2);
+    await third.evaluate((tab) => {
+      const strip = tab.closest('[role="tablist"]')!;
+      strip.scrollLeft += tab.getBoundingClientRect().left - strip.getBoundingClientRect().left - 3;
+      tab.focus({ preventScroll: true });
+    });
+    await expect
+      .poll(() =>
+        third.evaluate((tab) => {
+          const strip = tab.closest('[role="tablist"]')!;
+          return tab.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+        })
+      )
+      .toBeGreaterThanOrEqual(15);
+    await list.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    await expect.poll(edges).toEqual([true, false]);
+    await page.goto(`${fixture.url}workspace-tabs.html?tab-count=1&placement=${placement}`);
+    await expect(list).toHaveCSS('mask-image', 'none');
+  });
+
   test(`Workspace background updates do not scroll back to an offscreen active tab: ${placement}`, async ({
     page
   }) => {
