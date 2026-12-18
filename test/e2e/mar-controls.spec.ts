@@ -432,6 +432,91 @@ test('MAR descriptions stack and wrap inside a narrow container on desktop', asy
   expect(await value.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
+for (const width of [1360, 768, 767, 390]) {
+  test(`Submenu at the right edge leaves Delete reachable at ${width}px`, async ({
+    page
+  }, info) => {
+    await page.setViewportSize({ width, height: 650 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`${fixture.url}mar-controls.html?submenu`);
+    await page.getByRole('button', { name: 'Commands' }).click();
+    const move = page.getByRole('menuitem', { name: 'Move to project' });
+    const child = page.getByRole('menu', { name: 'Move to project' });
+    const remove = page.getByRole('menuitem', { name: 'Delete conversation' });
+    await move.hover();
+    await expect(child).toBeVisible();
+    const row = (await move.boundingBox())!;
+    const box = (await child.boundingBox())!;
+    await page.screenshot({
+      path: info.outputPath('edge.png'),
+      clip: { x: Math.max(0, width - 420), y: 0, width: Math.min(width, 420), height: 256 }
+    });
+    expect(
+      await remove.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      })
+    ).toBe(true);
+    await expect(child).toHaveAttribute('data-side', 'left');
+    expect(row.x - box.x - box.width).toBeCloseTo(10, 0);
+    expect(box.x).toBeGreaterThanOrEqual(8);
+    await page.mouse.move(box.x + box.width + 5, row.y + row.height / 2);
+    expect(await child.evaluate((menu) => menu.matches(':hover'))).toBe(true);
+    await child.getByRole('menuitem', { name: 'Project 1' }).hover();
+    await remove.hover();
+    await expect(child).toBeHidden();
+    await move.press('ArrowRight');
+    await expect(child.getByRole('menuitem', { name: 'Project 1' })).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(move).toBeFocused();
+  });
+}
+
+test('Submenu prefers right and falls back vertically only when both sides are tight', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 900, height: 650 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(`${fixture.url}mar-controls.html?submenu`);
+  const commands = page.getByRole('button', { name: 'Commands' });
+  await commands.evaluate((button) => {
+    button.style.position = 'fixed';
+    button.style.left = '55%';
+  });
+  await commands.click();
+  const move = page.getByRole('menuitem', { name: 'Move to project' });
+  const child = page.getByRole('menu', { name: 'Move to project' });
+  await move.press('ArrowRight');
+  await expect(child).toHaveAttribute('data-side', 'right');
+  const row = (await move.boundingBox())!;
+  const box = (await child.boundingBox())!;
+  await page.mouse.move(box.x - 5, row.y + row.height / 2);
+  expect(await child.evaluate((menu) => menu.matches(':hover'))).toBe(true);
+  const project = child.getByRole('menuitem', { name: 'Project 1' });
+  await project.hover();
+  // The menu can change width as project names arrive. Keep the pointer on the
+  // trigger during reflow so leaving the child is not mistaken for dismissal.
+  await move.hover();
+  await project.evaluate((item) => {
+    item.style.minWidth = '350px';
+  });
+  await expect(child).toHaveAttribute('data-side', 'left');
+  const flipped = (await child.boundingBox())!;
+  expect(row.x - flipped.x - flipped.width).toBeCloseTo(10, 0);
+  await page.mouse.move(row.x - 5, row.y + row.height / 2 + 6, { steps: 10 });
+  expect(await child.evaluate((menu) => menu.matches(':hover'))).toBe(true);
+  await child.getByRole('menuitem', { name: 'New project' }).hover();
+  await move.hover();
+  await project.evaluate((item) => {
+    item.style.removeProperty('min-width');
+  });
+  await expect(child).toHaveAttribute('data-side', 'right');
+  await page.setViewportSize({ width: 320, height: 650 });
+  await expect(child).toHaveAttribute('data-side', 'bottom');
+  await expect(child).toBeInViewport({ ratio: 1 });
+  expect(await child.evaluate((menu) => getComputedStyle(menu, '::after').content)).toBe('none');
+});
+
 test('Dropdown grows toward the free space when a label expands near the right edge', async ({
   page
 }, testInfo) => {

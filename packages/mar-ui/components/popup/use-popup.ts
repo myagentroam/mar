@@ -18,7 +18,10 @@ function anchorElement(anchor: PopupAnchor) {
 }
 
 /** Owns placement and outside dismissal for one nonmodal, anchored surface. */
-export function usePopup(onClose: () => void, options: { arrow?: boolean } = {}) {
+export function usePopup(
+  onClose: () => void,
+  options: { arrow?: boolean; fallbackLeft?: boolean } = {}
+) {
   const open = shallowRef(false);
   let anchor: PopupAnchor | undefined;
   let surface: HTMLElement | undefined;
@@ -76,7 +79,10 @@ export function usePopup(onClose: () => void, options: { arrow?: boolean } = {})
     if (wantsRight)
       style.setProperty('--mar-ui-popup-max-height', String(height - 2 * edge) + 'px');
     const lateralWidth = surface.getBoundingClientRect().width;
-    if (wantsRight && width - rect.right - gap >= lateralWidth + edge) {
+    // Submenus should stay beside the parent commands whenever either side fits.
+    const fitsRight = width - rect.right - gap >= lateralWidth + edge;
+    const leftStart = rect.left - gap - lateralWidth;
+    if (wantsRight && (fitsRight || (options.fallbackLeft && leftStart >= edge))) {
       const panelHeight = surface.offsetHeight;
       const desired =
         placement === 'right-start'
@@ -85,8 +91,8 @@ export function usePopup(onClose: () => void, options: { arrow?: boolean } = {})
             ? rect.bottom - panelHeight
             : rect.top + (rect.height - panelHeight) / 2;
       const top = Math.max(edge, Math.min(desired, height - edge - panelHeight));
-      surface.dataset.side = 'right';
-      style.setProperty('--mar-ui-popup-left', String(rect.right + gap) + 'px');
+      surface.dataset.side = fitsRight ? 'right' : 'left';
+      style.setProperty('--mar-ui-popup-left', `${fitsRight ? rect.right + gap : leftStart}px`);
       style.setProperty('--mar-ui-popup-top', String(top) + 'px');
       style.setProperty('--mar-ui-popup-arrow-y', `${rect.top + rect.height / 2 - top}px`);
       return;

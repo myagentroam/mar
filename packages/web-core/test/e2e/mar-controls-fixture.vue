@@ -40,6 +40,7 @@ const controls = ref({
 const changes = ref(0);
 const timeChanges = ref(0);
 const expiration = ref<Date | null>(null);
+const showSubmenu = new URLSearchParams(location.search).has('submenu');
 const showCommandMenu = new URLSearchParams(location.search).has('command-menu');
 const showButtonRow = new URLSearchParams(location.search).has('button-row');
 const showInputs = new URLSearchParams(location.search).has('inputs');
@@ -103,7 +104,7 @@ const organizations = [
       <button @click="actionsBusy = !actionsBusy">Toggle busy</button>
     </section>
     <div
-      v-if="showCommandMenu"
+      v-if="showCommandMenu || showSubmenu"
       style="position: fixed; inset-block-start: 16px; inset-inline-end: 8px"
     >
       <MarDropdown trigger="click">
@@ -111,7 +112,19 @@ const organizations = [
         <template #dropdown>
           <MarDropdownMenu>
             <MarDropdownItem command="copy">Copy</MarDropdownItem>
-            <MarDropdownItem command="rename">Rename</MarDropdownItem>
+            <MarDropdownItem v-if="!showSubmenu" command="rename">Rename</MarDropdownItem>
+            <template v-else>
+              <MarDropdown submenu :persistent="false">
+                <MarDropdownItem icon="folder">Move to project</MarDropdownItem>
+                <template #dropdown>
+                  <MarDropdownMenu>
+                    <MarDropdownItem icon="folder">Project 1</MarDropdownItem>
+                    <MarDropdownItem icon="project-add">New project</MarDropdownItem>
+                  </MarDropdownMenu>
+                </template>
+              </MarDropdown>
+              <MarDropdownItem divided danger icon="delete">Delete conversation</MarDropdownItem>
+            </template>
           </MarDropdownMenu>
         </template>
       </MarDropdown>

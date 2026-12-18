@@ -27,13 +27,19 @@ const surface = dropdown?.surface ?? shallowRef(null);
 
 <style scoped>
 /* Bridge the visual gap without covering adjacent commands when placement flips. */
-.mar-ui-dropdown--submenu > .mar-ui-dropdown__popup[data-side='right']::after {
+.mar-ui-dropdown--submenu
+  > .mar-ui-dropdown__popup:is([data-side='right'], [data-side='left'])::after {
   content: '';
   position: absolute;
   inset-block: 0;
-  right: 100%;
   /* Absolute positioning starts inside the popup's 1px border. */
   width: calc(var(--mar-ui-submenu-gap) + 1px);
+}
+.mar-ui-dropdown--submenu > .mar-ui-dropdown__popup[data-side='right']::after {
+  right: 100%;
+}
+.mar-ui-dropdown--submenu > .mar-ui-dropdown__popup[data-side='left']::after {
+  left: 100%;
 }
 .mar-ui-dropdown__popup[data-pointer-driven]:focus {
   outline-style: none;

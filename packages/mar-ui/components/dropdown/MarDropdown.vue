@@ -68,7 +68,7 @@ const { open, show, close } = usePopup(
       emit('visible-change', false);
     }
   },
-  { arrow: false }
+  { arrow: false, fallbackLeft: props.submenu }
 );
 
 const items = () =>
