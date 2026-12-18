@@ -35,10 +35,21 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
   await createPlaywrightTestDatabase(target);
   const pool = mysql.createPool(target.databaseUrl);
   const calls: string[] = [];
+  let searchObserved = false;
   const upstream = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
-    calls.push(JSON.parse(body).tools[0].name);
+    const name =
+      [
+        'submit_cues',
+        'edit_section',
+        'edit_section',
+        'finish_profile',
+        'search_memory',
+        'edit_section',
+        'finish_profile'
+      ][calls.length] ?? 'unexpected';
+    calls.push(name);
     const change =
       calls.length === 1
         ? {
@@ -52,14 +63,18 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
             ],
             retire: []
           }
-        : {
-            patch:
-              calls.length === 2
-                ? '*** Begin Patch\n*** Add File: other.md\n+wrong target\n*** End Patch'
-                : calls.length === 3
-                  ? '*** Begin Patch\n*** Add File: memory.md\n+Private summary\n*** End Patch'
-                  : '*** Begin Patch\n*** Update File: memory.md\n@@\n-Private summary\n+Updated summary\n*** End Patch'
-          };
+        : calls.length === 2
+          ? { section: 'unknown', items: ['wrong target'] }
+          : name === 'edit_section'
+            ? {
+                section: 'workflow',
+                items: [calls.length === 3 ? 'Private summary' : 'Updated summary']
+              }
+            : name === 'search_memory'
+              ? { keywords: ['bm25'] }
+              : {};
+    if (calls.length === 6)
+      searchObserved = body.includes('Private cue') && !body.includes('Unrelated preface');
     const events = [
       { type: 'message_start', message: { id: randomUUID(), usage: { input_tokens: 30 } } },
       {
@@ -68,7 +83,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
         content_block: {
           type: 'tool_use',
           id: 'tool',
-          name: JSON.parse(body).tools[0].name,
+          name,
           input: {}
         }
       },
@@ -242,7 +257,9 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       cutoff - 60000,
       progressId
     ]);
-    expect(await memory.store.pendingSources(cutoff)).toEqual([source]);
+    expect(await memory.store.pendingSources(cutoff)).toEqual([
+      { ...source, updatedAt: cutoff - 60000 }
+    ]);
     expect(await memory.store.claimSource(source)).toBe(true);
     await memory.store.commit(1, await memory.store.read(1), null, memory.signal, (db) =>
       memory.store.saveBatch(db, source, '#part:24000:r', [], {
@@ -253,15 +270,17 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     );
     source.position = '#part:24000:r';
     expect(await memory.store.pendingSources(cutoff - 1)).toEqual([]);
-    expect(await memory.store.pendingSources(Date.now() - 300000)).toEqual([source]);
+    expect(await memory.store.pendingSources(Date.now() - 300000)).toEqual([
+      { ...source, updatedAt: expect.any(Number) }
+    ]);
     await runtime.learn(source, 'model', memory.signal, 'low');
     await runtime.report('a', change);
     await runtime.learn(source, 'model', memory.signal, 'low');
-    expect(calls).toEqual(['submit_cues', 'submit_patch', 'submit_patch']);
+    expect(calls).toEqual(['submit_cues', 'edit_section', 'edit_section', 'finish_profile']);
     await entries.updateConversation(1, 'a', 'origin', { projectId: null }, 4, 'first');
     await projects.deleteProject(1, 'project', 5);
     const second = await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' });
-    expect(second?.summary).toBe('Private summary');
+    expect(second?.summary).toBe('Working style:\n- Private summary');
     const query = { recallId: second!.recallId, keywords: ['BM25'] };
     await expect(runtime.recall('a', query)).rejects.toThrow();
     const result = await runtime.recall('b', query);
@@ -275,15 +294,16 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     expect(rows[0]!.body.includes('Private')).toBe(false);
     await expect(memory.revise(1, 0, 'stale')).rejects.toThrow('MEMORY_CONFLICT');
     await expect(memory.revise(1, 1, 'update')).resolves.toMatchObject({
-      summary: 'Updated summary',
+      summary: 'Working style:\n- Updated summary',
       revision: 2
     });
     await expect(memory.revise(2, 0, 'not allowed')).rejects.toThrow('MEMORY_MODEL_FORBIDDEN');
-    expect(calls).toHaveLength(4);
+    expect(searchObserved).toBe(true);
+    expect(calls).toHaveLength(7);
     const [usage] = await pool.query<mysql.RowDataPacket[]>(
       'SELECT user_id,source_node_id,record FROM model_usage_records'
     );
-    expect(usage).toHaveLength(4);
+    expect(usage).toHaveLength(7);
     for (const u of usage) {
       expect(u.source_node_id).toBeNull();
       expect(Number(u.user_id)).toBe(1);
@@ -299,7 +319,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       to: Date.now() + 1000,
       timeZone: 'UTC'
     };
-    expect((await queryService.records(1, filter)).records).toHaveLength(4);
+    expect((await queryService.records(1, filter)).records).toHaveLength(7);
     expect((await queryService.records(2, filter)).records).toHaveLength(0);
     // Two sources reviewed the same cue. A cue-only rewrite does not bump the
     // summary revision, but must invalidate the other source's stale batch.
@@ -317,7 +337,10 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
       version: 4,
       memory: { ...change.memory, clientMessageId: 'last' }
     });
-    expect(await memory.store.pendingSources(Date.now())).toContainEqual(next);
+    expect(await memory.store.pendingSources(Date.now())).toContainEqual({
+      ...next,
+      updatedAt: expect.any(Number)
+    });
     const run = (await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' }))!;
     const other = {
       userId: 1,
@@ -359,6 +382,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await memory.store.deferSource(other);
     expect(await memory.store.pendingSources(settledAt)).toContainEqual({
       ...other,
+      updatedAt: settledAt,
       upper: 'later'
     });
     await memory.store.deferSource({ ...other, upper: 'later' });
@@ -367,6 +391,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     expect(await memory.store.pendingSources(Date.now() - 300000)).toEqual([]);
     expect(await memory.store.pendingSources(Date.now())).toContainEqual({
       ...other,
+      updatedAt: expect.any(Number),
       position: 'other',
       upper: 'later'
     });
@@ -392,7 +417,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     expect(reads).toBe(before);
     expect(await memory.store.index(2)).toEqual([]);
     expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([
-      { ...other, position: 'other', upper: 'later' }
+      { ...other, position: 'other', upper: 'later', updatedAt: expect.any(Number) }
     ]);
     const otherSignal = memory.userSignal(2);
     const oldSignal = memory.userSignal(1);
@@ -410,10 +435,11 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([]);
     await memory.setPersonal(1, true);
     const resumed = await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' });
-    expect(resumed?.summary).toBe('Updated summary');
+    expect(resumed?.summary).toBe('Working style:\n- Updated summary');
     expect(resumed?.progressId).not.toBe(run.progressId);
     await expect(runtime.recall('b', query)).rejects.toThrow('MEMORY_DISABLED');
-    expect(calls).toHaveLength(4);
+    expect(searchObserved).toBe(true);
+    expect(calls).toHaveLength(7);
     await memory.configure({ enabled: false, modelId: null, reasoningEffort: null });
     expect(await memory.snapshot(1)).toMatchObject({
       personalEnabled: true,
@@ -423,7 +449,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await expect(runtime.recall('b', { ...query, recallId: resumed!.recallId })).rejects.toThrow();
     await expect(memory.revise(1, 2, 'unavailable')).rejects.toThrow('MEMORY_DISABLED');
     expect(await memory.store.index(1)).toHaveLength(1);
-    expect((await memory.store.read(1)).summary).toBe('Updated summary');
+    expect((await memory.store.read(1)).summary).toBe('Working style:\n- Updated summary');
 
     await pool.execute(
       `INSERT INTO conversation_directory

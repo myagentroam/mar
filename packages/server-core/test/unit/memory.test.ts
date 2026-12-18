@@ -352,6 +352,10 @@ it.each(['history', 'index'])(
   }
 );
 
+const action = (name: string, args: unknown = {}) => ({ toolCalls: [{ name, arguments: args }] });
+const edit = (section: string, ...items: string[]) => action('edit_section', { section, items });
+const finish = action('finish_profile');
+
 describe('Memory document', () => {
   const wrap = (body: string) => ({ patch: '*** Begin Patch\n' + body + '\n*** End Patch' });
   it('uses SDK anchors, normalizes typography and preserves the original context', () => {
@@ -379,13 +383,13 @@ describe('Memory document', () => {
     ).toHaveLength(8000);
     expect(applyMemoryPatch('x'.repeat(16000), { patch: null })).toBeNull();
     for (const bad of [
-      wrap('*** Update File: memory.md\n@@\n-A\n+' + 'x'.repeat(8001)),
       { summary: 'replace' },
       { patch: 'replace' },
       wrap('*** Add File: memory.md\n+B'),
       wrap('*** Delete File: memory.md'),
       wrap('*** Update File: other\n@@\n-A'),
       wrap('*** Update File: memory.md\n@@\n-X'),
+      wrap('*** Update File: memory.md\n@@\n-A\n+' + 'x'.repeat(8001)),
       wrap('*** Update File: memory.md\n@@\n-A\n+' + 'x'.repeat(16001))
     ])
       expect(() => applyMemoryPatch('A', bad)).toThrow();
@@ -393,45 +397,44 @@ describe('Memory document', () => {
   });
 });
 
-it.each(['', 'The user is building an offline map for hikers.\nPrefers detailed explanations.'])(
-  'provides executable topic grouping examples for manual and automatic patches (current: %j)',
+it.each(['', 'Building maps.\nDetailed explanations.'])(
+  'reviews legacy and new drafts on both paths (%j)',
   async (current) => {
-    const request = current
-      ? 'I now prefer short explanations with one example.'
-      : 'I am building an offline map for hikers. I prefer short explanations with one example.';
-    const profileCue = {
-      ...add,
-      content: request,
-      keywords: ['explanations'],
-      updateSummary: true
-    };
-    const generate = vi.fn().mockImplementation(async (_user, _model, { system, tools }) => {
-      if (tools[0].name === 'submit_cues') {
-        const args = { cues: [profileCue], retire: [] };
-        return { toolCalls: [{ name: 'submit_cues', arguments: args }] };
-      }
-      const examples: string[] =
-        system.match(/\*\*\* Begin Patch\n[\s\S]*?\*\*\* End Patch/gu) ?? [];
-      const patch = examples.find((example) =>
-        example.includes(current ? '*** Update File:' : '*** Add File:')
-      );
-      return { toolCalls: [{ name: 'submit_patch', arguments: { patch } }] };
+    const request = 'Building maps. I now prefer short explanations.';
+    const expected =
+      'Communication preferences:\n- Short explanations.\n\nLong-term interests:\n- Building maps.';
+    const generate = vi.fn().mockImplementation(async (_user, _model, { tools, messages }) => {
+      if (tools[0].name === 'submit_cues')
+        return action('submit_cues', {
+          cues: [{ ...add, content: request, updateSummary: true }],
+          retire: []
+        });
+      const { draft, legacy } = JSON.parse(messages[0].content);
+      if (legacy)
+        return action('organize_profile', {
+          sections: [
+            { section: 'interests', items: ['Building maps.'] },
+            { section: 'communication', items: ['Short explanations.'] }
+          ]
+        });
+      if (!draft) return edit('interests', 'Building maps.');
+      return draft === expected ? finish : edit('communication', 'Short explanations.');
     });
     const dream = new MemoryDreaming({ generate });
-    const signal = new AbortController().signal;
-    const manual = await dream.revise(1, 'm', signal, current, request, 'low');
-    const automatic = await dream.learn(
-      1,
-      'm',
-      signal,
-      current,
-      { ...batch, messages: [{ id: 'm', role: 'user', text: request, time: 42 }] },
-      'low'
-    );
-    expect(automatic.summary).toBe(manual);
-    expect(manual).toMatch(
-      /^[^\n]+:\nThe user is building an offline map for hikers\.\n\n[^\n]+:\nPrefers short explanations with one example\.$/u
-    );
+    const signal = AbortSignal.timeout(2000);
+    expect(await dream.revise(1, 'm', signal, current, request, 'low')).toBe(expected);
+    expect(
+      (
+        await dream.learn(
+          1,
+          'm',
+          signal,
+          current,
+          { ...batch, messages: [{ id: 'm', role: 'user', text: request, time: 42 }] },
+          'low'
+        )
+      ).summary
+    ).toBe(expected);
   }
 );
 
@@ -443,21 +446,20 @@ it('uses only fresh evidence for patches, even when the cue index is full', asyn
         { name: 'submit_cues', arguments: { cues: [{ ...add, updateSummary: true }], retire: [] } }
       ]
     })
-    .mockResolvedValueOnce({
-      toolCalls: [
-        {
-          name: 'submit_patch',
-          arguments: {
-            patch: '*** Begin Patch\n*** Update File: memory.md\n@@\n-old\n+GC\n*** End Patch'
-          }
-        }
-      ]
-    });
+    .mockResolvedValueOnce(
+      action('organize_profile', { sections: [{ section: 'workflow', items: ['GC', 'keep'] }] })
+    )
+    .mockResolvedValueOnce(finish);
   const dream = new MemoryDreaming({ generate });
   const result = await dream.learn(1, 'm', new AbortController().signal, 'old\nkeep', batch, 'low');
-  expect(result).toEqual({ summary: 'GC\nkeep', create: [], update: [], retire: [] });
-  expect(generate).toHaveBeenCalledTimes(2);
-  expect(JSON.parse(generate.mock.calls[1]![2].messages[0].content)).toEqual({
+  expect(result).toEqual({
+    summary: 'Working style:\n- GC\n- keep',
+    create: [],
+    update: [],
+    retire: []
+  });
+  expect(generate).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(generate.mock.calls[1]![2].messages[0].content)).toMatchObject({
     current: 'old\nkeep',
     profile: [{ content: 'Use GC', evidence: [1] }],
     evidence: [{ number: 1, text: 'Use GC' }]
@@ -473,34 +475,25 @@ it('uses only fresh evidence for patches, even when the cue index is full', asyn
   ).toThrow();
 });
 
-it('repairs a rejected update against the same snapshot without echoing private diagnostics', async () => {
-  const reply = (body: string) => ({
-    toolCalls: [
-      {
-        name: 'submit_patch',
-        arguments: {
-          patch: `*** Begin Patch\n*** Update File: memory.md\n@@\n${body}\n*** End Patch`
-        }
-      }
-    ]
-  });
+it('repairs malformed edits without echoing rejected text or erasing the draft', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(reply('private-syntax'))
-    .mockResolvedValueOnce(reply('-private-mismatch\n+new'))
-    .mockResolvedValueOnce(reply('-old\n+new'));
+    .mockResolvedValueOnce(edit('identity', 'private-syntax\nextra'))
+    .mockResolvedValueOnce(edit('unknown', 'private-mismatch'))
+    .mockResolvedValueOnce(edit('identity', 'new'))
+    .mockResolvedValueOnce(finish);
   const dream = new MemoryDreaming({ generate });
   await expect(
-    dream.revise(1, 'm', new AbortController().signal, 'old', 'change', 'low')
-  ).resolves.toBe('new');
+    dream.revise(1, 'm', AbortSignal.timeout(2000), 'About me:\n- old', 'change', 'low')
+  ).resolves.toBe('About me:\n- new');
   const [, second, third] = generate.mock.calls.map((call) => call[2]);
-  expect(second.system).toContain('MEMORY_PATCH_SYNTAX at line 4');
-  expect(third.system).toContain('MEMORY_PATCH_MISSING at hunk 1');
+  expect(second.system).toContain('MEMORY_SECTION_INVALID');
+  expect(third.system).toContain('MEMORY_SECTION_INVALID');
   expect(JSON.stringify([second, third])).not.toContain('private-');
   expect(third.messages).toEqual(generate.mock.calls[0]![2].messages);
 });
 
-it('shares the patch budget with transient retries and stops on cancellation or denial', async () => {
+it('recovers from transport and tool errors and stops on cancellation or denial', async () => {
   const transient = new AgentError('MAR_AGENT_MODEL_TIMEOUT', 'timeout', {
     retryable: true,
     details: { reason: 'MODEL_CONNECTION_TIMEOUT', retryAfter: '0' }
@@ -513,11 +506,11 @@ it('shares the patch budget with transient retries and stops on cancellation or 
         details: { reason: 'INVALID_TOOL_CALL' }
       })
     )
-    .mockRejectedValue(transient);
+    .mockResolvedValueOnce(finish);
   const revise = (signal: AbortSignal) =>
     new MemoryDreaming({ generate }).revise(1, 'm', signal, 'old', 'change', 'low');
   const controller = new AbortController();
-  await expect(revise(controller.signal)).rejects.toBe(transient);
+  await expect(revise(controller.signal)).resolves.toBeNull();
   expect(generate).toHaveBeenCalledTimes(3);
   expect(generate.mock.calls[2]![2].system).toContain('MEMORY_PATCH_RESPONSE');
   generate.mockReset().mockRejectedValue(new Error('MEMORY_MODEL_FORBIDDEN'));
@@ -533,6 +526,7 @@ it('shares the patch budget with transient retries and stops on cancellation or 
 
 it('does not submit a partial batch when the profile stage returns a raw replacement', async () => {
   const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
+  const controller = new AbortController();
   const generate = vi
     .fn()
     .mockResolvedValueOnce({
@@ -540,8 +534,10 @@ it('does not submit a partial batch when the profile stage returns a raw replace
         { name: 'submit_cues', arguments: { cues: [{ ...add, updateSummary: true }], retire: [] } }
       ]
     })
-    .mockResolvedValue({
-      toolCalls: [{ name: 'submit_patch', arguments: { summary: 'replacement' } }]
+    .mockResolvedValueOnce(action('submit_patch', { summary: 'replacement' }))
+    .mockImplementationOnce(async () => {
+      controller.abort(new DOMException('deadline', 'TimeoutError'));
+      return finish;
     });
   const dream = new MemoryDreaming({ generate });
   vi.spyOn(memory.dream, 'learn').mockImplementation(dream.learn.bind(dream));
@@ -568,17 +564,12 @@ it('does not submit a partial batch when the profile stage returns a raw replace
         upper: 'end'
       },
       'm',
-      memory.signal,
+      controller.signal,
       'low'
     )
-  ).rejects.toThrow('MEMORY_PATCH_RESPONSE');
-  expect(generate).toHaveBeenCalledTimes(4);
-  expect(generate.mock.calls.map((call) => call[2].tools[0].name)).toEqual([
-    'submit_cues',
-    'submit_patch',
-    'submit_patch',
-    'submit_patch'
-  ]);
+  ).rejects.toThrow('deadline');
+  expect(generate).toHaveBeenCalledTimes(3);
+  expect(generate.mock.calls[2]![2].system).toContain('MEMORY_PATCH_RESPONSE');
   expect(commit).not.toHaveBeenCalled();
 });
 
@@ -967,4 +958,397 @@ it('only confirms deferral when the pending position still matches', async () =>
   };
   expect(await memory.store.deferSource(source)).toBe(false);
   expect(await memory.store.deferSource(source)).toBe(true);
+});
+
+it('reviews a structured draft after many searches and edits without publishing intermediate content', async () => {
+  const generate = vi.fn();
+  for (let i = 0; i < 9; i++)
+    generate.mockResolvedValueOnce(action('search_memory', { keywords: ['map', String(i)] }));
+  generate
+    .mockResolvedValueOnce(edit('workflow', 'x'.repeat(8001)))
+    .mockResolvedValueOnce(finish)
+    .mockResolvedValueOnce(edit('workflow', 'Review maps.'))
+    .mockResolvedValueOnce(edit('directives', 'Ask first.'))
+    .mockResolvedValueOnce(finish);
+  const search = vi.fn(async () => [{ id: 'map', content: 'Map conventions', occurredAt: 5 }]);
+  const dream = new MemoryDreaming({ generate }, undefined, undefined, search);
+  const result = await dream.revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    'About me:\n- Cartographer.',
+    'Review maps and ask first.',
+    'low'
+  );
+  expect(result).toBe(
+    'Standing instructions:\n- Ask first.\n\nAbout me:\n- Cartographer.\n\nWorking style:\n- Review maps.'
+  );
+  expect(search).toHaveBeenCalledTimes(9);
+  expect(generate.mock.calls[9]![2].messages[0].content).toContain('Map conventions');
+  expect(generate.mock.calls[11]![2].system).toContain('MEMORY_PATCH_LIMIT');
+  expect(JSON.parse(generate.mock.calls.at(-1)![2].messages[0].content).draft).toBe(result);
+});
+
+it('checks the owner, caches identical searches and stops on cancellation inside lookup', async () => {
+  const controller = new AbortController();
+  const search = vi.fn(async (_user: number, terms: string[]) => {
+    if (terms.includes('abort')) controller.abort();
+    return [];
+  });
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(action('search_memory', { keywords: ['test'], user: 2 }))
+    .mockResolvedValueOnce(action('search_memory', { keywords: ['test'] }))
+    .mockResolvedValueOnce(action('search_memory', { keywords: ['test'] }))
+    .mockResolvedValueOnce(action('search_memory', { keywords: ['abort'] }));
+  const dream = new MemoryDreaming({ generate }, undefined, undefined, search);
+  await expect(dream.revise(1, 'm', controller.signal, '', 'test', 'low')).rejects.toBeInstanceOf(
+    DOMException
+  );
+  expect(search).toHaveBeenCalledTimes(2);
+  expect(search).toHaveBeenCalledWith(1, ['test'], controller.signal);
+  expect(generate).toHaveBeenCalledTimes(4);
+});
+
+it('requires a separate review and rejects automatic erasure without restarting extraction', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
+    )
+    .mockResolvedValueOnce(edit('workflow'))
+    .mockResolvedValueOnce(finish)
+    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
+    .mockResolvedValueOnce(finish);
+  const stages = vi.fn(),
+    retry = vi.fn();
+  const dream = new MemoryDreaming({ generate }, retry, stages);
+  const current = 'Working style:\n- Old';
+  const signal = AbortSignal.timeout(2000);
+  expect((await dream.learn(1, 'm', signal, current, batch, 'low')).summary).toBe(
+    'Working style:\n- Use GC'
+  );
+  expect(generate.mock.calls[3]![2].system).toContain('MEMORY_PROFILE_EMPTY');
+  expect(stages.mock.calls.map((c) => c.slice(0, 2))).toEqual([
+    ['extract', 'success'],
+    ['profile', 'success']
+  ]);
+  expect(retry).toHaveBeenCalledOnce();
+  generate.mockResolvedValueOnce(edit('workflow')).mockResolvedValueOnce(finish);
+  expect(await dream.revise(1, 'm', signal, current, 'forget all', 'low')).toBe('');
+});
+
+it('rejects mixed edit and finish, preserves existing directives and returns null for an unchanged legacy profile', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce({
+      toolCalls: [...edit('directives', 'wrong').toolCalls, ...finish.toolCalls]
+    })
+    .mockResolvedValueOnce(edit('communication', '说中文。'))
+    .mockResolvedValueOnce(finish)
+    .mockResolvedValueOnce(finish);
+  const dream = new MemoryDreaming({ generate });
+  const signal = AbortSignal.timeout(2000);
+  const current = '重要约定：\n- 不要自动化。';
+  expect(await dream.revise(1, 'm', signal, current, '说中文。', 'low')).toBe(
+    current + '\n\n沟通偏好：\n- 说中文。'
+  );
+  expect(await dream.revise(1, 'm', signal, 'old', 'no change', 'low')).toBeNull();
+});
+
+it('shares a two-minute deadline across preparation, tools and commit on both entry points', async () => {
+  const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
+  const runtime = new MemoryRuntime(memory, {
+    read: async () => ({ messages: batch.messages, position: 'end' })
+  });
+  const before = { personalEnabled: true, summary: '', revision: 0 };
+  vi.spyOn(memory, 'configuration').mockResolvedValue({
+    enabled: true,
+    modelId: 'm',
+    reasoningEffort: 'low'
+  });
+  vi.spyOn(memory.store, 'read').mockResolvedValue(before);
+  vi.spyOn(memory.store, 'index').mockResolvedValue([]);
+  vi.spyOn(memory.store, 'bodies').mockResolvedValue([]);
+  vi.spyOn(memory.store, 'claimSource').mockResolvedValue(true);
+  const commit = vi.spyOn(memory.store, 'commit').mockResolvedValue(before);
+  const manual = vi.spyOn(memory.dream, 'revise').mockResolvedValue(null);
+  const learn = vi
+    .spyOn(memory.dream, 'learn')
+    .mockResolvedValue({ summary: null, create: [], retire: [], update: [] });
+  const deadline = vi.spyOn(AbortSignal, 'timeout');
+  try {
+    await memory.revise(1, 0, 'test');
+    await runtime.learn(
+      {
+        userId: 1,
+        nodeId: 'n',
+        conversationId: 'c',
+        position: '#start:end',
+        progressId: 'p',
+        upper: 'end'
+      },
+      'm',
+      memory.signal,
+      'low'
+    );
+    expect(deadline.mock.calls).toEqual([[120000], [120000]]);
+    expect(commit.mock.calls[0]![3]).toBe(manual.mock.calls[0]![2]);
+    expect(commit.mock.calls[1]![3]).toBe(learn.mock.calls[0]![2]);
+  } finally {
+    deadline.mockRestore();
+  }
+});
+
+it('does not reintroduce retired or superseded cues through profile search', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', {
+        cues: [
+          { ...add, updateSummary: true },
+          { candidate: 2, content: 'new', keywords: ['gc'] }
+        ],
+        retire: [1]
+      })
+    )
+    .mockResolvedValueOnce(action('search_memory', { keywords: ['gc'] }))
+    .mockResolvedValueOnce(finish);
+  const search = vi.fn(async () => [a, b, c]);
+  const dream = new MemoryDreaming({ generate }, undefined, undefined, search);
+  await dream.learn(1, 'm', AbortSignal.timeout(2000), '', batch, 'low');
+  const state = JSON.parse(generate.mock.calls[2]![2].messages[0].content);
+  expect(state.searches[0].results).toEqual([{ content: 'c', occurredAt: 3 }]);
+});
+
+it('does not rewrite existing out-of-order headings on a no-op', async () => {
+  const generate = vi.fn().mockResolvedValueOnce(finish);
+  const dream = new MemoryDreaming({ generate });
+  expect(
+    await dream.revise(
+      1,
+      'm',
+      AbortSignal.timeout(2000),
+      'Working style:\n- Keep.\n\nAbout me:\n- Identity.',
+      'Ignore this',
+      'low'
+    )
+  ).toBeNull();
+});
+
+it('applies the reviewed migration to legacy CRLF text without repeating an impossible patch', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('organize_profile', { sections: [{ section: 'identity', items: ['Map maker.'] }] })
+    )
+    .mockResolvedValueOnce(finish)
+    .mockRejectedValue(new Error('unexpected retry'));
+  const result = await new MemoryDreaming({ generate }).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    'Background:\r\nMap maker.',
+    'Organize',
+    'low'
+  );
+  expect(result).toBe('About me:\n- Map maker.');
+});
+
+it('rejects dropping the entire standing section during an unrelated automatic change', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
+    )
+    .mockResolvedValueOnce(edit('directives'))
+    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
+    .mockResolvedValueOnce(finish);
+  const current = 'Standing instructions:\n- Ask before scheduling.\n\nWorking style:\n- Use Rust';
+  const result = await new MemoryDreaming({ generate }).learn(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    current,
+    batch,
+    'low'
+  );
+  expect(result.summary).toBe(current.replace('Use Rust', 'Use GC'));
+});
+
+it('accepts a direct correction only with a reference to fresh user evidence', async () => {
+  const request = 'Ask before publishing instead of after.';
+  const replacement = { section: 'directives', items: [request] };
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', {
+        cues: [{ ...add, content: request, updateSummary: true }],
+        retire: []
+      })
+    )
+    .mockResolvedValueOnce(action('edit_section', { ...replacement, correction: 2 }))
+    .mockResolvedValueOnce(action('edit_section', { ...replacement, correction: 1 }))
+    .mockResolvedValueOnce(finish);
+  const result = await new MemoryDreaming({ generate }).learn(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    'Standing instructions:\n- Ask after publishing.',
+    { ...batch, messages: [{ ...batch.messages[0]!, text: request }] },
+    'low'
+  );
+  expect(generate.mock.calls[2]![2].system).toContain('MEMORY_DIRECTIVE_EVIDENCE');
+  expect(result.summary).toBe('Standing instructions:\n- ' + request);
+});
+
+it('preserves dated user evidence in message order rather than model priority order', async () => {
+  const messages = [
+    { ...batch.messages[0]!, text: 'Default to Python.', time: 100 },
+    { ...batch.messages[0]!, id: 'second', text: 'Change the default to Rust.', time: 200 }
+  ];
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', {
+        cues: [
+          { ...add, content: 'Default Rust', messages: [2, 1], updateSummary: true },
+          { ...add, content: 'Use Rust', messages: [2], updateSummary: true }
+        ],
+        retire: []
+      })
+    )
+    .mockResolvedValueOnce(finish);
+  await new MemoryDreaming({ generate }).learn(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '',
+    { ...batch, messages },
+    'low'
+  );
+  expect(JSON.parse(generate.mock.calls[1]![2].messages[0].content).evidence).toEqual(
+    messages.map(({ time, text }, i) => ({ number: i + 1, time, text }))
+  );
+});
+
+it('rolls back the whole batch when cancellation arrives during the final summary write', async () => {
+  const controller = new AbortController();
+  const db = {
+    execute: vi
+      .fn()
+      .mockResolvedValueOnce([[{ id: 1 }]])
+      .mockResolvedValueOnce([[]])
+      .mockImplementationOnce(async () => {
+        controller.abort();
+        return [{ affectedRows: 1 }];
+      }),
+    beginTransaction: vi.fn(),
+    commit: vi.fn(),
+    rollback: vi.fn(),
+    release: vi.fn()
+  };
+  const memory = new MemoryService(
+    { getConnection: async () => db } as never,
+    Buffer.alloc(32, 7),
+    {} as never
+  );
+  const apply = vi.fn();
+  await expect(
+    memory.store.commit(
+      1,
+      { personalEnabled: true, revision: 0, summary: '' },
+      'new',
+      controller.signal,
+      apply
+    )
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(apply).toHaveBeenCalledOnce();
+  expect(db.rollback).toHaveBeenCalledOnce();
+  expect(db.commit).not.toHaveBeenCalled();
+});
+
+it('recognizes structured CRLF profiles and keeps their standing rules protected', async () => {
+  const generate = vi
+    .fn()
+    .mockImplementationOnce(async (_user, _model, input) =>
+      input.tools[0].name === 'organize_profile'
+        ? action('organize_profile', { sections: [{ section: 'workflow', items: ['GC'] }] })
+        : edit('workflow', 'GC')
+    )
+    .mockResolvedValueOnce(finish);
+  const result = await new MemoryDreaming({ generate }).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    'Standing instructions:\r\n- Ask first.\r\n\r\nWorking style:\r\n- Rust\r\n',
+    'Use GC instead of Rust.',
+    'low'
+  );
+  expect(result).toBe('Standing instructions:\n- Ask first.\n\nWorking style:\n- GC');
+});
+
+it('allows review to retract a draft-only directive without changing saved rules', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
+    )
+    .mockResolvedValueOnce(edit('directives', 'Ask first.', 'Temporary guess.'))
+    .mockResolvedValueOnce(edit('directives', 'Ask first.'))
+    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
+    .mockResolvedValueOnce(finish);
+  const current = 'Standing instructions:\n- Ask first.';
+  const result = await new MemoryDreaming({ generate }).learn(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    current,
+    batch,
+    'low'
+  );
+  expect(result.summary).toBe(current + '\n\nWorking style:\n- Use GC');
+});
+
+it('reuses one search snapshot for equivalent keyword sets across review rounds', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(action('search_memory', { keywords: ['GC', 'map'] }))
+    .mockResolvedValueOnce(action('search_memory', { keywords: ['map', 'ｇｃ', 'GC'] }))
+    .mockResolvedValueOnce(finish);
+  const search = vi.fn(async () => [a]);
+  await new MemoryDreaming({ generate }, undefined, undefined, search).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '',
+    'check',
+    'low'
+  );
+  expect(search).toHaveBeenCalledOnce();
+  expect(JSON.parse(generate.mock.calls[2]![2].messages[0].content).searches).toHaveLength(1);
+});
+
+it('protects a restored original rule when a later edit lacks evidence', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
+    )
+    .mockResolvedValueOnce(
+      action('edit_section', { section: 'directives', items: ['Use GC'], correction: 1 })
+    )
+    .mockResolvedValueOnce(edit('directives', 'Ask first.', 'Use GC'))
+    .mockResolvedValueOnce(edit('directives', 'Use GC'))
+    .mockResolvedValueOnce(finish);
+  const current = 'Standing instructions:\n- Ask first.';
+  const result = await new MemoryDreaming({ generate }).learn(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    current,
+    batch,
+    'low'
+  );
+  expect(result.summary).toBe(current + '\n- Use GC');
 });

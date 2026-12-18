@@ -739,7 +739,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       .toBe(1);
     await expect
       .poll(() => readJson(adminContext, '/api/memory'), { timeout: 45_000, intervals: [1000] })
-      .toMatchObject({ summary: 'Hosted memory fixture', revision: 1 });
+      .toMatchObject({ summary: '工作与协作：\n- Hosted memory fixture', revision: 1 });
     expect(await readJson(member.context, '/api/memory')).toMatchObject({
       summary: '',
       revision: 0
@@ -747,7 +747,11 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     const [memoryUsage] = await memoryPool.execute<mysql.RowDataPacket[]>(
       "SELECT user_id FROM model_usage_records WHERE purpose='memory'"
     );
-    expect(memoryUsage.map((row) => Number(row['user_id']))).toEqual([adminUserId, adminUserId]);
+    expect(memoryUsage.map((row) => Number(row['user_id']))).toEqual([
+      adminUserId,
+      adminUserId,
+      adminUserId
+    ]);
     const requestsBeforeImageCopy = modelRequests.length;
 
     await sendMessage(

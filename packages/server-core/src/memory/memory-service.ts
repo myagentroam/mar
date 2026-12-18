@@ -18,7 +18,8 @@ import { isAllowedOrigin } from '../auth.js';
 import { sendError } from '../http-errors.js';
 import { withMysqlTransaction } from '../mysql-reference-store.js';
 import { MemoryStore } from './memory-store.js';
-import { MemoryDreaming } from './memory-dreaming.js';
+import { rankCues } from './memory-cues.js';
+import { MemoryDreaming, memoryTaskTimeoutMs } from './memory-dreaming.js';
 import { MemoryModel, type MemoryModelAccess } from './memory-model.js';
 import type { SystemStatusSink } from '../system-status/system-status-sink.js';
 
@@ -68,7 +69,12 @@ export class MemoryService {
                 : 'MEMORY_SUMMARY_FAILED'
               : undefined,
           ms
-        )
+        ),
+      async (user, terms, signal) => {
+        const index = await this.store.index(user);
+        signal.throwIfAborted();
+        return this.store.bodies(user, rankCues(index, terms));
+      }
     );
   }
   get signal() {
@@ -133,7 +139,7 @@ export class MemoryService {
   async revise(user: number, revision: number, request: string) {
     const started = performance.now();
     const owner = this.userSignal(user);
-    const signal = AbortSignal.any([owner, AbortSignal.timeout(90000)]);
+    const signal = AbortSignal.any([owner, AbortSignal.timeout(memoryTaskTimeoutMs)]);
     try {
       const cfg = await this.configuration();
       if (!cfg.enabled || !cfg.modelId) throw new MemoryError('MEMORY_DISABLED');

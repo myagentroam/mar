@@ -2,10 +2,15 @@ import { AgentError, applyPatchHunks, parsePatch } from '@myagentroam/agent';
 import { z } from 'zod';
 
 export const summaryLimit = 8000;
-const response = z.object({ patch: z.string().max(65536).nullable() }).strict();
+const response = z.object({ patch: z.string().nullable() }).strict();
 const corrections = {
   MEMORY_PATCH_RESPONSE:
-    'Call submit_patch exactly once with only the patch field (string or null).',
+    'Call exactly one available tool with its declared arguments. Use finish_profile to confirm.',
+  MEMORY_SECTION_INVALID:
+    'Use a declared section key and plain nonempty single-line items without bullets.',
+  MEMORY_DIRECTIVE_EVIDENCE:
+    'Keep existing directives verbatim unless a fresh user correction applies. Cite its evidence number in correction.',
+  MEMORY_PROFILE_EMPTY: 'Automatic learning must not erase the entire profile.',
   MEMORY_PATCH_SYNTAX:
     'Check patch markers and line prefixes. Insertion hunks need unchanged context in the body.',
   MEMORY_PATCH_TARGET:
@@ -13,7 +18,7 @@ const corrections = {
   MEMORY_PATCH_MISSING:
     'Copy complete old lines from current in order. Do not use line numbers or match previously added lines.',
   MEMORY_PATCH_AMBIGUOUS: 'Include adjacent unchanged lines to make each match unique.',
-  MEMORY_PATCH_LIMIT: 'Shorten the patch and keep the resulting profile within the character limit.'
+  MEMORY_PATCH_LIMIT: 'Shorten the draft with edit_section before finishing.'
 };
 
 /** SDK diagnostics may quote private text. Only expose a fixed hint and numeric location. */
@@ -28,12 +33,7 @@ export class MemoryPatchError extends Error {
 /** Apply the SDK grammar and matching rules without allowing filesystem operations or ambiguous edits. */
 export function applyMemoryPatch(current: string, raw: unknown): string | null {
   const result = response.safeParse(raw);
-  if (!result.success)
-    throw new MemoryPatchError(
-      result.error.issues.some((issue) => issue.code === 'too_big')
-        ? 'MEMORY_PATCH_LIMIT'
-        : 'MEMORY_PATCH_RESPONSE'
-    );
+  if (!result.success) throw new MemoryPatchError('MEMORY_PATCH_RESPONSE');
   const { patch } = result.data;
   if (patch === null) return null;
   let lines: string[];
