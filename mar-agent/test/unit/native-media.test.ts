@@ -1315,9 +1315,13 @@ it('rebuilds video pairs from generic history when switching Responses models', 
   expect(JSON.stringify(input)).not.toContain('private-item');
 });
 
-it.each([2, 30])(
-  'samples the displayed frame between source timestamps at %i fps',
-  async (rate) => {
+it.each([
+  [2, 0.5, 16384],
+  [30, 0.5, 15360],
+  [30, 0.7, 90000]
+] as const)(
+  'samples the displayed frame at %i fps across a cut at %s s with timescale %i',
+  async (rate, cut, timescale) => {
     const home = await mkdtemp(join(tmpdir(), 'mar-frame-boundary-'));
     const host = new LocalAgentHost({ homeDirectory: home, workspace: home });
     const signal = new AbortController().signal;
@@ -1329,9 +1333,11 @@ it.each([2, 30])(
         '-f',
         'lavfi',
         '-i',
-        `color=red:s=64x64:r=${rate}:d=2,drawbox=color=blue:t=fill:enable=gte(t\\,0.5)`,
+        `color=red:s=64x64:r=${rate}:d=2,drawbox=color=blue:t=fill:enable=gte(n\\,${cut * rate})`,
         '-c:v',
         'libx264',
+        '-video_track_timescale',
+        String(timescale),
         '-g',
         String(rate / 2),
         join(home, 'cut.mp4')
@@ -1366,11 +1372,34 @@ it.each([2, 30])(
       ] as const) {
         expect
           .soft(await sample(start, end), `${start}–${end}`)
-          .toEqual([[start, start < 0.5 ? 'red' : 'blue']]);
+          .toEqual([[start, start < cut ? 'red' : 'blue']]);
       }
+      // Put a later grid point on either side of the cut as well as exactly on it.
+      for (const fps of [7, 9, 11, 13, 15, 24, 25, 30, 50, 29.97]) {
+        for (const delta of [-1e-10, 0, 1e-10]) {
+          const start = cut - 1 / fps + delta;
+          const second = start + 1 / fps;
+          expect
+            .soft(await sample(start, cut + 0.01, fps), `${rate} -> ${fps} fps, delta ${delta}`)
+            .toEqual([
+              [start, 'red'],
+              [second, second < cut ? 'red' : 'blue']
+            ]);
+        }
+      }
+      // The next representable end can still multiply back to an integer slot count.
+      expect(await sample(0, 0.7, 50)).toHaveLength(35);
+      expect((await sample(0, 0.7000000000000001, 50)).at(-1)).toEqual([0.7, 'blue']);
+      await expect(sample(0, 1.777777777777778, 36)).rejects.toMatchObject({
+        code: 'MAR_AGENT_TOOL_OUTPUT_LIMIT'
+      });
+      const batch = await sample(0, 0.8, 80);
+      expect(batch).toEqual(
+        Array.from({ length: 64 }, (_, i) => [i / 80, i / 80 < cut ? 'red' : 'blue'])
+      );
       expect(await sample(0.25, 0.75, 4)).toEqual([
         [0.25, 'red'],
-        [0.5, 'blue']
+        [0.5, cut > 0.5 ? 'red' : 'blue']
       ]);
     } finally {
       await host.dispose();

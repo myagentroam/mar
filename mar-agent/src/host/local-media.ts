@@ -10,7 +10,8 @@ import type { HostMediaPort, HostMediaSource, FrameSelection } from './media.js'
 import type { MediaFrame } from '../model/media.js';
 
 const formats = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,mp3,wav';
-const maxFrameStats = 64 * 128; // One bounded timing record per JPEG.
+const maxFrames = 64;
+const maxFrameStats = maxFrames * 128; // One bounded timing record per JPEG.
 const maxPayload = 12 * 1024 * 1024 - 1024;
 function invalid(reason: string): never {
   throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', reason);
@@ -49,18 +50,23 @@ function filters(
   if (c.x + c.width > width || c.y + c.height > height)
     invalid('Crop is outside the displayed video.');
   if (
-    count > 64 ||
     count < 1 ||
     size.width * size.height > 16777216 ||
     count * size.width * size.height > 67108864
   )
     tooLarge();
+  // Compare against the same absolute grid as splitFrames, before rounding to
+  // ticks. For a 1/N time base, divide PTS by N: multiplying by a rounded 1/N
+  // can put an exact cut one floating-point step after its sample.
+  const sourceTime = 'if(eq(TB,1/round(1/TB)),PTS/round(1/TB),T)';
+  const nearest = `round((T-${start})*${spec.fps})`;
+  const firstSlot = `ld(0)+gt(${sourceTime},${start}+ld(0)/${spec.fps})`;
   return [
-    // Subdivide each source tick by an integer to preserve frame boundaries.
-    // Snap the grid origin to the nearest refined tick without a forward bias.
-    "settb='intb/max(1,floor(1000000000*intb))'",
-    `setpts=PTS-round(${start}/TB)`,
-    `fps=${spec.fps}:start_time=0:round=up`,
+    // Encode slot k inside (k-1, k] on a synthetic one-second grid. Even a
+    // coarse time base must leave room for truncation before fps rounds up.
+    "settb='intb/ceil(4*intb)'",
+    `setpts='st(0,${nearest});(${firstSlot}-0.5)/TB'`,
+    'fps=1:start_time=0:round=up',
     `crop=${c.width}:${c.height}:${c.x}:${c.y}:exact=1`,
     `scale=${size.width}:${size.height}`
   ].join(',');
@@ -233,10 +239,13 @@ export class LocalMedia implements HostMediaPort {
         let remaining = maxPayload;
         let frames: MediaFrame[] = [];
         if (spec.frames && video) {
-          // Output -t rounds to the video time base and may drop the final partial
-          // interval. Bound frames by their actual sample timestamps instead.
-          let count = Math.ceil(spec.frames.fps * seconds);
-          if (count > 1 && start + (count - 1) / spec.frames.fps >= end) count--;
+          // Count the same half-open grid as splitFrames. Multiplying duration by
+          // fps can round away the last slot, including the first over budget.
+          let count = 0;
+          while (start + count / spec.frames.fps < end) {
+            if (count === maxFrames) tooLarge();
+            count++;
+          }
           const filter = filters(width, height, spec.frames, count, start);
           // Seek only for efficiency. Decode from the preceding keyframe on the
           // file timeline so the frame already visible at start is not discarded.
