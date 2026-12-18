@@ -241,7 +241,8 @@ export class RunAuthorizationControl {
 
   invokeAutomationTool(input: unknown, signal: AbortSignal) {
     const request = scopedAutomationToolSchema.parse(input);
-    const missing = request.command.action === 'create' ? unconfirmedScheduleCreation : undefined;
+    const creating = request.command.action === 'create';
+    const missing = creating ? unconfirmedScheduleCreation : undefined;
     return this.exchange(
       'automation.tool.call',
       request,
@@ -266,7 +267,10 @@ export class RunAuthorizationControl {
       },
       signal,
       missing,
-      missing && 'conversationId' in request ? scheduleCreationNotSent : undefined
+      {
+        cancellationLosesReceipt: creating,
+        ...(creating && 'conversationId' in request ? { notSent: scheduleCreationNotSent } : {})
+      }
     );
   }
 
@@ -297,10 +301,16 @@ export class RunAuthorizationControl {
     decode: (payload: unknown, requestId: string) => T,
     signal?: AbortSignal,
     missingReceipt?: (requestId: string) => Error,
-    notSent = () => new Error(`${prefix}_SERVER_UNAVAILABLE`)
+    {
+      notSent = () => new Error(`${prefix}_SERVER_UNAVAILABLE`),
+      cancellationLosesReceipt = false
+    }: {
+      notSent?: () => Error;
+      cancellationLosesReceipt?: boolean;
+    } = {}
   ): Promise<T> {
-    if (!this.#connected || this.#closed) return Promise.reject(notSent());
     if (signal?.aborted) return Promise.reject(signal.reason);
+    if (!this.#connected || this.#closed) return Promise.reject(notSent());
     const envelope = createEnvelope(type, request);
     return new Promise((resolve, reject) => {
       const settle = (action: () => void) => {
@@ -311,9 +321,10 @@ export class RunAuthorizationControl {
         signal?.removeEventListener('abort', abort);
         action();
       };
-      const abort = () => settle(() => reject(signal?.reason));
       // Only an outstanding request may have taken effect; preflight failures remain definite.
       const lost = (error: Error) => settle(() => reject(missingReceipt?.(envelope.id) ?? error));
+      const abort = () =>
+        cancellationLosesReceipt ? lost(signal?.reason) : settle(() => reject(signal?.reason));
       const timer = setTimeout(() => lost(new Error(`${prefix}_AUTH_TIMEOUT`)), 15000);
       timer.unref();
       this.#pending.set(envelope.id, {
@@ -331,13 +342,17 @@ export class RunAuthorizationControl {
           }),
         reject: lost
       });
-      signal?.addEventListener('abort', abort, { once: true });
+      let accepted = false;
       try {
-        if (this.send(envelope)) return;
+        accepted = this.send(envelope);
       } catch {
         // A synchronous refusal or exception means the channel did not accept the request.
       }
-      settle(() => reject(notSent()));
+      // The channel can synchronously cancel or settle while accepting the request.
+      if (!accepted) return settle(() => reject(notSent()));
+      if (!this.#pending.has(envelope.id)) return;
+      if (signal?.aborted) abort();
+      else signal?.addEventListener('abort', abort, { once: true });
     });
   }
 }

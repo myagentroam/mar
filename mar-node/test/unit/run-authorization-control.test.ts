@@ -101,6 +101,72 @@ describe('execution resource control', () => {
     control.close();
   });
 
+  it.each(['before', 'cancelled-offline', 'during', 'after', 'read'])(
+    'distinguishes cancellation at the schedule send boundary: %s',
+    async (mode) => {
+      vi.useFakeTimers();
+      const sent: NodeEnvelope[] = [];
+      const controller = new AbortController();
+      const control = new RunAuthorizationControl((envelope) => {
+        sent.push(envelope);
+        if (mode === 'during') controller.abort();
+        return true;
+      });
+      if (mode !== 'cancelled-offline') control.connected();
+      const preCancelled = mode === 'before' || mode === 'cancelled-offline';
+      if (preCancelled) controller.abort();
+      const pending = control.invokeAutomationTool(
+        mode === 'read' ? { ...createSchedule, command: { action: 'list' } } : createSchedule,
+        controller.signal
+      );
+      controller.abort();
+      expect(sent).toHaveLength(preCancelled ? 0 : 1);
+      if (preCancelled || mode === 'read') {
+        await expect(pending).rejects.toBe(controller.signal.reason);
+      } else {
+        await expect(pending).rejects.toMatchObject({
+          code: 'SCHEDULE_OUTCOME_UNKNOWN',
+          details: { requestId: sent[0]!.id },
+          publicMessage: expect.stringContaining('List tasks')
+        });
+      }
+      expect(vi.getTimerCount()).toBe(0);
+      control.close();
+    }
+  );
+
+  it.each(['receipt', 'cancel'])(
+    'settles schedule creation once when %s arrives first',
+    async (first) => {
+      const controller = new AbortController();
+      const sent: NodeEnvelope[] = [];
+      const control = recordingControl(sent);
+      control.connected();
+      const pending = control.invokeAutomationTool(createSchedule, controller.signal);
+      const requestId = sent[0]!.id;
+      const result = {
+        taskId: randomUUID(),
+        revision: 1,
+        nextRunAt: 100,
+        timezone: 'UTC',
+        enabled: true
+      };
+      if (first === 'cancel') controller.abort();
+      control.handle(
+        createEnvelope('automation.tool.call.response', { result }, { replyTo: requestId })
+      );
+      if (first === 'receipt') controller.abort();
+      if (first === 'receipt') await expect(pending).resolves.toEqual(result);
+      else
+        await expect(pending).rejects.toMatchObject({
+          code: 'SCHEDULE_OUTCOME_UNKNOWN',
+          details: { requestId }
+        });
+      expect(sent).toHaveLength(1);
+      control.close();
+    }
+  );
+
   it('keeps disconnection during a schedule read distinct from a lost creation receipt', async () => {
     const control = new RunAuthorizationControl(() => true);
     control.connected();

@@ -69,12 +69,18 @@ export class ScheduleMcpBridge {
   async #dispatch(claims: Capability, action: Action, args: unknown, signal: AbortSignal) {
     const key = claims.executionId;
     const prior = this.#pending.get(key);
+    const cancelled = Promise.withResolvers<never>();
+    const abort = () => cancelled.reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
     const task = (async () => {
       await prior?.catch(() => undefined);
       signal.throwIfAborted();
       const sessionId = await this.resolveExecution(claims);
       if (sessionId === undefined) throw new Error('SCHEDULE_CAPABILITY_STALE');
       signal.throwIfAborted();
+      // From here the controller owns creation cancellation and can identify a lost receipt.
+      if (action === 'create') signal.removeEventListener('abort', abort);
       try {
         return await this.invoke(
           { sessionId, workspaceId: claims.workspaceId, actorUserId: claims.actorUserId },
@@ -90,10 +96,6 @@ export class ScheduleMcpBridge {
     })();
     // A lost reply never replays the operation. Release dispatch ordering after a disconnect;
     // the domain remains authoritative for any write already in progress.
-    const cancelled = Promise.withResolvers<never>();
-    const abort = () => cancelled.reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    if (signal.aborted) abort();
     const reply = Promise.race([task, cancelled.promise]);
     const tail = prior ? prior.catch(() => undefined).then(() => reply) : reply;
     this.#pending.set(key, tail);
