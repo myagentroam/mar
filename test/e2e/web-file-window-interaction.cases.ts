@@ -380,9 +380,78 @@ async function openFile(page: Page, path: string): Promise<void> {
     .evaluate((element: HTMLElement) => element.click());
   await expect(page.locator('.workspace-file-tab.is-active')).toContainText(path);
   await expect(
-    page.getByRole('tabpanel', { name: path, exact: true }).locator('.cm-content')
+    page
+      .getByRole('tabpanel', { name: path, exact: true })
+      .locator(path.endsWith('.md') ? '.markdown-file-preview' : '.cm-content')
   ).toBeVisible();
 }
+
+test('Markdown Find keeps the selected match across file tabs and releases inactive highlights', async ({
+  page
+}) => {
+  await prepareFiles(page, [], (path) =>
+    path === 'README.md' ? 'First result\n\nSecond result' : 'export const value = 1;'
+  );
+  await openFile(page, 'README.md');
+  const panel = page.getByRole('tabpanel', { name: 'README.md', exact: true });
+  await panel.locator('.markdown-file-preview').click();
+  await page.keyboard.press('ControlOrMeta+f');
+  const query = panel.locator('.inline-find-bar input');
+  await query.fill('result');
+  const count = panel.locator('.inline-find-count');
+  await expect(count).toHaveText('1 / 2');
+  await query.press('Enter');
+  await expect(count).toHaveText('2 / 2');
+  await openFile(page, 'first.ts');
+  await expect.poll(() => page.evaluate(() => CSS.highlights.has('mar-file-find'))).toBe(false);
+  await openFile(page, 'README.md');
+  await expect(count).toHaveText('2 / 2');
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Array.from(CSS.highlights.get('mar-file-find') ?? [], (r) => r.startContainer.textContent)
+      )
+    )
+    .toEqual(['Second result']);
+  await query.fill('First');
+  await expect(count).toHaveText('1 / 1');
+});
+
+test('Workspace Markdown resolves local images and opens linked files in tabs or a companion window', async ({
+  page
+}) => {
+  await prepareFiles(page, [], (path) =>
+    path === 'README.md'
+      ? '# Preview\n\n![Logo](assets/logo.png)\n\n[Source](first.ts)\n\n[Second](second.ts)\n\n[Notes](工作%20记录.md)'
+      : 'export const value = 1;'
+  );
+  await page.context().route('**/files/content?**', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('path') !== 'assets/logo.png') return route.fallback();
+    return route.fulfill({ status: 204 });
+  });
+  await openFile(page, 'README.md');
+  const article = page.locator('.markdown-file-preview');
+  await expect(article.getByRole('link', { name: 'Notes' })).toHaveAttribute(
+    'data-workspace-file',
+    '工作 记录.md'
+  );
+  await expect(article.locator('img')).toHaveAttribute(
+    'src',
+    '/api/workspaces/workspace-1/files/content?nodeId=node-1&path=assets%2Flogo.png'
+  );
+  const popup = page.waitForEvent('popup');
+  await article.getByRole('link', { name: 'Second' }).click({ modifiers: ['ControlOrMeta'] });
+  const companion = await popup;
+  try {
+    await expect(companion.locator('.workspace-file-tab.is-active')).toContainText('second.ts');
+  } finally {
+    await companion.close();
+  }
+  await article.getByRole('link', { name: 'Source' }).click();
+  await expect(page.locator('.workspace-file-tab.is-active')).toContainText('first.ts');
+  await expect(page.locator('.cm-content')).toHaveText('export const value = 1;');
+});
 
 test('Agent Markdown opens absolute files and Chinese headings without browser fallback', async ({
   page
@@ -422,7 +491,7 @@ test('Agent Markdown opens absolute files and Chinese headings without browser f
   const message = page.locator('.agent-markdown').filter({ hasText: 'Unknown heading' });
   const preview = page.getByRole('dialog', { name: 'report.md 文件预览' });
   await message.getByRole('link', { name: 'Plain' }).click();
-  await expect(preview.locator('.cm-activeLine')).toHaveText('# Report');
+  await expect(preview.getByRole('heading', { name: 'Report', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
   await message.getByRole('link', { name: 'Section' }).click();
@@ -431,7 +500,7 @@ test('Agent Markdown opens absolute files and Chinese headings without browser f
   await page.keyboard.press('Escape');
 
   await message.getByRole('link', { name: 'Unknown heading' }).click();
-  await expect(preview.locator('.cm-content')).toBeVisible();
+  await expect(preview.getByRole('heading', { name: 'Report', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
   await message.getByRole('link', { name: 'Missing' }).click();
@@ -449,6 +518,17 @@ test('Agent Markdown opens absolute files and Chinese headings without browser f
   expect(reads().descriptors.every(({ resource }) => resource.path === path)).toBe(true);
   await expect(page).toHaveURL(/\/console(?:[?#]|$)/u);
 
+  // Check the in-message anchor before the popup changes focus: a new watch snapshot
+  // contains the original fixture, not the message injected as a live event above.
+  const url = page.url();
+  const fileReads = reads().descriptors.length;
+  await message.getByRole('link', { name: 'Jump within message' }).click();
+  const localHeading = message.getByRole('heading', { name: 'Local heading' });
+  await expect(localHeading).toBeInViewport();
+  await expect(localHeading).toBeFocused();
+  await expect(page).toHaveURL(url);
+  expect(reads().descriptors).toHaveLength(fileReads);
+
   const opening = page.waitForEvent('popup');
   await message.getByRole('link', { name: 'Encoded' }).click({ modifiers: ['ControlOrMeta'] });
   const companion = await opening;
@@ -458,15 +538,6 @@ test('Agent Markdown opens absolute files and Chinese headings without browser f
   } finally {
     await companion.close();
   }
-
-  const url = page.url();
-  const fileReads = reads().descriptors.length;
-  await message.getByRole('link', { name: 'Jump within message' }).click();
-  const localHeading = message.getByRole('heading', { name: 'Local heading' });
-  await expect(localHeading).toBeInViewport();
-  await expect(localHeading).toBeFocused();
-  await expect(page).toHaveURL(url);
-  expect(reads().descriptors).toHaveLength(fileReads);
 });
 
 for (const width of [1280, 390]) {
@@ -630,7 +701,7 @@ for (const width of [1280, 390]) {
       await expect.poll(() => page.evaluate(() => history.state)).toEqual(previewState);
     }
     await expect(page.locator('.workspace-file-tabs')).toHaveCount(1);
-    await preview.locator('.cm-content').click();
+    await preview.getByRole('heading', { name: 'Preview' }).click();
     await page.keyboard.press('Escape');
     await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
   });

@@ -34,7 +34,11 @@ const navigationTargets = ref<WorkspaceNavigationTarget[]>(
 );
 themePreferenceService().setTheme(query.get('theme') === 'light' ? 'daylight' : 'dark');
 const longContent = query.has('long');
-const handle = ref<{ selectAll(): boolean; openFind(): boolean }>();
+const handle = ref<{
+  selectAll(): boolean;
+  openFind(): boolean;
+  navigateTo(line: number, column: number): void;
+}>();
 const restoreDraft = query.has('draft');
 function withActions(view: ReturnType<typeof h>) {
   return query.has('shortcuts')
@@ -59,6 +63,14 @@ function withActions(view: ReturnType<typeof h>) {
             onClick: () => handle.value?.openFind()
           },
           'Find preview content'
+        ),
+        h(
+          'button',
+          {
+            style: 'position:fixed; z-index:100; bottom:0;right:330px',
+            onClick: () => handle.value?.navigateTo(201, 4)
+          },
+          'Return to source location'
         ),
         view
       ])
@@ -149,7 +161,7 @@ createApp({
           },
           kind: 'text',
           ...(textMode === 'markdown' && {
-            markdown: true,
+            externalMarkdown: true,
             renderMarkdown: !query.has('source'),
             markdownResourceUrl: (path: string) => path
           }),
@@ -180,7 +192,7 @@ createApp({
             navigationNotice.value = undefined;
             navigationTargets.value = [];
           },
-          targetLine: undefined
+          targetLine: query.has('line') ? 1 : undefined
         })
       );
     const source = query.get('diff');

@@ -1935,6 +1935,10 @@ for (const [member, path, source, token] of [
       );
       await page.locator('#open-navigation-path').click();
       const frame = page.locator('.workspace-file-page-frame:visible');
+      if (path.endsWith('.md')) {
+        await expect(frame.getByRole('link', { name: 'guide', exact: true })).toBeVisible();
+        await frame.getByRole('button', { name: 'Edit file', exact: true }).click();
+      }
       const line = frame.locator('.cm-line').filter({ hasText: token });
       await expect(line.first()).toBeVisible();
       if (path.endsWith('.md')) {
@@ -2125,6 +2129,7 @@ test('long UTF-8 source lines submit one bounded window that still contains the 
     );
     await page.locator('#open-navigation-path').click();
     const frame = page.locator('.workspace-file-page-frame:visible');
+    await frame.getByRole('button', { name: 'Edit file', exact: true }).click();
     const line = frame.locator('.cm-line').filter({ hasText: '[guide](./target.txt)' });
     await expect(line).toBeVisible();
     const linkPoint = await navigationPoint(line, './target.txt');

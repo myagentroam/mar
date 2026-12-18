@@ -50,6 +50,7 @@ export interface WorkspaceFilePreviewFrame extends ReturnType<
   readonly id: number;
   readonly repositoryPath: string | undefined;
   readonly worktreePath: Readonly<Ref<string | undefined>>;
+  readonly markdownResourceUrl: (path: string) => string;
   readonly historySource: WorkspaceFilePreviewTarget['history'];
   readonly targetLine: Ref<number | undefined>;
   readonly targetColumn: Ref<number | undefined>;
@@ -392,6 +393,10 @@ export function createWorkspaceFileWorkbenchController(options: {
         return preview.target.value?.repositoryPath;
       },
       worktreePath: computed(() => preview.target.value?.worktreePath),
+      markdownResourceUrl(path) {
+        const target = preview.target.value;
+        return target ? options.access(target).contentUrl({ path }) : '';
+      },
       get historySource() {
         return preview.target.value?.history;
       },

@@ -246,6 +246,17 @@ async function openFile(path: string, line?: number, column?: number): Promise<v
 
 const openWorkspaceFileExternal = props.openExternal;
 
+function isWorkspaceMarkdown(preview: PreviewFrame): boolean {
+  const file = preview.fileContent.value;
+  return (
+    preview.repositoryPath === undefined &&
+    preview.worktreePath.value === undefined &&
+    preview.historySource === undefined &&
+    file?.encoding === 'utf-8' &&
+    isMarkdownFile(file.path)
+  );
+}
+
 function openCurrentRenderedPreview(): boolean {
   if (fileContent.value === undefined) return false;
   const path = fileContent.value.path;
@@ -477,12 +488,12 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
           :kind="previewKindFor(preview)"
           :loading="preview.loading.value"
           :load-error="previewErrorFor(preview)"
-          :markdown="
-            preview.repositoryPath === undefined &&
-            preview.worktreePath.value === undefined &&
-            preview.fileContent.value.encoding === 'utf-8' &&
-            isMarkdownFile(preview.fileContent.value.path)
+          :external-markdown="isWorkspaceMarkdown(preview)"
+          :render-markdown="
+            isWorkspaceMarkdown(preview) &&
+            !needsReadablePreviewCheck(preview.fileContent.value.path)
           "
+          :markdown-resource-url="preview.markdownResourceUrl"
           :html="
             preview.repositoryPath === undefined &&
             preview.worktreePath.value === undefined &&
@@ -514,6 +525,9 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
           @close="requestClose"
           @quoted="requestCloseAll"
           @download="downloadPreviewFile(preview)"
+          @open-markdown-file="
+            (path, external) => (external ? openWorkspaceFileExternal(path) : openFile(path))
+          "
           @open-markdown-preview="
             openWorkspaceFileExternal(
               preview.fileContent.value.path,

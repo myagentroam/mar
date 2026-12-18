@@ -2335,6 +2335,8 @@ test('Standalone Markdown previews render Mermaid and allow HTTP images', async 
   await page.getByRole('treeitem', { name: /README\.md/ }).click();
   const dialog = page.getByRole('dialog', { name: 'README.md 文件预览' });
   const openPreview = dialog.getByRole('button', { name: '打开 Markdown 预览' });
+  await expect(dialog.getByRole('heading', { name: 'Preview' })).toBeVisible();
+  await expect(dialog.locator('.markdown-mermaid svg')).toHaveCount(1);
   await expect(openPreview).toBeVisible();
   await openPreview.focus();
   const capabilities = Promise.withResolvers<void>();

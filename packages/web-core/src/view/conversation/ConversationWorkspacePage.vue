@@ -2636,11 +2636,10 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           :fullscreen="true"
           :contained="true"
           :kind="filePreview.kind.value"
-          :markdown="
+          :render-markdown="
             filePreview.content.value.encoding === 'utf-8' &&
             isMarkdownFile(filePreview.content.value.path)
           "
-          :render-markdown="true"
           :markdown-resource-url="markdownResourceUrl"
           :target-line="filePreview.targetLine.value"
           :target-column="filePreview.targetColumn.value"
