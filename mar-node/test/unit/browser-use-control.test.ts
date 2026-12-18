@@ -1,9 +1,12 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { LocalAgentHost } from '@myagentroam/agent/host';
 import { createEnvelope } from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
+import { openBrowserCliScope } from '../../src/browser/browser-cli-scope.js';
 import { BrowserUseControl } from '../../src/browser/browser-use-control.js';
 import { createBrowserUseExtensions } from '../../src/runner/mar-agent/browser-use-extensions.js';
 
@@ -186,7 +189,7 @@ it.runIf(process.platform !== 'win32')(
         data: {
           exitCode: 1,
           stdout: 'system-cli\n',
-          stderr: expect.stringContaining('requires an active MAR Browser Use environment')
+          stderr: expect.stringContaining('requires an active MAR Run')
         }
       });
       await expect(
@@ -202,6 +205,46 @@ it.runIf(process.platform !== 'win32')(
       host.unbindExecutionMcp(binding);
       await host.dispose();
       await rm(directory, { recursive: true, force: true });
+    }
+  }
+);
+
+it.runIf(process.platform !== 'win32')(
+  'runs the bundled command and resolves Playwright without shared browser access',
+  async () => {
+    const cliScope = randomUUID().replaceAll('-', '');
+    const binding = await openBrowserCliScope(cliScope);
+    const cwd = await mkdtemp(join(tmpdir(), 'mar-pw-isolated-'));
+    try {
+      // Keep global CLIs and workspace dependencies out of this lookup.
+      await symlink(process.execPath, join(cwd, 'node'));
+      const extension = createBrowserUseExtensions({
+        runId: 'isolated',
+        cliScope,
+        commandPath: cwd
+      });
+      expect(extension.environment?.['PLAYWRIGHT_CLI_SESSION']).toBe('mar-isolated');
+      expect(extension.tools).toBeUndefined();
+      expect(extension.skills).toBeUndefined();
+      expect(extension.executeTool).toBeUndefined();
+      const options = {
+        cwd,
+        env: { HOME: cwd, ...extension.environment },
+        encoding: 'utf8' as const,
+        timeout: 5000
+      };
+      expect(await readdir(extension.environment!['NODE_PATH']!)).toEqual(['playwright']);
+      const version = execFileSync(
+        'node',
+        ['-p', 'require("playwright/package.json").version'],
+        options
+      ).trim();
+      expect(execFileSync('playwright-cli', ['--version'], options).trim()).toBe(
+        'Version ' + version
+      );
+    } finally {
+      await binding.close();
+      await rm(cwd, { recursive: true, force: true });
     }
   }
 );

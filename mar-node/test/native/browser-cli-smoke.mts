@@ -250,7 +250,7 @@ try {
   const result = await dashboard;
   assert('output' in result, 'Run cleanup did not stop the Playwright dashboard');
   await assert.rejects(access(browserCliRoot(b)), { code: 'ENOENT' });
-  await assert.rejects(cli(b, 'open', url), /requires an active MAR Browser Use environment/);
+  await assert.rejects(cli(b, 'open', url), /requires an active MAR Run/);
   // Both profiles must be free even if concurrent commands used the same session name.
   for (const profile of profiles) {
     const reopened = await chromium.launchPersistentContext(profile, { channel: 'chromium' });

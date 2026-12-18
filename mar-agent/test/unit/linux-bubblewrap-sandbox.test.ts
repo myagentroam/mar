@@ -548,7 +548,7 @@ describe('Linux Bubblewrap sandbox executor', () => {
                 'test -w "$HOME"',
                 'echo home > "$HOME/marker.txt"',
                 'test "$(ulimit -n)" -le 256',
-                'test "$(ulimit -u)" -le 64',
+                'test "$(ulimit -Su)" -eq 256 && test "$(ulimit -Hu)" -eq 256',
                 `python3 -c ${quote(
                   'import mmap; region = mmap.mmap(-1, 5 * 1024**3, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS, prot=0); region.close()'
                 )}`,

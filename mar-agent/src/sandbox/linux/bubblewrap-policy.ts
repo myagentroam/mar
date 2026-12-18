@@ -29,7 +29,8 @@ const SANDBOX_PATH =
   '/runtime/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 const CURSOR_SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u;
 const SANDBOX_CPU_SECONDS = 300;
-const SANDBOX_PROCESS_LIMIT = 64;
+// Linux counts threads against RLIMIT_NPROC, including multi-process browser workers.
+const SANDBOX_PROCESS_LIMIT = 256;
 const SANDBOX_OPEN_FILE_LIMIT = 256;
 const SANDBOX_FILE_SIZE_BYTES = 1024 * 1024 * 1024;
 // Leave space for the Host's namespace around a bounded extension identifier.

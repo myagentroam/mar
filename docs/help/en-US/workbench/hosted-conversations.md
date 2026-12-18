@@ -68,6 +68,8 @@ If a new file is missing, open **Related files** and select **Refresh files** to
 
 ### Preview an HTML page
 
+Before opening a page, you can ask the Agent to test its buttons or take a mobile screenshot. If Playwright is available, the Agent can run the page in an isolated browser under the chat’s network rules. It can’t use your Workspace browser sign-ins. If the check can’t run, you can still preview the file yourself.
+
 Only preview trusted files. Scripts run inside the page. Click an `.html` or `.htm` file link in a reply to preview it under its page title, or its filename if untitled. Another HTML file replaces the current preview and discards unsaved input. Close the tab to return to Related files.
 
 To inspect the source first, select the filename in **Related files**. Choose **Run HTML preview** or press `Ctrl/⌘ + Shift + V` to run it. Hold `Ctrl` (`⌘` on macOS) while clicking a file link in a message to open the file in a separate window.

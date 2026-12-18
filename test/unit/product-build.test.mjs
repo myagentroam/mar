@@ -172,6 +172,8 @@ test('public package inspection accepts the exact runtime browser helpers only i
     'playwright-cli',
     'playwright-cli.cmd',
     'playwright-isolated.json',
+    'sandbox/playwright-cli',
+    'sandbox/config.json',
     'shared-resource.mjs'
   ].map((name) => `scripts/browser-bin/${name}`);
   const unknown = 'scripts/browser-bin/unknown.mjs';

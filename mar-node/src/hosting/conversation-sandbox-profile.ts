@@ -48,6 +48,7 @@ export function conversationSandboxProfile(
 
   const mountedCommands = input.mountedCommands ?? [];
   for (const { mount } of mountedCommands) mounts.push(mount);
+  for (const mount of input.bundled?.mounts ?? []) mounts.push({ ...mount, access: 'READ_ONLY' });
   for (const mount of input.connectorMounts ?? [])
     mounts.push({
       source: mount.physicalPath,
@@ -78,7 +79,10 @@ export function conversationSandboxProfile(
 
   return {
     commands: [
-      ...bundledCommands().map(({ name, source }) => ({ name, source })),
+      ...(input.bundled?.commands ?? bundledCommands()).map(({ name, source }) => ({
+        name,
+        source
+      })),
       ...mountedCommands.map(({ command }) => command)
     ],
     policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,

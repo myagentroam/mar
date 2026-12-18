@@ -812,7 +812,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         homeDirectory: input.homeDirectory,
         workspace: input.workspaceDirectory,
         environment: hostedEnvironment(),
-        guaranteedCommands: commandVersions(bundledCommands()),
+        guaranteedCommands: runInput?.guaranteedCommands ?? commandVersions(bundledCommands()),
         processExecutor: input.processExecutor,
         restrictPaths: true,
         workspaceWritable: false,

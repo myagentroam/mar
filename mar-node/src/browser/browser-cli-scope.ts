@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -15,11 +16,20 @@ export function browserCliRoot(scope: string): string {
   return join(tmpdir(), `mpw-${scope}`);
 }
 
+export function browserCliModules(scope: string): string {
+  return join(browserCliRoot(scope), 'modules');
+}
+
 /** Owns the CLI registry and sockets for one authorized Run, not its shared browser. */
 export async function openBrowserCliScope(scope: string): Promise<{ close(): Promise<void> }> {
   const root = browserCliRoot(scope);
   await mkdir(root, { mode: 0o700 });
   try {
+    // Expose only Playwright, not every sibling in the Node installation.
+    const modules = browserCliModules(scope);
+    const playwright = dirname(createRequire(import.meta.url).resolve('playwright/package.json'));
+    await mkdir(modules);
+    await symlink(playwright, join(modules, 'playwright'), 'junction');
     await writeFile(join(root, 'active'), '', { flag: 'wx', mode: 0o600 });
   } catch (error) {
     await rm(root, { recursive: true, force: true });
@@ -32,8 +42,10 @@ export async function openBrowserCliScope(scope: string): Promise<{ close(): Pro
 
   async function close() {
     await rm(join(root, 'active'), { force: true });
-    // A failed close must not discard the registry of potentially live sessions.
-    await execute(process.execPath, [cleanup, root], { timeout: 40_000, windowsHide: true });
+    // An unused scope needs no cleanup process. Launchers publish a marker before
+    // rechecking active; a failed close must preserve any live registry.
+    if ((await readdir(root)).some((entry) => entry !== 'modules'))
+      await execute(process.execPath, [cleanup, root], { timeout: 40_000, windowsHide: true });
     await rm(root, { recursive: true, force: true, maxRetries: 5 });
   }
 }

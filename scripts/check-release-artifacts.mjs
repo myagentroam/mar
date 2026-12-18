@@ -24,6 +24,8 @@ export const nodeBrowserPackageFiles = new Set([
   'scripts/browser-bin/playwright-cli',
   'scripts/browser-bin/playwright-cli.cmd',
   'scripts/browser-bin/playwright-isolated.json',
+  'scripts/browser-bin/sandbox/playwright-cli',
+  'scripts/browser-bin/sandbox/config.json',
   'scripts/browser-bin/shared-resource.mjs'
 ]);
 export const binaryVendorAllowlist = new Set([
