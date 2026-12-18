@@ -55,9 +55,9 @@ async function expectMessageThemeTokens(message: Locator, iconToken: string): Pr
       background: surface.backgroundColor,
       backgroundToken: colorForToken('--mar-control-bg-color-overlay'),
       border: surface.borderTopColor,
-      borderToken: colorForToken('--mar-border-default'),
+      borderToken: colorForToken('--mar-overlay-border'),
       radius: surface.borderRadius,
-      radiusToken: root.getPropertyValue('--mar-radius-control').trim(),
+      radiusToken: root.getPropertyValue('--mar-radius-surface').trim(),
       text: getComputedStyle(content).color,
       textToken: colorForToken('--mar-text-primary'),
       fontSize: getComputedStyle(content).fontSize,
@@ -310,6 +310,49 @@ test('MAR choice and command menus keep selection and actions separate', async (
   await expect(trigger).toHaveCount(0);
   await expect(menu).toHaveCount(0);
 });
+
+for (const [width, radii] of [
+  [767, [4, 8, 10, 16, 18]],
+  [768, [4, 6, 8, 12, 16]]
+] as const) {
+  test(`Shared overlay geometry at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const sample = page.getByRole('region', { name: 'MAR field and menu states' });
+    await expect(sample).toBeVisible();
+    const levels = await page.evaluate(() => {
+      const root = getComputedStyle(document.documentElement);
+      return ['marker', 'control', 'selection', 'surface', 'dialog'].map((key) =>
+        root.getPropertyValue(`--mar-ui-radius-${key}`).trim()
+      );
+    });
+    expect(levels).toEqual(radii.map((value) => `${value}px`));
+    await page
+      .locator('html')
+      .evaluate((el) => el.style.setProperty('--mar-overlay-border', '#7689a1'));
+    for (const [trigger, panel, role] of [
+      [sample.getByRole('combobox', { name: 'MAR choice' }), sample.getByRole('listbox'), 'option'],
+      [sample.getByRole('button', { name: 'MAR commands' }), sample.getByRole('menu'), 'menuitem']
+    ] as const) {
+      await trigger.press('Enter');
+      await expect(panel).toHaveCSS('border-radius', `${radii[3]}px`);
+      await expect(panel).toHaveCSS('border-top-color', 'rgb(118, 137, 161)');
+      const row = panel.getByRole(role).first();
+      await expect(row).toHaveCSS('border-radius', `${radii[3] - 6}px`);
+      await expect(row).toHaveCSS('height', width === 767 ? '38px' : '32px');
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+    }
+    for (const id of ['open-feedback-dialog', 'open-close-confirmation']) {
+      await page.getByTestId(id).click();
+      const panel = page.getByRole('dialog').locator('[data-mar-dialog-panel]');
+      await expect(panel).toHaveCSS('border-radius', `${radii[4]}px`);
+      await expect(panel).toHaveCSS('box-shadow', /rgb\(118, 137, 161\) 0px 0px 0px 1px inset/);
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+    }
+  });
+}
 
 for (const motion of ['no-preference', 'reduce'] as const) {
   test(`MAR anchored surfaces reserve the arrow for selects and honor entrance with motion ${motion}`, async ({
@@ -2509,7 +2552,7 @@ test('expanded and compact previews share the applied palette without changing g
   await expect(expanded.locator('.file.selected')).toHaveCSS('background-color', 'rgb(56, 71, 90)');
   await expect(expanded.locator('.tab.active')).toHaveCSS('background-color', 'rgb(56, 71, 90)');
   const dialogPanel = dialog.locator('.mar-ui-dialog');
-  await expect(dialogPanel).toHaveCSS('border-radius', '12px');
+  await expect(dialogPanel).toHaveCSS('border-radius', '16px');
   await dialogPanel.evaluate((element) => element.classList.add('is-fullscreen'));
   await expect(dialogPanel).toHaveCSS('border-radius', '0px');
   await dialogPanel.evaluate((element) => element.classList.remove('is-fullscreen'));

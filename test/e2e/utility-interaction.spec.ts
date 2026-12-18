@@ -338,7 +338,7 @@ async function checkUtility(
   control: Locator,
   colors: Awaited<ReturnType<typeof palette>>,
   inline = false,
-  radius = '6px'
+  radius = (page.viewportSize()?.width ?? 1280) < 768 ? '8px' : '6px'
 ) {
   await control.hover();
   await expect(control).toHaveCSS('color', colors.primary);
@@ -1363,7 +1363,7 @@ for (const theme of ['daylight', 'dark']) {
       const colors = await palette(page);
       await control.hover();
       await expect(control).toHaveCSS('background-color', colors.actionHover);
-      await expect(control).toHaveCSS('border-radius', '6px');
+      await expect(control).toHaveCSS('border-radius', width < 768 ? '8px' : '6px');
       await expect(control).toHaveCSS('color', colors.primary);
       await page.mouse.move(0, 0);
       await page.keyboard.press('Tab');

@@ -21,7 +21,7 @@ withDefaults(defineProps<TagProps>(), { type: 'primary', effect: 'light' });
   padding-inline: 0.375rem;
   border: 1px solid
     var(--mar-ui-tag-border-color, color-mix(in srgb, var(--tag-tint) 20%, var(--mar-ui-bg-panel)));
-  border-radius: var(--mar-ui-radius-control);
+  border-radius: var(--mar-ui-radius-marker);
   background: var(--tag-fill);
   color: var(--mar-ui-tag-text-color, var(--tag-fg));
   font-size: var(--mar-ui-font-size-meta);

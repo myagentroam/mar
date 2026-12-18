@@ -90,7 +90,7 @@ test('Pinned sessions support menu movement and dragging across multiple rows', 
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
   await expect(page.locator('.tree-node-row.selected')).toHaveCount(0);
-  await expect(page.locator('.workspace-branches > li.selected')).toHaveCSS('border-radius', '6px');
+  await expect(page.locator('.workspace-branches > li.selected')).toHaveCSS('border-radius', '8px');
 
   const rows = page.locator('.session-row');
   await expect(rows.filter({ hasText: '会话一' })).toHaveCSS(

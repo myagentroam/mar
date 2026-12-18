@@ -97,7 +97,7 @@ function activate(event: MouseEvent) {
   width: 100%;
   min-height: var(--mar-ui-menu-row-height);
   padding: 0.25rem var(--mar-ui-menu-row-padding);
-  border-radius: calc(var(--mar-ui-popup-radius) - 5px);
+  border-radius: var(--mar-ui-menu-row-radius);
   border: 0;
   background: transparent;
   color: var(--mar-ui-text-primary);

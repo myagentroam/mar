@@ -48,9 +48,11 @@
   --mar-ui-font-size-meta: var(--mar-font-size-meta);
   --mar-ui-font-size-navigation: var(--mar-font-size-navigation);
   --mar-ui-motion-duration-fast: var(--mar-motion-duration-fast);
-  --mar-ui-radius-surface: var(--mar-radius-surface);
+  --mar-ui-radius-marker: var(--mar-radius-marker);
   --mar-ui-radius-control: var(--mar-radius-control);
   --mar-ui-radius-selection: var(--mar-radius-selection);
+  --mar-ui-radius-surface: var(--mar-radius-surface);
+  --mar-ui-radius-dialog: var(--mar-radius-dialog);
   --mar-ui-input-border: var(--mar-input-border);
   --mar-ui-input-border-hover: var(--mar-input-border-hover);
   --mar-ui-input-border-focus: var(--mar-input-border-focus);
@@ -61,8 +63,7 @@
   --mar-ui-dialog-scrim: var(--mar-overlay-scrim);
   --mar-ui-dialog-surface: var(--mar-bg-panel);
   --mar-ui-message-surface: var(--mar-control-bg-color-overlay);
-  --mar-ui-dialog-shadow: 0 0.75rem 2rem var(--mar-shadow-medium);
-  --mar-ui-message-border: var(--mar-border-default);
+  --mar-ui-dialog-shadow: 0 3px 10px var(--mar-shadow-soft), 0 18px 48px var(--mar-shadow-medium);
   --mar-ui-message-success-color: var(--mar-control-color-success);
   --mar-ui-message-warning-color: var(--mar-control-color-warning);
   --mar-ui-message-error-color: var(--mar-control-color-danger);
@@ -76,9 +77,7 @@
   --mar-ui-table-bg: var(--mar-bg-panel);
   --mar-ui-table-header-bg: var(--mar-table-header-bg);
   --mar-ui-table-row-hover-bg: var(--mar-table-row-hover-bg);
-  --mar-ui-tooltip-border: var(--mar-border-default);
-  --mar-ui-tooltip-surface: var(--mar-control-bg-color-overlay);
-  --mar-ui-tooltip-shadow: 0 4px 12px var(--mar-shadow-medium);
+  --mar-ui-tooltip-shadow: 0 2px 8px var(--mar-shadow-medium);
   --mar-ui-text-disabled: var(--mar-text-disabled);
   --mar-ui-text-muted: var(--mar-text-muted);
   --mar-ui-text-primary: var(--mar-text-primary);

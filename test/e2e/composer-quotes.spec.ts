@@ -142,7 +142,7 @@ test('desktop selection adds only a tag and quote-only history copies readable t
   const bubble = page.getByRole('group', { name: 'Quote', exact: true });
   const popover = page.locator('.mar-ui-popover').filter({ has: bubble });
   await expect(popover).toHaveCSS('border-top-width', '1px');
-  await expect(popover).toHaveCSS('border-top-left-radius', '6px');
+  await expect(popover).toHaveCSS('border-top-left-radius', '12px');
   await expect(popover).toHaveCSS('box-shadow', / 0px 4px 12px 0px$/);
   await expect(bubble.locator('svg')).toHaveCount(1);
   const iconBounds = (await bubble.locator('svg').boundingBox())!;

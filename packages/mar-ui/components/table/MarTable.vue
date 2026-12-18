@@ -611,15 +611,7 @@ ColumnView.props = ['loading', 'empty'];
   block-size: 14px;
 }
 .mar-ui-table__hint {
-  --mar-ui-overlay-border: var(--mar-ui-tooltip-border);
-  --mar-ui-overlay-surface: var(--mar-ui-tooltip-surface);
-  --mar-ui-overlay-shadow: var(--mar-ui-tooltip-shadow);
-  --mar-ui-popup-padding: 6px 10px;
   max-inline-size: min(28rem, var(--mar-ui-popup-max-width, 100vw));
-  font-size: var(--mar-ui-font-size-meta);
-  line-height: 1.5;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
   user-select: text;
 }
 </style>

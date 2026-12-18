@@ -1,6 +1,7 @@
 import { playwrightAdminPassword } from '../support/initial-admin-password.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 const password = 'workbench-notes-test-password-123';
@@ -105,7 +106,8 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     await expect(actions).toHaveCount(0);
     await expect(desktop.getByRole('button', { name: 'Close notes' })).toHaveCount(0);
     const surface = page.locator('.mar-ui-popover').filter({ has: desktop });
-    await expect(surface).toHaveClass(/mar-ui-popover--no-arrow/u);
+    await expect(surface).toBeVisible();
+    await expect(surface).not.toHaveAttribute('data-arrow');
     const plus = (await desktop.getByRole('button', { name: 'New note' }).boundingBox())!;
     const tabBounds = (await scratchpadItem.boundingBox())!;
     const gap = plus.x - (tabBounds.x + tabBounds.width);
@@ -268,7 +270,11 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     await expect(mobileText).not.toBeFocused();
     await expect(mobileText).toHaveCSS('font-size', '14px');
     await expect(dialog.getByRole('tab')).toHaveText(['Scratchpad', 'Before release', 'To verify']);
-    expect(await expectConnectedEditor(dialog)).toEqual(desktopColors);
+    const mobileColors = await expectConnectedEditor(dialog);
+    expect(mobileColors.input).toBe(desktopColors.input);
+    const opaque = resolvedColorToHex(mobileColors.surface);
+    expect(opaque).toHaveLength(7);
+    expect(resolvedColorToHex(desktopColors.surface)).toBe(opaque + 'eb');
     await expect(dialog.getByText('Synced', { exact: true })).toHaveCount(0);
     const dialogPanel = dialog.locator('[data-mar-dialog-panel]');
     const panelBounds = (await dialogPanel.boundingBox())!;

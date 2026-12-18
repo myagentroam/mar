@@ -719,6 +719,24 @@ test('Markdown copy hints share the tooltip host across content replacement and 
   await expect(hint).toHaveCount(0);
 });
 
+async function expectHintChrome(hint: Locator) {
+  await hint.page().evaluate(() => {
+    document.documentElement.style.setProperty('--mar-control-bg-color-overlay', '#25364940');
+    document.documentElement.style.setProperty('--mar-overlay-border', '#7689a1');
+  });
+  await expect(hint).toHaveAttribute('data-arrow', '');
+  await expect(hint).toHaveCSS('border-radius', '8px');
+  await expect(hint).toHaveCSS('padding', '0px');
+  await expect(hint.locator('.mar-ui-popup__content')).toHaveCSS('padding', '6px 10px');
+  const colors = await hint.evaluate((element) =>
+    [getComputedStyle(element), getComputedStyle(element, '::before')].map((style) => [
+      style.backgroundColor,
+      style.borderTopColor
+    ])
+  );
+  for (const pair of colors) expect(pair.map(resolvedColorToHex)).toEqual(['#253649', '#7689a1']);
+}
+
 test('Table overflow hints share the theme without template-ref warnings', async ({ page }) => {
   const warnings: string[] = [];
   page.on('console', (message) => {
@@ -730,7 +748,7 @@ test('Table overflow hints share the theme without template-ref warnings', async
     'A complete long table cell description'
   );
   const hint = page.locator('.mar-ui-table__hint:visible');
-  await expect(hint).toHaveAttribute('data-arrow', '');
+  await expectHintChrome(hint);
   await expect(hint).toHaveCSS('pointer-events', 'auto');
   await hint.hover();
   await expect(hint).toBeVisible();
@@ -756,6 +774,7 @@ test('Unified hints preserve keyboard actions, details and disabled semantics', 
   const hint = page.locator('.mar-tooltip:visible');
   await expect(hint).toContainText('Context Window: 42k / 100k tokens (42%)');
   await expect(hint).toContainText('GC: 3 · 12k tokens');
+  await expectHintChrome(hint);
   await expect(hint).toContainText(/click to compact/iu);
   await expect(compact).not.toHaveAttribute('title');
   await compact.press('Escape');
@@ -1745,7 +1764,7 @@ test('Performance details toggle on click without a tooltip or arrow', async ({ 
   await expect(popover).toHaveCSS('border-top-width', '1px');
   await expect(popover).toHaveCSS('box-shadow', / 0px 10px 24px 0px$/);
   await expect(page.getByRole('tooltip')).toHaveCount(0);
-  expect(await popover.evaluate((element) => getComputedStyle(element, '::before').display)).toBe(
+  expect(await popover.evaluate((element) => getComputedStyle(element, '::before').content)).toBe(
     'none'
   );
 
@@ -2003,7 +2022,7 @@ for (const theme of ['daylight', 'dark']) {
 }
 
 for (const theme of ['daylight', 'dark']) {
-  test(`Notification and template surfaces consume semantic fields without glass or horizontal motion: ${theme}`, async ({
+  test(`Notification and template surfaces consume semantic fields without nested glass or horizontal motion: ${theme}`, async ({
     page
   }, testInfo) => {
     await page.goto(`${fixture.url}visual-alignment.html?theme=${theme}`);
@@ -2041,7 +2060,7 @@ for (const theme of ['daylight', 'dark']) {
           await popover.evaluate((element) => getComputedStyle(element).backgroundColor)
         )
       )
-      .toBe('#1e2d3c');
+      .toBe('#1e2d3ceb');
     await expect(page.locator('.workbench-activity-popover')).toHaveCSS('border-radius', '13px');
     await expect(panel).toHaveCSS('border-radius', '13px');
     await expect(panel).toHaveCSS('overflow', 'clip');

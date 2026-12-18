@@ -379,6 +379,10 @@ defineExpose({
   outline-style: none;
 }
 .mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface)) {
+  border-radius: var(--mar-ui-radius-dialog, var(--mar-ui-radius-surface));
+  box-shadow:
+    inset 0 0 0 1px var(--mar-ui-overlay-border),
+    var(--mar-ui-dialog-shadow, var(--mar-ui-overlay-shadow));
   --mar-ui-dialog-top-gap: max(16px, 15vh, env(safe-area-inset-top, 0px));
   --mar-ui-dialog-bottom-gap: max(16px, env(safe-area-inset-bottom, 0px));
   --mar-ui-dialog-padding: clamp(16px, 2vw, 20px);
@@ -430,7 +434,7 @@ defineExpose({
   line-height: 24px;
   overflow-wrap: anywhere;
   font-size: var(--mar-ui-dialog-title-size, 16px);
-  font-weight: 500;
+  font-weight: 600;
 }
 .mar-ui-dialog__header .mar-ui-dialog__close {
   --mar-ui-button-icon-size: var(--mar-ui-action-icon-size, 18px);
@@ -460,11 +464,18 @@ defineExpose({
   gap: 8px;
   text-align: end;
   margin-block-start: 12px;
-  border-block-start: 1px solid var(--mar-ui-border-subtle);
+  border-block-start: 1px solid color-mix(in srgb, var(--mar-ui-border-subtle) 65%, transparent);
   padding-block-start: 12px;
 }
 .mar-ui-dialog__footer > :deep(.mar-ui-button) {
-  min-block-size: max(30px, var(--mar-ui-compact-control-size));
+  min-block-size: max(32px, var(--mar-ui-compact-control-size));
+}
+.mar-ui-dialog:where(:not(.is-fullscreen, .file-preview-surface))
+  > .mar-ui-dialog__footer
+  > :deep(
+    .mar-ui-button:not(.mar-ui-button--circle, .mar-ui-button--inline, .mar-ui-button--ghost)
+  ) {
+  min-inline-size: 4rem;
 }
 @media (max-height: 420px) {
   .mar-ui-dialog__footer {

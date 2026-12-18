@@ -17,17 +17,21 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => fixture.close());
 
-async function expectActivityElevation(popover: Locator, theme: string) {
+async function expectActivityElevation(
+  popover: Locator,
+  theme: string,
+  width: number,
+  arrow: boolean
+) {
   const dark = theme === 'dark';
   await expect(popover).toBeVisible();
   const background = await popover.evaluate((element) => getComputedStyle(element).backgroundColor);
-  expect(resolvedColorToHex(background)).toBe(dark ? '#2b2b2b' : '#ffffff');
+  expect(resolvedColorToHex(background)).toBe((dark ? '#2b2b2b' : '#ffffff') + (arrow ? '' : 'eb'));
+  await expect(popover).toHaveCSS('backdrop-filter', arrow ? 'none' : /blur[(]/u);
   await expect(popover).toHaveCSS('border-top-width', '1px');
-  await expect(popover).toHaveCSS(
-    'border-top-color',
-    dark ? 'rgb(71, 71, 71)' : 'rgb(185, 202, 223)'
-  );
-  await expect(popover).toHaveCSS('border-top-left-radius', '12px');
+  const border = await popover.evaluate((element) => getComputedStyle(element).borderTopColor);
+  expect(resolvedColorToHex(border)).toBe(dark ? '#ffffff1a' : '#00000012');
+  await expect(popover).toHaveCSS('border-top-left-radius', width < 768 ? '16px' : '12px');
   await expect(popover).toHaveCSS('box-shadow', /0px 10px 24px/u);
 }
 
@@ -599,104 +603,111 @@ test('Activity entry distinguishes all four states and caps unread counts', asyn
 
 for (const width of [1280, 390]) {
   for (const theme of ['daylight', 'dark']) {
-    test(`Activity tabs share MarTabs workbench styling and preserve keyboard activation at ${width}px ${theme}`, async ({
-      page
-    }, testInfo) => {
-      await page.setViewportSize({ width, height: 850 });
-      await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&theme=${theme}`);
-      const trigger = page.locator('.activity-center-trigger');
-      await trigger.click();
-      const panel = page.locator('.workbench-activity-panel:visible');
-      const tabs = panel.locator('.activity-tabs .mar-ui-tabs__header');
-      const recent = tabs.getByRole('tab', { name: 'Recent Runs', exact: true });
-      const notifications = tabs.getByRole('tab', { name: 'Notifications', exact: true });
-      await expect(notifications).toHaveAttribute('aria-selected', 'true');
-      const identities = await expectActivityPanels(panel, notifications);
-      for (const target of [recent, notifications]) {
-        await target.click();
-        await expect(target).toHaveAttribute('aria-selected', 'true');
-        expect(await expectActivityPanels(panel, target)).toEqual(identities);
-        await page.keyboard.press('Tab');
-        expect(
-          await panel
-            .getByRole('tabpanel')
-            .evaluate((element) => element.contains(document.activeElement))
-        ).toBe(true);
-      }
-      await expect(notifications.locator('..')).toHaveCSS('border-top-width', '1px');
-      await expect(tabs).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      const colors = await tabs.evaluate((element) => {
-        const probe = document.createElement('span');
-        element.append(probe);
-        const resolve = (token: string) => {
-          probe.style.color = `var(${token})`;
-          return getComputedStyle(probe).color;
+    test.describe(() => {
+      test.use({ hasTouch: width < 768 });
+      test(`Activity tabs share MarTabs workbench styling and preserve keyboard activation at ${width}px ${theme}`, async ({
+        page
+      }, testInfo) => {
+        await page.setViewportSize({ width, height: 850 });
+        await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&theme=${theme}`);
+        const trigger = page.locator('.activity-center-trigger');
+        await trigger.click();
+        const panel = page.locator('.workbench-activity-panel:visible');
+        const tabs = panel.locator('.activity-tabs .mar-ui-tabs__header');
+        const recent = tabs.getByRole('tab', { name: 'Recent Runs', exact: true });
+        const notifications = tabs.getByRole('tab', { name: 'Notifications', exact: true });
+        await expect(notifications).toHaveAttribute('aria-selected', 'true');
+        const identities = await expectActivityPanels(panel, notifications);
+        for (const target of [recent, notifications]) {
+          await target.click();
+          await expect(target).toHaveAttribute('aria-selected', 'true');
+          expect(await expectActivityPanels(panel, target)).toEqual(identities);
+          await page.keyboard.press('Tab');
+          expect(
+            await panel
+              .getByRole('tabpanel')
+              .evaluate((element) => element.contains(document.activeElement))
+          ).toBe(true);
+        }
+        await expect(notifications.locator('..')).toHaveCSS('border-top-width', '1px');
+        await expect(tabs).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        const colors = await tabs.evaluate((element) => {
+          const probe = document.createElement('span');
+          element.append(probe);
+          const resolve = (token: string) => {
+            probe.style.color = `var(${token})`;
+            return getComputedStyle(probe).color;
+          };
+          const colors = {
+            selected: resolve('--mar-fill-selection'),
+            hover: resolve('--mar-fill-row-hover'),
+            primary: resolve('--mar-text-primary'),
+            secondary: resolve('--mar-text-secondary')
+          };
+          probe.remove();
+          return colors;
+        });
+        const expectSelectedStyle = async (tab: Locator) => {
+          await expect(tab.locator('..')).toHaveCSS('background-color', colors.selected);
+          await expect(tab.locator('..')).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+          await expect(tab).toHaveCSS('color', colors.primary);
+          expect(
+            await tab.evaluate((element) => getComputedStyle(element, '::after').content)
+          ).toBe('none');
         };
-        const colors = {
-          selected: resolve('--mar-fill-selection'),
-          hover: resolve('--mar-fill-row-hover'),
-          primary: resolve('--mar-text-primary'),
-          secondary: resolve('--mar-text-secondary')
-        };
-        probe.remove();
-        return colors;
-      });
-      const expectSelectedStyle = async (tab: Locator) => {
-        await expect(tab.locator('..')).toHaveCSS('background-color', colors.selected);
-        await expect(tab.locator('..')).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-        await expect(tab).toHaveCSS('color', colors.primary);
-        expect(await tab.evaluate((element) => getComputedStyle(element, '::after').content)).toBe(
-          'none'
-        );
-      };
-      await expect(recent.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(recent.locator('..')).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-      await expect(recent).toHaveCSS('color', colors.secondary);
-      await expectSelectedStyle(notifications);
-      if (width >= 768) {
-        await recent.hover();
-        await expect(recent.locator('..')).toHaveCSS('background-color', colors.hover);
+        await expect(recent.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(recent.locator('..')).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
         await expect(recent).toHaveCSS('color', colors.secondary);
-        await notifications.hover();
         await expectSelectedStyle(notifications);
-      }
-      const overlap = await notifications.evaluate((element) => {
-        const row = element.parentElement!;
-        return (
-          row.getBoundingClientRect().right - row.nextElementSibling!.getBoundingClientRect().left
-        );
-      });
-      expect(overlap).toBeCloseTo(1, 1);
-      await notifications.focus();
-      for (const key of ['ArrowLeft', 'End', 'Home', 'ArrowRight']) {
-        const target =
-          key === 'ArrowLeft' || key === 'End' || key === 'ArrowRight' ? recent : notifications;
-        await page.keyboard.press(key);
-        await expect(target).toBeFocused();
-        await expect(target).toHaveAttribute('aria-selected', 'true');
-        await expect(target).toHaveCSS('outline-style', 'solid');
-        await expectSelectedStyle(target);
-        expect(await expectActivityPanels(panel, target)).toEqual(identities);
-        await expect(trigger.locator('.activity-entry-count')).toHaveText('30');
-      }
-      await expect(tabs.locator('.activity-unread-count')).toHaveText('30');
-      await tabs.screenshot({ path: testInfo.outputPath(`activity-tabs-${width}-${theme}.png`) });
-      await recent.click();
-      await recent.evaluate((element) => (element as HTMLElement).blur());
-      await page.mouse.move(width - 1, 849);
-      await expect(page.locator('.mar-tooltip:visible')).toHaveCount(0);
-      if (width >= 768) {
-        await expectActivityElevation(page.locator('.workbench-activity-popover:visible'), theme);
-      } else {
-        await expect(page.locator('.workbench-activity-popover:visible')).toHaveCount(0);
-        await expect(panel).toHaveCSS('box-shadow', 'none');
-      }
-      await page.screenshot({
-        path: testInfo.outputPath(`activity-panel-${width}-${theme}.png`),
-        animations: 'disabled'
+        if (width >= 768) {
+          await recent.hover();
+          await expect(recent.locator('..')).toHaveCSS('background-color', colors.hover);
+          await expect(recent).toHaveCSS('color', colors.secondary);
+          await notifications.hover();
+          await expectSelectedStyle(notifications);
+        }
+        const overlap = await notifications.evaluate((element) => {
+          const row = element.parentElement!;
+          return (
+            row.getBoundingClientRect().right - row.nextElementSibling!.getBoundingClientRect().left
+          );
+        });
+        expect(overlap).toBeCloseTo(1, 1);
+        await notifications.focus();
+        for (const key of ['ArrowLeft', 'End', 'Home', 'ArrowRight']) {
+          const target =
+            key === 'ArrowLeft' || key === 'End' || key === 'ArrowRight' ? recent : notifications;
+          await page.keyboard.press(key);
+          await expect(target).toBeFocused();
+          await expect(target).toHaveAttribute('aria-selected', 'true');
+          await expect(target).toHaveCSS('outline-style', 'solid');
+          await expectSelectedStyle(target);
+          expect(await expectActivityPanels(panel, target)).toEqual(identities);
+          await expect(trigger.locator('.activity-entry-count')).toHaveText('30');
+        }
+        await expect(tabs.locator('.activity-unread-count')).toHaveText('30');
+        await tabs.screenshot({ path: testInfo.outputPath(`activity-tabs-${width}-${theme}.png`) });
+        await recent.click();
+        await recent.evaluate((element) => (element as HTMLElement).blur());
+        await page.mouse.move(width - 1, 849);
+        await expect(page.locator('.mar-tooltip:visible')).toHaveCount(0);
+        if (width >= 768) {
+          await expectActivityElevation(
+            page.locator('.workbench-activity-popover:visible'),
+            theme,
+            width,
+            false
+          );
+        } else {
+          await expect(page.locator('.workbench-activity-popover:visible')).toHaveCount(0);
+          await expect(panel).toHaveCSS('box-shadow', 'none');
+        }
+        await page.screenshot({
+          path: testInfo.outputPath(`activity-panel-${width}-${theme}.png`),
+          animations: 'disabled'
+        });
       });
     });
-
     test(`Activity notification badges share compact dimensions at ${width}px ${theme}`, async ({
       page
     }, testInfo) => {
@@ -968,7 +979,7 @@ for (const width of [1280, 390]) {
       await expect(input).toBeFocused();
       await expect(trigger).toHaveAttribute('aria-expanded', 'false');
       const popover = page.locator('.workbench-activity-popover:visible');
-      await expectActivityElevation(popover, theme);
+      await expectActivityElevation(popover, theme, width, width >= 768);
       await expect(preview.locator('li.unread')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await expect(preview.locator('li.unread')).toHaveCSS('border-inline-start-width', '0px');
       const radius = await popover.evaluate(
@@ -992,7 +1003,7 @@ for (const width of [1280, 390]) {
         expect(resolvedColorToHex(arrow[0]!)).toBe(resolvedColorToHex(surface[0]!));
         expect(arrow.slice(1, 3)).toEqual([surface[1], surface[1]]);
         expect(parseFloat(arrow[3]!)).toBeLessThan(0);
-      } else await expect(popover).toHaveClass(/mar-ui-popover--no-arrow/);
+      } else await expect(popover).not.toHaveAttribute('data-arrow');
       await expect(popover).toHaveCSS('opacity', '1');
       await page.screenshot({
         path: testInfo.outputPath(`notification-preview-${width}-${theme}.png`),

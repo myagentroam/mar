@@ -678,7 +678,7 @@ test('Git History filters all or selected branches, expands commit files, and op
   await expect(branches).toHaveText('全部分支');
   await expect(page.getByText('初始化 Git History')).toBeVisible();
   await expect.poll(() => historyRequests).toBe(1);
-  await expect(page.locator('.history-commit-row').first()).toHaveCSS('border-radius', '6px');
+  await expect(page.locator('.history-commit-row').first()).toHaveCSS('border-radius', '8px');
   holdHistoryRefresh = true;
   await page.getByRole('tab', { name: 'Git 变更' }).click();
   await page.getByRole('tab', { name: 'Git 历史' }).click();
@@ -721,7 +721,7 @@ test('Git History filters all or selected branches, expands commit files, and op
   await expect(page.getByRole('button', { name: /README\.md/ })).toBeVisible();
   await expect(page.locator('.history-files .mar-ui-button').first()).toHaveCSS(
     'border-radius',
-    '6px'
+    '8px'
   );
   await expect(page.getByRole('button', { name: 'src', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /src\/history.ts/ })).toHaveCount(0);

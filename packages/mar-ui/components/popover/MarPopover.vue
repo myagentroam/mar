@@ -28,7 +28,7 @@ const props = withDefaults(
     popperStyle?: CSSProperties | undefined;
     outsideDismiss?: boolean;
   }>(),
-  { visible: undefined, showArrow: true, outsideDismiss: true, showAfter: 0, hideAfter: 0 }
+  { visible: undefined, showArrow: false, outsideDismiss: true, showAfter: 0, hideAfter: 0 }
 );
 const emit = defineEmits<{ 'update:visible': [value: boolean]; 'after-leave': [] }>();
 const reference = useTemplateRef<HTMLElement>('reference');
@@ -128,11 +128,18 @@ watch(
   { flush: 'post' }
 );
 
-const popup = usePopup(() => {
-  if (!syncing && displayed.value && props.outsideDismiss) hide();
-});
+const popup = usePopup(
+  () => {
+    if (!syncing && displayed.value && props.outsideDismiss) hide();
+  },
+  {
+    get arrow() {
+      return props.showArrow;
+    }
+  }
+);
 watch(
-  [displayed, trigger, surface, () => props.placement],
+  [displayed, trigger, surface, () => props.placement, () => props.showArrow],
   ([open, anchor, element, placement], [wasOpen]) => {
     if (open && element && anchor) {
       if (!wasOpen) quietReturn = anchor instanceof HTMLElement && hasPointerFocus(anchor);
@@ -181,7 +188,7 @@ defineExpose({ hide });
     :data-closing="!displayed || undefined"
     popover="manual"
     class="mar-ui-popup mar-ui-popover"
-    :class="[popperClass, { 'mar-ui-popover--no-arrow': !showArrow }]"
+    :class="popperClass"
     :style="[
       {
         '--mar-ui-popup-width': typeof width === 'number' ? `${width}px` : width
@@ -203,17 +210,13 @@ defineExpose({ hide });
   display: inline-flex;
 }
 .mar-ui-popover {
-  --mar-ui-popup-padding: 12px;
+  padding: 0;
+  --mar-ui-popup-padding: 14px;
+  box-shadow: var(--mar-ui-content-popover-shadow);
 }
 .mar-ui-popover.mar-compact-popover {
   --mar-ui-popup-padding: 0;
-}
-.mar-ui-popover.mar-content-popover {
-  --mar-ui-popup-radius: var(--mar-ui-radius-surface);
-  box-shadow: var(--mar-ui-content-popover-shadow);
-}
-.mar-ui-popover--no-arrow::before {
-  display: none;
+  box-shadow: var(--mar-ui-overlay-shadow);
 }
 .mar-ui-popover[data-closing] {
   pointer-events: none;

@@ -880,7 +880,7 @@ test('File navigation uses rounded selection and the editor fills its surface wi
   await file.click();
   await expect(page.locator('.file-tree-row-shell.selected').first()).toHaveCSS(
     'border-radius',
-    '6px'
+    '8px'
   );
   const preview = page.getByRole('dialog', { name: 'src/main.ts 文件预览', exact: true });
   const editor = preview.locator('.cm-content');
@@ -948,7 +948,7 @@ test('File navigation uses rounded selection and the editor fills its surface wi
         '44px'
       );
       const controls = preview.locator(
-        '.file-preview-desktop-actions .mar-ui-button.mar-ui-button--circle'
+        '.file-preview-desktop-actions .file-toolbar-control:visible'
       );
       expect(await controls.count()).toBeGreaterThan(0);
       for (const button of await controls.all()) {
@@ -956,11 +956,16 @@ test('File navigation uses rounded selection and the editor fills its surface wi
         expect(label).toBeTruthy();
         await button.hover();
         await expect(page.getByRole('tooltip').filter({ hasText: label! })).toBeVisible();
-        await expect(button).toHaveCSS('height', '26px');
-        await expect(button).toHaveCSS('width', '26px');
+        await expect(button).toHaveText(/\S/u);
+        await expect(button).toHaveCSS('height', '30px');
+        await expect(button).toHaveCSS('border-radius', '6px');
+        expect(await button.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+          true
+        );
       }
     } else {
-      await expect(page.locator('.workbench-brand')).toHaveCSS('height', '46px');
+      await expect(page.locator('.workbench-navigation-bar')).toHaveCSS('height', '46px');
+      await expect(page.locator('.workbench-brand')).toHaveCSS('height', '36px');
       await expect(preview.locator('.file-preview-desktop-actions')).toBeHidden();
       await expect(preview.locator('.workspace-file-mobile-actions')).toBeVisible();
     }
@@ -1704,9 +1709,9 @@ test('Ctrl+Shift+F searches Workspace file contents and jumps to matching lines'
   releaseSearch!();
   await expect(searchResult.locator('code mark')).toHaveText('中文内容');
   await searchResult.hover();
-  await expect(searchResult).toHaveCSS('border-radius', '6px');
+  await expect(searchResult).toHaveCSS('border-radius', '8px');
   await searchResult.focus();
-  await expect(searchResult).toHaveCSS('border-radius', '6px');
+  await expect(searchResult).toHaveCSS('border-radius', '8px');
   await searchResult.click();
   const preview = page
     .getByRole('dialog')

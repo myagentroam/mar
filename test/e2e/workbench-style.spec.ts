@@ -2615,7 +2615,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(notice).toHaveAttribute('role', 'status');
       await expect(notice).toContainText('disabled');
       await expect(notice.locator('[data-mar-icon="info"]')).toBeVisible();
-      await expect(notice).toHaveCSS('border-radius', '6px');
+      await expect(notice).toHaveCSS('border-radius', width < 768 ? '8px' : '6px');
       const surface = (await page.locator('.session-layout').boundingBox())!;
       const box = (await notice.boundingBox())!;
       expect(box.x - surface.x).toBeGreaterThanOrEqual(8);
@@ -2807,7 +2807,8 @@ for (const theme of ['daylight', 'dark']) {
       const activeTab = page
         .getByRole('region', { name: 'Workspace tab fixture' })
         .locator('.workspace-tab.active');
-      await expect(activeTab).toHaveCSS('border-radius', '6px');
+      const selectionRadius = width < 768 ? '10px' : '8px';
+      await expect(activeTab).toHaveCSS('border-radius', selectionRadius);
       await expect(activeTab).toHaveCSS('box-shadow', 'none');
       const selected = await activeTab.evaluate(
         (element) => getComputedStyle(element).backgroundColor
@@ -2835,7 +2836,10 @@ for (const theme of ['daylight', 'dark']) {
       expect(indent).toBeCloseTo(16, 0);
       const sessions = page.locator('.session-list');
       await expect(sessions.locator('.mar-session-activity')).toHaveCount(1);
-      await expect(sessions.locator('.session-row.selected')).toHaveCSS('border-radius', '6px');
+      await expect(sessions.locator('.session-row.selected')).toHaveCSS(
+        'border-radius',
+        selectionRadius
+      );
       await expect(sessions.locator('.session-row.selected')).toHaveCSS('box-shadow', 'none');
       const search = page.locator('.session-search-button');
       await search.click();
@@ -2914,7 +2918,10 @@ for (const theme of ['daylight', 'dark']) {
         'aria-selected',
         'true'
       );
-      await expect(terminal.locator('.terminal-tab.active')).toHaveCSS('border-radius', '6px');
+      await expect(terminal.locator('.terminal-tab.active')).toHaveCSS(
+        'border-radius',
+        selectionRadius
+      );
       await expect(terminal.locator('.terminal-tab.active')).toHaveCSS('box-shadow', 'none');
       const terminalSelection = await terminal
         .locator('.terminal-tab.active')
@@ -2937,7 +2944,7 @@ for (const theme of ['daylight', 'dark']) {
         return color;
       });
       await expect(add).toHaveCSS('background-color', hoverBackground);
-      await expect(add).toHaveCSS('border-radius', '6px');
+      await expect(add).toHaveCSS('border-radius', selectionRadius);
       await expect(terminal.locator('.admin-terminal-body')).toBeVisible();
       if (width >= 768) {
         const chrome = await terminal.evaluate((element) => {

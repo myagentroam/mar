@@ -99,7 +99,7 @@ for (const [width, theme] of [
         for (const tab of await list.getByRole('tab').all()) {
           await expect(tab).toHaveCSS('font-size', expectedFontSize);
           await expect(tab).toHaveCSS('border-top-style', 'solid');
-          await expect(tab).toHaveCSS('border-top-left-radius', '6px');
+          await expect(tab).toHaveCSS('border-top-left-radius', width < 768 ? '8px' : '6px');
           await expect(tab).toHaveCSS('border-bottom-left-radius', '0px');
         }
       };

@@ -3282,7 +3282,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(messageAction.locator('svg')).toHaveCSS('width', messageIconSize.width);
       await expect(messageAction.locator('svg')).toHaveCSS('height', messageIconSize.height);
       await expect(messageAction).toHaveCSS('background-color', tokens.utilityHover);
-      await expect(messageAction).toHaveCSS('border-radius', '6px');
+      await expect(messageAction).toHaveCSS('border-radius', width < 768 ? '8px' : '6px');
       await messageAction.locator('..').screenshot({
         path: testInfo.outputPath(`message-action-density-${theme}-${width}.png`)
       });
@@ -3343,7 +3343,7 @@ for (const theme of ['daylight', 'dark']) {
       for (const selector of ['.user-message', '.assistant-message', '.process'])
         await expect(page.locator('.mar-theme-preview').locator(selector)).toHaveCSS(
           'border-radius',
-          '12px'
+          width < 768 ? '16px' : '12px'
         );
       const userMessage = page.locator('.conversation-item.user_message');
       for (const property of ['background-color', 'border-top-color']) {

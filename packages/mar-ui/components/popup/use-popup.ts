@@ -18,7 +18,7 @@ function anchorElement(anchor: PopupAnchor) {
 }
 
 /** Owns placement and outside dismissal for one nonmodal, anchored surface. */
-export function usePopup(onClose: () => void, { arrow = true } = {}) {
+export function usePopup(onClose: () => void, options: { arrow?: boolean } = {}) {
   const open = shallowRef(false);
   let anchor: PopupAnchor | undefined;
   let surface: HTMLElement | undefined;
@@ -39,6 +39,7 @@ export function usePopup(onClose: () => void, { arrow = true } = {}) {
     const rect = anchor.getBoundingClientRect();
     // The entry style is resolved as soon as the popover enters the top layer.
     // Point menus must never slide over the source of a second context click.
+    const arrow = options.arrow ?? true;
     const point = rect.width === 0 || rect.height === 0;
     surface.toggleAttribute('data-point', point);
     surface.toggleAttribute('data-arrow', arrow && !point);

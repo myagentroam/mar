@@ -212,15 +212,21 @@ const MessageBody = () => props.message;
 </template>
 
 <style scoped>
+:global(.mar-message-box > .mar-ui-dialog__footer) {
+  border-block-start: 0;
+  padding-block-start: 6px;
+}
 .mar-message-box__message {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  color: var(--mar-ui-text-secondary);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .mar-message-box__message > div {
   min-width: 0;
+  text-wrap: balance;
 }
 .mar-message-box__message :deep(p:first-child) {
   margin-block-start: 0;

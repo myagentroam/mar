@@ -36,21 +36,9 @@ watch(
 
 <style scoped>
 .mar-tooltip {
-  --mar-ui-popup-padding: 5px 11px;
   --mar-ui-popup-entry-y: 0;
   inline-size: max-content;
   max-inline-size: min(28rem, calc(100vw - 2rem));
-  overflow-wrap: anywhere;
-  white-space: pre-line;
   pointer-events: none;
-  font-size: var(--mar-ui-font-size-meta);
-  line-height: 1.5;
-  border-color: var(--mar-ui-message-border);
-  background: var(--mar-ui-tooltip-surface);
-  box-shadow: var(--mar-ui-tooltip-shadow);
-}
-.mar-tooltip::before {
-  border-color: var(--mar-ui-message-border);
-  background: var(--mar-ui-tooltip-surface);
 }
 </style>

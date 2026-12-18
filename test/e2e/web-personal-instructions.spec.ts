@@ -87,7 +87,7 @@ for (const viewport of [
     await expect(common).toHaveCSS('color', colors.foreground);
     await common.hover();
     await expect(common).toHaveCSS('background-color', colors.selected);
-    await expect(common).toHaveCSS('border-radius', '6px');
+    await expect(common).toHaveCSS('border-radius', viewport.width < 768 ? '10px' : '8px');
     const codex = panel.getByRole('tab', { name: 'Codex', exact: true });
     await codex.hover();
     await expect(codex).toHaveCSS('background-color', colors.hover);

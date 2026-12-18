@@ -626,7 +626,7 @@ for (const [width, theme] of [
     await expect(surface).toHaveCSS('border-top-width', '1px');
     await expect(surface).toHaveCSS(
       'border-top-color',
-      theme === 'daylight' ? 'rgb(185, 202, 223)' : 'rgb(71, 71, 71)'
+      theme === 'daylight' ? 'rgba(0, 0, 0, 0.07)' : 'rgba(255, 255, 255, 0.1)'
     );
     await expect(surface).toHaveCSS('box-shadow', /0px 4px 12px/u);
     const models = menu.getByRole('group', { name: 'Model' });

@@ -1253,7 +1253,7 @@ test('Branding stays on the rail while settings panels switch on the right', asy
     'true'
   );
   await expect(nodeRow).not.toHaveClass(/selected/);
-  await expect(nodeRow).toHaveCSS('border-radius', '6px');
+  await expect(nodeRow).toHaveCSS('border-radius', '8px');
   const nodeActions = nodeRow.locator('.node-tree-actions');
   const nodeActionsButton = nodeRow.getByRole('button', { name: '节点操作' });
   await nodeActionsButton.focus();
