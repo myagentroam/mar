@@ -88,8 +88,8 @@
   font-size: var(--mar-ui-field-icon-size);
   cursor: pointer;
 }
-/* Keep the slot in flow and let keyboard focus reveal it before activation. */
-@media (hover: hover) and (pointer: fine) {
+/* Touch can synthesize hover before click. Keep the target stable on hybrid devices. */
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
   .mar-ui-field-frame:not(:hover, :focus-within) .mar-ui-field-clear {
     opacity: 0;
     pointer-events: none;

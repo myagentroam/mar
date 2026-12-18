@@ -825,7 +825,7 @@ input.mar-ui-select__trigger {
 .mar-ui-select__suffix:has(.mar-ui-select__clear) > .mar-ui-select__icon {
   visibility: hidden;
 }
-@media (hover: hover) and (pointer: fine) {
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
   .mar-ui-select__field:not(:hover, :focus-within)
     .mar-ui-select__suffix:has(.mar-ui-select__clear)
     > .mar-ui-select__icon {

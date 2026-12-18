@@ -300,7 +300,7 @@ function onFocusOut(event: FocusEvent) {
 .mar-ui-field-clear + .mar-ui-cascader__arrow {
   display: none;
 }
-@media (hover: hover) and (pointer: fine) {
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
   .mar-ui-cascader__field:not(:hover, :focus-within) .mar-ui-field-clear + .mar-ui-cascader__arrow {
     display: inline-grid;
   }
