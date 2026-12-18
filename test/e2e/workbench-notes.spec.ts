@@ -230,9 +230,9 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     const entryBounds = (await entry.boundingBox())!;
     const activity = (await mobile.locator('.activity-center-trigger').boundingBox())!;
     expect(entryBounds.width).toBe(36);
-    expect(entryBounds.x).toBeGreaterThan(activity.x + activity.width);
+    expect(activity.x).toBeGreaterThan(entryBounds.x + entryBounds.width);
     expect(entryBounds.y + entryBounds.height / 2).toBeCloseTo(activity.y + activity.height / 2, 0);
-    expect(entryBounds.x + entryBounds.width).toBeLessThanOrEqual(390 - 8);
+    expect(activity.x + activity.width).toBe(390 - 8);
     await mobile.getByRole('button', { name: 'MyAgentRoam menu' }).tap();
     await expect(mobile.getByRole('menuitemradio', { name: 'Admin', exact: true })).toBeVisible();
     await mobile.keyboard.press('Escape');

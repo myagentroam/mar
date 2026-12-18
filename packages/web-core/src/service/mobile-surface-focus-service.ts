@@ -71,7 +71,9 @@ export function createMobileSurfaceFocusService(options: {
       !trigger.matches('input, textarea, :disabled') &&
       !trigger.isContentEditable
         ? trigger
-        : document.querySelector<HTMLElement>('.activity-rail button:not(:disabled)');
+        : document.querySelector<HTMLElement>(
+            '.activity-rail .activity-center-trigger:not(:disabled)'
+          );
     if (target) restoreSurfaceFocus(target, pointerOpened);
     focusedWithin = false;
   }

@@ -354,6 +354,12 @@ function runBlankMenuCommand(command: string): void {
       </a>
     </header>
     <aside class="activity-rail" :aria-label="$t('navigation.main')">
+      <div v-if="$slots.notes" v-show="mobileViewport" class="activity-rail-notes">
+        <!-- Keep one Notes instance across the breakpoint so moving the entry cannot discard drafts. -->
+        <Teleport defer :to="`#${desktopNotesId}`" :disabled="mobileViewport"
+          ><slot name="notes"
+        /></Teleport>
+      </div>
       <nav :aria-label="$t('navigation.main')">
         <WorkbenchActivityCenter
           :service="notificationService"
@@ -415,12 +421,6 @@ function runBlankMenuCommand(command: string): void {
           </span>
         </MarLink>
       </nav>
-      <div v-if="$slots.notes" v-show="mobileViewport" class="activity-rail-notes">
-        <!-- Keep one Notes instance across the breakpoint so moving the entry cannot discard drafts. -->
-        <Teleport defer :to="`#${desktopNotesId}`" :disabled="mobileViewport"
-          ><slot name="notes"
-        /></Teleport>
-      </div>
       <div v-show="!mobileViewport" class="activity-rail-footer">
         <WebPerformanceIndicator
           v-model:mobile-open="mobilePerformanceOpen"

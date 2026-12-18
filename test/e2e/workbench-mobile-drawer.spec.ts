@@ -1209,7 +1209,9 @@ test('Closing a mobile menu does not refocus a background editor', async ({ page
   await page.goBack();
   await expect(drawer).toHaveCount(0);
   await expect(input).not.toBeFocused();
-  await expect(page.locator('.activity-rail button').first()).toBeFocused();
+  await expect(
+    page.getByRole('button', { name: 'Sessions & notifications', exact: true })
+  ).toBeFocused();
 });
 
 test('Mobile image, guarded details, prompt and alert return through only the top layer', async ({

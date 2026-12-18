@@ -1596,12 +1596,19 @@ for (const labels of [
       await expect(notification).toHaveCSS('height', '36px');
       await expect(notification.locator('svg.mar-icon')).toHaveCSS('width', '22px');
       await expect(notification.locator('svg.mar-icon')).toHaveCSS('height', '22px');
-      const [workBounds, notificationBounds] = await Promise.all([
+      const [workBounds, notificationBounds, notesBounds] = await Promise.all([
         work.boundingBox(),
-        notification.boundingBox()
+        notification.boundingBox(),
+        page.locator('.activity-rail-notes button').boundingBox()
       ]);
-      expect(notificationBounds?.y).toBe(workBounds?.y);
-      expect(notificationBounds?.height).toBe(workBounds?.height);
+      if (!workBounds || !notificationBounds || !notesBounds)
+        throw new Error('Missing mobile navigation action');
+      expect(notificationBounds.y).toBe(workBounds.y);
+      expect(notificationBounds.height).toBe(workBounds.height);
+      expect(workBounds.x).toBe(8);
+      expect(notificationBounds.x + notificationBounds.width).toBe(width - 8);
+      expect(notificationBounds.x - (notesBounds.x + notesBounds.width)).toBe(4);
+      expect(notesBounds.x).toBeGreaterThan(workBounds.x + workBounds.width);
       const idleNavigation = page.locator('button.nav-menu-button:not(.active)').first();
       await page.mouse.move(0, 100);
       await expect(notification).toHaveCSS(
@@ -1629,8 +1636,11 @@ for (const labels of [
       await expect(notification).toHaveCSS('border-radius', hoverStyle.radius);
       await expect(notification.locator('svg')).toHaveCSS('transform', 'none');
       await page.mouse.move(0, 100);
+      await work.focus();
       await page.keyboard.press('Tab');
-      await notification.focus();
+      await expect(page.locator('.activity-rail-notes button')).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(notification).toBeFocused();
       await expect(notification).toHaveCSS('outline-style', 'solid');
       await expect(notification).toHaveCSS('outline-width', '2px');
       await expect(notification).toHaveCSS('outline-offset', '-2px');
