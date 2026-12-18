@@ -74,7 +74,9 @@ To inspect the source first, select the filename in **Related files**. Choose **
 
 Follow relative HTML links in this chat, then use **Back**, **Forward** or **Reload** on the toolbar or the right-click menu. Right-click selected text to copy it or an editable field to paste plain text. If the browser blocks clipboard access, use keyboard shortcuts instead.
 
-External sites and network resources are unavailable. If styles or charts are missing, ask the Agent to embed them or use relative paths to files in this chat. Keep the HTML and supporting files within 16 MiB in total, then reload.
+External sites and network resources are unavailable. If styles or charts are missing, ask the Agent to embed them or use relative paths to files in this chat.
+
+The HTML and supporting files must total no more than 16 MiB, counting each file once. The page source and embedded resources have a separate 16 MiB limit. Each use of the same image counts toward that limit. If the preview fails to load, ask the Agent to compress images or reduce repeated references, then select **Reload** on the preview toolbar.
 
 ## Switch environments in a conversation
 

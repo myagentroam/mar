@@ -106,11 +106,15 @@ export function createConversationFileService(options: {
     fileId: string,
     offset = 0,
     limit = 512 * 1024,
-    signal = new AbortController().signal
+    signal = new AbortController().signal,
+    mode: 'range' | 'whole' = 'range'
   ): Promise<ConversationFileReadResult> {
     const { nodeId, conversationId } = options.requireContext();
     const file = await options.downloads.describe({ nodeId, conversationId, fileId }, signal);
     signal.throwIfAborted();
+    // Check the current version, not the projection captured when the tab opened.
+    if (mode === 'whole' && (offset !== 0 || file.size > limit))
+      throw new Error('CONVERSATION_FILE_TOO_LARGE');
     const bytes = await options.downloads.readRange(nodeId, file, offset, limit, signal);
     const nextOffset = offset + bytes.byteLength;
     const eof = nextOffset === file.size;

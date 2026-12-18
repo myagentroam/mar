@@ -3147,6 +3147,42 @@ test('Closing a conversation HTML tab cancels a pending replacement lookup', asy
   await expect(aside.getByRole('tab', { name: /Ready: one.html/ })).toBeVisible();
 });
 
+for (const name of ['shrink.html', 'over.html', 'repeat.html', 'repeat-css.html', 'fits.html'])
+  test('Conversation HTML enforces preview budgets: ' + name, async ({ page }) => {
+    const source = await previewFiles(page);
+    const turn = conversationHistoryTurn('session-1', 'Generate HTML');
+    turn.items.push({
+      ...turn.items[0]!,
+      id: 'limit-html',
+      kind: 'assistant_message',
+      payload: { text: '[Report](/workspace/files/' + name + ')', format: 'markdown', model: null }
+    });
+    await openHostedSend(page, { historyTurns: [turn], previewFiles: source.projections });
+    await page.getByText('Report', { exact: true }).click();
+    const aside = page.locator('#conversation-aside');
+    const frame = aside.frameLocator('iframe').frameLocator('iframe');
+    if (name === 'fits.html') {
+      await expect(frame.getByText('Fits')).toHaveCSS('color', 'rgb(10, 20, 30)');
+      expect(source.reads).toEqual([name, 'fits.css', 'picture.png']);
+      return;
+    }
+    await expect(aside.getByRole('alert')).toContainText('Cannot load the HTML preview');
+    await expect(aside.locator('iframe')).toHaveCount(0);
+    if (name.startsWith('repeat')) {
+      expect(source.reads).toEqual(
+        name === 'repeat.html' ? [name, 'picture.png'] : [name, 'repeat.css', 'picture.png']
+      );
+      return;
+    }
+    const entry = name === 'shrink.html';
+    expect(source.reads).toEqual(entry ? [] : [name]);
+    source.shrink(entry ? name : 'large.png');
+    await aside.getByRole('button', { name: 'Reload', exact: true }).click();
+    if (entry) await expect(frame.getByText('Small again')).toBeVisible();
+    else await expect(frame.locator('img')).toHaveAttribute('src', /^data:image\/png/);
+    expect(source.reads).toEqual(entry ? [name] : [name, name, 'large.png']);
+  });
+
 for (const width of [1280, 800, 390])
   test(`Conversation HTML replaces the single preview at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 });
@@ -3234,6 +3270,7 @@ for (const width of [1280, 800, 390])
     await change.click({ button: 'right' });
     const items = page.getByRole('menuitem');
     await expect(items).toHaveCount(5);
+    await expect(page.locator('.browser-context-menu')).not.toHaveAttribute('data-arrow');
     expect(
       await items
         .locator('svg.mar-icon')

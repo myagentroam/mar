@@ -141,7 +141,7 @@ function loaded(element: HTMLIFrameElement) {
       const box = element.getBoundingClientRect();
       menu.value = {
         contextId: value.contextId,
-        anchor: new DOMRect(box.left + value.x, box.top + value.y, 1, 1),
+        anchor: new DOMRect(box.left + value.x, box.top + value.y),
         text: value.text,
         paste: value.paste === true,
         keyboard: value.keyboard === true
