@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Owns Diff-body selection and preview commands; CodeDiffView owns rendered rows.
 // WorkspacePreviewContextMenu renders commands; Composer retains draft ownership.
+import { useSelectionTouch } from '../../service/selection-touch-service.js';
 import {
   diffNavigationKeys,
   fileKeys,
@@ -77,6 +78,7 @@ const contextMenu = ref<{
   ): Promise<void>;
   close(): void;
 }>();
+const quoteReceiver = computed(() => props.quoteTarget?.capture());
 const quoteAction = ref<() => void>();
 const copiedSelection = ref('');
 const contextMenuOpen = ref(false);
@@ -252,9 +254,9 @@ function selectionIsCurrent(selection: DiffSelectionSnapshot): boolean {
 
 function quoteActionFor(
   selection: DiffSelectionSnapshot,
+  receive: ReturnType<ComposerQuoteTarget['capture']>,
   requireCurrentSelection: boolean
 ): (() => void) | undefined {
-  const receive = props.quoteTarget?.capture();
   if (!receive || !selection.text.trim()) return undefined;
   const oldLines = selection.rows.flatMap(({ oldLine }) =>
     oldLine === undefined ? [] : [oldLine]
@@ -289,20 +291,15 @@ function quoteActionFor(
   };
 }
 
-function prepareContextMenuActions(): DiffSelectionSnapshot | undefined {
-  const selection = captureDiffSelection();
-  copiedSelection.value = selection?.text ?? '';
-  quoteAction.value = selection ? quoteActionFor(selection, false) : undefined;
-  return selection;
-}
-
 function hideQuoteBubble(dismissCurrent = false): void {
   if (dismissCurrent) dismissedSelection = currentQuoteRange() ?? dismissedSelection;
   quoteBubbleVisible.value = false;
   quoteBubbleAnchor.value = undefined;
 }
 
+const touch = useSelectionTouch(() => diffRoot.value?.root, refreshQuoteBubble);
 function refreshQuoteBubble(): void {
+  if (touch.active) return;
   if (contextMenuOpen.value || !diffTextSurfaceReady()) {
     hideQuoteBubble();
     return;
@@ -328,7 +325,7 @@ function refreshQuoteBubble(): void {
     return;
   }
   const snapshot = { ...selection, range };
-  quoteAction.value = quoteActionFor(snapshot, true);
+  quoteAction.value = quoteActionFor(snapshot, quoteReceiver.value, true);
   quoteBubbleAnchor.value = new DOMRect(rect.x, rect.y, rect.width, rect.height);
   quoteBubbleVisible.value = quoteAction.value !== undefined;
 }
@@ -362,6 +359,7 @@ function selectionChanged(): void {
 }
 
 function windowBlurred(): void {
+  touch.cancel();
   if (props.active !== false) hideQuoteBubble(true);
 }
 
@@ -370,6 +368,7 @@ function dismissQuoteBubbleOnScroll(): void {
 }
 
 function invalidateDiffInteraction(): void {
+  touch.cancel();
   interactionEpoch++;
   menuSelection = undefined;
   contextMenuOpen.value = false;
@@ -439,22 +438,29 @@ function openPreviewMenu(event: MouseEvent): void {
     }
     return;
   }
-  hideQuoteBubble(true);
-  copiedSelection.value = '';
-  quoteAction.value = undefined;
-  const selected = prepareContextMenuActions();
-  menuSelection =
-    selected?.range === undefined
-      ? undefined
-      : {
-          epoch: selected.epoch,
-          intentVersion: selectionIntentVersion,
-          range: selected.range
-        };
-  contextMenuOpen.value = true;
-  void menu
-    .openAt({ clientX: event.clientX, clientY: event.clientY }, diffRoot.value?.root ?? origin)
-    .then(() => nextTick(() => restoreDiffMenuSelection(menuSelection, true)));
+  const point = { clientX: event.clientX, clientY: event.clientY };
+  const receive = quoteReceiver.value;
+  touch.open(() => {
+    if (!origin.isConnected || !diffTextSurfaceReady()) return;
+    hideQuoteBubble(true);
+    const selected = captureDiffSelection();
+    copiedSelection.value = selected?.text ?? '';
+    // Check availability, but keep the receiver bound to the original draft.
+    quoteAction.value =
+      selected && quoteReceiver.value ? quoteActionFor(selected, receive, false) : undefined;
+    menuSelection =
+      selected?.range === undefined
+        ? undefined
+        : {
+            epoch: selected.epoch,
+            intentVersion: selectionIntentVersion,
+            range: selected.range
+          };
+    contextMenuOpen.value = true;
+    void menu
+      .openAt(point, diffRoot.value?.root ?? origin)
+      .then(() => nextTick(() => restoreDiffMenuSelection(menuSelection, true)));
+  });
 }
 
 async function focusDiff(index: number): Promise<void> {
@@ -540,7 +546,7 @@ watch(findQuery, () => {
 });
 
 watch(
-  () => props.quoteTarget?.capture(),
+  quoteReceiver,
   (receive) => {
     if (!receive) {
       quoteAction.value = undefined;

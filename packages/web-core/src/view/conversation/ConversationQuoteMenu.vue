@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSelectionTouch } from '../../service/selection-touch-service.js';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
 import {
   MarDropdown,
@@ -73,13 +74,17 @@ const selected = shallowRef<SelectedText>();
 let selectionPointer: number | undefined;
 let dismissedRange: Range | undefined;
 let menuRequest = 0;
+let touchOrigin: SelectedText | undefined;
+const touch = useSelectionTouch(() => props.root, inspectSelection);
 const mobileMenuHistory = createMobileLayerHistoryService({
   isOpen: () => mode.value === 'menu',
   close: dismiss
 });
 
 function dismiss(): void {
+  touch.cancel();
   menuRequest += 1;
+  touchOrigin = undefined;
   dismissedRange = selected.value?.range ?? dismissedRange;
   selected.value = undefined;
   mode.value = undefined;
@@ -132,7 +137,7 @@ function endsInReply(body: HTMLElement, range: Range): boolean {
   return end.previousSibling === body;
 }
 
-function withQuote(value: TimelineSelection): SelectedText {
+function withQuote(value: TimelineSelection, origin?: SelectedText): SelectedText {
   const { root, range, text } = value;
   const start =
     range.startContainer.nodeType === Node.ELEMENT_NODE
@@ -158,8 +163,9 @@ function withQuote(value: TimelineSelection): SelectedText {
     ].some((element) => range.intersectsNode(element))
   )
     return value;
-  const receive = props.target?.capture();
-  if (!receive) return value;
+  // Copy-only selections never acquire a draft. A held menu cannot switch receivers.
+  const receive = origin ? origin.receive : props.target?.capture();
+  if (!receive || (origin && origin.body !== body)) return value;
   return {
     ...value,
     body,
@@ -176,9 +182,16 @@ function withQuote(value: TimelineSelection): SelectedText {
   };
 }
 function inspectSelection(): void {
-  // A focused context menu owns its explicit snapshot; the bubble follows the live selection.
+  // Keep the original receiver even if a handle temporarily crosses a reply boundary.
+  if (touchOrigin && selected.value) {
+    const current = readSelection();
+    if (current && adjustedSelection(selected.value, current)) {
+      selected.value = withQuote(current, touchOrigin);
+      return;
+    }
+  }
   if (mode.value === 'menu' && menuActions.value?.contains(document.activeElement)) return;
-  if (selectionPointer !== undefined) {
+  if (touch.active || selectionPointer !== undefined) {
     // Re-selecting the same text is allowed after an actual selection change during the drag.
     if (dismissedRange) {
       const selection = window.getSelection();
@@ -217,42 +230,45 @@ function inspectSelection(): void {
   bubbleAnchor.value = value.range.getClientRects()[0] ?? value.range.getBoundingClientRect();
   mode.value = 'bubble';
 }
-function quote(): void {
-  const value = selected.value;
-  const selection = readSelection();
-  const current = selection && withQuote(selection);
-  const followSelection = mode.value === 'bubble';
-  dismiss();
-  // Handle adjustments can precede selectionchange. Only the bubble follows the live
-  // selection within the same reply; the menu and draft receiver stay bound to their snapshot.
-  if (
-    value &&
-    value.quote &&
-    value.receive &&
-    current &&
-    current.quote &&
-    value.root === current.root &&
-    value.body === current.body &&
-    current.quote.messageId === value.quote.messageId &&
-    (followSelection ||
-      (sameRange(current.range, value.range) && current.quote.text === value.quote.text))
-  ) {
-    dismissedRange = current.range;
-    value.receive(current.quote);
-  }
+// Ignore unrelated replacements; native handle edits overlap the preceding range.
+function adjustedSelection(previous: TimelineSelection, current: TimelineSelection): boolean {
+  const { range } = previous;
+  return (
+    !range.collapsed &&
+    !sameRange(range, current.range) &&
+    range.compareBoundaryPoints(Range.START_TO_END, current.range) > 0 &&
+    range.compareBoundaryPoints(Range.END_TO_START, current.range) < 0
+  );
 }
-function copy(): void {
+
+function runAction(command: string): void {
   const value = selected.value;
   const current = readSelection();
+  // The final handle movement can precede selectionchange. Recheck it at activation.
+  const follow =
+    mode.value === 'bubble' ||
+    (touchOrigin && value && current && adjustedSelection(value, current));
   dismiss();
   if (
-    value &&
-    current &&
-    value.root === current.root &&
-    value.text === current.text &&
-    sameRange(current.range, value.range)
+    !value ||
+    !current ||
+    value.root !== current.root ||
+    (!follow && (!sameRange(current.range, value.range) || current.text !== value.text))
   )
+    return;
+  dismissedRange = current.range;
+  if (command === 'copy') {
     emit('copy', current.text);
+    return;
+  }
+  const next = withQuote(current, value);
+  if (
+    value.quote &&
+    next.quote &&
+    value.body === next.body &&
+    value.quote.messageId === next.quote.messageId
+  )
+    value.receive?.(next.quote);
 }
 
 function restoreSelection(value: SelectedText): void {
@@ -318,8 +334,18 @@ function contextMenu(event: MouseEvent): void {
   if (!value) return dismissMenuIfOpen();
   if (!preventNativeContextMenu(event)) return dismissMenuIfOpen();
   event.stopPropagation();
-  // The captured selection identifies the text, not the anchor; its start may be offscreen.
-  void openMenu(withQuote(value), { x: event.clientX, y: event.clientY });
+  // Bind the draft now. Only the selected text can change while the touch is held.
+  const origin = withQuote(value);
+  const point = { x: event.clientX, y: event.clientY };
+  const held = touch.active;
+  const fromTouch = held || ('pointerType' in event && event.pointerType === 'touch');
+  touch.open(() => {
+    const current = held ? readSelection() : origin;
+    if (!current || current.root !== origin.root) return;
+    const snapshot = held ? withQuote(current, origin) : origin;
+    touchOrigin = fromTouch ? snapshot : undefined;
+    void openMenu(snapshot, point);
+  });
 }
 function pointerDown(event: PointerEvent): void {
   if (event.button !== 0 || !(event.target instanceof Node)) return;
@@ -403,7 +429,7 @@ onBeforeUnmount(() => {
       :inert="mode !== 'bubble'"
       @pointerdown.prevent
     >
-      <MarButton text icon="quote" @click="quote">
+      <MarButton text icon="quote" @click="runAction('quote')">
         {{ translate('composer.quote') }}
       </MarButton>
     </div>
@@ -413,7 +439,7 @@ onBeforeUnmount(() => {
     ref="menu"
     virtual-triggering
     trigger="contextmenu"
-    @command="(command: string) => (command === 'copy' ? copy() : quote())"
+    @command="runAction"
     @visible-change="
       (visible: boolean) => {
         if (!visible && mode === 'menu') dismiss();
