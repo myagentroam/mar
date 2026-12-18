@@ -298,6 +298,7 @@ const app = createApp({
       new URLSearchParams(location.search).has('hosted')
         ? h(ConversationMessageComposer, {
             workspace: conversationWorkspace,
+            connected: true,
             mobileViewport: mobile,
             readonly: false,
             readonlyReason: ''

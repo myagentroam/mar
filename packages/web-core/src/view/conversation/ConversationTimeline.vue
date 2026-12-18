@@ -1910,7 +1910,7 @@ function stepDuration(item: ConversationItem): string | undefined {
   /* Cap the shared reading column once; non-user rows stretch within their own level. */
   grid-template-columns: minmax(0, 1fr);
   inline-size: 100%;
-  max-inline-size: 900px;
+  max-inline-size: var(--mar-conversation-column-max);
   margin-inline: auto;
   min-width: 0;
   gap: 0;

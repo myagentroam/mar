@@ -16,6 +16,7 @@ import {
 } from 'vue';
 
 const dragging = ref(false);
+const scrollbarGutter = ref(0);
 
 const props = defineProps<{
   readonly contextKey?: string | undefined;
@@ -247,6 +248,9 @@ function releaseScrollbar() {
   window.removeEventListener('pointercancel', releaseScrollbar, true);
   window.removeEventListener('blur', releaseScrollbar);
 }
+function scrollbarWidthOf(viewport: HTMLElement): number {
+  return viewport.offsetWidth - viewport.clientWidth - viewport.clientLeft;
+}
 function onScrollPointerdown(event: PointerEvent): void {
   if (dragging.value) releaseScrollbar();
   scrollbarPointerY = undefined;
@@ -261,7 +265,7 @@ function onScrollPointerdown(event: PointerEvent): void {
     event.target !== current
   )
     return;
-  const scrollbarWidth = current.offsetWidth - current.clientWidth - current.clientLeft;
+  const scrollbarWidth = scrollbarWidthOf(current);
   const right = current.getBoundingClientRect().right;
   if (scrollbarWidth <= 0) {
     // Overlay scrollbars have no gutter; a click alone must not pause following.
@@ -426,6 +430,7 @@ onMounted(() => {
   scheduleInitialHistoryCheck();
   if (content.value && typeof ResizeObserver !== 'undefined') {
     contentObserver = new ResizeObserver(() => {
+      if (element.value) scrollbarGutter.value = scrollbarWidthOf(element.value);
       onScroll();
       scheduleInitialHistoryCheck();
     });
@@ -456,6 +461,7 @@ onBeforeUnmount(() => {
     <div
       ref="element"
       class="conversation-scroll"
+      :style="{ '--conversation-scrollbar': `${scrollbarGutter}px` }"
       :class="{ 'shows-focus-outline': showFocusOutline }"
       tabindex="0"
       @focus="onScrollFocus"
@@ -663,7 +669,9 @@ onBeforeUnmount(() => {
 @media (min-width: 768px) {
   .conversation-scroll {
     /* A narrow pane on a wide screen needs the same gutters as any other pane of its size. */
-    padding-inline: clamp(0.8rem, 4%, 2.5rem);
+    /* Classic scrollbars consume part of the end gutter; overlay scrollbars consume none. */
+    padding-inline: var(--mar-conversation-gutter)
+      max(0px, calc(var(--mar-conversation-gutter) - var(--conversation-scrollbar)));
     overscroll-behavior: contain;
   }
 }

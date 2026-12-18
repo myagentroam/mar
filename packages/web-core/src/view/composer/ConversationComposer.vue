@@ -368,6 +368,14 @@ const emit = defineEmits<{
 
 <style scoped>
 @media (min-width: 768px) {
+  /* Keep the full-width canvas while aligning the editor, status and pickers with the timeline. */
+  :global(.conversation-scroll-region:not(.is-empty) + .composer-host > .composer) {
+    --composer-padding-inline: max(
+      var(--mar-conversation-gutter),
+      (100% - var(--mar-conversation-column-max)) / 2
+    );
+  }
+
   :global(.conversation-scroll-region.is-empty + .composer-host) {
     box-sizing: border-box;
     width: min(calc(100% - 2rem), 45rem);
