@@ -1,4 +1,3 @@
-import { createSocket } from 'node:dgram';
 import { isIP } from 'node:net';
 import {
   type DirectFileOpen,
@@ -26,10 +25,6 @@ import {
   DirectDesktopService,
   type DirectDesktopOptions
 } from '../remote-desktop/direct-desktop-service.js';
-import {
-  IceUdpMuxListener as NativeIceUdpMuxListener,
-  type IceUdpMuxListener
-} from 'node-datachannel';
 import { RTCPeerConnection } from 'node-datachannel/polyfill';
 
 interface DownloadSource {
@@ -47,8 +42,6 @@ export interface DirectTransferServiceOptions {
   readonly leaseGraceMs?: number;
   readonly leaseCheckMs?: number;
   readonly udpPortRange?: () => { readonly begin: number; readonly end: number };
-  readonly createIceUdpMuxListener?: (port: number) => IceUdpMuxListener;
-  readonly probeUdp4Port?: (port: number) => Promise<void>;
   readonly terminalManager?: TerminalManager;
   readonly sendTerminalReady?: (directSessionId: string, phase?: 'ATTACHED') => void;
   readonly desktop?: Omit<DirectDesktopOptions, 'peer' | 'now' | 'nodeGeneration'>;
@@ -65,7 +58,8 @@ export interface DirectTransferServiceOptions {
 }
 
 interface NodeRtcConfiguration extends RTCConfiguration {
-  readonly enableIceUdpMux: true;
+  readonly enableIceUdpMux: false;
+  readonly bindAddress?: string;
   readonly portRangeBegin: number;
   readonly portRangeEnd: number;
 }
@@ -112,7 +106,6 @@ export class DirectTransferService {
   private readonly transfers = new Map<string, ActiveTransfer>();
   private readonly now: () => number;
   private readonly createPeerConnection: (configuration: NodeRtcConfiguration) => RTCPeerConnection;
-  private readonly iceUdpMuxListener: IceUdpMuxListener;
   private readonly peerConfiguration: NodeRtcConfiguration;
   private readonly leaseGraceMs: number;
   private readonly leaseCheckMs: number;
@@ -121,35 +114,22 @@ export class DirectTransferService {
   private disposed = false;
 
   static async create(options: DirectTransferServiceOptions): Promise<DirectTransferService> {
-    const range = options.udpPortRange?.() ?? { begin: 49_152, end: 49_215 };
-    const createIceUdpMuxListener =
-      options.createIceUdpMuxListener ??
-      ((port) =>
-        new NativeIceUdpMuxListener(
-          port,
-          process.platform === 'win32' && process.env['MAR_QUICK_START_OWNER'] === '1'
-            ? '0.0.0.0'
-            : undefined
-        ));
-    // Windows can accept an IPv6 mux bind while another IPv4 endpoint owns the port.
-    const probe =
-      options.probeUdp4Port ?? (process.platform === 'win32' ? probeUdp4Port : undefined);
-    const listener = await bindIceUdpMuxListener(range, createIceUdpMuxListener, probe);
-    return new DirectTransferService(options, listener);
+    return new DirectTransferService(options);
   }
 
-  private constructor(
-    private readonly options: DirectTransferServiceOptions,
-    iceUdpMuxListener: IceUdpMuxListener
-  ) {
+  private constructor(private readonly options: DirectTransferServiceOptions) {
     this.now = options.now ?? Date.now;
-    this.iceUdpMuxListener = iceUdpMuxListener;
-    const udpPort = this.iceUdpMuxListener.port();
+    const range = options.udpPortRange?.() ?? { begin: 49_152, end: 49_215 };
+    // Each peer binds its own socket during ICE gathering. Do not pre-bind or share a
+    // listener across browsers: one peer failing to bind must not disable the Node.
     this.peerConfiguration = {
       iceServers: [],
-      enableIceUdpMux: true,
-      portRangeBegin: udpPort,
-      portRangeEnd: udpPort
+      enableIceUdpMux: false,
+      portRangeBegin: range.begin,
+      portRangeEnd: range.end,
+      ...(process.platform === 'win32' && process.env['MAR_QUICK_START_OWNER'] === '1'
+        ? { bindAddress: '0.0.0.0' }
+        : {})
     };
     this.createPeerConnection =
       options.createPeerConnection ??
@@ -197,6 +177,7 @@ export class DirectTransferService {
   }
 
   handle(value: unknown): boolean {
+    if (this.disposed) return false;
     const parsed = directNodeCommandSchema.safeParse(value);
     if (!parsed.success) return false;
     void this.dispatch(parsed.data).catch((error: unknown) => {
@@ -252,7 +233,6 @@ export class DirectTransferService {
     this.desktopDirect?.dispose();
     this.close();
     this.terminalDirect?.dispose();
-    this.iceUdpMuxListener.stop();
   }
 
   /** Stop transport admission immediately, then join Remote-owned native cleanup. */
@@ -298,7 +278,12 @@ export class DirectTransferService {
       throw new Error('DIRECT_TRANSFER_SESSION_CONFLICT');
     if (this.transports.size >= MAX_ACTIVE_TRANSPORTS)
       throw new Error('DIRECT_SESSION_LIMIT_REACHED');
-    const peer = this.createPeerConnection(this.peerConfiguration);
+    let peer: RTCPeerConnection;
+    try {
+      peer = this.createPeerConnection(this.peerConfiguration);
+    } catch (cause) {
+      throw new Error('DIRECT_CONNECTION_FAILED', { cause });
+    }
     const transport: ActiveTransport = {
       command,
       peer,
@@ -430,13 +415,19 @@ export class DirectTransferService {
       return;
     }
     if (!hostOnlySdp(signal.sdp)) throw new Error('DIRECT_TRANSFER_CANDIDATE_REJECTED');
-    await transport.peer.setRemoteDescription({
-      type: signal.kind === 'OFFER' ? 'offer' : 'answer',
-      sdp: signal.sdp
-    });
-    if (signal.kind !== 'OFFER') return;
-    const answer = await transport.peer.createAnswer();
-    await transport.peer.setLocalDescription(answer);
+    // The native answerer may bind during either description step. A full pool is
+    // a connection failure, not a reason to disable Direct for future transports.
+    try {
+      await transport.peer.setRemoteDescription({
+        type: signal.kind === 'OFFER' ? 'offer' : 'answer',
+        sdp: signal.sdp
+      });
+      if (signal.kind !== 'OFFER') return;
+      const answer = await transport.peer.createAnswer();
+      await transport.peer.setLocalDescription(answer);
+    } catch (cause) {
+      throw new Error('DIRECT_CONNECTION_FAILED', { cause });
+    }
     const localSdp = transport.peer.localDescription?.sdp;
     const sdp = filterIceCandidates(localSdp, transport.sentCandidateKeys).sdp;
     const localFingerprint = fingerprint(localSdp);
@@ -676,31 +667,6 @@ function transferredSize(descriptor: DirectTransferDescriptor): number {
   return descriptor.direction === 'DOWNLOAD' && descriptor.range !== undefined
     ? descriptor.range.length
     : descriptor.size;
-}
-
-async function bindIceUdpMuxListener(
-  range: { readonly begin: number; readonly end: number },
-  create: (port: number) => IceUdpMuxListener,
-  probe?: (port: number) => Promise<void>
-): Promise<IceUdpMuxListener> {
-  let lastError: unknown;
-  for (let port = range.begin; port <= range.end; port += 1) {
-    try {
-      if (probe !== undefined) await probe(port);
-      return create(port);
-    } catch (error: unknown) {
-      lastError = error;
-    }
-  }
-  throw new Error('DIRECT_UDP_PORT_UNAVAILABLE', { cause: lastError });
-}
-
-export function probeUdp4Port(port: number): Promise<void> {
-  const socket = createSocket({ type: 'udp4', reuseAddr: false });
-  return new Promise((resolve, reject) => {
-    socket.once('error', (error) => socket.close(() => reject(error)));
-    socket.bind({ port, address: '0.0.0.0', exclusive: true }, () => socket.close(() => resolve()));
-  });
 }
 
 export function loopbackHostCandidate(candidate: string): string | undefined {

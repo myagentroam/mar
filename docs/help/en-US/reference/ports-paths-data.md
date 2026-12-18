@@ -1,6 +1,6 @@
 ---
 title: Ports, Paths, and Data
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-18
 ---
 
 # Ports, Paths, and Data
@@ -21,4 +21,4 @@ Node data includes its SQLite database. External Agent credentials and native hi
 
 Check paths and permissions as the Node service account. Linux systemd, Windows Task Scheduler, and macOS launchd may use a different home directory or `PATH` from your interactive shell, so an Agent or its history may not be available.
 
-Node direct connections use UDP `49152-49215` by default. To change the range, set both `directTransfer.udpPortRangeBegin` and `directTransfer.udpPortRangeEnd` in the private Node JSON. Use ports in `1024..65535` and a range of no more than 256 ports. Each Node process selects one port for its connections. Multiple Nodes can share the default pool or use non-overlapping ranges; set both values to the same port to fix the port. Restart Node and restrict the host firewall to the browser's actual LAN sources. Do not expose these ports publicly.
+Node direct connections use UDP `49152-49215` by default. To change the range, set both `directTransfer.udpPortRangeBegin` and `directTransfer.udpPortRangeEnd` in the private Node JSON. Use ports in `1024..65535` and a range of no more than 256 ports. Each direct connection occupies one port until it closes. New connections can use the Server relay when all ports are busy. Multiple Nodes can share the default pool or use non-overlapping ranges; setting both values to the same port allows only one direct connection at a time. Restart Node and restrict the host firewall to the browser's actual LAN sources. Do not expose these ports publicly.

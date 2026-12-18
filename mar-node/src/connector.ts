@@ -2728,43 +2728,33 @@ export class NodeConnector {
     }
   }
 
-  private async createDirectTransferService(): Promise<DirectTransferService | undefined> {
+  private createDirectTransferService(): Promise<DirectTransferService> {
     const nodeGeneration = this.nodeGeneration;
-    try {
-      return await DirectTransferService.create({
-        nodeGeneration: () => nodeGeneration,
-        send: (type, payload) => this.send(type, payload),
-        acceptBrowserFile: (kind, grant, binding, signal) =>
-          this.browserService?.consumeFileStream(kind, grant, { binding, signal }),
-        acceptBrowserPicture: (grant, route) =>
-          this.browserService?.consumePictureStream(grant, route),
-        desktop: {
-          registry: this.desktopAttachmentRegistry,
-          isCurrent: (command) => this.isCurrentDesktop(command, nodeGeneration),
-          createAttachment: (command, stream, callbacks) =>
-            this.createDesktopAttachment(command, stream, callbacks, nodeGeneration),
-          emit: (event) => this.emitDesktopEvent(event, nodeGeneration)
-        },
-        terminalManager: this.terminalManager,
-        sendTerminalReady: (directSessionId, phase) =>
-          this.send('terminal.direct.ready', { directSessionId, ...(phase ? { phase } : {}) }),
-        udpPortRange: () => directTransferUdpPortRange(this.config),
-        openUpload: (descriptor) => this.workspaceWorkbenchService.openFileUpload(descriptor),
-        openDownload: async (descriptor) => {
-          if (this.workspaceWorkbenchService === undefined)
-            throw new Error('DIRECT_RESOURCE_UNAVAILABLE');
-          return this.workspaceWorkbenchService.directDownload(descriptor);
-        }
-      });
-    } catch (error: unknown) {
-      if (!(error instanceof Error) || error.message !== 'DIRECT_UDP_PORT_UNAVAILABLE') throw error;
-      const range = directTransferUdpPortRange(this.config);
-      nodeLog('direct-transfer.udp-unavailable', {
-        portRangeBegin: range.begin,
-        portRangeEnd: range.end
-      });
-      return undefined;
-    }
+    return DirectTransferService.create({
+      nodeGeneration: () => nodeGeneration,
+      send: (type, payload) => this.send(type, payload),
+      acceptBrowserFile: (kind, grant, binding, signal) =>
+        this.browserService?.consumeFileStream(kind, grant, { binding, signal }),
+      acceptBrowserPicture: (grant, route) =>
+        this.browserService?.consumePictureStream(grant, route),
+      desktop: {
+        registry: this.desktopAttachmentRegistry,
+        isCurrent: (command) => this.isCurrentDesktop(command, nodeGeneration),
+        createAttachment: (command, stream, callbacks) =>
+          this.createDesktopAttachment(command, stream, callbacks, nodeGeneration),
+        emit: (event) => this.emitDesktopEvent(event, nodeGeneration)
+      },
+      terminalManager: this.terminalManager,
+      sendTerminalReady: (directSessionId, phase) =>
+        this.send('terminal.direct.ready', { directSessionId, ...(phase ? { phase } : {}) }),
+      udpPortRange: () => directTransferUdpPortRange(this.config),
+      openUpload: (descriptor) => this.workspaceWorkbenchService.openFileUpload(descriptor),
+      openDownload: async (descriptor) => {
+        if (this.workspaceWorkbenchService === undefined)
+          throw new Error('DIRECT_RESOURCE_UNAVAILABLE');
+        return this.workspaceWorkbenchService.directDownload(descriptor);
+      }
+    });
   }
 
   /** Owns both path adapters; a real runtime and capability must independently permit admission. */
@@ -2887,8 +2877,8 @@ export class NodeConnector {
     this.send('direct.error', {
       type: 'direct.error',
       directSessionId: parsed.data.directSessionId,
-      code: 'DIRECT_UDP_PORT_UNAVAILABLE',
-      message: 'The configured direct-transfer UDP port range is unavailable.'
+      code: 'DIRECT_TRANSFER_CONTROL_UNAVAILABLE',
+      message: 'The direct transfer service is unavailable.'
     });
     return true;
   }

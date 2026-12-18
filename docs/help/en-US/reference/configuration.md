@@ -1,6 +1,6 @@
 ---
 title: Configuration Reference
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-18
 ---
 
 # Configuration Reference
@@ -35,7 +35,7 @@ Node private configuration includes the Server URL, first-registration token or 
 
 Under **System Configuration > HTML preview origin**, an administrator can set an HTTP or HTTPS origin on a different hostname, such as `https://preview.example.com`. Set the Console's `MAR_PUBLIC_ORIGIN` first, then configure DNS, TLS when using HTTPS, and a reverse proxy that forwards only the same Server's preview resource routes. Changing the port alone does not isolate cookies. An empty setting uses the Console origin: HTML/JS then runs with the signed-in account's permissions, without workbench isolation. Even on a separate origin, HTML scripts can read accessible files throughout the Workspace and send their contents to external sites. Preview only trusted files.
 
-Authorized ordinary Workspace file, Git, and terminal direct connections share the UDP port pool `49152-49215` by default. At startup, each Node process obtains one free port from its configured range and uses ICE UDP Mux so every Probe, file-transfer, and terminal connection in that process reuses the same port. Override the pool with both `directTransfer.udpPortRangeBegin` and `directTransfer.udpPortRangeEnd`; values must be within `1024..65535`, ordered, and span no more than 256 ports. Set both values to the same port for a fixed single-port deployment, or assign non-overlapping ports or ranges when multiple Nodes require isolation. Permit the configured range only from the actual browser LAN. Exhausted or blocked ranges do not prevent Node connectivity; supported file and terminal operations can use Server relay, while an interrupted operation may need retrying.
+Authorized ordinary Workspace file, Git, and terminal direct connections share the UDP port pool `49152-49215` by default. Each direct connection occupies a separate port until it closes. Workspaces on the same Node share a connection within a workbench page. Separate browser tabs connect independently. Nodes on the same host can share the pool or use non-overlapping ranges. Override the pool with both `directTransfer.udpPortRangeBegin` and `directTransfer.udpPortRangeEnd`; values must be within `1024..65535`, ordered, and span no more than 256 ports. Setting both values to the same port allows only one direct connection at a time. For concurrent connections, expand the range and update the firewall rules. Permit the configured range only from the actual browser LAN. Exhausted or blocked ranges do not prevent Node connectivity; supported file and terminal operations can use Server relay, while an interrupted operation may need retrying.
 
 On a supported online Linux Node, a system administrator can enable conversation hosting with Bubblewrap from Node details. The Node writes `conversationHosting.enabled` to its private configuration and initializes hosting immediately. Existing directory and retention settings are preserved; when absent, the Node uses `hosted-conversations` and `60` days. `conversationHosting.storeDirectory` must be a non-empty relative directory inside `dataDirectory`; absolute paths, `.` and `..` segments, and paths that escape the private data directory are rejected. `conversationHosting.inactiveRetentionDays` accepts `1` through `365`.
 

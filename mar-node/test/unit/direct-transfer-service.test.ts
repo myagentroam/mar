@@ -8,11 +8,10 @@ import {
   encodeNodeStreamFrame,
   type NodeStreamFrame
 } from '@myagentroam/protocol/node-stream-wire';
-import type { RTCPeerConnection as NodeRTCPeerConnection } from 'node-datachannel/polyfill';
+import { RTCPeerConnection as NodeRTCPeerConnection } from 'node-datachannel/polyfill';
 import {
   DirectTransferService,
   loopbackHostCandidate,
-  probeUdp4Port,
   type DirectTransferServiceOptions
 } from '../../src/connection/direct-transfer-service.js';
 import { createSocket } from 'node:dgram';
@@ -29,13 +28,6 @@ const fileTicketKey = Buffer.alloc(32, 7).toString('base64url');
 const otherFileTicketKey = Buffer.alloc(32, 9).toString('base64url');
 const fileTicketExpiresAt = 10_000;
 const transferExpiresAt = 900;
-const createIceUdpMuxListener = (port: number) => ({
-  port: () => port,
-  address: () => '0.0.0.0',
-  stop: vi.fn(),
-  onUnhandledStunRequest: vi.fn()
-});
-
 class FakeDataChannel extends EventTarget {
   label = 'mar-file-transfer';
   binaryType: BinaryType = 'arraybuffer';
@@ -126,18 +118,29 @@ async function createFixture(overrides: Partial<DirectTransferServiceOptions> = 
   const peer = new FakePeerConnection();
   const events: unknown[] = [];
   let now = 100;
-  const stop = vi.fn();
   const service = await DirectTransferService.create({
     nodeGeneration: () => 'generation-1',
     send: (_type, event) => events.push(event),
     now: () => now,
     leaseGraceMs: 100,
     leaseCheckMs: 5,
-    createIceUdpMuxListener: (port) => ({ ...createIceUdpMuxListener(port), stop }),
     createPeerConnection: () => peer as unknown as NodeRTCPeerConnection,
     ...overrides
   });
-  return { service, peer, events, stop, setNow: (value: number) => (now = value) };
+  return { service, peer, events, setNow: (value: number) => (now = value) };
+}
+
+function prepareCommand(id: string) {
+  return {
+    type: 'direct.prepare',
+    directSessionId: id,
+    workbenchConnectionId: `connection-${id}`,
+    nodeGeneration: 'generation-1',
+    purpose: 'TRANSPORT',
+    expiresAt: Date.now() + 60_000,
+    fileTicketKey,
+    userAuthorization: {}
+  };
 }
 
 async function prepareTransport(f: Awaited<ReturnType<typeof createFixture>>) {
@@ -366,7 +369,7 @@ describe('Node direct transfer service', () => {
       const pending = f.service.suspendDesktop(AbortSignal.timeout(5_000));
       expect(close).toHaveBeenCalledOnce();
       expect(f.peer.connectionState).toBe('connected');
-      expect(f.stop).not.toHaveBeenCalled();
+      expect(f.peer.channels[0]!.readyState).toBe('open');
       expect(f.service.resumeDesktop()).toBe(false);
       f.service.handleDesktop({ ...prepare, attachmentId: 'attachment-2' });
       expect(f.peer.channels).toHaveLength(1);
@@ -786,154 +789,148 @@ describe('Node direct transfer service', () => {
     }
   );
 
-  it('skips IPv4-occupied ports even when the native UDP mux would accept them', async () => {
-    const create = vi.fn(createIceUdpMuxListener);
-    const probe = vi.fn(async (port: number) => {
-      if (port === 50_000) throw new Error('IPv4 port already occupied');
-    });
-    const service = await DirectTransferService.create({
-      nodeGeneration: () => 'generation-1',
-      send: () => undefined,
-      udpPortRange: () => ({ begin: 50_000, end: 50_001 }),
-      createIceUdpMuxListener: create,
-      probeUdp4Port: probe
-    });
-    try {
-      expect(create.mock.calls.map(([port]) => port)).toEqual([50_001]);
-      expect(probe.mock.calls.map(([port]) => port)).toEqual([50_000, 50_001]);
-    } finally {
-      service.dispose();
-    }
-  });
-
-  it('rejects an occupied IPv4 socket and releases a successful probe before creating the mux', async () => {
-    const occupied = createSocket('udp4');
-    await new Promise<void>((resolve, reject) => {
-      occupied.once('error', reject);
-      occupied.bind(0, '0.0.0.0', resolve);
-    });
-    const port = occupied.address().port;
-    const create = vi.fn(createIceUdpMuxListener);
-    const options = {
-      nodeGeneration: () => 'generation-1',
-      send: () => undefined,
-      udpPortRange: () => ({ begin: port, end: port }),
-      createIceUdpMuxListener: create,
-      probeUdp4Port
-    };
-    try {
-      await expect(DirectTransferService.create(options)).rejects.toMatchObject({
-        message: 'DIRECT_UDP_PORT_UNAVAILABLE'
-      });
-      expect(create).not.toHaveBeenCalled();
-    } finally {
-      await new Promise<void>((resolve) => occupied.close(() => resolve()));
-    }
-    const service = await DirectTransferService.create(options);
-    try {
-      expect(create).toHaveBeenCalledExactlyOnceWith(port);
-      await expect(probeUdp4Port(port)).resolves.toBeUndefined();
-    } finally {
-      service.dispose();
-    }
-  });
-
-  it('tries the next port when the native mux rejects a port after its IPv4 probe', async () => {
-    const probe = vi.fn(async () => undefined);
-    const create = vi.fn((port: number) => {
-      if (port === 50_000) throw new Error('Native port already occupied');
-      return createIceUdpMuxListener(port);
-    });
-    const service = await DirectTransferService.create({
-      nodeGeneration: () => 'generation-1',
-      send: () => undefined,
-      udpPortRange: () => ({ begin: 50_000, end: 50_001 }),
-      createIceUdpMuxListener: create,
-      probeUdp4Port: probe
-    });
-    try {
-      expect(probe.mock.calls).toHaveLength(2);
-      expect(create.mock.calls.map(([port]) => port)).toEqual([50_000, 50_001]);
-    } finally {
-      service.dispose();
-    }
-  });
-
-  it.each(['IPv4 probe', 'native mux'])(
-    'reports UDP pool exhaustion from the %s',
-    async (failure) => {
-      const unavailable = new Error('Port unavailable');
-      const probe = vi.fn(async () => {
-        if (failure === 'IPv4 probe') throw unavailable;
-      });
-      const create = vi.fn(() => {
-        throw unavailable;
-      });
-      await expect(
-        DirectTransferService.create({
-          nodeGeneration: () => 'generation-1',
-          send: () => undefined,
-          udpPortRange: () => ({ begin: 50_000, end: 50_001 }),
-          createIceUdpMuxListener: create,
-          probeUdp4Port: probe
-        })
-      ).rejects.toMatchObject({ message: 'DIRECT_UDP_PORT_UNAVAILABLE', cause: unavailable });
-      expect(probe).toHaveBeenCalledTimes(2);
-      expect(create).toHaveBeenCalledTimes(failure === 'IPv4 probe' ? 0 : 2);
-    }
-  );
-
-  it('waits for an IPv4 probe before creating the native mux', async () => {
-    let finishProbe!: () => void;
-    const pendingProbe = new Promise<void>((resolve) => (finishProbe = resolve));
-    const create = vi.fn(createIceUdpMuxListener);
-    const pending = DirectTransferService.create({
-      nodeGeneration: () => 'generation-1',
-      send: () => undefined,
-      udpPortRange: () => ({ begin: 50_000, end: 50_000 }),
-      createIceUdpMuxListener: create,
-      probeUdp4Port: () => pendingProbe
-    });
-    expect(create).not.toHaveBeenCalled();
-    finishProbe();
-    const service = await pending;
-    expect(create).toHaveBeenCalledOnce();
-    service.dispose();
-  });
-
-  it('keeps one UDP mux listener while separate transports reuse its fixed port', async () => {
+  it('gives each transport the entire configured ICE range without sharing a socket', async () => {
+    const peers: FakePeerConnection[] = [];
     const configurations: unknown[] = [];
-    const stop = vi.fn();
     const service = await DirectTransferService.create({
       nodeGeneration: () => 'generation-1',
       send: () => undefined,
       udpPortRange: () => ({ begin: 50_000, end: 50_031 }),
-      createIceUdpMuxListener: (port) => ({ ...createIceUdpMuxListener(port), stop }),
       createPeerConnection: (configuration) => {
         configurations.push(configuration);
-        return new FakePeerConnection() as unknown as NodeRTCPeerConnection;
+        const peer = new FakePeerConnection();
+        peers.push(peer);
+        return peer as unknown as NodeRTCPeerConnection;
       }
     });
-    for (const id of ['transport-0001', 'transport-0002'])
-      service.handle({
-        type: 'direct.prepare',
-        directSessionId: id,
-        workbenchConnectionId: `connection-${id}`,
-        nodeGeneration: 'generation-1',
-        purpose: 'TRANSPORT',
-        expiresAt: Date.now() + 60_000,
-        fileTicketKey,
-        userAuthorization: {}
-      });
-    expect(configurations).toHaveLength(2);
-    expect(configurations[0]).toEqual(
-      expect.objectContaining({ portRangeBegin: 50_000, portRangeEnd: 50_000 })
+    try {
+      expect(peers).toHaveLength(0);
+      for (const id of ['transport-0001', 'transport-0002']) service.handle(prepareCommand(id));
+      expect(configurations).toEqual(
+        Array(2).fill(
+          expect.objectContaining({
+            enableIceUdpMux: false,
+            portRangeBegin: 50_000,
+            portRangeEnd: 50_031
+          })
+        )
+      );
+      service.close();
+      expect(peers.map((peer) => peer.connectionState)).toEqual(['closed', 'closed']);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('accepts new peers after control reconnect but not after disposal', async () => {
+    const peer = new FakePeerConnection();
+    const createPeerConnection = vi.fn(() => peer as unknown as NodeRTCPeerConnection);
+    const { service } = await createFixture({ createPeerConnection });
+    try {
+      service.close();
+      expect(service.handle(prepareCommand('transport-reconnected'))).toBe(true);
+      expect(createPeerConnection).toHaveBeenCalledOnce();
+      service.dispose();
+      expect(peer.connectionState).toBe('closed');
+      expect(service.handle(prepareCommand('transport-after-stop'))).toBe(false);
+      expect(createPeerConnection).toHaveBeenCalledOnce();
+    } finally {
+      service.close();
+    }
+  });
+
+  it('reports native peer creation failure as an unavailable connection without leaking details', async () => {
+    const { service, events } = await createFixture({
+      createPeerConnection: () => {
+        throw new Error('native setup details');
+      }
+    });
+    try {
+      expect(service.handle(prepareCommand('transport-create'))).toBe(true);
+      await vi.waitFor(() =>
+        expect(events).toEqual([
+          {
+            type: 'direct.error',
+            directSessionId: 'transport-create',
+            code: 'DIRECT_CONNECTION_FAILED',
+            message: 'The direct connection failed.'
+          }
+        ])
+      );
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('isolates occupied ports and retries a released single port without restarting the service', async () => {
+    const occupied = createSocket('udp4');
+    await new Promise<void>((resolve, reject) =>
+      occupied.once('error', reject).bind(0, '0.0.0.0', resolve)
     );
-    expect(configurations[1]).toEqual(configurations[0]);
-    service.close();
-    expect(stop).not.toHaveBeenCalled();
-    service.dispose();
-    expect(stop).toHaveBeenCalledOnce();
+    const { port } = occupied.address();
+    const browser = new NodeRTCPeerConnection({ iceServers: [] });
+    const channel = browser.createDataChannel(NODE_STREAM_CHANNEL_LABEL);
+    const events: unknown[] = [];
+    const service = await DirectTransferService.create({
+      nodeGeneration: () => 'generation-1',
+      send: (_, event) => events.push(event),
+      udpPortRange: () => ({ begin: port, end: port })
+    });
+    let released = false;
+    try {
+      const offer = await browser.createOffer();
+      await browser.setLocalDescription(offer);
+      const start = (id: string) => {
+        expect(service.handle(prepareCommand(id))).toBe(true);
+        expect(
+          service.handle({
+            type: 'direct.signal',
+            directSessionId: id,
+            signal: { kind: 'OFFER', sdp: offer.sdp, fingerprint: browserFingerprint }
+          })
+        ).toBe(true);
+      };
+      start('transport-blocked');
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'direct.error',
+            directSessionId: 'transport-blocked',
+            code: 'DIRECT_CONNECTION_FAILED'
+          })
+        )
+      );
+      await new Promise<void>((resolve) => occupied.close(() => resolve()));
+      released = true;
+      start('transport-retry');
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'direct.signal',
+            directSessionId: 'transport-retry',
+            signal: expect.objectContaining({ kind: 'ANSWER' })
+          })
+        )
+      );
+      start('transport-full');
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'direct.error',
+            directSessionId: 'transport-full',
+            code: 'DIRECT_CONNECTION_FAILED'
+          })
+        )
+      );
+      expect(events).not.toContainEqual(
+        expect.objectContaining({ type: 'direct.error', directSessionId: 'transport-retry' })
+      );
+    } finally {
+      if (!released) occupied.close();
+      service.dispose();
+      channel.close();
+      browser.close();
+    }
   });
 
   it('routes multiple upload streams over one carrier without closing its peer', async () => {
