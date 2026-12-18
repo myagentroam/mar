@@ -1,3 +1,4 @@
+import { previewFiles } from './support/conversation-preview.js';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import {
@@ -1038,10 +1039,12 @@ async function openHostedSend(
   {
     theme = 'dark',
     paged = false,
+    previewFiles,
     historyTurns = []
   }: {
     theme?: string;
     paged?: boolean;
+    previewFiles?: ConversationSnapshot['files'];
     historyTurns?: ConversationSnapshot['turns'];
   } = {}
 ) {
@@ -1069,7 +1072,7 @@ async function openHostedSend(
     turns: historyTurns,
     ...(paged ? { fileListing: 'paged' } : {}),
     historyNextCursor: null,
-    files: [],
+    files: previewFiles ?? [],
     models,
     error: null,
     snapshotSequence: 1
@@ -3094,3 +3097,186 @@ for (const [width, decision] of [
     }
   });
 }
+
+for (const width of [1280, 800, 390])
+  test(`Conversation HTML replaces the single preview at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const source = await previewFiles(page);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const outside: string[] = [];
+    await page.route('https://outside.invalid/**', (route) => {
+      outside.push(route.request().url());
+      return route.abort();
+    });
+    const turn = conversationHistoryTurn('session-1', 'Generate HTML');
+    turn.items.push({
+      ...turn.items[0]!,
+      id: 'final-html',
+      kind: 'assistant_message',
+      payload: {
+        text: '[First report](/workspace/files/one.html) [Second report](/workspace/files/two.htm) [Oversize](/workspace/files/over.html)',
+        format: 'markdown',
+        model: null
+      }
+    });
+    await openHostedSend(page, {
+      historyTurns: [turn],
+      previewFiles: source.projections
+    });
+    const aside = page.locator('#conversation-pane-files');
+    if (width === 1280) {
+      const popup = page.waitForEvent('popup');
+      await page.getByText('First report', { exact: true }).click({ modifiers: ['Control'] });
+      const external = await popup;
+      await expect(external).toHaveURL(/standaloneFile=1.*source=conversation.*fileId=one.html/u);
+      await external.close();
+      expect(source.reads).toEqual([]);
+    }
+    await page.getByText('First report', { exact: true }).click();
+    await expect(aside.getByRole('tab', { name: /Ready: one.html/ })).toBeVisible({
+      timeout: 15000
+    });
+    await expect(aside.getByRole('tab')).toHaveCount(2);
+    await expect(
+      aside.locator(
+        '.node-browser-tabs,.node-browser-address input,.node-browser-download,.workbench-aside-header [aria-haspopup=menu]'
+      )
+    ).toHaveCount(0);
+    await expect(aside.locator('.browser-tab-icon img')).toBeVisible();
+    await expect(aside.locator('.html-browser-file-name')).toHaveText('one.html');
+    const frame = aside.frameLocator('iframe:not([inert])').frameLocator('iframe');
+    const change = frame.getByRole('button', { name: 'Change' });
+    await expect(change).toHaveCSS('color', 'rgb(10, 20, 30)');
+    await expect(change).toHaveCSS('background-image', /data:image\/svg\+xml/);
+    await expect(aside.getByRole('button', { name: 'Back', exact: true })).toBeDisabled();
+    expect(
+      await change.evaluate(() => {
+        try {
+          return !!window.top?.document;
+        } catch {
+          return false;
+        }
+      })
+    ).toBe(false);
+    await expect(aside.locator('iframe:not([inert])')).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(await frame.locator('body').getAttribute('data-foreign-channel')).toBeNull();
+    await frame.getByText('External').click();
+    await expect(change).toBeVisible();
+    expect(outside).toEqual([]);
+    await aside.getByRole('tab', { name: 'Related files' }).click();
+    await expect(aside.locator('.html-browser')).toBeHidden();
+    await aside.getByRole('tab', { name: /Ready: one.html/ }).click();
+    expect(source.reads.filter((name) => name === 'one.html')).toHaveLength(1);
+    await change.click();
+    await expect(aside.getByRole('tab', { name: /Clicked/ })).toBeVisible();
+    await aside.getByRole('button', { name: 'Reload', exact: true }).click();
+    await expect(aside.getByRole('tab', { name: /Ready: one.html/ })).toBeVisible();
+    await frame.getByText('Next').click();
+    const second = frame.getByRole('heading', { name: 'Second' });
+    await expect(second).toBeVisible();
+    await expect(aside.getByRole('tab')).toHaveCount(2);
+    await aside.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(change).toBeVisible();
+    await change.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Forward' }).click();
+    await second.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Back' }).click();
+    await expect(change).toBeVisible();
+    if (width === 1280) {
+      const input = frame.locator('input');
+      await input.selectText();
+      await input.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: /Copy/ }).click();
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Copy me');
+      const area = frame.locator('textarea').first();
+      await area.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: /Paste/ }).click();
+      await expect(area).toHaveValue('Copy me');
+      await area.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Reload' }).click();
+      await expect(area).toHaveValue('');
+      // A permission prompt may finish after a second context menu has opened.
+      await page.evaluate(() => {
+        Object.defineProperty(navigator.clipboard, 'readText', {
+          value: () =>
+            new Promise<string>((resolve) => {
+              window.addEventListener('complete-read', () => resolve('old selection'), {
+                once: true
+              });
+            })
+        });
+      });
+      await area.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: /Paste/ }).click();
+      const other = frame.getByLabel('Other editor');
+      await other.click({ button: 'right' });
+      await expect(page.getByRole('menuitem', { name: /Paste/ })).toBeVisible();
+      await page.evaluate(() => window.dispatchEvent(new Event('complete-read')));
+      await page.keyboard.press('Escape');
+      await change.click();
+      await expect(aside.getByRole('tab', { name: /Clicked/ })).toBeVisible();
+      await expect(other).toHaveValue('');
+      await area.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: /Paste/ }).click();
+      await aside.getByRole('tab', { name: 'Related files' }).click();
+      await page.evaluate(() => window.dispatchEvent(new Event('complete-read')));
+      await aside.getByRole('tab', { name: /Clicked/ }).click();
+      await expect(area).toHaveValue('');
+    }
+    const temporary = await aside.locator('.workbench-aside-back').isVisible();
+    if (temporary) {
+      await aside.locator('.workbench-aside-back').click();
+      await expect(aside).toBeHidden();
+    }
+    await page.getByText('Second report', { exact: true }).click();
+    await expect(aside.getByRole('tab', { name: /Ready: two.htm/ })).toBeVisible({
+      timeout: 15000
+    });
+    await expect(aside.getByRole('tab')).toHaveCount(2);
+    await aside.getByRole('button', { name: /Close.*two.htm/i }).click();
+    if (temporary && width >= 768) await expect(aside).toBeHidden();
+    else await expect(aside.getByRole('tab')).toHaveCount(1);
+    await expect(aside.locator('iframe')).toHaveCount(0);
+
+    if (width === 1280) {
+      await aside.locator('.file-open').filter({ hasText: 'one.html' }).click();
+      await expect(page.getByRole('dialog').locator('.cm-content')).toContainText('Preview source');
+      await page.getByRole('dialog').getByRole('button', { name: 'Run HTML preview' }).click();
+      await expect(aside.getByRole('tab', { name: /Ready: one.html/ })).toBeVisible();
+      await aside.getByRole('button', { name: /Close.*one.html/i }).click();
+      await expect(aside.locator('iframe')).toHaveCount(0);
+      await aside.locator('.file-open').filter({ hasText: 'one.html' }).click();
+      await page.getByRole('dialog').locator('.cm-content').press('Control+Shift+v');
+      await expect(aside.getByRole('tab', { name: /Ready: one.html/ })).toBeVisible();
+      await expect(aside.getByRole('tab')).toHaveCount(2);
+      // A refresh keeps the loaded frame visible until a replacement is ready.
+      const pending = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await page.route(
+        '**/files/one.html/metadata',
+        async (route) => {
+          pending.resolve();
+          await release.promise;
+          await route.fallback();
+        },
+        { times: 1 }
+      );
+      await aside.getByRole('button', { name: 'Reload', exact: true }).click();
+      await pending.promise;
+      try {
+        await expect(change).toBeVisible();
+        await page.getByText('Second report', { exact: true }).click();
+        await expect(second).toBeVisible();
+      } finally {
+        release.resolve();
+      }
+      await expect(aside.getByRole('tab', { name: /Ready: two.htm/ })).toBeVisible();
+      await expect(aside.locator('iframe')).toHaveCount(1);
+      await page.getByText('Oversize', { exact: true }).click();
+      await expect(aside.getByRole('alert')).toContainText('Cannot load the HTML preview');
+      expect(source.reads).not.toContain('large.png');
+      await expect(aside.locator('iframe')).toHaveCount(0);
+      await page.getByText('Second report', { exact: true }).click();
+      await expect(second).toBeVisible();
+    }
+  });

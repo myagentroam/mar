@@ -32,11 +32,11 @@ The Workspace must be online and readable. Creating, renaming, moving, or deleti
 9. In **Read only** mode, complete Markdown files in the Workspace display the formatted document. Find searches the displayed text. If you have write access, select **Edit** to change the source, browse symbols, or quote source text. Switch back to **Read only** to preview your draft without saving it. You’ll see the source if you set **Edit** as your default or follow a search result or link to a specific line. To open the **saved version** in a separate window, select **Preview** on desktop or **More file actions > Open Markdown preview** on mobile. The independent page always uses a light appearance, regardless of the console theme, with a print-friendly A4 body; refresh the browser to update its content. On desktop, open **More > Markdown Preview Settings** to enable a browser-wide text watermark; its enabled state and text are stored only in this browser. There is no theme selector. Mermaid diagrams are supported; relative links and images remain limited to the current Workspace, while `http`/`https` images load directly in the browser.
 10. HTML/HTM files still open as source by default. **Preview** in the file menu, the source preview button, or `Ctrl/Cmd+Shift+V` opens the saved version in a new [Workspace browser](browser.md) tab. Find and replace fields keep the browser’s paste shortcut. It does not save drafts. The source window is hidden temporarily; its tabs and drafts remain available from Files. Wait for any save to finish first. A companion source window still opens standalone HTML previews.
 
-**Preview only trusted HTML.** Both the Workspace browser and standalone previews can run scripts that read files across the Workspace and send their contents to external sites. Relative links can reach parent and sibling folders within the Workspace. For example, `pages/index.html` can load `../assets/style.css`. If a resource fails to load, check that the relative path and any symbolic links resolve inside the Workspace.
+**Only preview trusted HTML.** Page scripts may read other files in the Workspace. The Workspace browser runs on the Node and can send data to external sites. Reload to see the saved version.
 
-The Workspace browser renders the page on the Node. Reload to read the latest saved file. Standalone previews still use the preview origin configured by your administrator. Without a separate origin they share the Console origin, so HTML scripts are not isolated from the workbench.
+Standalone HTML previews use the configured preview origin and keep the document’s own layout. Use relative paths to files in this Workspace, such as `../assets/style.css` from `pages/index.html`. External pages and remote dependencies are blocked in the standalone preview. If content is missing, check that paths and symbolic links stay inside the Workspace, then reload.
 
-Standalone HTML previews use the available window width and keep the document's own layout and styles. Standalone rendered Markdown/HTML pages retain the browser's native context menu instead of the custom menu used by ordinary file pages.
+Use the toolbar or right-click inside the preview to go back, go forward or reload. Right-click selected text to copy, or an editable field to paste plain text. If clipboard access is blocked, use keyboard shortcuts. Standalone Markdown previews keep the native browser menu.
 
 In a Markdown file tab, select a relative file link to open the file in the Workspace, or Ctrl/Cmd-click to open it in the companion window. Documents opened by absolute path do not load relative resources. A fragment such as `#test-results` without a file path jumps within the current document only.
 
@@ -83,7 +83,7 @@ Select the magnifying glass in the main session header on desktop or mobile, or 
 - A Diff opens instead of a file: chat file changes and Git text changes open Diff by default. Supported images, audio, video, PDF, and Office formats in Git Changes / Git History open directly in a preview of the corresponding worktree or selected commit. Unknown binary files and unsupported formats retain fallback actions.
 - Office preview fails: verify that the file is DOCX, XLSX, or PPTX rather than a legacy file with a renamed extension, then use Download if needed.
 - Dragging has no effect: refresh the tree and confirm the destination is writable and inside the Workspace.
-- A new tab is blocked: allow pop-ups for MyAgentRoam. Executable HTML on the Console origin may use the current account's existing permissions.
+- A new tab is blocked: allow pop-ups for MyAgentRoam.
 
 Next: [Git Changes and Diff](git-changes.md).
 

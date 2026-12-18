@@ -1,4 +1,7 @@
 export const browserEnUS = {
+  previewUnavailable: 'Cannot load the HTML preview. Check the file and its size, then reload.',
+  fullscreen: 'Toggle full screen',
+  fullscreenUnavailable: 'Full screen is unavailable.',
   title: 'Browser',
   close: 'Close browser',
   back: 'Back',

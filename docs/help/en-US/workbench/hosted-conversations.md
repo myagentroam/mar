@@ -64,6 +64,16 @@ If a new file is missing, select **Refresh files** beside **Related files**. Exp
 
 **Deletion can’t be undone.** Select the delete button beside a file or folder. Check the folder path before confirming. Deleting a folder removes it and everything inside it, including collapsed subfolders and files you haven’t loaded. If the Agent is writing files, wait for it to finish. If deletion fails or the result is unclear, refresh **Related files** and check before retrying. If the original path was already in use during recovery, look for a folder starting with `recovered-` in the same parent folder and check it for your original files.
 
+### Preview an HTML page
+
+Only preview trusted files. Scripts run inside the page. Click an `.html` or `.htm` file link in a reply to preview it under its page title, or its filename if untitled. Another HTML file replaces the current preview and discards unsaved input. Close the tab to return to Related files.
+
+To inspect the source first, select the filename in **Related files**. Choose **Run HTML preview** or press `Ctrl/⌘ + Shift + V` to run it. Hold `Ctrl` (`⌘` on macOS) while clicking a file link in a message to open the file in a separate window.
+
+Follow relative HTML links in this chat, then use **Back**, **Forward** or **Reload** on the toolbar or the right-click menu. Right-click selected text to copy it or an editable field to paste plain text. If the browser blocks clipboard access, use keyboard shortcuts instead.
+
+External sites and network resources are unavailable. If styles or charts are missing, ask the Agent to embed them or use relative paths to files in this chat. Keep the HTML and supporting files within 16 MiB in total, then reload.
+
 ## Switch environments in a conversation
 
 **The new environment can read the conversation's existing messages and files.** Start a new conversation if you want to keep them separate. Switching changes the instructions, environment files, connectors, and network settings. Old links to environment files may stop working.

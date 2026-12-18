@@ -4,13 +4,12 @@ import FilePreviewLoading from './FilePreviewLoading.vue';
 
 // Owns iframe navigation and swaps a loaded replacement without moving its DOM node.
 const props = defineProps<{
-  url?: string | undefined;
+  inline?: { readonly document: string } | undefined;
   loading: boolean;
   title: string;
-  retainOnReload?: boolean;
 }>();
 const emit = defineEmits<{ load: [frame: HTMLIFrameElement] }>();
-type Frame = { readonly id: number; readonly url: string };
+type Frame = { readonly id: number; readonly document: string };
 const visible = shallowRef<Frame>();
 const pending = shallowRef<Frame>();
 const frames = computed(() =>
@@ -20,10 +19,9 @@ const rendering = computed(() => pending.value !== undefined);
 let nextId = 0;
 
 watch(
-  () => props.url,
-  (url) => {
-    if (!props.retainOnReload) visible.value = undefined;
-    pending.value = url ? { id: nextId++, url } : undefined;
+  () => props.inline,
+  (inline) => {
+    pending.value = inline ? { id: nextId++, document: inline.document } : undefined;
   },
   { immediate: true }
 );
@@ -35,8 +33,6 @@ function onLoad(frame: Frame, event: Event): void {
   } else if (frame !== visible.value) return;
   emit('load', event.target);
 }
-
-defineExpose({ rendering });
 </script>
 
 <template>
@@ -47,10 +43,10 @@ defineExpose({ rendering });
       :key="frame.id"
       class="html-preview-frame"
       :class="{ 'is-pending': frame === pending, 'is-buffered': visible && frame === pending }"
-      :src="frame.url"
+      :srcdoc="frame.document"
       :title="title"
       :inert="frame === pending"
-      sandbox="allow-scripts allow-same-origin"
+      sandbox="allow-scripts"
       referrerpolicy="no-referrer"
       @load="onLoad(frame, $event)"
     />

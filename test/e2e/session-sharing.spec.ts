@@ -310,12 +310,14 @@ test('Work session shares preserve the original conversation, readonly previews 
     await expect(preview.locator('h1')).toContainText('Shared notes');
     await preview.goto(`/share/${first.share.id}?standaloneFile=1&htmlPreview=1&path=demo.html`);
     await expect(
-      preview.frameLocator('iframe').getByRole('heading', { name: 'Shared HTML' })
+      preview
+        .frameLocator('iframe')
+        .frameLocator('iframe')
+        .getByRole('heading', { name: 'Shared HTML' })
     ).toBeVisible();
-    await expect(preview.frameLocator('iframe').locator('body')).toHaveAttribute(
-      'data-loaded',
-      'true'
-    );
+    await expect(
+      preview.frameLocator('iframe').frameLocator('iframe').locator('body')
+    ).toHaveAttribute('data-loaded', 'true');
     await a.bringToFront();
     await editor.fill('hold-running');
     await send.click();

@@ -565,44 +565,14 @@ describe('File preview window interaction', () => {
     expect(f.closeWindow).toHaveBeenCalledOnce();
   });
 
-  it('ignores retained hidden dialogs and consumes a frame close key with cleanup', async () => {
+  it('ignores retained hidden dialogs for both close shortcuts', async () => {
     const f = fixture();
-    const documentListeners = new Map<string, (event: KeyboardEvent) => void>();
-    const windowListeners = new Map<string, (event: KeyboardEvent) => void>();
-    const frame = {
-      contentDocument: {
-        addEventListener: (type: string, listener: (event: KeyboardEvent) => void) =>
-          documentListeners.set(type, listener),
-        removeEventListener: (type: string) => documentListeners.delete(type),
-        defaultView: {
-          addEventListener: (type: string, listener: (event: KeyboardEvent) => void) =>
-            windowListeners.set(type, listener),
-          removeEventListener: (type: string) => windowListeners.delete(type)
-        }
-      }
-    } as unknown as HTMLIFrameElement;
-    f.service.bindFrame(frame);
-    const event = keyEvent('w', { altKey: true });
-    documentListeners.get('keydown')!(event);
-    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(f.service.handleShortcut(keyEvent('w', { altKey: true }))).toBe('HANDLED');
     expect(f.closeTab).toHaveBeenCalledOnce();
     await Promise.resolve();
-    documentListeners.get('keydown')!(keyEvent('Escape'));
+    f.service.handleEscape(keyEvent('Escape'));
     expect(f.closeWindow).toHaveBeenCalledOnce();
     f.service.dispose();
-    expect(documentListeners.size).toBe(0);
-    expect(windowListeners.size).toBe(0);
-  });
-
-  it('does not access keyboard events in an isolated frame', () => {
-    const f = fixture();
-    const frame = {
-      get contentDocument() {
-        throw new Error('SecurityError');
-      }
-    } as unknown as HTMLIFrameElement;
-    expect(() => f.service.bindFrame(frame)).not.toThrow();
-    expect(f.closeWindow).not.toHaveBeenCalled();
   });
 
   it('closes the whole window on mobile Back and releases its single history entry', async () => {

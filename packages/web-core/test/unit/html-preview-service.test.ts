@@ -1,3 +1,4 @@
+import { previewLocation } from '../../src/view/workspace/html-preview-document.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, provide, ref } from 'vue';
 import { createHtmlPreviewService } from '../../src/service/html-preview-service.js';
@@ -11,6 +12,33 @@ import { ApiError } from '../../src/util/api-error.js';
 import { flushComponent, renderComponent, trigger } from './support/component-renderer.js';
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('HTML preview paths', () => {
+  it.each([
+    '//outside.test/doc.html',
+    '\\\\outside.test/doc.html',
+    '/\\outside.test/doc.html',
+    'https://outside.test',
+    'javascript:alert(1)',
+    'x%00.html',
+    'bad%zz.htm',
+    '%2E%2E%2Fsecret.html',
+    'a%5Cb.html',
+    '/absolute.html'
+  ])('rejects %s', (href) => {
+    expect(previewLocation('pages/start.html', href)).toBeUndefined();
+  });
+  it('resolves escaped filenames and local anchors without a network base', () => {
+    expect(previewLocation('pages/a #.htm', '#heading%201')).toEqual({
+      path: 'pages/a #.htm',
+      hash: 'heading 1'
+    });
+    expect(previewLocation('pages/a.htm', '..\\sibling%23.htm')).toEqual({
+      path: 'sibling#.htm',
+      hash: ''
+    });
+  });
+});
 
 describe('HTML preview grants', () => {
   it.each(['NETWORK_UNAVAILABLE', 'PERMISSION_DENIED'])(
@@ -26,7 +54,10 @@ describe('HTML preview grants', () => {
       if (code === 'NETWORK_UNAVAILABLE')
         fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
       else fetch.mockResolvedValueOnce(Response.json({ error: code }, { status: 403 }));
-      fetch.mockResolvedValueOnce(Response.json({ url: '/fixture/recovered.html' }));
+      fetch
+        .mockResolvedValueOnce(Response.json({ url: 'https://preview.example/recovered.html' }))
+        .mockResolvedValueOnce(new Response('<h1>Recovered</h1>'));
+      vi.stubGlobal('location', { href: 'https://console.example/' });
       vi.stubGlobal('fetch', fetch);
       const renewCsrfToken = vi.fn(async () => 'fallback-token');
       const view = renderComponent(
@@ -57,7 +88,8 @@ describe('HTML preview grants', () => {
         await flushComponent();
         expect(http.networkUnavailable.value).toBe(false);
         expect(view.findAll('p').some((node) => node.props.role === 'alert')).toBe(false);
-        expect(view.findAll('iframe')[0]?.props.src).toBe('/fixture/recovered.html');
+        expect(view.findAll('iframe')[0]?.props.srcdoc).toContain('Recovered');
+        expect(view.findAll('iframe')[0]?.props.sandbox).toBe('allow-scripts');
       } finally {
         view.unmount();
       }

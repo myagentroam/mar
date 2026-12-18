@@ -71,7 +71,11 @@ import { conversationItemText } from '../../util/conversation-presentation.js';
 import { absoluteSessionTime } from '../../util/time-presentation.js';
 import '../session/session-list-title.css';
 import { errorMessage, filePreviewErrorSummary } from '../../util/error-presentation.js';
-import { isMarkdownFile } from '../../util/file-preview.js';
+import WorkbenchAside from '../workbench/WorkbenchAside.vue';
+import { useConversationHtmlPreview } from './conversation-html-preview.js';
+import ConversationHtmlBrowser from './ConversationHtmlBrowser.vue';
+import BrowserTabLabel from '../workbench/BrowserTabLabel.vue';
+import { isHtmlFile, isMarkdownFile } from '../../util/file-preview.js';
 import { conversationTitle } from '../../util/conversation-title.js';
 import type { WindowHistory, WindowTimeline } from './ConversationWindow.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
@@ -337,6 +341,17 @@ const entry = createConversationEntryService(props.request, {
   }
 });
 const mobileFilesOpen = defineModel<boolean>('mobileFilesOpen', { default: false });
+const html = useConversationHtmlPreview({
+  conversation: () => props.workspace.snapshot.value?.conversation.id,
+  selection: () => selectedConversationKey.value,
+  reveal: () => {
+    if (props.mobileViewport) {
+      closeMobileHistory();
+      mobileFilesOpen.value = true;
+    }
+  }
+});
+
 const filesDragging = ref(false);
 const uploadingDroppedFiles = ref(false);
 const relatedFilesInput = ref<HTMLInputElement>();
@@ -1434,6 +1449,14 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   }
 }
 
+let linkSequence = 0;
+async function previewHtmlSource() {
+  const file = filePreview.file.value;
+  if (!file) return;
+  const sequence = ++linkSequence;
+  await dismissFilePreview();
+  if (sequence === linkSequence && !filePreview.visible.value) html.open(file);
+}
 async function openLinkedFile(
   path: string,
   line: number | undefined,
@@ -1441,8 +1464,9 @@ async function openLinkedFile(
   external: boolean
 ): Promise<void> {
   const { current } = fileOperation();
+  const sequence = external ? linkSequence : ++linkSequence;
   const file = await resolveFile(path);
-  if (!current() || file === undefined) return;
+  if (!current() || file === undefined || (!external && sequence !== linkSequence)) return;
   if (external) {
     const nodeId = props.workspace.selectedNodeId.value;
     const conversationId = props.workspace.selectedConversationId.value;
@@ -1461,6 +1485,10 @@ async function openLinkedFile(
     if (line !== undefined) parameters.set('line', String(line));
     if (column !== undefined) parameters.set('column', String(column));
     standaloneFileWindow.open(`/console?${parameters.toString()}`);
+    return;
+  }
+  if (html.open(file)) {
+    if (filePreview.visible.value) void dismissFilePreview();
     return;
   }
   void filePreview.openFile(file, line, column);
@@ -2492,22 +2520,42 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       />
     </main>
 
-    <aside
-      id="conversation-pane-files"
+    <WorkbenchAside
+      class="conversation-files"
       tabindex="-1"
       :inert="mobileViewport && !mobileFilesOpen"
-      class="conversation-files"
       :class="{ 'mobile-open': mobileViewport && mobileFilesOpen }"
-      :aria-label="translate('conversations.filesTitle')"
-      @dragenter.prevent="updateFilesDropTarget"
-      @dragover.prevent="updateFilesDropTarget"
-      @dragleave="handleFilesDragLeave"
-      @drop.prevent="handleFilesDrop"
+      id="conversation-pane-files"
+      :mobile="mobileViewport"
+      :state="{
+        tools: html.target.value ? ['files', 'node-browser'] : ['files'],
+        browserOpen: !!html.target.value,
+        sessions: [],
+        active: {
+          kind: 'tool',
+          id: html.active.value && html.target.value ? 'node-browser' : 'files'
+        }
+      }"
+      :tools="[
+        { id: 'files', label: translate('conversations.filesTitle') },
+        { id: 'node-browser', label: html.label.value.label }
+      ]"
+      @select-local-tool="html.active.value = $event === 'node-browser'"
+      @close-local-tool="html.close"
+      :sessions="[]"
+      :tab-label="translate('generated.workbenchAside.tabs')"
+      :close-label="(title) => translate('generated.workbenchAside.close', { value0: title })"
+      :resize-label="translate('generated.workbenchAside.resize')"
+      :close-surface-label="translate('workbench.closeWorkspaceTools')"
+      mode="compact"
+      @close-surface="mobileFilesOpen = false"
     >
-      <header class="pane-header files-header">
-        <h2>{{ translate('conversations.filesTitle') }}</h2>
+      <template #browserLabel>
+        <BrowserTabLabel v-bind="html.label.value" />
+      </template>
+      <template #actions>
         <MarButton
-          v-if="selectedSummary"
+          v-if="selectedSummary && !html.active.value"
           v-tooltip="translate('conversations.refreshFiles')"
           class="mar-icon-action mar-workbench-action"
           :aria-label="translate('conversations.refreshFiles')"
@@ -2523,67 +2571,89 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           text
           @click="refreshFiles"
         />
-      </header>
-      <template v-if="selectedSummary !== undefined">
-        <input
-          :key="filePicker.key"
-          ref="relatedFilesInput"
-          class="related-files-input"
-          type="file"
-          multiple
-          :disabled="!filesWritable || uploadingDroppedFiles"
-          @change="filePicker.change"
-        />
-        <button
-          class="files-drop-target"
-          :class="{ active: filesDropActive, disabled: !filesWritable }"
-          :aria-disabled="!filesWritable"
-          type="button"
-          :disabled="!filesWritable || uploadingDroppedFiles"
-          @click="chooseRelatedFiles"
-        >
-          <MarIcon name="upload" />
-          <span>
-            {{
-              filesDropActive
-                ? translate('conversations.filesDropNow')
-                : translate('conversations.filesDropHint')
-            }}
-          </span>
-        </button>
-        <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
-          <p v-if="!workspace.snapshot.value && waitingForSnapshot" role="status">
-            <MarIcon name="loading-action" />
-            {{ translate('generated.workspaceInspector.loading') }}
-          </p>
-          <p
-            v-else-if="
-              fileTree.length === 0 &&
-              !filePages.page('')?.loading &&
-              !filePages.page('')?.error &&
-              workspace.snapshot.value
-            "
-          >
-            {{ translate('conversations.noFiles') }}
-          </p>
-          <ConversationFileTree
-            v-else
-            :key="selectedConversationKey"
-            :nodes="fileTree"
-            :pages="pagedFiles ? filePages : undefined"
-            :directory-expanded="fileDirectoryExpanded"
-            :directory-label="fileDirectoryActionLabel"
-            :toggle-directory="toggleFileDirectory"
-            :open-file="filePreview.openFile"
-            :delete-branch="deleteBranch"
-            :delete-disabled="!filesWritable || deletingFiles"
-          />
-        </div>
       </template>
-      <div v-else class="files-draft-empty">
-        <p>{{ translate('conversations.filesAvailableAfterCreate') }}</p>
-      </div>
-    </aside>
+      <template #tool="{ tool, visible }">
+        <ConversationHtmlBrowser
+          :visible="visible && (!mobileViewport || mobileFilesOpen)"
+          :ref="html.browser"
+          v-if="tool === 'node-browser' && html.target.value"
+          :key="html.key.value"
+          :file="html.target.value"
+          :resolve="resolveFile"
+          :read="workspace.readFile"
+          @presentation="html.present"
+        />
+        <section
+          v-else-if="tool === 'files'"
+          class="conversation-files-content"
+          :aria-label="translate('conversations.filesTitle')"
+          @dragenter.prevent="updateFilesDropTarget"
+          @dragover.prevent="updateFilesDropTarget"
+          @dragleave="handleFilesDragLeave"
+          @drop.prevent="handleFilesDrop"
+        >
+          <template v-if="selectedSummary !== undefined">
+            <input
+              :key="filePicker.key"
+              ref="relatedFilesInput"
+              class="related-files-input"
+              type="file"
+              multiple
+              :disabled="!filesWritable || uploadingDroppedFiles"
+              @change="filePicker.change"
+            />
+            <button
+              class="files-drop-target"
+              :class="{ active: filesDropActive, disabled: !filesWritable }"
+              :aria-disabled="!filesWritable"
+              type="button"
+              :disabled="!filesWritable || uploadingDroppedFiles"
+              @click="chooseRelatedFiles"
+            >
+              <MarIcon name="upload" />
+              <span>
+                {{
+                  filesDropActive
+                    ? translate('conversations.filesDropNow')
+                    : translate('conversations.filesDropHint')
+                }}
+              </span>
+            </button>
+            <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
+              <p v-if="!workspace.snapshot.value && waitingForSnapshot" role="status">
+                <MarIcon name="loading-action" />
+                {{ translate('generated.workspaceInspector.loading') }}
+              </p>
+              <p
+                v-else-if="
+                  fileTree.length === 0 &&
+                  !filePages.page('')?.loading &&
+                  !filePages.page('')?.error &&
+                  workspace.snapshot.value
+                "
+              >
+                {{ translate('conversations.noFiles') }}
+              </p>
+              <ConversationFileTree
+                v-else
+                :key="selectedConversationKey"
+                :nodes="fileTree"
+                :pages="pagedFiles ? filePages : undefined"
+                :directory-expanded="fileDirectoryExpanded"
+                :directory-label="fileDirectoryActionLabel"
+                :toggle-directory="toggleFileDirectory"
+                :open-file="filePreview.openFile"
+                :delete-branch="deleteBranch"
+                :delete-disabled="!filesWritable || deletingFiles"
+              />
+            </div>
+          </template>
+          <div v-else class="files-draft-empty">
+            <p>{{ translate('conversations.filesAvailableAfterCreate') }}</p>
+          </div>
+        </section></template
+      ></WorkbenchAside
+    >
 
     <Teleport to="body">
       <ToolChangeReviewWindow
@@ -2636,6 +2706,8 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           :fullscreen="true"
           :contained="true"
           :kind="filePreview.kind.value"
+          :html="isHtmlFile(filePreview.content.value.path)"
+          @open-html-preview="previewHtmlSource"
           :render-markdown="
             filePreview.content.value.encoding === 'utf-8' &&
             isMarkdownFile(filePreview.content.value.path)
@@ -2702,8 +2774,12 @@ const timeline = computed<WindowTimeline | undefined>(() => {
   display: none;
 }
 
-.conversation-files {
-  border-left: 1px solid var(--mar-workbench-divider);
+.conversation-files-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
 }
 
 .pane-header {
@@ -2947,17 +3023,6 @@ p.history-empty-text {
 .conversation-empty p {
   max-width: 420px;
   line-height: 1.6;
-}
-
-.conversation-files .pane-header h2 {
-  margin: 0;
-}
-
-.files-header {
-  box-sizing: border-box;
-  min-height: 44px;
-  flex: 0 0 44px;
-  padding: 4px 8px 4px 14px;
 }
 
 .related-files-input {

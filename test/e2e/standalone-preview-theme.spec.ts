@@ -339,6 +339,86 @@ test('Standalone Markdown prints complete pages without the console viewport cli
   expect(geometry.height).toBeGreaterThan(geometry.viewport);
 });
 
+test('Standalone HTML handles close shortcuts inside the sandbox without stealing nested Escape', async ({
+  page
+}) => {
+  await page
+    .context()
+    .route('**/api/html-preview/grants', (route) =>
+      route.fulfill({ json: { url: new URL('/preview-keys', fixture.url).href } })
+    );
+  await page.context().route('**/preview-keys', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<input aria-label="Page"><dialog open><input aria-label="Nested"></dialog><script>document.addEventListener('keydown',e=>{if(e.key==='Escape')e.target.closest('dialog')?.remove()})</script>`
+    })
+  );
+  await page.goto(fixture.url + 'standalone-preview.html');
+  for (const key of ['Alt+w', 'Alt+Shift+w', 'Escape']) {
+    const opened = page.waitForEvent('popup');
+    await page.evaluate(() => {
+      window.open('standalone-preview.html?htmlPreview=1&nodeId=n&workspaceId=w&path=index.html');
+    });
+    const popup = await opened;
+    const inner = popup.frameLocator('iframe:not([inert])').frameLocator('iframe');
+    const nested = inner.getByLabel('Nested');
+    await nested.press('Escape');
+    await expect(nested).toHaveCount(0);
+    const closed = popup.waitForEvent('close');
+    await inner
+      .getByLabel('Page')
+      .press(key)
+      .catch((error) => {
+        if (!popup.isClosed()) throw error;
+      });
+    await closed;
+  }
+});
+
+test('Standalone HTML resolves modules and links in a separate preview origin', async ({
+  page
+}) => {
+  const root = 'https://preview.example.test/api/html-preview/grants/' + 'a'.repeat(64) + '/files/';
+  const requested: string[] = [];
+  await page.route('**/api/html-preview/grants', (route) => {
+    const { path } = route.request().postDataJSON();
+    requested.push(path);
+    return route.fulfill({ json: { url: root + path } });
+  });
+  await page.route(root + '**', (route) => {
+    const path = route.request().url().slice(root.length);
+    const headers = {
+      'Access-Control-Allow-Origin': path.endsWith('.html') ? new URL(fixture.url).origin : 'null'
+    };
+    if (path === 'assets/view.js')
+      return route.fulfill({
+        headers,
+        contentType: 'text/javascript',
+        body: "document.querySelector('h1').textContent='Loaded module'"
+      });
+    return route.fulfill({
+      headers,
+      contentType: 'text/html',
+      body:
+        path === 'pages/index.html'
+          ? '<h1>Start</h1><a href="../second.html">Next</a><a href="..\\second.html">Sibling</a><script type="module" src="../assets/view.js"></script>'
+          : '<h1>Second</h1>'
+    });
+  });
+  await page.goto(
+    `${fixture.url}standalone-preview.html?htmlPreview=1&nodeId=node&workspaceId=workspace&path=pages/index.html`
+  );
+  const content = page.frameLocator('iframe:not([inert])').frameLocator('iframe');
+  await expect(content.getByText('Loaded module')).toBeVisible();
+  await content.getByText('Next').click();
+  await expect(content.getByText('Second')).toBeVisible();
+  await page.getByRole('button', { name: '后退', exact: true }).click();
+  await expect(content.getByText('Loaded module')).toBeVisible();
+  await content.getByText('Sibling').click();
+  await expect(content.getByText('Second')).toBeVisible();
+  expect(requested).toEqual(['pages/index.html', 'second.html', 'pages/index.html', 'second.html']);
+});
+
 test('Standalone HTML fills desktop and mobile widths without changing document styles', async ({
   page
 }) => {
@@ -369,7 +449,7 @@ test('Standalone HTML fills desktop and mobile widths without changing document 
   const header = page.getByRole('main').locator('header');
   const loading = page.getByRole('main').getByRole('status');
   const iframe = page.locator('iframe');
-  const frame = iframe.contentFrame();
+  const frame = iframe.contentFrame().frameLocator('iframe');
   const checkWidth = (width: number) =>
     expect.poll(async () => (await iframe.boundingBox())?.width).toBe(width);
   try {
@@ -398,6 +478,6 @@ test('Standalone HTML fills desktop and mobile widths without changing document 
     );
   });
   await heading.click({ button: 'right' });
-  await expect(heading).toHaveAttribute('data-native-menu', 'true');
-  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(heading).not.toHaveAttribute('data-native-menu', 'true');
+  await expect(page.getByRole('menuitem', { name: '刷新' })).toBeVisible();
 });

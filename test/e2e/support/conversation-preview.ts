@@ -1,0 +1,65 @@
+import type { Page } from '@playwright/test';
+import { NodeStreamMux } from '../../../packages/protocol/src/node-stream-mux.js';
+import { encodeNodeRelayHandshake } from '../../../packages/protocol/src/node-stream-wire.js';
+
+// Exercise the application's own conversation file stream, not a browser service.
+export async function previewFiles(page: Page) {
+  const reads: string[] = [];
+  const files = new Map(
+    Object.entries({
+      'one.html': `<title>Preview source</title><link rel="stylesheet" href="theme.css"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Ccircle cx='8' cy='8' r='8'/%3E%3C/svg%3E"><body><button style="background-image:url('tile.svg')" onclick="document.title='Clicked'">Change</button><input value="Copy me"><textarea></textarea><textarea aria-label="Other editor"></textarea><a href="two.htm" target="_blank">Next</a><a href="https://outside.invalid/">External</a><script src="app.js"></script></body>`,
+      'over.html': '<img src="large.png">',
+      'large.png': '',
+      'two.htm': '<title>Ready: two.htm</title><h1>Second</h1>',
+      'app.js':
+        ' '.repeat(512 * 1024) +
+        `document.title='Ready: one.html';
+       window.addEventListener('message',e=>{if(e.ports.length)document.body.dataset.foreignChannel='true'});`,
+      'tile.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      'theme.css': 'button{color:rgb(10, 20, 30)}'
+    })
+  );
+  const projections = Array.from(files, ([name, source]) => ({
+    id: name,
+    conversationId: 'conversation-1',
+    relativePath: name,
+    category: 'FILE' as const,
+    displayName: name,
+    mimeType: name.endsWith('.js')
+      ? 'text/javascript'
+      : name.endsWith('.css')
+        ? 'text/css'
+        : 'text/html',
+    size: name === 'large.png' ? 16 * 1024 * 1024 : Buffer.byteLength(source),
+    source: 'AGENT' as const,
+    createdAt: 1,
+    updatedAt: 1
+  }));
+  for (const file of projections) {
+    await page.route('**/files/' + file.id + '/metadata', (route) => route.fulfill({ json: file }));
+    await page.route('**/files/' + file.id + '/stream-ticket', (route) =>
+      route.fulfill({ json: { ticket: file.id } })
+    );
+  }
+  await page.routeWebSocket(/\/api\/relay\/node-1\?conversationId=conversation-1$/u, (socket) => {
+    const mux = new NodeStreamMux({
+      maxStreams: 4,
+      async send(bytes) {
+        socket.send(Buffer.from(bytes));
+      },
+      async accept({ kind, grant }) {
+        const html = files.get(grant);
+        if (kind !== 'conversation-file-download' || html === undefined) return;
+        reads.push(grant);
+        return async (stream) => {
+          await stream.write(Buffer.from(html));
+          await stream.endWrite();
+        };
+      }
+    });
+    socket.onMessage((message) => mux.receive(message));
+    socket.onClose(() => mux.disconnect());
+    socket.send(Buffer.from(encodeNodeRelayHandshake({ type: 'RELAY_READY' })));
+  });
+  return { reads, projections };
+}
