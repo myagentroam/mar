@@ -1739,7 +1739,7 @@ for (const theme of ['daylight', 'dark']) {
       await page.getByRole('tab', { name: 'Terminal 1', exact: true }).press('Tab');
       await expect(terminal).toBeFocused();
       await expect(terminal).toHaveCSS('outline-style', 'solid');
-      await expect(terminal).toHaveCSS('outline-offset', '1px');
+      await expect(terminal).toHaveCSS('outline-offset', '-2px');
       expect(
         await terminal.evaluate((element) => {
           const style = getComputedStyle(element);

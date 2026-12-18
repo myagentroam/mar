@@ -752,10 +752,6 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
   align-self: center;
 }
 
-.terminal-tab-close:focus-visible {
-  outline-offset: 1px;
-}
-
 @media (min-width: 768px) {
   .admin-terminal {
     container-type: inline-size;
