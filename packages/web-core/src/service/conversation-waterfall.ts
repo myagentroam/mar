@@ -54,8 +54,7 @@ export function useConversationWaterfall(
     markers.set(key, scope ? { element, scope } : { element });
     observer?.observe(element);
   }
-  function request(marker: Marker, retry = false) {
-    const { scope } = marker;
+  function request(scope: ConversationDirectoryScope | undefined, retry = false) {
     if (!scope) {
       if (
         directory.loadingProjects.value ||
@@ -81,12 +80,12 @@ export function useConversationWaterfall(
       if (range.nextCursor !== null) return directory.loadMoreDirectory(scope);
     }
   }
-  async function load(candidates: Marker[], retry = false) {
+  async function load(candidates: Pick<Marker, 'scope'>[], retry = false) {
     if (disposed || !enabled()) return;
-    for (const marker of candidates) {
-      const search = marker.scope?.kind === 'search';
-      if (search ? marker.scope !== directory.searchRange.value?.scope : loadingBranch) continue;
-      const pending = request(marker, retry);
+    for (const { scope } of candidates) {
+      const search = scope?.kind === 'search';
+      if (search ? scope !== directory.searchRange.value?.scope : loadingBranch) continue;
+      const pending = request(scope, retry);
       if (pending === null) return;
       if (!pending) continue;
       if (!search) loadingBranch = true;
@@ -108,14 +107,14 @@ export function useConversationWaterfall(
     observer?.disconnect();
     observer = undefined;
     const viewport = root.value;
-    if (
-      disposed ||
-      (loadingBranch && !directory.searchRange.value) ||
-      !viewport ||
-      !enabled() ||
-      typeof IntersectionObserver === 'undefined'
-    )
+    const search = directory.searchRange.value;
+    if (disposed || !viewport || !enabled() || (loadingBranch && !search)) return;
+    // Invalidation affects the displayed hits. Only appending depends on the bottom marker.
+    if (search?.stale) {
+      void load([search]);
       return;
+    }
+    if (typeof IntersectionObserver === 'undefined') return;
     observer = new IntersectionObserver(
       (entries, source) => {
         if (source !== observer) return;

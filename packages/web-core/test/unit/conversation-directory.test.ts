@@ -1,4 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
+import { h, ref, shallowRef } from 'vue';
+import { useConversationWaterfall } from '../../src/service/conversation-waterfall.js';
+import { flushComponent, renderComponent } from './support/component-renderer.js';
 import {
   createConversationDirectoryService,
   mergeConversationSummary
@@ -32,6 +35,41 @@ function fixture() {
 }
 
 describe('Personal conversation directory', () => {
+  it('refreshes renamed search hits without a bottom intersection and defers hidden searches', async () => {
+    const { request, directory } = fixture();
+    const hit = { ...item, title: 'MAR', projectId: null };
+    const restored = { ...hit, directoryVersion: 3 };
+    request
+      .mockResolvedValueOnce({ items: [hit], nextCursor: 'old' })
+      .mockResolvedValueOnce({ items: [], nextCursor: null })
+      .mockResolvedValueOnce({ items: [restored], nextCursor: 'new' });
+    await directory.searchDirectory('MAR');
+    const open = ref(true);
+    const view = renderComponent({
+      setup() {
+        const root = shallowRef<HTMLElement>();
+        useConversationWaterfall(root, directory, () => open.value);
+        return () => h('div', { ref: root });
+      }
+    });
+    try {
+      directory.upsertDirectoryItem({ ...hit, title: 'Other', directoryVersion: 2 });
+      await flushComponent();
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls[1]![0]).toBe(request.mock.calls[0]![0]);
+      expect(directory.searchItems.value).toEqual([]);
+      open.value = false;
+      directory.upsertDirectoryItem(restored);
+      await flushComponent();
+      expect(request).toHaveBeenCalledTimes(2);
+      open.value = true;
+      await flushComponent();
+      expect(directory.searchItems.value).toEqual([restored]);
+      expect(request).toHaveBeenCalledTimes(3);
+    } finally {
+      view.unmount();
+    }
+  });
   it('keeps search hits on failed refresh and retries from the first page', async () => {
     const { request, directory } = fixture();
     const failure = new Error('offline');
