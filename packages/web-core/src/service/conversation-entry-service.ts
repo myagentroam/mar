@@ -52,6 +52,7 @@ interface FirstMessageSubmission {
       purpose?: import('@myagentroam/protocol').ConversationUploadPurpose
     ): Promise<ConversationUpload>;
     sendMessage(input: {
+      readonly historyBody: string;
       readonly prompt: string;
       readonly attachmentIds: readonly string[];
       readonly clientMessageId: string;
@@ -326,6 +327,7 @@ export function createConversationEntryService(
         current.conversation.id
       );
       await submission.workspace.sendMessage({
+        historyBody: submittedPrompt,
         ...input,
         clientMessageId: submittedIntent.clientMessageId
       });

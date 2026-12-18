@@ -30,7 +30,11 @@ import {
 } from '@myagentroam/protocol';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { registerComposerShortcuts } from '../../service/composer-shortcut-service.js';
+import {
+  composerHistoryDirection,
+  registerComposerModelShortcut,
+  registerComposerShortcuts
+} from '../../service/composer-shortcut-service.js';
 import type { ComposerDeliveryIntent } from '../../model/workbench.js';
 import {
   composerSendKeys,
@@ -99,6 +103,8 @@ const messagePlaceholder = computed(() => {
 const input = props.draft && props.entry ? props.entry.prompt : props.workspace.composerDraft.text;
 const references = ref<readonly ComposerReference[]>([]);
 const conversationWindow = ref<InstanceType<typeof ConversationWindow>>();
+const modelSelect = ref<InstanceType<typeof ComposerModelEffortSelect>>();
+const sentHistory = props.workspace.createHistoryNavigation?.();
 const composer = computed(() => conversationWindow.value?.editor);
 const attachments =
   props.draft && props.entry ? props.entry.attachments : ref<ConversationAttachment[]>([]);
@@ -130,6 +136,7 @@ let messageIntent:
   | undefined;
 
 function restoreMessage(text: string): void {
+  sentHistory?.reset();
   const parts = parseComposerTags(text);
   references.value = parts.flatMap((part) =>
     part.kind === 'mar_references' ? part.payload.references : []
@@ -691,6 +698,7 @@ async function confirmDroppedAttachments(files: readonly File[]): Promise<boolea
 
 async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
   if (sendDisabled.value) return;
+  sentHistory?.reset();
   if (props.draft && props.entry) {
     try {
       if (await props.entry.submit(effortOverride.value)) emit('started');
@@ -712,6 +720,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
       messageIntent = { fingerprint, clientMessageId: createUuid() };
     submittedIntent = messageIntent;
     await props.workspace.sendMessage({
+      historyBody: input.value,
       prompt: serializeComposerMessage([], input.value, references.value),
       attachmentIds: completedAttachmentIds.value,
       clientMessageId: submittedIntent.clientMessageId,
@@ -743,8 +752,13 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
   }
 }
 
+let unregisterModelShortcut: (() => void) | undefined;
 let unregisterComposerActions: (() => void) | undefined;
 onMounted(() => {
+  unregisterModelShortcut = registerComposerModelShortcut(
+    () => composer.value?.editorElement,
+    () => modelSelect.value?.openModelMenu() === true
+  );
   unregisterComposerActions = registerComposerShortcuts({
     owner: () => composer.value?.editorElement,
     canSend: () => !props.mobileViewport,
@@ -799,6 +813,7 @@ const { editingContent, editingQueueItemId, draggingQueueItemId } = editor;
 watch(
   selectedSubmissionContext,
   () => {
+    sentHistory?.reset();
     editor.finishEditing();
     draggingQueueItemId.value = undefined;
   },
@@ -915,6 +930,7 @@ function conversationErrorMessage(error: unknown): string {
 }
 
 onBeforeUnmount(() => {
+  unregisterModelShortcut?.();
   unregisterComposerActions?.();
   disposed = true;
   if (props.draft && props.entry) return;
@@ -928,6 +944,15 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
   if (!props.draft && !snapshot.value) return;
   return {
     input: input.value,
+    onInput: () => sentHistory?.reset(),
+    onKeydown: (event, replace) => {
+      const direction = composerHistoryDirection(event);
+      const chat = snapshot.value?.conversation;
+      // Local recall follows editor writability, not remote Watch admission.
+      if (!direction || !chat) return;
+      if (sentHistory?.recall({ nodeId: chat.nodeId, conversationId: chat.id }, direction, replace))
+        event.preventDefault();
+    },
     'onUpdate:input': (value) => (input.value = value),
     placeholder: messagePlaceholder.value,
     working: working.value,
@@ -1065,6 +1090,8 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
         </button>
         <ComposerModelEffortSelect
           v-if="snapshot || (draft && draftTemplateId)"
+          ref="modelSelect"
+          model-shortcut
           class="conversation-model-slot"
           :model-effort-label="modelEffortLabel"
           :configuration-disabled="modelSelectionDisabled"

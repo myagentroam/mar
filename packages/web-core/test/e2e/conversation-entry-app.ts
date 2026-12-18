@@ -1,3 +1,4 @@
+import { createComposerSendHistory } from '../../src/service/composer-send-history-service.js';
 import { createAccountStorage } from '../../src/service/account-storage-service.js';
 import { h, reactive } from 'vue';
 import { createTooltipApp } from './tooltip-app.js';
@@ -60,7 +61,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const nodeConnections = createWorkbenchNodeConnectionService({ http: { request } });
+const composerSendHistory = createComposerSendHistory({ canUseNode: () => false });
+composerSendHistory.bindStorage(createAccountStorage(localStorage, 1));
 const workspace = createConversationWorkspaceService({
+  composerSendHistory,
   downloads: createConversationFileDownloadService({
     http: { request },
     openStream: nodeConnections.openStream

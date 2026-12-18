@@ -13,7 +13,7 @@ import type {
 } from '../../src/model/workbench.js';
 import Surface from '../../src/view/workbench/WorkbenchSurface.vue';
 import AutomationsPanel from '../../src/view/automation/AutomationsPanel.vue';
-import { registerWorkspacePaneShortcuts } from '../../src/service/workspace-session-pane-state.js';
+import { registerComposerModelShortcut } from '../../src/service/composer-shortcut-service.js';
 import { createConversationStateService } from '../../src/service/conversation-state-service.js';
 import { createConversationScrollService } from '../../src/service/conversation-scroll-service.js';
 import { createWorkbenchPageController } from '../../src/service/workbench-page-controller.js';
@@ -460,7 +460,7 @@ const surfacePage = shallowReactive({
     selectedConversationId: ref(undefined)
   },
   mainPane: {
-    registerShortcuts: registerWorkspacePaneShortcuts,
+    registerShortcuts: registerComposerModelShortcut,
     conversation: createConversationStateService(() => undefined),
     scroll: createConversationScrollService(),
     draft: {

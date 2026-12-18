@@ -7,7 +7,10 @@ import type {
 import type { createComposerReferenceService } from './composer-reference-service.js';
 import type { createRunnerInteractionService } from './runner-interaction-service.js';
 import { quickPromptAtCursor, slashCommandAtCursor } from './runner-interaction-service.js';
-import { registerComposerShortcuts } from './composer-shortcut-service.js';
+import {
+  composerHistoryDirection,
+  registerComposerShortcuts
+} from './composer-shortcut-service.js';
 import { consoleKeyboardShortcutService } from './console-keyboard-shortcut-service.js';
 import { composerSendKeys, composerStopKeys } from './console-shortcut-keys.js';
 
@@ -159,25 +162,15 @@ export function createWorkbenchComposerInteractionController(
   function onComposerKeydown(event: KeyboardEvent, replaceBody?: (body: string) => boolean): void {
     if (event.isComposing) return;
     if (!event.repeat) handledHistoryKeys.delete(event.key);
-    if (
-      options.sentHistory !== undefined &&
-      replaceBody !== undefined &&
-      event.altKey &&
-      !event.shiftKey &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      (event.key === 'ArrowUp' || event.key === 'ArrowDown')
-    ) {
-      if (event.defaultPrevented) return;
-      if (options.sentHistory.recall(event.key === 'ArrowUp' ? 'older' : 'newer', replaceBody)) {
-        handledHistoryKeys.add(event.key);
-        event.preventDefault();
-        options.fileReferences.cancelSearch();
-        options.fileReferences.close();
-        options.runnerInteractions.deselectCommand();
-        options.runnerInteractions.dismissPicker();
-        return;
-      }
+    const direction = composerHistoryDirection(event);
+    if (direction && replaceBody && options.sentHistory?.recall(direction, replaceBody)) {
+      handledHistoryKeys.add(event.key);
+      event.preventDefault();
+      options.fileReferences.cancelSearch();
+      options.fileReferences.close();
+      options.runnerInteractions.deselectCommand();
+      options.runnerInteractions.dismissPicker();
+      return;
     }
     // Candidate navigation owns plain arrows only; let the field extend its native selection.
     if (

@@ -1,5 +1,5 @@
 import { consoleKeyboardShortcutService } from './console-keyboard-shortcut-service.js';
-import { composerSendKeys, composerStopKeys } from './console-shortcut-keys.js';
+import { composerModelKeys, composerSendKeys, composerStopKeys } from './console-shortcut-keys.js';
 import type { ComposerDeliveryIntent } from '../model/workbench.js';
 
 /** Product commands shared by each independently targeted composer instance. */
@@ -44,4 +44,35 @@ export function registerComposerShortcuts(options: {
   return () => {
     for (const release of unregister) release();
   };
+}
+
+export function registerComposerModelShortcut(
+  owner: () => Element | undefined,
+  openModelMenu: () => boolean
+): () => void {
+  return consoleKeyboardShortcutService.register({
+    command: 'composer.openModelMenu',
+    scope: 'pane',
+    priority: 100,
+    owner,
+    keys: composerModelKeys,
+    when: () => true,
+    execute: () => (openModelMenu() ? 'HANDLED' : 'IGNORED')
+  });
+}
+
+export function composerHistoryDirection(event: KeyboardEvent) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    !event.altKey ||
+    event.shiftKey ||
+    event.ctrlKey ||
+    event.metaKey
+  )
+    return undefined;
+  if (event.key === 'ArrowUp') return 'older';
+  if (event.key === 'ArrowDown') return 'newer';
+  return undefined;
 }

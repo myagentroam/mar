@@ -75,7 +75,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function fixture() {
+function fixture(
+  history: Pick<
+    Parameters<typeof createConversationWorkspaceService>[0],
+    'composerSendHistory'
+  > = {}
+) {
   let failWatch = false;
   let watchAckGate: Promise<void> | undefined;
   let failMessage = false;
@@ -172,6 +177,7 @@ function fixture() {
     throw new Error(`Unexpected request: ${path}`);
   });
   const workspace = createConversationWorkspaceService({
+    ...history,
     downloads: unusedConversationFileDownloads,
     sendUploadBody: async (_target, selectedFile, signal, progress) => {
       bodyStreams.push(signal);
@@ -238,6 +244,23 @@ function fixture() {
 }
 
 describe('Hosted first message ownership', () => {
+  it('records the first body only after the created chat accepts it', async () => {
+    const record = vi.fn();
+    const capture = vi.fn(() => record);
+    const f = fixture({
+      composerSendHistory: { captureConversationSubmission: capture, createNavigation: vi.fn() }
+    });
+    f.setFailMessage(true);
+    await expect(f.entry.submit()).rejects.toThrow();
+    expect(record).not.toHaveBeenCalled();
+    f.setFailMessage(false);
+    await expect(f.entry.submit()).resolves.toBe(true);
+    expect(capture).toHaveBeenLastCalledWith(
+      expect.objectContaining({ nodeId: 'n', conversationId: 'c' })
+    );
+    expect(record).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'Original draft');
+  });
+
   it('converts BMP before the hosted upload and uses PNG metadata', async () => {
     const f = fixture();
     f.entry.removeAttachment(f.entry.attachments.value[0]!.id);

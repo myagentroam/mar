@@ -15,6 +15,9 @@ export interface ComposerSendHistoryTarget {
   readonly sessionId: string;
 }
 
+type ConversationTarget = { readonly nodeId: string; readonly conversationId: string };
+type HistoryTarget = ComposerSendHistoryTarget | ConversationTarget;
+
 export type ComposerSendHistoryDirection = 'older' | 'newer';
 export type RecordComposerSend = (
   target: ComposerSendHistoryTarget,
@@ -36,8 +39,11 @@ type Entry = {
   usedAt: number;
 };
 
-function scopeKey({ nodeId, workspaceId, sessionId }: ComposerSendHistoryTarget): string {
-  return JSON.stringify([nodeId, workspaceId, sessionId]);
+function scopeKey(target: HistoryTarget): string {
+  // Hosted pairs cannot collide with existing work triples.
+  return 'conversationId' in target
+    ? JSON.stringify([target.nodeId, target.conversationId])
+    : JSON.stringify([target.nodeId, target.workspaceId, target.sessionId]);
 }
 
 function isCurrent({ storage, generation }: StorageBinding): boolean {
@@ -111,7 +117,7 @@ function retainRecent(entries: readonly Entry[]): Entry[] {
   return entries.filter((entry) => selected.has(entry));
 }
 
-/** Only server-confirmed personal ownership permits local send history. */
+/** Only server-confirmed personal ownership permits work session history. */
 export function canUseComposerSendHistory(
   ownership: NodeSummary['ownership'],
   userId: number | undefined
@@ -132,17 +138,13 @@ export function createComposerSendHistory(options: {
   const now = options.now ?? Date.now;
   let binding: StorageBinding | undefined;
 
-  function captureSubmission(nodeId: string): RecordComposerSend | undefined {
+  function captureWrite() {
     const submitted = binding;
-    if (submitted === undefined || !options.canUseNode(nodeId) || !isCurrent(submitted))
-      return undefined;
+    if (submitted === undefined || !isCurrent(submitted)) return undefined;
     const sentAt = now();
-    return (target, id, body) => {
+    return (target: HistoryTarget, id: string, body: string) => {
       if (
         binding !== submitted ||
-        target.nodeId !== nodeId ||
-        !options.canUseNode(nodeId) ||
-        target.sessionId.startsWith('draft:') ||
         body.trim() === '' ||
         encoder.encode(body).length > bodyBytesLimit ||
         !isCurrent(submitted)
@@ -156,6 +158,25 @@ export function createComposerSendHistory(options: {
     };
   }
 
+  function captureSubmission(nodeId: string): RecordComposerSend | undefined {
+    if (!options.canUseNode(nodeId)) return undefined;
+    const write = captureWrite();
+    if (!write) return undefined;
+    return (target, id, body) => {
+      if (
+        target.nodeId === nodeId &&
+        options.canUseNode(nodeId) &&
+        !target.sessionId.startsWith('draft:')
+      )
+        write(target, id, body);
+    };
+  }
+
+  function captureConversationSubmission(target: ConversationTarget) {
+    const write = captureWrite();
+    return write && ((id: string, body: string) => write(target, id, body));
+  }
+
   function createNavigation() {
     let cursor:
       { readonly binding: StorageBinding; readonly scope: string; readonly id: string } | undefined;
@@ -164,12 +185,16 @@ export function createComposerSendHistory(options: {
         cursor = undefined;
       },
       recall(
-        target: ComposerSendHistoryTarget,
+        target: HistoryTarget,
         direction: ComposerSendHistoryDirection,
         replace: (body: string) => boolean
       ): boolean {
         const current = binding;
-        if (current === undefined || !options.canUseNode(target.nodeId) || !isCurrent(current))
+        if (
+          current === undefined ||
+          ('workspaceId' in target && !options.canUseNode(target.nodeId)) ||
+          !isCurrent(current)
+        )
           return false;
         const scope = scopeKey(target);
         const usedAt = now();
@@ -198,6 +223,7 @@ export function createComposerSendHistory(options: {
 
   return {
     captureSubmission,
+    captureConversationSubmission,
     createNavigation,
     bindStorage: (storage: HistoryStorage) => {
       try {

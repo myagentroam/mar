@@ -34,6 +34,25 @@ function fixture() {
 }
 
 describe('Composer send history', () => {
+  it('isolates hosted targets from work sessions and invalidates late acknowledgments', () => {
+    const { history, send } = fixture();
+    const chat = { nodeId: 'organization', conversationId: 'session' };
+    const nav = history.createNavigation();
+    const replace = vi.fn(() => true);
+    send('1', 'work');
+    const accept = history.captureConversationSubmission(chat);
+    accept?.('1', 'chat');
+    expect(nav.recall({ ...chat, conversationId: 'other' }, 'older', replace)).toBe(false);
+    expect(nav.recall({ ...chat, nodeId: 'node' }, 'older', replace)).toBe(false);
+    expect(nav.recall(chat, 'older', replace)).toBe(true);
+    expect(replace).toHaveBeenCalledWith('chat');
+    expect(nav.recall(target, 'older', replace)).toBe(true);
+    expect(replace).toHaveBeenLastCalledWith('work');
+    history.clearAccount();
+    accept?.('2', 'late');
+    expect(nav.recall(chat, 'older', replace)).toBe(false);
+  });
+
   it('requires the current account to own the personal node', () => {
     const personal = { ownerType: 'PERSONAL', ownerUserId: 7 } as const;
     expect(canUseComposerSendHistory(personal, 7)).toBe(true);

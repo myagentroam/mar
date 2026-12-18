@@ -355,6 +355,7 @@ export function createWorkbenchPageController<
     current?: ReturnType<typeof createConversationWatchCoordinator>;
   } = {};
   const conversationWorkspace = createConversationWorkspaceService({
+    composerSendHistory,
     onRemoved: (node, id) => strip.forget(node, id),
     request,
     downloads: createConversationFileDownloadService({

@@ -15,7 +15,7 @@ import { createConversationStateService } from './conversation-state-service.js'
 import { createRunService } from './run-service.js';
 import { createWorkspaceQueueService } from './workspace-queue-service.js';
 import { createWorkspaceQueueProjection } from './workspace-queue-projection-service.js';
-import { consoleKeyboardShortcutService } from './console-keyboard-shortcut-service.js';
+import { registerComposerModelShortcut } from './composer-shortcut-service.js';
 import { createWorkbenchComposerInteractionController } from './workbench-composer-interaction-controller.js';
 import { createWorkbenchApprovalService } from './workbench-approval-service.js';
 import { createConversationUserInputService } from './conversation-user-input-service.js';
@@ -49,7 +49,6 @@ import {
   segmentPageAsTurnPage
 } from '../util/conversation-segments.js';
 import { ApiError } from '../util/api-error.js';
-import { composerModelKeys } from './console-shortcut-keys.js';
 import type { DraftPane, DraftTarget, createSessionDraftService } from './session-draft-service.js';
 import type { Session } from '../model/workbench.js';
 import type { createComposerAttachmentService } from './composer-attachment-service.js';
@@ -57,21 +56,6 @@ import {
   createWorkbenchSessionMessageService,
   type WorkbenchSessionMessageOptions
 } from './workbench-session-message-service.js';
-
-export function registerWorkspacePaneShortcuts(
-  owner: () => Element | undefined,
-  openModelMenu: () => boolean
-): () => void {
-  return consoleKeyboardShortcutService.register({
-    command: 'composer.openModelMenu',
-    scope: 'pane',
-    priority: 100,
-    owner,
-    keys: composerModelKeys,
-    when: () => true,
-    execute: () => (openModelMenu() ? 'HANDLED' : 'IGNORED')
-  });
-}
 
 export function createWorkspaceSessionPaneReader() {
   let sessionRead: AbortController | undefined;
@@ -488,7 +472,7 @@ export function createWorkspaceSessionPaneState(options: {
           reader.readInitialHistory(nodeId, id, request, sessionPathId)
       });
     },
-    registerShortcuts: registerWorkspacePaneShortcuts,
+    registerShortcuts: registerComposerModelShortcut,
     createMessaging: (
       message: Omit<
         WorkbenchSessionMessageOptions,
