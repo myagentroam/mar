@@ -3,6 +3,7 @@
   lang="ts"
   generic="T extends { id: string; file: File; previewUrl: string | null; name?: string }"
 >
+import { fileSizeLabel } from '../../util/file-presentation.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { composerAttachmentName as displayName } from '../../util/composer-message.js';
 import FileTypeIcon from '../workspace/FileTypeIcon.vue';
@@ -53,7 +54,7 @@ const emit = defineEmits<{
         class="attachment-name"
         >{{ displayName(attachment) }}</span
       >
-      <small>{{ Math.ceil(attachment.file.size / 1024) }} KiB</small>
+      <small>{{ fileSizeLabel(attachment.file.size) }}</small>
       <slot :attachment="attachment" />
       <button
         v-tooltip="

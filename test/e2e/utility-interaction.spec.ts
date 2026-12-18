@@ -232,6 +232,7 @@ test('Direct upload progress leaves room for the file name and removal action', 
   );
   const list = page.locator('.composer-attachments');
   await expect(list).toContainText('Peer-to-peer connection · Uploading 50%');
+  await expect(list).toContainText('14 B');
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     const name = list.locator('.attachment-name');

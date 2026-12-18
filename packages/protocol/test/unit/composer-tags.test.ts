@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   composerVisibleText,
+  conversationAttachmentId,
+  conversationAttachmentPath,
   parseComposerTags,
   serializeComposerTag,
   COMPOSER_SKILL_INSTRUCTION,
@@ -510,6 +512,25 @@ describe('Composer product tags', () => {
     expect(parseComposerTags(raw)).toEqual([{ kind: 'text', text: raw }]);
   });
 
+  it('keeps hosted attachment IDs distinct from sandbox paths', () => {
+    const path = conversationAttachmentPath('clip-id');
+    expect(conversationAttachmentId(path)).toBe('clip-id');
+    const file = { name: 'clip.mp4', mime: 'video/mp4', path };
+    expect(
+      parseComposerTags(serializeComposerTag('mar_attachments', { files: [file] }))[0]
+    ).toMatchObject({ kind: 'mar_attachments', payload: { files: [file] } });
+    for (const invalid of [
+      path + '/secret',
+      conversationAttachmentPath('..'),
+      conversationAttachmentPath('')
+    ])
+      expect(conversationAttachmentId(invalid)).toBeUndefined();
+    expect(() =>
+      serializeComposerTag('mar_attachments', {
+        files: [{ ...file, path: '/private/secret', workspacePath: path }]
+      })
+    ).toThrow();
+  });
   it('keeps opaque attachment resources separate from Runner paths and rejects resource traversal', () => {
     const resource = 'mar-attachment://00000000-0000-4000-8000-000000000001/原图.png';
     for (const file of [

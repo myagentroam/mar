@@ -1,3 +1,4 @@
+import { composerVisibleText } from '@myagentroam/protocol';
 import { ConversationApprovals } from './conversation-approvals.js';
 import { conversationAutomationTools } from './conversation-automation-tools.js';
 import { readFile } from 'node:fs/promises';
@@ -455,6 +456,9 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       hostedFilePolicy(input.sourceWorkspacePath)
     );
 
+    const titlePrompt = input.attachmentIds.length
+      ? composerVisibleText(input.userPrompt)
+      : input.userPrompt;
     const titleInputCommitted = Promise.withResolvers<boolean>();
     const automaticTitle = titleInputCommitted.promise
       .then(async (committed) => {
@@ -473,7 +477,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
                 )
               ),
               currentModelId: input.modelId,
-              prompt: input.userPrompt,
+              prompt: titlePrompt,
               ...(input.onModelUsage === undefined
                 ? {}
                 : {
@@ -522,7 +526,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         for await (const event of execution) {
           if (this.#recordSystemStatus !== undefined)
             observeMarAgentCompactEvent(event, this.#compactStarts, this.#recordSystemStatus);
-          if (event.type === 'input.committed' && input.userPrompt.trim().length > 0)
+          if (event.type === 'input.committed' && titlePrompt.trim().length > 0)
             titleInputCommitted.resolve(true);
           await this.#onEvent?.(input.conversationId, event);
           for (const projected of projectHostedEvent(

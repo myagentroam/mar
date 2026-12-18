@@ -149,6 +149,17 @@ export function isComposerAttachmentResourcePath(value: string): boolean {
     ) && !value.split('/').includes('..')
   );
 }
+// Hosted files are scoped by the selected conversation, never by a filesystem path.
+const conversationAttachmentPrefix = 'mar-attachment://conversation/';
+export function conversationAttachmentPath(fileId: string) {
+  return conversationAttachmentPrefix + fileId;
+}
+export function conversationAttachmentId(path: string): string | undefined {
+  if (!path.startsWith(conversationAttachmentPrefix)) return;
+  const id = path.slice(conversationAttachmentPrefix.length);
+  return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u.test(id) ? id : undefined;
+}
+export const attachmentFilesPerTag = 5;
 const attachment = z
   .object({
     name,
@@ -161,6 +172,10 @@ const attachment = z
     const target = value.workspacePath ?? value.path;
     return (
       isComposerAttachmentResourcePath(target) ||
+      (conversationAttachmentId(target) !== undefined &&
+        (value.path === target ||
+          (/^\/(?:tmp\/attachments|workspace\/files)\//u.test(value.path) &&
+            !value.path.split('/').includes('..')))) ||
       (relativePath.safeParse(value.path).success &&
         workspacePath.safeParse(target).success &&
         target.startsWith('.mar/temp-files/'))
@@ -183,7 +198,7 @@ export const composerTagSchemas = {
   mar_restart: z.object({}).strict(),
   mar_attachments: z
     .object({
-      files: z.array(attachment).min(1).max(5),
+      files: z.array(attachment).min(1).max(attachmentFilesPerTag),
       instruction: z.string().min(1).max(512).optional()
     })
     .strict(),

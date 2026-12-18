@@ -740,13 +740,14 @@ test.describe('Mobile hosted draft', () => {
       Array.from({ length: 4 }, (_, index) => ({
         name: `draft-${index}-${'workspace-release-notes-'.repeat(4)}.txt`,
         mimeType: 'text/plain',
-        buffer: Buffer.from('draft attachment')
+        buffer: index === 1 ? Buffer.alloc(1536 * 1024) : Buffer.from('draft attachment')
       }))
     );
     await expect(draft.locator('.conversation-attachments li')).toHaveCount(4);
     const row = draft.locator('.conversation-attachments li').first();
     await expect(row.locator('.attachment-name')).toContainText('draft-0-');
-    await expect(row.getByText('1 KiB')).toBeVisible();
+    await expect(row.getByText('16 B')).toBeVisible();
+    await expect(draft.locator('.conversation-attachments li').nth(1)).toContainText('1.5 MB');
     await expect(row.locator('[data-mar-icon=delete]')).toBeVisible();
     const status = row.getByRole('status');
     await expect(status).toHaveText('Ready to upload');
@@ -904,6 +905,113 @@ function conversationHistoryTurn(
     ]
   };
 }
+
+test('Hosted HTML attachment opens without reading unrelated conversation assets', async ({
+  page
+}) => {
+  const source = await previewFiles(page);
+  const html = source.projections.find((item) => item.id === 'one.html')!;
+  await page.route('**/files/one.html/metadata', (route) =>
+    route.fulfill({ json: { ...html, category: 'ATTACHMENT', relativePath: 'one.html/one.html' } })
+  );
+  const turn = conversationHistoryTurn(
+    'session-1',
+    'Check\n<mar_attachments>\n  <file name="one.html" mime="text/html" path="mar-attachment://conversation/one.html" />\n</mar_attachments>'
+  );
+  await openHostedSend(page, {
+    historyTurns: [turn],
+    previewFiles: source.projections.filter((item) => item.id !== html.id)
+  });
+  await page.getByRole('button', { name: 'Preview file: one.html' }).click();
+  await expect(
+    page.locator('#conversation-aside').getByRole('tab', { name: /Preview source/ })
+  ).toBeVisible();
+  expect(source.reads).toEqual(['one.html']);
+});
+
+test('Hosted messages render video and image attachments in live and restored turns', async ({
+  page
+}) => {
+  const text =
+    'Inspect\n<mar_attachments>\n  <file name="clip.mp4" mime="video/mp4" path="mar-attachment://conversation/clip" />\n  <file name="frame.png" mime="image/png" path="mar-attachment://conversation/frame" />\n</mar_attachments>';
+  const chat = await openHostedSend(page);
+  await page.route('**/conversations/conversation-1/files/frame/content*', (route) =>
+    route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+        'base64'
+      )
+    })
+  );
+  const turn = conversationHistoryTurn('session-1', text);
+  await expect(chat.input).toBeVisible();
+  await chat.emit({ kind: 'run', run: chat.run });
+  await chat.emit({
+    kind: 'runtime',
+    runtimeEvent: {
+      kind: 'ITEM',
+      executionId: chat.run.id,
+      turnId: 'turn-1',
+      sequence: 1,
+      createdAt: chat.run.startedAt,
+      payload: {
+        item: {
+          itemId: 'user-1',
+          kind: 'user_message',
+          status: 'COMPLETED',
+          payload: turn.items[0]!.payload
+        }
+      }
+    }
+  });
+  const body = page.locator('.conversation-user-message-body');
+  const check = async () => {
+    await expect(body.locator('.conversation-file-chip')).toHaveText('clip.mp4');
+    await expect(body.locator('img')).toHaveJSProperty('naturalWidth', 1);
+    await expect(body).not.toContainText('mar_attachments');
+  };
+  await check();
+  await chat.settle([turn]);
+  await check();
+  const chip = body.locator('.conversation-file-chip');
+  await page.route('**/conversations/conversation-1/files/clip/metadata', (route) =>
+    route.fulfill({
+      json: {
+        id: 'clip',
+        category: 'ATTACHMENT',
+        conversationId: 'conversation-1',
+        relativePath: 'clip/clip.mp4',
+        displayName: 'clip.mp4',
+        mimeType: 'video/mp4',
+        size: 128,
+        createdAt: 1,
+        updatedAt: 1
+      }
+    })
+  );
+  // Keep the media request pending while checking the player. An empty MP4
+  // response would race the browser's decode-error fallback.
+  const release = Promise.withResolvers<void>();
+  await page.route('**/conversations/conversation-1/files/clip/content*', async (route) => {
+    await release.promise;
+    await route.abort();
+  });
+  try {
+    await chip.click();
+    const dialog = page.getByRole('dialog', { name: 'clip.mp4 file preview' });
+    await expect(dialog.locator('video')).toHaveAttribute('src', /files\/clip\/content/);
+    await dialog.getByRole('button', { name: 'Close preview' }).click();
+    await expect(dialog).toBeHidden();
+  } finally {
+    release.resolve();
+  }
+  await page.route('**/conversations/conversation-1/files/clip/metadata', (route) =>
+    route.fulfill({ status: 404, json: { error: { code: 'CONVERSATION_FILE_NOT_FOUND' } } })
+  );
+  await chip.click();
+  await expect(page.getByText('File has expired', { exact: true })).toBeVisible();
+});
 
 test('Hosted BMP preview follows conversion during preflight and is released on removal', async ({
   page

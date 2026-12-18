@@ -70,6 +70,10 @@ describe('Node hosted conversation template switch', () => {
     const maintenance = new ConversationHostingMaintenanceService({
       store: f.store,
       inactiveRetentionDays: 1,
+      allowedConversationCleanup: async (candidates) =>
+        candidates
+          .filter((item) => item.userId === 7 && item.conversationId === conversationId)
+          .map((item) => item.conversationId),
       now: () => f.conversation.lastActivityAt + 2 * 86_400_000,
       isConversationInUse: (id) => f.service.isConversationInUse(id),
       beginConversationCleanup: (id) => f.service.beginConversationCleanup(id),
@@ -337,8 +341,10 @@ describe('Node hosted conversation template switch', () => {
       const paths = f.store.pathsForConversation(7, f.conversation.id);
       await writeFile(join(paths.filesDirectory, 'input.txt'), 'input');
       await writeFile(join(paths.filesDirectory, 'result.txt'), 'result');
-      await f.store.reconcileFiles(7, f.conversation.id);
-      const files = f.store.listFiles(7, f.conversation.id);
+      const list = async () =>
+        (await f.store.filePage(7, { conversationId: f.conversation.id, path: '' })).files;
+      const files = await list();
+      expect(files.map((file) => file.relativePath)).toEqual(['input.txt', 'result.txt']);
       const result = await f.switchTemplate(f.request);
       expect(result).toMatchObject({
         conversation: {
@@ -359,7 +365,7 @@ describe('Node hosted conversation template switch', () => {
       );
       expect(await readFile(join(paths.filesDirectory, 'input.txt'), 'utf8')).toBe('input');
       expect(await readFile(join(paths.filesDirectory, 'result.txt'), 'utf8')).toBe('result');
-      expect(f.store.listFiles(7, f.conversation.id)).toEqual(files);
+      expect(await list()).toEqual(files);
       await f.service.operations()['conversation.runtime.message']!({
         conversationId: f.conversation.id,
         clientMessageId: 'after-switch',

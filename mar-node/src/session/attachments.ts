@@ -1,5 +1,6 @@
 import {
   serializeComposerTag,
+  attachmentFilesPerTag,
   parseComposerTags,
   type ComposerAttachmentFile
 } from '@myagentroam/protocol';
@@ -120,21 +121,45 @@ export function withNonImageAttachmentPrompt(
   files?: readonly ComposerAttachmentFile[]
 ): string {
   if (paths.length === 0) return input;
-  const tag = serializeComposerTag('mar_attachments', {
-    files: files
-      ? [...files]
-      : paths.map((path) => ({
-          name: path.split(/[\\/]/u).at(-1)!,
-          mime: 'application/octet-stream',
-          path
-        }))
-  });
+  return withAttachmentFiles(
+    input,
+    files ??
+      paths.map((path) => ({
+        name: path.split(/[\\/]/u).at(-1)!,
+        mime: 'application/octet-stream',
+        path
+      }))
+  );
+}
+
+/** Replace composer-supplied tags with the admitted resources. Hosted messages
+ * may span multiple five-file tags without changing the workspace upload limit. */
+export function withAttachmentFiles(input: string, files: readonly ComposerAttachmentFile[]) {
+  if (!files.length) return input;
+  const tags: string[] = [];
+  for (let i = 0; i < files.length; i += attachmentFilesPerTag)
+    tags.push(
+      serializeComposerTag('mar_attachments', { files: files.slice(i, i + attachmentFilesPerTag) })
+    );
   const body = parseComposerTags(input)
-    .filter((part) => part.kind !== 'mar_attachments')
-    .map((part) => (part.kind === 'text' ? part.text : part.raw))
+    .map((part, index, parts) => {
+      if (part.kind === 'mar_attachments') return '';
+      if (part.kind !== 'text') return part.raw;
+      // Drop only the separator owned by a previous attachment block on edits.
+      return parts[index - 1]?.kind === 'mar_attachments'
+        ? part.text.replace(/^\r?\n/u, '')
+        : part.text;
+    })
     .join('')
     .trimEnd();
-  return `${body}\n${tag}`;
+  const block = tags.join('\n');
+  const message = body + '\n' + block;
+  // An unfinished fence or markup example makes the rest of the body literal.
+  // Keep the admitted block outside it without guessing how to close user text.
+  if (body.includes('<mar_') || body.includes('~~~') || body.includes('```')) {
+    if (parseComposerTags(message).at(-1)?.kind !== 'mar_attachments') return block + '\n' + body;
+  }
+  return message;
 }
 
 export function isCanonicalBase64(value: string): boolean {

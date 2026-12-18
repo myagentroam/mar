@@ -41,7 +41,7 @@ const emit = defineEmits<{
         "
       />
       <button
-        v-tooltip="file.path"
+        v-tooltip="file.path.startsWith('mar-attachment://') ? file.name : file.path"
         v-else
         type="button"
         class="conversation-file-attachment conversation-file-chip"

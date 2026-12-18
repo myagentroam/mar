@@ -121,10 +121,12 @@ export function createConversationFileService(options: {
     return { file, bytes, offset, nextOffset: eof ? null : nextOffset, eof };
   }
 
-  function contentUrl(file: ConversationFileProjection): string {
+  function contentUrl(file: ConversationFileProjection | string): string {
     const context = options.requireContext();
-    if (file.conversationId !== context.conversationId) throw responseInvalid();
-    return `${conversationBasePath(context)}/files/${encodeURIComponent(file.id)}/content`;
+    if (typeof file !== 'string' && file.conversationId !== context.conversationId)
+      throw responseInvalid();
+    const fileId = typeof file === 'string' ? file : file.id;
+    return `${conversationBasePath(context)}/files/${encodeURIComponent(fileId)}/content`;
   }
 
   async function uploadFile(
@@ -233,6 +235,10 @@ export function createConversationFileService(options: {
     deleteFile,
     readFile,
     contentUrl,
+    describeAttachment: (fileId: string, signal: AbortSignal) => {
+      const { nodeId, conversationId } = options.requireContext();
+      return options.downloads.describe({ nodeId, conversationId, fileId }, signal);
+    },
     downloadFile: (fileId: string, signal: AbortSignal) => {
       const { nodeId, conversationId } = options.requireContext();
       return options.downloads.download({ nodeId, conversationId, fileId }, signal);

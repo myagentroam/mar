@@ -1,3 +1,4 @@
+import { parseComposerTags, composerVisibleText } from '@myagentroam/protocol';
 import { ConversationFileView } from '../../src/hosting/conversation-file-page.js';
 import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
 import { readConversationPreferences } from '../../src/hosting/conversation-preferences.js';
@@ -579,7 +580,7 @@ describe('Node hosted conversation files', () => {
     });
     expect(fixture.runtime.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
-        userPrompt: 'Read the attachment.',
+        userPrompt: expect.stringContaining('<mar_attachments>'),
         prompt: expect.stringContaining('/workspace/files/input.txt'),
         attachmentIds: [completed.upload.file.id]
       })
@@ -598,7 +599,8 @@ describe('Node hosted conversation files', () => {
         ['x.txt', 'text/plain'],
         ['i.png', 'image/png'],
         ['v.mp4', 'video/mp4'],
-        ['b.wav', 'audio/wav']
+        ['b.wav', 'audio/wav'],
+        ['a & b.txt', 'text/plain']
       ] as const) {
         const context = { conversationId, __requestUserId: 7 };
         const {
@@ -606,7 +608,7 @@ describe('Node hosted conversation files', () => {
         } = (await operations['conversation.runtime.files.upload.create']!({
           ...context,
           purpose: 'MESSAGE_ATTACHMENT',
-          clientRequestId: 'upload-' + name,
+          clientRequestId: 'upload-' + attachmentIds.length,
           name,
           mimeType,
           size: 1
@@ -629,6 +631,23 @@ describe('Node hosted conversation files', () => {
         ...model,
         inputCapabilities: ['TEXT', 'AUDIO', 'VIDEO', ...(images ? ['IMAGE'] : [])]
       };
+      const steer = vi.fn(async (message: { prompt: string; modelText: string }) => ({
+        status: 'accepted' as const,
+        entry: {
+          kind: 'user' as const,
+          sequence: 2,
+          timestamp: new Date(2000).toISOString(),
+          sessionId: 'session-1',
+          executionId: 'run-1',
+          turnId: 'turn-1',
+          text: message.prompt
+        }
+      }));
+      fixture.runtime.startRun.mockResolvedValueOnce({
+        ...fixture.pending.handle,
+        acceptsImages: images,
+        steer
+      });
       await operations['conversation.runtime.message']!({
         conversationId,
         clientMessageId: 'mixed',
@@ -640,18 +659,55 @@ describe('Node hosted conversation files', () => {
       });
       const run = fixture.runtime.startRun.mock.calls[0]![0];
       expect(run).not.toHaveProperty('media');
-      expect(run.prompt).toBe(
-        [
-          'inspect\n',
-          'Attachments:',
-          ...['a.wav', 'x.txt', 'i.png', 'v.mp4', 'b.wav'].map(
-            (name, index) => '- /tmp/attachments/' + attachmentIds[index] + '/' + name
-          )
-        ].join('\n')
+      const names = ['a.wav', 'x.txt', 'i.png', 'v.mp4', 'b.wav', 'a & b.txt'];
+      const files = (text: string) =>
+        parseComposerTags(text).flatMap((part) =>
+          part.kind === 'mar_attachments' ? part.payload.files : []
+        );
+      expect(composerVisibleText(run.userPrompt)).toBe('inspect');
+      expect(files(run.userPrompt).map((file) => file.name)).toEqual(names);
+      expect(run.userPrompt).not.toContain('/tmp/');
+      expect(files(run.prompt).map((file) => file.path)).toEqual(
+        names.map((name, i) => '/tmp/attachments/' + attachmentIds[i] + '/' + name)
       );
+      expect(files(run.prompt).map((file) => file.workspacePath)).toEqual(
+        files(run.userPrompt).map((file) => file.path)
+      );
+      await operations['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: 'steer-mixed',
+        prompt: 'inspect again',
+        attachmentIds,
+        deliveryIntent: 'REPLACE_CURRENT',
+        __requestUserId: 7,
+        __marAgentModel: selected,
+        __marAgentModels: [selected]
+      });
+      const appended = steer.mock.calls[0]![0];
+      expect(files(appended.prompt)).toEqual(files(run.userPrompt));
+      expect(files(appended.modelText)).toEqual(files(run.prompt));
+      expect(appended.modelText).toContain('<mar_steer>');
+      expect(fixture.runtime.startRun).toHaveBeenCalledOnce();
+      const target = { conversationId, fileId: attachmentIds[3], __requestUserId: 7 };
+      await expect(
+        operations['conversation.runtime.file.describe']!(target)
+      ).resolves.toMatchObject({ displayName: 'v.mp4' });
+      await expect(operations['conversation.runtime.file.read']!(target)).resolves.toMatchObject({
+        bytes: Buffer.from('x')
+      });
+      await expect(
+        operations['conversation.runtime.file.read']!({ ...target, __requestUserId: 8 })
+      ).rejects.toThrow();
+      await expect(
+        operations['conversation.runtime.file.read']!({ ...target, conversationId: 'other' })
+      ).rejects.toThrow();
       const tmp = await fixture.store.prepareConversationTemporaryDirectory(7, conversationId);
       expect(await readFile(join(tmp, 'attachments', attachmentIds[0]!, 'a.wav'), 'utf8')).toBe(
         'x'
+      );
+      await rm(join(tmp, 'attachments', target.fileId!), { recursive: true });
+      await expect(operations['conversation.runtime.file.describe']!(target)).rejects.toThrow(
+        'CONVERSATION_FILE_NOT_FOUND'
       );
       expect(run.images ?? []).toEqual(
         images ? [{ name: 'i.png', mimeType: 'image/png', dataBase64: 'eA==' }] : []

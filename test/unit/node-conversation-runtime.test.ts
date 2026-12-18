@@ -586,7 +586,9 @@ describe('Node hosted conversation runtime', () => {
       expect(releaseDisable).toBeTypeOf('function');
     });
     releaseDisable!();
-    expect(fixture.store.listFiles(7, conversation.id)).toEqual([]);
+    expect(
+      (await fixture.store.filePage(7, { conversationId: conversation.id, path: '' })).files
+    ).toEqual([]);
     expect(fixture.store.requireConversation(7, conversation.id).quota.usedBytes).toBe(0);
 
     await message({
@@ -959,6 +961,7 @@ describe('Node hosted conversation runtime', () => {
     fixture.service.replayActiveConversations();
     expect(activityPayloads()).toEqual([activityPayloads()[0], activityPayloads()[0]]);
 
+    fixture.setNow(3_000);
     fixture.pendingRuns[0]!.complete({
       status: 'SUCCEEDED',
       completedAt: 3_000,
@@ -1287,7 +1290,7 @@ describe('Node hosted conversation runtime', () => {
     );
   });
 
-  it('rejects a second message while the first message is still starting its Run', async () => {
+  it('queues a second message without starting a concurrent Run during startup', async () => {
     const fixture = await runtimeFixture();
     const conversation = await createConversation(fixture);
     const pending = deferredRun('run-starting');
@@ -1329,14 +1332,19 @@ describe('Node hosted conversation runtime', () => {
           __marAgentModel: modelOne,
           __marAgentModels: [modelOne]
         })
-      ).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+      ).resolves.toMatchObject({ queueItemId: expect.any(String) });
       expect(fixture.runtime.startRun).toHaveBeenCalledOnce();
     } finally {
       releaseRunStart();
       await first;
-      for (const run of fixture.pendingRuns)
-        run.complete({ status: 'SUCCEEDED', completedAt: 6_000 });
+      pending.complete({ status: 'SUCCEEDED', completedAt: 6_000 });
     }
+    await vi.waitFor(() => expect(fixture.runtime.startRun).toHaveBeenCalledTimes(2));
+    expect(fixture.runtime.startRun.mock.calls[1]![0]).toMatchObject({
+      clientMessageId: 'message-starting-second',
+      userPrompt: 'Do not start concurrently.'
+    });
+    fixture.pendingRuns[1]!.complete({ status: 'SUCCEEDED', completedAt: 7_000 });
   });
 
   it('projects running while startup is pending and clears it when startup fails', async () => {

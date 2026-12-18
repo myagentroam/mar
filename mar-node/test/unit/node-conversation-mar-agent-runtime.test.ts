@@ -70,9 +70,10 @@ describe('MAR Agent hosted conversation runtime', () => {
         conversationId: 'conversation-1',
         sessionId: 'session-1',
         clientMessageId: 'message-1',
-        userPrompt: 'Create a report.',
-        prompt: 'Create a report.',
-        attachmentIds: [],
+        userPrompt:
+          'Create a report.\n<mar_attachments>\n  <file name="clip.mp4" mime="video/mp4" path="mar-attachment://conversation/clip" />\n</mar_attachments>',
+        prompt: 'Create a report. /workspace/files/clip.mp4',
+        attachmentIds: ['clip'],
         access: 'auto',
         modelId: 'model-1',
         models: [model],
@@ -85,6 +86,7 @@ describe('MAR Agent hosted conversation runtime', () => {
         webAccess: false
       });
       await started;
+      expect(generateTitle.mock.calls[0]![0]).toMatchObject({ prompt: 'Create a report.' });
       const steer = {
         prompt: 'next',
         modelText: 'next /workspace/files/clip.mp4',
@@ -1565,6 +1567,68 @@ describe('MAR Agent hosted conversation runtime', () => {
       readonly item: { readonly itemId: string };
     };
     expect(delta.itemId).toBe(item.item.itemId);
+  });
+
+  it('keeps public attachment tags in hosted history and sandbox paths only in model input', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-attachment-'));
+    const rounds: (readonly { role: string; content: string }[])[] = [];
+    const runtime = new MarAgentConversationRuntime({
+      generateTitle: async () => undefined,
+      createAgent: (options) =>
+        createAgentWithAdapter(options, (configuration) => ({
+          configuration,
+          async *start(request): AsyncIterable<ModelEvent> {
+            rounds.push(request.messages);
+            yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
+            yield { type: 'completed', reason: 'completed' };
+          }
+        }))
+    });
+    try {
+      const workspaceDirectory = join(root, 'workspace');
+      await mkdir(workspaceDirectory);
+      const base = {
+        conversationId: 'chat',
+        workspaceDirectory,
+        homeDirectory: join(root, 'home'),
+        systemInstruction: 'Hosted.',
+        models: [{ ...model, codeMode: true }],
+        pathMounts: [],
+        processExecutor: directLocalProcessExecutor
+      };
+      const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
+      const display =
+        'Inspect\n<mar_attachments>\n  <file name="clip.mp4" mime="video/mp4" path="mar-attachment://conversation/clip" />\n</mar_attachments>';
+      const prompt = display.replace(
+        'mar-attachment://conversation/clip',
+        '/tmp/attachments/clip/clip.mp4'
+      );
+      const handle = await runtime.startRun({
+        ...base,
+        sessionId,
+        clientMessageId: 'clip-message',
+        prompt,
+        userPrompt: display,
+        attachmentIds: ['clip'],
+        access: 'auto',
+        modelId: model.id,
+        temporaryDirectory: root,
+        webAccess: false
+      });
+      await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
+      expect(
+        rounds[0]?.some((message) => message.content.includes('/tmp/attachments/clip/clip.mp4'))
+      ).toBe(true);
+      const turn = conversationTurnSchema.parse(
+        (await runtime.history({ ...base, sessionId })).turns[0]
+      );
+      expect(turn.items.find((item) => item.kind === 'user_message')?.payload).toMatchObject({
+        text: display
+      });
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('forks isolated hosted history and delivers a user context boundary only on continuation', async () => {

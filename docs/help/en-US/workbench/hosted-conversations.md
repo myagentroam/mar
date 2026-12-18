@@ -24,6 +24,8 @@ This browser remembers your last environment and the model and reasoning effort 
 
 Chat uses MAR Agent. You can't change the Agent or permission mode, select Skills, run slash commands, or reference Workspace files directly.
 
+After sending, select a file name or image thumbnail in your message to preview it. A file name in the conversation history doesn’t mean the file is still available.
+
 **Message attachments are temporary.** They may disappear between messages and do not appear in **Related files**. For later use, upload the file there or ask the Agent to keep the attachment while it is available. Check the list before relying on it. If it is gone, attach it again.
 
 - **Send files with a message.** Use the paperclip, paste files, or drop them into the message box and confirm the upload. In an existing conversation, selecting or pasting files starts the upload immediately. Attach up to 32 files per message. Compress folders first. Select an image thumbnail to enlarge it. Wait for uploads to finish; retry or remove individual files that fail.

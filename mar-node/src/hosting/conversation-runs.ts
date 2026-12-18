@@ -12,15 +12,9 @@ import { acquireSandboxMarpa } from '../service/sandbox-marpa.js';
 import { sandboxCommands, commandVersions } from '../bundled-commands.js';
 import { acquireSandboxGit } from '../service/sandbox-git.js';
 import { parseSecretEnvironment } from '../mcp/secret-environment.js';
-import { openRegularFile } from './conversation-file-identity.js';
+import { prepareConversationAttachments } from './conversation-attachments.js';
 import { TextDeltaBuffer } from '../service/text-delta-buffer.js';
 import { isPlainRecord } from '../util/records.js';
-import { readBoundedFileBytes } from '../util/bounded-file-read.js';
-import {
-  isRunnerImageMime,
-  MAX_COMPOSER_ATTACHMENT_BYTES,
-  MAX_COMPOSER_ATTACHMENTS_BYTES
-} from '../session/attachments.js';
 import { hostedPackages } from '../runner/mar-agent/runtime-packages.js';
 import { mkdir } from 'node:fs/promises';
 import { readConversationPreferences } from './conversation-preferences.js';
@@ -48,11 +42,7 @@ import {
   connectorBindingsForScene,
   hostedConnectorDirectory
 } from '../connectors/version-reference.js';
-import {
-  conversationMessageInputSchema,
-  steerComposerMessage,
-  type ConversationFileProjection
-} from '@myagentroam/protocol';
+import { conversationMessageInputSchema, steerComposerMessage } from '@myagentroam/protocol';
 import type { ConversationUploads } from './conversation-uploads.js';
 import {
   conversationRuntimeSummarySchema,
@@ -394,19 +384,16 @@ export class ConversationRuns {
       logicalPath: hostedConnectorDirectory(ref.package.id),
       writable: false
     }));
-    const attachments = await Promise.all(
-      input.attachmentIds.map((fileId) =>
-        this.options.uploads.requireAttachment(payload.userId, conversation.id, fileId)
-      )
-    );
-    const sources = await this.prepareAttachments(
+    const sources = await prepareConversationAttachments(
+      this.options.uploads,
       payload.userId,
-      attachments,
+      conversation.id,
+      input.attachmentIds,
       selected.inputCapabilities.includes('IMAGE')
     );
     const prompt = payload.automation
       ? automationPrompt(input.prompt, payload.automation.webhookContext)
-      : attachmentPrompt(steerPrompt ?? input.prompt, attachments);
+      : sources.modelText(steerPrompt ?? input.prompt);
     const generatedImagesDirectory = marAgentGeneratedImagesDirectory(
       paths.homeDirectory,
       conversation.sessionId
@@ -510,10 +497,10 @@ export class ConversationRuns {
         signal: startup.controller.signal,
         sessionId: conversation.sessionId,
         clientMessageId: input.clientMessageId,
-        userPrompt: payload.automation ? prompt : input.prompt,
+        userPrompt: payload.automation ? prompt : sources.displayText(input.prompt),
         prompt,
         attachmentIds: input.attachmentIds,
-        ...sources,
+        ...sources.inline,
         access: 'auto',
         modelId: selected.id,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
@@ -780,41 +767,6 @@ export class ConversationRuns {
   private readonly expectedInterruptions = new Map<string, InterruptionCause>();
   private closed = false;
 
-  // Only admitted uploads can become inline images. Oversized files remain available by path.
-  private async prepareAttachments(
-    userId: number,
-    files: readonly ConversationFileProjection[],
-    acceptsImages: boolean
-  ) {
-    const images: import('@myagentroam/agent').RunInputImage[] = [];
-    let remaining = MAX_COMPOSER_ATTACHMENTS_BYTES;
-    for (const file of files) {
-      if (isRunnerImageMime(file.mimeType)) {
-        if (
-          !acceptsImages ||
-          images.length >= 5 ||
-          file.size === 0 ||
-          file.size > Math.min(remaining, MAX_COMPOSER_ATTACHMENT_BYTES)
-        )
-          continue;
-        const { handle } = await openRegularFile(this.options.uploads.attachmentPath(userId, file));
-        try {
-          const bytes = await readBoundedFileBytes(handle, file.size, 'CONVERSATION_FILE_INVALID');
-          if (bytes.length !== file.size) throw new Error('CONVERSATION_FILE_INVALID');
-          remaining -= bytes.length;
-          images.push({
-            name: file.displayName,
-            mimeType: file.mimeType,
-            dataBase64: bytes.toString('base64')
-          });
-        } finally {
-          await handle.close();
-        }
-      }
-    }
-    return images.length ? { images } : {};
-  }
-
   async replaceMessage(
     payload: {
       readonly personalAgentRevision?: number;
@@ -849,23 +801,20 @@ export class ConversationRuns {
       this.beginNativeAdmission(handle, barrier.promise);
       let result: import('@myagentroam/agent').SteerResult;
       try {
-        const attachments = await Promise.all(
-          input.attachmentIds.map((fileId) =>
-            this.options.uploads.requireAttachment(payload.userId, conversation.id, fileId)
-          )
-        );
-        const sources = await this.prepareAttachments(
+        const sources = await prepareConversationAttachments(
+          this.options.uploads,
           payload.userId,
-          attachments,
+          conversation.id,
+          input.attachmentIds,
           handle.acceptsImages === true
         );
         // Stop may be accepted while resolving attachments. Do not dispatch a new steer after it.
         if (this.expectsInterruption(conversation.id, handle.run.id))
           throw new Error('CONVERSATION_RUN_ACTIVE');
         result = await handle.steer({
-          prompt: input.prompt,
-          modelText: attachmentPrompt(steerPrompt, attachments),
-          ...sources,
+          prompt: sources.displayText(input.prompt),
+          modelText: sources.modelText(steerPrompt),
+          ...sources.inline,
           clientMessageId: input.clientMessageId,
           ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           ...(payload.runtimeScopeId === undefined
@@ -1610,18 +1559,4 @@ function automaticConversationTitle(value: string | undefined): string | undefin
   )
     return undefined;
   return title;
-}
-
-export function attachmentPrompt(
-  prompt: string,
-  attachments: readonly ConversationFileProjection[]
-): string {
-  if (attachments.length === 0) return prompt;
-  const suffix = attachments
-    .map(
-      (file) =>
-        `- ${file.category === 'ATTACHMENT' ? '/tmp/attachments' : '/workspace/files'}/${file.relativePath}`
-    )
-    .join('\n');
-  return `${prompt}${prompt.trim().length === 0 ? '' : '\n\n'}Attachments:\n${suffix}`;
 }

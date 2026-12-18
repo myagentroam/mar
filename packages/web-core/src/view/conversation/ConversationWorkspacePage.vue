@@ -33,6 +33,7 @@ import ConversationBranch from './ConversationBranch.vue';
 import WorkbenchAside from '../workbench/WorkbenchAside.vue';
 import { WORKBENCH_PANEL_LIMITS } from '../../service/workbench-layout-service.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
+import { conversationAttachmentId } from '@myagentroam/protocol';
 import type {
   Conversation,
   ConversationProject,
@@ -1540,8 +1541,24 @@ async function openLinkedFile(
 ): Promise<void> {
   const { current } = fileOperation();
   const sequence = external ? linkSequence : ++linkSequence;
-  const file = await resolveFile(path);
-  if (!current() || file === undefined || (!external && sequence !== linkSequence)) return;
+  const attachmentId = conversationAttachmentId(path);
+  const active = () => current() && (external || sequence === linkSequence);
+  const file = attachmentId
+    ? await props.workspace
+        .describeAttachment(attachmentId, relatedFilesController.signal)
+        .catch((error: unknown) => {
+          if (active())
+            showMessage(
+              errorCode(error) === 'CONVERSATION_FILE_NOT_FOUND'
+                ? translate('errors.attachmentExpired')
+                : conversationErrorMessage(error),
+              'error',
+              error
+            );
+          return undefined;
+        })
+    : await resolveFile(path);
+  if (!file || !active()) return;
   if (external) {
     const nodeId = props.workspace.selectedNodeId.value;
     const conversationId = props.workspace.selectedConversationId.value;
@@ -1570,6 +1587,8 @@ async function openLinkedFile(
 }
 
 function markdownResourceUrl(path: string): string {
+  const attachmentId = conversationAttachmentId(path);
+  if (attachmentId) return props.workspace.contentUrl(attachmentId);
   const relative = linkedPath(path);
   const file = pagedFiles.value
     ? relative && filePages.image(relative)

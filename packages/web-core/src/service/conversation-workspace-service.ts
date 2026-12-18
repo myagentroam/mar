@@ -1082,6 +1082,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     deleteFile,
     readFile,
     contentUrl,
+    describeAttachment,
     downloadFile,
     previewObjectUrl,
     uploadFile,
@@ -1220,6 +1221,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     downloadFile,
     previewObjectUrl,
     contentUrl,
+    describeAttachment,
     uploadFile
   };
 }

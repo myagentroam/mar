@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseComposerTags, serializeComposerTag } from '@myagentroam/protocol';
+import {
+  composerVisibleText,
+  parseComposerTags,
+  serializeComposerTag
+} from '@myagentroam/protocol';
 import {
   composerResourceInputTags,
   prepareComposerResourceInput,
@@ -231,6 +235,18 @@ describe('Product resource input preparation', () => {
           ]
         }
       });
+    }
+  );
+  it.each(['Inspect\n~~~ts\nconst x = 1;', 'Explain <mar_example>'])(
+    'keeps an attachment outside incomplete user markup: %s',
+    (body) => {
+      const path = '.mar/temp-files/q/notes.pdf';
+      const message = withNonImageAttachmentPrompt(body, [path]);
+      expect(parseComposerTags(message).filter((p) => p.kind === 'mar_attachments')).toMatchObject([
+        { payload: { files: [{ path }] } }
+      ]);
+      expect(composerVisibleText(message)).toBe(body);
+      expect(withNonImageAttachmentPrompt(message, [path])).toBe(message);
     }
   );
   it('replaces old file tags once when rebuilding edited input without losing metadata', () => {

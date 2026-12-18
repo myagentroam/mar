@@ -1084,6 +1084,7 @@ for (const interrupt of [false, true]) {
     const latest = page.getByRole('button', { name: 'Jump to latest' });
     await expect(latest).toBeVisible();
     await summary.evaluate((control, interrupt) => {
+      if (!(control instanceof HTMLElement)) throw new Error('Expected an HTML summary');
       control.click();
       if (interrupt)
         control.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));

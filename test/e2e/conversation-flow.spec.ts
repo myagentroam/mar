@@ -2248,36 +2248,75 @@ async function expectTemplateMemberUploads(
     expect(Buffer.concat(downloaded)).toEqual(Buffer.from(bytes.subarray(3, -2)));
 
     // Use the same name and request id as the durable upload. Only the purpose differs.
-    const temporary = await expectJson<{ upload: { uploadId: string } }>(
-      await post(`${base}/uploads`, {
-        purpose: 'MESSAGE_ATTACHMENT',
-        name: file.name,
-        mimeType: file.type,
-        size: file.size,
-        clientRequestId: 'hosted-relay-body'
-      }),
-      200
-    );
-    const attachmentTarget = `${base}/uploads/${temporary.upload.uploadId}`;
-    const temporaryGrant = await expectJson<{ ticket: string }>(
-      await post(`${attachmentTarget}/stream-ticket`, {}),
-      200
-    );
-    const attachmentStream = await relay.openStream(
-      { kind: 'conversation-file-upload', grant: temporaryGrant.ticket },
-      signal
-    );
-    if (!attachmentStream) throw new Error('Expected attachment stream');
-    await sendFileUploadBody(attachmentStream, file, signal);
-    const receipt = await expectJson<{ upload: { file: ConversationFileProjection } }>(
-      await post(`${attachmentTarget}/complete`, {}),
-      200
-    );
-    expect(receipt.upload.file.category).toBe('ATTACHMENT');
-    const listed = await readJson<ConversationFiles>(member.context, `${base}/files`);
-    expect(listed.files.map((item) => item.id)).toContain(upload.file.id);
-    expect(listed.files.map((item) => item.id)).not.toContain(receipt.upload.file.id);
-
+    for (const attachment of [file, new File([bytes], 'clip.mp4', { type: 'video/mp4' })]) {
+      const temporary = await expectJson<{ upload: { uploadId: string } }>(
+        await post(`${base}/uploads`, {
+          purpose: 'MESSAGE_ATTACHMENT',
+          name: attachment.name,
+          mimeType: attachment.type,
+          size: attachment.size,
+          clientRequestId: attachment === file ? 'hosted-relay-body' : 'hosted-video'
+        }),
+        200
+      );
+      const attachmentTarget = `${base}/uploads/${temporary.upload.uploadId}`;
+      const temporaryGrant = await expectJson<{ ticket: string }>(
+        await post(`${attachmentTarget}/stream-ticket`, {}),
+        200
+      );
+      const attachmentStream = await relay.openStream(
+        { kind: 'conversation-file-upload', grant: temporaryGrant.ticket },
+        signal
+      );
+      if (!attachmentStream) throw new Error('Expected attachment stream');
+      await sendFileUploadBody(attachmentStream, attachment, signal);
+      const receipt = await expectJson<{ upload: { file: ConversationFileProjection } }>(
+        await post(`${attachmentTarget}/complete`, {}),
+        200
+      );
+      expect(receipt.upload.file.category).toBe('ATTACHMENT');
+      const metadata = '/files/' + receipt.upload.file.id + '/metadata';
+      expect(await readJson(member.context, base + metadata)).toMatchObject({
+        id: receipt.upload.file.id,
+        category: 'ATTACHMENT'
+      });
+      expect(
+        (
+          await member.context.get(
+            '/api/nodes/' + nodeId + '/conversations/' + otherConversationId + metadata
+          )
+        ).ok()
+      ).toBe(false);
+      if (attachment === file) {
+        const { id, updatedAt, size } = receipt.upload.file;
+        const grant = await expectJson<{ ticket: string }>(
+          await post(`${base}/files/${id}/stream-ticket`, {
+            revision: `${updatedAt}-${size}`,
+            range: { offset: 0, length: 32 }
+          }),
+          200
+        );
+        const stream = await relay.openStream(
+          { kind: 'conversation-file-download', grant: grant.ticket },
+          signal
+        );
+        if (!stream) throw new Error('Expected attachment download');
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of stream) chunks.push(chunk);
+        await stream.endWrite();
+        expect(Buffer.concat(chunks)).toEqual(Buffer.from(bytes.subarray(0, 32)));
+      } else {
+        const content = await member.context.get(
+          base + '/files/' + receipt.upload.file.id + '/content',
+          { headers: { Range: 'bytes=0-31' } }
+        );
+        expect(content.status()).toBe(206);
+        expect(await content.body()).toEqual(Buffer.from(bytes.subarray(0, 32)));
+      }
+      const listed = await readJson<ConversationFiles>(member.context, `${base}/files`);
+      expect(listed.files.map((item) => item.id)).toContain(upload.file.id);
+      expect(listed.files.map((item) => item.id)).not.toContain(receipt.upload.file.id);
+    }
     const pendingUpload = await post(`${base}/uploads`, {
       name: 'revoked.bin',
       mimeType: file.type,

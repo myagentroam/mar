@@ -78,7 +78,9 @@ describe('Node hosted conversation runtime', () => {
     const conversation = await createConversation(fixture);
     const paths = fixture.store.pathsForConversation(7, conversation.id);
     await writeFile(join(paths.filesDirectory, 'keep-after-rollback.txt'), 'keep');
-    const [retainedFile] = await fixture.store.reconcileFiles(7, conversation.id);
+    const files = async () =>
+      (await fixture.store.filePage(7, { conversationId: conversation.id, path: '' })).files;
+    const [retainedFile] = await files();
     const original = fixture.store.requireConversation(7, conversation.id);
     const target = conversationTurn('turn-2', 'Rollback this message.', 'turn-1');
     fixture.runtime.history.mockResolvedValueOnce(
@@ -112,7 +114,8 @@ describe('Node hosted conversation runtime', () => {
     expect(fixture.runtime.history).toHaveBeenCalledTimes(historyCallsBeforeRollback + 2);
     expect(snapshot.nodeAppVersion).toBe('0.9.55');
     expect(snapshot.turns.map((turn) => turn.id)).toEqual(['turn-1']);
-    expect(snapshot.files).toEqual([
+    expect(snapshot).toMatchObject({ fileListing: 'paged', files: [] });
+    expect(await files()).toEqual([
       expect.objectContaining({
         id: retainedFile!.id,
         relativePath: 'keep-after-rollback.txt'

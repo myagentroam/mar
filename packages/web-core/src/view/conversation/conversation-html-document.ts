@@ -64,9 +64,12 @@ function dataUrl(bytes: Uint8Array<ArrayBuffer>, type: string) {
  * these nodes in the workbench DOM or expose a file token to page scripts. */
 export function conversationHtmlLoader(initial: File, files: PreviewFiles): HtmlDocumentLoader {
   const entry = projectedFilePath(initial);
-  const directory = entry.split('/')[0] + '/';
+  // A temporary attachment has no sibling files. Never resolve its relative
+  // references against the conversation's persistent files.
+  const directory = initial.category === 'ATTACHMENT' ? undefined : entry.split('/')[0] + '/';
   return async (path, signal) => {
-    if (!path.startsWith(directory)) throw new Error('CONVERSATION_FILE_INVALID');
+    if (path !== entry && (!directory || !path.startsWith(directory)))
+      throw new Error('CONVERSATION_FILE_INVALID');
     const file = path === entry ? initial : await files.resolve(path);
     if (!file || file.conversationId !== initial.conversationId)
       throw new Error('CONVERSATION_FILE_NOT_FOUND');
@@ -97,7 +100,7 @@ export function conversationHtmlLoader(initial: File, files: PreviewFiles): Html
     ): Promise<string> {
       if (href.startsWith('data:') || href.startsWith('#')) return href;
       const target = previewLocation(projectedFilePath(owner), href);
-      if (!target || !target.path.startsWith(directory)) return '';
+      if (!directory || !target || !target.path.startsWith(directory)) return '';
       const type = types[target.path.split('.').pop()!.toLowerCase()];
       if (!type || (styleBudget && type === 'text/css')) return '';
       // Cache the file once; SVG fragments belong to individual references.

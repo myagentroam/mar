@@ -362,12 +362,33 @@ export class ConversationUploads {
     conversationId: string,
     fileId: string
   ): Promise<ConversationFileProjection> {
-    const active = this.uploads.get(fileId);
-    const file = active?.attachment
-      ? this.requireUpload(userId, conversationId, fileId).file
-      : await this.options.store.requireFile(userId, conversationId, fileId);
-    if (!file) throw new Error('CONVERSATION_ATTACHMENT_INVALID');
+    const file = await this.resolveFile(userId, conversationId, fileId);
     await assertRegularFile(this.attachmentPath(userId, file), file.size);
+    return file;
+  }
+
+  /** A receipt outlives the scratch file. Revalidate before advertising an
+   * attachment for preview; actual reads validate the opened handle instead. */
+  async describeFile(userId: number, conversationId: string, fileId: string) {
+    const file = await this.resolveFile(userId, conversationId, fileId);
+    if (file.category === 'ATTACHMENT') {
+      await assertRegularFile(this.attachmentPath(userId, file), file.size).catch(() => {
+        throw new Error('CONVERSATION_FILE_NOT_FOUND');
+      });
+    }
+    return file;
+  }
+
+  /** A completed message upload is readable by ID, never a directory projection. */
+  async resolveFile(
+    userId: number,
+    conversationId: string,
+    fileId: string
+  ): Promise<ConversationFileProjection> {
+    if (!this.uploads.get(fileId)?.attachment)
+      return this.options.store.requireFile(userId, conversationId, fileId);
+    const file = this.requireUpload(userId, conversationId, fileId).file;
+    if (!file) throw new Error('CONVERSATION_ATTACHMENT_INVALID');
     return file;
   }
 

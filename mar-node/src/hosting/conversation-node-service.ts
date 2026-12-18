@@ -1284,12 +1284,12 @@ export class ConversationNodeService {
   private async readFile(raw: unknown): Promise<unknown> {
     const payload = conversationRequest(raw);
     const input = conversationFileReadInputSchema.parse(payload.data);
-    const file = await this.options.store.requireFile(
+    const file = await this.conversationUploads.resolveFile(
       payload.userId,
       input.conversationId,
       input.fileId
     );
-    const path = this.options.store.filePath(payload.userId, file);
+    const path = this.conversationUploads.attachmentPath(payload.userId, file);
     const offset = input.offset ?? 0;
     const limit = Math.min(input.limit ?? MAX_FILE_READ_BYTES, MAX_FILE_READ_BYTES);
     return withConversationFileSource(path, file, async (source) => {
@@ -1317,7 +1317,7 @@ export class ConversationNodeService {
     const { conversationId, fileId } = conversationFileTargetInputSchema.parse(payload.data);
     const store = this.options.store;
     this.assertTemplateContext(payload, store.requireConversation(payload.userId, conversationId));
-    return store.requireFile(payload.userId, conversationId, fileId);
+    return this.conversationUploads.describeFile(payload.userId, conversationId, fileId);
   }
 
   private async prepareFileDownload(raw: unknown): Promise<{ grant: string }> {
@@ -1332,7 +1332,7 @@ export class ConversationNodeService {
         payload,
         store.requireConversation(payload.userId, conversationId)
       );
-      return store.requireFile(payload.userId, conversationId, fileId);
+      return this.conversationUploads.resolveFile(payload.userId, conversationId, fileId);
     };
     await requireSource();
     return {
@@ -1349,7 +1349,7 @@ export class ConversationNodeService {
           const length = range?.length ?? file.size;
           if (offset > file.size || length > file.size - offset)
             throw new Error('CONVERSATION_FILE_RANGE_INVALID');
-          const path = store.filePath(payload.userId, file);
+          const path = this.conversationUploads.attachmentPath(payload.userId, file);
           await sendFileDownload(
             stream,
             readConversationFileRange(path, offset, length),
