@@ -10,6 +10,8 @@ const corrections = {
     'Use a declared section key and plain nonempty single-line items without bullets.',
   MEMORY_DIRECTIVE_EVIDENCE:
     'Keep existing directives verbatim unless a fresh user correction applies. Cite its evidence number in correction.',
+  MEMORY_PROFILE_DUPLICATE:
+    'Remove repeated statements with edit_section. Keep each fact only in its most specific section.',
   MEMORY_PROFILE_EMPTY: 'Automatic learning must not erase the entire profile.',
   MEMORY_PATCH_SYNTAX:
     'Check patch markers and line prefixes. Insertion hunks need unchanged context in the body.',

@@ -1352,3 +1352,112 @@ it('protects a restored original rule when a later edit lacks evidence', async (
   );
   expect(result.summary).toBe(current + '\n- Use GC');
 });
+
+it('keeps a recognized standing section safe while organizing adjacent legacy prose', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
+    )
+    .mockResolvedValueOnce(
+      action('organize_profile', { sections: [{ section: 'workflow', items: ['Use GC'] }] })
+    )
+    .mockResolvedValueOnce(finish);
+  const result = await new MemoryDreaming({ generate }).learn(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    'Standing instructions:\n- Ask before deployment.\n\nProject notes:\nOld task.',
+    batch,
+    'low'
+  );
+  expect(result.summary).toBe(
+    'Standing instructions:\n- Ask before deployment.\n\nWorking style:\n- Use GC'
+  );
+});
+
+it('prevents duplicated statements inside sections and asks for review of cross-section duplicates', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(edit('communication', 'Short answers.', ' Short answers. '))
+    .mockResolvedValueOnce(edit('workflow', 'Short answers.'))
+    .mockResolvedValueOnce(finish)
+    .mockResolvedValueOnce(edit('workflow', 'Check formatting.'))
+    .mockResolvedValueOnce(finish);
+  const result = await new MemoryDreaming({ generate }).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '',
+    'Use short answers and check formatting.',
+    'low'
+  );
+  expect(result).toBe(
+    'Communication preferences:\n- Short answers.\n\nWorking style:\n- Check formatting.'
+  );
+});
+
+it('retains a bilingual legacy rule while retracting a speculative migration item', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
+    )
+    .mockResolvedValueOnce(
+      action('organize_profile', {
+        sections: [
+          { section: 'directives', items: ['Always deploy.'] },
+          { section: 'workflow', items: ['Use GC'] }
+        ]
+      })
+    )
+    .mockResolvedValueOnce(edit('directives', 'Ask first.'))
+    .mockResolvedValueOnce(finish);
+  const result = await new MemoryDreaming({ generate }).learn(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '项目记录：\n一次性测试。\n\nStanding instructions:\n- Ask first.',
+    batch,
+    'low'
+  );
+  expect(result.summary).toBe('重要约定：\n- Ask first.\n\n工作与协作：\n- Use GC');
+});
+
+it('supports moving a fact between sections without rejecting intermediate duplicates', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
+    .mockResolvedValueOnce(edit('identity'))
+    .mockResolvedValueOnce(finish);
+  const result = await new MemoryDreaming({ generate }).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    'About me:\n- Use GC',
+    'Move to working style.',
+    'low'
+  );
+  expect(result).toBe('Working style:\n- Use GC');
+});
+
+it('carries a labeled prose agreement verbatim but not unrelated legacy project notes', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
+    )
+    .mockResolvedValueOnce(
+      action('organize_profile', { sections: [{ section: 'workflow', items: ['使用 GC。'] }] })
+    )
+    .mockResolvedValueOnce(finish);
+  const result = await new MemoryDreaming({ generate }).learn(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '长期约定：\n仅当明确要求时才发布。\n\n页面细节：\n蓝色按钮。',
+    batch,
+    'low'
+  );
+  expect(result.summary).toBe('重要约定：\n- 仅当明确要求时才发布。\n\n工作与协作：\n- 使用 GC。');
+});
