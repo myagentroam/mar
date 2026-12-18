@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Locator, test } from '@playwright/test';
 import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
@@ -250,6 +250,14 @@ test('Select and Dropdown limit long menus and show hints only for clipped label
   await expect(tooltip).toBeHidden();
 });
 
+async function expectSummaryHint(preview: Locator, radius: string) {
+  await expect(preview).toHaveCSS('border-radius', radius);
+  await expect(preview).toHaveRole('tooltip');
+  await expect(preview).not.toHaveAttribute('data-arrow');
+  await expect(preview).toHaveCSS('padding', '0px');
+  await expect(preview.locator('.mar-ui-popup__content')).toHaveCSS('padding', '6px 10px');
+}
+
 test('the collapsed tag preview is readable on hover and dismisses with Escape', async ({
   page
 }) => {
@@ -260,6 +268,7 @@ test('the collapsed tag preview is readable on hover and dismisses with Escape',
   await branches.focus();
   await summary.hover();
   await expect(preview).toBeVisible();
+  await expectSummaryHint(preview, '8px');
   await preview.hover();
   await expect(preview).toBeVisible();
   await branches.press('Escape');
@@ -303,6 +312,7 @@ test('collapsed tags remain readable and the grouped list stays reachable on tou
     await expect(summary).toHaveAttribute('aria-expanded', 'true');
     const preview = page.locator('.mar-ui-select__summary-content');
     await expect(preview).toBeInViewport({ ratio: 1 });
+    await expectSummaryHint(preview, '10px');
     await expect(preview).toHaveText(/Release\s+Topic/u);
     await summary.tap();
     await expect(preview).toBeHidden();

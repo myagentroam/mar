@@ -129,7 +129,7 @@ const {
   open: collapsedTagsOpen,
   show: showCollapsedTags,
   close: closeCollapsedTags
-} = usePopup(() => {});
+} = usePopup(() => {}, { arrow: false });
 const { open, show, close } = usePopup(() => {
   active.value = undefined;
   pointerDriven.value = false;
@@ -603,6 +603,7 @@ watch(controlDisabled, (disabled) => {
               :id="`${id}-summary`"
               ref="summarySurface"
               class="mar-ui-popup mar-ui-select__summary-content"
+              role="tooltip"
               popover="manual"
             >
               <div class="mar-ui-popup__content">
@@ -857,13 +858,6 @@ input.mar-ui-select__trigger {
 .mar-ui-select__summary-content {
   --mar-ui-popup-width: max-content;
   --mar-ui-popup-width-cap: 16rem;
-  --mar-ui-popup-padding: 0.375rem;
-  font-size: var(--mar-ui-font-size-control);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.mar-ui-select__summary-content::before {
-  display: none;
 }
 .mar-ui-select__summary-content .mar-ui-popup__content > span {
   display: block;
