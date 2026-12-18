@@ -441,7 +441,6 @@ defineExpose({
 @media (max-width: 767px) {
   .workspace-file-tab-header {
     --mar-tab-strip-item-height: 36px;
-    --mar-tab-strip-close-size: 36px;
     height: 40px;
     min-height: 40px;
     flex: 0 0 40px;

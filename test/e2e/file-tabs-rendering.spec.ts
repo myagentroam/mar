@@ -589,6 +589,11 @@ for (const width of [1280, 390]) {
         [page.locator('.workspace-file-tab-close').first(), true],
         [page.locator('.workspace-file-window-close'), false]
       ] as const) {
+        if (inline) {
+          await expect(close).toHaveCSS('width', '24px');
+          await expect(close).toHaveCSS('height', '24px');
+          await expect(close).toHaveCSS('padding', '2px');
+        }
         const hoverBackground = inline
           ? 'rgba(0, 0, 0, 0)'
           : await close.evaluate((element) => {

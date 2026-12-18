@@ -276,7 +276,7 @@ async function saveCopy(): Promise<void> {
                 @command="command(tab.name, $event)"
               >
                 <button
-                  class="mar-icon-action mar-icon-action--inline notes-tab-action"
+                  class="mar-icon-action mar-icon-action--inline mar-tab-action"
                   type="button"
                   :aria-label="t('notes.actions')"
                 >
@@ -309,7 +309,7 @@ async function saveCopy(): Promise<void> {
             <template #action>
               <button
                 v-tooltip="canAdd ? t('notes.add') : t('notes.limit')"
-                class="mar-icon-action notes-tab-action"
+                class="mar-icon-action mar-tab-action"
                 type="button"
                 :aria-label="t('notes.add')"
                 :disabled="!canAdd || saving"
@@ -455,13 +455,6 @@ async function saveCopy(): Promise<void> {
 }
 .notes-toolbar :deep(.mar-tab-strip-item.is-active) {
   z-index: 1;
-}
-.notes-tab-action {
-  --mar-ui-action-icon-size: 14px;
-  width: 24px;
-  height: 24px;
-  min-height: 0;
-  padding: 0;
 }
 .notes-toolbar :deep(.notes-tab) {
   padding-inline: 0;

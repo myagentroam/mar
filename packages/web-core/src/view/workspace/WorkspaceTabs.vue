@@ -505,7 +505,7 @@ function activate(tab: WorkbenchTab): void {
         <button
           v-tooltip="translate('workspaceTabs.unpin')"
           v-if="tab.pinned === true"
-          class="tab-pin mar-icon-button mar-icon-action mar-icon-action--inline"
+          class="tab-pin mar-tab-action mar-icon-action mar-icon-action--inline"
           :aria-label="translate('workspaceTabs.unpinLabel', { label: tab.label })"
           type="button"
           @click.stop="emit('pin', tab.id, false)"
@@ -514,7 +514,7 @@ function activate(tab: WorkbenchTab): void {
         </button>
         <button
           v-else
-          class="tab-close mar-icon-button mar-icon-action mar-icon-action--inline"
+          class="tab-close mar-tab-action mar-icon-action mar-icon-action--inline"
           v-tooltip="
             shortcutTooltip(
               translate('generated.workspaceTabs.close', { value0: tab.label }),
@@ -928,13 +928,9 @@ function activate(tab: WorkbenchTab): void {
 
 .workspace-tab .tab-close,
 .workspace-tab .tab-pin {
-  --mar-ui-action-icon-size: 14px;
   position: absolute;
   right: 3px;
-  display: inline-grid;
   align-self: center;
-  margin: 2px 0;
-  place-items: center;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -981,15 +977,8 @@ function activate(tab: WorkbenchTab): void {
 @media (max-width: 767px) {
   .workspace-tab > button:first-child {
     min-width: 0;
-    padding: 0.35rem 25px 0.35rem 0.55rem;
-  }
-
-  .workspace-tab .tab-close,
-  .workspace-tab .tab-pin {
-    right: 7px;
-    width: var(--mar-ui-action-icon-size);
-    height: var(--mar-ui-action-icon-size);
-    padding: 0;
+    padding-block: 0.35rem;
+    padding-left: 0.55rem;
   }
 }
 

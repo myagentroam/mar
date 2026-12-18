@@ -265,7 +265,7 @@ function activate(name: Name): void {
           <button
             v-if="tab.closeLabel"
             v-tooltip="tab.closeTooltip ?? tab.closeLabel"
-            class="mar-tab-close mar-tab-strip-close"
+            class="mar-tab-close mar-tab-strip-close mar-tab-action mar-icon-action mar-icon-action--inline"
             :class="closeClass"
             type="button"
             :disabled="tab.closeDisabled"
@@ -331,7 +331,6 @@ function activate(name: Name): void {
   color: var(--mar-ui-text-primary);
 }
 .mar-ui-tabs__list .mar-tab-close {
-  display: inline-grid;
   vertical-align: middle;
 }
 .mar-ui-tabs__list .mar-ui-tabs__separator {
@@ -454,27 +453,13 @@ function activate(name: Name): void {
   margin-inline-start: -1px;
 }
 
-.mar-tab-close {
-  --mar-ui-action-icon-size: 14px;
-  display: grid;
-  flex: none;
-  width: 24px;
-  min-width: 24px;
-  height: 24px;
-  place-items: center;
-  padding: 2px;
-  font-size: var(--mar-ui-font-size-navigation);
-}
-
 /* Keep the shared outline inside the controls in a clipped tab header. */
 .mar-ui-tabs__list [role='tab']:focus-visible,
 .mar-tab-strip-tab:focus-visible,
-.mar-tab-close:focus-visible,
 .mar-tab-scroll:focus-visible {
   outline-offset: -2px;
 }
 
-.mar-tab-close,
 .mar-tab-scroll {
   border: 0;
   border-radius: var(--mar-ui-radius-control);
@@ -483,7 +468,6 @@ function activate(name: Name): void {
   cursor: pointer;
   text-align: center;
 }
-.mar-tab-close:disabled,
 .mar-tab-scroll:disabled {
   cursor: not-allowed;
   opacity: 0.55;
@@ -492,15 +476,9 @@ function activate(name: Name): void {
   background: var(--mar-ui-fill-row-hover);
   color: var(--mar-ui-text-primary);
 }
-.mar-tab-close:is(:active, :focus-visible):enabled {
-  color: var(--mar-ui-text-primary);
-}
 @media (hover: hover) {
   .mar-tab-scroll:hover:enabled {
     background: var(--mar-ui-fill-row-hover);
-    color: var(--mar-ui-text-primary);
-  }
-  .mar-tab-close:hover:enabled {
     color: var(--mar-ui-text-primary);
   }
 }
@@ -530,11 +508,6 @@ function activate(name: Name): void {
   }
   :is(.mar-tab-label, :slotted(.mar-tab-label)) {
     max-width: 120px;
-  }
-  .mar-tab-strip-close {
-    width: var(--mar-tab-strip-close-size, 24px);
-    min-width: var(--mar-tab-strip-close-size, 24px);
-    height: var(--mar-tab-strip-close-size, 24px);
   }
 }
 </style>

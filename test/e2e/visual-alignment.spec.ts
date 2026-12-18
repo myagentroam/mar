@@ -1398,6 +1398,38 @@ for (const [placement, width] of [
   ['header', 1280],
   ['body', 390]
 ] as const) {
+  test(`Workspace tab actions keep the same icon, padding and transparent hover: ${placement}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${fixture.url}workspace-tabs.html?layout=boundary&placement=${placement}`);
+    for (const [id, selector] of [
+      ['workspace-3', '.tab-close'],
+      ['workspace-2', '.tab-pin']
+    ] as const) {
+      const tab = page.locator(`[data-tab-id="node-1:${id}"]`);
+      const action = tab.locator(selector);
+      // Fine pointers reveal the inactive close button by hovering its parent tab first.
+      await tab.hover();
+      await action.hover();
+      await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(action).toHaveCSS('width', '24px');
+      await expect(action).toHaveCSS('height', '24px');
+      await expect(action).toHaveCSS('padding', '2px');
+      await expect(action.locator('svg')).toHaveCSS('width', '14px');
+      await expect(action.locator('svg')).toHaveCSS('height', '14px');
+      await page.keyboard.press('Tab');
+      await action.focus();
+      await expect(action).toHaveCSS('outline-style', 'solid');
+      await expect(action).toHaveCSS('outline-offset', '-2px');
+      // Hit the padding, outside the glyph, without activating the tab beneath it.
+      await action.click({ position: { x: 1, y: 12 } });
+      if (selector === '.tab-close') await expect(tab).toHaveCount(0);
+      else await expect(tab.locator('.tab-close')).toHaveCount(1);
+      await expect(page.getByRole('tab', { selected: true })).toHaveText(/Workspace one/);
+    }
+  });
+
   test(`Workspace tabs fade only at scrollable edges: ${placement}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`${fixture.url}workspace-tabs.html?layout=boundary&placement=${placement}`);
