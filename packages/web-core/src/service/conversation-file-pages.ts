@@ -45,6 +45,7 @@ export function useConversationFilePages(options: {
   let viewRevision = 0;
   function retire() {
     replacement?.abort();
+    replacement = undefined;
     controller.abort();
     controller = new AbortController();
     foreground.clear();
@@ -87,14 +88,8 @@ export function useConversationFilePages(options: {
       cursor: data.nextCursor
     };
   }
-  // As in Work, publish a replacement tree only after its expanded branches are ready.
-  async function stage(
-    path: string,
-    signal: AbortSignal,
-    next: Map<string, Page>,
-    refresh = false
-  ) {
-    let result = next.get(path) ?? (await readPage(path, signal, refresh));
+  async function readRange(path: string, signal: AbortSignal, refresh: boolean, staged?: Page) {
+    let result = staged ?? (await readPage(path, signal, refresh));
     // Page sizes vary with the byte limit. Restore both the requested depth and
     // the visible range, following only cursors from the replacement tree.
     const current = page(path);
@@ -109,6 +104,16 @@ export function useConversationFilePages(options: {
       result = await readPage(path, signal, false, result);
       if (result.cursor === cursor) break;
     }
+    return result;
+  }
+  // As in Work, publish a replacement tree only after its expanded branches are ready.
+  async function stage(
+    path: string,
+    signal: AbortSignal,
+    next: Map<string, Page>,
+    refresh = false
+  ) {
+    const result = await readRange(path, signal, refresh, next.get(path));
     if (signal.aborted) return;
     next.set(path, result);
     for (const node of result.nodes) {
@@ -154,6 +159,8 @@ export function useConversationFilePages(options: {
           error,
           retryRefresh: refresh
         });
+    } finally {
+      if (replacement?.signal === signal) replacement = undefined;
     }
   }
   function load(path: string, more = false, refresh = false) {
@@ -166,15 +173,19 @@ export function useConversationFilePages(options: {
     }
     const { signal } = controller;
     const pageCount = previous?.pageCount ?? 0;
-    pages.set(path, {
+    const pending: Page = {
       ...previous,
       pageCount,
       ...(cursor ? { requestedPages: pageCount + 1 } : {}),
       nodes: previous?.nodes ?? [],
       loading: true,
       error: undefined
-    });
-    const task = readPage(path, signal, refresh, cursor ? previous : undefined)
+    };
+    pages.set(path, pending);
+    const read = cursor
+      ? readPage(path, signal, refresh, previous)
+      : readRange(path, signal, refresh);
+    const task = read
       .then(
         (result) => {
           if (signal.aborted) return;
@@ -184,12 +195,18 @@ export function useConversationFilePages(options: {
         },
         (error) => {
           if (signal.aborted) return;
+          const conflict = errorCode(error) === 'CONVERSATION_FILE_CONFLICT';
+          // An expired cursor invalidates the continuation, not the requested range.
+          // Let an active replacement revisit it; otherwise keep the inline retry.
+          const replay = conflict && !!cursor && replacement !== undefined;
+          if (replay) viewRevision += 1;
           pages.set(path, {
+            ...(conflict ? pending : previous),
             pageCount,
-            nodes: previous?.nodes ?? [],
+            nodes: pending.nodes,
             loading: false,
-            error,
-            cursor: errorCode(error) === 'CONVERSATION_FILE_CONFLICT' ? undefined : cursor,
+            error: replay ? undefined : error,
+            cursor: conflict ? undefined : cursor,
             retryRefresh: refresh
           });
         }

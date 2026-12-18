@@ -1044,47 +1044,119 @@ test('Cached chat keeps expanded files and local recall until Watch and replacem
   expect(chat.requests).toHaveLength(1);
 });
 
-test('Related files keep foreground pagination while an expanded branch refreshes', async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  let release!: () => void;
-  const waiting = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let roots = 0;
-  let branches = 0;
-  const cursors: string[] = [];
-  await page.route('**/conversations/conversation-1/files?*', async (route) => {
-    const query = new URL(route.request().url()).searchParams;
-    const cursor = query.get('cursor');
-    if (cursor) {
-      cursors.push(cursor);
-      return route.fulfill({ json: { directories: ['extra-' + cursor], files: [] } });
+for (const conflict of [false, true]) {
+  test(`Related files keep foreground pagination while an expanded branch refreshes${conflict ? ' with an expired cursor' : ''}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let roots = 0;
+    let branches = 0;
+    const cursors: string[] = [];
+    await page.route('**/conversations/conversation-1/files?*', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const cursor = query.get('cursor');
+      if (cursor) {
+        cursors.push(cursor);
+        if (conflict && (cursor === 'old' || cursor === 'later'))
+          return route.fulfill({
+            status: 409,
+            json: { error: { code: 'CONVERSATION_FILE_CONFLICT' } }
+          });
+        return route.fulfill({
+          json: {
+            directories: ['extra-' + cursor],
+            files: [],
+            nextCursor: cursor === 'retry' ? 'final' : cursor === 'new' ? 'later' : undefined
+          }
+        });
+      }
+      if (!query.get('path'))
+        return route.fulfill({
+          json: {
+            directories: ['reports'],
+            files: [],
+            nextCursor: ++roots === 1 ? 'old' : roots === 2 ? 'new' : 'retry'
+          }
+        });
+      if (++branches === 2) await waiting;
+      await route.fulfill({ json: { directories: ['reports/child-' + branches], files: [] } });
+    });
+    const chat = await openHostedSend(page, { paged: true });
+    const panel = page.locator('.files-list');
+    await panel.getByText('reports', { exact: true }).click();
+    await expect(panel.getByText('child-1')).toBeVisible();
+    try {
+      await chat.emit({ kind: 'files', files: [], error: null });
+      await expect.poll(() => branches).toBe(2);
+      const oldPage = page.waitForResponse(
+        (response) => new URL(response.url()).searchParams.get('cursor') === 'old'
+      );
+      await panel.getByRole('button', { name: 'Load more' }).click();
+      expect((await oldPage).status()).toBe(conflict ? 409 : 200);
+      if (!conflict) await expect(panel.getByText('extra-old')).toBeVisible();
+    } finally {
+      release();
     }
-    if (!query.get('path'))
-      return route.fulfill({
-        json: { directories: ['reports'], files: [], nextCursor: ++roots === 1 ? 'old' : 'new' }
-      });
-    if (++branches === 2) await waiting;
-    await route.fulfill({ json: { directories: ['reports/child-' + branches], files: [] } });
+    await expect(panel.getByText('child-2')).toBeVisible();
+    await expect(panel.getByText('extra-new')).toBeVisible();
+    await expect(panel.getByText('extra-old')).toHaveCount(0);
+    expect(cursors).toEqual(['old', 'new']);
+    expect(roots).toBe(2);
+    expect(branches).toBe(2);
+    if (conflict) {
+      // Once publication finishes, a conflict still needs an actionable inline retry.
+      await panel.getByRole('button', { name: 'Load more' }).click();
+      await expect(panel.getByRole('button', { name: /retry/i })).toBeVisible();
+      await expect(panel.getByText('extra-new')).toBeVisible();
+      expect(cursors).toEqual(['old', 'new', 'later']);
+      await panel.getByRole('button', { name: /retry/i }).click();
+      await expect(panel.getByText('extra-final')).toBeVisible();
+      expect(cursors).toEqual(['old', 'new', 'later', 'retry', 'final']);
+    }
   });
-  const chat = await openHostedSend(page, { paged: true });
+}
+
+test('Related files retry a stale folder cursor without reloading the root', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let roots = 0;
+  let folders = 0;
+  const cursors: string[] = [];
+  await page.route('**/conversations/conversation-1/files?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (!query.get('path')) {
+      roots++;
+      return route.fulfill({ json: { directories: ['reports'], files: [] } });
+    }
+    const cursor = query.get('cursor');
+    if (!cursor)
+      return route.fulfill({
+        json: {
+          directories: ['reports/first'],
+          files: [],
+          nextCursor: ++folders === 1 ? 'old' : 'new'
+        }
+      });
+    cursors.push(cursor);
+    if (cursor === 'old')
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: 'CONVERSATION_FILE_CONFLICT' } }
+      });
+    return route.fulfill({ json: { directories: ['reports/second'], files: [] } });
+  });
+  await openHostedSend(page, { paged: true });
   const panel = page.locator('.files-list');
   await panel.getByText('reports', { exact: true }).click();
-  await expect(panel.getByText('child-1')).toBeVisible();
-  try {
-    await chat.emit({ kind: 'files', files: [], error: null });
-    await expect.poll(() => branches).toBe(2);
-    await panel.getByRole('button', { name: 'Load more' }).click();
-    await expect(panel.getByText('extra-old')).toBeVisible();
-  } finally {
-    release();
-  }
-  await expect(panel.getByText('child-2')).toBeVisible();
-  await expect(panel.getByText('extra-new')).toBeVisible();
-  await expect(panel.getByText('extra-old')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Load more' }).click();
+  await panel.getByRole('button', { name: /retry/i }).click();
+  await expect(panel.getByText('second')).toBeVisible();
+  await expect(panel.getByText('first')).toBeVisible();
   expect(cursors).toEqual(['old', 'new']);
+  expect(roots).toBe(1);
 });
 
 for (const retry of [false, true]) {
