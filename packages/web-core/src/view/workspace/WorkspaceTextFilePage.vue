@@ -1423,7 +1423,7 @@ defineExpose({
             ...fileKeys.dismiss
           ])
         "
-        v-if="fullscreen"
+        v-if="fullscreen && !contained"
         :aria-label="translate('generated.filePreviewDialog.closePreview')"
         text
         icon="close"
@@ -1503,7 +1503,7 @@ defineExpose({
         {{ translate('generated.filePreviewDialog.downloadFile') }}
       </MarDropdownItem>
     </template>
-    <template v-if="fullscreen" #mobile-header-actions>
+    <template v-if="fullscreen && !contained" #mobile-header-actions>
       <MarButton
         class="mar-icon-action"
         v-tooltip="

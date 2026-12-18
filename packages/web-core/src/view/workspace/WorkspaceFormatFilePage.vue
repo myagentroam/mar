@@ -66,9 +66,7 @@ const imageMode = computed(
       ? 'native'
       : 'file')
 );
-const toolbarClose = computed(
-  () => props.fullscreen && !(props.contained && props.kind === 'image')
-);
+const toolbarClose = computed(() => props.fullscreen && !props.contained);
 function focusClose(): void {
   const buttons = root.value?.root?.querySelectorAll<HTMLButtonElement>('[data-file-close]');
   for (const button of buttons ?? [])
@@ -118,9 +116,10 @@ const windowInteraction = createFilePreviewWindowInteractionService({
 });
 
 onMounted(() => {
-  if (props.fullscreen && props.kind === 'image' && props.active) {
-    if (toolbarClose.value) focusClose();
-  } else if (props.active !== false) focus();
+  if (props.active && !props.contained) {
+    if (toolbarClose.value && props.kind === 'image') focusClose();
+    else focus();
+  }
   if (props.fullscreen) windowInteraction.mount();
   if (props.kind === 'spreadsheet') childHistory.start();
 });

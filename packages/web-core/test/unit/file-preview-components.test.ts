@@ -388,11 +388,31 @@ describe.each(['zh-CN', 'en-US'] as const)('public file preview components (%s)'
       expect(standalone).toContain(
         `aria-label="${i18n.global.t('generated.filePreviewDialog.closePreview')}"`
       );
-      const contained = await render(component, { ...base, fullscreen: true, contained: true });
+    }
+    for (const kind of [
+      'text',
+      'image',
+      'video',
+      'audio',
+      'pdf',
+      'document',
+      'spreadsheet',
+      'presentation',
+      'unsupported'
+    ]) {
+      const contained = await render(
+        kind === 'text' ? WorkspaceFilePage : WorkspaceFormatFilePage,
+        {
+          ...base,
+          kind,
+          fullscreen: true,
+          contained: true
+        }
+      );
       expect(contained).toContain('role="region"');
       expect(contained).not.toContain('aria-modal="true"');
       expect(contained).not.toContain('is-fullscreen');
-      expect(contained).toContain(
+      expect(contained).not.toContain(
         `aria-label="${i18n.global.t('generated.filePreviewDialog.closePreview')}"`
       );
     }

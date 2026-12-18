@@ -2797,7 +2797,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       <FilePreviewSurface
         v-if="filePreview.visible.value && filePreview.content.value"
         ref="fileSurface"
-        :dialog-close="filePreview.kind.value === 'image'"
+        dialog-close
         :overlay="true"
         :label="
           translate('generated.filePreviewDialog.filePreview', {

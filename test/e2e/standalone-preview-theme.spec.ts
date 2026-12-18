@@ -1,3 +1,4 @@
+import { downloadTest } from './support/file-download-test.js';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { NodeStreamMux } from '../../packages/protocol/src/node-stream-mux.js';
@@ -35,20 +36,6 @@ async function mockWorkspaceFileStream(
   });
   return () => ({ ...snapshot(), oldBodyRequests });
 }
-
-// WebKit's private contexts reject OPFS access. Use a fresh disposable profile for
-// the two no-service-worker downloads, without stubbing storage or browser events.
-const downloadTest = test.extend({
-  context: async ({ browserName, playwright, context }, use) => {
-    if (browserName !== 'webkit') return use(context);
-    const profile = await playwright.webkit.launchPersistentContext('');
-    try {
-      await use(profile);
-    } finally {
-      await profile.close();
-    }
-  }
-});
 
 downloadTest(
   'Standalone Workspace image uses only HTTP until the user downloads it',

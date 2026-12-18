@@ -2497,7 +2497,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   const downloadEvent = page.waitForEvent('download');
   await filePreview.getByRole('button', { name: '下载文件' }).click();
   expect((await downloadEvent).suggestedFilename()).toBe('result.txt');
-  await filePreview.getByRole('button', { name: '关闭预览' }).click();
+  await filePreview.getByRole('button', { name: '关闭此对话框', exact: true }).click();
   await expect
     .poll(() =>
       conversationScroll.evaluate(
@@ -2508,7 +2508,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
 
   await page.getByRole('link', { name: '查看结果文件' }).click();
   await expect(filePreview.locator('.cm-content')).toContainText('result');
-  await filePreview.getByRole('button', { name: '关闭预览' }).click();
+  await filePreview.getByRole('button', { name: '关闭此对话框', exact: true }).click();
   await expect(filePreview).toBeHidden();
   await expect(latestButton).toBeVisible();
   await latestButton.click();

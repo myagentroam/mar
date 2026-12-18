@@ -1,3 +1,4 @@
+import { downloadTest } from './support/file-download-test.js';
 import { previewFiles } from './support/conversation-preview.js';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -1001,8 +1002,19 @@ test('Hosted messages render video and image attachments in live and restored tu
     await chip.click();
     const dialog = page.getByRole('dialog', { name: 'clip.mp4 file preview' });
     await expect(dialog.locator('video')).toHaveAttribute('src', /files\/clip\/content/);
-    await dialog.getByRole('button', { name: 'Close preview' }).click();
+    const close = dialog.getByRole('button', { name: 'Close this dialog', exact: true });
+    await expect(close).toBeFocused();
+    await expect(close).toHaveText('');
+    await expect(dialog.getByRole('button', { name: 'Close preview' })).toHaveCount(0);
+    const download = dialog.getByRole('button', { name: 'Download file' });
+    const action = (await download.boundingBox())!;
+    expect(action.x + action.width).toBeLessThan((await close.boundingBox())!.x);
+    const desktop = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(dialog.locator('.file-preview-mobile-header-actions')).toHaveCount(0);
+    await close.click();
     await expect(dialog).toBeHidden();
+    await page.setViewportSize(desktop);
   } finally {
     release.resolve();
   }
@@ -2237,6 +2249,10 @@ async function openConversationFileThroughRelay(page: Page, format: 'text' | 'ma
     ? preview.locator('.markdown-file-preview').getByRole('heading', { name: 'second body' })
     : preview.locator('.cm-content');
   await expect(source).toHaveText('second body');
+  await expect(
+    preview.getByRole('button', { name: 'Close this dialog', exact: true })
+  ).toBeFocused();
+  await expect(preview.locator('.file-preview-header [data-mar-icon="close"]')).toHaveCount(0);
 
   return {
     source,
@@ -2260,36 +2276,37 @@ async function openConversationFileThroughRelay(page: Page, format: 'text' | 'ma
   };
 }
 
-test('Hosted Files uploads, previews, and downloads through one browser Relay socket', async ({
-  page
-}) => {
-  const { verifyDownload } = await openConversationFileThroughRelay(page, 'text');
-  await verifyDownload();
-  await page.keyboard.press('Escape');
-  let deletes = 0;
-  await page.route(
-    '**/api/nodes/node-1/conversations/conversation-1/files/file-upload-1',
-    (route) => {
-      if (route.request().method() !== 'DELETE') return route.fallback();
-      deletes++;
-      return route.fulfill({ json: { deletedFileId: 'file-upload-1', files: [] } });
-    }
-  );
-  const remove = page.getByRole('button', { name: 'Delete file “browser-0.bin”' });
-  await remove.click();
-  const confirmation = page.getByRole('dialog');
-  const confirm = confirmation.getByRole('button', { name: 'Delete file', exact: true });
-  await expect(confirm).toHaveClass(/mar-ui-button--danger/);
-  await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(confirmation).toHaveCount(0);
-  await expect(remove).toBeVisible();
-  expect(deletes).toBe(0);
-  await remove.click();
-  await confirm.click();
-  await expect(remove).toHaveCount(0);
-  expect(deletes).toBe(1);
-});
+downloadTest(
+  'Hosted Files uploads, previews, and downloads through one browser Relay socket',
+  async ({ page }) => {
+    const { verifyDownload } = await openConversationFileThroughRelay(page, 'text');
+    await verifyDownload();
+    await page.keyboard.press('Escape');
+    let deletes = 0;
+    await page.route(
+      '**/api/nodes/node-1/conversations/conversation-1/files/file-upload-1',
+      (route) => {
+        if (route.request().method() !== 'DELETE') return route.fallback();
+        deletes++;
+        return route.fulfill({ json: { deletedFileId: 'file-upload-1', files: [] } });
+      }
+    );
+    const remove = page.getByRole('button', { name: 'Delete file “browser-0.bin”' });
+    await remove.click();
+    const confirmation = page.getByRole('dialog');
+    const confirm = confirmation.getByRole('button', { name: 'Delete file', exact: true });
+    await expect(confirm).toHaveClass(/mar-ui-button--danger/);
+    await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(confirmation).toHaveCount(0);
+    await expect(remove).toBeVisible();
+    expect(deletes).toBe(0);
+    await remove.click();
+    await confirm.click();
+    await expect(remove).toHaveCount(0);
+    expect(deletes).toBe(1);
+  }
+);
 
 async function verifyConversationFileContextMenu(page: Page, format: 'text' | 'markdown') {
   const { source } = await openConversationFileThroughRelay(page, format);
