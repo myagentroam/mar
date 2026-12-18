@@ -3147,7 +3147,12 @@ for (const width of [1280, 800, 390])
     const frame = aside.frameLocator('iframe:not([inert])').frameLocator('iframe');
     const change = frame.getByRole('button', { name: 'Change' });
     await expect(change).toHaveCSS('color', 'rgb(10, 20, 30)');
-    await expect(change).toHaveCSS('background-image', /data:image\/svg\+xml/);
+    await expect(change).toHaveCSS('background-image', /data:image\/svg\+xml.*#first/);
+    await expect(frame.locator('input')).toHaveCSS(
+      'background-image',
+      /data:image\/svg\+xml.*#second/
+    );
+    expect(source.reads.filter((name) => name === 'tile.svg')).toHaveLength(1);
     await expect(aside.getByRole('button', { name: 'Back', exact: true })).toBeDisabled();
     expect(
       await change.evaluate(() => {
@@ -3178,6 +3183,14 @@ for (const width of [1280, 800, 390])
     await aside.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(change).toBeVisible();
     await change.click({ button: 'right' });
+    const items = page.getByRole('menuitem');
+    await expect(items).toHaveCount(5);
+    expect(
+      await items
+        .locator('svg.mar-icon')
+        .evaluateAll((icons) => icons.map((icon) => icon.getAttribute('data-mar-icon')))
+    ).toEqual(['copy', 'paste', 'chevron-left', 'chevron-right', 'refresh']);
+    await expect(page.getByRole('menuitem', { name: 'Back' })).toBeDisabled();
     await page.getByRole('menuitem', { name: 'Forward' }).click();
     await second.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Back' }).click();

@@ -24,6 +24,9 @@ describe('HTML preview paths', () => {
     'bad%zz.htm',
     '%2E%2E%2Fsecret.html',
     'a%5Cb.html',
+    'a%2Fb.html',
+    '../../root.html',
+    '../%2e%2E/root.html',
     '/absolute.html'
   ])('rejects %s', (href) => {
     expect(previewLocation('pages/start.html', href)).toBeUndefined();

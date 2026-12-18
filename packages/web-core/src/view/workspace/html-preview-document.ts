@@ -7,22 +7,26 @@ export interface HtmlDocumentSource {
   icon?: string | undefined;
 }
 export type HtmlDocumentLoader = (path: string, signal: AbortSignal) => Promise<HtmlDocumentSource>;
-const root = 'https://preview.invalid/';
-/** Resolve from the projected directory, never from the Console URL. */
+/** Resolve projected file segments before URL normalization can clamp excess '..' at root. */
 export function previewLocation(file: string, href: string) {
   const value = href.trim().replaceAll('\\', '/');
   if (!value || /^[a-z][a-z\d+.-]*:|^\/|\p{Cc}/iu.test(value)) return;
-  const base = root + file.split('/').map(encodeURIComponent).join('/');
   try {
-    const url = new URL(value, base);
-    const path = decodeURIComponent(url.pathname.slice(1));
-    if (
-      url.origin + '/' !== root ||
-      /\p{Cc}/u.test(path) ||
-      path.split('/').some((s) => !s || s === '.' || s === '..' || s.includes('\\'))
-    )
-      return;
-    return { path, hash: decodeURIComponent(url.hash.slice(1)) };
+    const fragment = value.indexOf('#');
+    const hash = fragment < 0 ? '' : decodeURIComponent(value.slice(fragment + 1));
+    const relative = value.split(/[?#]/u, 1)[0]!;
+    if (!relative) return { path: file, hash };
+    const parts = file.split('/').slice(0, -1);
+    const segments = relative.split('/').map(decodeURIComponent);
+    for (const segment of segments) {
+      if (!segment || /[/\\\p{Cc}]/u.test(segment)) return;
+      if (segment === '..') {
+        if (!parts.length) return;
+        parts.pop();
+      } else if (segment !== '.') parts.push(segment);
+    }
+    if (segments.at(-1) === '.' || segments.at(-1) === '..') return;
+    return { path: parts.join('/'), hash };
   } catch {
     return;
   }

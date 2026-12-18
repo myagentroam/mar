@@ -7,7 +7,7 @@ export async function previewFiles(page: Page) {
   const reads: string[] = [];
   const files = new Map(
     Object.entries({
-      'one.html': `<title>Preview source</title><link rel="stylesheet" href="theme.css"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Ccircle cx='8' cy='8' r='8'/%3E%3C/svg%3E"><body><button style="background-image:url('tile.svg')" onclick="document.title='Clicked'">Change</button><input value="Copy me"><textarea></textarea><textarea aria-label="Other editor"></textarea><a href="two.htm" target="_blank">Next</a><a href="https://outside.invalid/">External</a><script src="app.js"></script></body>`,
+      'one.html': `<title>Preview source</title><link rel="stylesheet" href="theme.css"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Ccircle cx='8' cy='8' r='8'/%3E%3C/svg%3E"><body><button style="background-image:url('tile (1).svg#first')" onclick="document.title='Clicked'">Change</button><input value="Copy me"><textarea></textarea><textarea aria-label="Other editor"></textarea><a href="two.htm" target="_blank">Next</a><a href="https://outside.invalid/">External</a><script src="app.js"></script></body>`,
       'over.html': '<img src="large.png">',
       'large.png': '',
       'two.htm': '<title>Ready: two.htm</title><h1>Second</h1>',
@@ -16,13 +16,16 @@ export async function previewFiles(page: Page) {
         `document.title='Ready: one.html';
        window.addEventListener('message',e=>{if(e.ports.length)document.body.dataset.foreignChannel='true'});`,
       'tile.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
-      'theme.css': 'button{color:rgb(10, 20, 30)}'
+      'theme.css': `/* previously url(large.png) */
+        button{color:rgb(10, 20, 30)}
+        input{background-image:url("tile%20%281%29.svg#second")}
+        body::after{content:'url(large.png)'}`
     })
   );
   const projections = Array.from(files, ([name, source]) => ({
     id: name,
     conversationId: 'conversation-1',
-    relativePath: name,
+    relativePath: name === 'tile.svg' ? 'tile (1).svg' : name,
     category: 'FILE' as const,
     displayName: name,
     mimeType: name.endsWith('.js')

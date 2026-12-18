@@ -79,8 +79,11 @@ export function conversationHtmlLoader(initial: File, files: PreviewFiles): Html
       if (!target || !target.path.startsWith(directory)) return '';
       const type = types[target.path.split('.').pop()!.toLowerCase()];
       if (!type || (style && type === 'text/css')) return '';
+      // Cache the file once; SVG fragments belong to individual references.
+      const fragment = target.hash ? '#' + encodeURIComponent(target.hash) : '';
       const existing = cache.get(target.path);
-      if (existing) return existing;
+      if (existing) return existing + fragment;
+      signal.throwIfAborted();
       const resource = await files.resolve(target.path);
       if (!resource) return '';
       const content = await bytes(resource);
@@ -91,13 +94,18 @@ export function conversationHtmlLoader(initial: File, files: PreviewFiles): Html
         type
       );
       cache.set(target.path, url);
-      return url;
+      return url + fragment;
     }
     async function css(owner: File, source: string) {
       let result = '',
         start = 0;
-      for (const match of source.matchAll(/url\(\s*(['"]?)([^)'"\s]+)\1\s*\)/giu)) {
-        const url = await asset(owner, match[2]!, true);
+      // Skip comments and string literals before matching resource references.
+      const tokens =
+        /\/\*.*?(?:\*\/|$)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^()'"\s]+))\s*\)/gisu;
+      for (const match of source.matchAll(tokens)) {
+        const href = match[1] ?? match[2] ?? match[3];
+        if (!href || href.startsWith('#') || href.startsWith('data:')) continue;
+        const url = await asset(owner, href, true);
         result += source.slice(start, match.index) + `url("${url}")`;
         start = match.index + match[0].length;
       }
