@@ -14,6 +14,7 @@ import {
 import SessionNavigationMenu from '../session/SessionNavigationMenu.vue';
 
 const props = defineProps<{
+  readonly offline?: boolean;
   readonly pane?: 'main' | 'aside';
   readonly session: Session | undefined;
   readonly runner: RunnerId;
@@ -36,6 +37,11 @@ const emit = defineEmits<{
 }>();
 // Workspace navigation belongs to Main; Aside already has its own outer tab bar.
 const showWorkspaceNavigation = computed(() => props.pane !== 'aside');
+const title = computed(() =>
+  props.session && !sessionIsDraft(props.session)
+    ? props.sessionTitle(props.session)
+    : translate('generated.conversationHeader.newSession2')
+);
 const historySearchLabel = computed(() => translate('generated.conversationHeader.findInSession'));
 const asideLabel = computed(() =>
   props.asideExpanded
@@ -50,7 +56,7 @@ const asideLabel = computed(() =>
   >
     <div class="conversation-header-title" role="heading" aria-level="2">
       <MarDropdown
-        v-if="session && !sessionIsDraft(session)"
+        v-if="session && !sessionIsDraft(session) && !offline"
         :key="session.id"
         class="conversation-title-dropdown"
         popper-class="conversation-title-menu"
@@ -89,13 +95,17 @@ const asideLabel = computed(() =>
         />
         <span
           class="conversation-title-text"
-          v-tooltip="{ content: translate('generated.conversationHeader.newSession'), touch: true }"
+          v-tooltip="{
+            content: offline ? title : translate('generated.conversationHeader.newSession'),
+            touch: true
+          }"
         >
-          {{ translate('generated.conversationHeader.newSession2') }}
+          {{ title }}
         </span>
       </span>
     </div>
     <div
+      v-if="!offline"
       class="conversation-header-tools"
       role="group"
       :aria-label="translate('generated.conversationHeader.workspaceTools')"

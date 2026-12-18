@@ -60,7 +60,6 @@ export const conversationsEnUS = {
     createdTitle: 'Created “{title}”',
     createdHint:
       'The target Node created the conversation. Full history, realtime interaction, and related files will appear in the conversation workspace.',
-    nodeOffline: 'The hosting Node is offline.',
     capacityUnavailable: 'The hosting Node is at capacity and cannot create a conversation.',
     sandboxUnavailable: 'The Bubblewrap isolation environment is unavailable.',
     nodeUnavailable: 'The hosting Node is unavailable for new conversations.',
@@ -154,11 +153,6 @@ export const conversationsEnUS = {
     delete: 'Delete',
     cancel: 'Cancel',
     deleted: 'Conversation permanently deleted.',
-    nodeOfflineReadonly: 'The hosting Node is offline. Loaded content remains read-only.',
-    initialLoadFailed: 'Could not load the conversation: {reason}',
-    watchUnavailableReadonly:
-      'Realtime updates are unavailable. Loaded content remains read-only; try again later.',
-    readonly: 'This conversation is read-only.',
     watchExpired: 'The realtime conversation subscription expired. Reopen the conversation.',
     watchFailed: 'Unable to establish realtime conversation updates.',
     projectChatPlaceholder: 'Start a new chat in “{name}”',

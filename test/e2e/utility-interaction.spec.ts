@@ -1004,8 +1004,15 @@ for (const width of [1280, 390]) {
       await expect(goalInput).toHaveValue('Review the pending goal');
 
       await page.getByTestId('disable').click();
+      const events = page.getByTestId('events');
+      const before = await events.innerText();
+      await queueInput.press('Enter');
+      await queueInput.press('Control+Enter');
+      await expect(events).toHaveText(before);
       for (const input of [queueInput, goalInput]) {
+        await expect(input).not.toBeEditable();
         await input.press('Escape');
+        await expect(input).toBeFocused();
         await expect(input).toBeVisible();
       }
       await page.getByTestId('disable').click();

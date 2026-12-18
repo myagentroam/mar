@@ -78,7 +78,7 @@ const props = defineProps<{
   readonly workspace: ReturnType<typeof createConversationWorkspaceService>;
   readonly mobileViewport: boolean;
   readonly readonly: boolean;
-  readonly readonlyReason: string;
+  readonly nodeOffline?: boolean;
   readonly templateChangeBlocked?: boolean;
   readonly draft?: boolean;
   readonly draftProjectName?: string | undefined;
@@ -96,7 +96,7 @@ const emit = defineEmits<{
 }>();
 
 const messagePlaceholder = computed(() => {
-  if (props.readonly) return props.readonlyReason;
+  if (props.readonly) return '';
   return props.draft && props.draftProjectName
     ? translate('conversations.projectChatPlaceholder', { name: props.draftProjectName })
     : translate('conversations.messagePlaceholder');
@@ -964,7 +964,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     },
     'onUpdate:input': (value) => (input.value = value),
     placeholder: messagePlaceholder.value,
-    working: working.value,
+    working: working.value && !props.history?.initialLoadFailed,
     workingLabel: workingLabel.value,
     workingBusy:
       !actionsBlocked.value &&
@@ -994,6 +994,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     hosted
     :draft="draft"
     :disconnected="connected === false"
+    :node-offline="nodeOffline"
     :pending="pending"
     :history="history"
     :timeline="timelineBindings"
@@ -1023,7 +1024,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
       <ComposerAttachmentList
         class="conversation-attachments"
         :attachments="attachments"
-        :remove-disabled="draft && submitting"
+        :remove-disabled="readonly || (draft && submitting)"
         :remove-label="(name) => translate('conversations.removeAttachment', { name })"
         @preview="previewId = $event.id"
         @remove-attachment="removeAttachment"
@@ -1192,7 +1193,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
         </span>
         <div class="conversation-composer-actions">
           <span
-            v-if="!mobileViewport && canReplaceCurrent && !submitting"
+            v-if="!mobileViewport && canReplaceCurrent && !composerReadonly"
             class="conversation-replace-hint"
             role="status"
           >

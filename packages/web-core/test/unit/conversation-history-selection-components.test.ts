@@ -653,6 +653,30 @@ describe('Hosted history selection during initial opening', () => {
     }
   );
 
+  it.each(['older', null])(
+    'only shows the pruning notice at the actual history boundary while offline (cursor: %s)',
+    async (historyNextCursor) => {
+      const f = await fixture();
+      try {
+        f.workspace.selectConversation(first.nodeId, first.id, {
+          ...cachedSnapshot(),
+          pruned: true,
+          historyNextCursor
+        } as never);
+        f.connected.value = false;
+        await flushComponent();
+        expect(f.workspace.historyNextCursor.value).toBe(historyNextCursor);
+        expect(
+          f.view
+            .findAll('div')
+            .some((node) => String(node.props.class).includes('pruned-history-notice'))
+        ).toBe(historyNextCursor === null);
+      } finally {
+        f.view.unmount();
+      }
+    }
+  );
+
   it('keeps a reopened A owned by its newer request when the first A fails late', async () => {
     const f = await fixture();
     try {
@@ -696,6 +720,24 @@ describe('Hosted history selection during initial opening', () => {
         expect(textContent(retry()!)).toContain(translate('common.loadFailedRetry'));
         expect(f.busy()).toBe(false);
         if (cached) expect(f.view.findAll('textarea')[0]?.props.readonly).toBe(true);
+        f.connected.value = false;
+        await flushComponent();
+        expect(retry()).toBeUndefined();
+        expect(f.busy()).toBe(!cached);
+        const reconnecting = translate('conversationActivity.reconnecting');
+        expect(
+          f.view.findAll('div').some((node) => node.props['aria-label'] === reconnecting)
+        ).toBe(!cached);
+        expect(
+          f.view
+            .findAll('span')
+            .some(
+              (node) => node.props.role === 'status' && textContent(node).includes(reconnecting)
+            )
+        ).toBe(cached);
+        f.connected.value = true;
+        await flushComponent();
+        expect(retry()?.props['aria-description']).toContain(error.message);
         await trigger(retry()!, 'onClick');
         expect(f.select).toHaveBeenCalledTimes(2);
         expect(f.busy()).toBe(true);

@@ -67,6 +67,7 @@ const props = withDefaults(
     elapsedLabel?: string;
     connectionLabel?: string;
     connectionBusy?: boolean;
+    nodeOffline?: boolean;
     readonly: boolean;
     dropTarget: boolean;
     mobileViewport: boolean;
@@ -85,7 +86,8 @@ const draftLocked = computed(() => props.readonly || props.submitting || props.l
 // Select one display state without changing the underlying connection or Run state.
 const status = computed(() => {
   if (props.submitting) return { label: translate('workbench.sending'), busy: true };
-  if (props.connectionLabel) return { label: props.connectionLabel, busy: props.connectionBusy };
+  if (props.connectionLabel)
+    return { label: props.connectionLabel, busy: props.connectionBusy, offline: props.nodeOffline };
   if (props.working)
     return {
       label: props.workingLabel,
@@ -242,8 +244,9 @@ const emit = defineEmits<{
     @submit.prevent="emit('submit')"
   >
     <div ref="composerElement" class="composer">
-      <span v-if="status" class="composer-working">
+      <span v-if="status" class="composer-working" :class="{ 'is-disconnected': status.offline }">
         <MarBusyIndicator v-if="status.busy" class="composer-busy-indicator" />
+        <MarIcon v-else-if="status.offline" name="connection-off" aria-hidden="true" />
         <span role="status" aria-live="polite">{{ status.label }}</span>
         <span v-if="status.elapsed" class="composer-elapsed">{{ status.elapsed }}</span>
       </span>
@@ -275,7 +278,7 @@ const emit = defineEmits<{
             :aria-label="state.detail ?? state.label"
             class="composer-command-state"
             type="button"
-            :disabled="!state.closable || busy"
+            :disabled="!state.closable || draftLocked"
             @click="emit('closeCommand', state)"
           >
             <span>{{ state.label }}</span
@@ -457,6 +460,10 @@ const emit = defineEmits<{
   font-size: var(--mar-font-size-meta);
   font-weight: 600;
   line-height: 1;
+}
+
+.composer-working.is-disconnected {
+  color: var(--mar-text-secondary);
 }
 
 .composer-working > .composer-busy-indicator {

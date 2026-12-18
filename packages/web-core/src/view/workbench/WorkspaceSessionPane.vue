@@ -32,6 +32,7 @@ import type { OpenSessionReference } from '../../util/session-reference.js';
 
 const props = defineProps<{
   pane: 'main' | 'aside';
+  nodeOffline?: boolean;
   controller: WorkspaceSessionPaneView;
   openBrowserLink?: (link: WorkbenchBrowserLink, alternate: boolean) => boolean;
   navigateSession?: OpenSessionReference;
@@ -62,6 +63,7 @@ const openFile: WorkspaceSessionPaneView['openAgentFile'] = (
   attachment,
   heading
 ) => {
+  if (props.nodeOffline) return;
   const source = workspaceTarget.value;
   const file =
     source &&
@@ -110,10 +112,11 @@ function jumpToLatest() {
 }
 const connected = computed(() => props.controller.status.connected());
 const initialLoadFailed = computed(
-  () => !readingHistory.value && state.conversation.initialLoadFailed.value
+  () => !props.nodeOffline && !readingHistory.value && state.conversation.initialLoadFailed.value
 );
 const loadingContent = computed(
-  () => !readingHistory.value && props.controller.status.initialContentLoading()
+  () =>
+    !props.nodeOffline && !readingHistory.value && props.controller.status.initialContentLoading()
 );
 const sessionContextKey = props.controller.sessionContextKey;
 const attachmentBindings = computed(props.controller.attachmentInput.bindings);
@@ -170,6 +173,7 @@ onBeforeUnmount(() => {
 const history = computed<WindowHistory>(() => ({
   contextKey: sessionContextKey.value,
   historyPruned: state.conversation.historyPruned.value,
+  pagingBlocked: !!props.nodeOffline,
   hasOlder: readingHistory.value
     ? anchoredHistory.hasOlder.value
     : state.conversation.nextCursor.value !== null,
@@ -213,12 +217,15 @@ const timeline = computed<WindowTimeline>(() => {
     openUrl: props.openBrowserLink ? openUrl : undefined,
     navigateSession: props.navigateSession,
     imageResourceUrl: controller.imageResourceUrl.value,
-    loading: controller.loading.value || submitting.value,
+    loading: !!props.nodeOffline || controller.loading.value || submitting.value,
     imageAttachments: controller.images.attachments,
     userInputQuestions,
     userInputAnswer: controller.userInput.answer,
     userInputSubmitted: controller.userInput.submitted,
-    planContinuation: readingHistory.value ? undefined : controller.activePlanContinuation.value,
+    planContinuation:
+      props.nodeOffline || readingHistory.value
+        ? undefined
+        : controller.activePlanContinuation.value,
     nodeReady: !readingHistory.value && presentation.nodeReady,
     toolChangeEnabled: presentation.nodeReady,
     rewindEnabled: !readingHistory.value && presentation.rewindConversationEnabled,
@@ -243,13 +250,15 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
   return {
     input: state.draft.input.value,
     'onUpdate:input': (value) => (state.draft.input.value = value),
-    placeholder: runner.selectedCommand
-      ? translate('generated.workbenchSurface.run', { value0: runner.selectedCommand.id })
-      : controller.nodeManifest.value === undefined && controller.status.manifestLoading.value
-        ? translate('generated.workspaceInspector.loading')
-        : translate('generated.workbenchSurface.typeForCommandsToReferenceWorkspaceFiles', {
-            value0: runnerLabel(configuration.activeRunner)
-          }),
+    placeholder: props.nodeOffline
+      ? ''
+      : runner.selectedCommand
+        ? translate('generated.workbenchSurface.run', { value0: runner.selectedCommand.id })
+        : controller.nodeManifest.value === undefined && controller.status.manifestLoading.value
+          ? translate('generated.workspaceInspector.loading')
+          : translate('generated.workbenchSurface.typeForCommandsToReferenceWorkspaceFiles', {
+              value0: runnerLabel(configuration.activeRunner)
+            }),
     working: !loadingContent.value && presentation.composerWorking,
     workingLabel: presentation.composerWorkingLabel,
     workingBusy: connected.value && presentation.composerWorkingBusy,
@@ -288,6 +297,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     <template v-if="presentation.sessionPaneOpen">
       <ConversationHeader
         v-if="presentation.composerSessionOpen"
+        :offline="nodeOffline"
         :pane="pane"
         :session="configuration.selectedSession"
         :runner="configuration.activeRunner"
@@ -326,6 +336,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
         :timeline="timeline"
         :composer="composerBindings"
         :disconnected="!connected"
+        :node-offline="nodeOffline"
         :pending="loadingContent"
       >
         <template v-if="presentation.canUseComposer && hasDraftAgent" #empty-description>
@@ -388,7 +399,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
           <ComposerQueue
             :items="queueView.items"
             :paused="queueView.paused"
-            :loading="controller.loading.value || submitting"
+            :loading="nodeOffline || controller.loading.value || submitting"
             :editing-queue-item-id="state.queue.editingQueueItemId.value"
             :editing-content="state.queue.editingContent.value"
             :goal="controller.activeGoal.value"
@@ -460,12 +471,13 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
         </template>
         <template #attachments>
           <ComposerAttachments
+            :remove-disabled="nodeOffline"
             :attachments="state.attachments.attachments.value"
             @preview="emit('previewAttachment', $event)"
             @remove-attachment="state.attachments.remove"
           />
         </template>
-        <template #picker>
+        <template v-if="!nodeOffline" #picker>
           <ComposerCommandPicker
             :open="runner.commandPickerOpen"
             :commands="runner.pickerKind === 'runner' ? runner.visibleCommands : []"

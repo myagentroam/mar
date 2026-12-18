@@ -57,6 +57,7 @@ export const conversationUiZhCN = {
     historyStart: '已到最早消息',
     historyFailed: '加载更早消息失败',
     retry: '重试',
+    nodeOffline: '节点离线',
     reconnecting: '正在重新连接',
     syncing: '正在同步会话'
   },

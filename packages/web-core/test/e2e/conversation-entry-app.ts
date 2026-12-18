@@ -1,6 +1,6 @@
 import { createComposerSendHistory } from '../../src/service/composer-send-history-service.js';
 import { createAccountStorage } from '../../src/service/account-storage-service.js';
-import { h, reactive } from 'vue';
+import { h, reactive, ref } from 'vue';
 import { createTooltipApp } from './tooltip-app.js';
 import ConversationEntryPage from '../../src/view/conversation/ConversationEntryPage.vue';
 import ConversationMessageComposer from '../../src/view/conversation/ConversationMessageComposer.vue';
@@ -26,6 +26,11 @@ themePreferenceService().setTheme(
 // The page and domain services are real; Playwright supplies HTTP responses and Watch frames.
 const existing = new URL(location.href).searchParams.has('existing');
 const workspacePage = new URL(location.href).searchParams.has('workspace-page');
+const connected = ref(true);
+if (workspacePage) {
+  window.addEventListener('offline', () => (connected.value = false));
+  window.addEventListener('online', () => (connected.value = true));
+}
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   const value = await response.json();
@@ -167,7 +172,7 @@ createTooltipApp({
             h(ConversationWorkspacePage, {
               workspace,
               request,
-              connected: true,
+              connected: connected.value,
               mobileViewport: matchMedia('(max-width: 767px)').matches,
               mobileFilesOpen: new URL(location.href).searchParams.has('files-open'),
               mobileHistoryOpen: new URL(location.href).searchParams.has('history-open'),
@@ -191,7 +196,6 @@ createTooltipApp({
             h(ConversationMessageComposer, {
               workspace,
               readonly: false,
-              readonlyReason: '',
               connected: true,
               mobileViewport: matchMedia('(max-width: 767px)').matches
             })

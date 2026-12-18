@@ -57,6 +57,7 @@ export const conversationUiEnUS = {
     historyStart: 'Beginning of conversation',
     historyFailed: 'Could not load earlier messages',
     retry: 'Retry',
+    nodeOffline: 'Node offline',
     reconnecting: 'Reconnecting',
     syncing: 'Syncing conversation'
   },

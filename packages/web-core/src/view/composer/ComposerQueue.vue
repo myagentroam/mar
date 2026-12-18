@@ -206,12 +206,12 @@ function onNativeDrop(event: DragEvent, queueItemId: string): void {
 }
 
 function requestReorder(source: string, target: string): void {
+  if (props.loading) return;
   emit('dragStart', source);
   emit('reorder', target);
 }
 
 function sortItem(command: SortCommand, itemId: string): void {
-  if (props.loading) return;
   // The grip owns its item ID even when the queue order changes while the menu is open.
   const index = props.items.findIndex((item) => item.queueItemId === itemId);
   if (index < 0) return;
@@ -319,7 +319,8 @@ onMounted(() => {
         props.editingQueueItemId !== undefined &&
         (event.metaKey || !window.matchMedia(MOBILE_WORKBENCH_VIEWPORT_QUERY).matches),
       execute: () => {
-        if (props.editingQueueItemId !== undefined) emit('save', props.editingQueueItemId);
+        if (!props.loading && props.editingQueueItemId !== undefined)
+          emit('save', props.editingQueueItemId);
         return 'HANDLED';
       }
     }),
@@ -335,7 +336,7 @@ onMounted(() => {
           (candidate) => candidate.queueItemId === props.editingQueueItemId
         );
         if (item === undefined) return 'IGNORED';
-        executeQueueItem(item);
+        if (!props.loading) executeQueueItem(item);
         return 'HANDLED';
       }
     })
@@ -370,7 +371,7 @@ onMounted(() => {
           <button class="mar-text-action" type="button" @click="goalDetailsOpen = true">
             {{ translate('goal.view') }}
           </button>
-          <button class="mar-text-action" type="button" @click="startGoalEdit">
+          <button class="mar-text-action" type="button" :disabled="loading" @click="startGoalEdit">
             {{ translate('goal.edit') }}
           </button>
           <button
@@ -387,6 +388,7 @@ onMounted(() => {
         <MarInput
           v-model="goalObjective"
           class="goal-objective-input"
+          :readonly="loading"
           type="textarea"
           :rows="3"
           resize="vertical"
@@ -468,6 +470,7 @@ onMounted(() => {
             >
               <button
                 class="queue-drag mar-icon-button mar-icon-action mar-icon-action--inline"
+                :disabled="loading"
                 type="button"
                 :aria-label="translate('generated.composerQueue.sortItem', { position: index + 1 })"
                 :draggable="!loading"
@@ -525,6 +528,7 @@ onMounted(() => {
               type="textarea"
               :autosize="{ minRows: 1, maxRows: 4 }"
               class="composer-queue-input"
+              :readonly="loading"
               @update:model-value="emit('updateContent', $event)"
             />
             <template v-else>
@@ -546,6 +550,7 @@ onMounted(() => {
               v-if="editingQueueItemId === item.queueItemId"
               type="button"
               :aria-label="translate('generated.composerQueue.save')"
+              :disabled="loading"
               @click="emit('save', item.queueItemId)"
             >
               <span class="work-item-action-label">{{
@@ -558,6 +563,7 @@ onMounted(() => {
               v-else
               type="button"
               :aria-label="translate('generated.composerQueue.edit')"
+              :disabled="loading"
               @click="emit('edit', item)"
             >
               <span class="work-item-action-label">{{
@@ -582,6 +588,7 @@ onMounted(() => {
               class="mar-text-action work-item-danger-action"
               type="button"
               :aria-label="translate('generated.composerQueue.delete')"
+              :disabled="loading"
               @click="emit('deleteItem', item.queueItemId)"
             >
               <span class="work-item-action-label">{{

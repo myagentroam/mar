@@ -641,25 +641,6 @@ const filesWritable = computed(
 const filesDropActive = computed(
   () => filesDragging.value && filesWritable.value && !uploadingDroppedFiles.value
 );
-const readonlyVisible = computed(() => {
-  if (props.workspace.selectedConversationId.value === undefined || draftingNewConversation.value)
-    return false;
-  if (props.workspace.watchFailureCode.value !== undefined) return true;
-  return props.workspace.snapshot.value !== undefined && !draftEditable.value;
-});
-const readonlyReason = computed(() => {
-  if (props.workspace.watchFailureCode.value !== undefined) {
-    if (!props.workspace.snapshot.value)
-      return translate('conversations.initialLoadFailed', {
-        reason:
-          props.workspace.watchFailureCode.value === 'NODE_OFFLINE'
-            ? translate('conversations.nodeOffline')
-            : (conversationLoadError.value ?? translate('conversations.watchFailed'))
-      });
-    return translate('conversations.watchUnavailableReadonly');
-  }
-  return translate('conversations.readonly');
-});
 const pagedFiles = computed(() => props.workspace.snapshot.value?.fileListing === 'paged');
 const filePages = useConversationFilePages({
   target: () => (pagedFiles.value ? selectedConversationKey.value : undefined),
@@ -761,9 +742,11 @@ function fileDirectoryActionLabel(path: string): string {
   );
 }
 
+const canPageHistory = computed(() => props.connected !== false && !conversationLoadFailed.value);
 function handleConversationScroll(): void {
   conversationScrollService.handleScroll(() => {
-    if (props.workspace.olderHistoryError.value === undefined) void loadOlderConversationHistory();
+    if (canPageHistory.value && props.workspace.olderHistoryError.value === undefined)
+      void loadOlderConversationHistory();
   });
 }
 
@@ -1626,6 +1609,9 @@ function conversationErrorMessage(error: unknown): string {
     errorCode(error) ?? (typeof structured?.code === 'string' ? structured.code : undefined);
   let summary: string | undefined;
   switch (code) {
+    case 'NODE_OFFLINE':
+      summary = translate('conversationActivity.nodeOffline');
+      break;
     case 'CONVERSATION_HOSTING_STORAGE_FULL':
       summary = translate('conversations.storageFull');
       break;
@@ -1858,7 +1844,8 @@ const history = computed<WindowHistory>(() => {
     contextKey: selectedConversationKey.value,
     historyPruned: workspace.historyPruned.value,
     hasOlder: workspace.historyNextCursor.value !== null,
-    initialLoadFailed: conversationLoadFailed.value,
+    pagingBlocked: !canPageHistory.value,
+    initialLoadFailed: props.connected !== false && conversationLoadFailed.value,
     initialError: conversationLoadError.value,
     loadingOlder: workspace.loadingOlderHistory.value,
     olderError:
@@ -2563,15 +2550,6 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :title="conversationErrorMessage(workspace.snapshot.value.error)"
         ><template #icon><MarIcon name="error" /></template
       ></MarAlert>
-      <MarAlert
-        v-if="readonlyVisible"
-        class="readonly-alert"
-        :closable="false"
-        show-icon
-        type="warning"
-        :title="readonlyReason"
-        ><template #icon><MarIcon name="warning" /></template
-      ></MarAlert>
       <section v-if="draftingNewConversation" class="conversation-draft">
         <MarAlert
           v-if="!entry.target.value && draftProjectUnavailable"
@@ -2616,7 +2594,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :workspace="workspace"
         :mobile-viewport="mobileViewport"
         :readonly="!draftEditable || historyPending"
-        :readonly-reason="readonlyReason"
+        :node-offline="workspace.watchFailureCode.value === 'NODE_OFFLINE'"
         :template-change-blocked="historyPending || uploadingDroppedFiles"
         @submitting-message="conversationScrollService.scrollToLatest"
       />
@@ -3063,7 +3041,6 @@ p.history-empty-text {
 }
 
 .conversation-draft-project-alert,
-.readonly-alert,
 .snapshot-error-alert {
   inline-size: auto;
   margin: 10px 14px 0;

@@ -3061,9 +3061,10 @@ for (const theme of ['daylight', 'dark']) {
   });
 }
 
-for (const [width, theme, cached] of [
-  [1280, 'daylight', false],
-  [390, 'dark', true]
+for (const [width, theme, cached, failure] of [
+  [1280, 'daylight', false, 'NODE_OFFLINE'],
+  [390, 'dark', true, 'NODE_OFFLINE'],
+  [1440, 'dark', true, 'CONVERSATION_WATCH_FAILED']
 ] as const) {
   test(`Hosted Watch centers the first load and retries inline at ${width} in ${theme}`, async ({
     page
@@ -3136,9 +3137,9 @@ for (const [width, theme, cached] of [
             status: 503,
             json: {
               error: {
-                code: 'NODE_OFFLINE',
-                message: 'Node is offline.',
-                details: 'Reconnect the Node.',
+                code: failure,
+                message: failure === 'NODE_OFFLINE' ? 'Node is offline.' : 'Watch failed.',
+                details: 'Try again later.',
                 requestId: 'hosted-watch-request'
               }
             }
@@ -3169,9 +3170,9 @@ for (const [width, theme, cached] of [
       const indicator = loading.locator('.mar-busy-indicator');
       if (cached) {
         await expect(page.locator('.composer-input')).toBeEditable();
-        await page.locator('[aria-controls="conversation-aside"]').click();
+        if (width < 768) await page.locator('[aria-controls="conversation-aside"]').click();
         await expect(page.locator('.files-drop-target')).toBeDisabled();
-        await page.locator('#conversation-aside .workbench-aside-back').click();
+        if (width < 768) await page.locator('#conversation-aside .workbench-aside-back').click();
         await expect(loading).toHaveCount(0);
         await expect(page.locator('.composer-working')).toHaveCount(0);
       } else {
@@ -3192,7 +3193,17 @@ for (const [width, theme, cached] of [
     const retry = page.locator('.conversation-reload');
     await expect(retry).toHaveText('Failed to load. Retry');
     await expect(retry).toHaveAttribute('aria-description', /hosted-watch-request/);
-    if (cached) await expect(page.locator('.composer-input')).not.toBeEditable();
+    await expect(page.locator('.readonly-alert')).toHaveCount(0);
+    const status = page.locator('.composer-working');
+    if (cached) {
+      await expect(page.locator('.composer-input')).not.toBeEditable();
+      await expect(page.locator('.composer-input')).toHaveAttribute('placeholder', '');
+    }
+    if (cached && failure === 'NODE_OFFLINE') {
+      await expect(status).toHaveText('Node offline');
+      await expect(status.locator('[data-mar-icon="connection-off"]')).toBeVisible();
+      await expect(status.locator('.mar-busy-indicator')).toHaveCount(0);
+    } else await expect(status).toHaveCount(0);
     await expect(page.locator('.mar-message')).toHaveCount(0);
     async function expectRetryCentered() {
       await expect
@@ -3209,6 +3220,16 @@ for (const [width, theme, cached] of [
         .toBeLessThan(2);
     }
     await expectRetryCentered();
+    if (!cached) {
+      await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+      await expect(retry).toHaveCount(0);
+      const progress = scroll.getByRole('status', { name: 'Reconnecting' });
+      await expect(progress.locator('.mar-busy-indicator')).toBeInViewport();
+      await expect(status).toHaveCount(0);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await expect(progress).toHaveCount(0);
+      await expectRetryCentered();
+    }
     await page.screenshot({
       path: testInfo.outputPath(`hosted-watch-failed-${width}-${theme}.png`),
       animations: 'disabled'
@@ -3218,6 +3239,7 @@ for (const [width, theme, cached] of [
       await expect(retry).toHaveAttribute('aria-busy', 'true');
       await expect(retry).toBeDisabled();
       await expectHostedReadRing(retry.locator('.mar-busy-indicator'));
+      await expect(status).toHaveCount(0);
       await expectRetryCentered();
       await page.screenshot({
         path: testInfo.outputPath(`hosted-watch-retrying-${width}-${theme}.png`),
@@ -3228,6 +3250,7 @@ for (const [width, theme, cached] of [
       releaseRetry();
     }
     await expect(retry).toHaveCount(0);
+    await expect(status).toHaveCount(0);
     if (width < 768) await page.locator('[aria-controls="conversation-aside"]').click();
     await expect(page.locator('.files-drop-target')).toBeEnabled();
     if (width < 768) await page.locator('#conversation-aside .workbench-aside-back').click();

@@ -332,6 +332,17 @@ const workspaceOffline = computed(
     props.page.application.networkUnavailable ||
     props.page.resources.workspaceHost?.connected === false
 );
+// Only the retained Main session remains readable. Keep the other panes mounted for recovery.
+const offlineSession = computed(() => {
+  const { page } = props;
+  return (
+    workspaceOffline.value &&
+    !page.application.networkUnavailable &&
+    page.resources.selectedWorkspace !== undefined &&
+    page.selection.selectedSessionId !== undefined &&
+    page.mainPaneController.status.hasReadableSession()
+  );
+});
 const workspaceRecoveryRetrying = ref(false);
 watch(
   [
@@ -407,6 +418,7 @@ const automationEnabled = computed(
 );
 const asideVisible = computed(
   () =>
+    !offlineSession.value &&
     props.page.application.view === 'nodes' &&
     props.page.selection.workspaceTarget !== undefined &&
     props.page.aside.asideState !== undefined &&
@@ -624,7 +636,9 @@ function updateCleanupDialogOpen(value: boolean): void {
 
 const mobileToolsFocus = createMobileSurfaceFocusService({
   isOpen: () =>
-    props.page.layout.mobileViewport && props.page.layout.mobileWorkspaceSurface !== 'conversation',
+    !workspaceOffline.value &&
+    props.page.layout.mobileViewport &&
+    props.page.layout.mobileWorkspaceSurface !== 'conversation',
   regions: () => [
     document.querySelector<HTMLElement>(
       props.page.layout.mobileWorkspaceSurface === 'sessions'
@@ -810,7 +824,11 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           <MarIcon name="info" aria-hidden="true" />
           <span>{{ page.resources.selectedNodeStatus }}</span>
         </section>
-        <section v-if="workspaceOffline" class="workspace-offline-placeholder" role="status">
+        <section
+          v-if="workspaceOffline && !offlineSession"
+          class="workspace-offline-placeholder"
+          role="status"
+        >
           <div class="workspace-offline-message">
             <MarIcon name="connection-off" class="workspace-offline-icon" aria-hidden="true" />
             <p>
@@ -869,14 +887,19 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         <div
           ref="workspaceGrid"
           v-else-if="page.resources.selectedWorkspace !== undefined"
-          v-show="!workspaceOffline"
-          :class="['workspace-grid', `mobile-surface-${page.layout.mobileWorkspaceSurface}`]"
+          v-show="!workspaceOffline || offlineSession"
+          :class="[
+            'workspace-grid',
+            { 'offline-session': offlineSession },
+            `mobile-surface-${page.layout.mobileWorkspaceSurface}`
+          ]"
           :style="{
             '--main-min-width': `${mainMinWidth}px`,
             '--aside-width': `${asideVisible ? (asideWidth ?? 0) : 0}px`
           }"
         >
           <WorkspaceSessionList
+            v-show="!offlineSession"
             :aside-supported="page.aside.asideSupported"
             :automation-enabled="automationEnabled"
             :has-automation="page.sessionList.hasAutomation"
@@ -975,6 +998,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           />
           <WorkspaceSessionPane
             pane="main"
+            :node-offline="offlineSession"
             :controller="page.mainPaneController"
             :navigate-session="navigateSession"
             :open-browser-link="routeBrowserLink"
@@ -1596,6 +1620,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
   .workspace-offline-message p {
     font-size: var(--mar-font-size-body);
   }
+}
+
+.workspace-grid.offline-session {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .workspace-grid {

@@ -3,7 +3,10 @@ import ComposerAttachmentList from './ComposerAttachmentList.vue';
 import { translate } from '../../service/locale-preference-service.js';
 import type { ComposerAttachment } from '../../model/workbench.js';
 
-defineProps<{ readonly attachments: readonly ComposerAttachment[] }>();
+defineProps<{
+  readonly attachments: readonly ComposerAttachment[];
+  readonly removeDisabled?: boolean;
+}>();
 const emit = defineEmits<{
   preview: [attachment: ComposerAttachment];
   removeAttachment: [attachmentId: string];
@@ -13,6 +16,7 @@ const emit = defineEmits<{
 <template>
   <ComposerAttachmentList
     :attachments="attachments"
+    :remove-disabled="removeDisabled"
     @preview="emit('preview', $event)"
     @remove-attachment="emit('removeAttachment', $event)"
     v-slot="{ attachment }"

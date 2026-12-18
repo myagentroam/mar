@@ -146,6 +146,8 @@ async function prepareNetwork(
   filesAvailable = true,
   beforeNavigation?: () => Promise<void>,
   options?: {
+    readonly queued?: boolean;
+    readonly paged?: boolean;
     readonly userAttachments?: string;
     readonly activityRunning?: boolean;
     readonly sessionGroups?: boolean;
@@ -249,19 +251,46 @@ async function prepareNetwork(
     if (route.request().method() === 'DELETE') return json(route, { released: true });
     const pending = options?.beforeSessionWatch?.(id);
     if (pending !== undefined) await pending;
-    return fulfillMockSessionWatch(
-      page,
-      route,
+    const snapshot = sessionWatchSnapshot(
       session,
-      sessionWatchSnapshot(
-        session,
-        options?.userAttachments === undefined
-          ? `正文 ${id}`
-          : `正文 ${id}\n${options.userAttachments}`,
-        1,
-        options?.userAttachments === undefined ? 'assistant_message' : 'user_message'
-      )
+      options?.userAttachments === undefined
+        ? `正文 ${id}`
+        : `正文 ${id}\n${options.userAttachments}`,
+      1,
+      options?.userAttachments === undefined ? 'assistant_message' : 'user_message'
     );
+    const queue = options?.queued
+      ? {
+          version: 1,
+          paused: true,
+          items: [
+            {
+              queueItemId: 'queued-tree',
+              sessionId: id,
+              workspaceId: session.workspaceId,
+              runner: session.runner,
+              clientMessageId: 'queued-tree-message',
+              sessionTitle: session.customTitle,
+              content: '待执行消息',
+              createdAt: 2
+            }
+          ]
+        }
+      : snapshot.queue;
+    if (options?.paged) {
+      const segment = snapshot.conversation.segments[0]!;
+      const item = segment.items[0]!;
+      segment.items.unshift({
+        ...item,
+        id: 'earlier-item',
+        payload: { ...item.payload, text: 'Earlier message.\n\n'.repeat(60) }
+      });
+    }
+    return fulfillMockSessionWatch(page, route, session, {
+      ...snapshot,
+      queue,
+      conversation: { ...snapshot.conversation, nextCursor: options?.paged ? 'older-page' : null }
+    });
   });
   await page.route(/\/api\/agent-sessions\/tree-[123]\/(context|runs)\?nodeId=node-1$/, (route) =>
     json(
@@ -353,6 +382,72 @@ async function chooseNetworkSession(
     .click();
   await expect(dialog).toHaveCount(0);
 }
+
+test('Offline Workspace retains the open session and draft until the Node returns', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await prepareNetwork(page, true, undefined, { queued: true, paged: true });
+  const main = page.locator('.workspace-grid > .conversation-panel');
+  const input = main.locator('.composer-input');
+  const status = main.locator('.composer-working');
+  const connect = (online: boolean) =>
+    page.evaluate((value) => {
+      (
+        window as unknown as {
+          __consoleMockWorkbenchWebSocket: {
+            emitNodeConnection(id: string, online: boolean): void;
+          };
+        }
+      ).__consoleMockWorkbenchWebSocket.emitNodeConnection('node-1', value);
+    }, online);
+  await input.fill('保留这段草稿');
+  const queue = main.locator('.queue-item');
+  await queue.getByRole('button', { name: '编辑', exact: true }).click();
+  const editor = queue.locator('textarea');
+  await editor.fill('尚未保存的编辑');
+  await connect(false);
+  await expect(editor).not.toBeEditable();
+  await expect(queue.locator('.queue-item-actions button:enabled')).toHaveCount(0);
+  await expect(status).toHaveText('节点离线');
+  await expect(status.locator('[data-mar-icon="connection-off"]')).toBeVisible();
+  await expect(page.locator('.workspace-offline-placeholder, .readonly-banner')).toHaveCount(0);
+  await expect(page.locator('.workspace-aside')).toBeHidden();
+  await expect(input).not.toBeEditable();
+  await expect(main.locator('.conversation-header-tools')).toHaveCount(0);
+  await expect(main.locator('.conversation-title-text')).toHaveText('树会话 1');
+  await expect(input).toHaveValue('保留这段草稿');
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/tree-1/turns?')) reads.push(request.url());
+  });
+  const scroll = main.locator('.conversation-scroll');
+  await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(48);
+  await scroll.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(main.getByText('Earlier message.', { exact: true }).first()).toBeInViewport();
+  await expect(main.locator('.conversation-history-control')).toHaveCount(0);
+  await scroll.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(main.getByText('正文 tree-1', { exact: true })).toBeInViewport();
+    await expect(status).toBeInViewport();
+    await page.screenshot({
+      path: testInfo.outputPath(`workspace-offline-${width}.png`),
+      animations: 'disabled'
+    });
+  }
+  expect(reads).toEqual([]);
+  await connect(true);
+  await expect(editor).toBeEditable();
+  await expect(editor).toHaveValue('尚未保存的编辑');
+  await expect(status).toHaveCount(0);
+  await expect(input).toBeEditable();
+  await expect(input).toHaveValue('保留这段草稿');
+});
 
 test('Nodes without collaboration retain Aside actions without a fallback viewer', async ({
   page

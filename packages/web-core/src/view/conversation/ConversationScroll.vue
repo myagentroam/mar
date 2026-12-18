@@ -21,12 +21,14 @@ const scrollbarGutter = ref(0);
 const props = defineProps<{
   readonly contextKey?: string | undefined;
   readonly hasOlder: boolean;
+  readonly pagingBlocked?: boolean;
   readonly historyPruned?: boolean;
   readonly readingHistory?: boolean;
   readonly hasNewer?: boolean;
   readonly loadingNewer?: boolean;
   readonly newerError?: string;
   readonly loadingInitial: boolean;
+  readonly initialLoadingLabel?: string | undefined;
   readonly initialLoadFailed: boolean;
   readonly allowPagingOnReadError?: boolean;
   readonly initialError?: string | undefined;
@@ -56,6 +58,9 @@ const historyMarker = ref<HTMLElement>();
 const newerMarker = ref<HTMLElement>();
 const showFocusOutline = ref(false);
 const canScrollDown = ref(false);
+// Being temporarily unable to page does not mean the history boundary was reached.
+const canPageOlder = computed(() => props.hasOlder && !props.pagingBlocked);
+const canPageNewer = computed(() => props.hasNewer && !props.pagingBlocked);
 const showLatest = computed(
   () => props.readingHistory || (canScrollDown.value && !props.following && props.hasTurns)
 );
@@ -191,7 +196,7 @@ function onDownwardIntent(wheel?: WheelEvent): void {
 }
 
 function loadNewer(): void {
-  if (props.hasNewer && !props.loadingNewer && !props.loadingInitial) emit('loadNewer');
+  if (canPageNewer.value && !props.loadingNewer && !props.loadingInitial) emit('loadNewer');
 }
 
 function onTouchStart(event: TouchEvent): void {
@@ -353,7 +358,7 @@ async function loadOlder(): Promise<void> {
   if (
     props.loadingInitial ||
     (props.initialLoadFailed && !props.allowPagingOnReadError) ||
-    !props.hasOlder ||
+    !canPageOlder.value ||
     props.loadingOlder ||
     olderAction.value !== undefined
   )
@@ -382,8 +387,8 @@ function updateMotionPreference(event: MediaQueryListEvent): void {
 
 onBeforeUpdate(() => {
   if (
-    (!props.hasOlder && historyMarker.value?.contains(document.activeElement)) ||
-    (!props.hasNewer && newerMarker.value?.contains(document.activeElement))
+    (!canPageOlder.value && historyMarker.value?.contains(document.activeElement)) ||
+    (!canPageNewer.value && newerMarker.value?.contains(document.activeElement))
   )
     element.value?.focus({ preventScroll: true });
   const composer = composerHost();
@@ -467,7 +472,7 @@ onBeforeUnmount(() => {
       @focus="onScrollFocus"
       @scroll="onScroll"
       @click.capture="onDisclosureClick"
-      v-bind="hasNewer ? { onWheel } : { onWheelPassive: onWheel }"
+      v-bind="canPageNewer ? { onWheel } : { onWheelPassive: onWheel }"
       @touchstart.passive="onTouchStart"
       @touchmove.passive="onTouchMove"
       @keydown="onScrollKeydown"
@@ -494,7 +499,10 @@ onBeforeUnmount(() => {
           :class="{ 'is-centered': !hasTurns, 'mar-page-loading-state': !hasTurns }"
           role="status"
           aria-live="polite"
-          :aria-label="translate('generated.conversationScroll.loadingConversationHistory')"
+          :aria-label="
+            initialLoadingLabel ??
+            translate('generated.conversationScroll.loadingConversationHistory')
+          "
         >
           <MarBusyIndicator
             class="history-busy-indicator"
@@ -528,7 +536,7 @@ onBeforeUnmount(() => {
           v-if="
             !loadingInitial &&
             ((!initialLoadFailed && !reloading) || allowPagingOnReadError) &&
-            hasOlder &&
+            canPageOlder &&
             hasTurns
           "
           ref="historyMarker"
@@ -581,7 +589,7 @@ onBeforeUnmount(() => {
           </slot>
         </section>
         <slot />
-        <div v-if="hasNewer" ref="newerMarker" class="conversation-history-control">
+        <div v-if="canPageNewer" ref="newerMarker" class="conversation-history-control">
           <MarButton
             class="conversation-load-older"
             :class="{ 'conversation-history-error': newerError }"

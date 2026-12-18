@@ -1,6 +1,6 @@
 ---
 title: Create and Manage Sessions
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-18
 ---
 
 # Create and Manage Sessions
@@ -48,6 +48,8 @@ A regular work session must execute in the selected Workspace's valid root or a 
 When there is no session to restore, the main work area shows a new session draft, even if the list contains previous sessions. Start typing or select an existing session from the list. A new session is created only when its first message is accepted. On supported Nodes, selecting **New Session** or using its shortcut switches the list to Main Sessions. Manually switching groups afterward does not change the Composer draft.
 
 The session list initially loads up to 30 sessions. Scrolling near the bottom automatically loads up to 30 more; search results continue in the same way. New sessions remain visible in the current list. A small ring marks the pending page. A failure preserves the loaded sessions and pauses automatic loading; select **Failed to load. Retry** at the bottom to continue. Retrying shows only the ring.
+
+If **Node offline** appears above the message box in an open Main session, you can still read loaded messages. Your draft is preserved. Wait for the Node to reconnect before editing or sending. If no session has loaded, the Workspace shows a disconnection notice in the center.
 
 If the initial conversation or earlier history fails to load, already displayed messages remain. Select **Failed to load. Retry** to try again. The page does not repeatedly retry or show duplicate popups for the same failure. Reconnecting the page or its live updates restores reading only; it does not rerun an Agent task.
 

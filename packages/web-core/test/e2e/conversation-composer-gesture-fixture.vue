@@ -97,7 +97,6 @@ const workspace = {
       :connected="true"
       :mobile-viewport="!desktopComposer"
       :readonly="false"
-      readonly-reason=""
     />
   </section>
 </template>

@@ -373,7 +373,6 @@ export function createWorkspaceSessionPaneController(
     formatPercentage: contextPercentageLabel
   };
   const presentationOptions = { ...environment, ...position, sessions };
-  const status = { ...environment, initialContentLoading: position.initialContentLoading };
   function acceptSecondarySession(
     nodeId: string,
     workspaceId: string,
@@ -423,6 +422,19 @@ export function createWorkspaceSessionPaneController(
     effortLabel: effortPresentation,
     provisionalSessionId: presentationOptions.provisionalSessionId
   });
+  const status = {
+    ...environment,
+    initialContentLoading: position.initialContentLoading,
+    // Selection alone may describe a cold read. Only expose history confirmed for this pane.
+    hasReadableSession: () => {
+      const id = state.sessionId.value;
+      return (
+        id !== undefined &&
+        state.hasAcceptedHistory(id) &&
+        configuration.selectedSession.value?.id === id
+      );
+    }
+  };
   const runner = state.createRunnerInteraction({
     skills: options.skills.skills,
     quickPrompts: options.prompts.prompts,
@@ -614,7 +626,10 @@ export function createWorkspaceSessionPaneController(
       if (target !== undefined && sessionId !== undefined)
         options.cache.clearReadingHistory(target.nodeId, target.workspaceId, sessionId);
     },
-    refreshLatest: conversationWindow.paging.refreshRecentConversationTurns,
+    refreshLatest: async () => {
+      if (presentation.nodeReady.value)
+        await conversationWindow.paging.refreshRecentConversationTurns();
+    },
     errorMessage: common.errorMessage
   });
   function captureDetail(sessionId: string) {
@@ -1262,9 +1277,10 @@ export function createWorkspaceSessionPaneController(
         ? anchoredHistory.loadOlder()
         : conversationWindow.paging.loadOlderConversationTurns(),
     canLoadOlder: () =>
-      anchoredHistory.reading.value
+      presentation.nodeReady.value &&
+      (anchoredHistory.reading.value
         ? !anchoredHistory.olderError.value
-        : !conversationWindow.paging.olderHistoryError.value
+        : !conversationWindow.paging.olderHistoryError.value)
   });
   function selectCommand(command: Parameters<typeof runner.selectCommand>[0]): void {
     runner.selectCommand(command, (preserve) => void messaging.send(undefined, preserve));

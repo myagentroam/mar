@@ -6,7 +6,7 @@ import ConversationComposer from '../composer/ConversationComposer.vue';
 // Adapters supply domain actions. The window owns first paint, activity and editor placement.
 export type WindowHistory = Omit<
   InstanceType<typeof ConversationScroll>['$props'],
-  'loadingInitial'
+  'loadingInitial' | 'initialLoadingLabel'
 >;
 export type WindowTimeline = Omit<
   InstanceType<typeof ConversationTimeline>['$props'],
@@ -14,7 +14,7 @@ export type WindowTimeline = Omit<
 >;
 export type WindowComposer = Omit<
   InstanceType<typeof ConversationComposer>['$props'],
-  'connectionLabel' | 'connectionBusy'
+  'connectionLabel' | 'connectionBusy' | 'nodeOffline'
 >;
 </script>
 <script setup lang="ts">
@@ -27,13 +27,20 @@ const props = defineProps<{
   hosted?: boolean;
   draft?: boolean;
   disconnected: boolean;
+  nodeOffline?: boolean;
   pending?: boolean;
 }>();
+// Before the first hosted snapshot there is no editor to announce reconnection.
+const reconnectingHistory = computed(() => props.hosted && props.disconnected && !props.composer);
 // A cached snapshot (even an empty conversation) is content, not an initial load.
 const loading = computed(
   () =>
-    props.pending && (!props.hosted || !props.timeline || props.history?.initialLoadFailed === true)
+    reconnectingHistory.value ||
+    (props.pending &&
+      (!props.hosted || !props.timeline || props.history?.initialLoadFailed === true))
 );
+// The history retry owns its own progress. Page reconnection takes precedence over Node state.
+const showOffline = computed(() => props.nodeOffline && !props.disconnected && !loading.value);
 const editor = ref<InstanceType<typeof ConversationComposer>>();
 defineExpose({ editor });
 </script>
@@ -43,6 +50,9 @@ defineExpose({ editor });
     v-bind="history"
     :class="{ 'conversation-timeline-scroll': hosted }"
     :loading-initial="loading"
+    :initial-loading-label="
+      reconnectingHistory ? translate('conversationActivity.reconnecting') : undefined
+    "
   >
     <template v-if="$slots['empty-description']" #empty-description
       ><slot name="empty-description"
@@ -62,7 +72,14 @@ defineExpose({ editor });
     v-bind="composer"
     :class="{ 'conversation-draft-composer': draft }"
     :connection-busy="disconnected"
-    :connection-label="disconnected ? translate('conversationActivity.reconnecting') : ''"
+    :connection-label="
+      disconnected
+        ? translate('conversationActivity.reconnecting')
+        : showOffline
+          ? translate('conversationActivity.nodeOffline')
+          : ''
+    "
+    :node-offline="!!showOffline"
   >
     <template #queue><slot name="queue" /></template>
     <template #attachments><slot name="attachments" /></template>

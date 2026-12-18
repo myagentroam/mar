@@ -881,17 +881,19 @@ test('Hosted process activity stops on disconnect and resumes after synchronizat
   });
   await expect(indicator).toHaveCSS('color', 'rgb(255, 0, 255)');
   await page.clock.pauseAt(new Date());
-  await page.evaluate(() => {
-    const socket = (
-      window as unknown as {
-        __consoleMockWorkbenchWebSocket: {
-          instances: Array<{ readyState: number; close(): void }>;
-        };
-      }
-    ).__consoleMockWorkbenchWebSocket.instances.find((instance) => instance.readyState === 1);
-    if (!socket) throw new Error('Expected an active Workbench connection');
-    socket.close();
-  });
+  const disconnect = () =>
+    page.evaluate(() => {
+      const socket = (
+        window as unknown as {
+          __consoleMockWorkbenchWebSocket: {
+            instances: Array<{ readyState: number; close(): void }>;
+          };
+        }
+      ).__consoleMockWorkbenchWebSocket.instances.find((instance) => instance.readyState === 1);
+      if (!socket) throw new Error('Expected an active Workbench connection');
+      socket.close();
+    });
+  await disconnect();
   await expect(indicator).toHaveCount(0);
   await expect(composerStatus.getByRole('status')).toHaveText('正在重新连接');
   await expect(composerStatus).toHaveCSS('color', 'rgb(255, 0, 255)');
@@ -899,9 +901,87 @@ test('Hosted process activity stops on disconnect and resumes after synchronizat
     'color',
     'rgb(255, 0, 255)'
   );
+  await expect(page.locator('.readonly-alert')).toHaveCount(0);
+  await expect(page.locator('.composer-input')).not.toBeEditable();
+  await expect(page.locator('.composer-input')).toHaveAttribute('placeholder', '');
+  await page
+    .locator('html')
+    .evaluate((root) => root.style.removeProperty('--mar-conversation-activity-fg'));
+  await page.screenshot({
+    path: testInfo.outputPath('chat-reconnect.png'),
+    animations: 'disabled'
+  });
+  await page
+    .locator('html')
+    .evaluate((root) => root.style.setProperty('--mar-conversation-activity-fg', '#ff00ff'));
+  await expect(page.locator('.conversation-replace-hint')).toHaveCount(0);
   await page.clock.resume();
   await expect(indicator).toBeVisible();
   await expect(indicator).toHaveCSS('color', 'rgb(255, 0, 255)');
+  await page
+    .locator('html')
+    .evaluate((root) => root.style.removeProperty('--mar-conversation-activity-fg'));
+  const failWatch = (code: string) =>
+    page.evaluate((code) => {
+      const socket = (
+        window as unknown as {
+          __consoleMockWorkbenchWebSocket: {
+            activeConversationWatch: Record<string, unknown>;
+            dispatch(frame: unknown): void;
+          };
+        }
+      ).__consoleMockWorkbenchWebSocket;
+      socket.dispatch({
+        ...socket.activeConversationWatch,
+        type: 'watch.failed',
+        watchType: 'conversation',
+        workbenchConnectionId: 'mock-workbench-connection',
+        templateId: 'template-1',
+        code,
+        message: code === 'NODE_OFFLINE' ? 'Node is offline.' : 'Watch failed.'
+      });
+    }, code);
+  for (const code of ['NODE_OFFLINE', 'CONVERSATION_WATCH_FAILED'] as const) {
+    await failWatch(code);
+    if (code === 'NODE_OFFLINE') {
+      await expect(composerStatus.getByRole('status')).toHaveText('节点离线');
+      const expected = await composerStatus.evaluate((element, variable) => {
+        const probe = document.createElement('span');
+        probe.style.color = `var(${variable})`;
+        element.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      }, '--mar-text-secondary');
+      await expect(composerStatus.getByRole('status')).toHaveCSS('color', expected);
+      await expect(composerStatus.locator('[data-mar-icon="connection-off"]')).toHaveCSS(
+        'color',
+        expected
+      );
+      await expect(composerStatus.locator('.composer-busy-indicator')).toHaveCount(0);
+    } else await expect(composerStatus).toHaveCount(0);
+    await expect(page.locator('.conversation-reload')).toBeVisible();
+    await expect(page.locator('.composer-input')).not.toBeEditable();
+    await expect(page.locator('.conversation-replace-hint')).toHaveCount(0);
+    await page.screenshot({
+      path: testInfo.outputPath(
+        code === 'NODE_OFFLINE' ? 'chat-node-offline.png' : 'chat-retry.png'
+      ),
+      animations: 'disabled'
+    });
+    await page.locator('.conversation-reload').click();
+    await expect(indicator).toBeVisible();
+    await expect(page.locator('.conversation-reload')).toHaveCount(0);
+  }
+  await failWatch('CONVERSATION_WATCH_FAILED');
+  await expect(page.locator('.conversation-reload')).toBeVisible();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)));
+  await disconnect();
+  await expect(composerStatus.getByRole('status')).toHaveText('正在重新连接');
+  await expect(page.locator('.conversation-reload')).toHaveCount(0);
+  await page.clock.resume();
+  await expect(indicator).toBeVisible();
+  await expect(page.locator('.conversation-reload')).toHaveCount(0);
 });
 
 test('Conversation cards share visual hierarchy across themes and viewport sizes', async ({

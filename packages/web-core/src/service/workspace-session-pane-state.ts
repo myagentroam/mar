@@ -155,12 +155,12 @@ export function createWorkspaceSessionPaneState(options: {
   const reader = createWorkspaceSessionPaneReader();
   const conversation = createConversationStateService(options.onConversationOverflow);
   // A successful empty history can be restored; an abandoned cold read cannot.
-  let acceptedHistorySessionId: string | undefined;
+  const acceptedHistorySessionId = ref<string>();
   function captureDetail(
     sessionId: string,
     session = resolvedSession.value
   ): CachedSessionDetail | undefined {
-    if (acceptedHistorySessionId !== sessionId) return undefined;
+    if (acceptedHistorySessionId.value !== sessionId) return undefined;
     conversation.projection.flushPendingTextDeltas();
     return {
       sessionId,
@@ -178,7 +178,7 @@ export function createWorkspaceSessionPaneState(options: {
   ): void {
     run.replaceRuns(detail?.runs ?? []);
     conversation.projection.restoreWindow(detail?.turns ?? [], detail?.nextCursor ?? null);
-    acceptedHistorySessionId = detail?.sessionId;
+    acceptedHistorySessionId.value = detail?.sessionId;
     conversation.contextUsage.value =
       detail === undefined ? emptyContext : (detail.contextUsage ?? null);
   }
@@ -462,7 +462,7 @@ export function createWorkspaceSessionPaneState(options: {
           projection.replaceSession(previousId, session);
         },
         saveCurrent: () => {
-          acceptedHistorySessionId = sessionId.value;
+          acceptedHistorySessionId.value = sessionId.value;
           projection.saveCurrent();
         },
         // Search results can reveal a session not yet seen by the Server's scope index.
@@ -538,7 +538,7 @@ export function createWorkspaceSessionPaneState(options: {
         scrollAfterLayout: scroll.scrollToLatestAfterLayout,
         applySnapshot: (id, page, mode) => {
           const changed = watch.applySnapshot(id, page, mode);
-          if (id === sessionId.value) acceptedHistorySessionId = id;
+          if (id === sessionId.value) acceptedHistorySessionId.value = id;
           return changed;
         },
         applyRunsSnapshot: (values) => {
@@ -778,7 +778,7 @@ export function createWorkspaceSessionPaneState(options: {
     saveCachedSession,
     restoreCachedSession,
     prepareSession,
-    hasAcceptedHistory: (id: string) => acceptedHistorySessionId === id,
+    hasAcceptedHistory: (id: string) => acceptedHistorySessionId.value === id,
     hasContent: () => conversation.turns.value.some((turn) => turn.items.length > 0),
     queue,
     submission,

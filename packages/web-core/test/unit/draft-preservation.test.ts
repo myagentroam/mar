@@ -302,8 +302,7 @@ function conversationFixture(mobileViewport = false) {
   const composer = mountBindings<ConversationBindings>(ConversationMessageComposer, {
     workspace,
     mobileViewport,
-    readonly: false,
-    readonlyReason: ''
+    readonly: false
   });
   const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   return { composer, responses, sendMessage, revoke, workspace };
@@ -451,8 +450,7 @@ describe('hosted message draft preservation', () => {
         entry,
         draft: true,
         mobileViewport: false,
-        readonly: false,
-        readonlyReason: ''
+        readonly: false
       });
       const file = new File(['report'], 'report.txt');
       const drop = composer.attachmentInput.onDrop({

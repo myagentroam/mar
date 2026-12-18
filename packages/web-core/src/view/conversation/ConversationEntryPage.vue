@@ -88,7 +88,6 @@ onBeforeUnmount(() => {
         :workspace="workspace"
         :mobile-viewport="mobileViewport"
         :readonly="false"
-        readonly-reason=""
         draft
         :entry="service"
         :draft-project-name="projectName"

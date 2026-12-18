@@ -280,8 +280,7 @@ const emptyConversationFixture = {
           workspace: conversationWorkspace,
           connected: true,
           mobileViewport: mobile,
-          readonly: false,
-          readonlyReason: ''
+          readonly: false
         })
       ]);
   }
@@ -300,8 +299,7 @@ const app = createApp({
             workspace: conversationWorkspace,
             connected: true,
             mobileViewport: mobile,
-            readonly: false,
-            readonlyReason: ''
+            readonly: false
           })
         : null,
       h(WorkbenchActivityCenter, {
