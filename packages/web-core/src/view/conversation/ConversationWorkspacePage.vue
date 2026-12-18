@@ -69,7 +69,11 @@ import {
   type createConversationWorkspaceService
 } from '../../service/conversation-workspace-service.js';
 import { errorCode } from '../../util/api-error.js';
-import type { ConversationItem, ConversationTurn } from '../../model/workbench.js';
+import type {
+  ConversationHistoryPosition,
+  ConversationItem,
+  ConversationTurn
+} from '../../model/workbench.js';
 import { conversationItemText } from '../../util/conversation-presentation.js';
 import { formatRelativeSessionActivity } from '../../util/session-list.js';
 import { absoluteSessionTime } from '../../util/time-presentation.js';
@@ -1714,9 +1718,14 @@ watch(
 );
 watch(selectedConversationKey, toolReview.clear);
 watch(timelineTurns, (turns) => conversationImages.retain(turns), { immediate: true });
+const restoringEntry = ref<string>();
 const reading = new Map<
   string,
-  { top: number | undefined; dirs: ReadonlySet<string>; version: string | number | undefined }
+  {
+    position: ConversationHistoryPosition | undefined;
+    dirs: ReadonlySet<string>;
+    version: string | number | undefined;
+  }
 >();
 watch(
   [
@@ -1730,9 +1739,9 @@ watch(
     if (key === old && active === wasActive) return;
     if (wasActive && old) {
       reading.set(old, {
-        top: conversationScrollService.following.value
+        position: conversationScrollService.following.value
           ? undefined
-          : conversationScrollService.element.value?.scrollTop,
+          : conversationScrollService.captureHistoryPosition(),
         dirs: expandedFileDirectories.value,
         version: oldVersion
       });
@@ -1745,14 +1754,16 @@ watch(
     }
     const cached = reading.get(key);
     reading.delete(key);
-    const position = cached && cached.version === version ? cached : undefined;
-    expandedFileDirectories.value = position?.dirs ?? new Set();
-    conversationScrollService.following.value = position?.top === undefined;
+    const saved = cached?.version === version ? cached : undefined;
+    expandedFileDirectories.value = saved?.dirs ?? new Set();
+    const position = saved?.position;
+    restoringEntry.value = position?.entry?.key;
+    conversationScrollService.following.value = position === undefined;
     void nextTick(() => {
       if (key !== selectedConversationKey.value || !props.active) return;
-      if (position?.top !== undefined && conversationScrollService.element.value)
-        conversationScrollService.element.value.scrollTop = position.top;
+      if (position) conversationScrollService.restoreHistoryPosition(position);
       else void conversationScrollService.scrollToLatestAfterLayout();
+      restoringEntry.value = undefined;
     });
   }
 );
@@ -1875,6 +1886,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
     loading: historyPending.value || !!deciding.value,
     onDecideApproval: decideApproval,
     initialRenderVersion: 0,
+    restoringEntry: restoringEntry.value,
     captureRenderAnchor: conversationScrollService.captureRenderAnchor,
     imageAttachments: conversationImages.attachments,
     imageResourceUrl: markdownResourceUrl,

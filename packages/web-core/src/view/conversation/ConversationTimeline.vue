@@ -356,8 +356,8 @@ watch(
   ([version, turns, historyAnchor], previous) => {
     const total = conversationItemCount(turns);
     const sessionId = turns[0]?.sessionId;
-    if (historyAnchor !== undefined) {
-      // The hit can be outside the initial tail render budget of a long Segment.
+    if (historyAnchor !== undefined || props.restoringEntry !== undefined) {
+      // Resolve saved readers and search hits before the virtual window chooses its first rows.
       cancelProgressiveRender();
       renderedSessionId = sessionId;
       renderedItemCount.value = total;

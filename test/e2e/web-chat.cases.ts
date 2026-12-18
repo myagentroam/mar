@@ -3330,10 +3330,21 @@ for (const mobile of [false, true])
       '**/api/nodes/node-1/conversation-templates/template-1/model-options',
       (route) => json(route, { models: snapshot.models, defaultModelId: 'model-1' })
     );
-    // Scrolling up requests the previous page; reloading a pinned tab locates its target.
+    // Exceed the initial tail budget on desktop and the virtual window threshold on mobile.
+    const older = {
+      ...snapshot.turns[0],
+      id: 'older',
+      items: Array.from({ length: mobile ? 120 : 50 }, (_, i) => ({
+        ...snapshot.turns[0]!.items[1],
+        id: 'older-' + i,
+        turnId: 'older',
+        sourceSequence: i + 1,
+        payload: { model: 'model-1', text: 'Earlier reply #' + i, format: 'markdown' }
+      }))
+    };
     await page.route(
       '**/api/nodes/node-1/conversations/conversation-1/history?limit=3&cursor=hosted-history-older',
-      (route) => json(route, { turns: [], nextCursor: null })
+      (route) => json(route, { turns: [older], nextCursor: null })
     );
     for (const item of makeConversationDirectoryPage([conversation, second]).items)
       await page.route('**/api/conversations/node-1/' + item.id, (route) =>
@@ -3452,6 +3463,10 @@ for (const mobile of [false, true])
       el.scrollTop = 50;
     });
     await expect.poll(() => timeline.evaluate((el) => el.scrollTop)).toBe(50);
+    const reply = timeline.getByText('Earlier reply #3', { exact: true });
+    const replyTop = () => reply.evaluate((el) => el.getBoundingClientRect().top);
+    await expect(reply).toBeInViewport();
+    const savedTop = await replyTop();
     await menu();
     await row(second.title).click();
     const other = page.locator('[data-type=chat]').filter({ hasText: second.title });
@@ -3486,7 +3501,43 @@ for (const mobile of [false, true])
     await expect(files).toBeHidden();
     await expect(text).toHaveValue('再核对一下变更清单');
     await expect.poll(() => timeline.evaluate((el) => el.scrollTop)).toBe(50);
+    await expect(reply).toBeInViewport();
+    await expect.poll(async () => Math.abs((await replyTop()) - savedTop)).toBeLessThan(1);
     await shot('restored');
+    if (mobile) {
+      // Restore a second time with both ends outside the mounted window.
+      await timeline.evaluate((el) => {
+        el.scrollTop = el.scrollHeight / 2;
+      });
+      const replies = timeline.getByText(/^Earlier reply #\d+$/);
+      let label = '';
+      await expect
+        .poll(async () => {
+          label = await replies.evaluateAll((rows) => {
+            const mid = innerHeight / 2;
+            return (
+              rows.find((row) => Math.abs(row.getBoundingClientRect().top - mid) < 60)
+                ?.textContent ?? ''
+            );
+          });
+          return label;
+        })
+        .toMatch(/^Earlier reply #\d+$/);
+      const target = timeline.getByText(label, { exact: true });
+      const offset = () => target.evaluate((el) => el.getBoundingClientRect().top);
+      const before = await offset();
+      await other.getByRole('tab').click();
+      await expect(text).toHaveValue('第二个对话');
+      await tab.getByRole('tab').click();
+      await expect(target).toBeInViewport();
+      await timeline.hover();
+      await expect.poll(async () => Math.abs((await offset()) - before)).toBeLessThan(1);
+      for (const delta of [-80, 80]) {
+        await page.mouse.wheel(0, delta);
+        const expected = delta < 0 ? before + 80 : before;
+        await expect.poll(async () => Math.abs((await offset()) - expected)).toBeLessThan(1);
+      }
+    }
     const aside = page.locator('#conversation-aside');
     if (!mobile) {
       await timeline.getByText('Report', { exact: true }).click();

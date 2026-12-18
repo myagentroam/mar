@@ -271,18 +271,21 @@ export function createConversationScrollService() {
   function captureHistoryPosition(): ConversationHistoryPosition | undefined {
     const current = element.value;
     if (current === undefined || current.clientHeight === 0) return undefined;
-    const visible = visibleReadingAnchor(current)?.element.closest<HTMLElement>('[data-entry-key]');
+    const viewport = current.getBoundingClientRect();
+    // The tab picker can cover the reader. In that case hit testing sees the
+    // picker, but mounted entries still have their original viewport offsets.
+    const visible =
+      visibleReadingAnchor(current)?.element.closest<HTMLElement>('[data-entry-key]') ??
+      [...current.querySelectorAll<HTMLElement>('[data-entry-key]')].find((item) => {
+        const bounds = item.getBoundingClientRect();
+        return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+      });
+    const scrollTop = current.scrollTop;
     const key = visible?.dataset['entryKey'];
+    if (!visible || key === undefined) return { scrollTop };
     return {
-      scrollTop: current.scrollTop,
-      ...(visible === undefined || visible === null || key === undefined
-        ? {}
-        : {
-            entry: {
-              key,
-              offset: visible.getBoundingClientRect().top - current.getBoundingClientRect().top
-            }
-          })
+      scrollTop,
+      entry: { key, offset: visible.getBoundingClientRect().top - viewport.top }
     };
   }
 
