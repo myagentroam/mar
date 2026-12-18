@@ -188,9 +188,7 @@ input::-webkit-outer-spin-button {
   margin: 0;
 }
 .mar-ui-input-number > .mar-ui-field-action {
-  inline-size: 30px;
-  align-self: stretch;
-  block-size: auto;
+  box-sizing: border-box;
   background: var(--mar-ui-bg-subtle);
 }
 .mar-ui-input-number > .mar-ui-field-action:first-child {

@@ -1,4 +1,5 @@
 export interface TagProps {
   type?: 'primary' | 'success' | 'info' | 'warning' | 'danger' | undefined;
-  effect?: 'light' | 'plain';
+  compact?: boolean;
+  effect?: 'light' | 'plain' | 'subtle';
 }

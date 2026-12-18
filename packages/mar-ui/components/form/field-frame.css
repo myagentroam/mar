@@ -88,6 +88,16 @@
   font-size: var(--mar-ui-field-icon-size);
   cursor: pointer;
 }
+/* Keep the slot in flow and let keyboard focus reveal it before activation. */
+@media (hover: hover) and (pointer: fine) {
+  .mar-ui-field-frame:not(:hover, :focus-within) .mar-ui-field-clear {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.mar-ui-field-frame:not([data-disabled='true']) .mar-ui-field-action:enabled:active {
+  color: var(--mar-ui-text-primary);
+}
 .mar-ui-field-frame .mar-ui-field-action:focus-visible {
   outline-offset: -2px;
 }

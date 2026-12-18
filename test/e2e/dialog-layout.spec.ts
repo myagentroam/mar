@@ -995,7 +995,12 @@ test('Quick Open shows all five filters and the empty result on narrow phones', 
   await expect(filters).toHaveCSS('border-bottom-width', '1px');
   expect(await filters.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   await filters.getByRole('button', { name: 'Workspace', exact: true }).click();
-  await expect(page.locator('.quick-open-statuses .mar-empty')).toBeVisible();
+  const current = filters.getByRole('button', { name: 'Workspace', exact: true });
+  await expect(current).toHaveAttribute('aria-pressed', 'true');
+  await expect(current).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const empty = page.locator('.quick-open-statuses .mar-region-status');
+  await expect(empty).toBeVisible();
+  await expect(empty).toHaveCSS('padding-block-start', '8px');
 });
 
 test('Quick Open keeps a single candidate compact alongside source errors', async ({ page }) => {

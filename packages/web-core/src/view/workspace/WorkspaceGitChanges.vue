@@ -642,16 +642,22 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
             {{ worktreeReference(worktree) }}
           </code>
           <span class="git-worktree-statuses">
-            <MarTag v-if="worktree.current" class="repository-current" type="info" effect="plain">
+            <MarTag
+              compact
+              v-if="worktree.current"
+              class="repository-current"
+              type="info"
+              effect="plain"
+            >
               {{ translate('gitWorktrees.current') }}
             </MarTag>
-            <MarTag :type="worktreeStatusType(worktree.status)" effect="plain">
+            <MarTag compact :type="worktreeStatusType(worktree.status)" effect="plain">
               {{ worktreeStatusLabel(worktree.status) }}
             </MarTag>
-            <MarTag v-if="worktree.locked" type="warning" effect="plain">
+            <MarTag compact v-if="worktree.locked" type="warning" effect="plain">
               {{ translate('gitWorktrees.locked') }}
             </MarTag>
-            <MarTag v-if="worktree.prunable" type="info" effect="plain">
+            <MarTag compact v-if="worktree.prunable" type="info" effect="plain">
               {{ translate('gitWorktrees.prunable') }}
             </MarTag>
           </span>
@@ -746,10 +752,11 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
               </MarDropdown>
             </div>
             <div class="repository-tags-row">
-              <MarTag class="repository-kind" type="info" effect="plain">
+              <MarTag compact class="repository-kind" type="info" effect="plain">
                 {{ repositoryKindLabel(repository.source) }}
               </MarTag>
               <MarTag
+                compact
                 v-if="repository.current"
                 class="repository-current"
                 type="info"
@@ -758,16 +765,17 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
                 {{ translate('gitWorktrees.current') }}
               </MarTag>
               <MarTag
+                compact
                 v-if="repository.status"
                 :type="worktreeStatusType(repository.status)"
                 effect="plain"
               >
                 {{ worktreeStatusLabel(repository.status) }}
               </MarTag>
-              <MarTag v-if="repository.locked" type="warning" effect="plain">
+              <MarTag compact v-if="repository.locked" type="warning" effect="plain">
                 {{ translate('gitWorktrees.locked') }}
               </MarTag>
-              <MarTag v-if="repository.prunable" type="info" effect="plain">
+              <MarTag compact v-if="repository.prunable" type="info" effect="plain">
                 {{ translate('gitWorktrees.prunable') }}
               </MarTag>
               <button
@@ -785,15 +793,16 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
                 :aria-busy="syncingRepository === repositoryKey(repository)"
                 @click="sync(repository)"
               >
-                <MarIcon
-                  v-if="syncingRepository === repositoryKey(repository)"
-                  name="loading-action"
-                />
-                <span aria-hidden="true"
-                  >↓ {{ repository.tracking.behind }} ↑ {{ repository.tracking.ahead }}</span
-                >
+                <MarTag compact effect="plain" aria-hidden="true">
+                  <MarIcon
+                    v-if="syncingRepository === repositoryKey(repository)"
+                    name="loading-action"
+                  />
+                  <span>↓ {{ repository.tracking.behind }} ↑ {{ repository.tracking.ahead }}</span>
+                </MarTag>
               </button>
               <MarTag
+                compact
                 v-else-if="repository.tracking"
                 class="repository-sync-tag"
                 effect="plain"
@@ -1262,17 +1271,6 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
   gap: 0.25rem;
 }
 
-.repository-tags-row :deep(.mar-ui-tag),
-.git-worktree-statuses :deep(.mar-ui-tag) {
-  padding-inline: 0.28rem;
-  font-size: var(--mar-font-size-meta);
-  font-weight: 400;
-}
-
-.repository-tags-row :deep(.mar-ui-tag) {
-  height: 1.65em;
-}
-
 .repository-kind,
 .repository-current {
   --mar-ui-tag-border-color: var(--mar-workbench-control-border);
@@ -1286,19 +1284,15 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
 
 button.repository-sync-tag {
   --mar-ui-action-icon-size: 1em;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  min-block-size: 20px;
-  height: 1.65em;
-  padding: 0 0.28rem;
-  border: 1px solid var(--mar-ui-tag-border-color);
-  border-radius: var(--mar-ui-radius-control);
-  background: var(--mar-ui-bg-panel);
-  color: var(--mar-ui-tag-text-color);
+  display: inline-grid;
+  place-items: center;
+  min-block-size: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mar-radius-marker);
+  background: transparent;
   font: inherit;
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1309,11 +1303,15 @@ button.repository-sync-tag[aria-busy='true'] {
   cursor: progress;
 }
 button.repository-sync-tag:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 1px;
+  outline: 2px solid var(--mar-control-focus);
+  outline-offset: -2px;
+}
+button.repository-sync-tag:enabled:active > .mar-ui-tag {
+  background: var(--mar-fill-row-hover);
+  border-color: currentColor;
 }
 @media (hover: hover) {
-  button.repository-sync-tag:enabled:hover {
+  button.repository-sync-tag:enabled:hover > .mar-ui-tag {
     background: var(--mar-fill-row-hover);
     border-color: currentColor;
   }

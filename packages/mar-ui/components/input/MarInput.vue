@@ -305,7 +305,7 @@ defineExpose({
           v-if="canClear"
           v-show="text"
           type="button"
-          class="mar-ui-field-action mar-ui-input__clear"
+          class="mar-ui-field-action mar-ui-field-clear mar-ui-input__clear"
           :aria-label="locale.clear"
           @mousedown.prevent
           @click="clear"
@@ -432,12 +432,6 @@ defineExpose({
 .mar-ui-input__action-icon {
   display: inline-flex;
 }
-.mar-ui-input__clear {
-  visibility: hidden;
-}
-.mar-ui-input:is(:hover, :focus-within) .mar-ui-input__clear {
-  visibility: visible;
-}
 .mar-ui-input__addon {
   display: inline-flex;
   align-items: center;
@@ -472,10 +466,5 @@ defineExpose({
 }
 .mar-ui-input__addon > :deep(.mar-ui-button:focus-visible) {
   outline-offset: -2px;
-}
-@media (hover: none) {
-  .mar-ui-input__clear {
-    visibility: visible;
-  }
 }
 </style>

@@ -24,6 +24,10 @@ test('Touch controls return to their resting appearance after a tap', async ({ b
   const page = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
   try {
     await page.goto(`${fixture.url}mar-controls.html?theme=dark`);
+    const clearTime = page.locator('.mar-ui-time-picker').getByRole('button', { name: 'Clear' });
+    await expect(clearTime).toHaveCSS('opacity', '1');
+    await clearTime.tap({ position: { x: 2, y: 2 } });
+    await expect(page.getByLabel('Time value')).toHaveText('null');
     const checkbox = page.getByRole('checkbox', { name: 'Select row' });
     const border = await checkbox.evaluate((node) => getComputedStyle(node).borderTopColor);
     // Simulate the compatibility mouse event some touch browsers retain after a tap.
@@ -196,6 +200,13 @@ for (const [theme, width] of [
       const box = (await action.boundingBox())!;
       expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(size);
     }
+    const clearTime = time.getByRole('button', { name: 'Clear' });
+    await page.mouse.move(0, 0);
+    await expect(clearTime).toHaveCSS('opacity', '0');
+    await time.locator('input').focus();
+    await expect(clearTime).toHaveCSS('opacity', '1');
+    const step = (await page.locator('.mar-ui-input-number > button').first().boundingBox())!;
+    expect(step.width).toBe(size);
     const alert = page.getByRole('alert');
     const close = alert.getByRole('button');
     const target = (await close.boundingBox())!;
@@ -204,10 +215,9 @@ for (const [theme, width] of [
     expect(Math.abs(target.y + target.height / 2 - icon.y - icon.height / 2)).toBeLessThan(1);
     await close.click();
     await expect(alert).toBeHidden();
-    await page
-      .locator('.mar-ui-time-picker')
-      .getByRole('button', { name: 'Clear' })
-      .click({ position: { x: 2, y: 2 } });
+    await time.hover();
+    await expect(clearTime).toHaveCSS('opacity', '1');
+    await clearTime.click({ position: { x: 2, y: 2 } });
     await expect(page.getByLabel('Time value')).toHaveText('null');
   });
 
@@ -920,6 +930,7 @@ test('MAR complex fields keep scalar values, explicit commits and localized UI',
   await page.keyboard.press('Escape');
   await expect(calendar).toBeHidden();
   await expect(page.getByLabel('Range changes')).toHaveText('1');
+  await page.locator('.mar-ui-date-picker__field').first().hover();
   await page.locator('.mar-ui-date-picker').first().getByRole('button', { name: 'Clear' }).click();
   await expect(page.getByLabel('Range value')).toBeEmpty();
   await expect(page.getByLabel('Range changes')).toHaveText('2');
@@ -964,6 +975,7 @@ test('MAR complex fields keep scalar values, explicit commits and localized UI',
   await expect(page.getByLabel('Minute value')).toHaveText('00:15');
   await page.locator('.mar-ui-time-select').getByRole('button', { name: 'Clear' }).click();
   await expect(page.getByLabel('Minute value')).toHaveText('undefined');
+  await page.locator('.mar-ui-time-picker').hover();
   await page.locator('.mar-ui-time-picker').getByRole('button', { name: 'Clear' }).click();
   await expect(page.getByLabel('Time value')).toHaveText('null');
   await page.getByRole('button', { name: 'Chinese controls' }).click();
@@ -1004,6 +1016,7 @@ test('MAR time picker aligns and separates its footer actions at desktop and mob
     await page.goto(`${fixture.url}mar-controls.html?theme=${theme}`);
     if (theme === 'dark') await page.getByRole('button', { name: 'Chinese controls' }).click();
     const input = page.getByRole('textbox', { name: 'Time', exact: true });
+    await page.locator('.mar-ui-time-picker').hover();
     await page
       .locator('.mar-ui-time-picker')
       .getByRole('button', { name: clear, exact: true })

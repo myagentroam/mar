@@ -343,6 +343,7 @@ for (const theme of ['dark', 'light']) {
       for (const label of [/^Root$/, /^Current$/]) {
         const tag = page.locator('.repository-tags-row .mar-ui-tag').filter({ hasText: label });
         await expect(tag).toHaveCSS('border-top-color', metadataBorder);
+        await expect(tag).toHaveCSS('padding-inline-start', '4px');
       }
       await expect(refreshGlyph).toHaveCSS('width', '14px');
       await expect(refreshGlyph).toHaveCSS('height', '14px');

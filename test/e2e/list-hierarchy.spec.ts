@@ -81,6 +81,20 @@ for (const [view, sourcePath, catalogPath] of [
     updatedAt: 1
   };
 
+  test(`${view} keeps the empty source hint compact and unboxed`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto(`${fixture.url}visual-alignment.html?list-hierarchy=${view}&locale=en-US`);
+    const hint = page.getByText(
+      skill ? 'Select an enabled skill source.' : 'Select an enabled MCP source.',
+      { exact: true }
+    );
+    await expect(hint).toBeVisible();
+    await expect(hint).toHaveCSS('border-top-width', '0px');
+    await expect(hint).toHaveCSS('padding-block-start', '8px');
+    await expect(hint).toHaveCSS('text-align', 'center');
+    expect(await hint.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  });
+
   test(`${view} source dialogs keep the draft after failure and lock retries`, async ({ page }) => {
     const retry = Promise.withResolvers<void>();
     let writes = 0;
@@ -1099,16 +1113,21 @@ for (const theme of ['daylight', 'dark']) {
       await expect(all).toHaveAttribute('aria-pressed', 'true');
       await expect(all).toHaveCSS('background-color', palette.selected);
       await expect(rows).toHaveCount(2);
+      await expect(rows.first().locator('button')).toHaveCSS('background-color', palette.selected);
       await files.click();
       await expect(files).toHaveAttribute('aria-pressed', 'true');
       await expect(files).toHaveCSS('background-color', palette.selected);
       await expect(all).toHaveAttribute('aria-pressed', 'false');
       await expect(rows).toHaveCount(0);
       await all.click();
+      // The dialog recenters as results change; keep the pointer off the rows during keyboard checks.
+      await page.mouse.move(0, 0);
       await expect(rows).toHaveCount(2);
       await expect(rows.first().locator('.entry-name')).toHaveCSS('font-weight', '400');
       await expect(rows.first().locator('.entry-name')).toHaveCSS('color', palette.primary);
-      await expect(rows.last().locator('.entry-name')).toHaveCSS('color', palette.secondary);
+      await expect(rows.last().locator('.entry-name')).toHaveCSS('color', palette.primary);
+      await expect(rows.last().locator('.entry-kind')).toHaveCSS('color', palette.secondary);
+      await expect(rows.last().locator('button')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       const input = page.getByRole('textbox', { name: 'Quick Open', exact: true });
       await expect(page.locator('.quick-open-input [data-mar-icon="search"]')).toBeVisible();
       await expect(page.locator('.quick-open-input')).toHaveCSS(
@@ -1131,9 +1150,15 @@ for (const theme of ['daylight', 'dark']) {
       );
       await input.press('ArrowDown');
       await expect(rows.last()).toHaveAttribute('aria-selected', 'true');
+      await expect(rows.last().locator('button')).toHaveCSS('background-color', palette.selected);
       await expect(rows.last().locator('.entry-name')).toHaveCSS('font-weight', '400');
       await expect(rows.last().locator('.entry-name')).toHaveCSS('color', palette.primary);
-      await expect(rows.first().locator('.entry-name')).toHaveCSS('color', palette.secondary);
+      await expect(rows.first().locator('.entry-name')).toHaveCSS('color', palette.primary);
+      await expect(rows.first().locator('.entry-kind')).toHaveCSS('color', palette.secondary);
+      await expect(rows.first().locator('button')).toHaveCSS(
+        'background-color',
+        'rgba(0, 0, 0, 0)'
+      );
       await input.press('Enter');
       await expect(page.getByTestId('opened')).toHaveText('Review second');
 

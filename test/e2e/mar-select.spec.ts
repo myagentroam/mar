@@ -143,6 +143,94 @@ test('data options preserve falsy values when loading, choosing and clearing', a
   await expect(state).toBeFocused();
 });
 
+test('branch tag actions distinguish a cancelled key press from activation', async ({ page }) => {
+  await page.goto(`${fixture.url}mar-select.html`);
+  await page.mouse.move(0, 0);
+  const branches = page.getByRole('combobox', { name: 'Git branches' });
+  const primary = await branches.evaluate((el) => getComputedStyle(el).color);
+  await branches.focus();
+  for (const name of ['Clear Main', '+2']) {
+    await page.keyboard.press('Tab');
+    const action = page.getByRole('button', { name, exact: true });
+    await expect(action).toBeFocused();
+    await expect(action).toHaveCSS('outline-style', 'solid');
+    const idle = await action.evaluate((el) => getComputedStyle(el).color);
+    expect(idle).not.toBe(primary);
+    await page.keyboard.down('Space');
+    expect(await action.evaluate((el) => getComputedStyle(el).color)).toBe(primary);
+    await expect(page.getByTestId('branches')).toHaveText('["main","release","topic"]');
+    await page.keyboard.press('Tab');
+    await page.keyboard.up('Space');
+    await expect(action).toHaveCSS('color', idle);
+    await page.keyboard.press('Shift+Tab');
+    await expect(action).toBeFocused();
+    await expect(action).toHaveCSS('color', idle);
+    await expect(page.getByTestId('branches')).toHaveText('["main","release","topic"]');
+  }
+  const summary = page.getByRole('button', { name: '+2' });
+  await summary.press('Escape');
+  await expect(summary).toHaveAttribute('aria-expanded', 'false');
+  await summary.press('Space');
+  await expect(summary).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('branches')).toHaveText('["release","topic"]');
+  await expect(branches).toBeFocused();
+});
+
+test('narrow compact tags keep text and independent action targets', async ({ page }) => {
+  await page.goto(`${fixture.url}mar-select.html`);
+  const branches = page.getByRole('combobox', { name: 'Git branches' });
+  const select = page.locator('.mar-ui-select').filter({ has: branches });
+  await branches.focus();
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const height = (await select.boundingBox())!.height;
+    let previousWidth = 0;
+    for (const size of [96, 112, 119, 120, 128, 144, 220]) {
+      await select.evaluate((el, size) => (el.style.width = `${size}px`), size);
+      const field = (await select.boundingBox())!;
+      expect(field.height).toBe(height);
+      const label = select.locator('.mar-ui-select__tag .mar-ui-select__label');
+      const text = (await label.boundingBox())!;
+      expect(text.width).toBeGreaterThanOrEqual(10);
+      expect(text.width).toBeGreaterThanOrEqual(previousWidth);
+      previousWidth = text.width;
+      let right = text.x + text.width;
+      for (const name of ['Clear Main', '+2', 'Clear']) {
+        const action = select.getByRole('button', { name, exact: true });
+        const box = (await action.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(right);
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
+        right = box.x + box.width;
+      }
+      expect(right).toBeLessThanOrEqual(field.x + field.width);
+    }
+  }
+});
+
+test('a three-digit summary keeps its own target in a narrow branch field', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(`${fixture.url}mar-select.html?many-branches`);
+  const branches = page.getByRole('combobox', { name: 'Git branches' });
+  const select = page.locator('.mar-ui-select').filter({ has: branches });
+  await select.evaluate((el) => (el.style.width = '96px'));
+  await branches.focus();
+  const remove = select.getByRole('button', { name: 'Clear Main' });
+  const summary = select.getByRole('button', { name: '+100' });
+  const box = (await remove.boundingBox())!;
+  const preview = (await summary.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(preview.x);
+  expect(
+    (await select.locator('.mar-ui-select__tag .mar-ui-select__label').boundingBox())!.width
+  ).toBeGreaterThanOrEqual(10);
+  await summary.click({ position: { x: 1, y: 12 } });
+  await expect(summary).toHaveAttribute('aria-expanded', 'true');
+  await remove.click({ position: { x: box.width - 1, y: 12 } });
+  await expect(select.getByRole('button', { name: '+99' })).toBeVisible();
+  await expect(branches).toBeFocused();
+});
+
 test('compact branch tags stay on one line and separate tag removal from clearing', async ({
   page
 }, info) => {
@@ -154,6 +242,13 @@ test('compact branch tags stay on one line and separate tag removal from clearin
   const list = page.getByRole('listbox', { name: 'Git branches' });
   const caret = field.locator('.mar-ui-select__suffix > .mar-ui-select__icon');
 
+  for (const action of [
+    select.getByRole('button', { name: 'Clear Main' }),
+    select.getByRole('button', { name: '+2' })
+  ]) {
+    const target = (await action.boundingBox())!;
+    expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(24);
+  }
   await expect(clear).toHaveCSS('opacity', '0');
   await expect(caret).toBeVisible();
   await branches.focus();
@@ -179,7 +274,7 @@ test('compact branch tags stay on one line and separate tag removal from clearin
   await expect(select.getByRole('button', { name: '+1' })).toBeVisible();
   expect((await field.boundingBox())!.height).toBe(emptyHeight);
   await field.screenshot({ path: info.outputPath('compact-branch-tags.png') });
-  await remove.click();
+  await remove.click({ position: { x: 2, y: 2 } });
   await expect(page.getByTestId('branches')).toHaveText('["main"]');
   await expect(list).toBeVisible();
   await clear.click();
@@ -279,6 +374,10 @@ test('the collapsed tag preview is readable on hover and dismisses with Escape',
   await summary.press('Escape');
   await expect(preview).toBeHidden();
   await expect(summary).toBeFocused();
+  await expect(summary).toHaveCSS(
+    'border-radius',
+    await summary.locator('..').evaluate((el) => getComputedStyle(el).borderRadius)
+  );
   await summary.hover();
   await expect(preview).toBeVisible();
   await summary.click();
@@ -308,7 +407,11 @@ test('collapsed tags remain readable and the grouped list stays reachable on tou
       const field = element.closest<HTMLElement>('.mar-ui-select__field')!;
       field.style.overflow = 'hidden';
     });
-    await summary.tap();
+    for (const action of [summary, page.getByRole('button', { name: 'Clear Main' })]) {
+      const box = (await action.boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
+    }
+    await summary.tap({ position: { x: 2, y: 2 } });
     await expect(summary).toHaveAttribute('aria-expanded', 'true');
     const preview = page.locator('.mar-ui-select__summary-content');
     await expect(preview).toBeInViewport({ ratio: 1 });

@@ -24,7 +24,11 @@
       import '/packages/web-core/src/styles.css';
 
       const tags = ref(['pinned']);
-      const branches = ref(['main', 'release', 'topic']);
+      const branches = ref(
+        new URL(location.href).searchParams.has('many-branches')
+          ? ['main', ...Array.from({ length: 100 }, (_, i) => `branch-${i}`)]
+          : ['main', 'release', 'topic']
+      );
       const longBranch = 'feature/very-long-branch-name-'.repeat(6) + 'end';
       const command = ref('');
       const state = ref(false);

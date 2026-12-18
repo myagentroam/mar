@@ -2,6 +2,8 @@
 import '@myagentroam/mar-ui/disclosure.css';
 import '@myagentroam/mar-ui/surface-chrome.css';
 import './git-inline-loading.css';
+import { MarCheckTag } from '@myagentroam/mar-ui/check-tag';
+import '@myagentroam/mar-ui/region-status.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -445,19 +447,19 @@ function onKeydown(event: KeyboardEvent): void {
       role="group"
       :aria-label="translate('generated.quickOpenDialog.resultTypes')"
     >
-      <button
+      <MarCheckTag
+        flat
         v-for="candidateTab in ['ALL', 'WORKSPACE', 'SESSION', 'FILE', 'SYMBOL'] as const"
         :key="candidateTab"
-        type="button"
-        :aria-pressed="tab === candidateTab"
-        @click="tab = candidateTab"
+        :checked="tab === candidateTab"
+        @change="tab = candidateTab"
       >
         {{
           translate(
             `generated.quickOpenDialog.${candidateTab.toLocaleLowerCase()}` as 'generated.quickOpenDialog.all'
           )
         }}
-      </button>
+      </MarCheckTag>
     </div>
     <MarInput
       ref="input"
@@ -535,7 +537,9 @@ function onKeydown(event: KeyboardEvent): void {
       role="status"
       aria-atomic="false"
     >
-      <p v-if="emptyMessage" class="mar-empty">{{ translate(emptyMessage) }}</p>
+      <p v-if="emptyMessage" class="mar-region-status mar-region-status--list">
+        {{ translate(emptyMessage) }}
+      </p>
       <div
         v-for="notice in statusNotices"
         :key="notice.kind"
@@ -627,30 +631,11 @@ function onKeydown(event: KeyboardEvent): void {
   border-bottom: 1px solid var(--mar-border-subtle);
   margin-bottom: 0.25rem;
 }
-.quick-open-tabs button {
-  flex: 0 0 auto;
+.quick-open-tabs .mar-ui-check-tag {
+  flex: none;
   min-width: 24px;
-  min-height: var(--mar-compact-control-size);
-  border: 0;
-  border-radius: var(--mar-radius-selection);
-  padding: 0.125rem clamp(0.25rem, 3vw - 0.375rem, 0.5rem);
-  background: transparent;
-  color: var(--mar-text-secondary);
-  font: inherit;
+  padding-inline: clamp(0.25rem, 3vw - 0.375rem, 0.5rem);
   font-size: var(--mar-font-size-navigation);
-  font-weight: 400;
-  cursor: pointer;
-}
-.quick-open-tabs button:hover {
-  background: var(--mar-fill-row-hover);
-  color: var(--mar-text-primary);
-}
-.quick-open-tabs button[aria-pressed='true'] {
-  background: var(--mar-fill-selection);
-  color: var(--mar-text-primary);
-}
-.quick-open-tabs button:focus-visible {
-  outline-offset: -2px;
 }
 .quick-open-results {
   display: grid;
@@ -668,6 +653,9 @@ function onKeydown(event: KeyboardEvent): void {
   .quick-open-results li button:hover {
     background: var(--mar-fill-row-hover);
   }
+}
+.quick-open-results li:not([aria-selected='true']) button:active {
+  background: var(--mar-fill-row-hover);
 }
 .quick-open-results li[aria-selected='true'] button,
 .quick-open-results li[aria-selected='true'] button:hover {
@@ -733,11 +721,5 @@ function onKeydown(event: KeyboardEvent): void {
   color: var(--mar-text-primary);
   text-decoration: underline;
   text-underline-offset: 0.14em;
-}
-.mar-empty {
-  margin: 0;
-  padding: 1rem 0 0.5rem;
-  color: var(--mar-text-secondary);
-  text-align: center;
 }
 </style>

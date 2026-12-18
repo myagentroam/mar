@@ -85,8 +85,12 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
     class="recent-sessions-panel"
     :aria-label="translate('workbenchNotificationCenter.recentSessions')"
   >
-    <div v-if="runs.length === 0" class="recent-sessions-empty mar-activity-empty">
+    <div
+      v-if="runs.length === 0"
+      class="recent-sessions-empty mar-activity-empty mar-region-status mar-region-status--list"
+    >
       <MarButton
+        class="mar-region-retry-action"
         v-if="retrying || snapshotState === 'failed'"
         link
         :aria-disabled="retrying || undefined"
@@ -111,6 +115,8 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
         <button v-tooltip="runTitle(run)" type="button" @click="emit('openRecentRun', run)">
           <span class="recent-session-heading">
             <MarTag
+              compact
+              effect="subtle"
               class="recent-run-source"
               :type="run.targetType === 'CONVERSATION' ? 'info' : 'primary'"
               >{{
@@ -210,16 +216,8 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
   grid-column: 1 / -1;
   grid-row: 2;
 }
-.recent-session-heading .recent-run-source {
-  border: 0;
-  border-radius: 4px;
-  min-block-size: 18px;
-  padding-inline: 5px;
-  background: color-mix(in srgb, currentColor 11%, transparent);
-  color: var(--mar-text-secondary);
-}
 .recent-session-heading .recent-run-source[data-type='primary'] {
-  color: var(--mar-link-text);
+  --mar-ui-tag-text-color: var(--mar-link-text);
 }
 .recent-sessions-list .mar-activity-tag {
   grid-column: 2;

@@ -324,7 +324,7 @@ function onFocusOut(event: FocusEvent) {
       </template>
       <button
         v-if="clearable !== false && !field.disabled.value && draft.some(Boolean)"
-        class="mar-ui-field-action mar-ui-date-picker__clear"
+        class="mar-ui-field-action mar-ui-field-clear mar-ui-date-picker__clear"
         type="button"
         :aria-label="locale.clear"
         @pointerdown.prevent

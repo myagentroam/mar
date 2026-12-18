@@ -76,6 +76,8 @@ const active = shallowRef<Choice>();
 const activeValue = computed(() => active.value?.value);
 // A filterable input can match :focus-visible even during pointer interaction.
 const pointerDriven = ref(false);
+// WebKit can keep :active after Space is released on a different control.
+const spaceDown = ref(false);
 const query = ref('');
 const normalizedQuery = computed(() => query.value.toLocaleLowerCase());
 const selectedValues = computed<readonly OptionValue[]>(() => {
@@ -466,6 +468,7 @@ function onFieldClick(event: MouseEvent) {
 }
 
 function onFocusOut(event: FocusEvent) {
+  spaceDown.value = false;
   if (event.relatedTarget instanceof Node && field.value?.contains(event.relatedTarget)) return;
   close();
   validateBlur();
@@ -495,18 +498,24 @@ watch(controlDisabled, (disabled) => {
 </script>
 
 <template>
-  <div class="mar-ui-select" :class="$attrs.class" :style="$attrs.style">
+  <div
+    class="mar-ui-select"
+    :class="[$attrs.class, { 'mar-ui-select--compact-tags': compactTags }]"
+    :style="$attrs.style"
+  >
     <div
       ref="field"
       class="mar-ui-select__field mar-ui-field-frame mar-ui-field-frame--inset"
       :class="{
         'mar-ui-select__field--tags': hasTags,
-        'mar-ui-select__field--compact-tags': compactTags,
         'mar-ui-select__field--filterable': filterable
       }"
       :data-disabled="controlDisabled || undefined"
       :data-expanded="open || undefined"
       :data-invalid="ariaInvalid($attrs['aria-invalid'])"
+      :data-space-down="spaceDown || undefined"
+      @keydown.space="spaceDown = true"
+      @keyup.space="spaceDown = false"
       @click.capture="pointerDriven = $event.detail > 0"
       @click="onFieldClick"
       @focusout="onFocusOut"
@@ -620,7 +629,7 @@ watch(controlDisabled, (disabled) => {
         <button
           v-if="canClear"
           type="button"
-          class="mar-ui-field-action mar-ui-select__clear"
+          class="mar-ui-field-action mar-ui-field-clear mar-ui-select__clear"
           :aria-label="locale.clear"
           @mousedown.prevent
           @click="clear"
@@ -719,10 +728,24 @@ watch(controlDisabled, (disabled) => {
 }
 .mar-ui-select__field--tags .mar-ui-select__selection {
   flex-wrap: wrap;
-  padding-block: 0.125rem;
+  row-gap: 4px;
+  padding-block: 3px;
 }
-.mar-ui-select__field--compact-tags .mar-ui-select__selection {
+.mar-ui-select--compact-tags {
+  container-type: inline-size;
+}
+/* Grow spacing progressively so a wider field never leaves less room for the label. */
+.mar-ui-select--compact-tags .mar-ui-select__field--tags {
+  --tag-space: calc((100cqi - 96px) / 10);
+  --mar-ui-select-padding: clamp(1px, 1px + var(--tag-space), 0.5rem);
+  gap: clamp(1px, 1px + var(--tag-space), 0.375rem);
+}
+.mar-ui-select--compact-tags .mar-ui-select__field--tags .mar-ui-select__selection {
   flex-wrap: nowrap;
+  column-gap: clamp(1px, 1px + var(--tag-space), 0.25rem);
+}
+.mar-ui-select--compact-tags .mar-ui-select__tag:not(.mar-ui-select__summary) {
+  padding-inline-start: clamp(2px, 2px + var(--tag-space), 0.375rem);
 }
 .mar-ui-select__trigger,
 .mar-ui-select__action {
@@ -750,7 +773,7 @@ input.mar-ui-select__trigger {
 .mar-ui-select__field--tags input.mar-ui-select__trigger {
   order: 1;
   flex-basis: 5ch;
-  min-height: calc(var(--mar-ui-select-height) - 0.25rem);
+  min-height: calc(var(--mar-ui-select-height) - 6px);
 }
 .mar-ui-select__trigger--with-tags {
   position: absolute;
@@ -775,9 +798,15 @@ input.mar-ui-select__trigger {
 .mar-ui-select__trigger--selected::placeholder {
   color: inherit;
 }
+/* Keep the chip inset without clipping its focus ring or shrinking the hit area. */
 .mar-ui-select__action {
   display: inline-grid;
   place-items: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  margin-block: -2px;
+  border-radius: inherit;
+  outline-offset: -2px;
   flex: none;
   cursor: pointer;
   color: var(--mar-ui-text-secondary);
@@ -797,18 +826,18 @@ input.mar-ui-select__trigger {
   visibility: hidden;
 }
 @media (hover: hover) and (pointer: fine) {
-  .mar-ui-select__field:not(:hover, :focus-within) .mar-ui-select__clear {
-    opacity: 0;
-    pointer-events: none;
-  }
   .mar-ui-select__field:not(:hover, :focus-within)
     .mar-ui-select__suffix:has(.mar-ui-select__clear)
     > .mar-ui-select__icon {
     visibility: visible;
   }
 }
+[data-space-down] .mar-ui-select__action:focus-visible,
+.mar-ui-select__action:active:hover {
+  color: var(--mar-ui-text-primary);
+}
 @media (hover: hover) {
-  .mar-ui-select__tag-remove:hover {
+  .mar-ui-select__action:hover {
     color: var(--mar-ui-text-primary);
   }
 }
@@ -831,17 +860,30 @@ input.mar-ui-select__trigger {
   gap: 0.25rem;
   min-width: 0;
   max-width: 100%;
-  min-height: calc(var(--mar-ui-select-height) - 0.5rem);
+  min-block-size: max(20px, var(--mar-ui-select-height) - 8px);
+  box-sizing: border-box;
   padding-inline: 0.375rem;
   border-radius: var(--mar-ui-radius-control);
   background: color-mix(in srgb, var(--mar-ui-bg-panel), var(--mar-ui-text-secondary) 12%);
   font-size: var(--mar-ui-font-size-control);
   line-height: 1.2;
 }
+.mar-ui-select__tag:has(> button) {
+  gap: 0;
+  padding-inline-end: 0;
+}
+.mar-ui-select__summary:has(> button) {
+  padding-inline: 0;
+}
+.mar-ui-select__summary > button {
+  padding-inline: clamp(0px, var(--tag-space, 4px), 4px);
+  font-size: clamp(
+    var(--mar-ui-font-size-meta),
+    var(--mar-ui-font-size-meta) + var(--tag-space, 4px) / 2,
+    var(--mar-ui-font-size-control)
+  );
+}
 .mar-ui-select__tag-remove {
-  min-height: 1rem;
-  min-width: 1rem;
-  border-radius: 50%;
   pointer-events: auto;
 }
 .mar-ui-select__tag-remove-icon {

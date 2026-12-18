@@ -109,6 +109,8 @@ for (const theme of ['daylight', 'dark']) {
       await expect(work.locator('.mar-activity-tag')).toHaveAttribute('data-type', 'warning');
       await expect(chat.locator('.mar-activity-tag')).toHaveAttribute('data-type', 'success');
       await expect(work.locator('.recent-run-source')).toHaveCSS('border-top-width', '0px');
+      await expect(work.locator('.recent-run-source')).toHaveCSS('padding-inline-start', '4px');
+      await expect(work.locator('.mar-activity-tag')).toHaveCSS('padding-inline-start', '6px');
       expect(
         await rows.evaluateAll((els) =>
           els.every(
@@ -147,6 +149,7 @@ test('Empty activity tabs show only their own text on narrow screens', async ({ 
     await panel.getByRole('tab', { name: tab }).click();
     const empty = panel.locator('.mar-activity-empty');
     await expect(empty).toHaveText(label);
+    await expect(empty).toHaveCSS('padding-block-start', '8px');
     await expect(empty).toBeInViewport();
     await expect(empty.locator('[data-mar-icon]')).toHaveCount(0);
     expect(await empty.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);

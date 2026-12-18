@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import './skill-management-filters.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarTabPane, MarTabs } from '@myagentroam/mar-ui/tabs';
@@ -706,13 +707,13 @@ function scopeLabel(scope: string): string {
               </template>
             </MarTableColumn>
           </MarTable>
-          <div v-else class="mcp-empty">
+          <MarRegionStatus v-else class="mar-region-status--list">
             {{
               sourceId
                 ? translate('generated.mcpSourceManagementPage.enterAKeywordToSearchThisSource')
                 : translate('generated.mcpSourceManagementPage.selectAnEnabledMCPSource2')
             }}
-          </div>
+          </MarRegionStatus>
         </div>
       </MarTabPane>
       <MarTabPane
@@ -1061,14 +1062,5 @@ p {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
-}
-.mcp-empty {
-  border: 1px dashed var(--mar-border-medium);
-  border-radius: 8px;
-  background: var(--mar-bg-subtle);
-  padding: 20px;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
-  text-align: center;
 }
 </style>

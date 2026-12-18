@@ -219,7 +219,7 @@ function onFocusOut(event: FocusEvent) {
       />
       <button
         v-if="clearable !== false && draft && !field.disabled.value"
-        class="mar-ui-field-action"
+        class="mar-ui-field-action mar-ui-field-clear"
         type="button"
         :aria-label="locale.clear"
         @pointerdown.prevent

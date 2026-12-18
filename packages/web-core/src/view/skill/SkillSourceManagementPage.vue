@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import './skill-management-filters.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarTabPane, MarTabs } from '@myagentroam/mar-ui/tabs';
@@ -683,13 +684,13 @@ function scopeLabel(scope: string): string {
               </template>
             </MarTableColumn>
           </MarTable>
-          <div v-else-if="!service.loading.value" class="skill-empty">
+          <MarRegionStatus v-else-if="!service.loading.value" class="mar-region-status--list">
             {{
               selectedSource
                 ? translate('generated.skillSourceManagementPage.noPopularSkillsAreAvailableEnterA')
                 : translate('generated.skillSourceManagementPage.selectAnEnabledSkillSource2')
             }}
-          </div>
+          </MarRegionStatus>
         </div>
       </MarTabPane>
 
@@ -1095,15 +1096,6 @@ function scopeLabel(scope: string): string {
 .skill-table-section {
   min-height: 180px;
   min-width: 0;
-}
-.skill-empty {
-  border: 1px dashed var(--mar-border-medium);
-  border-radius: 8px;
-  background: var(--mar-bg-subtle);
-  padding: 20px;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
-  text-align: center;
 }
 .clickable-rows :deep(.mar-ui-table__row) {
   cursor: pointer;

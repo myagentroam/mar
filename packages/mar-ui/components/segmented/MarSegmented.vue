@@ -173,6 +173,10 @@ function navigateToEdge(event: KeyboardEvent): void {
 .mar-segmented-option.is-selected {
   color: var(--mar-ui-text-primary);
 }
+.mar-segmented-option:not(.is-selected):has(> input:enabled:active) {
+  background: var(--mar-ui-fill-row-hover);
+  color: var(--mar-ui-text-primary);
+}
 @media (hover: hover) {
   .mar-segmented-option:has(> input:enabled):hover {
     color: var(--mar-ui-text-primary);

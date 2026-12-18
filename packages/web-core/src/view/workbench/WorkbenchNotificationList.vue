@@ -199,9 +199,10 @@ async function retrySnapshot(): Promise<void> {
         v-if="
           showSnapshotStatus || (visibleNotifications.length === 0 && transferTasks.length === 0)
         "
-        class="workbench-notification-empty mar-activity-empty"
+        class="workbench-notification-empty mar-activity-empty mar-region-status mar-region-status--list"
       >
         <MarButton
+          class="mar-region-retry-action"
           v-if="showSnapshotStatus && (retrying || service.snapshotState.value === 'failed')"
           link
           :aria-disabled="retrying || undefined"

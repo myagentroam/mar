@@ -209,7 +209,7 @@ function onFocusOut(event: FocusEvent) {
       <button
         v-if="clearable && selected && !form.disabled.value"
         type="button"
-        class="mar-ui-field-action"
+        class="mar-ui-field-action mar-ui-field-clear"
         :aria-label="locale.clear"
         @pointerdown.prevent
         @click="select(undefined)"
@@ -217,8 +217,7 @@ function onFocusOut(event: FocusEvent) {
         <component :is="clearIcon" />
       </button>
       <span
-        v-else
-        class="mar-ui-field-action"
+        class="mar-ui-field-action mar-ui-cascader__arrow"
         aria-hidden="true"
         @pointerdown.prevent
         @click="
@@ -298,14 +297,26 @@ function onFocusOut(event: FocusEvent) {
   min-inline-size: 0;
   max-inline-size: 100%;
 }
+.mar-ui-field-clear + .mar-ui-cascader__arrow {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .mar-ui-cascader__field:not(:hover, :focus-within) .mar-ui-field-clear + .mar-ui-cascader__arrow {
+    display: inline-grid;
+  }
+}
+.mar-ui-cascader__field > .mar-ui-field-action {
+  grid-area: 1 / 2;
+}
 .mar-ui-cascader__field {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--mar-ui-field-action-size);
   align-items: center;
   min-block-size: var(--mar-ui-compact-control-size, 24px);
 }
 input {
-  flex: 1;
-  inline-size: 0;
+  inline-size: 100%;
+  box-sizing: border-box;
   min-inline-size: 0;
   padding-block: 0;
   padding-inline: 0.5rem 0.125rem;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ checked?: boolean }>();
+defineProps<{ checked?: boolean; flat?: boolean }>();
 const emit = defineEmits<{ change: [checked: boolean]; 'update:checked': [checked: boolean] }>();
 </script>
 
@@ -8,6 +8,7 @@ const emit = defineEmits<{ change: [checked: boolean]; 'update:checked': [checke
     type="button"
     class="mar-ui-check-tag"
     :data-checked="checked"
+    :data-flat="flat || undefined"
     :aria-pressed="$attrs.role === 'tab' ? undefined : checked"
     @click="
       emit('update:checked', !checked);
@@ -46,6 +47,16 @@ const emit = defineEmits<{ change: [checked: boolean]; 'update:checked': [checke
   background: transparent;
   font-size: var(--mar-ui-font-size-body);
 }
+.mar-ui-check-tag[data-flat] {
+  border: 0;
+  border-radius: var(--mar-ui-radius-selection);
+  padding-inline: 8px;
+  background: transparent;
+}
+.mar-ui-check-tag:enabled:not([data-checked='true']):active {
+  color: var(--mar-ui-text-primary);
+  background: var(--mar-ui-fill-row-hover);
+}
 @media (hover: hover) {
   .mar-ui-check-tag:enabled:not([data-checked='true']):hover {
     color: var(--mar-ui-text-primary);
@@ -64,6 +75,7 @@ const emit = defineEmits<{ change: [checked: boolean]; 'update:checked': [checke
   cursor: not-allowed;
 }
 .mar-ui-check-tag:focus-visible {
+  outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: -2px;
 }
 </style>

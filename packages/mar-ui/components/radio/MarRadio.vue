@@ -132,6 +132,10 @@ input:disabled + label {
 .mar-ui-radio--button input:enabled + label {
   color: var(--mar-ui-text-secondary);
 }
+.mar-ui-radio--button input:enabled:not(:checked) + label:active {
+  background: var(--mar-ui-fill-row-hover);
+  color: var(--mar-ui-text-primary);
+}
 @media (hover: hover) {
   .mar-ui-radio--button input:enabled:not(:checked) + label:hover {
     color: var(--mar-ui-text-primary);

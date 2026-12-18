@@ -1,3 +1,5 @@
+@import '@myagentroam/mar-ui/region-status.css';
+
 .mar-activity-list {
   --activity-row-inset: 0.5rem 0.65rem;
   --activity-row-gap: 0.125rem 0.5rem;
@@ -5,17 +7,6 @@
 
 .mar-activity-list > li + li {
   border-block-start: 1px solid var(--mar-border-subtle);
-}
-
-.mar-activity-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1.2rem;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-detail);
-  text-align: center;
-  overflow-wrap: anywhere;
 }
 
 .mar-activity-list .mar-activity-title {
@@ -37,15 +28,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.mar-activity-list .mar-activity-tag.mar-ui-tag {
-  flex: none;
-  height: 20px;
-  padding: 0 0.38rem;
-  font-size: var(--mar-font-size-meta);
-  line-height: 18px;
-}
-
-@media (any-hover: hover) {
+@media (hover: hover) {
   .mar-activity-list > li:hover {
     background-color: color-mix(in srgb, var(--mar-action-hover-overlay) 65%, transparent);
   }

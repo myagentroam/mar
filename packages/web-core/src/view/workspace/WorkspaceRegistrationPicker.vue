@@ -358,12 +358,12 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
             filteredEntries.length === 0 &&
             pendingDirectoryName.length === 0
           "
-          class="workspace-directory-empty"
+          class="workspace-directory-empty mar-region-status mar-region-status--list"
         >
           {{ translate('workspaceDisplayFilter.empty') }}
         </li>
       </ul>
-      <p v-else-if="!loadingDirectory" class="workspace-picker-empty">
+      <p v-else-if="!loadingDirectory" class="mar-region-status mar-region-status--list">
         {{ translate('generated.workspaceRegistrationPicker.selectADirectoryToRegister') }}
       </p>
       <p v-if="directory?.truncated" class="workspace-picker-empty">
@@ -518,14 +518,6 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
   width: 100%;
 }
 
-.workspace-directory-list > .workspace-directory-empty {
-  display: block;
-  border-bottom: 0;
-  color: var(--mar-text-secondary);
-  padding: 0.65rem;
-  font-size: var(--mar-font-size-meta);
-}
-
 .workspace-directory-row {
   display: flex;
   min-width: 0;
@@ -537,7 +529,12 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
   border-bottom: 0;
 }
 
-.workspace-directory-row:not(.selected):hover:has(> button:not(:disabled)) {
+@media (hover: hover) {
+  .workspace-directory-row:not(.selected):hover:has(> button:not(:disabled)) {
+    background: var(--mar-fill-row-hover);
+  }
+}
+.workspace-directory-row:not(.selected):has(> button:enabled:active) {
   background: var(--mar-fill-row-hover);
 }
 

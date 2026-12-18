@@ -2182,6 +2182,7 @@ for (const theme of ['daylight', 'dark']) {
                   source: 'SUBMODULE',
                   current: false,
                   branch: 'develop',
+                  tracking: { upstream: 'origin/develop', ahead: 0, behind: 0 },
                   status: 'CLEAN',
                   changes: []
                 },
@@ -2279,8 +2280,9 @@ for (const theme of ['daylight', 'dark']) {
       await expect(root.locator('.repository-title-row strong')).toHaveCSS('font-weight', '500');
       await expect(root.locator('.repository-title-row strong')).toHaveCSS('font-size', '14px');
       for (const tag of await inspector.locator('.repository-tags-row .mar-ui-tag').all()) {
-        // MarTag's minimum block size takes precedence over the repository row's em height.
-        await expect(tag).toHaveCSS('height', '20px');
+        await expect(tag).toHaveCSS('height', '18px');
+        await expect(tag).toHaveCSS('padding-inline-start', '4px');
+        await expect(tag).toHaveCSS('border-radius', '4px');
         await expect(tag).toHaveCSS('font-weight', '400');
         await expect(tag).toHaveCSS('font-size', width < 768 ? '11px' : '12px');
       }
@@ -2307,6 +2309,32 @@ for (const theme of ['daylight', 'dark']) {
         colors.syncBorder
       );
       const syncTag = root.locator('.repository-sync-tag');
+      const action = headings.nth(1).locator('button.repository-sync-tag');
+      await expect(action).toHaveText('↓ 0 ↑ 0');
+      expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+      const badge = action.locator('.mar-ui-tag');
+      await expect(badge).toHaveCSS('height', '18px');
+      await expect(badge).toHaveCSS('color', colors.gitBlue);
+      await expect(action).toHaveAccessibleName(/origin\/develop/);
+      await action.scrollIntoViewIfNeeded();
+      expect(
+        await action.evaluate((button) => {
+          const box = button.getBoundingClientRect();
+          return [box.top + 1, box.bottom - 1].every((y) =>
+            button.contains(document.elementFromPoint(box.left + box.width / 2, y))
+          );
+        })
+      ).toBe(true);
+      if (width >= 768) {
+        await page.keyboard.press('Tab');
+        await action.focus();
+        await expect(action).toHaveCSS('outline-style', 'solid');
+        await action.blur();
+        await action.hover();
+        await expect(badge).toHaveCSS('border-color', colors.gitBlue);
+        await page.mouse.move(0, 0);
+        await expect(badge).toHaveCSS('border-color', colors.syncBorder);
+      }
       await expect(syncTag).toHaveText('↓ 0 ↑ 25');
       await expect(syncTag).toHaveCSS('color', colors.gitBlue);
       await expect(syncTag).not.toHaveAttribute('title');

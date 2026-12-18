@@ -5,7 +5,13 @@ withDefaults(defineProps<TagProps>(), { type: 'primary', effect: 'light' });
 </script>
 
 <template>
-  <span class="mar-ui-tag" :data-type="type" :data-effect="effect"><slot /></span>
+  <span
+    class="mar-ui-tag"
+    :data-type="type"
+    :data-compact="compact || undefined"
+    :data-effect="effect"
+    ><slot
+  /></span>
 </template>
 
 <style scoped>
@@ -14,12 +20,14 @@ withDefaults(defineProps<TagProps>(), { type: 'primary', effect: 'light' });
   --tag-tint: var(--mar-ui-text-secondary);
   --tag-fill: var(--mar-ui-fill-soft);
   display: inline-flex;
+  box-sizing: border-box;
   max-inline-size: 100%;
   flex: none;
   gap: 4px;
   align-items: center;
   min-block-size: 20px;
-  padding-inline: 0.375rem;
+  padding-inline: 6px;
+  font-weight: 400;
   border: 1px solid
     var(--mar-ui-tag-border-color, color-mix(in srgb, var(--tag-tint) 20%, var(--mar-ui-bg-panel)));
   border-radius: var(--mar-ui-radius-marker);
@@ -29,6 +37,14 @@ withDefaults(defineProps<TagProps>(), { type: 'primary', effect: 'light' });
   line-height: 1.3;
   vertical-align: middle;
   overflow-wrap: anywhere;
+}
+[data-compact] {
+  min-block-size: 18px;
+  padding-inline: 4px;
+}
+[data-effect='subtle'] {
+  border: 0;
+  background: color-mix(in srgb, currentColor 11%, transparent);
 }
 [data-type='info'] {
   --tag-fg: var(--mar-ui-text-secondary);
