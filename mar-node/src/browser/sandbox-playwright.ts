@@ -32,14 +32,15 @@ export function sandboxPlaywright(sourceWorkspacePath?: string, from = import.me
     )
       return;
     accessSync(launcher, constants.X_OK);
-    accessSync(join(assets, 'config.json'), constants.R_OK);
+    for (const file of ['config.json', 'package.json', 'index.js', 'index.mjs'])
+      accessSync(join(assets, file), constants.R_OK);
     accessSync(executable, constants.X_OK);
     accessSync(join(playwright, 'cli.js'), constants.R_OK);
     // npm can nest core inside Playwright. PLAYWRIGHT_BROWSERS_PATH=0 also
     // nests the browser in core. The SDK rejects overlapping source mounts.
     const mounts = [
-      { source: assets, destination: '/node_modules/.mar-playwright' },
-      { source: playwright, destination: '/node_modules/playwright' }
+      { source: assets, destination: '/node_modules/playwright' },
+      { source: playwright, destination: '/node_modules/.mar-playwright' }
     ];
     if (!core.startsWith(playwright + '/'))
       mounts.push({ source: core, destination: '/node_modules/playwright-core' });
