@@ -12,6 +12,8 @@
   "files": [
     "dist/**/*.js",
     "dist/**/*.d.ts",
+    "dist/sandbox/linux/session-worker.cjs",
+    "dist/sandbox/linux/session-worker.d.cts",
     "vendor/quickjs/runtime/NOTICE",
     "vendor/quickjs/runtime/index.mjs",
     "vendor/quickjs/runtime/ffi.mjs",
