@@ -3135,6 +3135,7 @@ p.history-empty-text {
   min-width: 0;
   min-height: 54px;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   border: 1px dashed var(--mar-border-medium);
   border-radius: 8px;
@@ -3143,7 +3144,7 @@ p.history-empty-text {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   line-height: 1.45;
-  text-align: left;
+  text-align: center;
   cursor: pointer;
   transition:
     border-color 120ms ease,

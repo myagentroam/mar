@@ -113,8 +113,8 @@ export const conversationsEnUS = {
     filesAvailableAfterCreate:
       'Send your first message to upload files and view conversation outputs here.',
     noFiles: 'No files',
-    filesDropHint: 'Drop files here or click to upload and keep them in this conversation.',
-    filesDropNow: 'Release to upload files',
+    filesDropHint: 'Drop files or click to upload',
+    filesDropNow: 'Release to upload',
     filesUploaded: 'Uploaded {count} files.',
     fileUploadFailed: 'Failed to upload “{name}”: {message}',
     refreshFiles: 'Refresh files',
