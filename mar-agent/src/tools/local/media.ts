@@ -21,10 +21,9 @@ const seconds = { type: 'number', minimum: 0 };
 export const audioRead: ClientToolDefinition = {
   name: 'audio_read',
   allowedCallers: ['direct', 'programmatic'],
-  codeModeExposure: 'both',
   parallelSafety: 'serial',
   description:
-    'Listen to a local audio file or saved audio resource. Use exactly one of path or resourceId. Optional startSeconds inclusive, endSeconds exclusive. Omit unused fields. For the entire file pass only path or resourceId. Request shorter intervals for large files.',
+    'Listen to a local audio-only file (path) or session audio (resourceId), not both. Range [startSeconds, endSeconds) defaults to the full recording. Read long recordings in short intervals.',
   inputSchema: {
     type: 'object',
     properties: { path: text, resourceId: text, startSeconds: seconds, endSeconds: seconds },
@@ -60,12 +59,11 @@ function localVideoDefinition(audio: boolean): ClientToolDefinition {
   return {
     name: 'view_video',
     allowedCallers: ['direct', 'programmatic'],
-    codeModeExposure: 'both',
     parallelSafety: 'serial',
     description:
-      'Inspect a local video by path. Use metadata for data.durationSeconds and dimensions, or read [startSeconds, endSeconds) in source time. Frame reads require frames.fps (max 64 frames per read). Preview long videos at low fps with a small frames.size. Revisit short intervals at higher fps or set frames.crop before resizing. ' +
+      'Inspect local video metadata (data.durationSeconds, dimensions). Reads require [startSeconds, endSeconds). For frames, set frames.fps (64 frames max). Preview at low fps and small size. For detail, crop before resizing or increase fps over a short interval. ' +
       (audio
-        ? 'Defaults to frames only. Request audio alone or alongside frames via modalities.'
+        ? 'Defaults to frames. Use modalities for audio alone or with frames.'
         : 'Visual samples only.'),
     inputSchema: {
       type: 'object',

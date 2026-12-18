@@ -15,16 +15,15 @@ export const viewImageToolDefinition: ClientToolDefinition = {
   allowedCallers: ['direct', 'programmatic'],
   parallelSafety: 'safe',
   description:
-    'View a PNG, JPEG, or WebP. Specify exactly one source: a workspace-relative or absolute path, or a Session resourceId. Returns images[0], data.width and data.height. In Code Mode, pass the whole result to observe.result to see the image. Cropping and resizing affect only the returned image.',
+    'View a PNG, JPEG, or WebP. Specify exactly one of path or resourceId. Returns images[0], data.width and data.height. Crop and resize leave the source unchanged.',
   inputSchema: {
     type: 'object',
     properties: {
-      path: { type: 'string', description: 'Relative workspace path or absolute image path.' },
-      resourceId: { type: 'string', description: 'Session image resource ID, instead of path.' },
+      path: { type: 'string', description: 'Workspace-relative or absolute image path.' },
+      resourceId: { type: 'string', description: 'Image resource ID from this session.' },
       region: {
         type: 'object',
-        description:
-          'For close inspection of a specific area; coordinates use oriented source pixels.',
+        description: 'Crop in oriented source pixels.',
         properties: {
           x: { type: 'integer', minimum: 0 },
           y: { type: 'integer', minimum: 0 },
@@ -36,8 +35,7 @@ export const viewImageToolDefinition: ClientToolDefinition = {
       },
       resize: {
         type: 'object',
-        description:
-          'For a smaller overview; fit the image or cropped region within these dimensions without enlargement.',
+        description: 'Fit the image or crop within these bounds without enlargement.',
         properties: {
           maxWidth: { type: 'integer', minimum: 1 },
           maxHeight: { type: 'integer', minimum: 1 }
