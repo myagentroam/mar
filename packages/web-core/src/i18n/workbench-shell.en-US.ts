@@ -433,6 +433,7 @@ export const workbenchShellEnUS = {
   workspaceSessions: {
     searchPlaceholder: 'Search session titles',
     searchLabel: 'Search Workspace sessions',
+    refreshResults: 'Refresh search results',
     searchAction: 'Search sessions'
   }
 } as const;

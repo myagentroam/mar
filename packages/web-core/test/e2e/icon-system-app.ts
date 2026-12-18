@@ -834,7 +834,9 @@ const app = createApp({
               loading: false,
               workspaceKind: 'GIT_WORKSPACE',
               workspaceKindLabel: 'Git',
-              workspaceBranch: 'develop',
+              workspaceBranch: new URL(location.href).searchParams.has('more-icons')
+                ? 'feature/keep-workspace-tools-visible-on-narrow-screens'
+                : 'develop',
               title: () => 'Fixture session',
               runnerIcon: () => '',
               activity: () => '',
@@ -850,7 +852,7 @@ const app = createApp({
               searchSupported: true,
               searchQuery: query.value,
               searching: new URL(location.href).searchParams.has('busy'),
-              searchReady: new URL(location.href).searchParams.has('busy'),
+              searchReady: query.value !== '' || new URL(location.href).searchParams.has('busy'),
               refreshing: false,
               workspaceManageable: true,
               request: async <T>() => ({}) as T,

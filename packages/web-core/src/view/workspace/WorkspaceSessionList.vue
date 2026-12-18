@@ -27,6 +27,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { Session, Workspace } from '../../model/workbench.js';
 import { createEffectiveWorkspaceSkillService } from '../../service/effective-workspace-skill-service.js';
 import { createMcpCenterService } from '../../service/mcp-center-service.js';
+import { workspaceSessionSearchMaxLength } from '../../service/workspace-session-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { vSessionReorderMotion } from '../session/session-reorder-motion.js';
 import '../session/session-list-title.css';
@@ -200,13 +201,17 @@ const focusedSessionId = ref<string>();
 const openSessionActionsId = ref<string>();
 const searchInput = ref(props.searchQuery);
 const hasSearchTerm = computed(() => searchInput.value.trim() !== '');
-const searchActionLabel = computed(() =>
-  translate(
-    hasSearchTerm.value
-      ? 'workspaceSessions.searchAction'
-      : 'generated.workspaceSessionList.refreshWorkspaceSessions'
-  )
+const pendingSearch = computed(
+  () =>
+    hasSearchTerm.value && (!props.searchReady || searchInput.value.trim() !== props.searchQuery)
 );
+const searchActionLabel = computed(() => {
+  if (!hasSearchTerm.value)
+    return translate('generated.workspaceSessionList.refreshWorkspaceSessions');
+  return translate(
+    pendingSearch.value ? 'workspaceSessions.searchAction' : 'workspaceSessions.refreshResults'
+  );
+});
 const searchInitialLoading = computed(() => props.searching && !props.searchReady);
 const searchActionLoading = computed(
   () => !searchInitialLoading.value && (props.refreshing || props.searching)
@@ -392,49 +397,6 @@ function submitSessionSearch(): void {
           <span class="workspace-branch-name">{{ workspaceBranch }}</span>
         </span>
       </div>
-    </div>
-    <form
-      v-if="searchSupported"
-      class="session-search mar-session-control-row"
-      role="search"
-      @submit.prevent="submitSessionSearch"
-    >
-      <MarInput
-        v-model="searchInput"
-        prefix-icon="search"
-        :placeholder="translate('workspaceSessions.searchPlaceholder')"
-        :aria-label="translate('workspaceSessions.searchLabel')"
-        class="mar-quick-filter"
-        clearable
-        @clear="emit('search', '')"
-        :clear-icon="marIcon('clear-input')"
-      />
-      <button
-        v-tooltip="searchActionLabel"
-        class="session-search-button mar-icon-action mar-workbench-action"
-        :aria-label="searchActionLabel"
-        :aria-busy="searchActionLoading || undefined"
-        :disabled="!nodeReady || searching || refreshing"
-        type="submit"
-      >
-        <MarIcon :name="searchActionLoading ? 'loading-action' : 'refresh'" />
-      </button>
-    </form>
-    <div class="new-session-form mar-session-control-row">
-      <MarButton
-        v-tooltip="
-          shortcutTooltip(
-            translate('generated.workspaceSessionList.newSession'),
-            nodeReady ? workspaceKeys.newSession : []
-          )
-        "
-        class="new-session-button mar-session-create-action mar-workbench-control"
-        icon="session-add"
-        :disabled="!nodeReady"
-        @click="emit('create')"
-      >
-        {{ translate('generated.workspaceSessionList.newSession') }}
-      </MarButton>
       <MarDropdown trigger="click" popper-class="workspace-tool-menu">
         <button
           class="workspace-more-button mar-icon-action mar-workbench-action"
@@ -470,6 +432,57 @@ function submitSessionSearch(): void {
           </MarDropdownMenu>
         </template>
       </MarDropdown>
+    </div>
+    <form
+      v-if="searchSupported"
+      class="session-search directory-search mar-session-control-row"
+      :aria-label="translate('workspaceSessions.searchLabel')"
+      role="search"
+      @submit.prevent="submitSessionSearch"
+    >
+      <MarInput
+        v-model="searchInput"
+        :maxlength="workspaceSessionSearchMaxLength"
+        prefix-icon="search"
+        :placeholder="translate('workspaceSessions.searchPlaceholder')"
+        :aria-label="translate('workspaceSessions.searchLabel')"
+        class="mar-quick-filter"
+        clearable
+        @clear="emit('search', '')"
+        :clear-icon="marIcon('clear-input')"
+      >
+        <template #suffix>
+          <span class="directory-search-divider" aria-hidden="true" />
+          <button
+            v-tooltip="searchActionLabel"
+            class="session-search-button directory-search-action mar-icon-action mar-icon-action--inline mar-workbench-action"
+            :aria-label="searchActionLabel"
+            :aria-busy="searchActionLoading || undefined"
+            :disabled="!nodeReady || searching || refreshing"
+            type="submit"
+          >
+            <MarIcon
+              :name="searchActionLoading ? 'loading-action' : pendingSearch ? 'search' : 'refresh'"
+            />
+          </button>
+        </template>
+      </MarInput>
+    </form>
+    <div class="new-session-form mar-session-control-row">
+      <MarButton
+        v-tooltip="
+          shortcutTooltip(
+            translate('generated.workspaceSessionList.newSession'),
+            nodeReady ? workspaceKeys.newSession : []
+          )
+        "
+        class="new-session-button mar-session-create-action mar-workbench-control"
+        icon="session-add"
+        :disabled="!nodeReady"
+        @click="emit('create')"
+      >
+        {{ translate('generated.workspaceSessionList.newSession') }}
+      </MarButton>
     </div>
     <SessionGroupTabs
       v-if="sessionGroup"
@@ -878,7 +891,7 @@ function submitSessionSearch(): void {
 }
 
 .session-search .session-search-button:disabled,
-.new-session-form .workspace-more-button:disabled {
+.session-heading .workspace-more-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }

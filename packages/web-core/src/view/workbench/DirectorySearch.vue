@@ -30,7 +30,7 @@ defineEmits<{ refresh: [] }>();
         <span class="directory-search-divider" aria-hidden="true" />
         <MarButton
           v-tooltip="refreshLabel"
-          class="directory-refresh-button mar-icon-action mar-icon-action--inline mar-workbench-action"
+          class="directory-refresh-button directory-search-action mar-icon-action mar-icon-action--inline mar-workbench-action"
           :aria-label="refreshLabel"
           :disabled="disabled || refreshing"
           :loading="refreshing"
@@ -47,16 +47,5 @@ defineEmits<{ refresh: [] }>();
 <style scoped>
 .directory-search {
   display: flex;
-}
-.directory-search :deep(.mar-ui-input__body) {
-  padding-inline-end: 0;
-}
-.directory-search-divider {
-  width: 1px;
-  height: 16px;
-  background: var(--mar-border-default);
-}
-.directory-refresh-button {
-  margin-inline-start: -4px;
 }
 </style>

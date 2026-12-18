@@ -552,7 +552,7 @@ for (const dpr of [1, 2, 3]) {
           const sample = page.locator('.icon-review-cell [data-mar-icon="more"]');
           await expect(graphic).toBeVisible();
           await trigger.hover();
-          await page.locator('.new-session-form').screenshot({
+          await page.locator('.session-heading').screenshot({
             path: testInfo.outputPath(`more-${theme}-${width}.png`)
           });
           for (const icon of [graphic, sample]) {
@@ -1957,9 +1957,11 @@ test('Management errors render a MAR service icon outside the component tree', a
 test('Session search clear and busy guards preserve their behavior', async ({ page }) => {
   await page.goto(`${fixture.url}icon-system.html`);
   const search = page.locator('.session-search input');
-  const action = page.locator('.session-search-button');
+  const action = page.locator('.session-search .mar-ui-input .session-search-button');
   const bounds = await action.boundingBox();
-  const magnifier = page.locator('.session-search .mar-ui-input [data-mar-icon="search"]');
+  const magnifier = page.locator(
+    '.session-search .mar-ui-input [data-mar-icon="search"]:not(button *)'
+  );
   const refresh = action.locator('[data-mar-icon="refresh"]');
   await expect(magnifier).toBeVisible();
   await expect(refresh).toBeVisible();
@@ -1968,10 +1970,16 @@ test('Session search clear and busy guards preserve their behavior', async ({ pa
   await expect(page.getByTestId('searched')).toHaveText('refreshed');
   await search.fill('review');
   await expect(magnifier).toBeVisible();
-  await expect(refresh).toBeVisible();
+  await expect(action.locator('[data-mar-icon="search"]')).toBeVisible();
   await expect(action).toHaveAccessibleName('Search sessions');
   await search.press('Enter');
   await expect(page.getByTestId('searched')).toHaveText('review');
+  await expect(refresh).toBeVisible();
+  await expect(action).toHaveAccessibleName('Refresh search results');
+  await search.fill('updated');
+  await expect(action).toHaveAccessibleName('Search sessions');
+  await action.click();
+  await expect(page.getByTestId('searched')).toHaveText('updated');
   await search.hover();
   expect(await action.boundingBox()).toEqual(bounds);
   await page.locator('.session-search [data-mar-icon="clear-input"]').click();
@@ -1981,6 +1989,14 @@ test('Session search clear and busy guards preserve their behavior', async ({ pa
   await expect(action).toHaveAccessibleName('Refresh workspace sessions');
   expect(await action.boundingBox()).toEqual(bounds);
   await expect(page.getByTestId('searched')).toHaveText('');
+  const limitQuery = 'a'.repeat(160);
+  await search.fill(limitQuery);
+  await search.press('Enter');
+  await expect(page.getByTestId('searched')).toHaveText(limitQuery);
+  await search.press('End');
+  await search.press('b');
+  await expect(search).toHaveValue(limitQuery);
+  await expect(action).toHaveAccessibleName('Refresh search results');
   await page.goto(`${fixture.url}icon-system.html?busy=1`);
   await expect(page.locator('.session-search button[type="submit"]')).toBeDisabled();
   await expect(magnifier).toBeVisible();
@@ -2163,19 +2179,28 @@ for (const theme of ['dark', 'light'])
       );
       const layout = await create.evaluate((button) => {
         const row = button.parentElement!;
-        const more = row.querySelector('.workspace-more-button')!.getBoundingClientRect();
+        const heading = row.parentElement!.querySelector('.session-heading')!;
+        const more = heading.querySelector('.workspace-more-button')!.getBoundingClientRect();
+        const branch = heading.querySelector('.workspace-branch-name')!;
         const rowBounds = row.getBoundingClientRect();
         const createBounds = button.getBoundingClientRect();
         return {
           left: createBounds.left - rowBounds.left,
-          right: rowBounds.right - more.right,
-          gap: more.left - createBounds.right,
-          expectedGap: parseFloat(getComputedStyle(row).columnGap)
+          right: rowBounds.right - createBounds.right,
+          moreRight: rowBounds.right - more.right,
+          truncated: branch.scrollWidth > branch.clientWidth && branch.clientWidth > 0,
+          gap:
+            more.left -
+            heading.querySelector('.session-heading-meta')!.getBoundingClientRect().right,
+          expectedGap: parseFloat(getComputedStyle(heading).columnGap)
         };
       });
       expect(layout.left).toBeCloseTo(0, 0);
       expect(layout.right).toBeCloseTo(0, 0);
-      expect(layout.gap).toBeCloseTo(layout.expectedGap, 0);
+      expect(layout.moreRight).toBeCloseTo(0, 0);
+      expect(layout.truncated).toBe(true);
+      // Layout can round a fractional rem gap down to a subpixel boundary.
+      expect(Math.max(0, layout.expectedGap - layout.gap)).toBeCloseTo(0, 1);
       expect(layout.gap).toBeGreaterThan(0);
       const [fill, foreground, border, hover, active] =
         theme === 'dark'

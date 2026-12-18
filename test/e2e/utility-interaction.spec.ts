@@ -303,6 +303,7 @@ async function palette(page: Page) {
     const colors = {
       primary: resolve('--mar-text-primary'),
       secondary: resolve('--mar-text-secondary'),
+      muted: resolve('--mar-text-muted'),
       drop: resolve('--mar-drop-indicator'),
       inputBorder: resolve('--mar-input-border'),
       inputBorderHover: resolve('--mar-input-border-hover'),
@@ -322,6 +323,7 @@ async function customPalette(page: Page) {
     for (const [token, value] of Object.entries({
       '--mar-text-primary': '#d6dfc9',
       '--mar-text-secondary': '#8295a4',
+      '--mar-text-muted': '#778998',
       '--mar-conversation-activity-fg': '#9672d1',
       '--mar-control-focus': '#af79d0',
       '--mar-action-hover-overlay': '#4d627340',
@@ -1226,12 +1228,12 @@ for (const theme of ['daylight', 'dark']) {
       const performanceInfo = page.getByTestId('performance-icon');
       await expect(performanceInfo).toHaveCSS('width', '20px');
       await expect(performanceInfo).toHaveCSS('height', '20px');
-      const controls: [Locator, boolean, string?][] = [
+      const controls: [Locator, boolean, string?, ('secondary' | 'muted')?][] = [
         [page.getByTestId('native'), false],
         [page.getByTestId('mar-text-action'), true],
         [page.getByTestId('mar-icon-action'), false],
         [performanceInfo, true],
-        [page.locator('.session-search-button'), false, '8px'],
+        [page.locator('.session-search-button'), true, '8px', 'muted'],
         [page.locator('.workspace-more-button'), false, '8px'],
         ...(await page.locator('.queue-item-actions').getByRole('button').all()).map(
           (control): [Locator, boolean] => [control, true]
@@ -1245,10 +1247,10 @@ for (const theme of ['daylight', 'dark']) {
         );
       for (const custom of [false, true]) {
         const colors = custom ? await customPalette(page) : await palette(page);
-        for (const [control, inline, radius] of controls) {
+        for (const [control, inline, radius, tone = 'secondary'] of controls) {
           await page.mouse.move(0, 0);
           await page.getByTestId('disable').focus();
-          await expect(control).toHaveCSS('color', colors.secondary);
+          await expect(control).toHaveCSS('color', colors[tone]);
           await checkUtility(page, control, colors, inline, radius);
         }
         if (!custom) {

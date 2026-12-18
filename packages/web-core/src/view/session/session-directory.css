@@ -13,7 +13,6 @@
 .mar-session-control-row {
   display: grid;
   flex: none;
-  grid-template-columns: minmax(0, 1fr) var(--mar-workbench-control-size);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
 }

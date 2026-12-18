@@ -10,6 +10,8 @@ import type { MessageFeedback } from '../model/message-feedback.js';
 import { computed, ref, watch, type Ref } from 'vue';
 import { translate } from './locale-preference-service.js';
 
+export const workspaceSessionSearchMaxLength = 160;
+
 interface SessionPage {
   readonly runningCounts?: SessionRunningCounts;
   readonly sessions: Session[];
@@ -402,7 +404,7 @@ export function createWorkspaceSessionService(options: {
     const workspaceSelection = options.workspaceTarget.value;
     const nodeId = workspaceSelection?.nodeId;
     const workspaceId = options.workspaceTarget.value?.workspaceId;
-    const normalized = query.trim().slice(0, 160);
+    const normalized = query.trim().slice(0, workspaceSessionSearchMaxLength);
     const generation = ++searchGeneration;
     const sameQuery =
       normalized === searchQuery.value &&

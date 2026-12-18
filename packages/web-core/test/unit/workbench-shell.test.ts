@@ -449,6 +449,17 @@ describe('Shared workbench shell', () => {
     });
     expect(findSearchButton(populatedHtml)[1]).toContain(`aria-label="${searchActionLabel}"`);
 
+    expect(findSearchButton(populatedHtml)[2]).toContain('data-mar-icon="search"');
+    const resultsButton = findSearchButton(
+      await renderComponent(WorkspaceSessionList, {
+        ...props,
+        searchQuery: query,
+        searchReady: true
+      })
+    );
+    expect(resultsButton[1]).toContain('aria-label="Refresh search results"');
+    expect(resultsButton[2]).toContain('data-mar-icon="refresh"');
+
     const unavailableHtml = await renderComponent(WorkspaceSessionList, {
       ...props,
       nodeReady: false

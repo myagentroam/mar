@@ -32,6 +32,18 @@
   text-overflow: ellipsis;
 }
 
+.directory-search .mar-ui-input__body {
+  padding-inline-end: 0;
+}
+.directory-search-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--mar-border-default);
+}
+.directory-search-action {
+  margin-inline-start: -4px;
+}
+
 .directory-search-empty,
 .directory-search-note {
   margin: 0;

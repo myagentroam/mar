@@ -942,7 +942,7 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   await expect(searchSessionsButton).toHaveCSS('height', '30px');
   await expect(searchSessionsButton).toHaveAttribute('type', 'submit');
   await expect(searchSessionsButton).toHaveClass(/mar-icon-action/u);
-  const workspaceMoreButton = page.locator('.new-session-form .workspace-more-button');
+  const workspaceMoreButton = page.locator('.session-heading .workspace-more-button');
   await expect(workspaceMoreButton).toHaveAttribute('type', 'button');
   await expect(workspaceMoreButton).toHaveClass(/mar-icon-action/u);
   const workspaceGridGeometry = await page.locator('.session-layout').evaluate((layout) => {

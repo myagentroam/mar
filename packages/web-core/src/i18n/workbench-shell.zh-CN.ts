@@ -422,6 +422,7 @@ export const workbenchShellZhCN = {
   workspaceSessions: {
     searchPlaceholder: '搜索会话标题',
     searchLabel: '搜索工作区会话',
+    refreshResults: '刷新搜索结果',
     searchAction: '搜索会话'
   }
 } as const;
