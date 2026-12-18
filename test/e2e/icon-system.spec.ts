@@ -476,7 +476,13 @@ for (const theme of ['dark', 'light']) {
       if (name === 'file tree') {
         await page.getByRole('button', { name: 'Toggle mobile', exact: true }).click();
       }
-      if (name === 'session rows') await page.locator('.session-link').focus();
+      if (name === 'resource tree' || name === 'session rows') {
+        const row = page.locator(name === 'resource tree' ? '.tree-node' : '.session-link').first();
+        await expect(row).toBeVisible();
+        // A narrow mouse viewport still reveals row actions on focus, not on width alone.
+        await expect(page.locator(selector)).toHaveCount(0);
+        await row.focus();
+      }
       if (name === 'notifications') {
         await page.locator('.activity-center-trigger').click();
         await page.getByRole('tab', { name: /Notifications/ }).click();

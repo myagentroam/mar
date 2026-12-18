@@ -134,7 +134,7 @@ async function mockResourceTree(page: Page, workspaceCreatable = false) {
 async function openRowMenu(page: Page, row: Locator, contextMenu = true): Promise<Locator> {
   if (contextMenu) await row.click({ button: 'right' });
   const trigger = row.locator('..').locator('.tree-more-button');
-  if (!contextMenu) await trigger.click();
+  if (!contextMenu) await trigger.tap();
   const menuId = await trigger.getAttribute('aria-controls');
   expect(menuId).toBeTruthy();
   const menu = page.locator(`[id="${menuId}"]`);
@@ -408,12 +408,12 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       activeMenu = await openRowMenu(page, node(name));
     };
     const menu = (name: string) => activeMenu.getByRole('menuitem', { name, exact: true });
-    const team = tree
-      .locator('.workspace-group')
-      .filter({ has: page.locator('.workspace-group-toggle[title="Team"]') });
-    const teamWorkspaces = team.locator('.workspace-branch-button');
+    const groupToggle = (name: string) =>
+      tree.locator('.workspace-group-toggle').filter({ hasText: name });
+    const team = groupToggle('Team');
+    const teamWorkspaces = team.locator('..').locator('.workspace-branch-button');
     await node('Node 1').click();
-    await tree.locator('.workspace-group-toggle[title="Team"]').click();
+    await team.click();
     await node('Workspace A').click();
     await page.locator('.session-list .session-link').first().click();
     const tab = page.getByRole('tab', { name: /Workspace A/ });
@@ -451,7 +451,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       .first()
       .locator(':scope > .workspace-branches > li > .workspace-branch-button');
     await expect(ungrouped).toHaveText(['Workspace V', 'Workspace U']);
-    await tree.locator('.workspace-group-toggle[title="Solo"]').click();
+    await groupToggle('Solo').click();
     await openMenu('Workspace C');
     await expect(menu(labels.up)).toBeDisabled();
     await expect(menu(labels.down)).toBeDisabled();
@@ -499,7 +499,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await page.reload();
     await expect(nodeRows).toHaveText(['Node 2', 'Node 1', 'Node 3']);
     await expect(tab).toHaveAttribute('aria-selected', 'true');
-    await tree.locator('.workspace-group-toggle[title="Team"]').click();
+    if ((await team.getAttribute('aria-expanded')) === 'false') await team.click();
     await expect(teamWorkspaces).toHaveText(['Workspace B', 'Workspace A']);
     const restoredBranch = tree
       .locator('.node-tree > li')
@@ -511,30 +511,33 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
   });
 }
 
-test('Mobile Node and Workspace menus reorder locally without enabling Node dragging', async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const fixture = await mockResourceTree(page);
-  await page.goto('/console');
-  await page.getByRole('button', { name: '进入控制台', exact: true }).click();
-  await selectMobileMode(page, '工作');
-  const tree = page.locator('aside.workspace-tree');
-  const node = (name: string) => tree.getByRole('button', { name, exact: true });
-  const branch = tree
-    .locator('.node-tree > li')
-    .filter({ has: page.getByRole('button', { name: 'Node 1', exact: true }) });
-  await expect(node('Node 1')).toHaveAttribute('draggable', 'false');
-  const nodeMenu = await openRowMenu(page, node('Node 1'), false);
-  await nodeMenu.getByRole('menuitem', { name: '下移', exact: true }).click();
-  await expect(tree.locator('.tree-node')).toHaveText(['Node 2', 'Node 1']);
-  await branch.locator('.node-expand-button').click();
-  const workspaceMenu = await openRowMenu(page, node('Workspace V'), false);
-  await workspaceMenu.getByRole('menuitem', { name: '上移', exact: true }).click();
-  await expect(
-    branch.locator(':scope > .workspace-branches > li > .workspace-branch-button')
-  ).toHaveText(['Workspace V', 'Workspace U']);
-  expect(fixture.mutations).toEqual([]);
+test.describe('Touch resource tree', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('Mobile Node and Workspace menus reorder locally without enabling Node dragging', async ({
+    page
+  }) => {
+    const fixture = await mockResourceTree(page);
+    await page.goto('/console');
+    await page.getByRole('button', { name: '进入控制台', exact: true }).click();
+    await selectMobileMode(page, '工作');
+    const tree = page.locator('aside.workspace-tree');
+    const node = (name: string) => tree.getByRole('button', { name, exact: true });
+    const branch = tree
+      .locator('.node-tree > li')
+      .filter({ has: page.getByRole('button', { name: 'Node 1', exact: true }) });
+    await expect(node('Node 1')).toHaveAttribute('draggable', 'false');
+    const nodeMenu = await openRowMenu(page, node('Node 1'), false);
+    await nodeMenu.getByRole('menuitem', { name: '下移', exact: true }).click();
+    await expect(tree.locator('.tree-node')).toHaveText(['Node 2', 'Node 1']);
+    await branch.locator('.node-expand-button').click();
+    const workspaceMenu = await openRowMenu(page, node('Workspace V'), false);
+    await workspaceMenu.getByRole('menuitem', { name: '上移', exact: true }).click();
+    await expect(
+      branch.locator(':scope > .workspace-branches > li > .workspace-branch-button')
+    ).toHaveText(['Workspace V', 'Workspace U']);
+    expect(fixture.mutations).toEqual([]);
+  });
 });
 
 test('Node dragging ignores Workspace and group targets, cancellation preserves order, and Workspace sorting still works', async ({

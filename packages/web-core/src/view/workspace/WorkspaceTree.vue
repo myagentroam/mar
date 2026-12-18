@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useRowContextMenu } from '../overlays/row-context-menu.js';
+import { usePersistentRowActions, useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../session/session-markers.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
@@ -434,13 +434,14 @@ function moveWorkspaceToGroup(node: NodeSummary, groupName: string | null): void
     emit('moveWorkspaceToGroup', node.id, groupName);
 }
 
+const persistentRowActions = usePersistentRowActions();
 const nodeContextMenus = useRowContextMenu();
 const workspaceContextMenus = useRowContextMenu();
 
 function nodeActionsVisible(nodeId: string): boolean {
   if (props.visible === false) return false;
   return (
-    props.mobileViewport ||
+    persistentRowActions.value ||
     nodeContextMenus.isPending(nodeId) ||
     hoveredNodeId.value === nodeId ||
     focusedNodeId.value === nodeId ||
@@ -452,7 +453,7 @@ function workspaceActionsVisible(nodeId: string, workspaceId: string): boolean {
   if (props.visible === false) return false;
   const key = workspaceKey(nodeId, workspaceId);
   return (
-    props.mobileViewport ||
+    persistentRowActions.value ||
     workspaceContextMenus.isPending(key) ||
     hoveredWorkspaceKey.value === key ||
     focusedWorkspaceKey.value === key ||

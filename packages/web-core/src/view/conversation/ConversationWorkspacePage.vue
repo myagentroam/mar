@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { type NotificationUnreadKind } from '../../util/notification-unread.js';
 import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
-import { useRowContextMenu } from '../overlays/row-context-menu.js';
+import { usePersistentRowActions, useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../session/session-directory.css';
 import './conversation-history.css';
 import '../session/session-markers.css';
@@ -1205,11 +1205,12 @@ const titleNeighbors = computed(() => {
   return { previous: items[index - 1], next: items[index + 1] };
 });
 
+const persistentRowActions = usePersistentRowActions();
 const contextMenus = useRowContextMenu();
 
 function conversationActionsVisible(key: string): boolean {
   return (
-    props.mobileViewport ||
+    persistentRowActions.value ||
     contextMenus.isPending(key) ||
     hoveredConversationKey.value === key ||
     focusedConversationKey.value === key ||
@@ -1217,14 +1218,17 @@ function conversationActionsVisible(key: string): boolean {
   );
 }
 
-function clearConversationFocus(event: FocusEvent): void {
-  const target = event.currentTarget;
-  if (
-    target instanceof HTMLElement &&
-    event.relatedTarget instanceof Node &&
-    target.contains(event.relatedTarget)
-  )
-    return;
+async function clearConversationFocus(event: FocusEvent): Promise<void> {
+  const row = event.currentTarget;
+  if (!(row instanceof HTMLElement)) return;
+  if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget)) return;
+  if (!event.relatedTarget) {
+    // A keyed move can briefly blur the trigger before vPinOrderFocus restores it.
+    const key = focusedConversationKey.value;
+    await nextTick();
+    if (focusedConversationKey.value !== key || row.contains(row.ownerDocument.activeElement))
+      return;
+  }
   focusedConversationKey.value = undefined;
 }
 

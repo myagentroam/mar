@@ -1,6 +1,23 @@
 import type { DropdownPoint, MarDropdownInstance } from '@myagentroam/mar-ui/dropdown';
-import { nextTick, shallowRef } from 'vue';
+import { nextTick, onScopeDispose, shallowRef } from 'vue';
 import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
+
+/** Touch remains available on hybrid devices even when the primary pointer can hover. */
+export function usePersistentRowActions() {
+  const input =
+    typeof window === 'undefined'
+      ? undefined
+      : window.matchMedia?.('(hover: none), (any-pointer: coarse)');
+  const persistent = shallowRef(input?.matches ?? false);
+  if (input) {
+    const update = () => {
+      persistent.value = input.matches;
+    };
+    input.addEventListener('change', update);
+    onScopeDispose(() => input.removeEventListener('change', update));
+  }
+  return persistent;
+}
 
 export function readContextMenuTrigger(event: MouseEvent | KeyboardEvent) {
   if (

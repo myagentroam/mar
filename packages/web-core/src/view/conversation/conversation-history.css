@@ -93,7 +93,7 @@
 .conversation-history .conversation-project-actions {
   flex-shrink: 0;
 }
-@media (hover: hover) and (pointer: fine) {
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
   .conversation-directory-heading:not(
       :hover,
       :focus-within,
@@ -106,6 +106,8 @@
     opacity: 0;
     pointer-events: none;
   }
+}
+@media (hover: hover) and (pointer: fine) {
   .conversation-project-directory-heading:hover,
   .conversation-directory-heading:not(.is-drop-target):hover,
   .conversation-project-group

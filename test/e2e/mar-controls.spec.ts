@@ -795,6 +795,33 @@ test('Organization cascader highlights the entire row and shows the confirmed pa
   await expect(page.getByLabel('Owner value')).toHaveText('1');
 });
 
+for (const theme of ['light', 'dark']) {
+  test(`Cascader keeps the selected path and search result on hover in ${theme}`, async ({
+    page
+  }) => {
+    await page.goto(`${fixture.url}mar-controls.html?theme=${theme}`);
+    const owner = page.getByRole('combobox', { name: 'Owner' });
+    const popup = page.getByRole('dialog', { name: 'Select' });
+    await owner.click();
+    await popup.getByRole('button', { name: 'Platform', expanded: false }).click();
+    await popup.getByRole('button', { name: 'Release', exact: true }).click();
+    await owner.click();
+    const parent = popup.getByRole('button', { name: 'Platform', expanded: true });
+    const leaf = popup.getByRole('button', { name: 'Release', pressed: true });
+    const fill = await leaf.locator('..').evaluate((row) => getComputedStyle(row).backgroundColor);
+    expect(fill).not.toBe('rgba(0, 0, 0, 0)');
+    for (const option of [parent, leaf]) {
+      await option.hover();
+      await expect(option.locator('..')).toHaveCSS('background-color', fill);
+    }
+    await owner.fill('Release');
+    const match = popup.getByRole('button', { name: 'Platform / Release', pressed: true });
+    await match.hover();
+    await expect(match).toHaveCSS('background-color', fill);
+    await expect(page.getByLabel('Owner value')).toHaveText('2');
+  });
+}
+
 test('Cascader wraps a long branch without squeezing its parent on a narrow screen', async ({
   page
 }) => {

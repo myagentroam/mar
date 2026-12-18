@@ -675,6 +675,100 @@ for (const theme of ['daylight', 'dark']) {
   });
 }
 
+for (const width of [390, 1024]) {
+  test.describe(`Touch row actions at ${width}px`, () => {
+    test.use({ hasTouch: true, viewport: { width, height: 768 } });
+
+    test('Work exposes node, workspace and session menus before any row is opened', async ({
+      page
+    }) => {
+      await page.goto(`${fixture.url}workbench-style.html?locale=en-US`);
+      const node = page.locator('.tree-node-row .tree-more-button').first();
+      const workspace = page.getByRole('button', { name: 'plain', exact: true }).locator('..');
+      const session = page.locator('.session-row:not(.selected)').first();
+      await expect(node).toBeVisible();
+      await expect(workspace.locator('.tree-more-button')).toBeVisible();
+      const more = session.locator('.session-more-button');
+      await expect(more).toBeVisible();
+      await more.tap();
+      await expect(page.locator('.session-action-menu:visible')).toBeVisible();
+      await expect(page.locator('.session-row.selected')).toContainText('active');
+      await page.keyboard.press('Escape');
+      await page.locator('.workspace-group-toggle').click();
+      const grouped = page.getByRole('button', { name: 'grouped', exact: true }).locator('..');
+      await grouped.locator('.tree-more-button').tap();
+      await expect(page.getByRole('menu')).toBeVisible();
+      await expect(workspace).toHaveClass(/selected/);
+    });
+
+    test('Chat opens the history menu on the first tap without selecting the chat', async ({
+      page
+    }) => {
+      const current = makeConversation({
+        id: 'current',
+        nodeId: 'node',
+        templateId: 'template',
+        templateName: 'General',
+        title: 'Current',
+        titleSource: 'CUSTOM',
+        pinnedAt: null,
+        createdAt: 1,
+        updatedAt: 2,
+        lastActivityAt: 2
+      });
+      const other = makeConversation(current, {
+        id: 'other',
+        title: 'Research',
+        lastActivityAt: 1
+      });
+      await page.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
+        json(
+          route,
+          makeConversationDirectoryPage(
+            new URL(route.request().url()).searchParams.get('scope') === 'latest'
+              ? [current]
+              : [current, other]
+          )
+        )
+      );
+      await page.route('**/api/conversation-templates', (route) => json(route, { templates: [] }));
+      await page.goto(`${fixture.url}conversation-entry.html?workspace-page=1&history-open=1`);
+      const row = page.locator('.conversation-history-row').filter({ hasText: 'Research' });
+      const active = page.locator('.history-open[aria-current="page"]');
+      await expect(active).toHaveText(/Current/);
+      await expect(row).toBeVisible();
+      const more = row.locator('.history-more-button');
+      await expect(more).toBeVisible();
+      await more.tap();
+      await expect(page.locator('.session-action-menu:visible')).toBeVisible();
+      await expect(active).toHaveText(/Current/);
+    });
+  });
+}
+
+test('Row menus follow changes in touch capability without changing the desktop layout', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.addInitScript(() => {
+    const match = window.matchMedia.bind(window);
+    // Keep the primary mouse and expose a secondary touch pointer on demand.
+    window.matchMedia = (query) =>
+      match(query.replace('(any-pointer: coarse)', '(max-width: 1023px)'));
+  });
+  await page.goto(`${fixture.url}workbench-style.html?locale=en-US`);
+  const session = page.locator('.session-row').first();
+  const more = session.locator('.session-more-button');
+  await expect(session).toBeVisible();
+  await expect(more).toHaveCount(0);
+  await page.setViewportSize({ width: 1023, height: 768 });
+  await expect(more).toBeVisible();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(more).toHaveCount(0);
+  await session.locator('.session-link').focus();
+  await expect(more).toBeVisible();
+});
+
 test('Workspace tree rows reserve their background for hover and selection', async ({ page }) => {
   await page.goto(`${fixture.url}workbench-style.html?list-state=unselected&locale=en-US`);
   const tree = page.getByRole('region', { name: 'Workspace tree fixture' });

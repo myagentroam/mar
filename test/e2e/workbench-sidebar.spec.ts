@@ -1292,7 +1292,9 @@ for (const theme of ['daylight', 'dark']) {
     chatPins.splice(0, chatPins.length, ...chats);
     await expect(loose.first()).toHaveAttribute('draggable', 'false');
     const trigger = loose.first().locator('.history-more-button');
-    await trigger.focus();
+    await loose.first().locator('.history-open').focus();
+    await page.keyboard.press('Tab');
+    await expect(trigger).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('menuitem', { name: 'Move up' })).toBeDisabled();
     await page.getByRole('menuitem', { name: 'Move down' }).press('Enter');

@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { type NotificationUnreadKind } from '../../util/notification-unread.js';
 import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
-import { readContextMenuTrigger, useRowContextMenu } from '../overlays/row-context-menu.js';
+import {
+  readContextMenuTrigger,
+  usePersistentRowActions,
+  useRowContextMenu
+} from '../overlays/row-context-menu.js';
 import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import '../session/runner-brand-icon.css';
 import '../session/session-directory.css';
@@ -322,6 +326,7 @@ function dropPinned(event: DragEvent, session: Session): void {
   emit('movePinTo', source, session, position);
 }
 
+const persistentRowActions = usePersistentRowActions();
 const contextMenus = useRowContextMenu();
 
 function openSessionMenu(session: Session, event: MouseEvent | KeyboardEvent): void {
@@ -338,7 +343,7 @@ function openSessionMenu(session: Session, event: MouseEvent | KeyboardEvent): v
 
 function sessionActionsVisible(sessionId: string): boolean {
   return (
-    props.mobileViewport ||
+    persistentRowActions.value ||
     contextMenus.isPending(sessionId) ||
     hoveredSessionId.value === sessionId ||
     focusedSessionId.value === sessionId ||

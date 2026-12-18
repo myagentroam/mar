@@ -380,8 +380,8 @@ input:disabled {
   font-size: var(--mar-ui-menu-chevron-size);
 }
 @media (hover: hover) {
-  .mar-ui-cascader__column > .mar-ui-cascader__option:enabled:hover,
-  .mar-ui-cascader__row:has(.mar-ui-cascader__option:enabled):hover {
+  .mar-ui-cascader__column > .mar-ui-cascader__option:where(:enabled:hover),
+  .mar-ui-cascader__row:where(:has(.mar-ui-cascader__option:enabled):hover) {
     background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
   }
 }
