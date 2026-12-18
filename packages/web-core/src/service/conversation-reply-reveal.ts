@@ -45,6 +45,9 @@ function reveal(body: HTMLElement, append: Append) {
   const start = tail.length - text.length;
   const started = append.at;
   segmenter ??= new Intl.Segmenter();
+  // A delta can complete the preceding grapheme. Check the join in context without
+  // enumerating the old prose; never paint a partial emoji or combining sequence.
+  if (start > 0 && segmenter.segment(tail.data).containing(start)?.index !== start) return;
   const offsets = Array.from(segmenter.segment(text), (part) => start + part.index);
   if (offsets.length < 3) return;
 

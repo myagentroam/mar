@@ -156,6 +156,141 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(() => finishTransfer());
 
+test('message images fade once after loading and keep a stable failure placeholder', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route('**/images/broken*', (route) => route.fulfill({ status: 404 }));
+  await page.goto(`${fixture.url}conversation-image-loading.html?stream`);
+  const input = page.getByLabel('Reply');
+  const image = page.locator('.agent-markdown img');
+  const attachment = page.locator('.conversation-user-image');
+  for (const node of [image, attachment]) {
+    await expect(node).toHaveAttribute('data-image-state', 'ready');
+    await expect(node).toHaveCSS('transition-property', 'opacity');
+    await expect(node).toHaveCSS('transition-duration', '0.18s');
+    await expect(node).toHaveCSS('opacity', '1');
+  }
+  await input.fill('![Different label](picture.png) after loading');
+  await expect(image).toHaveAttribute('alt', 'Different label');
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  expect(await image.evaluate((el) => el.getAnimations().length)).toBe(0);
+  for (const path of ['broken.png', 'broken.gif']) {
+    await input.fill(`![Unavailable](${path})`);
+    await expect(image).toHaveAttribute('data-image-state', 'failed');
+    await expect(page.locator('[data-image-preview] svg')).toBeVisible();
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await input.fill('![Recovered](picture.png)');
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  await expect(image).toHaveCSS('animation-name', 'none');
+  await expect(image).toHaveCSS('transition-duration', '0s');
+  await expect(image).toHaveCSS('opacity', '1');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const node of [image, attachment]) {
+    expect(await node.evaluate((el) => el.getAnimations().length)).toBe(0);
+  }
+});
+
+test('late attachment events cannot change the replacement thumbnail', async ({ page }) => {
+  await page.goto(`${fixture.url}conversation-image-loading.html?stream`);
+  const image = page.locator('.conversation-user-image');
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  const original = await image.elementHandle();
+  await page.getByRole('button', { name: 'Replace attachment' }).click();
+  await expect(image).toHaveAttribute('src', /\/fast\?/);
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  await original!.evaluate((el) => el.dispatchEvent(new Event('error')));
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  // Only the current image may enter the failure state. The fallback SVG is not an image load.
+  await image.dispatchEvent('error');
+  const fallback = page.locator('.conversation-user-image-button svg');
+  await expect(fallback).toBeVisible();
+  await fallback.dispatchEvent('load');
+  await expect(fallback).toBeVisible();
+});
+
+test('a pending thumbnail survives streaming and fades only on its first load', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const gate = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route('**/images/pending.png?**', async (route) => {
+    requests++;
+    await gate.promise;
+    await route.fulfill({ contentType: 'image/webp', body: thumbnail });
+  });
+  await page.goto(`${fixture.url}conversation-image-loading.html?stream`);
+  const input = page.getByLabel('Reply');
+  const image = page.locator('.agent-markdown img');
+  try {
+    await input.fill('![Waiting](pending.png)');
+    await expect.poll(() => requests).toBe(1);
+    const pending = await image.evaluateHandle((el) => {
+      const state = { element: el, fades: 0 };
+      el.addEventListener('transitionrun', () => state.fades++);
+      return state;
+    });
+    await input.fill('![Waiting](pending.png) more text');
+    expect(await pending.evaluate(({ element }) => element.isConnected)).toBe(true);
+    await expect(image).toHaveCSS('opacity', '0');
+    gate.resolve();
+    await expect(image).toHaveCSS('opacity', '1');
+    await input.fill('![Waiting](pending.png) more text and another update');
+    expect(await pending.evaluate(({ element, fades }) => [element.isConnected, fades])).toEqual([
+      true,
+      1
+    ]);
+    await input.fill('![Replacement](picture.png)');
+    await expect(image).toHaveAttribute('data-image-state', 'ready');
+    expect(await pending.evaluate(({ element }) => element.isConnected)).toBe(false);
+  } finally {
+    gate.resolve();
+  }
+  await expect(image).toHaveCSS('opacity', '1');
+  await expect(image).toHaveAttribute('alt', 'Replacement');
+  expect(requests).toBe(1);
+});
+
+test('streaming preserves duplicate pictures, linked images and live GIF bindings', async ({
+  page
+}) => {
+  const gifs: string[] = [];
+  await page.route('**/images/*.gif?**', (route) => {
+    gifs.push(route.request().url());
+    return route.fulfill({
+      contentType: 'image/gif',
+      body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')
+    });
+  });
+  await page.goto(`${fixture.url}conversation-image-loading.html?stream`);
+  const input = page.getByLabel('Reply');
+  const text = '![A](picture.png) [![B](picture.png)](https://example.org) ![C](movie.gif)';
+  await input.fill(text);
+  const images = page.locator('.agent-markdown img');
+  await expect(images).toHaveCount(3);
+  await expect(images.last()).toHaveAttribute('src', /^blob:/);
+  const original = await images.elementHandles();
+  const blob = await images.last().getAttribute('src');
+  for (const suffix of [' extra', '\n\n```js\nlet x', '\n\n```js\nlet x = 1;\n```']) {
+    await input.fill(text + suffix);
+    for (const node of original) expect(await node.evaluate((img) => img.isConnected)).toBe(true);
+    await expect(images.last()).toHaveAttribute('src', blob!);
+  }
+  expect(gifs).toHaveLength(1);
+  await input.fill(text.replace('movie.gif', 'other.gif'));
+  await expect.poll(() => gifs.length).toBe(2);
+  await expect(images.last()).toHaveAttribute('src', /^blob:/);
+  expect(await images.last().getAttribute('src')).not.toBe(blob);
+  await input.fill('Removed');
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { previewObjectUrls: Set<string> }).previewObjectUrls.size
+    )
+  ).toBe(0);
+});
+
 async function expectImageFits(image: Locator): Promise<void> {
   const metrics = await image.evaluate((element: HTMLImageElement) => {
     const area = element.closest('.decoded-preview-image')!;

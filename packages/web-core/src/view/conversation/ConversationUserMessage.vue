@@ -107,7 +107,7 @@ function openPlainUrl(event: MouseEvent, url: string): void {
       "
     />
     <div v-if="!message.files.length && images.length" class="conversation-user-image-attachments">
-      <template v-for="attachment in images" :key="attachment.name">
+      <template v-for="(attachment, index) in images" :key="index">
         <ConversationImageThumbnail
           v-if="attachment.previewUrl"
           :source="attachment.previewUrl"

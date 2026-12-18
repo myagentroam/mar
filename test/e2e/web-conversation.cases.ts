@@ -2816,14 +2816,17 @@ test('Image generation uses dedicated cards while ordinary image tools retain th
       ])
     )
   );
-  await page.route(/\/api\/agent-runs\/[^/?]+\/images\/0\?nodeId=node-1$/, (route) =>
-    route.fulfill({
-      contentType: 'image/png',
-      body: Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
-        'base64'
-      )
-    })
+  await page.route(
+    /\/api\/agent-runs\/[^/?]+\/images\/0\?nodeId=node-1&maxWidth=(?:320&maxHeight=240|2560&maxHeight=2560)$/,
+    (route) =>
+      route.fulfill({
+        contentType: 'image/png',
+        headers: { 'x-mar-image-resized': '0' },
+        body: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+          'base64'
+        )
+      })
   );
 
   await page.goto('/console');
@@ -2844,10 +2847,12 @@ test('Image generation uses dedicated cards while ordinary image tools retain th
   const toolGroup = page.locator('.conversation-item.tool-group');
   await expect(toolGroup).toHaveCount(1);
   await expect(toolGroup.locator('summary').first()).toContainText('工具');
-  await expect(toolGroup.locator('summary').first()).toContainText('1 条');
+  await expect(toolGroup.locator('summary').first()).toContainText('1 次调用');
 
   await imageGeneration.getByRole('button', { name: '放大查看 generated.png' }).click();
-  await expect(page.getByRole('dialog', { name: 'generated.png' })).toBeVisible();
+  const generated = page.getByRole('dialog', { name: 'generated.png' });
+  await expect(generated).toBeVisible();
+  await expect(generated.getByRole('img')).toHaveAttribute('src', /^blob:/);
 });
 
 for (const variant of [

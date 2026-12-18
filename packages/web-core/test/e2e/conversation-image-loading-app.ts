@@ -17,6 +17,8 @@ themePreferenceService().setTheme(query.get('theme') === 'daylight' ? 'daylight'
 const source = (name: string) => `/api/agent-runs/fixture/images/${name}?nodeId=node`;
 const first = source(query.get('first') ?? 'slow');
 const second = source('fast');
+const attachmentSource = ref(first);
+const markdown = ref('![Markdown picture](picture.png)');
 const name = query.get('name') ?? 'Image preview';
 const images = createConversationImageService(ref('node'), {
   fileAttachments: {
@@ -40,16 +42,23 @@ createApp({
   render: () =>
     h('main', { style: 'padding: 16px' }, [
       h(ConversationImageThumbnail, {
-        source: first,
+        source: attachmentSource.value,
         name: 'First image',
-        onClick: () => show(first)
+        onClick: () => show(attachmentSource.value)
       }),
+      query.has('stream') &&
+        h('button', { onClick: () => (attachmentSource.value = second) }, 'Replace attachment'),
       h('button', { onClick: () => show(second) }, 'Second image'),
       h(AgentMarkdown, {
-        content: '![Markdown picture](picture.png)',
-        imageResourceUrl: () => second,
+        content: markdown.value,
+        imageResourceUrl: (path: string) => (path === 'picture.png' ? second : source(path)),
         'onOpen-image': ({ previewUrl }: { previewUrl: string }) => show(previewUrl)
       }),
+      query.has('stream') &&
+        h('textarea', {
+          'aria-label': 'Reply',
+          onInput: (event: Event) => (markdown.value = (event.target as HTMLTextAreaElement).value)
+        }),
       h(ImagePreviewDialogs, {
         attachmentOpen: false,
         attachment: undefined,

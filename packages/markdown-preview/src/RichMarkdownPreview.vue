@@ -3,7 +3,7 @@
 import '@myagentroam/mar-ui/icon.css';
 import '@myagentroam/mar-ui/code-syntax.css';
 import { codeHighlighter } from '@myagentroam/mar-ui/code-highlighter';
-import morphdom from 'morphdom';
+import { vMarkdown } from './util/markdown-patch.js';
 import { computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, watch } from 'vue';
 import { marIconSvg } from '@myagentroam/mar-ui/icon-shapes';
 import { loadMarkdownDiagramRenderer } from './util/markdown-diagram.js';
@@ -39,7 +39,12 @@ const props = defineProps<{
   readonly thumbnailUrl?: ((source: string, direct: boolean) => string) | undefined;
   readonly deferImage?: ((source: string) => boolean) | undefined;
   readonly observeImage?:
-    | ((image: HTMLImageElement, source: string, setUrl: (url: string) => void) => () => void)
+    | ((
+        image: HTMLImageElement,
+        source: string,
+        setUrl: (url: string) => void,
+        unavailable: () => void
+      ) => () => void)
     | undefined;
   readonly openUrl?: ((url: string, alternate: boolean) => boolean) | undefined;
   readonly renderCached?: ((render: () => string) => string) | undefined;
@@ -74,6 +79,7 @@ const checkIconSvg = marIconSvg('check').replace(
   'class="mar-icon agent-markdown-code-icon agent-markdown-code-icon--check"'
 );
 const playIconSvg = marIconSvg('play');
+const imageIconSvg = marIconSvg('image');
 
 const defaultFenceRenderer = renderer.renderer.rules.fence ?? (() => '');
 const interactiveFence = /^(?:ui(?:4a)?\/tsx)(?:\s|$)/iu;
@@ -223,7 +229,7 @@ renderer.renderer.rules.image = (tokens, index, options, environment, self) => {
     }
     const name = label || props.labels.imageAttachment;
     const accessibleLabel = renderer.utils.escapeHtml(props.labels.enlarge(name));
-    return `<button type="button" class="agent-markdown-image" data-image-preview aria-label="${accessibleLabel}">${image}</button>`;
+    return `<button type="button" class="agent-markdown-image" data-image-preview aria-label="${accessibleLabel}">${image}${imageIconSvg}</button>`;
   };
   if (/^(?:https?:\/\/|data:image\/)/iu.test(source)) return renderImage();
   if (props.readOnlyPreview) return renderer.utils.escapeHtml(label || source);
@@ -258,6 +264,12 @@ const copyResetTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>
 const gifThumbnails = new Map<HTMLImageElement, () => void>();
 let imageObserver: typeof props.observeImage;
 
+function imageStatus(event: Event) {
+  const image = event.target;
+  if (image instanceof HTMLImageElement && image.hasAttribute('data-image-source'))
+    image.dataset.imageState = event.type === 'load' ? 'ready' : 'failed';
+}
+
 // Each binding belongs to its rendered node and the adapter that started it.
 function syncGifThumbnails(): void {
   const nextObserver = props.observeImage;
@@ -268,7 +280,10 @@ function syncGifThumbnails(): void {
     if (imageObserver === nextObserver && images.has(image)) continue;
     release();
     gifThumbnails.delete(image);
-    if (images.has(image)) image.removeAttribute('src');
+    if (images.has(image)) {
+      image.removeAttribute('src');
+      delete image.dataset.imageState;
+    }
   }
   imageObserver = nextObserver;
   if (!nextObserver) return;
@@ -276,9 +291,16 @@ function syncGifThumbnails(): void {
     const source = image.dataset.imageSource;
     if (!source || gifThumbnails.has(image)) continue;
     let active = true;
-    const release = nextObserver(image, source, (url) => {
-      if (active) image.src = url;
-    });
+    const release = nextObserver(
+      image,
+      source,
+      (url) => {
+        if (active) image.src = url;
+      },
+      () => {
+        if (active) image.dataset.imageState = 'failed';
+      }
+    );
     gifThumbnails.set(image, () => {
       active = false;
       release();
@@ -408,48 +430,6 @@ onBeforeUnmount(() => {
   diagrams.dispose();
   formulas.dispose();
 });
-
-// Preserve keyed fence hosts and their runtime-owned views across sanitized HTML patches.
-function patchMarkdown(element: HTMLElement, value: string): void {
-  if (!value.includes('data-fence-key=') || !element.querySelectorAll('[data-fence-key]').length) {
-    element.innerHTML = value;
-    return;
-  }
-  const next = document.createElement('div');
-  next.innerHTML = value;
-  morphdom(element, next, {
-    childrenOnly: true,
-    getNodeKey(node) {
-      return node instanceof HTMLElement ? node.dataset.fenceKey : undefined;
-    },
-    onBeforeElUpdated(from, to) {
-      if (from.hasAttribute('data-fence-ready')) {
-        to.setAttribute('data-fence-ready', '');
-        to.querySelector('pre')?.setAttribute('hidden', '');
-      }
-      if (from.hasAttribute('data-fence-failed')) to.setAttribute('data-fence-failed', '');
-      return true;
-    },
-    // A custom fence's children belong to its Vue Teleport, not to the Markdown patcher.
-    onBeforeElChildrenUpdated(_from, to) {
-      return !to.hasAttribute('data-custom-fence');
-    },
-    onBeforeNodeDiscarded(node) {
-      return !(node instanceof HTMLElement && node.hasAttribute('data-fence-view'));
-    }
-  });
-}
-const vMarkdown = {
-  getSSRProps({ value }: { value: string }) {
-    return { innerHTML: value };
-  },
-  mounted(element: HTMLElement, { value }: { value: string }) {
-    patchMarkdown(element, value);
-  },
-  beforeUpdate(element: HTMLElement, { value, oldValue }: { value: string; oldValue: string }) {
-    if (value !== oldValue) patchMarkdown(element, value);
-  }
-};
 
 type InteractiveView = ReturnType<
   (typeof import('virtual:mar-interactive-preview-runtime'))['mountPreview']
@@ -662,6 +642,8 @@ function onLinkClick(event: MouseEvent): void {
     :data-fence-page-enabled="previewFences && !readOnlyPreview ? '' : undefined"
     v-bind="$attrs"
     v-markdown="html"
+    @load.capture="imageStatus"
+    @error.capture="imageStatus"
     @click="onMarkdownClick"
   ></div>
   <Teleport v-for="fence in customFences" :key="fence.key" :to="fence.node">
@@ -714,9 +696,19 @@ function onLinkClick(event: MouseEvent): void {
   object-fit: contain;
 }
 
-.agent-markdown :deep(img[data-image-direct]:not([src])) {
-  min-width: 2.5rem;
-  min-height: 1.5rem;
+.agent-markdown :deep(.agent-markdown-image > svg) {
+  display: none;
+}
+
+.agent-markdown :deep(.agent-markdown-image > img[data-image-state='failed']) {
+  display: none;
+}
+
+.agent-markdown :deep(.agent-markdown-image > img[data-image-state='failed'] + svg) {
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--mar-text-secondary);
 }
 
 .agent-markdown :deep(> :last-child) {

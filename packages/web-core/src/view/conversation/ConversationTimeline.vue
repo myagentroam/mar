@@ -900,8 +900,11 @@ function stepDuration(item: ConversationItem): string | undefined {
               class="conversation-user-image-attachments"
             >
               <template
-                v-for="attachment in props.imageAttachments(turn.runId, displayItem.item.payload)"
-                :key="attachment.name"
+                v-for="(attachment, index) in props.imageAttachments(
+                  turn.runId,
+                  displayItem.item.payload
+                )"
+                :key="index"
               >
                 <ConversationImageThumbnail
                   v-if="attachment.previewUrl"
@@ -1822,8 +1825,11 @@ function stepDuration(item: ConversationItem): string | undefined {
               class="conversation-user-image-attachments"
             >
               <template
-                v-for="attachment in props.imageAttachments(turn.runId, displayItem.item.payload)"
-                :key="attachment.name"
+                v-for="(attachment, index) in props.imageAttachments(
+                  turn.runId,
+                  displayItem.item.payload
+                )"
+                :key="index"
               >
                 <ConversationImageThumbnail
                   v-if="attachment.previewUrl"

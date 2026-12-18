@@ -3,13 +3,14 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, ref, watch } from 'vue';
 import { observeGifThumbnail } from '../../service/conversation-image-preview-loader.js';
 import { conversationThumbnailUrl } from '../../util/conversation-image-url.js';
+import './conversation-thumbnail.css';
 
 const props = defineProps<{ source: string; name: string; direct?: boolean | undefined }>();
 const emit = defineEmits<{
   click: [event: MouseEvent];
   unavailable: [source: string];
 }>();
-const failed = ref(false);
+const status = ref<'ready' | 'failed'>();
 const thumbnail = computed(() => conversationThumbnailUrl(props.source, props.direct));
 const imageElement = ref<HTMLImageElement>();
 const gifSource = computed(() =>
@@ -26,15 +27,22 @@ watch(
   { flush: 'post' }
 );
 watch(thumbnail, () => {
-  failed.value = false;
+  status.value = undefined;
+  gifUrl.value = undefined;
 });
 function open(event: MouseEvent): void {
-  failed.value = false;
+  if (status.value === 'failed') status.value = undefined;
   emit('click', event);
 }
 function unavailable(): void {
-  failed.value = true;
+  status.value = 'failed';
   emit('unavailable', props.source);
+}
+function onImageEvent(event: Event): void {
+  // A detached thumbnail can still finish after its replacement has loaded.
+  if (event.target !== imageElement.value) return;
+  if (event.type === 'load') status.value = 'ready';
+  else unavailable();
 }
 </script>
 
@@ -42,17 +50,20 @@ function unavailable(): void {
   <button
     type="button"
     class="conversation-user-image-button"
-    :class="{ 'is-unavailable': failed || !source, 'is-pending': gifSource && !gifUrl }"
+    :class="{ 'is-unavailable': status === 'failed' || !source }"
     @click="open"
   >
     <img
-      v-if="source && !failed"
+      v-if="source && status !== 'failed'"
+      :key="thumbnail"
+      :data-image-state="status"
       ref="imageElement"
       class="conversation-user-image"
       :src="gifSource ? gifUrl : thumbnail"
       :alt="name"
       loading="lazy"
-      @error="unavailable"
+      @load="onImageEvent"
+      @error="onImageEvent"
     />
     <MarIcon name="image" v-else class="conversation-image-fallback" aria-hidden="true" />
   </button>
@@ -80,7 +91,7 @@ function unavailable(): void {
   border: 1px solid var(--mar-conversation-border);
   border-radius: 6px;
 }
-.conversation-user-image-button:is(.is-unavailable, .is-pending) {
+.conversation-user-image-button.is-unavailable {
   min-width: 2.5rem;
   min-height: 2.5rem;
   align-items: center;

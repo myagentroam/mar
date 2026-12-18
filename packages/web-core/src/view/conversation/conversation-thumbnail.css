@@ -1,0 +1,22 @@
+/* Shared by message attachments and rich replies. Only the pixels fade, not the control. */
+:is(.conversation-user-image-button, .agent-markdown-image):has(
+  > img:not([data-image-state='ready'])
+) {
+  min-width: min(2.5rem, 100%);
+  min-height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  background: var(--mar-fill-soft);
+}
+
+:is(.conversation-user-image, .agent-markdown img[data-image-source]):not([data-image-state]) {
+  opacity: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.conversation-user-image, .agent-markdown img[data-image-source])[data-image-state='ready'] {
+    transition: opacity 180ms ease-out;
+  }
+}

@@ -55,6 +55,34 @@ test('Live prose reveals graphemes without repatching Markdown and finishes imme
   await expect(reply).toHaveText(text + ' another sentence fast batch');
 });
 
+test('A delta continuing a grapheme displays in full without suppressing later batches', async ({
+  page
+}) => {
+  const input = await openTextStream(page);
+  const reply = page.locator('[data-reply]');
+  const hidden = () =>
+    page.evaluate(
+      () => CSS.highlights.get('mar-reply-tail')?.values().next().value?.toString() ?? ''
+    );
+  let text = '';
+  for (const [prefix, suffix] of [
+    ['👩', '🏽‍💻'],
+    ['👩🏽', '‍💻'],
+    ['🇨', '🇳'],
+    ['e', '\u0301']
+  ] as const) {
+    await input.fill(prefix);
+    await page.clock.runFor(208);
+    await input.fill(suffix + '自然流畅');
+    text += prefix + suffix + '自然流畅';
+    await expect(reply).toHaveText(text);
+    expect(await hidden()).toBe('');
+    await input.fill('正常输出测试');
+    text += '正常输出测试';
+    expect(await hidden()).toBe('常输出测试');
+  }
+});
+
 test('A cached timeline never replays a live append after remount', async ({ page }) => {
   const input = await openTextStream(page);
   await input.fill('A cached reply');

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, ref } from 'vue';
 import RichMarkdownPreview from '@myagentroam/markdown-preview/rich';
+import './conversation-thumbnail.css';
 import SessionReferenceCard from './SessionReferenceCard.vue';
 import { localePreferenceService, translate } from '../../service/locale-preference-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
