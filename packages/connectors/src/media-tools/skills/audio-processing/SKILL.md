@@ -13,9 +13,11 @@ Inspect the input first. Read the input section on stderr for approximate durati
 ffmpeg -nostdin -hide_banner -i "./input.mp4" -map 0:a -t 0 -f null -
 ```
 
+For transcription, check the ASR Skill’s 25 MiB limit per file. Split larger recordings into segments within the limit and record each segment’s start time in the original recording.
+
 Use `-c:a copy` for compatible track extraction without quality loss. Re-encode for precise cuts, resampling or filters. Keep the original sample rate and channels unless the task calls for a change. Use WAV or FLAC for further editing and a supported compressed format such as AAC in M4A for sharing.
 
-Choose just the operation requested. Confirm the output path does not exist and keep `-n` to protect existing files. In a hosted conversation, replace the examples’ relative output paths with new files under `/workspace/files/`. The examples select the first audio stream, omit video and discard container metadata.
+Choose the steps needed for the task. Check that the output path is unused and keep `-n` to protect existing files. In a hosted conversation, replace the examples’ relative output paths with new files under `/workspace/files/`. The examples select the first audio stream, omit video and discard container metadata.
 
 ```bash
 # Extract a compact mono speech track for transcription, not a replacement for the original.
@@ -44,4 +46,4 @@ Adjust the example gains to suit the recording. If the result clips, reduce the 
 
 ## Verify
 
-Check transitions, speech intelligibility and endpoints when playback is available. Otherwise distinguish measured levels from listening checks. For suspected corruption decode the selected track with `-xerror -f null -` rather than relying on the header alone. Check for errors on stderr even on a zero exit status, confirm a new nonempty file was created and repeat the inspection on it. Verify approximate duration, codec, sample rate and channels before reporting the output path. Do not treat partial output as success. Before a separately requested transcription, check the 25 MiB limit; agree on segment boundaries for oversized files. Local editing alone does not authorize transcription or synthesis.
+Check transitions, speech intelligibility and endpoints when playback is available. Otherwise distinguish measured levels from listening checks. For suspected corruption decode the selected track with `-xerror -f null -` rather than relying on the header alone. Check for errors on stderr even on a zero exit status, confirm a new nonempty file was created and repeat the inspection on it. Verify approximate duration, codec, sample rate and channels before reporting the output path. Do not treat partial output as success.

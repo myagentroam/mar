@@ -5,11 +5,11 @@ description: List available voices or turn a short UTF-8 text file into spoken W
 
 # Text to speech
 
-Use this Skill when the user explicitly asks to create spoken audio from text. The command sends the text to OpenAI Realtime for synthesis. Confirm the user intends to share the text when context is ambiguous.
+Use this Skill to generate spoken audio from text.
 
-Replace `<baseDirectory>` with this Skill’s `baseDirectory`. Keep the current working directory. In a hosted conversation, use the uploaded file’s actual path and write results under `/workspace/files/`.
+Replace `<baseDirectory>` with this Skill’s `baseDirectory`. Keep the current working directory. In a hosted conversation, use the actual path of the uploaded or generated input file and write results under `/workspace/files/`.
 
-For voice questions, run `node "<baseDirectory>/scripts/mar-voice-tts.mjs" --list-voices` and answer “Default: <defaultVoice>. Supported: <voices>.” This reads local settings only. Do not synthesize a sample unless asked.
+For voice questions, run `node "<baseDirectory>/scripts/mar-voice-tts.mjs" --list-voices` and answer “Default: <defaultVoice>. Supported: <voices>.” Listing voices reads local settings only and does not generate audio.
 
 Omit `--voice` to use the instance default. If the user specifies a voice, pass it for this recording only, for example `--voice marin`. If unavailable, offer the listed choices instead of silently substituting another voice.
 

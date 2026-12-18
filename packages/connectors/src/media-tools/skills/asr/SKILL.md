@@ -1,13 +1,13 @@
 ---
 name: asr
-description: Transcribe a user-selected audio file to a new UTF-8 text file.
+description: Transcribe speech from audio files or extracted video soundtracks for analysis, summaries, or transcripts.
 ---
 
 # Voice transcription
 
-Use this Skill when the user explicitly asks to transcribe an audio file. It uploads the selected file to OpenAI using the configured transcription service. Confirm the user intends to share the audio when context is ambiguous.
+Use this Skill when transcribing speech helps complete the task.
 
-Replace `<baseDirectory>` with this Skill’s `baseDirectory`. Keep the current working directory. In a hosted conversation, use the uploaded file’s actual path and write results under `/workspace/files/`.
+Replace `<baseDirectory>` with this Skill’s `baseDirectory`. Keep the current working directory. In a hosted conversation, use the actual path of the uploaded or generated input file and write results under `/workspace/files/`.
 
 ```bash
 node "<baseDirectory>/scripts/mar-voice-asr.mjs" --input ./recording.wav --output ./transcript.txt

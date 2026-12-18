@@ -1,11 +1,11 @@
 ---
 name: video-processing
-description: Use FFmpeg locally to inspect, trim, resize, compress, remux or join videos, extract frames, and extract, embed or burn in subtitles.
+description: Use FFmpeg locally to analyze, trim, resize, compress, remux or join videos, detect scene changes, extract frames, handle subtitles, and prepare audio for transcription.
 ---
 
 # Local video processing
 
-Use `run_command` with `login: false` and invoke `ffmpeg` by name. Work only with authorized local files, not URLs or external playlists. No upload or API key is needed. For audio-only output use the audio-processing Skill.
+Use `run_command` with `login: false` and invoke `ffmpeg` by name. Work only with authorized local files, not URLs or external playlists. Local FFmpeg operations require no upload or API key.
 
 Inspect each input first. Read the input section on stderr for duration, track indices, dimensions, rotation, frame rate, codecs and languages. Select the requested tracks explicitly. Check `ffmpeg -encoders` or `ffmpeg -filters` when support is uncertain. If a required feature is missing, report the affected operation; do not install software or upload the file.
 
@@ -13,9 +13,15 @@ Inspect each input first. Read the input section on stderr for duration, track i
 ffmpeg -nostdin -hide_banner -i "./input.mp4" -map 0:V:0 -t 0 -f null -
 ```
 
+## Video analysis
+
+Embedded subtitles, scene changes, and silence intervals can reveal content that sparse frame sampling misses. For audio-only output, use the audio-processing Skill. If speech matters, the ASR Skill can transcribe the extracted track.
+
+## Editing
+
 Use `-c copy` to change containers when the tracks are compatible. Stream copy avoids quality loss but may cut at a nearby keyframe. Re-encode for precise edits, resizing or burned subtitles. To reduce file size, try a short sample first: higher x264 CRF generally gives smaller files with less detail. Check the actual output size.
 
-Choose only the requested operation. Quote paths, keep `-n`, and use new output files. In hosted conversations write results under `/workspace/files/`. These examples use the first non-cover video and optional first audio track; disclose omitted streams and lossy conversions. Adapt codecs to the target and installed build.
+Choose the steps needed for the task. Quote paths, keep `-n`, and use new output files. In hosted conversations write results under `/workspace/files/`. These examples use the first non-cover video and optional first audio track; disclose omitted streams and lossy conversions. Adapt codecs to the target and installed build.
 
 ```bash
 # Trim and transcode a 15-second clip starting at 30 seconds.

@@ -1,12 +1,12 @@
 {
   "id": "media-tools",
   "name": "connectors.mediaTools.name",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "configVersion": 1,
   "manifestVersion": 1,
   "runtimeApiVersion": 1,
   "scenes": ["RUN", "PLAN", "HOSTED"],
-  "description": "Transcribe audio, synthesize speech with OpenAI, or edit local audio and video with FFmpeg.",
+  "description": "Transcribe audio, synthesize speech, or analyze and edit local audio and video.",
   "skills": [
     {
       "name": "asr",
