@@ -58,19 +58,25 @@ export function createWorkbenchComposerInteractionController(
 ) {
   const handledHistoryKeys = new Set<string>();
 
-  function registerShortcuts(owner: () => Element | undefined): () => void {
+  function registerShortcuts(owner: () => HTMLTextAreaElement | undefined): () => void {
+    // Pane shortcuts run independently of the textarea handler, even when the picker is hidden.
+    const editable = () => {
+      const editor = owner();
+      return editor !== undefined && !editor.readOnly && !editor.disabled;
+    };
+    const canUseEnter = () => !options.mobileViewport.value && editable();
+    const pickerVisible = () =>
+      editable() &&
+      (options.fileReferences.open.value || options.runnerInteractions.commandPickerOpen.value);
     const releases = [
       registerComposerShortcuts({
         owner,
         canSend: () =>
-          !options.mobileViewport.value &&
+          canUseEnter() &&
           !options.fileReferences.open.value &&
           (!options.runnerInteractions.commandPickerOpen.value ||
             options.runnerInteractions.visibleEntryCount.value === 0),
-        canStop: () =>
-          options.canInterruptTurn.value &&
-          !options.fileReferences.open.value &&
-          !options.runnerInteractions.commandPickerOpen.value,
+        canStop: () => options.canInterruptTurn.value && !pickerVisible(),
         send: options.sendMessage,
         stop: () => {
           void options.stopActiveRun();
@@ -83,7 +89,7 @@ export function createWorkbenchComposerInteractionController(
         owner,
         keys: composerSendKeys,
         when: () =>
-          !options.mobileViewport.value &&
+          canUseEnter() &&
           (options.fileReferences.open.value ||
             (options.runnerInteractions.commandPickerOpen.value &&
               options.runnerInteractions.visibleEntryCount.value > 0)),
@@ -102,8 +108,7 @@ export function createWorkbenchComposerInteractionController(
         priority: 110,
         owner,
         keys: composerStopKeys,
-        when: () =>
-          options.fileReferences.open.value || options.runnerInteractions.commandPickerOpen.value,
+        when: pickerVisible,
         execute: () => {
           if (options.fileReferences.open.value) {
             options.fileReferences.cancelSearch();

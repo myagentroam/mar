@@ -98,10 +98,11 @@ function fixture(sessionEnabled = false, recalledText?: string) {
 function dispatchComposerKey(
   f: ReturnType<typeof fixture>,
   key: string,
-  preventDefault = vi.fn()
+  preventDefault = vi.fn(),
+  readOnly = false
 ): void {
   const target = { nodeType: 1 } as Node;
-  const root = { contains: (node: Node) => node === target } as Element;
+  const root = { readOnly, contains: (node: Node) => node === target } as HTMLTextAreaElement;
   const release = f.controller.registerShortcuts(() => root);
   try {
     consoleKeyboardShortcutService.handle({
@@ -120,6 +121,24 @@ function dispatchComposerEscape(f: ReturnType<typeof fixture>, preventDefault = 
 }
 
 describe('Public Composer Input Coordination', () => {
+  it.each(['/plan', '#review', '@src', 'plain text'])(
+    'does not accept a hidden candidate or send a locked draft: %s',
+    (text) => {
+      const f = fixture();
+      f.input.value = text;
+      f.controller.onComposerInput();
+      f.fileReferences.entries.value = [{ path: 'src/main.ts', name: 'main.ts', kind: 'FILE' }];
+      const prevent = vi.fn();
+      dispatchComposerKey(f, 'Enter', prevent, true);
+      expect(f.input.value).toBe(text);
+      expect(f.editRange).not.toHaveBeenCalled();
+      expect(f.sendMessage).not.toHaveBeenCalled();
+      expect(prevent).not.toHaveBeenCalled();
+      dispatchComposerKey(f, 'Enter', prevent);
+      expect(prevent).toHaveBeenCalledOnce();
+      f.fileReferences.close();
+    }
+  );
   it('deselects a pending command only after successful recall, without clearing slash-prefixed text', () => {
     const savedText = '/goal quoted as ordinary text';
     const f = fixture(false, savedText);
@@ -166,6 +185,17 @@ describe('Public Composer Input Coordination', () => {
       f.fileReferences.close();
     }
   );
+  it('a hidden picker cannot intercept Escape for an interruptible run', () => {
+    const f = fixture();
+    f.canInterruptTurn.value = true;
+    f.input.value = '/plan';
+    f.controller.onComposerInput();
+    expect(f.commandPickerOpen.value).toBe(true);
+    dispatchComposerKey(f, 'Escape', vi.fn(), true);
+    expect(f.stopActiveRun).toHaveBeenCalledOnce();
+    expect(f.input.value).toBe('/plan');
+  });
+
   it('Escape routes an active turn to the same stop callback as the toolbar', () => {
     const f = fixture();
     f.canInterruptTurn.value = true;

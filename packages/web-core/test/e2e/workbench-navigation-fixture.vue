@@ -22,8 +22,15 @@ const tabs = ref([
     lastActiveAt: 3
   },
   { id: 'protocol', nodeId: 'node', workspaceId: 'protocol', label: 'Protocol', lastActiveAt: 2 },
-  { id: 'docs', nodeId: 'node', workspaceId: 'docs', label: 'Documentation', lastActiveAt: 1 }
+  {
+    id: 'docs',
+    nodeId: 'other-node',
+    workspaceId: 'protocol',
+    label: 'Documentation',
+    lastActiveAt: 1
+  }
 ]);
+const target = computed(() => tabs.value.find((tab) => tab.id === activeTab.value));
 const sessionNames = [
   'Review workspace navigation',
   'Validate protocol compatibility',
@@ -89,6 +96,7 @@ const response = wideContent
     />
     <div class="navigation-content">
       <WorkspaceSessionList
+        v-if="target"
         :session-group="group"
         :sessions="filtered"
         :selected-session-id="selectedId"
@@ -109,8 +117,8 @@ const response = wideContent
         :activity-date-time="() => '2026-11-11T04:00:00Z'"
         :activity-title="() => 'November 11, 2026'"
         :relative-activity="(session) => (session.id === 'session-1' ? 'Now' : '12m')"
-        node-id="node"
-        workspace-id="workbench"
+        :node-id="target.nodeId"
+        :workspace-id="target.workspaceId"
         :skill-supported="false"
         :mcp-supported="false"
         :cleanup-sessions-supported="false"

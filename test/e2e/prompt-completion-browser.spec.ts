@@ -36,6 +36,21 @@ for (const mode of ['workspace'] as const) {
       await openComposer(page);
     });
 
+    test('locking a draft preserves Escape dispatch without forwarding editing keys', async ({
+      page
+    }) => {
+      const editor = page.locator('textarea.composer-input');
+      await editor.fill('Keep me');
+      await page.evaluate(() => window.__promptCompletionHarness.setSubmitting(true));
+      await expect(editor).not.toBeEditable();
+      await editor.press('ArrowDown');
+      await editor.press('Enter');
+      expect(await parentKeydownCount(page)).toBe(0);
+      await editor.press('Escape');
+      expect(await parentKeydownCount(page)).toBe(1);
+      await expect(editor).toHaveValue('Keep me');
+    });
+
     test('submission keeps the previous message read-only and restores editing without switching sessions', async ({
       page
     }) => {

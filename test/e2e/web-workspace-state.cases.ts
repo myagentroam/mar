@@ -401,7 +401,9 @@ test('Offline Workspace retains the open session and draft until the Node return
         }
       ).__consoleMockWorkbenchWebSocket.emitNodeConnection('node-1', value);
     }, online);
-  await input.fill('保留这段草稿');
+  const draft = '保留这段草稿 /plan';
+  await input.fill(draft);
+  await expect(main.locator('.command-picker').getByRole('option', { name: /plan/ })).toBeVisible();
   const queue = main.locator('.queue-item');
   await queue.getByRole('button', { name: '编辑', exact: true }).click();
   const editor = queue.locator('textarea');
@@ -416,7 +418,13 @@ test('Offline Workspace retains the open session and draft until the Node return
   await expect(input).not.toBeEditable();
   await expect(main.locator('.conversation-header-tools')).toHaveCount(0);
   await expect(main.locator('.conversation-title-text')).toHaveText('树会话 1');
-  await expect(input).toHaveValue('保留这段草稿');
+  await expect(main.locator('.command-picker')).toHaveCount(0);
+  await input.press('End');
+  await input.press('Enter');
+  await input.press('Control+Enter');
+  await expect(input).toHaveValue(draft);
+  await input.press('Home');
+  await expect.poll(() => input.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(0);
   const reads: string[] = [];
   page.on('request', (request) => {
     if (request.url().includes('/tree-1/turns?')) reads.push(request.url());
@@ -446,7 +454,8 @@ test('Offline Workspace retains the open session and draft until the Node return
   await expect(editor).toHaveValue('尚未保存的编辑');
   await expect(status).toHaveCount(0);
   await expect(input).toBeEditable();
-  await expect(input).toHaveValue('保留这段草稿');
+  await expect(input).toHaveValue(draft);
+  await expect(main.locator('.command-picker')).toHaveCount(0);
 });
 
 test('Nodes without collaboration retain Aside actions without a fallback viewer', async ({
@@ -4190,10 +4199,13 @@ test('Switching Git Workspaces immediately uses the target current branch withou
   ).toBe('none');
   await expect(page.locator('.workspace-branch-tag')).toHaveText('master');
 
+  const search = page.locator('.session-search input');
+  await search.fill('unsubmitted master query');
   await tree.getByRole('button', { name: 'develop-project' }).click();
 
   const branch = page.locator('.workspace-branch-tag');
   await expect(branch).toHaveText('develop');
+  await expect(search).toHaveValue('');
   await expect(branch.getByRole('img', { name: 'Git' })).toBeVisible();
   const sidebar = page.locator('.conversation-sidebar');
   await sidebar.screenshot({

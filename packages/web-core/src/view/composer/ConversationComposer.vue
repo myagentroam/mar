@@ -143,12 +143,12 @@ async function pasteTextAsAttachment(editor: HTMLTextAreaElement): Promise<void>
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  // Standalone shares dispatch Escape through this event even while a send is pending.
+  if (event.isComposing || (draftLocked.value && event.key !== 'Escape')) return;
   const editor = editorElement.value;
-  if (event.isComposing) return;
   if (
     editor &&
     props.attachmentTarget !== undefined &&
-    !draftLocked.value &&
     !event.defaultPrevented &&
     event.ctrlKey &&
     event.altKey &&
@@ -163,7 +163,6 @@ function onKeydown(event: KeyboardEvent): void {
   }
   if (
     editor !== undefined &&
-    !draftLocked.value &&
     event.key === 'Backspace' &&
     editor.value.length === 0 &&
     editor.selectionStart === 0 &&
@@ -188,7 +187,28 @@ function onEditorInput(event?: InputEvent, source?: 'keyboard' | 'paste'): void 
   emit('input', editor.selectionStart, inputSource);
 }
 
+// A read-only textarea still allows selection. Reconcile a moved caret only after
+// editing resumes, without reopening dismissed pickers on an unchanged draft.
+let lockedCursor: number | undefined;
+watch(
+  [draftLocked, () => props.input],
+  ([locked, input], [wasLocked, previousInput]) => {
+    const editor = editorElement.value;
+    if (input !== previousInput) lockedCursor = undefined;
+    else if (locked) lockedCursor = editor?.selectionStart;
+    else if (
+      wasLocked &&
+      editor &&
+      lockedCursor !== undefined &&
+      editor.selectionStart !== lockedCursor
+    )
+      emit('cursor', editor.selectionStart);
+  },
+  { flush: 'post' }
+);
+
 function onEditorCursor(event: MouseEvent | KeyboardEvent): void {
+  if (draftLocked.value) return;
   if (event instanceof KeyboardEvent) {
     if (event.isComposing) return;
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key))
@@ -363,7 +383,7 @@ const emit = defineEmits<{
           />
         </PromptCompletionEditor>
         <slot name="toolbar" />
-        <slot name="picker" />
+        <slot v-if="!draftLocked" name="picker" />
       </div>
     </div>
   </form>

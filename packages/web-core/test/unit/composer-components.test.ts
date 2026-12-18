@@ -964,12 +964,28 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       commandStates: [],
       loading: state.loading,
       submitting: state.submitting,
-      fileReferences: [{ type: 'session', sessionId: 'reference', label: 'Referenced session' }],
+      fileReferences: [
+        { type: 'session' as const, sessionId: 'reference', label: 'Referenced session' }
+      ],
       skillTokens: [
-        { name: 'find-skills', source: 'WORKSPACE', skillFilePath: 'SKILL.md', available: true }
+        {
+          name: 'find-skills',
+          source: 'WORKSPACE' as const,
+          skillFilePath: 'SKILL.md',
+          available: true
+        }
       ]
     };
-    const html = await render(ConversationComposer, props);
+    const html = await render(
+      {
+        render: () =>
+          h(ConversationComposer, props, {
+            picker: () => h('button', { class: 'picker-action' }, 'Apply')
+          })
+      },
+      {}
+    );
+    expect(html.includes('picker-action')).toBe(state.editable);
     expect(html).toContain('Submitted message');
     if (state.submitting) {
       expect(html).toMatch(

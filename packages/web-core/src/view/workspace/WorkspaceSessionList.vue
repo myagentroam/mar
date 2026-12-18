@@ -217,8 +217,8 @@ const searchActionLoading = computed(
   () => !searchInitialLoading.value && (props.refreshing || props.searching)
 );
 watch(
-  () => props.searchQuery,
-  (query) => (searchInput.value = query)
+  [() => props.nodeId, () => props.workspaceId, () => props.searchQuery],
+  () => (searchInput.value = props.searchQuery)
 );
 const skillDialogOpen = ref(false);
 const skillService = createEffectiveWorkspaceSkillService(props.request);

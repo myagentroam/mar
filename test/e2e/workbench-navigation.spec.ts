@@ -9,6 +9,22 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('An unsubmitted session search belongs to its Node and Workspace', async ({ page }) => {
+  await page.goto(`${fixture.url}workbench-navigation.html`);
+  const field = page.locator('.session-search input');
+  await field.fill('private draft');
+  await page.getByRole('tab', { name: 'Protocol', exact: true }).click();
+  await expect(field).toHaveValue('');
+  await field.press('Enter');
+  await expect(page.locator('.session-row')).toHaveCount(5);
+  await field.fill('keyboard');
+  await field.press('Enter');
+  await expect(page.locator('.session-row')).toHaveCount(1);
+  await field.fill('different draft');
+  await page.getByRole('tab', { name: 'Documentation', exact: true }).click();
+  await expect(field).toHaveValue('keyboard');
+});
+
 test('A primary click activates the target workspace and dismisses its context menu', async ({
   page
 }) => {
