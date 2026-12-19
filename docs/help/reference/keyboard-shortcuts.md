@@ -1,6 +1,6 @@
 ---
 title: 键盘快捷键
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-19
 ---
 
 # 键盘快捷键
@@ -29,9 +29,9 @@ Aside 和文件标签聚焦后，使用方向键或 Home/End 移动焦点，再�
 | 工作台标签                   | Ctrl+W / Alt+W                                    | Ctrl+W / Option+W                                       | 关闭当前非固定标签（工作区终端随标签关闭）             | 工作模式，含主会话输入区；固定标签保留。侧面板和文件窗口有独立按键规则   |
 | 工作台标签                   | Ctrl+Shift+W / Alt+Shift+W                        | Ctrl+Shift+W / Option+Shift+W                           | 关闭全部非固定标签（工作区终端随标签关闭）             | 工作模式，含主会话输入区；固定标签保留。焦点在侧面板时不批量关闭         |
 | 全局                         | Ctrl+Shift+E                                      | Cmd+Shift+E                                             | 打开或关闭「会话与通知」                               | 有未读项时默认显示通知，否则显示最近运行                                 |
-| 工作区                       | Ctrl+Shift+O                                      | Cmd+Shift+O                                             | 快速打开工作区、会话、符号或文件                       | 工作模式下存在可用节点                                                   |
+| 全局                         | Ctrl+Shift+O                                      | Cmd+Shift+O                                             | 快速打开工作区、会话、对话或文件                       | 登录控制台后可用，无需在线节点                                           |
 | 快速打开                     | ↑/↓、Enter/Esc                                    | ↑/↓、Enter/Esc                                          | 选择、打开结果或关闭浮层                               | 快速打开浮层已打开                                                       |
-| 快速打开                     | Ctrl+Enter                                        | Cmd+Enter                                               | 在独立预览窗口打开选中符号或文件                       | 快速打开浮层已打开且选中的是符号或文件                                   |
+| 快速打开                     | Ctrl+Enter                                        | Cmd+Enter                                               | 在独立预览窗口打开选中文件                             | 快速打开浮层已打开且选中的是文件                                         |
 | 工作区                       | Ctrl+Shift+K                                      | Cmd+Shift+K                                             | 在检查器打开并刷新 Git 变更                            | 当前工作区为 Git 工作区                                                  |
 | 工作区                       | Ctrl+Shift+F                                      | Cmd+Shift+F                                             | 搜索工作区文件内容                                     | 当前节点支持内容搜索                                                     |
 | 工作区                       | Ctrl+Shift+H                                      | Cmd+Shift+H                                             | 打开检查器中的“搜索”并选择“会话内容”                   | 当前工作区节点在线、未停用且支持会话历史搜索                             |

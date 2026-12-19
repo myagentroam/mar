@@ -2338,6 +2338,17 @@ describe('Workbench controller composition behavior', () => {
       { id: 'a', path: '/a', kind: 'DIRECTORY' },
       { id: 'b', path: '/b', kind: 'DIRECTORY' }
     ]);
+    const openWorkspace = (workspaceId: string) =>
+      page.interactions.openQuickTarget({
+        kind: 'WORKSPACE',
+        key: workspaceId,
+        nodeId: node.id,
+        workspaceId,
+        nodeLabel: node.id,
+        workspaceLabel: workspaceId,
+        path: '/' + workspaceId,
+        stableIndex: 0
+      });
     let draft = { contentQuery: '', contentUseRegex: false };
     const panel = {
       focus: async () => {},
@@ -2349,20 +2360,20 @@ describe('Workbench controller composition behavior', () => {
         };
       }
     };
-    expect(await page.interactions.openQuickWorkspace(node.id, 'a')).toBe(true);
+    expect(await openWorkspace('a')).toBe(true);
     page.files.setWorkspaceSearchPanel(panel);
     draft = { contentQuery: 'needle', contentUseRegex: true };
-    expect(await page.interactions.openQuickWorkspace(node.id, 'b')).toBe(true);
+    expect(await openWorkspace('b')).toBe(true);
     expect(draft).toEqual({ contentQuery: '', contentUseRegex: false });
     page.files.setWorkspaceSearchPanel(null);
-    expect(await page.interactions.openQuickWorkspace(node.id, 'a')).toBe(true);
-    expect(await page.interactions.openQuickWorkspace(node.id, 'b')).toBe(true);
-    expect(await page.interactions.openQuickWorkspace(node.id, 'a')).toBe(true);
+    expect(await openWorkspace('a')).toBe(true);
+    expect(await openWorkspace('b')).toBe(true);
+    expect(await openWorkspace('a')).toBe(true);
     page.files.setWorkspaceSearchPanel(panel);
     expect(draft).toEqual({ contentQuery: 'needle', contentUseRegex: true });
     draft = { contentQuery: '', contentUseRegex: false };
-    expect(await page.interactions.openQuickWorkspace(node.id, 'b')).toBe(true);
-    expect(await page.interactions.openQuickWorkspace(node.id, 'a')).toBe(true);
+    expect(await openWorkspace('b')).toBe(true);
+    expect(await openWorkspace('a')).toBe(true);
     expect(draft).toEqual({ contentQuery: '', contentUseRegex: false });
   });
 

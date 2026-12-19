@@ -292,19 +292,17 @@ function closeStandaloneFileWindow(): void {
     <QuickOpenDialog
       :session-search-ready="page.sessionList.quickOpenSessionSearchReady"
       :session-group="page.sessionList.workspaceSessionGroup"
-      :open="page.interactions.quickOpenFileVisible"
+      :open="page.interactions.quickOpenVisible"
       :node-id="page.selection.workspaceTarget?.nodeId"
       :workspace-id="page.selection.workspaceTarget?.workspaceId"
       :files-ready="page.files.filesReady"
-      :symbols-ready="page.application.codeNavigationReady"
+      :conversation-first="page.application.view === 'conversations'"
       :nodes="page.resources.nodes"
       :sessions="page.sessionList.sessions"
       :session-title="page.sessionList.sessionTitle"
-      :open-session="page.selection.openSessionFromList"
-      :open-workspace="page.interactions.openQuickWorkspace"
       :workspace-tabs="page.selection.workspaceTabs"
-      @close="page.interactions.closeQuickOpenFile"
-      @open-file="page.interactions.openQuickWorkspaceFile"
+      @close="page.interactions.closeQuickOpen"
+      @select="page.interactions.openQuickTarget"
     />
     <p class="sr-only" data-testid="web-health">{{ t('common.webReady') }}</p>
   </main>

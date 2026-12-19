@@ -30,6 +30,7 @@ import {
   fileKeys,
   findNavigationKeys,
   queueKeys,
+  quickOpenKeys,
   shortcutKeysLabel,
   workspaceKeys
 } from '../../service/console-shortcut-keys.js';
@@ -532,6 +533,27 @@ async function confirmLogout(): Promise<void> {
         <dl class="shortcut-list">
           <div>
             <dt>
+              <kbd>{{ shortcutKeysLabel(quickOpenKeys) }}</kbd>
+            </dt>
+            <dd>
+              {{ translate('keyboardShortcuts.quickOpenWorkspaceFile') }}
+            </dd>
+          </div>
+          <div>
+            <dt>
+              <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>{{ shortcutKeysLabel([fileKeys.choose[0]]) }}</kbd
+              >/<kbd>{{ shortcutKeysLabel([fileKeys.dismiss[0]]) }}</kbd>
+            </dt>
+            <dd>{{ translate('keyboardShortcuts.quickOpenNavigation') }}</dd>
+          </div>
+          <div>
+            <dt>
+              <kbd>{{ shortcutKeysLabel(fileKeys.choose.slice(1)) }}</kbd>
+            </dt>
+            <dd>{{ translate('keyboardShortcuts.quickOpenSeparatePreview') }}</dd>
+          </div>
+          <div>
+            <dt>
               <kbd>{{ shortcutKeysLabel(activityToggleKeys) }}</kbd>
             </dt>
             <dd>{{ translate('keyboardShortcuts.openRecentSessions') }}</dd>
@@ -595,27 +617,6 @@ async function confirmLogout(): Promise<void> {
       <section class="shortcut-group" aria-labelledby="shortcut-files">
         <h3 id="shortcut-files">{{ translate('shortcutGroups.files') }}</h3>
         <dl class="shortcut-list">
-          <div>
-            <dt>
-              <kbd>{{ shortcutKeysLabel(workspaceKeys.quickOpen) }}</kbd>
-            </dt>
-            <dd>
-              {{ translate('keyboardShortcuts.quickOpenWorkspaceFile') }}
-            </dd>
-          </div>
-          <div>
-            <dt>
-              <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>{{ shortcutKeysLabel([fileKeys.choose[0]]) }}</kbd
-              >/<kbd>{{ shortcutKeysLabel([fileKeys.dismiss[0]]) }}</kbd>
-            </dt>
-            <dd>{{ translate('keyboardShortcuts.quickOpenNavigation') }}</dd>
-          </div>
-          <div>
-            <dt>
-              <kbd>{{ shortcutKeysLabel(fileKeys.choose.slice(1)) }}</kbd>
-            </dt>
-            <dd>{{ translate('keyboardShortcuts.quickOpenSeparatePreview') }}</dd>
-          </div>
           <div>
             <dt><kbd>Ctrl</kbd><span>+</span><kbd>Click</kbd></dt>
             <dd>{{ translate('keyboardShortcuts.openCompanionPreview') }}</dd>

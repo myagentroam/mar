@@ -2,6 +2,7 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
+import { consoleKeyboardShortcutService } from '../../packages/web-core/src/service/console-keyboard-shortcut-service.js';
 import { createWorkbenchPageController } from '../../packages/web-core/src/service/workbench-page-controller.js';
 import { createWorkbenchNavigationService } from '../../packages/web-core/src/service/workbench-navigation-service.js';
 import { renderComponent } from '../../packages/web-core/test/unit/support/component-renderer.js';
@@ -508,7 +509,9 @@ describe('single shared Web implementation', () => {
       setItem: (key: string, value: string) => storage.set(key, value),
       removeItem: (key: string) => storage.delete(key)
     };
-    const location = new URL('https://console.example.test/console');
+    const location = Object.assign(new URL('https://console.example.test/console'), {
+      reload: vi.fn()
+    });
     const history = { state: null, replaceState: vi.fn() };
     vi.stubGlobal('localStorage', sessionStorage);
     vi.stubGlobal('sessionStorage', sessionStorage);
@@ -571,7 +574,19 @@ describe('single shared Web implementation', () => {
       await vi.waitFor(() => expect(page.identity.admin.authenticated).toBe(true));
       expect(page.identity.csrfToken).toBe('fixture-csrf');
       expect(page.resources.nodes).toEqual([]);
-      expect(page.application.navigationItems.map((item) => item.id)).toContain('conversations');
+      // Conversations share the Work entry. Quick Open remains available without a Node.
+      const navigationIds = page.application.navigationItems.map((item) => item.id);
+      expect(navigationIds).toContain('nodes');
+      expect(navigationIds).not.toContain('conversations');
+      expect(page.conversation.conversationWorkspace).toBeDefined();
+      vi.stubGlobal('HTMLElement', class {});
+      const quickOpen = Object.assign(new Event('keydown', { cancelable: true }), {
+        key: 'o',
+        ctrlKey: true,
+        shiftKey: true
+      });
+      consoleKeyboardShortcutService.handle(quickOpen as KeyboardEvent);
+      expect(page.interactions.quickOpenVisible).toBe(true);
 
       const pendingRejected = expect(page.identity.request('/api/pending')).rejects.toMatchObject({
         name: 'AbortError'
@@ -585,6 +600,7 @@ describe('single shared Web implementation', () => {
       await unauthenticatedRejected;
       expect(page.identity.admin.authenticated).toBe(false);
       expect(page.identity.csrfToken).toBe('');
+      expect(page.interactions.quickOpenVisible).toBe(false);
 
       resolvePending(Response.json({ completed: true }));
       await pendingRejected;
@@ -766,7 +782,10 @@ describe('single shared Web implementation', () => {
     const view = ref('conversations');
     const closeMobileSidebar = vi.fn();
     const revealWorkspace = vi.fn();
+    const touch = vi.fn();
     const tree = createWorkbenchWorkspaceTreeController({
+      activeTabId: ref('node-1:workspace-1'),
+      tabs: { collection: { touch } },
       workspaceTarget: ref({ nodeId: 'node-1', workspaceId: 'workspace-1' }),
       nodes: ref([{ id: 'node-1', connected: true, disabled: false }]),
       workspaces: ref([{ id: 'workspace-1' }]),
@@ -783,6 +802,7 @@ describe('single shared Web implementation', () => {
       lastActiveAt: 1
     });
     expect(view.value).toBe('nodes');
+    expect(touch).toHaveBeenCalledWith('node-1:workspace-1');
     expect(closeMobileSidebar).toHaveBeenCalledOnce();
     expect(revealWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({ nodeId: 'node-1', workspaceId: 'workspace-1' })

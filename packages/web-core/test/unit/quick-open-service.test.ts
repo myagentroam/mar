@@ -7,34 +7,43 @@ import type { ScopedHttpService } from '../../src/service/scoped-http-service.js
 import { ApiError } from '../../src/util/api-error.js';
 
 const services: ReturnType<typeof createQuickOpenQueryService>[] = [];
-const ready = {
-  state: 'READY',
-  targets: [{ path: 'src/foo.ts', line: 2 }],
-  references: [],
-  paths: [],
-  truncated: false,
-  referenceTruncated: false
+const chat = {
+  nodeId: 'host',
+  id: 'chat',
+  templateId: 'template',
+  templateName: 'Assistant',
+  title: 'foo',
+  titleSource: 'CUSTOM',
+  projectId: 'project',
+  pinnedAt: null,
+  directoryVersion: 1,
+  createdAt: 1,
+  updatedAt: 1,
+  lastActivityAt: 1
 };
-const building = { ...ready, state: 'BUILDING', targets: [] };
+const page = {
+  items: [chat],
+  projects: [{ id: 'project', name: 'Research', createdAt: 1, pinnedAt: null }],
+  nextCursor: null
+};
 
-function fixture(initialTab: QuickOpenTab = 'SYMBOL', deadlineMs = 30_000) {
+function fixture(initialTab: QuickOpenTab = 'FILE', deadlineMs = 30_000, hasWorkspace = true) {
   let group: 'MAIN' | 'CHILD' | undefined;
   let query = 'foo';
   let tab = initialTab;
   let filesReady = true;
-  let symbolsReady = true;
+
   const request = vi.fn(async (_path: string, _init?: RequestInit): Promise<unknown> => ({
-    definition: building
+    files: { indexState: 'BUILDING', entries: [] }
   }));
   const service = createQuickOpenQueryService({
     canSearch: () => true,
     sessionSearch: () => (group ? { group, untitled: 'New session' } : undefined),
     query: () => query,
     tab: () => tab,
-    nodeId: () => 'node',
-    workspaceId: () => 'workspace',
+    nodeId: () => (hasWorkspace ? 'node' : undefined),
+    workspaceId: () => (hasWorkspace ? 'workspace' : undefined),
     filesReady: () => filesReady,
-    symbolsReady: () => symbolsReady,
     nodes: () => [],
     workspaceTabs: () => [],
     origin: () => 'http://localhost',
@@ -57,9 +66,9 @@ function fixture(initialTab: QuickOpenTab = 'SYMBOL', deadlineMs = 30_000) {
       tab = value;
       service.scheduleSearch();
     },
-    setAvailability: (files: boolean, symbols: boolean) => {
+    setAvailability: (files: boolean) => {
       filesReady = files;
-      symbolsReady = symbols;
+
       service.scheduleSearch();
     }
   };
@@ -79,7 +88,7 @@ describe('Quick Open progressive queries', () => {
     const { service, request, setQuery, setGroup } = fixture('ALL');
     setGroup('MAIN');
     request.mockImplementation(async (path) =>
-      path.includes('symbols/definition') ? { definition: ready } : new Promise(() => {})
+      path.startsWith('/api/conversations?') ? page : new Promise(() => {})
     );
     setQuery('f');
     await vi.advanceTimersByTimeAsync(80);
@@ -89,7 +98,10 @@ describe('Quick Open progressive queries', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(request).toHaveBeenCalledTimes(3);
     expect(request.mock.calls.map(([path]) => path.split('?')[0])).toContain('/api/agent-sessions');
-    expect(service.symbolStatus.phase).toBe('READY');
+    expect(request.mock.calls.map(([path]) => path)).not.toContainEqual(
+      expect.stringContaining('/symbols/')
+    );
+    expect(service.conversationStatus.phase).toBe('READY');
     expect(service.fileStatus.phase).toBe('SEARCHING');
   });
 
@@ -171,7 +183,7 @@ describe('Quick Open progressive queries', () => {
     const { service, request, setGroup, setQuery } = fixture('ALL');
     request.mockResolvedValue({ files: { entries: [], truncated: false } });
     setGroup('MAIN');
-    setQuery('nested/'.repeat(24) + 'index.ts');
+    setQuery('nested/'.repeat(40) + 'index.ts');
     await vi.advanceTimersByTimeAsync(120);
     expect(request).toHaveBeenCalledOnce();
     expect(request.mock.calls[0]![0]).toContain('/files/search');
@@ -179,98 +191,45 @@ describe('Quick Open progressive queries', () => {
     expect(service.fileStatus.phase).toBe('READY');
   });
 
-  it('treats an index limit as a local notice', async () => {
-    const { service, request } = fixture();
-    request.mockResolvedValueOnce({
-      definition: { ...building, state: 'FAILED', failureCode: 'SYMBOL_INDEX_LIMIT_EXCEEDED' }
+  it('loads recent authorized conversations without a workspace and replaces them with title hits', async () => {
+    const { service, request, setQuery } = fixture('ALL', 30000, false);
+    request.mockResolvedValueOnce(page).mockResolvedValueOnce({
+      ...page,
+      items: [chat, { ...chat, nodeId: 'second', projectId: null }],
+      nextCursor: 'more'
     });
+    setQuery('');
+    await vi.advanceTimersByTimeAsync(120);
+    expect(request.mock.calls[0]?.[0]).toContain('scope=recent');
+    expect(service.conversations.value[0]).toMatchObject({ title: 'foo', project: 'Research' });
+    setQuery('foo');
+    expect(service.conversations.value).toEqual([]);
+    await vi.advanceTimersByTimeAsync(120);
+    expect(request.mock.calls[1]?.[0]).toContain('query=foo');
+    expect(new Set(service.conversations.value.map((c) => c.key)).size).toBe(2);
+    expect(service.conversationStatus.truncated).toBe(true);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+  it('ignores late directory results and isolates failures from usable file results', async () => {
+    const { service, request, setQuery } = fixture('ALL');
+    const late = Promise.withResolvers<unknown>();
+    request.mockImplementation(async (path) =>
+      path.includes('/files/')
+        ? { files: { entries: [{ name: 'bar', path: 'bar', kind: 'FILE' }] } }
+        : path.includes('query=foo')
+          ? late.promise
+          : {}
+    );
     service.scheduleSearch();
     await vi.advanceTimersByTimeAsync(120);
-    expect(service.symbolStatus.phase).toBe('LIMITED');
-    expect(service.symbolStatus.error).toBeUndefined();
-    expect(request).toHaveBeenCalledOnce();
-  });
-
-  it('keeps revalidated hits from a capacity-limited index without polling', async () => {
-    const { service, request } = fixture();
-    request.mockResolvedValueOnce({
-      definition: {
-        ...ready,
-        state: 'FAILED',
-        failureCode: 'SYMBOL_INDEX_LIMIT_EXCEEDED',
-        truncated: true
-      }
-    });
-    service.scheduleSearch();
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(service.symbolStatus.phase).toBe('LIMITED');
-    expect(service.symbols.value).toMatchObject([{ path: ready.targets[0]!.path }]);
-    expect(request).toHaveBeenCalledOnce();
-  });
-
-  it.each([false, true])('uses one ready request (has definitions: %s)', async (hasDefinitions) => {
-    const targets = hasDefinitions ? ready.targets : [];
-    const { service, request } = fixture();
-    request.mockResolvedValueOnce({
-      definition: {
-        ...ready,
-        targets,
-        references: [{ path: 'src/import.py', line: 4, column: 2, preview: 'import foo' }]
-      }
-    });
-    service.scheduleSearch();
+    setQuery('bar');
     await vi.advanceTimersByTimeAsync(120);
-    expect(service.symbols.value.map((entry) => entry.source)).toEqual([
-      ...targets.map(() => 'DEFINITION'),
-      'REFERENCE'
-    ]);
-    expect(service.symbolStatus.phase).toBe('READY');
-    expect(request).toHaveBeenCalledOnce();
-    expect(
-      new URL(request.mock.calls[0]![0], 'http://test.local').searchParams.get('references')
-    ).toBe('indexed');
+    late.resolve(page);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.conversations.value).toEqual([]);
+    expect(service.conversationStatus.phase).toBe('FAILED');
+    expect(service.files.value).toHaveLength(1);
   });
-
-  it('keeps stale hits usable through a timeout without calling them truncated', async () => {
-    const { service, request } = fixture('SYMBOL', 800);
-    request.mockResolvedValue({ definition: { ...ready, state: 'STALE' } });
-    service.scheduleSearch();
-    await vi.advanceTimersByTimeAsync(120);
-    expect(service.symbolStatus.phase).toBe('SEARCHING');
-    expect(service.symbolStatus.truncated).toBe(false);
-    expect(service.symbols.value).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(800);
-    expect(service.symbolStatus.phase).toBe('TIMED_OUT');
-    expect(service.symbols.value).toHaveLength(1);
-  });
-
-  it('keeps verified candidates through BUILDING and replaces them with the next verified snapshot', async () => {
-    const { service, request } = fixture();
-    request
-      .mockResolvedValueOnce({
-        definition: {
-          ...ready,
-          state: 'STALE',
-          referenceTruncated: true,
-          references: [{ path: 'src/import.py', line: 4, column: 2, preview: 'import foo' }]
-        }
-      })
-      .mockResolvedValueOnce({ definition: building })
-      .mockResolvedValueOnce({ definition: { ...ready, targets: [] } });
-    service.scheduleSearch();
-    await vi.advanceTimersByTimeAsync(120);
-    expect(service.symbolStatus.phase).toBe('SEARCHING');
-    expect(service.symbolStatus.truncated).toBe(true);
-    expect(service.symbols.value).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(250);
-    expect(service.symbolStatus.phase).toBe('SEARCHING');
-    expect(service.symbols.value).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(500);
-    expect(service.symbolStatus.phase).toBe('READY');
-    expect(service.symbolStatus.truncated).toBe(false);
-    expect(service.symbols.value).toEqual([]);
-  });
-
   it('retains the displayed file limit during a retry, but not after a complete replacement', async () => {
     const { service, request, setQuery } = fixture('FILE');
     request
@@ -302,30 +261,15 @@ describe('Quick Open progressive queries', () => {
       .mockResolvedValueOnce({
         files: { entries: [{ path: 'foo.ts', name: 'foo.ts', kind: 'FILE' }] }
       })
-      .mockResolvedValueOnce({ definition: { ...ready, truncated: true } });
+      .mockResolvedValueOnce(page);
     service.scheduleSearch();
     await vi.advanceTimersByTimeAsync(300);
     expect(service.files.value).toHaveLength(1);
-    expect(service.symbols.value).toHaveLength(1);
-
-    setAvailability(true, false);
-    expect(service.files.value).toHaveLength(1);
-    expect(service.symbols.value).toEqual([]);
-    expect(service.symbolStatus.truncated).toBe(false);
-    expect(service.symbolStatus.phase).toBe('UNAVAILABLE');
-
-    setAvailability(false, false);
+    expect(service.conversations.value).toHaveLength(1);
+    setAvailability(false);
     expect(service.files.value).toEqual([]);
     expect(service.fileStatus.phase).toBe('UNAVAILABLE');
-    expect(request).toHaveBeenCalledTimes(2);
-  });
-
-  it('does not mark symbols unavailable in All for a path query', () => {
-    const { service, setAvailability, setQuery } = fixture('ALL');
-    setAvailability(false, false);
-    setQuery('src/foo.ts');
-    expect(service.fileStatus.phase).toBe('UNAVAILABLE');
-    expect(service.symbolStatus.phase).toBe('IDLE');
+    expect(service.conversations.value).toHaveLength(1);
   });
 
   it('cancels a poll delay before another request is sent, including on disposal', async () => {
@@ -342,15 +286,15 @@ describe('Quick Open progressive queries', () => {
   });
 
   it('uses elapsed time rather than request counts for its foreground deadline', async () => {
-    const { service, request } = fixture('SYMBOL', 700);
+    const { service, request } = fixture('FILE', 700);
     request.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
-      return { definition: building };
+      return { files: { indexState: 'BUILDING', entries: [] } };
     });
     service.scheduleSearch();
     await vi.advanceTimersByTimeAsync(1_200);
     expect(request).toHaveBeenCalledTimes(1);
-    expect(service.symbolStatus.phase).toBe('TIMED_OUT');
+    expect(service.fileStatus.phase).toBe('TIMED_OUT');
   });
 
   it('keeps timeout distinct from an empty result and preserves structured diagnostics', async () => {
@@ -441,16 +385,5 @@ describe('Quick Open progressive queries', () => {
     });
     await vi.advanceTimersByTimeAsync(0);
     expect(service.files.value.map((entry) => entry.path)).toEqual(['bar.ts']);
-  });
-
-  it.each([
-    ['a qualified name', 'foo.bar'],
-    ['an oversized identifier', 'a'.repeat(513)]
-  ])('rejects %s in Symbol without a request', async (_label, input) => {
-    const { service, request, setQuery } = fixture();
-    setQuery(input);
-    await vi.advanceTimersByTimeAsync(500);
-    expect(request).not.toHaveBeenCalled();
-    expect(service.symbolStatus.phase).toBe('INVALID');
   });
 });

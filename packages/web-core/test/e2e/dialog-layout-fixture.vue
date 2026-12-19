@@ -274,7 +274,6 @@ function showMessageBox(): void {
     :node-id="quickSearch ? fileTarget.nodeId : undefined"
     :workspace-id="quickSearch ? fileTarget.workspaceId : undefined"
     :files-ready="quickSearchReady"
-    :symbols-ready="quickSearchReady"
     :nodes="
       quickCompact
         ? nodes.flatMap((node) => [
@@ -285,8 +284,6 @@ function showMessageBox(): void {
     "
     :sessions="[]"
     :session-title="() => ''"
-    :open-session="async () => undefined"
-    :open-workspace="async () => true"
     :workspace-tabs="
       quickCompact
         ? []

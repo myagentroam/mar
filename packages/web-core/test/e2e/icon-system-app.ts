@@ -646,13 +646,10 @@ const app = createApp({
           nodeId: 'host',
           workspaceId: 'project',
           filesReady: true,
-          symbolsReady: true,
           nodes: [node],
           sessions: [],
           workspaceTabs: [],
-          sessionTitle: (session: Session) => session.id,
-          openSession: async () => {},
-          openWorkspace: async () => true
+          sessionTitle: (session: Session) => session.id
         });
     }
     if (new URL(location.href).searchParams.has('terminal')) {

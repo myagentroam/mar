@@ -4,12 +4,12 @@ import {
   consoleKeyboardShortcutService,
   type ConsoleShortcutBinding
 } from './console-keyboard-shortcut-service.js';
-import { workspaceKeys } from './console-shortcut-keys.js';
+import { quickOpenKeys, workspaceKeys } from './console-shortcut-keys.js';
 
 export function createWorkbenchPageShortcuts(
   options: WorkbenchPageInteractionOptions,
-  openQuickOpenFile: () => void,
-  quickOpenFileVisible: Readonly<Ref<boolean>>
+  showQuickOpen: () => void,
+  quickOpenVisible: Readonly<Ref<boolean>>
 ): readonly ConsoleShortcutBinding[] {
   const workspaceReady = (event: KeyboardEvent): boolean => {
     const target = event.target;
@@ -23,7 +23,7 @@ export function createWorkbenchPageShortcuts(
     return (
       (options.view.value === 'conversations' ||
         (options.view.value === 'nodes' && options.workspaceStartupReady.value)) &&
-      !quickOpenFileVisible.value &&
+      !quickOpenVisible.value &&
       !blocked
     );
   };
@@ -97,16 +97,13 @@ export function createWorkbenchPageShortcuts(
           : 'IGNORED'
     },
     {
-      command: 'workspace.quickOpen',
+      command: 'global.quickOpen',
       priority: 10,
-      scope: 'workspace',
-      keys: workspaceKeys.quickOpen,
-      when: () =>
-        options.view.value === 'nodes' &&
-        options.workspaceStartupReady.value &&
-        options.nodes.value.some((node) => node.connected && !node.disabled),
-      execute: () => {
-        openQuickOpenFile();
+      scope: 'global',
+      keys: quickOpenKeys,
+      when: () => !quickOpenVisible.value && options.canQuickOpen(),
+      execute: (event) => {
+        if (!event.repeat) showQuickOpen();
         return 'HANDLED';
       }
     },

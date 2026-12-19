@@ -10,7 +10,10 @@ import {
 import { databaseError } from './domain-errors.js';
 import { parseBodyWithPath, parsePublic, writableActor } from './conversation-http-support.js';
 import { protectedAdmin, type SessionLookup, type CurrentUserSession } from './session.js';
-import type { ConversationDirectoryService } from './conversation-directory-service.js';
+import {
+  conversationDirectoryScopes,
+  type ConversationDirectoryService
+} from './conversation-directory-service.js';
 
 export type ConversationDirectory = Pick<
   ConversationDirectoryService,
@@ -47,7 +50,7 @@ const paging = conversationListInputSchema.extend({
 const query = paging
   .extend({
     query: z.string().trim().min(1).max(256).optional(),
-    scope: z.enum(['project', 'ungrouped', 'latest']).optional(),
+    scope: z.enum(conversationDirectoryScopes).optional(),
     projectId: id.optional()
   })
   .refine((q) => q.query === undefined || q.scope === undefined)

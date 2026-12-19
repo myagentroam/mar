@@ -1,3 +1,4 @@
+import type { QuickOpenCandidate } from './quick-open-service.js';
 import type { MarIconName } from '@myagentroam/mar-ui/icons';
 import type { PromptCompletionBinding } from './prompt-completion-client-service.js';
 import type { WorkbenchNotification } from './workbench-notification-service.js';
@@ -33,6 +34,7 @@ import type { ConversationImagePreview } from './conversation-image-service.js';
 import type { WorkbenchTab } from './workbench-tabs.js';
 export interface WorkbenchPageInteractionOptions {
   readonly view: Readonly<Ref<WorkbenchView>>;
+  readonly canQuickOpen: () => boolean;
   readonly workspaceStartupReady: Readonly<Ref<boolean>>;
   readonly nodes: Readonly<Ref<readonly NodeSummary[]>>;
   readonly workspaceTabs: Readonly<Ref<readonly WorkbenchTab[]>>;
@@ -87,7 +89,7 @@ export interface WorkbenchPageInteractionOptions {
 }
 
 export function createWorkbenchPageInteractionService(options: WorkbenchPageInteractionOptions) {
-  const quickOpenFileVisible = ref(false);
+  const quickOpenVisible = ref(false);
   function openAgentFileChange(entry: FileChangeEntry): void {
     const target = options.workspaceTarget.value;
     const sessionId = options.selectedSessionId?.value;
@@ -197,40 +199,30 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
       : options.fileWorkbench.openFile(workspacePath, line, column, quotePane));
   }
 
-  function openQuickOpenFile(): void {
-    if (
-      options.view.value !== 'nodes' ||
-      !options.workspaceStartupReady.value ||
-      !options.nodes.value.some((node) => node.connected && !node.disabled)
-    )
-      return;
+  function showQuickOpen(): void {
     quickOpenOrigin =
       document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    quickOpenFileVisible.value = true;
+    quickOpenVisible.value = true;
   }
 
-  function closeQuickOpenFile(selected = false): void {
-    quickOpenFileVisible.value = false;
+  function closeQuickOpen(selected = false): void {
+    quickOpenVisible.value = false;
     if (!selected) void nextTick(() => quickOpenOrigin?.focus());
   }
 
-  const workspaceShortcuts = createWorkbenchPageShortcuts(
-    options,
-    openQuickOpenFile,
-    quickOpenFileVisible
-  );
+  const workspaceShortcuts = createWorkbenchPageShortcuts(options, showQuickOpen, quickOpenVisible);
   const copyConversationMessage = (text: string, onSuccess: () => void): Promise<void> =>
     copyMessage(text, onSuccess, options.notice);
 
   return {
-    quickOpenFileVisible: computed(() => quickOpenFileVisible.value),
+    quickOpenVisible: computed(() => quickOpenVisible.value),
     openAgentFileChange,
-    closeQuickOpenFile,
+    closeQuickOpen,
     copyConversationMessage,
     workspaceShortcuts,
     openAgentWorkspaceFile,
     openQuickWorkspaceFile,
-    openQuickOpenFile,
+    showQuickOpen,
     runnerBrandIcon,
     sessionActivityTitle: sessionActivityTooltip,
     sessionRelativeActivity,
@@ -241,20 +233,14 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
 export interface WorkbenchInteractionsView {
   attachmentPreview: ComposerAttachment | undefined;
   attachmentPreviewOpen: boolean;
-  closeQuickOpenFile: (selected?: boolean) => void;
+  closeQuickOpen: (selected?: boolean) => void;
   conversationImagePreview: ConversationImagePreview | undefined;
   conversationImagePreviewOpen: boolean;
   invalidateConversationFilePreview: () => void;
   handleConversationImagePreviewError: (url: string) => Promise<void>;
-  openQuickWorkspaceFile: (
-    path: string,
-    line?: number,
-    column?: number,
-    external?: boolean
-  ) => void;
-  openQuickWorkspace: (nodeId: string, workspaceId: string) => Promise<boolean>;
+  openQuickTarget: (entry: QuickOpenCandidate, external?: boolean) => Promise<boolean | void>;
   openAttachmentPreview: (attachment: ComposerAttachment) => void;
-  quickOpenFileVisible: boolean;
+  quickOpenVisible: boolean;
 }
 
 export interface WorkbenchApplicationView<ManagementSection extends string> {

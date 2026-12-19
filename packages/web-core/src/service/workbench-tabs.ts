@@ -14,6 +14,8 @@ import { conversationTitle } from '../util/conversation-title.js';
 import { translate } from './locale-preference-service.js';
 export type { WorkbenchTab } from './workbench-tab-collection.js';
 
+type ChatTarget = Pick<ConversationTab, 'id' | 'nodeId' | 'conversationId'>;
+
 /** Routes mixed tab intents. The collection owns membership; domain services own live resources. */
 export function createWorkbenchTabs(input: {
   view: Ref<WorkbenchView>;
@@ -101,7 +103,7 @@ export function createWorkbenchTabs(input: {
       if (selected.value?.id !== tab.id && view.value === 'conversations') void activate(tab);
     };
   }
-  async function activate(tab: WorkbenchTab) {
+  async function activate(tab: WorkspaceTab | ChatTarget) {
     if ('workspaceId' in tab) {
       const opening = input.openWorkspace(tab);
       if (view.value === 'conversations') input.show('nodes');
@@ -136,7 +138,7 @@ export function createWorkbenchTabs(input: {
       if (active) void input.activateMostRecentTab();
     }
   }
-  function release(tab: ConversationTab) {
+  function release(tab: ChatTarget) {
     if (!tab.conversationId) {
       draftGeneration += 1;
       if (draft.value) {

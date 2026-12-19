@@ -12,7 +12,7 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import type { NodeSummary, Session, WorkspaceTab } from '../../model/workbench.js';
 import {
   createQuickOpenQueryService,
@@ -27,6 +27,7 @@ import { WORKBENCH_HTTP_KEY } from '../../service/workbench-http-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { fileKeys } from '../../service/console-shortcut-keys.js';
+import { conversationTitle } from '../../util/conversation-title.js';
 import { workspaceFileTarget } from '../../util/file-preview.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import FileTypeIcon from './FileTypeIcon.vue';
@@ -36,19 +37,17 @@ const props = defineProps<{
   readonly nodeId: string | undefined;
   readonly workspaceId: string | undefined;
   readonly filesReady: boolean;
-  readonly symbolsReady: boolean;
+  readonly conversationFirst?: boolean;
   readonly nodes: readonly NodeSummary[];
   readonly sessions: readonly Session[];
   readonly sessionSearchReady?: boolean;
   readonly sessionGroup?: import('@myagentroam/protocol').SessionGroup | undefined;
   readonly sessionTitle: (session: Session) => string;
-  readonly openSession: (sessionId: string) => Promise<void>;
-  readonly openWorkspace: (nodeId: string, workspaceId: string) => Promise<boolean>;
   readonly workspaceTabs: readonly WorkspaceTab[];
 }>();
 const emit = defineEmits<{
   close: [selected?: boolean];
-  openFile: [path: string, line: number | undefined, column: number | undefined, external: boolean];
+  select: [entry: QuickOpenCandidate, external: boolean];
 }>();
 const dialog = ref<InstanceType<typeof MarDialog>>();
 const input = ref<InstanceType<typeof MarInput>>();
@@ -68,13 +67,16 @@ const sessionSearch = computed(() =>
 const queryService = createQuickOpenQueryService({
   sessionSearch: () => sessionSearch.value,
   // The visibility listener cancels existing work; this gate also blocks reactive restarts.
-  canSearch: () => props.open && !dismissing.value && document.visibilityState === 'visible',
+  canSearch: () =>
+    props.open &&
+    !dismissing.value &&
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'visible',
   query: () => query.value,
   tab: () => tab.value,
   nodeId: () => props.nodeId,
   workspaceId: () => props.workspaceId,
   filesReady: () => props.filesReady,
-  symbolsReady: () => props.symbolsReady,
   nodes: () => props.nodes,
   workspaceTabs: () => props.workspaceTabs,
   origin: () => (typeof window === 'undefined' ? 'http://localhost' : window.location.origin),
@@ -85,10 +87,10 @@ const {
   sessions: matchedSessions,
   sessionStatus,
   files,
-  symbols,
+  conversations,
   workspaceStatus,
   fileStatus,
-  symbolStatus
+  conversationStatus
 } = queryService;
 const scheduleSearch = () => {
   if (!dismissing.value) queryService.scheduleSearch();
@@ -133,15 +135,16 @@ const entries = computed<QuickOpenCandidate[]>(() => {
       return sortQuickOpenCandidates(workspaces.value, text);
     case 'SESSION':
       return sortQuickOpenCandidates(sessionEntries.value, text);
-    case 'SYMBOL':
-      return sortQuickOpenCandidates(symbols.value, text);
+    case 'CONVERSATION':
+      return sortQuickOpenCandidates(conversations.value, text);
     case 'FILE':
       return sortQuickOpenCandidates(files.value, text, fileSearchText.value);
     case 'ALL':
       return sortQuickOpenCandidates(
-        [...workspaces.value, ...sessionEntries.value, ...symbols.value, ...files.value],
+        [...workspaces.value, ...sessionEntries.value, ...conversations.value, ...files.value],
         text,
-        fileSearchText.value
+        fileSearchText.value,
+        props.conversationFirst
       );
   }
 });
@@ -151,7 +154,7 @@ const activeIndex = computed(() => {
 });
 const statusNotices = computed(() => {
   const values: Array<{
-    readonly kind: 'WORKSPACE' | 'SESSION' | 'FILE' | 'SYMBOL';
+    readonly kind: QuickOpenCandidate['kind'];
     readonly label: string;
     readonly status: QuickOpenSourceStatus;
   }> = [];
@@ -169,17 +172,15 @@ const statusNotices = computed(() => {
     });
   if (tab.value === 'ALL' || tab.value === 'FILE')
     values.push({ kind: 'FILE', label: 'generated.quickOpenDialog.file', status: fileStatus });
-  if (tab.value === 'ALL' || tab.value === 'SYMBOL')
+  if (tab.value === 'ALL' || tab.value === 'CONVERSATION')
     values.push({
-      kind: 'SYMBOL',
-      label: 'generated.quickOpenDialog.symbol',
-      status: symbolStatus
+      kind: 'CONVERSATION',
+      label: 'generated.quickOpenDialog.conversation',
+      status: conversationStatus
     });
   return values.flatMap((notice) => {
     const hasCandidates =
-      (notice.kind === 'SESSION' && entries.value.some((entry) => entry.kind === 'SESSION')) ||
-      (notice.kind === 'SYMBOL' && symbols.value.length > 0) ||
-      (notice.kind === 'FILE' && files.value.length > 0);
+      notice.kind !== 'WORKSPACE' && entries.value.some((entry) => entry.kind === notice.kind);
     const { status } = notice;
     // A refresh does not replace usable candidates with a waiting state. Keep actual limits visible.
     const phase = status.phase === 'SEARCHING' && hasCandidates ? 'READY' : status.phase;
@@ -191,8 +192,10 @@ const statusNotices = computed(() => {
 const emptyMessage = computed(() => {
   if (entries.value.length > 0 || statusNotices.value.length > 0) return undefined;
   switch (tab.value) {
-    case 'SYMBOL':
-      return symbolStatus.phase === 'READY' ? 'fileEditor.noSymbolMatch' : undefined;
+    case 'CONVERSATION':
+      return conversationStatus.phase === 'READY'
+        ? 'generated.quickOpenDialog.noMatches'
+        : undefined;
     case 'FILE':
       return fileStatus.phase === 'READY' ? 'generated.quickOpenDialog.noMatches' : undefined;
     case 'ALL':
@@ -209,9 +212,7 @@ function statusText({ phase }: (typeof statusNotices.value)[number]): string {
     SEARCHING: 'generated.quickOpenDialog.searching',
     FAILED: 'generated.quickOpenDialog.failed',
     UNAVAILABLE: 'generated.quickOpenDialog.unavailable',
-    LIMITED: 'fileEditor.navigationLimited',
-    TIMED_OUT: 'generated.quickOpenDialog.timedOut',
-    INVALID: 'generated.quickOpenDialog.completeSymbolRequired'
+    TIMED_OUT: 'generated.quickOpenDialog.timedOut'
   } as const;
   return translate(keys[phase]);
 }
@@ -222,8 +223,8 @@ function retrySource(kind: string): void {
 }
 
 watch(entries, (values) => {
-  if (values.length === 0) activeKey.value = undefined;
-  else if (!values.some((entry) => entry.key === activeKey.value)) activeKey.value = values[0]?.key;
+  if (activeKey.value !== undefined && !values.some((entry) => entry.key === activeKey.value))
+    activeKey.value = undefined;
 });
 watch(
   () => props.open,
@@ -236,26 +237,25 @@ watch(
     query.value = '';
     selectionCommitted.value = false;
     dismissing.value = false;
-    matchedSessions.value = undefined;
-    files.value = [];
-    symbols.value = [];
     activeKey.value = undefined;
-    void loadWorkspaces();
-  }
+    scheduleSearch();
+  },
+  { immediate: true }
 );
-watch(searchText, scheduleSearch);
-watch(tab, () => {
-  activeKey.value = entries.value[0]?.key;
+// Global Quick Open can precede the first Node inventory. Ignore unrelated progress updates.
+watch(
+  () => (props.open ? queryService.workspaceNodeKey() : undefined),
+  (key) => {
+    if (key !== undefined && !dismissing.value) void loadWorkspaces();
+  },
+  { immediate: true }
+);
+watch([searchText, tab], () => {
+  activeKey.value = undefined;
   scheduleSearch();
 });
 watch(
-  [
-    () => props.nodeId,
-    () => props.workspaceId,
-    () => props.filesReady,
-    () => props.symbolsReady,
-    sessionSearch
-  ],
+  [() => props.nodeId, () => props.workspaceId, () => props.filesReady, sessionSearch],
   scheduleSearch
 );
 
@@ -323,40 +323,33 @@ onBeforeUnmount(() => {
 function choose(entry = entries.value[activeIndex.value], external = false): void {
   if (entry === undefined || dismissing.value || selectionCommitted.value) return;
   if (
-    (entry.kind === 'FILE' || entry.kind === 'SYMBOL') &&
+    entry.kind === 'FILE' &&
     (entry.nodeId !== props.nodeId || entry.workspaceId !== props.workspaceId)
   )
     return;
   selectionCommitted.value = true;
   emit('close', true);
-  if (entry.kind === 'FILE' || entry.kind === 'SYMBOL') {
-    emit('openFile', entry.path, entry.line, entry.column, external);
-    return;
-  }
-  if (entry.kind === 'SESSION') {
-    void props.openSession(entry.sessionId);
-    return;
-  }
-  void props.openWorkspace(entry.nodeId, entry.workspaceId);
+  emit('select', entry, external);
 }
 
 function entryName(entry: QuickOpenCandidate): string {
   switch (entry.kind) {
     case 'WORKSPACE':
       return entry.workspaceLabel;
-    case 'SESSION':
-      return entry.title;
     case 'FILE':
       return entry.name;
-    case 'SYMBOL':
-      return entry.symbol;
+    case 'SESSION':
+      return entry.title;
+    case 'CONVERSATION':
+      return conversationTitle(entry);
   }
 }
 
 function entryContext(entry: QuickOpenCandidate): string | undefined {
   if (entry.kind === 'WORKSPACE') return entry.nodeLabel;
   if (entry.kind === 'SESSION') return entry.runner;
-  if (entry.kind === 'SYMBOL') return entry.detail;
+  if (entry.kind === 'CONVERSATION')
+    return entry.project ?? translate('generated.quickOpenDialog.ungrouped');
 }
 
 function overflowedEntryText(index: number): string | undefined {
@@ -405,26 +398,22 @@ function highlightedPath(
   return fragments;
 }
 
-function selectActiveEntry(key: string | undefined): void {
-  activeKey.value = key;
-  void nextTick(() => {
-    results.value
-      ?.querySelector<HTMLElement>('li[aria-selected="true"]')
-      ?.scrollIntoView({ block: 'nearest' });
-  });
-}
+// Filtering or a late result can move the active option without another arrow key.
+watch(
+  [activeIndex, () => entries.value[activeIndex.value]?.key, searchText],
+  () => {
+    results.value?.children[activeIndex.value]?.scrollIntoView({ block: 'nearest' });
+  },
+  { flush: 'post' }
+);
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return;
-  if (event.key === 'ArrowDown' && entries.value.length > 0) {
-    event.preventDefault();
-    selectActiveEntry(entries.value[(activeIndex.value + 1) % entries.value.length]?.key);
-  } else if (event.key === 'ArrowUp' && entries.value.length > 0) {
-    event.preventDefault();
-    selectActiveEntry(
-      entries.value[(activeIndex.value - 1 + entries.value.length) % entries.value.length]?.key
-    );
-  }
+  const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+  const count = entries.value.length;
+  if (!step || !count) return;
+  event.preventDefault();
+  activeKey.value = entries.value[(activeIndex.value + step + count) % count]?.key;
 }
 </script>
 
@@ -450,7 +439,7 @@ function onKeydown(event: KeyboardEvent): void {
     >
       <MarCheckTag
         flat
-        v-for="candidateTab in ['ALL', 'WORKSPACE', 'SESSION', 'FILE', 'SYMBOL'] as const"
+        v-for="candidateTab in ['ALL', 'WORKSPACE', 'SESSION', 'CONVERSATION', 'FILE'] as const"
         :key="candidateTab"
         :checked="tab === candidateTab"
         @change="tab = candidateTab"
@@ -494,7 +483,7 @@ function onKeydown(event: KeyboardEvent): void {
           v-tooltip="() => overflowedEntryText(index)"
           @click="choose(entry, $event.ctrlKey || $event.metaKey)"
         >
-          <FileTypeIcon :name="entry.kind === 'SYMBOL' ? entry.path : entryName(entry)" />
+          <FileTypeIcon :name="entryName(entry)" />
           <span class="entry-main">
             <span class="entry-heading">
               <span class="entry-name">
@@ -509,23 +498,19 @@ function onKeydown(event: KeyboardEvent): void {
                 entryContext(entry)
               }}</small>
             </span>
-            <code v-if="entry.kind !== 'SESSION'" class="entry-path"
+            <code v-if="entry.kind === 'FILE' || entry.kind === 'WORKSPACE'" class="entry-path"
               ><span
                 v-for="(fragment, fragmentIndex) in highlightedPath(entry.path, entry.kind)"
                 :key="fragmentIndex"
                 :class="{ 'quick-open-match': fragment.matched }"
                 >{{ fragment.text }}</span
-              ><span v-if="entry.kind === 'SYMBOL'"
-                >:{{ entry.line }}{{ entry.column === undefined ? '' : `:${entry.column}` }}</span
               ></code
             >
           </span>
           <span class="entry-kind">{{
             translate(
-              entry.kind === 'SYMBOL'
-                ? entry.source === 'DEFINITION'
-                  ? 'generated.quickOpenDialog.definition'
-                  : 'generated.quickOpenDialog.reference'
+              entry.kind === 'CONVERSATION'
+                ? 'generated.quickOpenDialog.conversation'
                 : entry.kind === 'FILE'
                   ? 'generated.quickOpenDialog.file'
                   : entry.kind === 'SESSION'
@@ -557,12 +542,7 @@ function onKeydown(event: KeyboardEvent): void {
           <span>{{ translate(notice.label) }}: {{ statusText(notice) }}</span>
         </span>
         <span
-          v-if="
-            notice.status.truncated &&
-            notice.phase !== 'READY' &&
-            notice.phase !== 'SEARCHING' &&
-            notice.phase !== 'LIMITED'
-          "
+          v-if="notice.status.truncated && notice.phase !== 'READY' && notice.phase !== 'SEARCHING'"
         >
           {{ translate('generated.quickOpenDialog.incomplete') }}
         </span>

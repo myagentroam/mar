@@ -1886,7 +1886,7 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
     personalSettingsZhCN.generated.settingsContent.keyboardShortcuts,
   'settingsContent.theFollowingShortcutsAreAvailableInThe':
     personalSettingsZhCN.generated.settingsContent.theFollowingShortcutsAreAvailableInThe,
-  'settingsContent.quickOpenFilesInTheCurrentWorkspace': '快速打开工作区、会话、符号或文件',
+  'settingsContent.quickOpenFilesInTheCurrentWorkspace': '快速打开工作区、会话、对话或文件',
   'settingsContent.switchTheInspectorToGitChanges': '切换检查器至 Git 变更',
   'settingsContent.searchFileContentsInTheCurrentWorkspace': '搜索当前工作区文件内容',
   'settingsContent.expandAndFocusTheSelectedWorkspaceTerminal': '展开并聚焦当前选中的工作区终端',

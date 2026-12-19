@@ -432,6 +432,16 @@ test('Core v56 persists scoped conversation projects and applies ordered directo
     await expect(directory.list(actor, { scope: 'latest', limit: 2 })).rejects.toThrow(
       'CONVERSATION_INPUT_INVALID'
     );
+    const recent = await directory.list(actor, { scope: 'recent', limit: 2 });
+    expect(recent.items.map((item) => item.id)).toEqual(['Conversation-C', 'Conversation-B']);
+    expect(recent.projects).toEqual([project]);
+    expect(recent.nextCursor).not.toBeNull();
+    const older = await directory.list(actor, {
+      scope: 'recent',
+      limit: 2,
+      cursor: recent.nextCursor!
+    });
+    expect(older.items.map((item) => item.id)).toEqual(['Conversation-A']);
     // A newer activity on an older chat changes both latest and the unpinned cursor boundary.
     await directory.applyNodeChange('Node-A', {
       userId: 71,

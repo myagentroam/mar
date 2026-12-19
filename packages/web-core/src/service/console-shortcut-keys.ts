@@ -41,6 +41,7 @@ export const closeAllTabsKeys = [
   { key: 'w', code: 'KeyW', ctrl: true, shift: true }
 ] as const satisfies readonly ConsoleShortcutKey[];
 
+export const quickOpenKeys = controlOrMetaShift('o');
 export const workspaceKeys = {
   close: [...closeTabKeys, ...closeAllTabsKeys],
   newSession: [
@@ -59,7 +60,6 @@ export const workspaceKeys = {
     ctrl: true
   })),
   preview: controlOrMetaShift('v'),
-  quickOpen: controlOrMetaShift('o'),
   search: controlOrMetaShift('f'),
   sessionHistorySearch: controlOrMetaShift('h'),
   currentSessionFind: controlOrMeta('f'),

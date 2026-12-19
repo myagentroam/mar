@@ -1207,24 +1207,10 @@ test('Quick Open and Agent output locations share file, line, and column navigat
     expect(path).toBe('src/a.ts');
     return Buffer.from('export const alpha = 1;\nalpha();');
   });
+  // Opening the text preview still prepares local code navigation.
   await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
     json(route, { preparation: { state: 'READY' } })
   );
-  await page.route(/\/api\/workspaces\/workspace-1\/symbols\/definition(?:\?.*)?$/, (route) =>
-    json(route, {
-      definition: {
-        state: 'READY',
-        targets: [
-          { path: 'src/a.ts', line: 1, kind: 'constant', preview: 'export const alpha = 1;' }
-        ],
-        references: [{ path: 'src/a.ts', line: 2, column: 1, preview: 'alpha();' }],
-        referenceTruncated: false,
-        paths: [],
-        truncated: false
-      }
-    })
-  );
-
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '工作', exact: true }).click();
@@ -1244,14 +1230,14 @@ test('Quick Open and Agent output locations share file, line, and column navigat
   );
   await expect(filters.getByRole('button', { name: '工作区' })).toBeVisible();
   await expect(filters.getByRole('button', { name: '会话' })).toBeVisible();
-  await expect(filters.getByRole('button', { name: '符号' })).toBeVisible();
+  await expect(filters.getByRole('button', { name: '对话' })).toBeVisible();
   await expect(filters.getByRole('button', { name: '文件' })).toBeVisible();
   expect(await filters.getByRole('button').allTextContents()).toEqual([
     '全部',
     '工作区',
     '会话',
-    '文件',
-    '符号'
+    '对话',
+    '文件'
   ]);
   let releaseSessionOpen: (() => void) | undefined;
   const sessionOpenBlocked = new Promise<void>((resolve) => {
@@ -1273,23 +1259,9 @@ test('Quick Open and Agent output locations share file, line, and column navigat
   await expect(quickOpen).toBeHidden();
 
   await page.keyboard.press('Control+Shift+O');
-  await filters.getByRole('button', { name: '符号' }).click();
-  await quickOpenInput.fill('alpha');
-  const symbolResults = quickOpen.locator('.quick-open-results button');
-  await expect(symbolResults).toHaveCount(2);
-  await expect(symbolResults.nth(0)).toContainText('定义');
-  await expect(symbolResults.nth(1)).toContainText('引用');
-  await symbolResults.nth(1).click();
-  await expect(quickOpen).toBeHidden();
   const preview = page.getByRole('region', { name: 'src/a.ts 文件预览', exact: true });
   const closePreview = () =>
     page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
-  await expect(preview.locator('.cm-activeLine')).toContainText('alpha();');
-  await closePreview();
-  await expect(preview).toBeHidden();
-
-  await page.getByRole('tab', { name: 'project' }).focus();
-  await page.keyboard.press('Control+Shift+O');
   await quickOpenInput.fill('src/a.ts:2:3');
   await expect.poll(() => searchQueries).toEqual(['src/a.ts']);
   await quickOpen.getByRole('button', { name: /a\.ts/ }).click();
@@ -2233,26 +2205,10 @@ test('The file tree renders MAR sprites when a removed icon theme is stored', as
   );
 });
 
-async function mockEmptyQuickOpenSymbols(page: Page): Promise<void> {
-  await page.route('**/api/workspaces/workspace-1/symbols/definition?**', (route) =>
-    json(route, {
-      definition: {
-        state: 'READY',
-        targets: [],
-        references: [],
-        referenceTruncated: false,
-        paths: [],
-        truncated: false
-      }
-    })
-  );
-}
-
 test('Quick Open narrows duplicate filenames with space-separated terms and clears stale results on input changes', async ({
   page
 }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
-  await mockEmptyQuickOpenSymbols(page);
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) =>
     json(route, { files: { entries: [], nextCursor: null, truncated: false } })
   );
@@ -2324,7 +2280,6 @@ test('Ctrl+Shift+O opens Workspace files from fuzzy results', async ({ page }) =
     .route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
       json(route, { preparation: { state: 'READY' } })
     );
-  await mockEmptyQuickOpenSymbols(page);
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) =>
     json(route, { files: { entries: [], nextCursor: null, truncated: false } })
   );

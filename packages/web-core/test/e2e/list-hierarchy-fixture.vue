@@ -197,16 +197,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       workspace-id="workspace"
       session-group="MAIN"
       :files-ready="false"
-      :symbols-ready="false"
       :nodes="[]"
       :sessions="quickSessions"
       :session-title="(session) => session.id"
-      :open-session="
-        async (id) => {
-          opened = id;
+      @select="
+        (entry) => {
+          if (entry.kind === 'SESSION') opened = entry.sessionId;
         }
       "
-      :open-workspace="async () => false"
       :workspace-tabs="[]"
       @close="open = false"
     />

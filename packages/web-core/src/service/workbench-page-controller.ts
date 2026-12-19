@@ -10,6 +10,8 @@
  * ordinary page disposal stays with each domain and preserves allowed refresh recovery.
  * Views consume explicit view contracts, not this factory's inferred return type.
  */
+import type { QuickOpenCandidate } from './quick-open-service.js';
+import { chatTab } from './workbench-tab-collection.js';
 import { dismissMarDialogs, getMarDialogLayer } from '@myagentroam/mar-ui/dialog';
 import { createWorkbenchWatchRecovery } from './workbench-watch-coordinator.js';
 import {
@@ -1570,7 +1572,7 @@ export function createWorkbenchPageController<
     runnerInteractionService.reset();
     composerReferenceService.cancelSearch();
     composerReferenceService.close();
-    closeQuickOpenFile();
+    closeQuickOpen();
     workspaceUploadService.clear();
     workspaceUploadService.bindStorage(unboundAccountStorage);
     drafts.clear();
@@ -1724,6 +1726,15 @@ export function createWorkbenchPageController<
       void watchCoordinator.current?.restartWorkspace(value.id);
   }
 
+  function showWorkSurface(surface: 'nodes' | 'conversations'): void {
+    const changed = view.value !== surface;
+    navigationService.selectView(surface, 'preserve-layout');
+    if (changed) void workbenchNotificationService.recover().catch(() => undefined);
+    closeMobileSidebar();
+    closeMobileWorkspaceSurface();
+    closeConversationMobileFiles();
+  }
+
   const strip = createWorkbenchTabs({
     view,
     collection: workspaceTabService.collection,
@@ -1736,18 +1747,11 @@ export function createWorkbenchPageController<
     closeWorkspaces: closeUnpinnedWorkspaceTabs,
     activateMostRecentTab,
     clearChat: clearConversation,
-    show: (surface) => {
-      const changed = view.value !== surface;
-      navigationService.selectView(surface, 'preserve-layout');
-      if (changed) void workbenchNotificationService.recover().catch(() => undefined);
-      closeMobileSidebar();
-      closeMobileWorkspaceSurface();
-      closeConversationMobileFiles();
-    }
+    show: showWorkSurface
   });
   const {
-    closeQuickOpenFile,
-    quickOpenFileVisible,
+    closeQuickOpen,
+    quickOpenVisible,
     workspaceShortcuts,
     openAgentWorkspaceFile,
     openQuickWorkspaceFile,
@@ -1758,6 +1762,12 @@ export function createWorkbenchPageController<
   } = createWorkbenchPageInteractionService({
     selectedSessionId,
     view,
+    canQuickOpen: () =>
+      adminLoaded.value &&
+      admin.value.authenticated &&
+      !adminAuthService.view.locked &&
+      !adminAuthService.view.signingOut &&
+      !standaloneFileMode.value,
     workspaceStartupReady: computed(() => workspaceStartupStatus.value === 'ready'),
     nodes,
     workspaceTabs: strip.tabs,
@@ -1805,6 +1815,29 @@ export function createWorkbenchPageController<
     notice,
     formatSessionTime
   });
+
+  // Quick Open owns the navigation intent; existing tab and pane owners perform selection.
+  async function openQuickTarget(
+    entry: QuickOpenCandidate,
+    external = false
+  ): Promise<boolean | void> {
+    if (entry.kind === 'CONVERSATION') {
+      strip.directory.value = 'conversations';
+      await strip.activate(chatTab(entry.nodeId, entry.id));
+      return;
+    }
+    if (entry.kind === 'FILE' && external) {
+      openQuickWorkspaceFile(entry.path, entry.line, entry.column, true);
+      return;
+    }
+    strip.directory.value = 'nodes';
+    if (entry.kind === 'WORKSPACE') {
+      return openQuickWorkspace(entry.nodeId, entry.workspaceId);
+    }
+    showWorkSurface('nodes');
+    if (entry.kind === 'SESSION') await openSessionFromList(entry.sessionId);
+    else openQuickWorkspaceFile(entry.path, entry.line, entry.column);
+  }
 
   async function openQuickWorkspace(nodeId: string, workspaceId: string): Promise<boolean> {
     const existing = workspaceTabs.value.find(
@@ -2789,16 +2822,15 @@ export function createWorkbenchPageController<
     interactions: proxyRefs({
       attachmentPreview,
       attachmentPreviewOpen,
-      closeQuickOpenFile,
+      closeQuickOpen,
       conversationImagePreview,
       conversationImagePreviewOpen,
       invalidateConversationFilePreview: () => imagePreviewOwner.value.invalidateFilePreview(),
       handleConversationImagePreviewError: (url: string) =>
         imagePreviewOwner.value.previewFailed(url),
-      openQuickWorkspaceFile,
-      openQuickWorkspace,
+      openQuickTarget,
       openAttachmentPreview,
-      quickOpenFileVisible
+      quickOpenVisible
     }),
     uploads: proxyRefs({
       cancelWorkspaceUpload,

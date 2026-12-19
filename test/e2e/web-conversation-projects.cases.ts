@@ -137,6 +137,106 @@ function gate() {
 test.describe('Conversation project directory', () => {
   test.use({ serviceWorkers: 'block' });
 
+  test('Global Quick Open lists recent conversations with no registered work nodes', async ({
+    page
+  }) => {
+    await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+    await page.route('**/api/nodes', (route) => json(route, { nodes: [] }));
+    const recent = conversationSummary('hosted', 'Meeting notes', null, 10);
+    await page.route('**/api/conversations?*', (route) =>
+      json(
+        route,
+        makeConversationDirectoryPage(
+          new URL(route.request().url()).searchParams.get('scope') === 'recent' ? [recent] : []
+        )
+      )
+    );
+    await page.goto('/console');
+    await page.getByRole('button', { name: '进入控制台' }).click();
+    await expect(page.getByRole('button', { name: '工作', exact: true })).toBeVisible();
+    await page.keyboard.press('Control+Shift+O');
+    const dialog = page.getByRole('dialog', { name: '快速打开' });
+    await expect(dialog.getByRole('option')).toContainText(recent.title);
+    await expect(dialog.getByRole('option')).toContainText('未归类');
+  });
+
+  test('Global Quick Open selects a visible conversation without changing the history filter', async ({
+    page
+  }) => {
+    await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+    const first = conversationSummary('one', 'First notes', null, 10);
+    const second = conversationSummary('two', 'Second notes', null, 9);
+    await page.route('**/api/conversation-projects?*', (route) =>
+      json(route, makeConversationProjectPage([]))
+    );
+    await page.route('**/api/conversations?*', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      return json(
+        route,
+        makeConversationDirectoryPage(
+          params.get('scope') === 'latest'
+            ? [first]
+            : [first, second].filter((item) => item.title.includes(params.get('query') ?? ''))
+        )
+      );
+    });
+    for (const item of [first, second]) {
+      await page.route(`**/api/conversations/node-1/${item.id}*`, (route) =>
+        json(route, { conversation: item, project: null })
+      );
+      await page.route(`**/api/nodes/node-1/conversations/${item.id}/watch*`, (route) =>
+        fulfillMockConversationWatch(
+          page,
+          route,
+          item.id,
+          makeConversationSnapshot(item, `session-${item.id}`)
+        )
+      );
+    }
+    await openConversationHistory(page, first.id);
+    const composer = page.getByRole('textbox', { name: '输入消息', exact: true });
+    await composer.fill('Keep this draft');
+    const filter = page.getByRole('textbox', { name: '搜索对话标题' });
+    await filter.fill('notes');
+    const row = page
+      .getByRole('region', { name: '对话历史列表' })
+      .getByRole('button', { name: second.title, exact: true });
+    await expect(row).toBeVisible();
+    await page.keyboard.press('Control+Shift+O');
+    const dialog = page.getByRole('dialog', { name: '快速打开' });
+    await dialog.getByRole('button', { name: '对话', exact: true }).click();
+    await dialog.getByRole('textbox').fill('Second');
+    await expect(dialog.getByRole('option')).toHaveCount(1);
+    await dialog.getByRole('textbox').press('Enter');
+    await expect(dialog).toBeHidden();
+    await expect(row).toHaveAttribute('aria-current', 'page');
+    await expect(row).toBeInViewport();
+    await expect(filter).toHaveValue('notes');
+    await expect.poll(() => new URL(page.url()).searchParams.get('conversation')).toBe(second.id);
+    await page.keyboard.press('Control+Shift+O');
+    await dialog.getByRole('button', { name: '工作区', exact: true }).click();
+    await dialog.getByRole('option').filter({ hasText: 'project' }).first().click();
+    await expect(page.locator('.workspace-tree')).toBeVisible();
+    await page.keyboard.press('Control+Shift+O');
+    await dialog.getByRole('textbox').fill('First');
+    await dialog.getByRole('option').filter({ hasText: 'First notes' }).click();
+    await expect(filter).toHaveValue('notes');
+    await expect(
+      page
+        .getByRole('region', { name: '对话历史列表' })
+        .getByRole('button', { name: first.title, exact: true })
+    ).toHaveAttribute('aria-current', 'page');
+    await expect(composer).toHaveValue('Keep this draft');
+    await filter.fill('First');
+    await expect(row).toHaveCount(0);
+    await page.keyboard.press('Control+Shift+O');
+    await dialog.getByRole('textbox').fill('Second');
+    await dialog.getByRole('option').filter({ hasText: second.title }).click();
+    await expect.poll(() => new URL(page.url()).searchParams.get('conversation')).toBe(second.id);
+    await expect(filter).toHaveValue('First');
+    await expect(row).toHaveCount(0);
+  });
+
   test('Conversation project creation keeps the group empty and binds a new chat only after its first message', async ({
     page
   }, testInfo) => {

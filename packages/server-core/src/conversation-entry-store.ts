@@ -56,8 +56,8 @@ export class ConversationEntryStore {
       conditions.push('project_id=?');
       values.push(filter.projectId!);
     }
-    const latest = filter.scope === 'latest';
-    if (latest && after) {
+    const byActivity = filter.scope === 'activity';
+    if (byActivity && after) {
       conditions.push('(last_activity_at,node_id,conversation_id) < (?,?,?)');
       values.push(after.sortAt, after.nodeId, after.conversationId);
     } else if (after !== undefined) {
@@ -85,7 +85,7 @@ export class ConversationEntryStore {
     const [rows] = await this.pool.execute<DirectoryRow[]>(
       `SELECT ${DIRECTORY_COLUMNS} FROM conversation_directory
        WHERE ${conditions.join(' AND ')}
-       ORDER BY ${latest ? 'last_activity_at DESC' : '(pinned_at IS NULL) ASC, (CASE WHEN pinned_at IS NULL THEN last_activity_at ELSE pinned_at END) DESC'},
+       ORDER BY ${byActivity ? 'last_activity_at DESC' : '(pinned_at IS NULL) ASC, (CASE WHEN pinned_at IS NULL THEN last_activity_at ELSE pinned_at END) DESC'},
          node_id DESC,conversation_id DESC
        LIMIT ?`,
       values

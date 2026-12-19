@@ -482,12 +482,9 @@ onBeforeUnmount(() => {
       :node-id="undefined"
       :workspace-id="undefined"
       :files-ready="false"
-      :symbols-ready="false"
       :nodes="[]"
       :sessions="[]"
       :session-title="(session) => session.id"
-      :open-session="async () => undefined"
-      :open-workspace="async () => false"
       :workspace-tabs="[]"
       @close="closeQuickOpen"
     />

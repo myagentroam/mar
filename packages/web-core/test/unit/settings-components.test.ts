@@ -259,9 +259,12 @@ describe('Shared personal settings components', () => {
       const shortcuts = await render('shortcuts');
       expect(shortcuts.html).toContain(commonMessages[locale].keyboardShortcuts.saveEditor);
       expect(shortcuts.html).toContain(commonMessages[locale].keyboardShortcuts.platformHint);
+      expect(shortcuts.html).toContain(
+        commonMessages[locale].keyboardShortcuts.quickOpenWorkspaceFile
+      );
       const groups = [
-        ['workspace', 9, 'openRecentSessions'],
-        ['files', 10, 'quickOpenWorkspaceFile'],
+        ['workspace', 12, 'openRecentSessions'],
+        ['files', 7, 'openCompanionPreview'],
         ['editing', 11, 'findInPreview'],
         ['composer', 10, 'saveQueuedMessage']
       ] as const;

@@ -1732,6 +1732,24 @@ watch(
   },
   { immediate: true }
 );
+// Reveal the selected row only when it enters the visible directory, not on activity updates.
+watch(
+  [
+    selectedConversationKey,
+    () => props.directoryOpen,
+    () =>
+      historySections.value.some((section) =>
+        section.items.some((item) => conversationKey(item) === selectedConversationKey.value)
+      )
+  ],
+  () => {
+    if (props.directoryOpen)
+      historyList.value
+        ?.querySelector<HTMLElement>('.conversation-history-row.selected')
+        ?.scrollIntoView({ block: 'nearest' });
+  },
+  { flush: 'post' }
+);
 watch(selectedConversationKey, toolReview.clear);
 watch(timelineTurns, (turns) => conversationImages.retain(turns), { immediate: true });
 const restoringEntry = ref<string>();

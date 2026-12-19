@@ -142,7 +142,7 @@ export const personalSettingsEnUS = {
     closeAllWorkspaceTabs:
       'Workspace: Close all unpinned tabs (not from Aside; also in Main Composer; other inputs, terminal, and dialogs excluded)',
     openMarkdownPreview: 'Markdown/HTML file preview: Open rendered preview in a separate window',
-    quickOpenWorkspaceFile: 'Workspace: Quick Open',
+    quickOpenWorkspaceFile: 'Global: Quick Open',
     openGitChanges: 'Workspace: Switch the Inspector to Git Changes',
     searchWorkspaceContent: 'Workspace: Search file contents',
     searchWorkspaceSessionHistory: 'Workspace: Search session history',
@@ -168,9 +168,8 @@ export const personalSettingsEnUS = {
     modelMenuGroup: 'Model menu: Switch between models and effort levels',
     openCompanionPreview: 'File tree or conversation file link: Open in a separate preview window',
     quickOpenNavigation:
-      'Quick Open: Choose and open a Workspace, Session, symbol, or file, or close the dialog',
-    quickOpenSeparatePreview:
-      'Quick Open: Open the selected symbol or file in a separate preview window',
+      'Quick Open: Choose and open a Workspace, Session, Conversation, or file, or close the dialog',
+    quickOpenSeparatePreview: 'Quick Open: Open the selected file in a separate preview window',
     fileTabNavigation: 'File tabs: Move between tabs or jump to the first or last tab',
     findMatchNavigation: 'Embedded find: Jump to the next or previous match',
     closeEmbeddedFind: 'Embedded find: Close the search bar',

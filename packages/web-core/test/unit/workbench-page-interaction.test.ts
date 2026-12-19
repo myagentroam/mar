@@ -18,8 +18,8 @@ function dispatch(
   return 'IGNORED';
 }
 
-function fixture() {
-  const view = ref<'nodes' | 'settings'>('nodes');
+function fixture(canQuickOpen = true) {
+  const view = ref<'nodes' | 'settings' | 'conversations'>('nodes');
   const workspaceTabs = ref<WorkspaceTab[]>([
     {
       id: 'node-1:workspace-1',
@@ -68,6 +68,7 @@ function fixture() {
   >;
   const service = createWorkbenchPageInteractionService({
     view,
+    canQuickOpen: () => canQuickOpen,
     workspaceStartupReady: ref(true),
     nodes,
     workspaceTabs,
@@ -106,7 +107,7 @@ function fixture() {
   return {
     service,
     nodes,
-    quickOpenFileVisible: service.quickOpenFileVisible,
+    quickOpenVisible: service.quickOpenVisible,
     view,
     workspaceTabs,
     activeWorkspaceTabId,
@@ -461,9 +462,9 @@ describe('Workbench page file interaction', () => {
         } as unknown as KeyboardEvent)
       ).toBe('IGNORED');
     }
-    f.service.openQuickOpenFile();
+    f.service.showQuickOpen();
     expect(dispatch(f.service, { key: 'Tab', ctrlKey: true } as KeyboardEvent)).toBe('IGNORED');
-    f.service.closeQuickOpenFile();
+    f.service.closeQuickOpen();
     f.activeWorkspaceTabId.value = undefined;
     expect(dispatch(f.service, { key: 'Tab', ctrlKey: true } as KeyboardEvent)).toBe('IGNORED');
     f.activeWorkspaceTabId.value = 'node-1:workspace-1';
@@ -665,7 +666,7 @@ describe('Workbench page file interaction', () => {
     f.view.value = 'settings';
     expect(dispatch(f.service, event)).toBe('IGNORED');
     f.view.value = 'nodes';
-    f.service.openQuickOpenFile();
+    f.service.showQuickOpen();
     expect(dispatch(f.service, event)).toBe('IGNORED');
     expect(f.openNewSessionComposer).not.toHaveBeenCalled();
   });
@@ -777,9 +778,9 @@ describe('Workbench page file interaction', () => {
         dispatch(f.service, { key: 'w', altKey: true, ...extra } as unknown as KeyboardEvent)
       ).toBe('IGNORED');
     }
-    f.service.openQuickOpenFile();
+    f.service.showQuickOpen();
     expect(dispatch(f.service, { key: 'w', altKey: true } as KeyboardEvent)).toBe('IGNORED');
-    f.service.closeQuickOpenFile();
+    f.service.closeQuickOpen();
     f.view.value = 'settings';
     expect(dispatch(f.service, { key: 'w', altKey: true } as KeyboardEvent)).toBe('IGNORED');
     f.view.value = 'nodes';
@@ -820,29 +821,34 @@ describe('Workbench page file interaction', () => {
     expect(f.closeUnpinnedWorkspaceTabs).not.toHaveBeenCalled();
   });
 
-  it('opens unified Quick Open without requiring a selected Workspace file capability', () => {
-    const f = fixture();
-    const event = {
-      key: 'o',
-      shiftKey: true,
-      ctrlKey: true,
-      metaKey: false,
-      isComposing: false
-    } as KeyboardEvent;
-    expect(dispatch(f.service, event)).toBe('HANDLED');
-    expect(f.quickOpenFileVisible.value).toBe(true);
-  });
+  it.each(['nodes', 'settings', 'conversations'] as const)(
+    'opens global Quick Open from %s without online nodes',
+    (view) => {
+      const f = fixture();
+      f.nodes.value = [];
+      f.view.value = view;
+      const event = {
+        key: 'o',
+        shiftKey: true,
+        ctrlKey: true,
+        metaKey: false,
+        isComposing: false
+      } as KeyboardEvent;
+      expect(dispatch(f.service, event)).toBe('HANDLED');
+      expect(f.quickOpenVisible.value).toBe(true);
+    }
+  );
 
   it('keeps Quick Open state isolated between workbench instances', () => {
     const first = fixture();
     const second = fixture();
-    first.service.openQuickOpenFile();
-    expect(first.quickOpenFileVisible.value).toBe(true);
-    expect(second.quickOpenFileVisible.value).toBe(false);
+    first.service.showQuickOpen();
+    expect(first.quickOpenVisible.value).toBe(true);
+    expect(second.quickOpenVisible.value).toBe(false);
   });
 
-  it('does not open Quick Open outside Work mode or without an available Node', () => {
-    const f = fixture();
+  it('does not open Quick Open while the account is gated', () => {
+    const f = fixture(false);
     const event = { key: 'o', shiftKey: true, ctrlKey: true, metaKey: false } as KeyboardEvent;
     f.view.value = 'settings';
     expect(dispatch(f.service, event)).toBe('IGNORED');

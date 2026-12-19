@@ -124,10 +124,8 @@ const requiredFileNavigationMessageKeys = [
   'generated.quickOpenDialog.all',
   'generated.quickOpenDialog.workspace',
   'generated.quickOpenDialog.session',
-  'generated.quickOpenDialog.symbol',
+  'generated.quickOpenDialog.conversation',
   'generated.quickOpenDialog.file',
-  'generated.quickOpenDialog.definition',
-  'generated.quickOpenDialog.reference',
   'generated.quickOpenDialog.enterANameOrPath',
   'generated.quickOpenDialog.searching',
   'generated.quickOpenDialog.noMatches',
@@ -163,27 +161,14 @@ describe('Quick Open candidate ranking', () => {
       stableIndex: 0
     },
     {
-      kind: 'SYMBOL',
-      source: 'REFERENCE',
-      key: 'symbol-reference',
+      kind: 'CONVERSATION',
+      key: 'conversation',
       nodeId: 'node-1',
-      workspaceId: 'workspace-1',
-      symbol: 'agent',
-      path: 'src/use-agent.ts',
-      line: 4,
-      column: 8,
-      stableIndex: 4
-    },
-    {
-      kind: 'SYMBOL',
-      source: 'DEFINITION',
-      key: 'symbol-definition',
-      nodeId: 'node-1',
-      workspaceId: 'workspace-1',
-      symbol: 'agent',
-      path: 'src/agent.ts',
-      line: 1,
-      stableIndex: 3
+      id: 'chat',
+      title: 'agent',
+      titleSource: 'CUSTOM',
+      project: 'Linux',
+      stableIndex: 0
     },
     {
       kind: 'SESSION',
@@ -226,26 +211,25 @@ describe('Quick Open candidate ranking', () => {
     expect(quickOpenScore(['agent'], 'missing')).toBeUndefined();
   });
 
-  it('uses Workspace, Session, File, Symbol priority for tied scores', () => {
+  it('uses current mode priority for tied scores', () => {
     expect(sortQuickOpenCandidates(candidates, '').map((entry) => entry.key)).toEqual([
       'open-workspace',
       'closed-workspace',
       'session',
       'file',
-      'symbol-definition',
-      'symbol-reference'
+      'conversation'
     ]);
   });
 
+  it('prioritizes conversations only on ties in conversation mode', () => {
+    expect(sortQuickOpenCandidates(candidates, '', '', true)[0]?.key).toBe('conversation');
+  });
   it('uses relevance before result type priority', () => {
     expect(sortQuickOpenCandidates(candidates, 'agent.ts').map((entry) => entry.key)).toEqual([
-      'file',
-      'symbol-definition',
-      'symbol-reference'
+      'file'
     ]);
     expect(sortQuickOpenCandidates(candidates, 'agent').map((entry) => entry.key)).toEqual([
-      'symbol-definition',
-      'symbol-reference',
+      'conversation',
       'closed-workspace',
       'session',
       'file'
@@ -328,12 +312,9 @@ describe('public file navigation components', () => {
         nodeId: 'node-1',
         workspaceId: 'workspace-1',
         filesReady: true,
-        symbolsReady: true,
         nodes: [],
         sessions: [],
         sessionTitle: () => 'Session',
-        openSession: vi.fn(async () => undefined),
-        openWorkspace: vi.fn(async () => true),
         workspaceTabs: []
       });
 

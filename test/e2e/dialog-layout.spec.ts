@@ -7,6 +7,11 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/web-core/src/view/settings/ResourceManagementPanel.vue
 // @test-covers packages/web-core/src/view/workspace/QuickOpenDialog.vue
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/conversations?*', (route) =>
+    route.fulfill({ json: { items: [], nextCursor: null } })
+  );
+});
 test.beforeAll(async () => {
   fixture = await startCustomThemeFixture('test/e2e/support/dialog-layout.html');
 });
@@ -615,12 +620,11 @@ for (const { width, theme, locale, messages } of [
     locale: 'zh-CN',
     messages: {
       title: '快速打开',
-      symbol: '符号',
+      conversation: '对话',
       all: '全部',
-      searching: '符号: 正在查找…',
-      empty: '未找到匹配的符号。',
+      searching: '对话: 正在查找…',
+      empty: '未找到匹配结果',
       files: '文件: 正在查找…',
-      limited: '符号: 符号索引已达到容量上限，导航结果可能不完整。',
       incomplete: '结果不完整，请缩小查询范围。'
     }
   },
@@ -630,13 +634,11 @@ for (const { width, theme, locale, messages } of [
     locale: 'en-US',
     messages: {
       title: 'Quick Open',
-      symbol: 'Symbol',
+      conversation: 'Conversation',
       all: 'All',
-      searching: 'Symbol: Searching…',
-      empty: 'No matching symbols found.',
+      searching: 'Conversation: Searching…',
+      empty: 'No matching results',
       files: 'File: Searching…',
-      limited:
-        'Symbol: The symbol index has reached its size limit. Navigation results may be incomplete.',
       incomplete: 'Results are incomplete. Refine your query.'
     }
   }
@@ -645,38 +647,39 @@ for (const { width, theme, locale, messages } of [
     page
   }, testInfo) => {
     await page.setViewportSize({ width, height: 720 });
-    const firstDefinition = Promise.withResolvers<void>();
     const readyQuery = Promise.withResolvers<void>();
     const allQuery = Promise.withResolvers<void>();
-    let state: 'BUILDING' | 'STALE' | 'READY' | 'FAILED' = 'BUILDING';
-    let includeTargets = true;
-    let truncated = false;
     await page.route('**/api/workspaces?*', (route) => route.fulfill({ json: { workspaces: [] } }));
     await page.route('**/files/search?*', (route) =>
       route.fulfill({ json: { files: { entries: [], indexState: 'BUILDING' } } })
     );
-    await page.route('**/symbols/definition?*', async (route) => {
-      await firstDefinition.promise;
-      if (state === 'READY') await readyQuery.promise;
+    await page.route('**/api/conversations?*', async (route) => {
+      const q = new URL(route.request().url()).searchParams.get('query');
+      if (q === 'foo') await readyQuery.promise;
+      if (q === 'all') await allQuery.promise;
       await route.fulfill({
         json: {
-          definition: {
-            state,
-            failureCode: state === 'FAILED' ? 'SYMBOL_INDEX_LIMIT_EXCEEDED' : undefined,
-            targets:
-              state === 'BUILDING' || !includeTargets
-                ? []
-                : [
-                    { path: 'src/foo.ts', line: 2, preview: 'export function foo() {' },
-                    { path: 'src/tools/foo.ts', line: 14, preview: 'export const foo = () => {' },
-                    { path: 'src/widgets/foo.ts', line: 28, preview: 'function foo() {' }
-                  ],
-            references:
-              state === 'READY' && includeTargets
-                ? [{ path: 'src/import.py', line: 9, column: 8, preview: 'import foo' }]
-                : [],
-            truncated
-          }
+          items:
+            q === 'none'
+              ? []
+              : [
+                  {
+                    id: 'chat',
+                    nodeId: 'host',
+                    templateId: 'template',
+                    templateName: 'Assistant',
+                    title: q ? q + ' notes' : 'New conversation',
+                    titleSource: q ? 'CUSTOM' : 'DEFAULT',
+                    pinnedAt: null,
+                    projectId: 'project',
+                    directoryVersion: 1,
+                    createdAt: 1,
+                    lastActivityAt: 1,
+                    updatedAt: 1
+                  }
+                ],
+          projects: [{ id: 'project', name: 'Planning', pinnedAt: null, createdAt: 1 }],
+          nextCursor: q === 'partial' ? 'next' : null
         }
       });
     });
@@ -690,19 +693,18 @@ for (const { width, theme, locale, messages } of [
       const input = dialog.getByRole('textbox');
       const status = dialog.getByRole('status');
       const empty = dialog.getByText(messages.empty, { exact: true });
-      await dialog.getByRole('button', { name: messages.symbol, exact: true }).click();
+      await dialog.getByRole('button', { name: messages.conversation, exact: true }).click();
       await expect(empty).toHaveCount(0);
+      await expect(dialog.getByRole('option')).toContainText(
+        locale === 'zh-CN' ? '新建对话' : 'New conversation'
+      );
       await input.fill('foo');
       await expect(status).toHaveCount(1);
       await expect(status).toHaveText(messages.searching);
       await panel.screenshot({ path: testInfo.outputPath('quick-open-searching.png') });
 
-      firstDefinition.resolve();
-      await expect(status).toHaveText(messages.searching);
-      await expect(dialog.getByRole('option')).toHaveCount(0);
-
-      state = 'STALE';
-      const result = dialog.getByRole('option').filter({ hasText: 'src/foo.ts:2' });
+      readyQuery.resolve();
+      const result = dialog.getByRole('option').filter({ hasText: 'Planning' });
       await expect(result.getByRole('button')).toBeEnabled();
       await expect(status).toBeEmpty();
       await expect(status.getByText(messages.incomplete, { exact: true })).toHaveCount(0);
@@ -713,52 +715,31 @@ for (const { width, theme, locale, messages } of [
       };
       await panel.screenshot({ path: testInfo.outputPath('quick-open-available.png') });
 
-      truncated = true;
+      await input.fill('partial');
       const limit = status.getByText(messages.incomplete, { exact: false });
       await expect(limit).toBeVisible();
       await expect(status.getByText(messages.searching, { exact: true })).toHaveCount(0);
       await expect.poll(() => gap(dialog.getByRole('listbox'), status)).toBeGreaterThanOrEqual(6);
 
-      includeTargets = false;
-      await expect(dialog.getByRole('option')).toHaveCount(0);
-      await expect(status).toHaveText(messages.searching);
-      await expect(empty).toHaveCount(0);
-
-      state = 'READY';
-      truncated = false;
-      readyQuery.resolve();
+      await input.fill('none');
       await expect(empty).toBeVisible();
       await expect(status).toHaveText(messages.empty);
-
-      includeTargets = true;
-      await page.route('**/symbols/definition?*', async (route) => {
-        await allQuery.promise;
-        await route.fallback();
-      });
+      await input.fill('all');
       await dialog.getByRole('button', { name: messages.all, exact: true }).click();
       const file = status.getByText(messages.files, { exact: true });
-      const symbol = status.getByText(messages.searching, { exact: true });
+      const conversation = status.getByText(messages.searching, { exact: true });
       await expect(file).toBeVisible();
-      await expect(symbol).toBeVisible();
-      await expect.poll(() => gap(file, symbol)).toBeLessThanOrEqual(6);
+      await expect(conversation).toBeVisible();
+      await expect.poll(() => gap(file, conversation)).toBeLessThanOrEqual(6);
       await panel.screenshot({ path: testInfo.outputPath('quick-open-all-sources.png') });
 
       allQuery.resolve();
-      await expect(symbol).toHaveCount(0);
+      await expect(conversation).toHaveCount(0);
       await expect(file).toBeVisible();
       await expect(result).toBeVisible();
-      await expect(
-        dialog.getByRole('option').filter({ hasText: 'src/import.py:9:8' })
-      ).toBeVisible();
-
-      state = 'FAILED';
-      truncated = true;
-      await dialog.getByRole('button', { name: messages.symbol, exact: true }).click();
-      await expect(status).toHaveText(messages.limited);
-      await expect(result.getByRole('button')).toBeEnabled();
+      await expect(result).toContainText('all notes');
       await expectBounded(dialog);
     } finally {
-      firstDefinition.resolve();
       readyQuery.resolve();
       allQuery.resolve();
     }
@@ -809,8 +790,8 @@ test('Quick Open All reports unavailable sources instead of a false empty result
   const input = dialog.getByRole('textbox');
   const status = dialog.getByRole('status');
 
-  await input.fill('missingSymbol');
-  await expect(status.getByText('Unavailable for the current Workspace or Node.')).toHaveCount(2);
+  await input.fill('missing');
+  await expect(status.getByText('Unavailable for the current Workspace or Node.')).toHaveCount(1);
   await expect(status).not.toContainText('No matching results');
 
   await input.fill('src/missing.ts');
@@ -916,6 +897,9 @@ test('Quick Open keeps keyboard results visible when failed-source details expan
   for (let i = 0; i < 35; i++) await input.press('ArrowDown');
   await expect(dialog.locator('li[aria-selected="true"]')).toBeInViewport();
   await expect(input).toBeInViewport();
+  await input.fill('Skill');
+  await expect(dialog.locator('li[aria-selected="true"]')).toContainText('Skill 1');
+  await expect(dialog.locator('li[aria-selected="true"]')).toBeInViewport();
   const retry = notices.getByRole('button', { name: 'Retry', exact: true });
   await retry.scrollIntoViewIfNeeded();
   await expect(retry).toHaveClass(/mar-ui-button--inline/);

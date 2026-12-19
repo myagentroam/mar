@@ -1902,7 +1902,7 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'settingsContent.theFollowingShortcutsAreAvailableInThe':
     personalSettingsEnUS.generated.settingsContent.theFollowingShortcutsAreAvailableInThe,
   'settingsContent.quickOpenFilesInTheCurrentWorkspace':
-    'Quick Open Workspaces, Sessions, Symbols, or Files',
+    'Quick Open Workspaces, Sessions, Conversations, or Files',
   'settingsContent.switchTheInspectorToGitChanges': 'Switch the Inspector to Git Changes',
   'settingsContent.searchFileContentsInTheCurrentWorkspace':
     'Search File Contents in the Current Workspace',

@@ -1,17 +1,16 @@
 import { reactive, ref, shallowRef } from 'vue';
-import { isNavigationSymbol } from '@myagentroam/code-navigation';
 import {
   QUICK_OPEN_SESSION_QUERY_LIMIT,
   quickOpenScorer,
   quickOpenSessionResultSchema,
+  type ConversationSummary,
   type SessionGroup,
-  workspaceSymbolDefinitionSchema,
-  type WorkspaceFileList,
-  type WorkspaceSymbolDefinition
+  conversationDirectoryPageSchema,
+  type WorkspaceFileList
 } from '@myagentroam/protocol';
-import type { NodeSummary, Workspace, WorkspaceTab } from '../model/workbench.js';
+import type { NodeSummary, Workspace, WorkspaceTab, WorkspaceTarget } from '../model/workbench.js';
 import type { ScopedHttpService } from './scoped-http-service.js';
-import { ApiError, apiErrorFromResponse } from '../util/api-error.js';
+import { ApiError } from '../util/api-error.js';
 import { workspaceFileTarget } from '../util/file-preview.js';
 
 export interface QuickOpenWorkspaceCandidate {
@@ -39,17 +38,13 @@ export interface QuickOpenFileCandidate {
   readonly stableIndex: number;
 }
 
-export interface QuickOpenSymbolCandidate {
-  readonly kind: 'SYMBOL';
-  readonly source: 'DEFINITION' | 'REFERENCE';
+export interface QuickOpenConversationCandidate extends Pick<
+  ConversationSummary,
+  'id' | 'nodeId' | 'title' | 'titleSource'
+> {
+  readonly kind: 'CONVERSATION';
   readonly key: string;
-  readonly nodeId: string;
-  readonly workspaceId: string;
-  readonly symbol: string;
-  readonly path: string;
-  readonly line: number;
-  readonly column?: number;
-  readonly detail?: string | undefined;
+  readonly project: string | undefined;
   readonly stableIndex: number;
 }
 
@@ -66,7 +61,7 @@ export interface QuickOpenSessionCandidate {
 export type QuickOpenCandidate =
   | QuickOpenWorkspaceCandidate
   | QuickOpenFileCandidate
-  | QuickOpenSymbolCandidate
+  | QuickOpenConversationCandidate
   | QuickOpenSessionCandidate;
 
 export function quickOpenScore(values: readonly string[], query: string): number | undefined {
@@ -78,22 +73,23 @@ function candidateScore(
   score: ReturnType<typeof quickOpenScorer>
 ): number | undefined {
   if (candidate.kind === 'WORKSPACE') return score([candidate.workspaceLabel]);
-  if (candidate.kind === 'SYMBOL') return score([candidate.symbol, candidate.path]);
+  if (candidate.kind === 'CONVERSATION') return score([candidate.title]);
   if (candidate.kind === 'SESSION') return candidate.score ?? score([candidate.title]);
   return candidate.score ?? score([candidate.name, candidate.path]);
 }
 
-function typeRank(candidate: QuickOpenCandidate): number {
+function typeRank(candidate: QuickOpenCandidate, conversationFirst: boolean): number {
+  if (candidate.kind === 'CONVERSATION') return conversationFirst ? -1 : 3;
   if (candidate.kind === 'WORKSPACE') return 0;
   if (candidate.kind === 'SESSION') return 1;
-  if (candidate.kind === 'FILE') return 2;
-  return 3;
+  return 2;
 }
 
 export function sortQuickOpenCandidates(
   candidates: readonly QuickOpenCandidate[],
   query: string,
-  fileQuery = query
+  fileQuery = query,
+  conversationFirst = false
 ): QuickOpenCandidate[] {
   const match = quickOpenScorer(query);
   const matchFile = fileQuery === query ? match : quickOpenScorer(fileQuery);
@@ -105,7 +101,8 @@ export function sortQuickOpenCandidates(
     })
     .sort((left, right) => {
       if (left.score !== right.score) return right.score - left.score;
-      const rank = typeRank(left.candidate) - typeRank(right.candidate);
+      const rank =
+        typeRank(left.candidate, conversationFirst) - typeRank(right.candidate, conversationFirst);
       if (rank !== 0) return rank;
       if (left.candidate.kind === 'WORKSPACE' && right.candidate.kind === 'WORKSPACE') {
         const openRank =
@@ -113,12 +110,6 @@ export function sortQuickOpenCandidates(
           (right.candidate.openTabIndex ?? Number.MAX_SAFE_INTEGER);
         if (openRank !== 0) return openRank;
       }
-      if (
-        left.candidate.kind === 'SYMBOL' &&
-        right.candidate.kind === 'SYMBOL' &&
-        left.candidate.source !== right.candidate.source
-      )
-        return left.candidate.source === 'DEFINITION' ? -1 : 1;
       return left.candidate.stableIndex - right.candidate.stableIndex;
     })
     .map(({ candidate }) => candidate);
@@ -133,9 +124,9 @@ export function openWorkspaceTabIndex(
   return index < 0 ? undefined : index;
 }
 
-export type QuickOpenTab = 'ALL' | 'WORKSPACE' | 'SESSION' | 'SYMBOL' | 'FILE';
+export type QuickOpenTab = 'ALL' | QuickOpenCandidate['kind'];
 export type QuickOpenQueryPhase =
-  'IDLE' | 'SEARCHING' | 'READY' | 'FAILED' | 'UNAVAILABLE' | 'LIMITED' | 'TIMED_OUT' | 'INVALID';
+  'IDLE' | 'SEARCHING' | 'READY' | 'FAILED' | 'UNAVAILABLE' | 'TIMED_OUT';
 export interface QuickOpenSourceStatus {
   phase: QuickOpenQueryPhase;
   error: unknown;
@@ -154,7 +145,6 @@ interface QuickOpenQueryOptions {
   readonly nodeId: () => string | undefined;
   readonly workspaceId: () => string | undefined;
   readonly filesReady: () => boolean;
-  readonly symbolsReady: () => boolean;
   readonly nodes: () => readonly NodeSummary[];
   readonly workspaceTabs: () => readonly WorkspaceTab[];
   readonly origin: () => string;
@@ -165,8 +155,8 @@ interface QuickOpenQueryOptions {
 interface QueryScope {
   readonly sessionSearch: SessionSearch | undefined;
   readonly controller: AbortController;
-  readonly nodeId: string;
-  readonly workspaceId: string;
+  readonly nodeId: string | undefined;
+  readonly workspaceId: string | undefined;
   readonly query: string;
   readonly tab: QuickOpenTab;
   deadline?: ReturnType<typeof setTimeout>;
@@ -183,14 +173,14 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
   const sessions = shallowRef<QuickOpenSessionCandidate[]>();
   const workspaces = shallowRef<QuickOpenWorkspaceCandidate[]>([]);
   const files = shallowRef<QuickOpenFileCandidate[]>([]);
-  const symbols = shallowRef<QuickOpenSymbolCandidate[]>([]);
+  const conversations = shallowRef<QuickOpenConversationCandidate[]>([]);
   const fileCursor = ref<string | null>(null);
   const status = () =>
     reactive<QuickOpenSourceStatus>({ phase: 'IDLE', error: undefined, truncated: false });
   const workspaceStatus = status();
   const fileStatus = status();
   const sessionStatus = status();
-  const symbolStatus = status();
+  const conversationStatus = status();
   let debounce: ReturnType<typeof setTimeout> | undefined;
   let scope: QueryScope | undefined;
   let workspaceController: AbortController | undefined;
@@ -254,12 +244,14 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     if (workspaceDeadline !== undefined) clearTimeout(workspaceDeadline);
     workspaceDeadline = undefined;
     if (preserveStatus) return;
-    [workspaceStatus, sessionStatus, fileStatus, symbolStatus].forEach((source) => reset(source));
+    [workspaceStatus, sessionStatus, fileStatus, conversationStatus].forEach((source) =>
+      reset(source)
+    );
   }
 
   function timedOut(value: QueryScope): void {
     if (!current(value)) return;
-    for (const source of [sessionStatus, fileStatus, symbolStatus]) {
+    for (const source of [sessionStatus, fileStatus, conversationStatus]) {
       if (source.phase === 'SEARCHING') source.phase = 'TIMED_OUT';
     }
     value.controller.abort();
@@ -289,30 +281,36 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       sameSessionSearch(scope.sessionSearch, sessionSearch) &&
       scope.tab === tab;
     cancelQuery();
-    const hasTarget = nodeId !== undefined && workspaceId !== undefined;
-    const active = !disposed && options.canSearch() && query !== '';
-    const validSymbol = isNavigationSymbol('.', query);
-    const wantsFile = tab === 'FILE' || (tab === 'ALL' && hasTarget);
-    const wantsSymbol = tab === 'SYMBOL' || (tab === 'ALL' && hasTarget && validSymbol);
+    const target =
+      nodeId !== undefined && workspaceId !== undefined ? { nodeId, workspaceId } : undefined;
+    const available = !disposed && options.canSearch();
+    const active = available && query !== '';
+    const wantsConversation = available && (tab === 'CONVERSATION' || tab === 'ALL');
+    const searchConversation = wantsConversation && query.length <= 256;
+    const wantsFile = tab === 'FILE' || (tab === 'ALL' && target !== undefined);
     const wantsSession =
-      active && hasTarget && sessionSearch !== undefined && (tab === 'ALL' || tab === 'SESSION');
+      active &&
+      target !== undefined &&
+      sessionSearch !== undefined &&
+      (tab === 'ALL' || tab === 'SESSION');
     const searchSession = wantsSession && query.length <= QUICK_OPEN_SESSION_QUERY_LIMIT;
-    const searchFile = active && wantsFile && hasTarget && options.filesReady();
-    const searchSymbol =
-      active && wantsSymbol && hasTarget && validSymbol && options.symbolsReady();
+    const searchFile = active && wantsFile && target !== undefined && options.filesReady();
     // A same-scope retry keeps the snapshot and its limits, not a disabled source.
     if (!retain || !searchFile) {
       files.value = [];
       fileCursor.value = null;
     }
-    if (!retain || !searchSymbol) {
-      symbols.value = [];
-    }
+    if (!retain || !searchConversation) conversations.value = [];
     if (!retain || !searchSession) sessions.value = undefined;
     reset(sessionStatus, retain && searchSession);
     reset(fileStatus, retain && searchFile);
-    reset(symbolStatus, retain && searchSymbol);
-    if (!active) return;
+    reset(conversationStatus, retain && searchConversation);
+    if (!available) return;
+    if (searchConversation) conversationStatus.phase = 'SEARCHING';
+    else if (wantsConversation) {
+      conversationStatus.phase = 'READY';
+      conversationStatus.truncated = true;
+    }
     // In All, only an applicable source can block a confirmed empty result.
     if (searchSession) sessionStatus.phase = 'SEARCHING';
     else if (wantsSession) {
@@ -320,10 +318,8 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       sessionStatus.phase = 'READY';
       sessionStatus.truncated = true;
     }
-    if (wantsFile) fileStatus.phase = searchFile ? 'SEARCHING' : 'UNAVAILABLE';
-    if (wantsSymbol)
-      symbolStatus.phase = searchSymbol ? 'SEARCHING' : validSymbol ? 'UNAVAILABLE' : 'INVALID';
-    if (!hasTarget || (!searchSession && !searchFile && !searchSymbol)) return;
+    if (active && wantsFile) fileStatus.phase = searchFile ? 'SEARCHING' : 'UNAVAILABLE';
+    if (!searchSession && !searchFile && !searchConversation) return;
     // Own the replacement scope throughout debounce so another retry can retain the same snapshot.
     const value: QueryScope = {
       controller: new AbortController(),
@@ -339,16 +335,60 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       debounce = undefined;
       if (!current(value)) return;
       value.deadline = setTimeout(() => timedOut(value), options.deadlineMs ?? 30_000);
-      if (searchFile) void run(value, () => searchFiles(value));
-      if (searchSymbol) void run(value, () => searchSymbols(value));
-      if (searchSession) void run(value, () => searchSessions(value, sessionSearch));
+      if (searchFile) void run(value, () => searchFiles(value, target));
+      if (searchConversation) void run(value, () => searchConversations(value));
+      if (searchSession) void run(value, () => searchSessions(value, sessionSearch, target));
     }, 120);
   }
 
-  async function searchSessions(value: QueryScope, source: SessionSearch): Promise<void> {
+  // A bounded directory read never changes sidebar filters, expansion or paging.
+  async function searchConversations(value: QueryScope): Promise<void> {
+    const params = new URLSearchParams({ limit: '20' });
+    if (value.query) params.set('query', value.query);
+    else params.set('scope', 'recent');
+    try {
+      const result = await options.http.request<unknown>(`/api/conversations?${params}`, {
+        signal: value.controller.signal
+      });
+      if (!current(value)) return;
+      const parsed = conversationDirectoryPageSchema.safeParse(result);
+      if (!parsed.success)
+        throw new ApiError(
+          'SERVER_RESPONSE_INVALID',
+          'The Server returned an invalid conversation directory.'
+        );
+      const { items, projects, nextCursor } = parsed.data;
+      const labels = new Map(projects?.map((project) => [project.id, project.name]));
+      conversations.value = items.map(
+        ({ id, nodeId, title, titleSource, projectId }, stableIndex) => ({
+          kind: 'CONVERSATION',
+          key: `conversation\0${nodeId}\0${id}`,
+          id,
+          nodeId,
+          title,
+          titleSource,
+          project: projectId === null ? undefined : labels.get(projectId),
+          stableIndex
+        })
+      );
+      conversationStatus.phase = 'READY';
+      conversationStatus.truncated = nextCursor !== null && value.query !== '';
+    } catch (error) {
+      if (current(value)) {
+        conversationStatus.phase = 'FAILED';
+        conversationStatus.error = error;
+      }
+    }
+  }
+
+  async function searchSessions(
+    value: QueryScope,
+    source: SessionSearch,
+    { nodeId, workspaceId }: WorkspaceTarget
+  ): Promise<void> {
     const parameters = new URLSearchParams({
-      nodeId: value.nodeId,
-      workspaceId: value.workspaceId,
+      nodeId,
+      workspaceId,
       query: value.query,
       view: 'quick-open',
       untitled: source.untitled
@@ -393,17 +433,20 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     }
   }
 
-  async function searchFiles(value: QueryScope): Promise<void> {
+  async function searchFiles(
+    value: QueryScope,
+    { nodeId, workspaceId }: WorkspaceTarget
+  ): Promise<void> {
     const location = workspaceFileTarget(value.query, undefined, options.origin());
     const parameters = new URLSearchParams({
-      nodeId: value.nodeId,
+      nodeId,
       q: location?.path ?? value.query
     });
     parameters.set('waitForIndex', 'false');
     try {
       for (let attempt = 0; current(value); attempt += 1) {
         const result = await options.http.request<{ files: FileSearchResult }>(
-          `/api/workspaces/${encodeURIComponent(value.workspaceId)}/files/search?${parameters}`,
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/files/search?${parameters}`,
           { signal: value.controller.signal }
         );
         if (!current(value)) return;
@@ -414,7 +457,7 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
           );
         if (result.files.indexState === 'BUILDING') {
           // BUILDING only acknowledges the shared scan. Avoid adding up to two
-          // seconds after it finishes; symbol retries also revalidate hits.
+          // seconds after it finishes.
           if (!(await pause(value, attempt === 0 ? 250 : 500))) return;
           continue;
         }
@@ -423,9 +466,9 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
             ? [
                 {
                   kind: 'FILE' as const,
-                  key: `file\0${value.nodeId}\0${value.workspaceId}\0${entry.path}`,
-                  nodeId: value.nodeId,
-                  workspaceId: value.workspaceId,
+                  key: `file\0${nodeId}\0${workspaceId}\0${entry.path}`,
+                  nodeId,
+                  workspaceId,
                   path: entry.path,
                   name: entry.name,
                   ...(entry.score === undefined ? {} : { score: entry.score }),
@@ -449,110 +492,6 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     }
   }
 
-  function definitionCandidates(
-    value: QueryScope,
-    result: WorkspaceSymbolDefinition
-  ): QuickOpenSymbolCandidate[] {
-    return result.targets.map((target, index) => ({
-      kind: 'SYMBOL',
-      source: 'DEFINITION',
-      key: `symbol\0definition\0${target.path}\0${target.line}\0${value.query}`,
-      nodeId: value.nodeId,
-      workspaceId: value.workspaceId,
-      symbol: value.query,
-      path: target.path,
-      line: target.line,
-      detail: [target.kind, target.scope].filter(Boolean).join(' · ') || target.preview,
-      stableIndex: index
-    }));
-  }
-
-  function applySymbols(value: QueryScope, result: WorkspaceSymbolDefinition): void {
-    const definitions = definitionCandidates(value, result);
-    symbolStatus.truncated = result.truncated || result.referenceTruncated;
-    symbols.value = [
-      ...definitions,
-      ...result.references.map((reference, index): QuickOpenSymbolCandidate => ({
-        kind: 'SYMBOL',
-        source: 'REFERENCE',
-        key: `symbol\0reference\0${reference.path}\0${reference.line}\0${reference.column}\0${value.query}`,
-        nodeId: value.nodeId,
-        workspaceId: value.workspaceId,
-        symbol: value.query,
-        path: reference.path,
-        line: reference.line,
-        column: reference.column,
-        detail: reference.preview,
-        stableIndex: definitions.length + index
-      }))
-    ];
-  }
-
-  function definitionFailure(
-    source: QuickOpenSourceStatus,
-    result: WorkspaceSymbolDefinition
-  ): boolean {
-    if (result.state === 'UNAVAILABLE') {
-      source.phase = 'UNAVAILABLE';
-      return true;
-    }
-    if (result.state !== 'FAILED') return false;
-    if (result.failureCode === 'SYMBOL_INDEX_LIMIT_EXCEEDED') {
-      source.phase = 'LIMITED';
-      return true;
-    }
-    source.phase = 'FAILED';
-    source.error = apiErrorFromResponse(
-      { error: result.failureCode ?? 'SYMBOL_INDEX_BUILD_FAILED' },
-      503
-    );
-    return true;
-  }
-
-  async function requestDefinition(value: QueryScope): Promise<WorkspaceSymbolDefinition> {
-    const parameters = new URLSearchParams({
-      nodeId: value.nodeId,
-      path: '.',
-      symbol: value.query,
-      references: 'indexed'
-    });
-    const result = await options.http.request<{ definition: unknown }>(
-      `/api/workspaces/${encodeURIComponent(value.workspaceId)}/symbols/definition?${parameters}`,
-      { signal: value.controller.signal }
-    );
-    const parsed = workspaceSymbolDefinitionSchema.safeParse(result?.definition);
-    if (!parsed.success)
-      throw new ApiError('NODE_RESPONSE_INVALID', 'The Node returned an invalid symbol result.');
-    return parsed.data;
-  }
-
-  async function searchSymbols(value: QueryScope): Promise<void> {
-    try {
-      for (let attempt = 0; current(value); attempt += 1) {
-        const result = await requestDefinition(value);
-        if (!current(value)) return;
-        if (definitionFailure(symbolStatus, result)) {
-          // Only a revalidated partial generation replaces the current candidates.
-          if (result.failureCode === 'SYMBOL_INDEX_LIMIT_EXCEEDED' && result.truncated)
-            applySymbols(value, result);
-          return;
-        }
-        // One snapshot supplies both kinds; only a verified snapshot can withdraw hits.
-        if (result.state !== 'BUILDING') applySymbols(value, result);
-        if (result.state === 'READY') {
-          symbolStatus.phase = 'READY';
-          return;
-        }
-        if (!(await pause(value, Math.min(250 * 2 ** attempt, 2_000)))) return;
-      }
-    } catch (error) {
-      if (current(value)) {
-        symbolStatus.phase = 'FAILED';
-        symbolStatus.error = error;
-      }
-    }
-  }
-
   function workspaceCandidate(
     node: NodeSummary,
     workspace: Pick<Workspace, 'id' | 'displayName' | 'path'>,
@@ -572,13 +511,18 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     };
   }
 
+  function workspaceNodes() {
+    return options.nodes().filter((node) => node.connected && !node.disabled);
+  }
+
   async function loadWorkspaces(): Promise<void> {
     workspaceController?.abort();
     if (workspaceDeadline !== undefined) clearTimeout(workspaceDeadline);
     if (disposed || !options.canSearch()) return;
     reset(workspaceStatus);
-    const nodes = options.nodes().filter((node) => node.connected && !node.disabled);
+    const nodes = workspaceNodes();
     const nodesById = new Map(nodes.map((node) => [node.id, node]));
+    for (const id of workspaceCache.keys()) if (!nodesById.has(id)) workspaceCache.delete(id);
     const candidates = new Map<string, QuickOpenWorkspaceCandidate>();
     options.workspaceTabs().forEach((tab, index) => {
       const node = nodesById.get(tab.nodeId);
@@ -677,12 +621,16 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     sessions,
     sessionStatus,
     files,
-    symbols,
+    conversations,
     fileCursor,
     workspaceStatus,
     fileStatus,
-    symbolStatus,
+    conversationStatus,
     scheduleSearch,
+    workspaceNodeKey: () =>
+      workspaceNodes()
+        .map((node) => node.id)
+        .join('\0'),
     loadWorkspaces,
     cancel,
     dispose

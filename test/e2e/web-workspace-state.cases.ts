@@ -384,6 +384,33 @@ async function chooseNetworkSession(
   await expect(dialog).toHaveCount(0);
 }
 
+function setNodeConnection(page: Page, online: boolean) {
+  return page.evaluate((value) => {
+    (
+      window as unknown as {
+        __consoleMockWorkbenchWebSocket: {
+          emitNodeConnection(id: string, online: boolean): void;
+        };
+      }
+    ).__consoleMockWorkbenchWebSocket.emitNodeConnection('node-1', value);
+  }, online);
+}
+
+test('Quick Open refreshes workspaces on disconnect and reconnect without reopening', async ({
+  page
+}) => {
+  await prepareNetwork(page);
+  await page.keyboard.press('Control+Shift+O');
+  const dialog = page.getByRole('dialog', { name: '快速打开' });
+  await dialog.getByRole('button', { name: '工作区', exact: true }).click();
+  const project = dialog.getByRole('option').filter({ hasText: 'project' });
+  await expect(project).toBeVisible();
+  await setNodeConnection(page, false);
+  await expect(project).toHaveCount(0);
+  await setNodeConnection(page, true);
+  await expect(project).toBeVisible();
+});
+
 test('Offline Workspace retains the open session and draft until the Node returns', async ({
   page
 }, testInfo) => {
@@ -392,16 +419,7 @@ test('Offline Workspace retains the open session and draft until the Node return
   const main = page.locator('.workspace-grid > .conversation-panel');
   const input = main.locator('.composer-input');
   const status = main.locator('.composer-working');
-  const connect = (online: boolean) =>
-    page.evaluate((value) => {
-      (
-        window as unknown as {
-          __consoleMockWorkbenchWebSocket: {
-            emitNodeConnection(id: string, online: boolean): void;
-          };
-        }
-      ).__consoleMockWorkbenchWebSocket.emitNodeConnection('node-1', value);
-    }, online);
+  const connect = (online: boolean) => setNodeConnection(page, online);
   const draft = '保留这段草稿 /plan';
   await input.fill(draft);
   await expect(main.locator('.command-picker').getByRole('option', { name: /plan/ })).toBeVisible();

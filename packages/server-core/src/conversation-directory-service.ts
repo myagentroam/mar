@@ -34,7 +34,8 @@ export type {
   ConversationProjectPatch
 } from './conversation-directory-store-common.js';
 
-export type ConversationDirectoryScope = 'project' | 'ungrouped' | 'latest';
+export const conversationDirectoryScopes = ['project', 'ungrouped', 'latest', 'recent'] as const;
+export type ConversationDirectoryScope = (typeof conversationDirectoryScopes)[number];
 
 export interface ConversationDirectoryInput {
   readonly limit: number;
@@ -228,6 +229,9 @@ export class ConversationDirectoryService {
       input.cursor === undefined
         ? undefined
         : this.requireDirectoryCursor(actor.userId, input, input.cursor);
+    // Both activity views ignore pins. The SQL order and cursor key must agree.
+    const orderScope =
+      input.scope === 'latest' || input.scope === 'recent' ? 'activity' : input.scope;
     let scanAfter = state?.after;
     let lastReturned: ConversationDirectoryCursorKey | undefined;
     const items: Conversation[] = [];
@@ -240,7 +244,7 @@ export class ConversationDirectoryService {
         actor.userId,
         {
           query: input.query,
-          ...(input.scope === undefined ? {} : { scope: input.scope }),
+          scope: orderScope,
           ...(input.projectId === undefined ? {} : { projectId: input.projectId })
         },
         scanAfter,
@@ -248,8 +252,7 @@ export class ConversationDirectoryService {
       );
       if (batch.length === 0) break;
       for (const item of batch) {
-        const key = directoryCursorKey(item);
-        scanAfter = scope === 'latest' ? { ...key, sortAt: item.lastActivityAt } : key;
+        scanAfter = directoryCursorKey(item, orderScope === 'activity');
         const authKey = `${item.nodeId}\0${item.templateId}`;
         let allowed = authorization.get(authKey);
         if (allowed === undefined) {
@@ -264,14 +267,14 @@ export class ConversationDirectoryService {
         if (scope === 'latest')
           return { items: [this.present(actor.userId, item)], nextCursor: null };
         items.push(item);
-        lastReturned = key;
+        lastReturned = scanAfter;
       }
       if (!hasMore && batch.length < DIRECTORY_SCAN_BATCH_SIZE) exhausted = true;
     }
 
     // Hydrate labels only for authorized hits, without walking the user's project pages.
     const projects =
-      input.query === undefined
+      input.query === undefined && scope !== 'recent'
         ? undefined
         : await this.projects.getProjects(actor.userId, [
             ...new Set(items.flatMap((item) => (item.projectId === null ? [] : [item.projectId])))
@@ -580,10 +583,13 @@ function projectCursorKey(project: ConversationProject): ConversationProjectCurs
   };
 }
 
-function directoryCursorKey(item: Conversation): ConversationDirectoryCursorKey {
+function directoryCursorKey(
+  item: Conversation,
+  byActivity: boolean
+): ConversationDirectoryCursorKey {
   return {
     pinned: item.pinnedAt !== null,
-    sortAt: item.pinnedAt ?? item.lastActivityAt,
+    sortAt: byActivity ? item.lastActivityAt : (item.pinnedAt ?? item.lastActivityAt),
     nodeId: item.nodeId,
     conversationId: item.id
   };
