@@ -59,6 +59,7 @@ describe('hosted conversation sandbox profile', () => {
       persistentHomeDirectory: '/var/sandbox-home',
       policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
       maxMemoryBytes: 1024 ** 3,
+      memoryLimitMode: 'BEST_EFFORT',
       networkMode: 'NONE',
       commands: expect.arrayContaining([
         expect.objectContaining({ name: 'rg' }),

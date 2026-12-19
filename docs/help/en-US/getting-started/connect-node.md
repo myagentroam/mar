@@ -5,7 +5,7 @@ lastUpdated: 2026-12-19
 
 # Connect Your First Node
 
-Use this guide for Docker Compose deployments or to add a separate work host. The Server alone doesn't run Workspace tasks. If you used [npm Quick Start](npm-quick-start.md), check for its local Node first. **Don't register the same Node twice.** To host conversations, [check the Linux sandbox and user services](../deployment/node-linux.md#conversation-hosting).
+Use this guide for Docker Compose deployments or to add a separate work host. The Server alone doesn't run Workspace tasks. If you used [npm Quick Start](npm-quick-start.md), check for its local Node first. **Don't register the same Node twice.** Hosting conversations requires Linux and Bubblewrap. To enforce memory limits, [check the Node’s user services](../deployment/node-linux.md#conversation-hosting).
 
 ## Prerequisites
 

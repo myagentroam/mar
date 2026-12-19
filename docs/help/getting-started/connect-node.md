@@ -7,7 +7,7 @@ lastUpdated: 2026-12-19
 
 # 接入第一台节点
 
-使用 Docker Compose 部署或要接入其他工作主机时，请按本页操作。单独运行 Server 不能执行工作区任务。使用 [npm 快速开始](npm-quick-start.md)时，请先检查已自动准备的本机节点，**不要重复注册**。如需托管对话，请另行[检查 Linux 节点的沙箱和用户服务](../deployment/node-linux.md#conversation-hosting)。
+使用 Docker Compose 部署或要接入其他工作主机时，请按本页操作。单独运行 Server 不能执行工作区任务。使用 [npm 快速开始](npm-quick-start.md)时，请先检查已自动准备的本机节点，**不要重复注册**。托管对话需要 Linux 和 Bubblewrap。如需限制内存，请[检查节点的用户服务](../deployment/node-linux.md#conversation-hosting)。
 
 ## 前置条件
 

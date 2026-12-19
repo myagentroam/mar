@@ -9,7 +9,7 @@ lastUpdated: 2026-12-19
 
 按本页将 Windows、Linux 或 macOS 主机注册为节点，并确认它能连接 Server。节点只主动连接 Server，不提供浏览器 HTTP API，也无需开放公网入站端口。普通工作区的文件、Git 和终端可选用局域网 UDP 直连；若启用，只允许浏览器所在局域网访问配置的端口范围。注册后可在节点详情确认在线状态和已发现的 Agent。
 
-**托管对话仅支持 Linux。** 除 Bubblewrap 外，还需 cgroup v2 内存控制器和服务账号的用户级 systemd。请按[无人登录时的托管检查](node-linux.md#conversation-hosting)验证，不能只看节点是否在线。
+**托管对话需要 Linux 和 Bubblewrap。** 如果节点不支持[按对话限制内存](node-linux.md#conversation-hosting)，仍可托管对话，但模板中的内存上限不生效。
 
 ## 前置条件
 

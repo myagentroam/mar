@@ -78,6 +78,7 @@ export async function compileBubblewrapPolicy(
     mounts,
     runtimeMounts,
     ...(profile.maxMemoryBytes === undefined ? {} : { maxMemoryBytes: profile.maxMemoryBytes }),
+    ...(profile.memoryLimitMode === undefined ? {} : { memoryLimitMode: profile.memoryLimitMode }),
     executable: bubblewrapPath,
     arguments: compileArguments(profile, mounts, cwd, env, runtimeMounts),
     command,
@@ -298,6 +299,9 @@ function validateProfile(profile: BubblewrapSandboxExecutorOptions['profile']): 
     profile.policyVersion !== LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION ||
     (profile.maxMemoryBytes !== undefined &&
       (!Number.isSafeInteger(profile.maxMemoryBytes) || profile.maxMemoryBytes <= 0)) ||
+    (profile.memoryLimitMode !== undefined &&
+      profile.memoryLimitMode !== 'REQUIRED' &&
+      profile.memoryLimitMode !== 'BEST_EFFORT') ||
     (profile.networkMode !== undefined &&
       profile.networkMode !== 'NONE' &&
       profile.networkMode !== 'UNRESTRICTED') ||

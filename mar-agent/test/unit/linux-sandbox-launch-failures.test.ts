@@ -3,7 +3,8 @@ import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const faults = vi.hoisted(() => ({
-  spawn: undefined as undefined | (() => unknown),
+  probe: vi.fn(),
+  spawn: undefined as undefined | ((file: string, args: string[]) => unknown),
   close: false,
   remove: false,
   write: false,
@@ -15,7 +16,8 @@ const faults = vi.hoisted(() => ({
 
 vi.mock('node:child_process', async (original) => ({
   ...(await original<typeof import('node:child_process')>()),
-  spawn: () => faults.spawn?.()
+  execFile: faults.probe,
+  spawn: (file: string, args: string[]) => faults.spawn?.(file, args)
 }));
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
@@ -83,6 +85,7 @@ const spec = {
   detached: true
 };
 afterEach(() => {
+  faults.probe.mockReset();
   faults.spawn = undefined;
   faults.close = false;
   faults.remove = false;
@@ -94,6 +97,51 @@ afterEach(() => {
 });
 
 describe('Bubblewrap launch failure ownership', () => {
+  it.runIf(process.platform === 'linux').each([
+    { result: null, launcher: '/usr/bin/systemd-run' },
+    { result: { code: 'ENOENT' }, launcher: spec.executable },
+    { result: { code: 1 }, launcher: spec.executable }
+  ])(
+    'reports a failed $launcher launch without retrying after scope check $result',
+    async ({ result, launcher }) => {
+      faults.probe.mockImplementation((_file, _args, _options, done) => done(result));
+      const spawn = vi.fn(() => {
+        throw new Error('launch failed');
+      });
+      faults.spawn = spawn;
+      await expect(
+        launchBubblewrap({ ...spec, maxMemoryBytes: 1024 ** 3, memoryLimitMode: 'BEST_EFFORT' })
+      ).rejects.toMatchObject({ code: 'SANDBOX_UNAVAILABLE' });
+      expect(faults.probe).toHaveBeenCalledOnce();
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(spawn).toHaveBeenCalledWith(
+        launcher,
+        expect.arrayContaining(['--args', '3', '--', ...spec.command])
+      );
+    }
+  );
+
+  it.runIf(process.platform === 'linux')(
+    'never launches an unbounded sandbox on cancellation during the scope check',
+    async () => {
+      const controller = new AbortController();
+      faults.probe.mockImplementation((_file, _args, _options, done) => {
+        controller.abort();
+        done({ code: 'ENOENT' });
+      });
+      const spawn = vi.fn();
+      faults.spawn = spawn;
+      const result = launchBubblewrap({
+        ...spec,
+        maxMemoryBytes: 1024 ** 3,
+        memoryLimitMode: 'BEST_EFFORT',
+        signal: controller.signal
+      });
+      await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+      expect(spawn).not.toHaveBeenCalled();
+    }
+  );
+
   it('kills and observes an aborted child before rejecting with the original reason', async () => {
     const controller = new AbortController();
     const reason = new Error('cancelled');

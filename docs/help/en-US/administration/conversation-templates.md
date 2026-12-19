@@ -15,7 +15,7 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 
 - Your account can manage templates. In the Enterprise state, enterprise administrator permission is required to manage template grants.
 - At least one online, enabled Linux Node supports conversation hosting, and the source Workspace is registered and readable. The Enterprise state requires an organization-owned Node and does not allow personal Nodes to host shared templates. The Community state uses a personal Node owned by Admin.
-- The Node needs the cgroup v2 memory controller. Its service account must be able to set memory limits with `systemd-run --user --scope`. If the sandbox is unavailable, ask the administrator to [check the Linux user manager and memory limit](../deployment/node-linux.md#conversation-hosting).
+- The Node must be able to run Bubblewrap. If memory limits are mandatory, ask the administrator to [verify enforcement before publishing](../deployment/node-linux.md#conversation-hosting).
 - The source Workspace root cannot already contain `files/` or `scratch/`. Those names are reserved for each conversation's writable directories.
 
 ## Create, validate, and publish
@@ -31,7 +31,7 @@ In the Community state, the fixed Admin can create, test, and publish templates 
    - **Unrestricted:** sandboxed processes, Node-local Web Fetch, available Web Search, and model Hosted Web can reach networks available to the Node. File and process isolation still apply.
 6. Set the following limits in MiB, then save the draft:
    - **Total storage limit** and **Per-file upload limit**: The per-file limit always applies. Total storage is enforced only on Nodes with [hard limits enabled](../reference/configuration.md#conversation-quota).
-   - **Sandbox memory limit**: The default is 1024, including for older templates without a saved limit. Each conversation has its own limit shared by all its programs, including those still running after a reply. The system may stop programs that run out of memory. If this happens repeatedly, raise the limit and publish. Retry once the conversation uses the new version.
+   - **Sandbox memory limit**: The default is 1024, including for older templates without a saved limit. Nodes without memory controls can still host conversations but do not enforce this limit. On supported Nodes, each conversation has its own limit shared by all its programs, including those still running after a reply. The system may stop programs that run out of memory. If this happens repeatedly, raise the limit and publish. Retry once the conversation uses the new version.
 7. While editing an existing draft, select **Test draft**. This validates the complete Workspace, exclusions, reserved paths, file types, symbolic links, models, connectors, network, and quotas without creating a test conversation, Agent session, or persistent directory.
 8. Select **Publish**, confirm the settings, and wait for the result. Each successful publication gets a new version number. If the response is interrupted, check **Details** for a new version before publishing again.
 

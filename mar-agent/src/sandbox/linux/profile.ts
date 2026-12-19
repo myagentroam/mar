@@ -30,6 +30,8 @@ export interface BubblewrapSandboxProfile {
   readonly policyVersion: number;
   /** Aggregate cgroup v2 memory limit for this sandbox, including descendants. */
   readonly maxMemoryBytes?: number;
+  /** Default REQUIRED. BEST_EFFORT permits Bubblewrap without a scope on unsupported hosts. */
+  readonly memoryLimitMode?: 'REQUIRED' | 'BEST_EFFORT';
   readonly networkMode?: LinuxSandboxNetworkMode;
   readonly mounts?: readonly LinuxSandboxMount[];
   /** An isolated, Host-owned directory for /home/mar. The reserved .mar subtree stays ephemeral. */

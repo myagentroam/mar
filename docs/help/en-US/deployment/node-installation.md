@@ -7,7 +7,7 @@ lastUpdated: 2026-12-19
 
 Use this page to register a Windows, Linux, or macOS host as a Node and verify its Server connection. Node connects outbound to Server, exposes no browser HTTP API, and needs no public inbound port. Ordinary Workspace file, Git, and terminal connections can optionally use LAN UDP direct transfer; if enabled, allow the configured range only from the browser LAN. After registration, check online status and discovered Agents in Node details.
 
-**Conversation hosting requires Linux.** In addition to Bubblewrap, you need the cgroup v2 memory controller and a systemd user manager for the service account. [Verify hosting without a login](node-linux.md#conversation-hosting) rather than relying on online status alone.
+**Hosting conversations requires Linux and Bubblewrap.** Nodes without [per-conversation memory controls](node-linux.md#conversation-hosting) can still host conversations, but the template memory limit does not apply.
 
 ## Prerequisites
 

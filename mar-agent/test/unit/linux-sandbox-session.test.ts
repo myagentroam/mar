@@ -1,9 +1,10 @@
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   BubblewrapSandboxExecutor,
+  probeBubblewrapSandbox,
   LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION
 } from '../../src/sandbox/linux/index.js';
 import { signalProcessTree } from '../../src/host/process-control.js';
@@ -22,33 +23,68 @@ const command = (command: string) => ({
 describe.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
   'Resident Linux sandbox',
   () => {
-    it('applies the requested cgroup memory ceiling before any workload runs', async () => {
-      const maxMemoryBytes = 384 * 1024 ** 2;
-      const limited = new BubblewrapSandboxExecutor({
-        profile: { policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION, maxMemoryBytes }
-      });
-      const child = await limited.spawn(command('echo ready; read input'));
+    it('keeps the sandbox for probes and sessions without a user manager only when opted in', async () => {
+      // Point the launcher at an absent runtime directory without changing the real UID.
+      const uid = vi.spyOn(process, 'getuid').mockReturnValue(4294967295);
+      const profile = {
+        policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
+        maxMemoryBytes: 384 * 1024 ** 2
+      };
+      const optional = { ...profile, memoryLimitMode: 'BEST_EFFORT' as const };
       try {
-        const ready = once(child.stdout, 'data');
-        await Promise.race([
-          ready,
-          once(child, 'close').then(() => {
-            throw new Error('limited sandbox exited before readiness');
-          })
-        ]);
-        const scope = (await readFile('/proc/' + child.pid + '/cgroup', 'utf8')).trim().slice(3);
-        expect(scope).not.toBe((await readFile('/proc/self/cgroup', 'utf8')).trim().slice(3));
-        expect((await readFile('/sys/fs/cgroup' + scope + '/memory.max', 'utf8')).trim()).toBe(
-          String(maxMemoryBytes)
-        );
-      } finally {
-        if (child.exitCode === null && child.signalCode === null) {
-          const closed = once(child, 'close');
-          child.stdin.end('done\n');
-          await closed;
+        await expect(probeBubblewrapSandbox({ profile })).rejects.toMatchObject({
+          code: 'SANDBOX_UNAVAILABLE'
+        });
+        await expect(probeBubblewrapSandbox({ profile: optional })).resolves.toMatchObject({
+          version: expect.any(String)
+        });
+        const session = await new BubblewrapSandboxExecutor({ profile: optional }).openSession('/');
+        try {
+          const child = await session.spawn(
+            command('test "$HOME" = /home/mar && test ! -e /proc/1/root/etc/shadow && exit 23')
+          );
+          expect((await once(child, 'close'))[0]).toBe(23);
+        } finally {
+          await session.dispose();
         }
+      } finally {
+        uid.mockRestore();
       }
     });
+    it.each(['REQUIRED', 'BEST_EFFORT'] as const)(
+      'applies the requested cgroup memory ceiling before any workload runs (%s)',
+      async (memoryLimitMode) => {
+        const maxMemoryBytes = 384 * 1024 ** 2;
+        const limited = new BubblewrapSandboxExecutor({
+          profile: {
+            policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
+            maxMemoryBytes,
+            memoryLimitMode
+          }
+        });
+        const child = await limited.spawn(command('echo ready; read input'));
+        try {
+          const ready = once(child.stdout, 'data');
+          await Promise.race([
+            ready,
+            once(child, 'close').then(() => {
+              throw new Error('limited sandbox exited before readiness');
+            })
+          ]);
+          const scope = (await readFile('/proc/' + child.pid + '/cgroup', 'utf8')).trim().slice(3);
+          expect(scope).not.toBe((await readFile('/proc/self/cgroup', 'utf8')).trim().slice(3));
+          expect((await readFile('/sys/fs/cgroup' + scope + '/memory.max', 'utf8')).trim()).toBe(
+            String(maxMemoryBytes)
+          );
+        } finally {
+          if (child.exitCode === null && child.signalCode === null) {
+            const closed = once(child, 'close');
+            child.stdin.end('done\n');
+            await closed;
+          }
+        }
+      }
+    );
     it('sets process and file limits but inherits CPU time for commands and the launcher', async () => {
       const sandbox = await executor().openSession('/');
       try {

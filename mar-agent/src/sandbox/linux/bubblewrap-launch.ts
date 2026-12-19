@@ -1,8 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { BubblewrapSandboxProfile } from './profile.js';
 import { AgentError } from '../../error.js';
 import { unavailable, withCleanupDiagnostics } from './sandbox-error.js';
 import { terminateSandboxChild } from './sandbox-process.js';
@@ -10,6 +11,7 @@ import { terminateSandboxChild } from './sandbox-process.js';
 export interface LaunchSpec {
   readonly executable: string;
   readonly maxMemoryBytes?: number;
+  readonly memoryLimitMode?: BubblewrapSandboxProfile['memoryLimitMode'];
   readonly arguments: readonly string[];
   readonly command: readonly string[];
   readonly seccomp: Buffer;
@@ -17,38 +19,69 @@ export interface LaunchSpec {
   readonly signal?: AbortSignal;
 }
 
-/** Enter a transient scope before bwrap forks. Verify the controller, not just systemd's
- * acceptance of MemoryMax. The fixed script never interpolates a command or its arguments. */
-function sandboxLaunch(spec: LaunchSpec) {
-  const args = ['--args', '3', '--', ...spec.command];
-  const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
-  if (spec.maxMemoryBytes === undefined) return { file: spec.executable, args, env };
+/** Probe only the fixed controller check, never the guest command. A real launch is
+ * attempted exactly once and rechecks its own scope before executing Bubblewrap. */
+async function sandboxLaunch(spec: LaunchSpec) {
+  const env = { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
+  const direct = { file: spec.executable, args: ['--args', '3', '--', ...spec.command], env };
+  if (spec.maxMemoryBytes === undefined) return direct;
+  const file = '/usr/bin/systemd-run';
+  const scopeEnv = { ...env, XDG_RUNTIME_DIR: '/run/user/' + process.getuid!() };
   const limit = String(spec.maxMemoryBytes);
+  const scope = [
+    '--user',
+    '--scope',
+    '--quiet',
+    '--collect',
+    '--expand-environment=no',
+    '--description=MAR sandbox',
+    '--property=MemoryMax=' + limit,
+    '--',
+    '/bin/sh',
+    '-ec'
+  ];
+  const check = [
+    'IFS= read -r group < /proc/self/cgroup',
+    'IFS= read -r actual < "/sys/fs/cgroup${group#0::}/memory.max"',
+    'test "$actual" -le "$1"'
+  ].join('\n');
+  if (spec.memoryLimitMode === 'BEST_EFFORT') {
+    const supported = await new Promise<boolean>((resolve, reject) => {
+      execFile(
+        file,
+        [...scope, check, 'mar-memory-probe', limit],
+        {
+          cwd: '/',
+          env: scopeEnv,
+          timeout: 3000,
+          killSignal: 'SIGKILL',
+          signal: spec.signal
+        },
+        (error) => {
+          if (!error) resolve(true);
+          else if (
+            typeof error.code === 'number' ||
+            error.code === 'ENOENT' ||
+            error.code === 'EACCES' ||
+            error.code === 'EPERM'
+          )
+            resolve(false);
+          else reject(error);
+        }
+      );
+    });
+    if (!supported) return direct;
+  }
   return {
-    file: '/usr/bin/systemd-run',
-    env: { ...env, XDG_RUNTIME_DIR: '/run/user/' + process.getuid!() },
+    file,
+    env: scopeEnv,
     args: [
-      '--user',
-      '--scope',
-      '--quiet',
-      '--collect',
-      '--expand-environment=no',
-      '--description=MAR sandbox',
-      '--property=MemoryMax=' + limit,
-      '--',
-      '/bin/sh',
-      '-ec',
-      [
-        'IFS= read -r group < /proc/self/cgroup',
-        'IFS= read -r actual < "/sys/fs/cgroup${group#0::}/memory.max"',
-        'test "$actual" -le "$1"',
-        'shift',
-        'exec "$@"'
-      ].join('\n'),
+      ...scope,
+      check + '\nshift\nexec "$@"',
       'mar-sandbox',
       limit,
-      spec.executable,
-      ...args
+      direct.file,
+      ...direct.args
     ]
   };
 }
@@ -84,7 +117,8 @@ export async function launchBubblewrap(spec: LaunchSpec): Promise<ChildProcessWi
     await rm(directory, { recursive: true, force: true });
     directory = undefined;
     spec.signal?.throwIfAborted();
-    const { file, args, env } = sandboxLaunch(spec);
+    const { file, args, env } = await sandboxLaunch(spec);
+    spec.signal?.throwIfAborted();
     const spawnedChild = spawn(file, args, {
       cwd: '/',
       shell: false,

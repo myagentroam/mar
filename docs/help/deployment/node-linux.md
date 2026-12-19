@@ -47,9 +47,13 @@ sudo journalctl -u myagentroam-node.service -f
 
 <a id="conversation-hosting"></a>
 
-## 让节点在无人登录时也能托管对话
+<a id="让节点在无人登录时也能托管对话"></a>
 
-**只使用普通工作区可跳过本节。** 节点在线不代表能托管对话。除 Bubblewrap 外，节点还需要 cgroup v2 内存控制器，并通过服务账号的用户级 systemd 为每个对话设置内存上限。即使节点由系统服务启动，这个账号的用户服务管理器也必须可用。远程升级不会代为配置。
+## 可选：无人登录时也限制对话内存
+
+**托管对话必须能运行 Bubblewrap，但不要求节点支持内存限制。** 如果节点不支持限额，对话仍在沙箱内运行，但可能使用超过模板上限的内存。节点显示托管可用不代表限额已生效。
+
+要执行模板内存上限，需要 cgroup v2 内存控制器和服务账号的用户级 systemd。即使节点由系统服务启动，这个账号的用户服务管理器也必须可用。远程升级不会代为配置。
 
 先在节点主机上用**实际运行节点的非 root 账号**检查。以下命令仅对临时测试进程设置 256 MiB 上限，不修改模板：
 
@@ -67,7 +71,7 @@ systemctl --user is-active default.target
 
 应看到 Bubblewrap 版本、`active` 和 `268435456`（字节）。如果找不到 `bwrap`，请管理员安装 Bubblewrap。若输出 `max`、缺少 `memory.max` 或不支持命令选项，请管理员检查 cgroup v2 内存控制器在用户服务下是否可用，以及 systemd 版本是否支持上述选项。
 
-如果无法连接用户总线，或只有登录期间可用，请管理员按以下步骤配置。即使登录时检查通过，也要确认无人登录时能运行。示例中的 `ubuntu` 和服务名须替换为实际值。
+如果无法连接用户总线，或内存上限只在登录期间生效，请管理员按以下步骤配置。即使登录时检查通过，也要确认注销后用户服务仍能运行。示例中的 `ubuntu` 和服务名须替换为实际值。
 
 1. 检查 `loginctl show-user ubuntu -p Linger`。若账号未登录且查不到用户状态，或显示 `Linger=no`，先确认允许该账号的用户服务在开机时启动、注销后继续运行，再执行 `sudo loginctl enable-linger ubuntu`。这会影响该账号的所有用户服务，不仅是节点。确认显示 `Linger=yes`。
 2. 对上文的**系统级**节点服务，运行 `id -u ubuntu` 获取数字 UID。用 `sudo systemctl edit myagentroam-node.service` 添加以下内容，将两处 `1000` 替换为该 UID，保留已有配置。若节点本身是用户级服务，跳过这一步。
@@ -80,7 +84,7 @@ systemctl --user is-active default.target
 
    保存后用 `systemctl show myagentroam-node.service -p Wants -p After` 确认两项都包含对应的用户服务。
 
-3. 用节点服务账号重新执行上面的检查。在[节点详情](../administration/nodes-workspaces.md)启用「对话承载」后，等待下一次探测并刷新，确认托管可用。若[对话模板](../administration/conversation-templates.md)仍提示没有可用节点，再核对节点归属和管理权限。
+3. 用节点服务账号重新执行上面的检查。限额在新启动的沙箱中生效，已运行的沙箱不会自动调整。在[节点详情](../administration/nodes-workspaces.md)启用「对话承载」后，等待下一次探测并刷新，确认托管可用。若[对话模板](../administration/conversation-templates.md)仍提示没有可用节点，再核对节点归属和管理权限。
 
 ## 自启动与远程升级验收
 
