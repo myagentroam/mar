@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
+import { openNodeRelayPath } from '../../src/node-relay-path.js';
 import { NodeStream } from '../../src/node-stream.js';
 import { StreamBudget, StreamCredit } from '../../src/node-stream-flow.js';
 import { NodeStreamMux } from '../../src/node-stream-mux.js';
 import { bindNodeDirectPath, rtcNodeStreamCarrier } from '../../src/node-stream-path.js';
 import {
   decodeNodeStreamFrame,
+  encodeNodeRelayHandshake,
   encodeNodeStreamFrame,
   NODE_STREAM_WINDOW_BYTES as base,
   type NodeStreamFrame
@@ -200,6 +202,65 @@ describe('Stream consumption feedback', () => {
   });
 });
 
+it('resets a cancelled OPEN when only the send promise confirms submission', async () => {
+  const frames: NodeStreamFrame[] = [];
+  const sent = Promise.withResolvers<void>();
+  const mux = new NodeStreamMux({
+    maxStreams: 1,
+    async send(bytes) {
+      frames.push(decodeNodeStreamFrame(bytes));
+      await sent.promise;
+    }
+  });
+  const controller = new AbortController();
+  const opening = mux.openStream({ kind: 'file', grant: 'ticket' }, controller.signal);
+  controller.abort();
+  await expect(opening).rejects.toThrow('NODE_STREAM_CANCELLED');
+  expect(frames.map((f) => f.type)).toEqual(['OPEN']);
+  sent.resolve();
+  await vi.waitFor(() => expect(frames.map((f) => f.type)).toEqual(['OPEN', 'RESET']));
+  mux.disconnect();
+});
+
+it('orders Relay cancellation before replacing a stream while socket completion is pending', async () => {
+  const frames: NodeStreamFrame[] = [];
+  const sent = Promise.withResolvers<void>();
+  let receive!: (bytes: unknown) => void;
+  const ready = openNodeRelayPath({
+    maxStreams: 1,
+    signal: new AbortController().signal,
+    carrier: {
+      send(bytes) {
+        frames.push(decodeNodeStreamFrame(bytes));
+        return sent.promise;
+      },
+      close() {},
+      onClose() {},
+      onMessage(handler) {
+        receive = handler;
+      }
+    }
+  });
+  receive(encodeNodeRelayHandshake({ type: 'RELAY_READY' }));
+  const path = await ready;
+  const first = new AbortController();
+  const request = { kind: 'file', grant: 'ticket' };
+  const opening = path.openStream(request, first.signal);
+  first.abort();
+  const replacement = path.openStream(request, new AbortController().signal);
+  const order = frames.map((f) => [f.type, f.streamId]);
+  sent.resolve();
+  receive(encodeNodeStreamFrame({ type: 'OPENED', streamId: 2 }));
+  await expect(opening).rejects.toThrow('NODE_STREAM_CANCELLED');
+  await replacement;
+  path.close();
+  expect(order).toEqual([
+    ['OPEN', 1],
+    ['RESET', 1],
+    ['OPEN', 2]
+  ]);
+});
+
 describe('RTC send pressure', () => {
   function connection() {
     const frames: NodeStreamFrame[] = [];
@@ -258,15 +319,29 @@ describe('RTC send pressure', () => {
     path.close();
   });
 
-  it('resets a submitted OPEN even when cancelled in the same turn', async () => {
-    const { path, frames } = connection();
-    const controller = new AbortController();
-    const opening = path.openStream({ kind: 'file', grant: 'submitted' }, controller.signal);
-    controller.abort();
-    await expect(opening).rejects.toThrow('NODE_STREAM_CANCELLED');
-    await vi.waitFor(() => expect(frames.map((f) => f.type)).toEqual(['OPEN', 'RESET']));
-    path.close();
-  });
+  it.each(['immediate', 'drained'] as const)(
+    'releases a submitted OPEN before replacing it (%s)',
+    async (mode) => {
+      const { path, frames, channel, attach } = connection();
+      const controller = new AbortController();
+      if (mode === 'drained') channel.bufferedAmount = 1024 * 1024;
+      const opening = path.openStream({ kind: 'file', grant: 'submitted' }, controller.signal);
+      if (mode === 'drained') {
+        channel.bufferedAmount = 0;
+        channel.dispatchEvent(new Event('bufferedamountlow'));
+      }
+      controller.abort();
+      const replacement = attach(2);
+      await expect(opening).rejects.toThrow('NODE_STREAM_CANCELLED');
+      await replacement;
+      expect(frames.map((f) => [f.type, f.streamId])).toEqual([
+        ['OPEN', 1],
+        ['RESET', 1],
+        ['OPEN', 2]
+      ]);
+      path.close();
+    }
+  );
 
   it('allows acknowledgements of earlier DATA but not of a still blocked frame', async () => {
     const { channel, path, attach, frames } = connection();

@@ -6,6 +6,7 @@ import { bindNodeStreamPath, type NodeStreamCarrier } from './node-stream-path.j
 
 /** Waits for relay admission, then hands its carrier to the binary stream multiplexer. */
 export async function openNodeRelayPath(input: {
+  /** WebSocket send enqueues synchronously; its promise tracks write completion. */
   carrier: NodeStreamCarrier;
   maxStreams: number;
   signal: AbortSignal;
@@ -13,7 +14,17 @@ export async function openNodeRelayPath(input: {
 }): Promise<NodeConnectionPath<NodeStreamOpen, NodeStream>> {
   const { carrier, signal } = input;
   const admitted = Promise.withResolvers<void>();
-  const endpoint = bindNodeStreamPath(input);
+  const endpoint = bindNodeStreamPath({
+    ...input,
+    carrier: {
+      close: () => carrier.close(),
+      send(bytes, signal, submitted) {
+        const written = carrier.send(bytes, signal);
+        submitted?.();
+        return written;
+      }
+    }
+  });
   let ready = false;
   const disconnect = () => {
     endpoint.disconnect();

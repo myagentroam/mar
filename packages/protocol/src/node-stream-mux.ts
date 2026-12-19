@@ -51,11 +51,22 @@ export class NodeStreamMux {
     const opened = (entry.pending = Promise.withResolvers<NodeStream>());
     const abort = () => entry.stream.close();
     signal?.addEventListener('abort', abort, { once: true });
-    entry.opening = this.#send(
+    // A carrier may confirm handoff inline or after draining. Until then the
+    // send result decides whether cancellation needs a RESET at all.
+    let submitted = false;
+    const markSubmitted = () => {
+      submitted = true;
+      delete entry.opening;
+    };
+    const opening = this.#send(
       { type: 'OPEN', streamId: id, kind: request.kind, grant: request.grant },
-      entry.scope.signal
+      entry.scope.signal,
+      markSubmitted
     );
-    void entry.opening.catch(() => entry.stream.fail(new Error('NODE_STREAM_DISCONNECTED')));
+    if (!submitted) entry.opening = opening;
+    void opening.then(markSubmitted, () =>
+      entry.stream.fail(new Error('NODE_STREAM_DISCONNECTED'))
+    );
     try {
       return await opened.promise;
     } finally {
@@ -118,8 +129,6 @@ export class NodeStreamMux {
         id,
         (frame, signal = scope.signal, submitted) => {
           if (frame.type !== 'RESET') return this.#send(frame, signal, submitted);
-          // An aborted OPEN still waiting for RTC capacity never reached the peer.
-          // Only reset a submitted stream, or the peer would see an unknown ID.
           return entry.opening ? entry.opening.then(() => this.#send(frame)) : this.#send(frame);
         },
         (error) => {
