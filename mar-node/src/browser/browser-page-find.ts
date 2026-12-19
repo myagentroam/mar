@@ -164,6 +164,8 @@ export class BrowserPageFind {
         await this.clear();
         this.owner = owner;
         const frames = this.page.frames();
+        // A nested frame can have a layout box inside an invisible parent frame.
+        const hidden = new Set<Frame>();
         this.limited = frames.length > FRAME_LIMIT;
         for (const frame of frames.slice(0, FRAME_LIMIT)) {
           if (this.total === MATCH_LIMIT) {
@@ -175,7 +177,11 @@ export class BrowserPageFind {
             if (frame !== this.page.mainFrame()) {
               const element = await frame.frameElement();
               try {
-                if (!(await element.isVisible())) continue;
+                const parent = frame.parentFrame();
+                if ((parent && hidden.has(parent)) || !(await element.isVisible())) {
+                  hidden.add(frame);
+                  continue;
+                }
               } finally {
                 await element.dispose();
               }
