@@ -21,7 +21,7 @@ import { watchManagementPageFailure } from '@myagentroam/web-core/management-pag
 import { showMessage } from '@myagentroam/web-core/message-feedback';
 
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { MarMessageBox } from '@myagentroam/web-core/MessageBoxService';
 import {
   organizationCascaderOptions,
@@ -106,6 +106,8 @@ function dismissCredentials(): void {
   credentialSequence.value += 1;
 }
 const keyword = ref('');
+const roleFilterLabel = useId();
+const enabledFilterLabel = useId();
 const roleFilter = ref<EnterpriseRole>();
 const organizationFilter = ref<number>();
 const enabledFilter = ref<boolean>();
@@ -453,9 +455,12 @@ onUnmounted(() => {
           :clear-icon="marIcon('clear-input')"
       /></label>
       <label class="mar-filter-field"
-        ><span>{{ translate('generated.organizationUserManagementPage.role') }}</span
+        ><span :id="roleFilterLabel">{{
+          translate('generated.organizationUserManagementPage.role')
+        }}</span
         ><MarSelect
           v-model="roleFilter"
+          :aria-labelledby="roleFilterLabel"
           clearable
           :placeholder="translate('generated.organizationUserManagementPage.selectARole2')"
           ><MarOption
@@ -476,9 +481,12 @@ onUnmounted(() => {
           :clear-icon="marIcon('clear-input')"
       /></label>
       <label class="mar-filter-field"
-        ><span>{{ translate('generated.organizationUserManagementPage.status') }}</span
+        ><span :id="enabledFilterLabel">{{
+          translate('generated.organizationUserManagementPage.status')
+        }}</span
         ><MarSelect
           v-model="enabledFilter"
+          :aria-labelledby="enabledFilterLabel"
           clearable
           :placeholder="translate('generated.organizationUserManagementPage.selectAStatus')"
           ><MarOption

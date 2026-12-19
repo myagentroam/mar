@@ -546,6 +546,7 @@ for (const theme of ['dark', 'daylight']) {
     expect(initialChannel.width).toBeLessThan(label.width * 2);
     await expect(content.getByRole('button', { name: '保存偏好' })).toHaveCount(0);
     await channel.press('Space');
+    await expect(page.getByRole('listbox')).toHaveAccessibleName('离线接收方式');
     await expect(page.getByRole('option')).toHaveText(['仅站内', '邮件', '推送']);
     expect(writes).toEqual([]);
     await channel.press('ArrowDown');

@@ -278,6 +278,7 @@ test('proxy transport tests require a compatible Node and use standard Select st
   const select = dialog.getByRole('combobox', nodeCombobox);
   await select.click();
   const list = dialog.getByRole('listbox');
+  await expect(list).toHaveAccessibleName('Execution Node');
   const node = list.getByRole('option', { name: 'Fixture Node', exact: true });
   const backup = list.getByRole('option', { name: 'Backup Node', exact: true });
   await expect(backup).toBeVisible();

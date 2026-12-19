@@ -8,7 +8,7 @@ import { showMessage } from '@myagentroam/web-core/message-feedback';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '@myagentroam/web-core/MessageBoxService';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
 import type { SettingsSection, UserSessionSummary, QuickPrompt } from '@/model/workbench';
 import {
   organizationPath,
@@ -63,6 +63,7 @@ const sharedProps = computed(() => ({
   refreshQuickPrompts: props.refreshQuickPrompts
 }));
 const organizations = ref<readonly OrganizationSummary[]>([]);
+const registrationOwnerLabel = useId();
 const registrationOwner = ref<'PERSONAL' | number>('PERSONAL');
 interface OAuthBinding {
   readonly providerKey: string;
@@ -247,9 +248,12 @@ function createNodeToken(): void {
     </template>
     <template #registration-owner>
       <label v-if="edition === 'ENTERPRISE'" class="registration-owner">
-        <span>{{ translate('generated.settingsContent.nodeOwnership') }}</span>
+        <span :id="registrationOwnerLabel">{{
+          translate('generated.settingsContent.nodeOwnership')
+        }}</span>
         <MarSelect
           v-model="registrationOwner"
+          :aria-labelledby="registrationOwnerLabel"
           :placeholder="translate('generated.settingsContent.selectOwnership')"
           :clear-icon="marIcon('clear-input')"
           :suffix-icon="marIcon('chevron-down')"

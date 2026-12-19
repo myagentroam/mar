@@ -12,6 +12,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/mar-ui/components/radio/MarRadioGroup.vue
 // @test-covers packages/mar-ui/components/segmented/MarSegmented.vue
 // @test-covers packages/mar-ui/components/time-picker/MarTimePicker.vue
+// @test-covers packages/mar-ui/components/time-select/MarTimeSelect.vue
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
   fixture = await startCustomThemeFixture('test/e2e/support/mar-controls.html');
@@ -1066,6 +1067,47 @@ test('MAR complex fields keep scalar values, explicit commits and localized UI',
   await page.getByRole('button', { name: 'Chinese controls' }).click();
   await expect(page.getByRole('button', { name: '日历' }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: '清空' }).first()).toBeVisible();
+});
+
+test('Time select separates keyboard candidates from committed minutes at 320px', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(`${fixture.url}mar-controls.html?theme=dark`);
+  const field = page.getByRole('combobox', { name: 'Minutes' });
+  const value = page.getByLabel('Minute value');
+  await field.click();
+  const options = page.getByRole('listbox', { name: 'Minutes' }).getByRole('option');
+  await expect(options).toHaveText(['00:05', '00:10', '00:15']);
+  await options.nth(1).click();
+  await expect(value).toHaveText('00:10');
+  await expect(page.locator('.mar-ui-time-select .mar-ui-select__label')).toHaveCSS(
+    'font-variant-numeric',
+    'tabular-nums'
+  );
+  for (const [key, index] of [
+    ['Home', 0],
+    ['End', 2]
+  ] as const) {
+    await field.click();
+    await field.press(key);
+    const candidate = options.nth(index);
+    await expect(candidate).toBeInViewport({ ratio: 1 });
+    await expect(candidate.locator('.mar-ui-option__content')).toHaveCSS(
+      'font-variant-numeric',
+      'tabular-nums'
+    );
+    await expect(field).toHaveAttribute(
+      'aria-activedescendant',
+      (await candidate.getAttribute('id'))!
+    );
+    await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(value).toHaveText('00:10');
+    await field.press(key === 'Home' ? 'Escape' : 'Enter');
+    await expect(field).toBeFocused();
+    await expect(field).toHaveAttribute('aria-expanded', 'false');
+    await expect(value).toHaveText(key === 'Home' ? '00:10' : '00:15');
+  }
 });
 
 test('MAR time picker aligns and separates its footer actions at desktop and mobile widths', async ({

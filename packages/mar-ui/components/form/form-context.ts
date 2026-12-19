@@ -34,6 +34,7 @@ export const formKey: InjectionKey<{
 
 export const fieldControlKey: InjectionKey<{
   register(control: { id(): string | undefined; validates(): boolean }): () => void;
+  labelId(id: string | undefined): string | undefined;
   invalid(): boolean;
   description(): string | undefined;
   change(): void;
@@ -65,6 +66,7 @@ export function useMarFormControl(options: {
     );
   return {
     id,
+    labelId: () => field?.labelId(id.value),
     disabled: useMarFormDisabled(options.disabled),
     ariaInvalid(existing: unknown): AriaAttributes['aria-invalid'] {
       if (field?.invalid()) return true;

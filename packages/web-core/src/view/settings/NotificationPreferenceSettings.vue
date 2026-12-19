@@ -74,9 +74,12 @@ async function select(next: Channel): Promise<void> {
   <section class="notification-preference">
     <p v-if="loading" role="status">{{ t('workbenchNotificationCenter.preferences.loading') }}</p>
     <div v-else-if="channel" class="notification-preference-field">
-      <label :for="channelId">{{ t('workbenchNotificationCenter.preferences.channel') }}</label>
+      <label :id="`${channelId}-label`" :for="channelId">{{
+        t('workbenchNotificationCenter.preferences.channel')
+      }}</label>
       <MarSelect
         :id="channelId"
+        :aria-labelledby="`${channelId}-label`"
         class="notification-preference-select"
         :model-value="channel"
         :loading="saving"

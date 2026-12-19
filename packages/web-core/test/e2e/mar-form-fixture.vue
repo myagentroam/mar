@@ -7,6 +7,9 @@ import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
 import { useI18n } from 'vue-i18n';
 
+const modeLabel = new URLSearchParams(location.search).has('explicit-label')
+  ? 'Runner mode'
+  : undefined;
 const disabled = ref(false);
 const form = ref<FormInstance>();
 const draft = ref({ name: '', mode: '' as '' | number, visible: true, confirmed: false });
@@ -38,7 +41,7 @@ async function submit() {
         <span id="name-hint">{{ t('nameHint') }}</span>
       </MarFormItem>
       <MarFormItem prop="mode" :label="t('mode')">
-        <MarSelect v-model="draft.mode" filterable clearable>
+        <MarSelect v-model="draft.mode" :aria-label="modeLabel" filterable clearable>
           <MarOption :value="0" :label="t('local')" />
         </MarSelect>
       </MarFormItem>

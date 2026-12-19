@@ -39,6 +39,7 @@ const props = withDefaults(defineProps<MarSelectProps<Value, Multiple, Clearable
 });
 const {
   id: controlId,
+  labelId: fieldLabelId,
   disabled: controlDisabled,
   ariaInvalid,
   describedBy,
@@ -658,7 +659,7 @@ watch(controlDisabled, (disabled) => {
       :data-pointer-driven="pointerDriven || undefined"
       role="listbox"
       :aria-label="ariaLabel"
-      :aria-labelledby="ariaLabelledby"
+      :aria-labelledby="ariaLabelledby ?? (ariaLabel ? undefined : fieldLabelId())"
       :aria-busy="loading || loadingMore || undefined"
       :aria-multiselectable="multiple || undefined"
     >

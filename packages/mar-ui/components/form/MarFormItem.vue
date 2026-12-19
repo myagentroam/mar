@@ -7,6 +7,7 @@ import {
   shallowReactive,
   shallowRef,
   useId,
+  useSlots,
   watch
 } from 'vue';
 import Schema, { type ValidateError } from 'async-validator';
@@ -28,6 +29,7 @@ const props = withDefaults(
 const form = inject(formKey, undefined);
 const locale = useMarUiLocale();
 const uid = useId();
+const slots = useSlots();
 const errorId = `${uid}-error`;
 const controls = shallowReactive(new Set<{ id(): string | undefined; validates(): boolean }>());
 const labelTarget = computed(
@@ -97,6 +99,8 @@ provide(fieldControlKey, {
     controls.add(control);
     return () => controls.delete(control);
   },
+  labelId: (id) =>
+    id && id === labelTarget.value && (props.label || slots.label) ? `${uid}-label` : undefined,
   invalid: () => error.value !== undefined,
   description: () => (error.value && props.showMessage ? errorId : undefined),
   change: () => {

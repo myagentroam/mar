@@ -277,8 +277,14 @@ test('User filters reflow as a group and clearing the role restores the unfilter
     }
   }
 
+  const status = filters.getByRole('combobox', { name: /Status/ });
+  await status.click();
+  await expect(page.getByRole('listbox')).toHaveAccessibleName('Status:');
+  await status.press('Escape');
+  await expect(status).toBeFocused();
   const role = filters.getByRole('combobox', { name: /Role/ });
   await role.click();
+  await expect(page.getByRole('listbox')).toHaveAccessibleName('Role:');
   await expect(page.getByRole('option')).toHaveCount(3);
   await page.getByRole('option', { name: 'Member', exact: true }).click();
   await expect.poll(() => queries.at(-1)?.get('role')).toBe('MEMBER');

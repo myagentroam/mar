@@ -40,6 +40,7 @@ test('MAR form keeps native labels, validation triggers and disabled inheritance
   await expect(mode).toHaveAccessibleDescription('Select a mode');
   await page.locator('main').screenshot({ path: testInfo.outputPath('form-dark-invalid.png') });
   await mode.press('ArrowDown');
+  await expect(page.getByRole('listbox')).toHaveAccessibleName('Execution mode');
   await mode.press('Enter');
   await expect(modeError).toHaveCount(0);
   await name.press('Enter');
@@ -80,6 +81,14 @@ test('MAR form errors fit a light Chinese mobile viewport', async ({ page }, tes
   expect(modeBox!.y).toBeGreaterThanOrEqual(nameError!.y + nameError!.height);
   expect(await page.locator('main').evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(390);
   await page.locator('main').screenshot({ path: testInfo.outputPath('form-light-390-zh-CN.png') });
+});
+
+test('An explicit Select name takes priority over the surrounding field label', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}mar-form.html?explicit-label`);
+  await page.getByRole('combobox', { name: 'Runner mode' }).click();
+  await expect(page.getByRole('listbox')).toHaveAccessibleName('Runner mode');
 });
 
 test('Long validation details wrap inside a narrow field', async ({ page }) => {
