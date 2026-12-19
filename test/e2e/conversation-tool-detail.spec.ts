@@ -1,4 +1,8 @@
-import { grantClipboardPermissions, clipboardPermissions } from './support/clipboard.js';
+import {
+  readCopiedText,
+  grantClipboardPermissions,
+  clipboardPermissions
+} from './support/clipboard.js';
 import { expect, test, type Locator } from '@playwright/test';
 import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
@@ -170,7 +174,7 @@ test('replaces only the current process task snapshot and keeps other processes 
   await expect(copy).toHaveCount(1);
   await copy.click();
   await expect(copy).toHaveAttribute('aria-label', 'Copied');
-  expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toMatchObject({
+  expect(JSON.parse(await readCopiedText(page))).toMatchObject({
     id: 'tasks-initial',
     kind: 'todo_list',
     payload: { items: [{ text: 'Initial task snapshot', status: 'COMPLETED' }] }
@@ -186,7 +190,7 @@ test('replaces only the current process task snapshot and keeps other processes 
   await expect(second.locator('.task-list')).toContainText('Separate process task');
   await expect(copy).toHaveAttribute('aria-label', 'Copy public record');
   await copy.click();
-  expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toMatchObject({
+  expect(JSON.parse(await readCopiedText(page))).toMatchObject({
     id: 'tasks-latest',
     payload: { items: [{ text: 'Latest task snapshot', status: 'COMPLETED' }] }
   });
@@ -826,7 +830,7 @@ for (const { width, theme, locale } of [
         const more = row.getByRole('button', { name: /Show more|展开更多/ });
         await expect(more).toBeVisible();
         await row.getByRole('button', { name: /Copy public record|复制公开记录/ }).click();
-        const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+        const copied = JSON.parse(await readCopiedText(page));
         expect(copied.payload.inputSummary).toBe('raw input for copying');
         expect(copied.payload.toolPresentation.tools).toHaveLength(20);
         await more.click();
@@ -920,8 +924,10 @@ for (const variant of [
     await more.hover();
     await expect(more).toHaveCSS('color', toggleColor.hover);
     await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await file.getByRole('button', { name: /Copy public record|复制公开记录/ }).click();
-    const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+    const copyRecord = file.getByRole('button', { name: /Copy public record|复制公开记录/ });
+    await copyRecord.click();
+    const copied = JSON.parse(await readCopiedText(page));
+    await copyRecord.focus();
     expect(copied.payload.output.blocks[0].text).toContain('Returned line 40');
     await page.keyboard.press('Tab');
     await expect(more).toBeFocused();
@@ -1241,7 +1247,7 @@ for (const [width, theme, locale] of [
     await expect(skill).not.toContainText('Output:');
     await skill.getByRole('button', { name: /Copy public record|复制公开记录/ }).click();
     await expect(skill.getByRole('button', { name: /Copied|已复制/ })).toBeVisible();
-    const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+    const copied = JSON.parse(await readCopiedText(page));
     expect(copied.payload.output.blocks[0].text).toBe(
       'Complete skill output is copied, not displayed.'
     );
@@ -1316,7 +1322,7 @@ for (const [width, theme, locale] of [
     await expect(skill.locator('.mar-conversation-detail-body')).toHaveCount(1);
     await skill.locator('.tool-detail-copy').click();
     await expect
-      .poll(async () => JSON.parse(await page.evaluate(() => navigator.clipboard.readText())))
+      .poll(async () => JSON.parse(await readCopiedText(page)))
       .toEqual([
         copied,
         expect.objectContaining({ id: 'skill-extra-0' }),
@@ -1372,7 +1378,7 @@ for (const width of [1280, 390]) {
       }
       await matchingRow.getByRole('button', { name: /Copy public record|复制公开记录/ }).click();
       await expect(matchingRow.getByRole('button', { name: /Copied|已复制/ })).toBeVisible();
-      const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+      const copied = JSON.parse(await readCopiedText(page));
       expect(copied.payload.toolPresentation.execution.toolName).toBe(toolName);
       expect(copied.payload.toolPresentation.execution.targetId).toBe(targetId);
       if (targetId === 'c_known')

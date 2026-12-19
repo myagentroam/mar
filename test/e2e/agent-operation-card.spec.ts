@@ -24,7 +24,13 @@ for (const [theme, width] of [
       .locator('.user_message')
       .filter({ hasText: 'Review the implementation.' });
     await expect(initialTask).toBeVisible();
-    await expect(initialTask).toHaveCSS('justify-self', width === 390 ? 'stretch' : 'end');
+    await expect(initialTask).toHaveCSS('justify-self', 'end');
+    expect(
+      await initialTask.evaluate((el) => {
+        const parent = el.parentElement!.getBoundingClientRect();
+        return el.getBoundingClientRect().left - parent.left;
+      })
+    ).toBeGreaterThanOrEqual(24);
     await expect(initialTask.locator('.conversation-item-heading')).toHaveText(
       'From parent session Planning session'
     );

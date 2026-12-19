@@ -1,3 +1,4 @@
+import { grantClipboardPermissions, readCopiedText } from './support/clipboard.js';
 import { downloadTest } from './support/file-download-test.js';
 import { previewFiles } from './support/conversation-preview.js';
 import { expect, test, type Page } from '@playwright/test';
@@ -4035,7 +4036,7 @@ for (const width of [1280, 800, 390])
   test(`Conversation HTML replaces the single preview at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 });
     const source = await previewFiles(page);
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await grantClipboardPermissions(page.context());
     const outside: string[] = [];
     await page.route('https://outside.invalid/**', (route) => {
       outside.push(route.request().url());
@@ -4134,7 +4135,18 @@ for (const width of [1280, 800, 390])
       await input.selectText();
       await input.click({ button: 'right' });
       await page.getByRole('menuitem', { name: /Copy/ }).click();
-      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Copy me');
+      await expect.poll(() => readCopiedText(page)).toBe('Copy me');
+      if (page.context().browser()?.browserType().name() === 'webkit') {
+        // WebKit cannot pregrant clipboard reads. Supply the native paste result as the
+        // permission response and keep exercising the preview's actual menu and frame routing.
+        const copied = await readCopiedText(page);
+        await page.evaluate((value) => {
+          Object.defineProperty(navigator.clipboard, 'readText', {
+            configurable: true,
+            value: async () => value
+          });
+        }, copied);
+      }
       const area = frame.locator('textarea').first();
       await area.click({ button: 'right' });
       await page.getByRole('menuitem', { name: /Paste/ }).click();

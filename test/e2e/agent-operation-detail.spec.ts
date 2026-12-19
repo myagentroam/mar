@@ -1,4 +1,4 @@
-import { grantClipboardPermissions } from './support/clipboard.js';
+import { readCopiedText, grantClipboardPermissions } from './support/clipboard.js';
 import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
@@ -55,10 +55,8 @@ test('shows historical whiteboard receipts and errors inside Agent collaboration
     .toBe(true);
   await expect(update.getByRole('link')).toHaveCount(0);
   await update.locator('.tool-detail-copy').click();
-  await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toContain('"operationCount": 1');
-  const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+  await expect.poll(() => readCopiedText(page)).toContain('"operationCount": 1');
+  const copied = JSON.parse(await readCopiedText(page));
   expect(copied.payload).toMatchObject({
     inputSummary: '{"action":"update"}',
     outputSummary: '{"changed":false}',
@@ -145,7 +143,31 @@ for (const [width, theme, locale, goalLabel] of [
     await send.locator(':scope > summary').click();
     await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
     await expect(send.locator('.agent-detail-goal')).toHaveText(goalLabel);
-    await expect(send.locator('.agent-detail-text')).toBeInViewport({ ratio: 1 });
+    const message = send.locator('.agent-detail-text');
+    await expect(message).toBeInViewport();
+    // WebKit rounds intersection ratios for fractional line heights. Check clipping directly.
+    expect(
+      await message.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        let left = 0,
+          top = 0,
+          right = innerWidth,
+          bottom = innerHeight;
+        for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+          const bounds = parent.getBoundingClientRect();
+          const style = getComputedStyle(parent);
+          if (style.overflowX !== 'visible') {
+            left = Math.max(left, bounds.left);
+            right = Math.min(right, bounds.right);
+          }
+          if (style.overflowY !== 'visible') {
+            top = Math.max(top, bounds.top);
+            bottom = Math.min(bottom, bounds.bottom);
+          }
+        }
+        return box.left >= left && box.right <= right && box.top >= top && box.bottom <= bottom;
+      })
+    ).toBe(true);
     expect(await send.locator('.agent-detail-text').textContent()).toBe(
       'Review the Goal.\n继续验证'
     );
@@ -236,12 +258,8 @@ for (const [width, theme] of [
     expect(styles.titleSize).toBeLessThanOrEqual(styles.bodySize);
     expect(styles.bodySize).toBe(12);
     await start.locator('.tool-detail-copy').click();
-    await expect
-      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toContain('Hidden public input');
-    expect(
-      JSON.parse(await page.evaluate(() => navigator.clipboard.readText())).payload
-    ).toHaveProperty('inputTruncated', true);
+    await expect.poll(() => readCopiedText(page)).toContain('Hidden public input');
+    expect(JSON.parse(await readCopiedText(page)).payload).toHaveProperty('inputTruncated', true);
     await page.screenshot({
       path: testInfo.outputPath(`agent-cards-${theme}-${width}.png`),
       fullPage: true

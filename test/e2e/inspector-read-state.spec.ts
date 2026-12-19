@@ -1,3 +1,4 @@
+import { grantClipboardPermissions, readCopiedText } from './support/clipboard.js';
 import { expect, test, type Locator } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
@@ -250,7 +251,7 @@ test('Files switches directory views without rereading the tree and remembers th
   page
 }) => {
   await page.setViewportSize({ width: 375, height: 720 });
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await grantClipboardPermissions(page.context());
   const reads: string[] = [];
   await page.route('**/api/fixture/files?*', (route) => {
     reads.push(route.request().url());
@@ -283,7 +284,7 @@ test('Files switches directory views without rereading the tree and remembers th
   await expect(selectedFile).toHaveAttribute('aria-selected', 'true');
   await nested.locator('..').getByRole('button', { name: 'More actions for nested' }).click();
   await page.getByRole('menuitem', { name: 'Copy relative path' }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('src/nested');
+  await expect.poll(() => readCopiedText(page)).toBe('src/nested');
 
   await page.goto(`${url}&theme=daylight`);
   await expect(nested).toHaveText('src/nested');
@@ -862,7 +863,7 @@ for (const theme of ['daylight', 'dark']) {
                       truncated: false
                     }
                   }
-                : { url: '/fixture-preview.html' }
+                : { url: new URL('/fixture-preview.html', fixture.url).href }
         });
       });
       await page.route('**/fixture-preview.html', (route) =>
@@ -892,6 +893,14 @@ for (const theme of ['daylight', 'dark']) {
             await expect(refresh).toHaveAttribute('aria-busy', 'true');
             await expect(refresh.locator('svg')).toHaveCount(1);
             await expect(refresh.locator('[data-mar-icon="refresh"]')).toHaveCount(0);
+            if (htmlPreview && failed) {
+              await expect(
+                panel
+                  .frameLocator('iframe:not([inert])')
+                  .frameLocator('iframe')
+                  .getByText('Preview', { exact: true })
+              ).toBeVisible();
+            }
           } finally {
             release?.();
           }
@@ -899,12 +908,17 @@ for (const theme of ['daylight', 'dark']) {
           await expect(refresh).not.toHaveAttribute('aria-busy', 'true');
           await expect(refresh.locator('[data-mar-icon="refresh"]')).toBeVisible();
           await expect(refresh.locator('[data-mar-icon="loading-action"]')).toHaveCount(0);
-          if (htmlPreview) {
+          if (htmlPreview && failed) {
+            await expect(panel.getByRole('alert')).toBeVisible();
+            await expect(panel.locator('iframe')).toHaveCount(0);
+          } else if (htmlPreview) {
             await expect(
-              panel.frameLocator('iframe').getByText('Preview', { exact: true })
+              panel
+                .frameLocator('iframe:not([inert])')
+                .frameLocator('iframe')
+                .getByText('Preview', { exact: true })
             ).toBeVisible();
-            if (failed) await expect(panel.getByRole('alert')).toBeVisible();
-            else await expect(panel.getByRole('alert')).toHaveCount(0);
+            await expect(panel.getByRole('alert')).toHaveCount(0);
           }
           pending = undefined;
         }

@@ -11,7 +11,8 @@ test.afterAll(async () => fixture?.close());
 
 for (const mimeType of ['image/bmp', 'image/x-windows-bmp', 'application/octet-stream']) {
   test(`uploads a full-resolution PNG from a 16-bit RGB565 oscilloscope BMP (${mimeType})`, async ({
-    page
+    page,
+    browserName
   }) => {
     const width = 800;
     const height = 480;
@@ -34,6 +35,19 @@ for (const mimeType of ['image/bmp', 'image/x-windows-bmp', 'application/octet-s
     await page.goto(`${fixture.url}composer-image-compatibility.html`);
     await page.locator('#attachment').setInputFiles({ name: 'scope.bmp', mimeType, buffer: bmp });
     await expect(page.locator('#result')).toContainText('scope.png');
+    // Compare the PNG with the source pixel before conversion. WebKit expands six green
+    // bits by shifting (252), whereas Chromium replicates the high bits (255).
+    const sourcePixel = await page.locator('#attachment').evaluate(async (input) => {
+      const bitmap = await createImageBitmap((input as HTMLInputElement).files![0]!);
+      try {
+        const context = document.createElement('canvas').getContext('2d')!;
+        context.drawImage(bitmap, 0, 0);
+        return [...context.getImageData(0, 0, 1, 1).data];
+      } finally {
+        bitmap.close();
+      }
+    });
+    expect(sourcePixel).toEqual([0, browserName === 'webkit' ? 252 : 255, 0, 255]);
     const result = JSON.parse((await page.locator('#result').textContent()) ?? '{}');
     expect(result).toMatchObject({
       previewMatches: true,
@@ -41,7 +55,7 @@ for (const mimeType of ['image/bmp', 'image/x-windows-bmp', 'application/octet-s
       mime: 'image/png',
       width,
       height,
-      pixel: [0, 255, 0, 255],
+      pixel: sourcePixel,
       signature: [137, 80, 78, 71, 13, 10, 26, 10],
       descriptor: { fileName: 'scope.png', composerAttachment: { mime: 'image/png' } }
     });
