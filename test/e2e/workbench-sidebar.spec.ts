@@ -947,7 +947,8 @@ for (const theme of ['daylight', 'dark']) {
     await expect(assets).toHaveAttribute('aria-expanded', 'false');
     await expect(reports).toHaveCount(0);
     await assets.hover();
-    await expect(assets).toHaveCSS('background-color', hoverFill);
+    await expect(assets.locator('..')).toHaveCSS('background-color', hoverFill);
+    await expect(assets).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(assets).toHaveCSS('color', fileNameColor);
     await page.addStyleTag({ content: ':root { --mar-motion-duration-collapse: 600ms; }' });
     await assets.click();
@@ -961,6 +962,24 @@ for (const theme of ['daylight', 'dark']) {
     expect(await nameX(notesFile)).toBe(await nameX(reports));
     expect((await iconX(notesFile)) - (await iconX(rootFile))).toBe(8);
     await expect(reports).toHaveAttribute('aria-expanded', 'false');
+    await expect(files.locator('.conversation-branch-enter-active')).toHaveCount(0);
+    for (const control of [notesFile, reports]) {
+      const fileRow = control.locator('..');
+      const remove = fileRow.locator('.file-delete');
+      const layout = async () => [await control.boundingBox(), await remove.boundingBox()];
+      const before = await layout();
+      for (const target of [control, remove]) {
+        await target.hover();
+        await expect(fileRow).toHaveCSS('background-color', hoverFill);
+        await expect(control).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        expect(await layout()).toEqual(before);
+      }
+      await files.screenshot({
+        path: testInfo.outputPath(
+          `hover-${control === reports ? 'directory' : 'file'}-${theme}.png`
+        )
+      });
+    }
     await reports.click();
     await expect(summary).toBeVisible();
     await expect(summary).toHaveCSS('color', fileNameColor);
@@ -1257,20 +1276,36 @@ for (const theme of ['daylight', 'dark']) {
         ]).items[0]
       })
     );
-    const source = (await loose.first().boundingBox())!;
     const destination = headings.nth(1);
+    await destination.hover();
+    await expect(destination).toHaveCSS('background-color', hoverFill);
+    const source = (await loose.first().boundingBox())!;
     const dropBox = (await destination.boundingBox())!;
     await page.mouse.move(source.x + 30, source.y + 14);
     await page.mouse.down();
     await page.mouse.move(dropBox.x + 28, dropBox.y + 12, { steps: 10 });
     await page.mouse.move(dropBox.x + dropBox.width - 12, dropBox.y + 14, { steps: 10 });
     await expect(destination).toHaveClass(/is-drop-target/);
-    const fill = await destination.evaluate((el) =>
-      getComputedStyle(el).getPropertyValue('--mar-fill-selection').trim()
-    );
-    expect(
-      resolvedColorToHex(await destination.evaluate((el) => getComputedStyle(el).backgroundColor))
-    ).toBe(fill);
+    const marker = await destination.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        indicator: style.getPropertyValue('--mar-drop-indicator').trim(),
+        radius: style.getPropertyValue('--mar-radius-selection').trim(),
+        outline: style.outlineColor
+      };
+    });
+    expect(resolvedColorToHex(marker.outline)).toBe(marker.indicator);
+    await expect(destination).toHaveCSS('outline-style', 'solid');
+    await expect(destination).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(destination).toHaveCSS('border-radius', marker.radius);
+    expect(await destination.boundingBox()).toEqual(dropBox);
+    await expect(destination).toHaveCSS('outline-width', '1px');
+    await page.mouse.move(dropBox.x + 30, dropBox.y + dropBox.height + 10, { steps: 4 });
+    await expect(destination).not.toHaveClass(/is-drop-target/);
+    await expect(destination).toHaveCSS('outline-style', 'none');
+    await page.mouse.move(dropBox.x + 28, dropBox.y + 12, { steps: 5 });
+    await page.mouse.move(dropBox.x + 32, dropBox.y + 12);
+    await expect(destination).toHaveClass(/is-drop-target/);
     await history.screenshot({ path: testInfo.outputPath('project-drop-' + theme + '.png') });
     await page.mouse.up();
     await expect(destination).not.toHaveClass(/is-drop-target/);

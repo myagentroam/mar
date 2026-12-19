@@ -136,11 +136,6 @@ function deleteLabel(node: ConversationFileTreeNode): string {
   grid-template-columns: var(--tree-columns);
 }
 
-.file-directory:hover,
-.file-directory:focus-visible {
-  background: var(--mar-fill-row-hover);
-}
-
 .file-directory:focus-visible {
   outline-offset: -1px;
 }
@@ -181,7 +176,8 @@ function deleteLabel(node: ConversationFileTreeNode): string {
   border-radius: var(--mar-radius-selection);
 }
 
-.file-row:has(.file-open):hover {
+.file-row:hover,
+.file-row:has(> .file-directory:focus-visible) {
   background: var(--mar-fill-row-hover);
 }
 

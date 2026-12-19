@@ -116,7 +116,7 @@
       :has(.conversation-project-more-button[aria-expanded='true'])
     ) {
     background: var(--mar-fill-row-hover);
-    border-radius: 6px;
+    border-radius: var(--mar-radius-selection);
   }
   .conversation-project-directory-heading:hover .conversation-project-directory-toggle,
   .conversation-directory-heading:hover
@@ -125,8 +125,9 @@
   }
 }
 .conversation-directory-heading.is-drop-target {
-  background: var(--mar-fill-selection);
-  border-radius: 6px;
+  outline: 1px solid var(--mar-drop-indicator);
+  outline-offset: -1px;
+  border-radius: var(--mar-radius-selection);
 }
 .conversation-move-target {
   max-width: min(60vw, 16rem);

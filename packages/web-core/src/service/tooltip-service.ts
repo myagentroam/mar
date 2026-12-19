@@ -292,19 +292,22 @@ export class TooltipService {
   };
 
   private onClick = (event: MouseEvent): void => {
-    // A touch pointerdown can produce a compatibility click marked as mouse.
-    if (event.detail === 0) return;
     const target = this.find(event.target);
     // Only explicit detail entries opt in. Never consume the underlying action or long press.
     const options = target && this.targets.get(target);
     if (!target || !options || typeof options === 'function') return;
-    if (this.input === 'touch') {
+    // Enter and Space can reactivate a focused information button after Escape without focusin.
+    const keyboard = event.detail === 0;
+    if (!keyboard && this.input === 'touch') {
       if (options.touch) this.request(target, 'touch');
-    } else if (options.showOnClick && this.active.value?.target !== target) {
-      this.close();
-      this.pointerWithin = true;
-      this.show(target);
+      return;
     }
+    if (!options.showOnClick || (keyboard && this.document.activeElement !== target)) return;
+    if (keyboard) this.keyboardFocus = true;
+    if (this.active.value?.target === target) return;
+    this.close();
+    this.pointerWithin = !keyboard;
+    this.show(target);
   };
 
   private onFocusIn = (event: FocusEvent): void => {

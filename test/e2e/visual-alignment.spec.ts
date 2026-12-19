@@ -2027,7 +2027,19 @@ for (const theme of ['daylight', 'dark']) {
         await page.screenshot({ path: testInfo.outputPath('session-performance-hint.png') });
         if (width >= 768) {
           const hint = page.locator('.mar-tooltip:visible');
+          for (const key of ['Enter', 'Space']) {
+            await page.keyboard.press('Escape');
+            await expect(hint).toBeHidden();
+            await expect(info).toBeFocused();
+            await page.keyboard.press(key);
+            await expect(hint).toContainText('420 ms');
+            await expect(info).toBeFocused();
+          }
+          await page.keyboard.press('Tab');
+          await expect(info).not.toBeFocused();
+          await expect(hint).toBeHidden();
           await info.hover();
+          await expect(hint).toContainText('420 ms');
           await page.mouse.down();
           expect(await hint.isVisible()).toBe(true);
           await page.mouse.up();

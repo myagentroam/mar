@@ -710,6 +710,37 @@ describe('TooltipService', () => {
     expect(target.hasAttribute('aria-describedby')).toBe(false);
   });
 
+  it('reopens only focused click-enabled details after Escape and releases them on blur', () => {
+    const { document, service } = createCoordinator();
+    const target = new FakeElement();
+    service.update(target as unknown as Element, {
+      content: 'Details',
+      touch: true,
+      showOnClick: true
+    });
+    document.dispatch('click', { target, detail: 0 });
+    expect(service.active.value).toBeUndefined();
+    document.dispatch('keydown', { key: 'Tab' });
+    document.activeElement = target;
+    document.dispatch('focusin', { target });
+    vi.advanceTimersByTime(tooltipDelays.show);
+    expect(service.active.value?.target).toBe(target);
+    document.dispatch('keydown', { target, key: 'Escape' });
+    expect(target.hasAttribute('aria-describedby')).toBe(false);
+    document.dispatch('click', { target, detail: 0 });
+    expect(service.active.value?.target).toBe(target);
+    expect(target.hasAttribute('aria-describedby')).toBe(true);
+    document.activeElement = null;
+    document.dispatch('focusout', { target, relatedTarget: null });
+    vi.advanceTimersByTime(tooltipDelays.hide);
+    expect(service.active.value).toBeUndefined();
+    service.update(target as unknown as Element, { content: 'Command', touch: true });
+    document.activeElement = target;
+    document.dispatch('click', { target, detail: 0 });
+    vi.advanceTimersByTime(tooltipDelays.show);
+    expect(service.active.value).toBeUndefined();
+  });
+
   it('opens opted-in details on a completed touch tap without requiring focus', () => {
     const { document, service } = createCoordinator();
     const target = new FakeElement();
