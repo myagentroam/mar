@@ -531,6 +531,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   await expect(panel.getByRole('button', { name: '关闭', exact: true })).toHaveCount(0);
   const refreshSchedules = panel.getByRole('button', { name: '刷新', exact: true });
   const createSchedule = panel.getByRole('button', { name: '新建自动化', exact: true });
+  await panel.getByRole('radio', { name: '工作', exact: true }).check();
   const workspaceFilter = panel.getByRole('combobox', { name: '工作区', exact: true });
   await expect(refreshSchedules).toHaveCSS('border-top-width', '1px');
   const [refreshBox, createBox, filterBox] = await Promise.all([
@@ -547,6 +548,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   expect([...listRequests.at(-1)!.searchParams]).toEqual([
     ['nodeId', 'node-1'],
     ['workspaceId', 'workspace-1'],
+    ['source', 'work'],
     ['mine', 'true'],
     ['page', '1']
   ]);
@@ -575,6 +577,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   expect([...listRequests.at(-1)!.searchParams]).toEqual([
     ['nodeId', 'node-1'],
     ['workspaceId', 'workspace-1'],
+    ['source', 'work'],
     ['mine', 'false'],
     ['page', '1']
   ]);
@@ -905,8 +908,9 @@ test('Automations select a node, save multiple run times, and open execution rec
     }
   });
 
-  const recordsButton = card.getByRole('button', { name: '执行记录', exact: true });
-  await recordsButton.click();
+  const taskButton = card.getByRole('button', { name: '检查构建', exact: true });
+  await taskButton.click();
+  await editor.getByRole('tab', { name: '执行记录' }).click();
   const historyTable = editor.getByRole('table', { name: '执行记录列表', exact: true });
   await expect(historyTable.getByRole('row')).toHaveCount(2);
   await expect(header.getByRole('heading', { name: '我的自动化' })).toBeVisible();
@@ -926,10 +930,12 @@ test('Automations select a node, save multiple run times, and open execution rec
   await expect(historyTable.getByRole('button')).toHaveText('2027-01-01 10:00:00');
   const recordButton = historyTable.getByRole('button').first();
   await recordButton.click();
-  await expect(editor.getByText('Historical prompt')).toBeVisible();
-  await expect(editor.getByRole('button', { name: '打开运行所在会话' })).toHaveCount(0);
+  const recordDialog = page.getByRole('dialog', { name: '执行记录详情' });
+  await expect(recordDialog.getByText('Historical prompt')).toBeVisible();
+  await expect(recordDialog.getByRole('button', { name: '打开运行所在会话' })).toHaveCount(0);
   const requestsBeforeBack = historyQueries.length;
-  await editor.getByRole('button', { name: '返回执行记录', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(recordDialog).toHaveCount(0);
   await expect(historyTable.getByRole('row')).toHaveCount(2);
   await expect(recordButton).toBeFocused();
   expect(historyQueries).toHaveLength(requestsBeforeBack);
@@ -938,7 +944,7 @@ test('Automations select a node, save multiple run times, and open execution rec
     .filter({ hasText: '关闭' })
     .click();
   await expect(editor).not.toBeVisible();
-  await expect(recordsButton).toBeFocused();
+  await expect(taskButton).toBeFocused();
   if (!(await scheduleMenu.isVisible())) await toggle.click();
   await scheduleMenu.getByRole('button', { name: '执行记录', exact: true }).click();
   const globalHistory = page.getByRole('region', { name: '执行记录', exact: true });
@@ -956,6 +962,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   expect(query().get('page')).toBe('2');
   await expect(globalPager).toBeInViewport();
   await page.screenshot({ path: info.outputPath('scheduled-global-history-desktop.png') });
+  await globalHistory.getByRole('radio', { name: '工作', exact: true }).check();
   await expect(globalHistory.getByRole('combobox')).toHaveCount(1);
   await expect(globalHistory.getByRole('radiogroup', { name: '任务范围' })).toHaveCount(0);
   await filterWorkspace(globalHistory, 'project · Node A');
@@ -964,6 +971,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   expect([...query()]).toEqual([
     ['nodeId', 'node-1'],
     ['workspaceId', 'workspace-1'],
+    ['source', 'work'],
     ['mine', 'false'],
     ['page', '1']
   ]);
@@ -972,6 +980,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   expect([...query()]).toEqual([
     ['nodeId', 'node-2'],
     ['workspaceId', 'workspace-1'],
+    ['source', 'work'],
     ['mine', 'false'],
     ['page', '1']
   ]);
@@ -1044,7 +1053,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   const cardTitle = hoverCard.getByRole('button', { name: '检查构建', exact: true });
   // The existing binding can be outside the session picker's first page.
   readerSessionPage = [];
-  await hoverCard.getByText('Node B · project', { exact: true }).click();
+  await hoverCard.getByText('· Node B · project', { exact: true }).click();
   await expect(editor.getByRole('tablist', { name: '编辑自动化' })).toBeVisible();
   await expect(editor.getByRole('combobox', { name: '运行会话', exact: true })).toHaveAttribute(
     'placeholder',
@@ -1114,7 +1123,7 @@ test('Automations select a node, save multiple run times, and open execution rec
   await page.screenshot({ path: info.outputPath('scheduled-shared-task-editor.png') });
   await editor.getByRole('textbox', { name: '任务提示词' }).fill('Workspace member update');
   await editor.getByRole('button', { name: '接受', exact: true }).click();
-  await expect(page.getByText('放弃当前未保存的修改？', { exact: true })).toBeVisible();
+  await expect(page.getByText('当前任务中未保存的修改将丢失。', { exact: true })).toBeVisible();
   await page
     .getByRole('dialog', { name: '放弃修改', exact: true })
     .getByRole('button', { name: '取消', exact: true })

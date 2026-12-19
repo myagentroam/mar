@@ -206,7 +206,6 @@ export const workbenchShellEnUS = {
       finished: 'Schedule finished',
       editTask: 'Edit',
       openTaskSession: '{name}: open session',
-      backToHistory: 'Back to records',
       allWorkspaces: 'All Workspaces',
       historyStatus: 'Status',
       historyTable: 'Execution record list',

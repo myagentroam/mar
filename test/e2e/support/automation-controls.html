@@ -37,6 +37,10 @@
         : undefined;
       const request = async (path, init) => {
         if (mixed) {
+          if (path.startsWith('/api/agent-sessions/')) {
+            const response = await fetch(path, init);
+            return response.json();
+          }
           const query = new URL(path, location.origin).searchParams;
           const source = query.get('source');
           const workspace = query.get('workspaceId');
@@ -133,7 +137,7 @@
         {
           ...summary,
           name: 'Daily review',
-          sessionTitle: 'Release checks',
+          sessionTitle: null,
           objectivePreview: 'Review pending changes and flag any release blockers.',
           nextRunAt: Date.parse('2026-12-18T08:00:00+08:00')
         },

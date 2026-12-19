@@ -125,10 +125,7 @@ const loading = ref(false);
 const manualRefresh = ref(false);
 const listComplete = computed(() => !loading.value && !failure.value);
 const selectedTask = shallowRef<AutomationKey>();
-const taskHistory = shallowRef<AutomationKey & { name: string }>();
 const historyView = useTemplateRef('historyView');
-const detailBody = ref<HTMLElement>();
-let historyRow: HTMLElement | undefined;
 type OccurrenceKey = Pick<AutomationRun, 'nodeId' | 'workspaceId' | 'taskId' | 'occurrenceId'>;
 const selectedOccurrence = shallowRef<OccurrenceKey>();
 const occurrence = shallowRef<AutomationRunDetail>();
@@ -139,7 +136,7 @@ const editor = shallowRef<
   | {
       key: AutomationKey;
       detail: AutomationDetail;
-      sessionTitle?: string;
+      readonly sessionTitle: string | undefined;
       invoker?: HTMLElement;
     }
   | 'new'
@@ -160,6 +157,33 @@ const context = computed(() =>
 );
 const date = (time: number | null) =>
   time === null ? msg('notRecorded') : managementDateTime(time);
+
+// Session metadata belongs to the Node. Share optional reads across cards and appended
+// pages without delaying the task list or making it depend on Node availability.
+let titleRead = new AbortController();
+const titles = new Map<string, Promise<string | undefined>>();
+function loadTitles(items: AutomationCardSummary[]) {
+  const { signal } = titleRead;
+  for (const item of items) {
+    const { nodeId, workspaceId, sessionId } = item;
+    if (item.targetKind !== 'existing' || !sessionId || item.offline || item.sessionTitle) continue;
+    if (sessionContext.value?.scope.sessionId === sessionId) {
+      item.sessionTitle = sessionContext.value.title;
+      continue;
+    }
+    const key = JSON.stringify([nodeId, workspaceId, sessionId]);
+    let title = titles.get(key);
+    if (!title) {
+      title = client
+        .sessionTitle({ nodeId, workspaceId, sessionId }, signal)
+        .catch(() => undefined);
+      titles.set(key, title);
+    }
+    void title.then((value) => {
+      if (value && !signal.aborted) item.sessionTitle = value;
+    });
+  }
+}
 
 async function load(next: number, reset = false, incremental = props.mobile === true && next > 1) {
   if (props.section === 'history') return;
@@ -193,10 +217,17 @@ async function load(next: number, reset = false, incremental = props.mobile === 
       if (result.page !== 1) result = await client.list({ ...filters, page: 1 }, read.signal);
       if (!current()) return;
     }
+    const start = append ? tasks.value.length : 0;
     if (append) {
       const seen = new Set(tasks.value.map(identity));
       tasks.value = [...tasks.value, ...result.items.filter((task) => !seen.has(identity(task)))];
-    } else tasks.value = result.items;
+    } else {
+      titleRead.abort();
+      titles.clear();
+      titleRead = new AbortController();
+      tasks.value = result.items;
+    }
+    loadTitles(tasks.value.slice(start));
     canCreateChat.value = result.canCreateConversation === true;
     if (fixedSession) sessionNodes.value = { scope: fixedSession, nodes: result.nodes };
     else if (!target) globalNodes.value = result.nodes;
@@ -240,8 +271,6 @@ function closeDetail() {
   resetRecord();
   selectedTask.value = undefined;
   editor.value = undefined;
-  taskHistory.value = undefined;
-  historyRow = undefined;
 }
 watch([() => props.section, sessionScope], () => {
   source.value = 'all';
@@ -253,6 +282,7 @@ watch(
     closeDetail();
     cancelRefresh();
     listRead?.abort();
+    titleRead.abort();
     if (props.section === 'history') loading.value = false;
     else void reload();
   },
@@ -269,7 +299,6 @@ watch(
     const open =
       selectedTask.value ??
       selectedOccurrence.value ??
-      taskHistory.value ??
       (editor.value === 'new' ? sessionScope.value : editor.value?.key);
     // Dialogs follow their target scope, independently of the current list filter.
     if (change.verify && open && matches(open)) closeDetail();
@@ -287,6 +316,7 @@ function cancelRefresh() {
 onBeforeUnmount(() => {
   cancelRefresh();
   listRead?.abort();
+  titleRead.abort();
   detailRead?.abort();
 });
 
@@ -294,7 +324,6 @@ async function openTask(
   key: AutomationKey & Partial<Pick<AutomationCardSummary, 'sessionId' | 'sessionTitle'>>,
   proposalId?: string
 ) {
-  const { sessionId, sessionTitle } = key;
   const active = globalThis.document?.activeElement;
   const invoker =
     active && active instanceof HTMLElement && active !== active.ownerDocument.body
@@ -317,9 +346,21 @@ async function openTask(
       editor.value = {
         key,
         detail,
-        ...(sessionId && sessionId === detail.task.sessionId && sessionTitle
-          ? { sessionTitle }
-          : {}),
+        // A refresh can replace the card while its title is still pending.
+        get sessionTitle() {
+          const { sessionId } = detail.task;
+          if (!sessionId) return undefined;
+          const current = tasks.value.find(
+            (item) =>
+              item.nodeId === key.nodeId &&
+              item.workspaceId === key.workspaceId &&
+              item.sessionId === sessionId
+          );
+          return (
+            current?.sessionTitle ??
+            (key.sessionId === sessionId ? (key.sessionTitle ?? undefined) : undefined)
+          );
+        },
         ...(invoker ? { invoker } : {})
       };
     }
@@ -346,13 +387,10 @@ function closeEditor() {
 }
 async function openOccurrence(item: OccurrenceKey) {
   resetRecord();
-  if (taskHistory.value && document.activeElement instanceof HTMLElement)
-    historyRow = document.activeElement;
   selectedOccurrence.value = item;
   const read = new AbortController();
   detailRead = read;
   detailLoading.value = true;
-  if (taskHistory.value) void nextTick(() => detailBody.value?.focus());
   try {
     const result = await client.occurrence(item, read.signal);
     if (read.signal.aborted) return;
@@ -384,19 +422,6 @@ function openRunSession() {
       workspaceId: item.workspaceId,
       sessionId: run.sessionId
     });
-}
-function openTaskHistory({ nodeId, workspaceId, id, name }: AutomationCardSummary) {
-  closeDetail();
-  taskHistory.value = { nodeId, workspaceId, id, name };
-}
-function backToTaskHistory() {
-  resetRecord();
-  const row = historyRow;
-  historyRow = undefined;
-  void nextTick(() => {
-    if (row?.isConnected) row.focus();
-    else detailBody.value?.focus();
-  });
 }
 function reasonLabel(code: string): string {
   const key = `errors.${code}`;
@@ -514,7 +539,6 @@ watch(
             :key="identity(item)"
             :task="item"
             @edit="openTask(item)"
-            @history="openTaskHistory(item)"
             @open-target="emit('openTarget', $event)"
           />
         </ul>
@@ -561,26 +585,15 @@ watch(
       </template>
     </AutomationEditor>
     <MarDialog
-      v-if="selectedTask || selectedOccurrence || taskHistory"
+      v-if="selectedTask || selectedOccurrence"
       :model-value="true"
-      :title="selectedOccurrence ? msg('occurrence') : taskHistory ? msg('history') : msg('title')"
+      :title="selectedOccurrence ? msg('occurrence') : msg('title')"
       width="min(720px, calc(100vw - 32px))"
       @update:model-value="(open) => !open && dismissDetail()"
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
     >
-      <div ref="detailBody" tabindex="-1">
-        <section v-if="taskHistory" v-show="!selectedOccurrence">
-          <h3 class="history-task-title">{{ taskHistory.name }}</h3>
-          <AutomationRunHistory
-            ref="historyView"
-            :client="client"
-            :mobile="mobile === true"
-            :task="taskHistory"
-            :invalidation="invalidation"
-            @open="openOccurrence"
-          />
-        </section>
+      <div>
         <p v-if="detailFailure" role="alert">
           {{ errorSummary(detailFailure, msg('loadFailed')) }}
         </p>
@@ -634,9 +647,6 @@ watch(
         </template>
       </div>
       <template #footer>
-        <MarButton v-if="taskHistory && selectedOccurrence" @click="backToTaskHistory">{{
-          msg('backToHistory')
-        }}</MarButton>
         <MarButton v-if="runReceipt" type="primary" @click="openRunSession">{{
           msg(
             isConversationAutomationScope(selectedOccurrence?.workspaceId ?? '')
@@ -723,10 +733,6 @@ watch(
 }
 .occurrence-facts {
   margin: 0.75rem 0;
-}
-.history-task-title {
-  margin: 0 0 0.75rem;
-  overflow-wrap: anywhere;
 }
 .notice,
 .panel-empty {

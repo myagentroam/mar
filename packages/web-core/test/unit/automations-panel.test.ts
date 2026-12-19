@@ -43,6 +43,7 @@ const task = {
   nodeName: 'Node A',
   workspaceName: 'project',
   sessionId: 'session',
+  sessionTitle: 'Build session',
   targetKind: 'existing' as const,
   enabled: true,
   nextRunAt: null,
@@ -133,6 +134,40 @@ describe('Automations workbench', () => {
     }
   });
 
+  it('resolves online work titles once per binding and keeps failed lookups usable', async () => {
+    const bound = { ...task, sessionTitle: null };
+    const request = vi.fn(async (path: string) => {
+      if (path === '/api/agent-sessions/session?nodeId=a&workspaceId=work')
+        return {
+          session: {
+            ...scope,
+            externalSessionId: 'session',
+            customTitle: 'Nightly checks',
+            runnerTitle: 'Original'
+          }
+        };
+      if (path.startsWith('/api/agent-sessions/')) throw new Error('Session unavailable');
+      return taskPage([
+        bound,
+        { ...bound, id: 'copy' },
+        { ...bound, id: 'other', nodeId: 'b' },
+        { ...bound, id: 'offline', offline: true, nodeId: 'c' }
+      ]);
+    });
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
+    try {
+      await flushComponent();
+      expect(
+        view.findAll('MarButton').filter((item) => textContent(item).trim() === 'Nightly checks')
+      ).toHaveLength(2);
+      expect(button(view, 'Existing session')).toBeDefined();
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(showMessage).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('keeps task details, history and deletion available when the Node is offline', async () => {
     const request = vi.fn(async (path: string) => {
       if (path.startsWith('/api/automation-runs?')) return historyPage([history]);
@@ -140,29 +175,20 @@ describe('Automations workbench', () => {
         return { task: { ...task, revision: 7, triggers: [] }, proposals: [] };
       return { ...taskPage([{ ...task, offline: true }]), nodes: [{ ...node, connected: false }] };
     });
-    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
-    try {
-      await flushComponent();
-      await trigger(button(view, 'Execution records'), 'onClick');
-      expect(request.mock.calls.some(([path]) => path.startsWith('/api/automation-runs?'))).toBe(
-        true
-      );
-    } finally {
-      view.unmount();
-    }
     const taskView = renderComponent(AutomationsPanel, { request, section: 'mine' });
     try {
       await flushComponent();
+      expect(button(taskView, 'Execution records')).toBeUndefined();
       await trigger(button(taskView, task.name), 'onClick');
       expect(button(taskView, 'Delete task').props.disabled).toBe(false);
       expect(button(taskView, 'Save').props.disabled).toBe(true);
       const reads = () =>
         request.mock.calls.filter(([path]) => path.startsWith('/api/automation-runs?'));
-      expect(reads()).toHaveLength(1);
+      expect(reads()).toHaveLength(0);
       const tabs = taskView.findAll('MarTabs')[0]!;
       await trigger(tabs, 'onUpdate:modelValue', 'history');
-      expect(reads()).toHaveLength(2);
-      expect(reads()[1]![0]).toContain('nodeId=a&workspaceId=work&taskId=same-id');
+      expect(reads()).toHaveLength(1);
+      expect(reads()[0]![0]).toContain('nodeId=a&workspaceId=work&taskId=same-id');
       expect(taskView.findAll('MarTable')[0]?.props.data).toMatchObject([history]);
       await trigger(tabs, 'onUpdate:modelValue', 'task');
       expect(taskView.findAll('MarTable')).toHaveLength(0);
@@ -361,21 +387,29 @@ describe('Automations workbench', () => {
   });
 
   it('keeps the current history page on a failed load and retries only the selected task', async () => {
-    const request = vi
+    const runs = vi
       .fn()
-      .mockResolvedValueOnce(taskPage([task]))
       .mockResolvedValueOnce(historyPage([history], 1, 2, 1))
       .mockRejectedValueOnce(new Error('Second page unavailable'))
       .mockResolvedValueOnce(
         historyPage([{ ...history, occurrenceId: 'another', name: 'Older record' }], 2, 2, 1)
       )
       .mockResolvedValueOnce(historyPage([history], 1, 2, 1));
+    const request = vi.fn(async (path: string) => {
+      if (path.startsWith('/api/automation-runs?')) return runs(path);
+      if (path.startsWith('/api/automations/same-id?'))
+        return { task: { ...task, triggers: [] }, proposals: [] };
+      if (path.startsWith('/api/workspaces?')) return { workspaces: [] };
+      if (path.startsWith('/api/agent-sessions?')) return { sessions: [], nextCursor: null };
+      return taskPage([task]);
+    });
     const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
     try {
       await flushComponent();
-      await trigger(button(view, 'Execution records'), 'onClick');
-      expect(request.mock.calls[1]?.[0]).toContain('taskId=same-id');
-      expect(request.mock.calls[1]?.[0]).toContain('mine=false');
+      await trigger(button(view, task.name), 'onClick');
+      await trigger(view.findAll('MarTabs')[0]!, 'onUpdate:modelValue', 'history');
+      expect(runs.mock.calls[0]?.[0]).toContain('taskId=same-id');
+      expect(runs.mock.calls[0]?.[0]).toContain('mine=false');
       const pager = () => view.findAll('MarPagination').at(-1)!;
       expect(pager().props).toMatchObject({ currentPage: 1, total: 2, pageSize: 1 });
       await trigger(pager(), 'onCurrentChange', 2);
@@ -387,14 +421,14 @@ describe('Automations workbench', () => {
       expect(view.findAll('MarTable')[0]?.props.data).toMatchObject([history]);
       expect(pager().props.currentPage).toBe(1);
       await trigger(pager(), 'onCurrentChange', 2);
-      expect(request.mock.calls[2]?.[0]).toEqual(request.mock.calls[3]?.[0]);
-      expect(request.mock.calls[2]?.[0]).toContain('page=2');
+      expect(runs.mock.calls[1]?.[0]).toEqual(runs.mock.calls[2]?.[0]);
+      expect(runs.mock.calls[1]?.[0]).toContain('page=2');
       expect(view.findAll('MarTable')[0]?.props.data).toMatchObject([
         { occurrenceId: 'another', name: 'Older record' }
       ]);
       expect(pager().props).toMatchObject({ currentPage: 2, total: 2, pageSize: 1 });
       await trigger(pager(), 'onCurrentChange', 1);
-      expect(request.mock.calls[4]?.[0]).toEqual(request.mock.calls[1]?.[0]);
+      expect(runs.mock.calls[3]?.[0]).toEqual(runs.mock.calls[0]?.[0]);
       expect(view.findAll('MarTable')[0]?.props.data).toMatchObject([history]);
     } finally {
       view.unmount();
@@ -747,9 +781,9 @@ describe('Automations workbench', () => {
       expect(controls('Offline')).toHaveLength(1);
       expect(controls('Edit')).toHaveLength(0);
       expect(controls('New session')).toHaveLength(1);
-      expect(controls('session')).toHaveLength(1);
+      expect(controls('Build session')).toHaveLength(1);
       expect(controls('Task A')).toHaveLength(1);
-      await trigger(controls('session')[0]!, 'onClick');
+      await trigger(controls('Build session')[0]!, 'onClick');
       expect(onOpenTarget).toHaveBeenCalledExactlyOnceWith({ ...scope, sessionId: 'session' });
       expect(request).toHaveBeenCalledTimes(1);
       await trigger(controls('Task A')[0]!, 'onClick');
@@ -811,6 +845,90 @@ describe('Automations workbench', () => {
     }
   });
 
+  it('keeps the editor bound to the latest title across a list replacement', async () => {
+    const stale = deferred<unknown>();
+    const title = vi
+      .fn()
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue({
+        session: { ...scope, externalSessionId: task.sessionId, customTitle: 'Current' }
+      });
+    const props = reactive({
+      mobile: false,
+      section: 'mine' as const,
+      request: async (path: string) => {
+        if (path.startsWith('/api/agent-sessions/')) return title();
+        if (path.startsWith('/api/agent-sessions?')) return { sessions: [], nextCursor: 'next' };
+        if (path.startsWith('/api/workspaces?')) return { workspaces: [] };
+        if (path.includes('/same-id?'))
+          return { task: { ...task, triggers: [] }, mine: true, proposals: [] };
+        return taskPage([{ ...task, sessionTitle: null }]);
+      }
+    });
+    const view = renderComponent(AutomationsPanel, props);
+    try {
+      await flushComponent();
+      await trigger(button(view, task.name), 'onClick');
+      props.mobile = true;
+      await flushComponent();
+      stale.resolve({
+        session: { ...scope, externalSessionId: task.sessionId, customTitle: 'Old' }
+      });
+      await flushComponent();
+      expect(button(view, 'Current')).toBeDefined();
+      expect(
+        view.findAll('MarOption').find((item) => item.props.value === task.sessionId)?.props.label
+      ).toBe('Current');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it.each([false, true])(
+    'applies late titles only to the original detail binding (changed: %s)',
+    async (changed) => {
+      const title = deferred<unknown>();
+      const request = vi.fn(async (path: string) => {
+        if (path.startsWith('/api/agent-sessions/')) return title.promise;
+        if (path.startsWith('/api/agent-sessions?'))
+          return { sessions: [{ id: 'other', customTitle: 'Other session' }], nextCursor: 'next' };
+        if (path.startsWith('/api/workspaces?')) return { workspaces: [] };
+        if (path.includes('/same-id?'))
+          return { task: { ...task, triggers: [] }, mine: true, proposals: [] };
+        return taskPage([{ ...task, sessionTitle: null }]);
+      });
+      const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
+      try {
+        await flushComponent();
+        await trigger(button(view, task.name), 'onClick');
+        const binding = () =>
+          view.findAll('MarOption').find((option) => option.props.value === task.sessionId);
+        expect(binding()).toBeDefined();
+        if (changed) {
+          const picker = view
+            .findAll('MarSelect')
+            .find((item) => item.props.modelValue === task.sessionId)!;
+          await trigger(picker, 'onUpdate:modelValue', 'other');
+        }
+        title.resolve({
+          session: { ...scope, externalSessionId: task.sessionId, runnerTitle: 'Late title' }
+        });
+        await flushComponent();
+        if (changed) {
+          expect(binding()).toBeUndefined();
+          expect(view.findAll('MarSelect').some((item) => item.props.modelValue === 'other')).toBe(
+            true
+          );
+        } else expect(binding()?.props.label).toBe('Late title');
+        expect(
+          request.mock.calls.filter(([path]) => path.startsWith('/api/agent-sessions/'))
+        ).toHaveLength(1);
+      } finally {
+        view.unmount();
+      }
+    }
+  );
+
   it.each([
     { sessionId: 'session', label: 'Build checks' },
     { sessionId: 'replacement', label: 'replacement' }
@@ -843,7 +961,11 @@ describe('Automations workbench', () => {
   it('keeps a scheduled refresh when a different Workspace changes and releases it on unmount', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const request = vi.fn(async (path: string) =>
-      path.startsWith('/api/automations') ? taskPage([task]) : historyPage([])
+      path.startsWith('/api/automations/same-id?')
+        ? { task: { ...task, triggers: [] }, proposals: [], offline: true }
+        : path.startsWith('/api/automations')
+          ? taskPage([{ ...task, offline: true }])
+          : historyPage([])
     );
     const props = reactive({
       request,
@@ -855,19 +977,30 @@ describe('Automations workbench', () => {
     let mounted = true;
     try {
       await flushComponent();
-      await trigger(button(view, 'Execution records'), 'onClick');
+      await trigger(button(view, task.name), 'onClick');
+      await trigger(view.findAll('MarTabs')[0]!, 'onUpdate:modelValue', 'history');
       props.invalidation = scope;
       await flushComponent();
       props.invalidation = { ...scope, workspaceId: 'other' };
       await flushComponent();
       await vi.runOnlyPendingTimersAsync();
-      expect(request).toHaveBeenCalledTimes(4);
+      expect(
+        request.mock.calls.filter(([path]) => path.startsWith('/api/automation-runs?'))
+      ).toHaveLength(2);
+      expect(
+        request.mock.calls.filter(([path]) => path.startsWith('/api/automations?'))
+      ).toHaveLength(2);
       props.invalidation = scope;
       await flushComponent();
       view.unmount();
       mounted = false;
       await vi.runOnlyPendingTimersAsync();
-      expect(request).toHaveBeenCalledTimes(4);
+      expect(
+        request.mock.calls.filter(([path]) => path.startsWith('/api/automation-runs?'))
+      ).toHaveLength(2);
+      expect(
+        request.mock.calls.filter(([path]) => path.startsWith('/api/automations?'))
+      ).toHaveLength(2);
     } finally {
       if (mounted) view.unmount();
       vi.useRealTimers();

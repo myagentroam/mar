@@ -129,7 +129,8 @@ for (const theme of ['daylight', 'dark']) {
         'datetime',
         '2026-11-26T02:15:42.000Z'
       );
-      await expect(offlineCard.getByRole('button', { name: '执行记录' })).toBeEnabled();
+      await expect(grid.getByRole('button', { name: '执行记录' })).toHaveCount(0);
+      await expect(offlineCard.getByRole('button', { name: 'Research briefing' })).toBeEnabled();
 
       async function expectColumns(columns: number): Promise<void> {
         // Read one layout snapshot at the list root; Firefox crashes on evaluateAll here.

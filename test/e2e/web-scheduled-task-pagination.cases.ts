@@ -118,6 +118,17 @@ for (const width of [1440, 390]) {
           nodes: [{ id: scope.nodeId, name: scope.nodeName, connected: true, supported: true }]
         })
       );
+      await page.route(
+        '**/api/agent-sessions/session-1?nodeId=node-1&workspaceId=workspace-1',
+        (route) =>
+          json(route, {
+            session: {
+              workspaceId: scope.workspaceId,
+              externalSessionId: card.sessionId,
+              customTitle: '构建巡检'
+            }
+          })
+      );
       await page.route('**/api/automations/daily?**', (route) =>
         json(route, {
           mine: true,
@@ -172,6 +183,7 @@ for (const width of [1440, 390]) {
       await page.getByRole('button', { name: '进入控制台' }).click();
       if (width === 390) await selectMobileMode(page, '自动化');
       else await page.getByRole('button', { name: '自动化', exact: true }).click();
+      await expect(page.getByRole('button', { name: '构建巡检：打开会话' })).toBeVisible();
       await page.getByRole('button', { name: card.name, exact: true }).click();
       const editor = page.getByRole('dialog', { name: card.name, exact: true });
       const name = editor.getByRole('textbox', { name: '任务名称' });

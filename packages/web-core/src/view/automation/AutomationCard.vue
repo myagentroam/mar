@@ -16,7 +16,6 @@ import { managementDateTime } from '../../util/time-presentation.js';
 const props = defineProps<{ task: AutomationCardSummary }>();
 const emit = defineEmits<{
   edit: [];
-  history: [];
   openTarget: [target: AutomationSessionScope];
 }>();
 const msg = (key: string, args?: Record<string, string>) =>
@@ -35,7 +34,7 @@ const session = computed(() =>
 const targetLabel = computed(() =>
   session.value !== null
     ? (props.task.sessionTitle ??
-      (props.task.targetKind === 'conversation' ? msg('openChat') : session.value))
+      msg(props.task.targetKind === 'conversation' ? 'openChat' : 'existing'))
     : msg(props.task.targetKind === 'newSession' ? 'newSession' : 'unbound')
 );
 const sessionTarget = computed<AutomationSessionScope | undefined>(() => {
@@ -188,10 +187,6 @@ function onCardClick(event: MouseEvent): void {
           <dd>{{ task.ownerName ?? msg('notRecorded') }}</dd>
         </div>
       </dl>
-
-      <footer class="card-actions">
-        <MarButton link icon="clock" @click="emit('history')">{{ msg('history') }}</MarButton>
-      </footer>
     </article>
   </li>
 </template>
@@ -220,7 +215,7 @@ function onCardClick(event: MouseEvent): void {
 .card-layout {
   display: grid;
   min-block-size: 100%;
-  grid-template-areas: 'heading' 'objective' 'schedule' 'actions';
+  grid-template-areas: 'heading' 'objective' 'schedule';
   gap: 0.5rem 1.125rem;
 }
 .card-heading {
@@ -253,9 +248,6 @@ h3 {
   margin-block-start: 0.25rem;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
-}
-.card-source--chat {
-  color: var(--mar-link-text);
 }
 .card-source {
   font-weight: 500;
@@ -351,22 +343,11 @@ dd {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.card-layout .card-actions {
-  grid-area: actions;
-  display: flex;
-  align-self: end;
-  min-inline-size: 0;
-  flex-wrap: wrap;
-}
-.card-actions .mar-ui-button {
-  min-height: var(--mar-compact-control-size);
-  padding-inline: 2px;
-}
 @container schedule-card (inline-size >= 23rem) {
   .card-layout {
-    grid-template-areas: 'heading schedule' 'objective schedule' 'actions schedule';
+    grid-template-areas: 'heading schedule' 'objective schedule';
     grid-template-columns: minmax(0, 1fr) minmax(0, 34%);
-    grid-template-rows: auto 1fr auto;
+    grid-template-rows: auto 1fr;
   }
 }
 </style>

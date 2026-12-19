@@ -61,7 +61,7 @@ const props = defineProps<{
     | {
         key: AutomationKey;
         detail: AutomationDetail;
-        sessionTitle?: string;
+        readonly sessionTitle?: string | undefined;
       }
     | undefined;
 }>();
@@ -104,7 +104,13 @@ const form = reactive({
 });
 const hosted = isConversationAutomationScope(form.workspaceId);
 const sessionQuery = ref('');
-const selectedSessionTitle = ref(lockedSession?.title ?? editing?.sessionTitle);
+const selectedSessionTitle = ref(lockedSession?.title);
+const boundSessionLabel = computed(() => {
+  if (selectedSessionTitle.value) return selectedSessionTitle.value;
+  if (editing && form.sessionId === editing.detail.task.sessionId && editing.sessionTitle)
+    return editing.sessionTitle;
+  return form.sessionId;
+});
 const sessionValue = (item: Session) => item.externalSessionId ?? item.id;
 const sessionLabel = (item: Session) => item.customTitle ?? item.runnerTitle ?? item.id;
 const dialog = ref<{ handleClose(): void }>();
@@ -736,7 +742,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
                       form.sessionId &&
                       !sessions.some((item) => sessionValue(item) === form.sessionId)
                     "
-                    :label="selectedSessionTitle ?? form.sessionId"
+                    :label="boundSessionLabel"
                     :value="form.sessionId"
                   />
                   <MarOption

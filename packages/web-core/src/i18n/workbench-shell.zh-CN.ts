@@ -200,7 +200,6 @@ export const workbenchShellZhCN = {
       finished: '排期已结束',
       editTask: '编辑',
       openTaskSession: '{name}：打开会话',
-      backToHistory: '返回执行记录',
       allWorkspaces: '全部工作区',
       historyStatus: '状态',
       historyTable: '执行记录列表',

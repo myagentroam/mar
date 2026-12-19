@@ -37,8 +37,9 @@ for (const [width, theme] of [
       await expect(add).toHaveCSS('height', width < 768 ? '32px' : '30px');
       const gutters = await add.evaluate((button) => {
         const header = button.closest('header')!;
-        const top = button.getBoundingClientRect().top - header.getBoundingClientRect().top;
-        return { top, bottom: header.clientHeight - top - button.offsetHeight };
+        const rect = button.getBoundingClientRect();
+        const top = rect.top - header.getBoundingClientRect().top;
+        return { top, bottom: header.clientHeight - top - rect.height };
       });
       expect(gutters.top).toBeGreaterThan(0);
       expect(gutters.bottom).toBeCloseTo(gutters.top, 1);

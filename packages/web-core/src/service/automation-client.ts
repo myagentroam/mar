@@ -1,4 +1,4 @@
-import { isConversationAutomationScope } from '@myagentroam/protocol';
+import { isConversationAutomationScope, sessionDisplayTitle } from '@myagentroam/protocol';
 import type {
   AutomationWebhookChannel,
   ManagementPageMetadata,
@@ -9,6 +9,7 @@ import type {
   ScheduledTrigger
 } from '@myagentroam/protocol';
 import type { RunnerProfile, Session, Workspace } from '../model/workbench.js';
+import { agentSessionPathId } from '../util/workbench-presentation.js';
 
 export type AutomationRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
 export type AutomationSource = 'all' | 'work' | 'chat';
@@ -239,6 +240,17 @@ export function automationClient(request: AutomationRequest) {
     },
     workspaces: (nodeId: string, signal: AbortSignal) =>
       request<{ workspaces: Workspace[] }>(`/api/workspaces${query({ nodeId })}`, { signal }),
+    async sessionTitle(target: AutomationSessionScope, signal: AbortSignal) {
+      const { session } = await request<{ session: Session }>(
+        `/api/agent-sessions/${agentSessionPathId(target.sessionId)}${query(scope(target))}`,
+        { signal }
+      );
+      if (
+        session.workspaceId === target.workspaceId &&
+        (session.externalSessionId ?? session.id) === target.sessionId
+      )
+        return sessionDisplayTitle(session);
+    },
     sessions: (target: AutomationScope, signal: AbortSignal, cursor?: string, search?: string) =>
       request<{ sessions: Session[]; nextCursor: string | null }>(
         `/api/agent-sessions${query({ ...scope(target), registeredOnly: true, sessionGroup: 'MAIN', limit: '50', cursor, query: search || undefined })}`,

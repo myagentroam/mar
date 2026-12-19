@@ -169,6 +169,38 @@ for (const width of [1280, 390]) {
   });
 }
 
+for (const theme of ['dark', 'daylight']) {
+  test(`mixed automation cards show session titles and neutral sources in ${theme}`, async ({
+    page
+  }, info) => {
+    await page.setViewportSize({ width: 1230, height: 710 });
+    await page.route('**/api/agent-sessions/bound?**', (route) =>
+      route.fulfill({
+        json: {
+          session: {
+            workspaceId: 'work',
+            externalSessionId: 'bound',
+            runnerTitle: 'Release checks'
+          }
+        }
+      })
+    );
+    await page.goto(`${fixture.url}automation-controls.html?mixed&theme=${theme}`);
+    const cards = page.locator('.cards');
+    await expect(cards.getByRole('button', { name: 'Release checks：打开会话' })).toBeVisible();
+    await expect(cards.getByRole('button', { name: '执行记录' })).toHaveCount(0);
+    const colors = await cards
+      .locator('.card-source svg')
+      .evaluateAll((icons) => icons.map((icon) => getComputedStyle(icon).color));
+    expect(colors).toHaveLength(4);
+    expect(new Set(colors).size).toBe(1);
+    await page.evaluate(() => document.fonts.ready);
+    await page
+      .locator('.schedule-panel')
+      .screenshot({ path: info.outputPath(`automation-${theme}.png`) });
+  });
+}
+
 for (const section of ['mine', 'history']) {
   test(`filters ${section} by source and clears the previous workspace`, async ({ page }) => {
     await page.goto(`${fixture.url}automation-controls.html?mixed&locale=en-US&${section}`);
