@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -20,6 +21,41 @@ const command = (command: string) => ({
   environment: {},
   detached: true
 });
+
+// Establish the host capability independently: a missing SDK limit must never
+// be interpreted as evidence that the host cannot enforce one.
+function supportsMemoryScope(bytes: number) {
+  const result = spawnSync(
+    '/usr/bin/systemd-run',
+    [
+      '--user',
+      '--scope',
+      '--quiet',
+      '--collect',
+      '--expand-environment=no',
+      `--property=MemoryMax=${bytes}`,
+      '--',
+      '/bin/sh',
+      '-ec',
+      'group=$(cut -d: -f3 /proc/self/cgroup); cat "/sys/fs/cgroup$group/memory.max"'
+    ],
+    {
+      env: { PATH: '/usr/bin:/bin', XDG_RUNTIME_DIR: `/run/user/${process.getuid!()}` },
+      encoding: 'utf8',
+      timeout: 3000,
+      killSignal: 'SIGKILL'
+    }
+  );
+  if (result.error) {
+    expect(result.error).toMatchObject({ code: expect.stringMatching(/^(ENOENT|EACCES|EPERM)$/u) });
+    return false;
+  }
+  expect(result.signal).toBeNull();
+  if (result.status !== 0 || result.stdout.trim() === 'max') return false;
+  expect(result.stdout.trim()).toBe(String(bytes));
+  return true;
+}
+
 describe.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
   'Resident Linux sandbox',
   () => {
@@ -52,25 +88,36 @@ describe.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
       }
     });
     it.each(['REQUIRED', 'BEST_EFFORT'] as const)(
-      'applies the requested cgroup memory ceiling before any workload runs (%s)',
+      'honors host support for the cgroup memory ceiling before running workloads (%s)',
       async (memoryLimitMode) => {
         const maxMemoryBytes = 384 * 1024 ** 2;
-        const limited = new BubblewrapSandboxExecutor({
-          profile: {
-            policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
-            maxMemoryBytes,
-            memoryLimitMode
-          }
-        });
-        const child = await limited.spawn(command('echo ready; read input'));
+        const profile = {
+          policyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
+          maxMemoryBytes,
+          memoryLimitMode
+        };
+        const supported = supportsMemoryScope(maxMemoryBytes);
+        if (!supported && memoryLimitMode === 'REQUIRED') {
+          await expect(probeBubblewrapSandbox({ profile })).rejects.toMatchObject({
+            code: 'SANDBOX_UNAVAILABLE'
+          });
+          return;
+        }
+        const limited = new BubblewrapSandboxExecutor({ profile });
+        const child = await limited.spawn(
+          command('test "$HOME" = /home/mar && test ! -e /etc/shadow && echo ready && read input')
+        );
         try {
-          const ready = once(child.stdout, 'data');
+          const ready = once(child.stdout, 'data').then(([data]) =>
+            expect(data.toString()).toBe('ready\n')
+          );
           await Promise.race([
             ready,
             once(child, 'close').then(() => {
               throw new Error('limited sandbox exited before readiness');
             })
           ]);
+          if (!supported) return;
           const scope = (await readFile('/proc/' + child.pid + '/cgroup', 'utf8')).trim().slice(3);
           expect(scope).not.toBe((await readFile('/proc/self/cgroup', 'utf8')).trim().slice(3));
           expect((await readFile('/sys/fs/cgroup' + scope + '/memory.max', 'utf8')).trim()).toBe(
