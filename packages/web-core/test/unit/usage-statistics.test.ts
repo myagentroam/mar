@@ -137,6 +137,93 @@ afterEach(() => {
 });
 
 describe('usage statistics service', () => {
+  it('keeps the original append retry when a manual refresh also fails', async () => {
+    const pending = deferred<PersonalUsageOverview>();
+    const first = { records: [record('first')], total: '40', page: 1, nextCursor: null };
+    const request = vi
+      .fn<(path: string, init?: RequestInit) => Promise<unknown>>()
+      .mockResolvedValueOnce(overview())
+      .mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(new Error('append failed'))
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...first, records: [record('second')], page: 2 });
+    const service = new UsageStatisticsService(request as Requester, vi.fn());
+    await service.load(query());
+    await service.loadMore(true);
+    const failure = service.pagination.failure.value;
+    expect(failure?.page).toBe(2);
+    const refresh = service.load(query({ to: Date.now() }), { reset: false });
+    await service.retryPage();
+    expect(request).toHaveBeenCalledTimes(5);
+    pending.reject(new Error('refresh failed'));
+    expect(await refresh).toBe(false);
+    expect(service.pagination.failure.value).toBe(failure);
+    await service.loadMore(true);
+    expect(request).toHaveBeenCalledTimes(5);
+    await service.retryPage();
+    expect(request.mock.calls[5]?.[0]).toBe(request.mock.calls[2]?.[0]);
+    expect(service.state.records.map((row) => row.recordId)).toEqual(['first', 'second']);
+    expect(service.pagination.failure.value).toBeUndefined();
+    service.dispose();
+  });
+
+  it('preserves the retry target when a failed refresh interrupts an append retry', async () => {
+    const retry = deferred<PersonalUsageRecords>();
+    const first = { records: [record('first')], total: '40', page: 1, nextCursor: null };
+    const request = vi
+      .fn<(path: string, init?: RequestInit) => Promise<unknown>>()
+      .mockResolvedValueOnce(overview())
+      .mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(new Error('append failed'))
+      .mockReturnValueOnce(retry.promise)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...first, records: [record('second')], page: 2 });
+    const service = new UsageStatisticsService(request as Requester, vi.fn());
+    await service.load(query());
+    await service.loadMore(true);
+    const pending = service.retryPage();
+    expect(service.state.loadingPage).toBe(true);
+    await service.load(query(), { reset: false });
+    expect(request.mock.calls[3]?.[1]?.signal?.aborted).toBe(true);
+    retry.resolve({ ...first, records: [record('late')], page: 2 });
+    await pending;
+    expect(service.state.records.map((row) => row.recordId)).toEqual(['first']);
+    expect(service.pagination.failure.value?.page).toBe(2);
+    await service.retryPage();
+    expect(service.state.records.map((row) => row.recordId)).toEqual(['first', 'second']);
+    service.dispose();
+  });
+
+  it.each([true, false])(
+    'clears the old retry when replacing records (reset: %s)',
+    async (reset) => {
+      const first = { records: [record('first')], total: '40', page: 1, nextCursor: null };
+      const replacement = deferred<PersonalUsageOverview>();
+      const request = vi
+        .fn<(path: string, init?: RequestInit) => Promise<unknown>>()
+        .mockResolvedValueOnce(overview())
+        .mockResolvedValueOnce(first)
+        .mockRejectedValueOnce(new Error('append failed'))
+        .mockReturnValueOnce(replacement.promise)
+        .mockResolvedValueOnce({ ...first, records: [record('replacement')] });
+      const service = new UsageStatisticsService(request as Requester, vi.fn());
+      await service.load(query());
+      await service.loadMore(true);
+      expect(service.pagination.failure.value?.page).toBe(2);
+      const loading = service.load(reset ? query({ runner: 'codex' }) : query(), { reset });
+      expect(service.pagination.failure.value !== undefined).toBe(!reset);
+      replacement.resolve(overview());
+      expect(await loading).toBe(true);
+      expect(service.pagination.failure.value).toBeUndefined();
+      await service.retryPage();
+      expect(request).toHaveBeenCalledTimes(5);
+      expect(service.state.records.map((row) => row.recordId)).toEqual(['replacement']);
+      service.dispose();
+    }
+  );
+
   it('keeps a failed append paused through automatic overview refresh until explicit retry', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_700_000_000_000);
@@ -225,8 +312,8 @@ describe('usage statistics service', () => {
     expect(service.state.total).toBe('1');
     unsafe = true;
     expect(await service.load(query(), { reset: false })).toBe(false);
-    expect(service.state.records).toEqual([]);
-    expect(service.state.total).toBe('0');
+    expect(service.state.records.map((row) => row.recordId)).toEqual(['original']);
+    expect(service.state.total).toBe('1');
     expect(error).toHaveBeenCalledTimes(1);
     expect(error).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'USAGE_PAGE_RESPONSE_INVALID' })
@@ -445,6 +532,11 @@ describe('usage statistics service', () => {
     service.startAutoRefresh(visibility);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(request).toHaveBeenCalledTimes(4);
+    expect(service.state.page).toBe(2);
+    expect(service.state.records[0]?.recordId).toBe('second');
+    expect(service.state.recordsStale).toBe(true);
+    request.mockRejectedValueOnce(new Error('offline'));
+    expect(await service.load(query({ to: Date.now() }), { reset: false })).toBe(false);
     expect(service.state.page).toBe(2);
     expect(service.state.records[0]?.recordId).toBe('second');
     expect(service.state.recordsStale).toBe(true);
@@ -701,13 +793,31 @@ describe('usage statistics service', () => {
 });
 
 describe('usage statistics settings contract', () => {
+  it('does not start a read after leaving during form validation', async () => {
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+    });
+    vi.stubGlobal('document', new EventTarget());
+    vi.stubGlobal('HTMLElement', class {});
+    const pending = deferred<boolean>();
+    const validate = vi.fn(() => pending.promise);
+    const request = vi.fn();
+    const view = renderComponent(InteractiveUsageStatisticsSettings, { request }, {}, { validate });
+    await flushComponent();
+    expect(validate).toHaveBeenCalledOnce();
+    view.unmount();
+    pending.resolve(true);
+    await flushComponent();
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['period', '7d'],
     ['runner', 'codex'],
     ['model', 'model-a'],
     ['mode', 'work'],
     ['purpose', 'compact']
-  ])('shows table loading when changing %s after the initial read', async (field, value) => {
+  ])('keeps only same-purpose totals on %s change', async (field, value) => {
     vi.stubGlobal('window', {
       matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
     });
@@ -760,6 +870,9 @@ describe('usage statistics settings contract', () => {
       expect(table().props['aria-busy']).toBe(true);
       expect(refreshButton().props['loading']).not.toBe(true);
       expect(refreshButton().props['disabled']).toBe(true);
+      expect(
+        view.findAll('section').filter((node) => node.props.class === 'overview-cell')
+      ).toHaveLength(field === 'purpose' ? 0 : 2);
       pendingOverview.resolve(overview());
       await flushComponent();
       expect(table().props['aria-busy']).toBe(true);
@@ -779,12 +892,13 @@ describe('usage statistics settings contract', () => {
       expect(service.state.overview).toBeDefined();
       expect(table().props['aria-busy']).toBe(true);
       expect(table().props.data).toHaveLength(1);
-      expect(refreshButton().props['loading']).not.toBe(true);
+      expect(refreshButton().props['loading']).toBe(true);
       expect(refreshButton().props['disabled']).toBe(true);
       failedRead.reject(new Error('Usage unavailable'));
       await flushComponent();
       expect(table().props['aria-busy']).toBe(false);
-      expect(table().props.data).toEqual([]);
+      expect(table().props.data).toEqual([record('retained')]);
+      expect(refreshButton().props['loading']).toBe(false);
       expect(refreshButton().props['disabled']).toBe(false);
 
       const failedFilter = deferred<PersonalUsageOverview>();
@@ -794,6 +908,9 @@ describe('usage statistics settings contract', () => {
       expect(table().props['aria-busy']).toBe(true);
       failedFilter.reject(new Error('Usage unavailable'));
       await flushComponent();
+      expect(table().props.data).toEqual([]);
+      expect(service.state.total).toBe('0');
+      expect(service.state.overview).toBeUndefined();
       expect(table().props['aria-busy']).toBe(false);
       expect(refreshButton().props['disabled']).toBe(false);
     } finally {

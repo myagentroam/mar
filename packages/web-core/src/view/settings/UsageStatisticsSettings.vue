@@ -29,6 +29,8 @@ import { errorMessage } from '../../util/error-presentation.js';
 import { absoluteMessageTime } from '../../util/time-presentation.js';
 import { cacheHitRate } from '../../util/usage-statistics-presentation.js';
 import ManagementPagination from './ManagementPagination.vue';
+import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
+import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 
 const props = defineProps<{ request: <T>(path: string, init?: RequestInit) => Promise<T> }>();
@@ -39,11 +41,15 @@ const service = new UsageStatisticsService(props.request, (error) =>
 );
 const state = service.state;
 const pagination = service.pagination;
+type ReadAction = 'scope' | 'refresh' | 'records';
+const readAction = ref<ReadAction>('scope');
+const scopeLoading = computed(() => state.loading && readAction.value === 'scope');
+const resultsLoading = computed(() => scopeLoading.value && !!state.retainedWindows);
 const recordsLoading = computed(
   () => state.loading || (state.loadingPage && !pagination.loadingMore.value)
 );
 watchManagementPageFailure(pagination);
-watch(pagination.mobileViewport, () => void refresh(true));
+watch(pagination.mobileViewport, () => void refresh('scope'));
 const form = ref<FormInstance>();
 const purposes = [
   'conversation',
@@ -160,15 +166,22 @@ const rules = computed<FormRules>(() => ({
     }
   ]
 }));
-async function refresh(reset = false, purpose?: UsagePurpose): Promise<void> {
-  const valid = await form.value?.validate().catch(() => false);
+async function refresh(action: ReadAction = 'refresh', purpose?: UsagePurpose): Promise<void> {
+  const currentForm = form.value;
+  if (!currentForm) return;
+  const valid = await currentForm.validate().catch(() => false);
+  if (form.value !== currentForm) return;
   if (purpose !== undefined && purpose !== selectedPurpose.value) return;
   if (!valid) {
     if (purpose !== undefined) selectedPurpose.value = draft.purpose;
     return;
   }
   if (purpose !== undefined) draft.purpose = purpose;
-  const loaded = await service.load(query(), { reset, rolling: draft.period !== 'custom' });
+  readAction.value = action;
+  const loaded = await service.load(query(), {
+    reset: action === 'scope',
+    rolling: draft.period !== 'custom'
+  });
   if (loaded) {
     expandedRecords.value = [];
     service.setRecordsInteracting(false);
@@ -176,7 +189,7 @@ async function refresh(reset = false, purpose?: UsagePurpose): Promise<void> {
 }
 function change(): void {
   form.value?.clearValidate('range');
-  if (draft.period !== 'custom' || draft.range) void refresh(true);
+  if (draft.period !== 'custom' || draft.range) void refresh('scope');
 }
 const expandedRecords = ref<string[]>([]);
 function expandChanged(
@@ -303,20 +316,21 @@ const distributions = computed(() => [
   { kind: 'runners', groups: sorted(state.overview?.runners ?? []) },
   { kind: 'models', groups: sorted(state.overview?.models ?? []) }
 ]);
-const overviewCards = computed(() =>
-  state.overview
+const overviewCards = computed(() => {
+  const windows = state.overview ?? state.retainedWindows;
+  return windows
     ? [
-        { label: 'last24Hours', value: state.overview.last24Hours },
-        { label: 'last7Days', value: state.overview.last7Days }
+        { label: 'last24Hours', value: windows.last24Hours },
+        { label: 'last7Days', value: windows.last7Days }
       ]
-    : []
-);
+    : [];
+});
 const runnerName = (runner: string) => t(`usageStatistics.runnerNames.${runner}`);
 const recordKey = (record: { recordId: string; ledgerId?: string }) =>
   record.ledgerId ?? record.recordId;
 onMounted(() => {
   pagination.start();
-  void refresh();
+  void refresh('scope');
   service.startAutoRefresh(document);
 });
 onUnmounted(() => {
@@ -325,13 +339,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="usage settings-panel" data-testid="usage-statistics">
+  <MarLoadingPanel
+    variant="page"
+    :loading="scopeLoading && !state.retainedWindows"
+    class="usage settings-panel"
+    data-testid="usage-statistics"
+  >
     <div class="usage-content">
       <header>
-        <div>
-          <h2 class="mar-settings-page-title">{{ t('usageStatistics.title') }}</h2>
-          <p class="mar-settings-page-summary">{{ t('usageStatistics.accountScope') }}</p>
-        </div>
+        <h2 class="mar-settings-page-title">{{ t('usageStatistics.title') }}</h2>
         <div class="refresh-actions">
           <span class="metadata" role="status">
             {{ state.refreshFailed ? t('usageStatistics.refreshDelayed') : '' }}
@@ -342,11 +358,13 @@ onUnmounted(() => {
             text
             circle
             :icon="marIcon('refresh')"
+            :loading="state.loading && readAction === 'refresh'"
             :disabled="state.loading"
             :aria-label="t('usageStatistics.refresh')"
             @click="refresh()"
           />
         </div>
+        <p class="mar-settings-page-summary">{{ t('usageStatistics.accountScope') }}</p>
       </header>
       <MarSelect
         v-if="pagination.mobileViewport.value"
@@ -354,56 +372,64 @@ onUnmounted(() => {
         class="usage-purpose-select"
         :options="purposeOptions"
         :aria-label="t('usageStatistics.purpose')"
-        @change="refresh(true, selectedPurpose)"
+        @change="refresh('scope', selectedPurpose)"
       />
       <div v-else class="usage-purpose-scroll">
         <MarSegmented
           v-model="selectedPurpose"
           :options="purposeOptions"
           :label="t('usageStatistics.purpose')"
-          @change="refresh(true, $event)"
+          @change="refresh('scope', $event)"
         />
       </div>
-      <p v-if="state.overview" class="metadata">{{ t('usageStatistics.overviewScope') }}</p>
-      <div v-if="state.overview" class="overview">
+      <p v-if="overviewCards.length" class="metadata">{{ t('usageStatistics.overviewScope') }}</p>
+      <div v-if="overviewCards.length" class="overview">
         <section v-for="card in overviewCards" :key="card.label" class="overview-cell">
           <h3>{{ t(`usageStatistics.${card.label}`) }}</h3>
-          <p>
-            {{ t('usageStatistics.input') }}
-            <span
-              v-tooltip="countTooltip(card.value.inputTokens)"
-              class="usage-count"
-              :tabindex="countTooltip(card.value.inputTokens) ? 0 : undefined"
-              >{{ number(card.value.inputTokens, true) }}</span
-            >
-            · {{ t('usageStatistics.cache') }}
-            <span
-              v-tooltip="{
-                touch: true,
-                content: cacheTooltip(card.value),
-                disabled: !hasCacheDetails(card.value)
-              }"
-              :class="{ 'usage-count': hasCacheDetails(card.value) }"
-              :tabindex="hasCacheDetails(card.value) ? 0 : undefined"
-              >{{ cacheLabel(card.value, true) }}</span
-            >
-            · {{ t('usageStatistics.output') }}
-            <span
-              v-tooltip="countTooltip(card.value.outputTokens)"
-              class="usage-count"
-              :tabindex="countTooltip(card.value.outputTokens) ? 0 : undefined"
-              >{{ number(card.value.outputTokens, true) }}</span
-            >
-          </p>
-          <strong
-            v-tooltip="countTooltip(card.value.totalTokens)"
-            class="usage-count"
-            :tabindex="countTooltip(card.value.totalTokens) ? 0 : undefined"
-            >{{ number(card.value.totalTokens, true) }}</strong
-          ><span>{{ t('usageStatistics.totalTokens') }}</span>
-          <span class="metadata">
-            · {{ t('usageStatistics.requests') }} {{ number(card.value.requests) }}</span
-          >
+          <div class="overview-total">
+            <strong
+              v-tooltip="countTooltip(card.value.totalTokens)"
+              class="usage-total-count"
+              :tabindex="countTooltip(card.value.totalTokens) ? 0 : undefined"
+              >{{ number(card.value.totalTokens, true) }}</strong
+            ><span>{{ t('usageStatistics.totalTokens') }}</span>
+          </div>
+          <div class="metadata">
+            {{ t('usageStatistics.requestCount', { count: number(card.value.requests) }) }}
+          </div>
+          <dl class="overview-metrics">
+            <dt>{{ t('usageStatistics.input') }}</dt>
+            <dd>
+              <span
+                v-tooltip="countTooltip(card.value.inputTokens)"
+                class="usage-count"
+                :tabindex="countTooltip(card.value.inputTokens) ? 0 : undefined"
+                >{{ number(card.value.inputTokens, true) }}</span
+              >
+            </dd>
+            <dt>{{ t('usageStatistics.cache') }}</dt>
+            <dd>
+              <span
+                v-tooltip="{
+                  touch: true,
+                  content: cacheTooltip(card.value),
+                  disabled: !hasCacheDetails(card.value)
+                }"
+                :class="{ 'usage-count': hasCacheDetails(card.value) }"
+                :tabindex="hasCacheDetails(card.value) ? 0 : undefined"
+                >{{ cacheLabel(card.value, true) }}</span
+              >
+            </dd>
+            <dt>{{ t('usageStatistics.output') }}</dt>
+            <dd>
+              <span
+                v-tooltip="countTooltip(card.value.outputTokens)"
+                class="usage-count"
+                :tabindex="countTooltip(card.value.outputTokens) ? 0 : undefined"
+                >{{ number(card.value.outputTokens, true) }}</span
+              >
+            </dd>
+          </dl>
         </section>
       </div>
       <MarForm
@@ -499,306 +525,313 @@ onUnmounted(() => {
             ><template #next-year><MarIcon name="chevrons-right" /></template></MarDatePicker
         ></MarFormItem>
       </MarForm>
-      <template v-if="state.overview">
-        <div class="section-heading">
-          <h3>{{ t('usageStatistics.trend') }}</h3>
-          <span
-            :id="`${trendId}-summary`"
-            v-tooltip="trendSummary?.tooltip"
-            class="usage-count"
-            :tabindex="trendSummary?.tooltip ? 0 : undefined"
-            >{{ trendSummary?.text }}</span
-          >
-        </div>
-        <p class="metadata">
-          {{ t('usageStatistics.timeZone', { zone: timeZone }) }}
-        </p>
-        <p v-if="state.overview.selected.requests === '0'" class="mar-empty">
-          {{ t('usageStatistics.empty') }}
-        </p>
-        <div v-else class="trend">
-          <div class="legend">
-            <span class="input-key" />{{ t('usageStatistics.input') }}
-            <span class="cache-key" />
+      <div v-mar-loading:region="resultsLoading" :class="{ 'results-pending': resultsLoading }">
+        <template v-if="state.overview">
+          <div class="section-heading">
+            <h3>{{ t('usageStatistics.trend') }}</h3>
             <span
-              v-tooltip="{
-                touch: true,
-                content: cacheTooltip(state.overview.selected),
-                disabled: !hasCacheDetails(state.overview.selected)
-              }"
-              :class="{ 'usage-count': hasCacheDetails(state.overview.selected) }"
-              :tabindex="hasCacheDetails(state.overview.selected) ? 0 : undefined"
-              >{{ t('usageStatistics.cache') }}</span
+              :id="`${trendId}-summary`"
+              v-tooltip="trendSummary?.tooltip"
+              class="usage-count"
+              :tabindex="trendSummary?.tooltip ? 0 : undefined"
+              >{{ trendSummary?.text }}</span
             >
-            <span class="output-key" />{{ t('usageStatistics.output') }}
           </div>
-          <svg
-            class="usage-trend-chart"
-            viewBox="0 0 800 170"
-            role="group"
-            :aria-label="t('usageStatistics.trend')"
-            :aria-describedby="`${trendId}-range ${trendId}-summary`"
-            preserveAspectRatio="none"
-          >
-            <line x1="0" y1="155" x2="800" y2="155" class="axis" />
-            <g
-              v-for="(bucket, index) in state.overview.buckets"
-              :key="index"
-              class="trend-bucket"
-              role="img"
-              :aria-label="bucketDetails(bucket).join(' · ')"
-              :tabindex="index === focusedBucketIndex ? 0 : -1"
-              :transform="`translate(${(index * 800) / state.overview.buckets.length},0)`"
-              @pointerenter="$event.pointerType !== 'touch' && showBucket(index, $event)"
-              @pointerleave="
-                $event.pointerType !== 'touch' &&
-                !($event.currentTarget as SVGGElement).matches(':focus-visible') &&
-                hideBucket($event)
-              "
-              @click="showBucket(index, $event)"
-              @focus="
-                focusedBucketIndex = index;
-                showBucket(index, $event);
-              "
-              @blur="hideBucket"
-              @keydown="navigateBuckets"
-            >
-              <rect
-                class="input-bar"
-                :x="2"
-                :y="155 - fraction(bucket.inputTokens, chartMax) * 140"
-                :width="Math.max(1, 800 / state.overview.buckets.length - 4)"
-                :height="fraction(bucket.inputTokens, chartMax) * 140"
-              />
-              <rect
-                class="cache-bar"
-                :x="2"
-                :y="155 - fraction(bucket.inputTokens, chartMax) * 140"
-                :width="Math.max(1, 800 / state.overview.buckets.length - 4)"
-                :height="
-                  Math.min(
-                    fraction(bucket.cacheReadTokens ?? '0', chartMax),
-                    fraction(bucket.inputTokens, chartMax)
-                  ) * 140
-                "
-              />
-              <rect
-                class="output-bar"
-                :x="2"
-                :y="155 - fraction(bucket.totalTokens, chartMax) * 140"
-                :width="Math.max(1, 800 / state.overview.buckets.length - 4)"
-                :height="fraction(bucket.outputTokens, chartMax) * 140"
-              />
-              <rect
-                class="bucket-hit-area"
-                :width="800 / state.overview.buckets.length"
-                y="15"
-                height="140"
-              />
-            </g>
-          </svg>
-          <MarTooltip
-            v-if="activeBucketDetails.length"
-            :anchor="bucketReference"
-            placement="bottom"
-          >
-            <div
-              v-for="(detail, index) in activeBucketDetails"
-              :key="index"
-              class="usage-tooltip-detail"
-            >
-              {{ detail }}
-            </div>
-          </MarTooltip>
-          <div :id="`${trendId}-range`" class="axis-labels">
-            <span>{{ time(state.overview.buckets[0]?.from) }}</span
-            ><span>{{ time(state.overview.buckets.at(-1)?.to) }}</span>
-          </div>
-        </div>
-        <div class="section-heading">
-          <h3>{{ t('usageStatistics.distribution') }}</h3>
-          <MarRadioGroup v-model="metric" :aria-label="t('usageStatistics.metric')"
-            ><MarRadioButton value="totalTokens">{{ t('usageStatistics.tokens') }}</MarRadioButton
-            ><MarRadioButton value="requests">{{
-              t('usageStatistics.requests')
-            }}</MarRadioButton></MarRadioGroup
-          >
-        </div>
-        <div class="distributions">
-          <section v-for="distribution in distributions" :key="distribution.kind">
-            <h4>{{ t(`usageStatistics.${distribution.kind}`) }}</h4>
-            <p v-if="!distribution.groups.length" class="mar-empty">
-              {{ t('usageStatistics.empty') }}
-            </p>
-            <ol v-else>
-              <li v-for="group in distribution.groups" :key="group.key">
-                <div>
-                  <span>{{
-                    distribution.kind === 'runners'
-                      ? runnerName(group.key)
-                      : group.label || t('usageStatistics.unknown')
-                  }}</span>
-                </div>
-                <div class="distribution-cache metadata">
-                  {{ t('usageStatistics.cache') }}
-                  <span
-                    v-tooltip="{
-                      touch: true,
-                      content: cacheTooltip(group),
-                      disabled: !hasCacheDetails(group)
-                    }"
-                    :class="{ 'usage-count': hasCacheDetails(group) }"
-                    :tabindex="hasCacheDetails(group) ? 0 : undefined"
-                    >{{ cacheLabel(group, true) }}</span
-                  >
-                  ·
-                  {{
-                    t(
-                      metric === 'totalTokens'
-                        ? 'usageStatistics.totalTokens'
-                        : 'usageStatistics.requests'
-                    )
-                  }}
-                  <strong
-                    v-tooltip="countTooltip(group[metric])"
-                    class="usage-count"
-                    :tabindex="countTooltip(group[metric]) ? 0 : undefined"
-                    >{{ number(group[metric], true) }}</strong
-                  >
-                </div>
-                <div class="bar-track" aria-hidden="true">
-                  <span
-                    :style="{
-                      width: `${fraction(group[metric], distribution.groups[0]![metric]) * 100}%`
-                    }"
-                  />
-                </div>
-              </li>
-            </ol>
-          </section>
-        </div>
-      </template>
-      <template v-if="state.overview || state.failed || state.loading">
-        <div class="section-heading">
-          <h3>{{ t('usageStatistics.records') }}</h3>
-        </div>
-        <div v-if="state.recordsStale" class="records-update">
-          <span class="metadata">{{ t('usageStatistics.recordsSnapshot') }}</span>
-          <MarButton link :disabled="state.loading" @click="refresh()">{{
-            t('usageStatistics.updateRecords')
-          }}</MarButton>
-        </div>
-        <!-- Keep the server's newest-first order across pages and mobile appends. -->
-        <MarTable
-          :data="state.records"
-          :row-key="recordKey"
-          :expand-row-keys="expandedRecords"
-          class="records"
-          :aria-busy="recordsLoading"
-          @expand-change="expandChanged"
-        >
-          <template v-if="recordsLoading" #loading>
-            <span role="progressbar" :aria-label="t('common.loading')">
-              <MarBusyIndicator class="mar-read-loading-indicator" />
-            </span>
-          </template>
-          <MarTableColumn type="expand"
-            ><template #default="{ row }"
-              ><dl class="record-detail">
-                <template v-for="key in detailFields" :key="key"
-                  ><dt>{{ t(`usageStatistics.${key}`) }}</dt>
-                  <dd>
-                    <span
-                      v-tooltip="recordTokenTooltip(row, key)"
-                      v-if="isExpandedTokenField(key)"
-                      class="usage-count"
-                      :tabindex="recordTokenTooltip(row, key) ? 0 : undefined"
-                      >{{
-                        key === 'cacheReadTokens' ? cacheLabel(row, true) : number(row[key], true)
-                      }}</span
-                    >
-                    <template v-else>{{ row[key] ?? t('usageStatistics.unknown') }}</template>
-                  </dd></template
-                >
-                <dt>{{ t('usageStatistics.coverageLabel') }}</dt>
-                <dd>
-                  {{ t(`usageStatistics.coverages.${row.coverage}`) }} ·
-                  {{ t(`usageStatistics.roles.${row.agentRole}`) }}
-                </dd>
-              </dl></template
-            ></MarTableColumn
-          >
-          <MarTableColumn prop="endedAt" :label="t('usageStatistics.time')" min-width="180"
-            ><template #default="{ row }">{{ time(row.endedAt) }}</template></MarTableColumn
-          >
-          <MarTableColumn prop="runner" :label="t('usageStatistics.runner')" min-width="110"
-            ><template #default="{ row }">{{ runnerName(row.runner) }}</template></MarTableColumn
-          >
-          <MarTableColumn :label="t('usageStatistics.model')" min-width="160"
-            ><template #default="{ row }">{{
-              row.actualModel ?? row.requestedModel ?? t('usageStatistics.unknown')
-            }}</template></MarTableColumn
-          >
-          <MarTableColumn :label="t('usageStatistics.purpose')" min-width="100"
-            ><template #default="{ row }">{{
-              t(`usageStatistics.purposes.${row.purpose}`)
-            }}</template></MarTableColumn
-          >
-          <MarTableColumn
-            v-for="key in tokenColumns"
-            :key="key"
-            :prop="key"
-            :label="
-              key === 'cacheReadTokens' ? t('usageStatistics.cache') : t(`usageStatistics.${key}`)
-            "
-            :min-width="key === 'cacheReadTokens' ? 170 : 110"
-          >
-            <template #default="{ row }">
+          <p class="metadata">
+            {{ t('usageStatistics.timeZone', { zone: timeZone }) }}
+          </p>
+          <p v-if="state.overview.selected.requests === '0'" class="mar-empty">
+            {{ t('usageStatistics.empty') }}
+          </p>
+          <div v-else class="trend">
+            <div class="legend">
+              <span class="input-key" />{{ t('usageStatistics.input') }}
+              <span class="cache-key" />
               <span
-                v-tooltip="recordTokenTooltip(row, key)"
-                class="usage-count"
-                :tabindex="recordTokenTooltip(row, key) ? 0 : undefined"
-                >{{
-                  key === 'cacheReadTokens' ? cacheLabel(row, true) : number(row[key], true)
-                }}</span
+                v-tooltip="{
+                  touch: true,
+                  content: cacheTooltip(state.overview.selected),
+                  disabled: !hasCacheDetails(state.overview.selected)
+                }"
+                :class="{ 'usage-count': hasCacheDetails(state.overview.selected) }"
+                :tabindex="hasCacheDetails(state.overview.selected) ? 0 : undefined"
+                >{{ t('usageStatistics.cache') }}</span
               >
-            </template>
-          </MarTableColumn>
-          <MarTableColumn :label="t('usageStatistics.state')" min-width="105"
-            ><template #default="{ row }"
-              ><MarTag
-                :type="usageStateTypes[row.state as keyof typeof usageStateTypes]"
-                effect="plain"
-                role="status"
-                :aria-label="t(`usageStatistics.states.${row.state}`)"
-                >{{ t(`usageStatistics.states.${row.state}`) }}</MarTag
-              ></template
-            ></MarTableColumn
+              <span class="output-key" />{{ t('usageStatistics.output') }}
+            </div>
+            <svg
+              class="usage-trend-chart"
+              viewBox="0 0 800 170"
+              role="group"
+              :aria-label="t('usageStatistics.trend')"
+              :aria-describedby="`${trendId}-range ${trendId}-summary`"
+              preserveAspectRatio="none"
+            >
+              <line x1="0" y1="155" x2="800" y2="155" class="axis" />
+              <g
+                v-for="(bucket, index) in state.overview.buckets"
+                :key="index"
+                class="trend-bucket"
+                role="img"
+                :aria-label="bucketDetails(bucket).join(' · ')"
+                :tabindex="index === focusedBucketIndex ? 0 : -1"
+                :transform="`translate(${(index * 800) / state.overview.buckets.length},0)`"
+                @pointerenter="$event.pointerType !== 'touch' && showBucket(index, $event)"
+                @pointerleave="
+                  $event.pointerType !== 'touch' &&
+                  !($event.currentTarget as SVGGElement).matches(':focus-visible') &&
+                  hideBucket($event)
+                "
+                @click="showBucket(index, $event)"
+                @focus="
+                  focusedBucketIndex = index;
+                  showBucket(index, $event);
+                "
+                @blur="hideBucket"
+                @keydown="navigateBuckets"
+              >
+                <rect
+                  class="input-bar"
+                  :x="2"
+                  :y="155 - fraction(bucket.inputTokens, chartMax) * 140"
+                  :width="Math.max(1, 800 / state.overview.buckets.length - 4)"
+                  :height="fraction(bucket.inputTokens, chartMax) * 140"
+                />
+                <rect
+                  class="cache-bar"
+                  :x="2"
+                  :y="155 - fraction(bucket.inputTokens, chartMax) * 140"
+                  :width="Math.max(1, 800 / state.overview.buckets.length - 4)"
+                  :height="
+                    Math.min(
+                      fraction(bucket.cacheReadTokens ?? '0', chartMax),
+                      fraction(bucket.inputTokens, chartMax)
+                    ) * 140
+                  "
+                />
+                <rect
+                  class="output-bar"
+                  :x="2"
+                  :y="155 - fraction(bucket.totalTokens, chartMax) * 140"
+                  :width="Math.max(1, 800 / state.overview.buckets.length - 4)"
+                  :height="fraction(bucket.outputTokens, chartMax) * 140"
+                />
+                <rect
+                  class="bucket-hit-area"
+                  :width="800 / state.overview.buckets.length"
+                  y="15"
+                  height="140"
+                />
+              </g>
+            </svg>
+            <MarTooltip
+              v-if="activeBucketDetails.length"
+              :anchor="bucketReference"
+              placement="bottom"
+            >
+              <div
+                v-for="(detail, index) in activeBucketDetails"
+                :key="index"
+                class="usage-tooltip-detail"
+              >
+                {{ detail }}
+              </div>
+            </MarTooltip>
+            <div :id="`${trendId}-range`" class="axis-labels">
+              <span>{{ time(state.overview.buckets[0]?.from) }}</span
+              ><span>{{ time(state.overview.buckets.at(-1)?.to) }}</span>
+            </div>
+          </div>
+          <div class="section-heading">
+            <h3>{{ t('usageStatistics.distribution') }}</h3>
+            <MarRadioGroup v-model="metric" :aria-label="t('usageStatistics.metric')"
+              ><MarRadioButton value="totalTokens">{{ t('usageStatistics.tokens') }}</MarRadioButton
+              ><MarRadioButton value="requests">{{
+                t('usageStatistics.requests')
+              }}</MarRadioButton></MarRadioGroup
+            >
+          </div>
+          <div class="distributions">
+            <section v-for="distribution in distributions" :key="distribution.kind">
+              <h4>{{ t(`usageStatistics.${distribution.kind}`) }}</h4>
+              <p v-if="!distribution.groups.length" class="mar-empty">
+                {{ t('usageStatistics.empty') }}
+              </p>
+              <ol v-else>
+                <li v-for="group in distribution.groups" :key="group.key">
+                  <div>
+                    <span>{{
+                      distribution.kind === 'runners'
+                        ? runnerName(group.key)
+                        : group.label || t('usageStatistics.unknown')
+                    }}</span>
+                  </div>
+                  <div class="distribution-cache metadata">
+                    {{ t('usageStatistics.cache') }}
+                    <span
+                      v-tooltip="{
+                        touch: true,
+                        content: cacheTooltip(group),
+                        disabled: !hasCacheDetails(group)
+                      }"
+                      :class="{ 'usage-count': hasCacheDetails(group) }"
+                      :tabindex="hasCacheDetails(group) ? 0 : undefined"
+                      >{{ cacheLabel(group, true) }}</span
+                    >
+                    ·
+                    {{
+                      t(
+                        metric === 'totalTokens'
+                          ? 'usageStatistics.totalTokens'
+                          : 'usageStatistics.requests'
+                      )
+                    }}
+                    <strong
+                      v-tooltip="countTooltip(group[metric])"
+                      class="usage-count"
+                      :tabindex="countTooltip(group[metric]) ? 0 : undefined"
+                      >{{ number(group[metric], true) }}</strong
+                    >
+                  </div>
+                  <div class="bar-track" aria-hidden="true">
+                    <span
+                      :style="{
+                        width: `${fraction(group[metric], distribution.groups[0]![metric]) * 100}%`
+                      }"
+                    />
+                  </div>
+                </li>
+              </ol>
+            </section>
+          </div>
+        </template>
+        <template v-if="state.overview || state.failed || state.loading">
+          <div class="section-heading">
+            <h3>{{ t('usageStatistics.records') }}</h3>
+          </div>
+          <div v-if="state.recordsStale" class="records-update">
+            <span class="metadata">{{ t('usageStatistics.recordsSnapshot') }}</span>
+            <MarButton
+              link
+              :loading="state.loading && readAction === 'records'"
+              :disabled="state.loading"
+              @click="refresh('records')"
+              >{{ t('usageStatistics.updateRecords') }}</MarButton
+            >
+          </div>
+          <!-- Keep the server's newest-first order across pages and mobile appends. -->
+          <MarTable
+            :data="state.records"
+            :row-key="recordKey"
+            :expand-row-keys="expandedRecords"
+            class="records"
+            :aria-busy="recordsLoading"
+            @expand-change="expandChanged"
           >
-        </MarTable>
-        <ManagementPagination
-          surface="user"
-          v-if="pagination.total.value > 0"
-          :page="state.page"
-          :page-size="20"
-          :total="Number(state.total)"
-          :mobile="pagination.mobileViewport.value"
-          :mobile-visible-count="state.records.length"
-          :has-more="pagination.hasMore.value"
-          :loading="state.loading || state.loadingPage"
-          :loading-more="pagination.loadingMore.value"
-          :failed="pagination.failure.value !== undefined"
-          :incremental-failed="pagination.failure.value?.incremental === true"
-          :error="pagination.failure.value?.error"
-          :context-key="pagination.contextKey.value"
-          :aria-label="t('usageStatistics.pagination')"
-          @page="service.goToPage($event)"
-          @load-more="service.loadMore($event)"
-          @retry="service.retryPage()"
-        />
-      </template>
+            <template v-if="state.loading && !state.overview" #empty></template>
+            <template v-if="recordsLoading && !state.loading" #loading>
+              <span role="progressbar" :aria-label="t('common.loading')">
+                <MarBusyIndicator class="mar-read-loading-indicator" />
+              </span>
+            </template>
+            <MarTableColumn type="expand"
+              ><template #default="{ row }"
+                ><dl class="record-detail">
+                  <template v-for="key in detailFields" :key="key"
+                    ><dt>{{ t(`usageStatistics.${key}`) }}</dt>
+                    <dd>
+                      <span
+                        v-tooltip="recordTokenTooltip(row, key)"
+                        v-if="isExpandedTokenField(key)"
+                        class="usage-count"
+                        :tabindex="recordTokenTooltip(row, key) ? 0 : undefined"
+                        >{{
+                          key === 'cacheReadTokens' ? cacheLabel(row, true) : number(row[key], true)
+                        }}</span
+                      >
+                      <template v-else>{{ row[key] ?? t('usageStatistics.unknown') }}</template>
+                    </dd></template
+                  >
+                  <dt>{{ t('usageStatistics.coverageLabel') }}</dt>
+                  <dd>
+                    {{ t(`usageStatistics.coverages.${row.coverage}`) }} ·
+                    {{ t(`usageStatistics.roles.${row.agentRole}`) }}
+                  </dd>
+                </dl></template
+              ></MarTableColumn
+            >
+            <MarTableColumn prop="endedAt" :label="t('usageStatistics.time')" min-width="180"
+              ><template #default="{ row }">{{ time(row.endedAt) }}</template></MarTableColumn
+            >
+            <MarTableColumn prop="runner" :label="t('usageStatistics.runner')" min-width="110"
+              ><template #default="{ row }">{{ runnerName(row.runner) }}</template></MarTableColumn
+            >
+            <MarTableColumn :label="t('usageStatistics.model')" min-width="160"
+              ><template #default="{ row }">{{
+                row.actualModel ?? row.requestedModel ?? t('usageStatistics.unknown')
+              }}</template></MarTableColumn
+            >
+            <MarTableColumn :label="t('usageStatistics.purpose')" min-width="100"
+              ><template #default="{ row }">{{
+                t(`usageStatistics.purposes.${row.purpose}`)
+              }}</template></MarTableColumn
+            >
+            <MarTableColumn
+              v-for="key in tokenColumns"
+              :key="key"
+              :prop="key"
+              :label="
+                key === 'cacheReadTokens' ? t('usageStatistics.cache') : t(`usageStatistics.${key}`)
+              "
+              :min-width="key === 'cacheReadTokens' ? 170 : 110"
+            >
+              <template #default="{ row }">
+                <span
+                  v-tooltip="recordTokenTooltip(row, key)"
+                  class="usage-count"
+                  :tabindex="recordTokenTooltip(row, key) ? 0 : undefined"
+                  >{{
+                    key === 'cacheReadTokens' ? cacheLabel(row, true) : number(row[key], true)
+                  }}</span
+                >
+              </template>
+            </MarTableColumn>
+            <MarTableColumn :label="t('usageStatistics.state')" min-width="105"
+              ><template #default="{ row }"
+                ><MarTag
+                  :type="usageStateTypes[row.state as keyof typeof usageStateTypes]"
+                  effect="plain"
+                  role="status"
+                  :aria-label="t(`usageStatistics.states.${row.state}`)"
+                  >{{ t(`usageStatistics.states.${row.state}`) }}</MarTag
+                ></template
+              ></MarTableColumn
+            >
+          </MarTable>
+          <ManagementPagination
+            surface="user"
+            v-if="pagination.total.value > 0"
+            :page="state.page"
+            :page-size="20"
+            :total="Number(state.total)"
+            :mobile="pagination.mobileViewport.value"
+            :mobile-visible-count="state.records.length"
+            :has-more="pagination.hasMore.value"
+            :loading="state.loading || state.loadingPage"
+            :loading-more="pagination.loadingMore.value"
+            :failed="!state.loading && pagination.failure.value !== undefined"
+            :incremental-failed="pagination.failure.value?.incremental === true"
+            :error="pagination.failure.value?.error"
+            :context-key="pagination.contextKey.value"
+            :aria-label="t('usageStatistics.pagination')"
+            @page="service.goToPage($event)"
+            @load-more="service.loadMore($event)"
+            @retry="service.retryPage()"
+          />
+        </template>
+      </div>
     </div>
-  </section>
+  </MarLoadingPanel>
 </template>
 
 <style scoped>
@@ -819,14 +852,11 @@ onUnmounted(() => {
 
 .usage {
   width: 100%;
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
   box-sizing: border-box;
   color: var(--mar-text-primary);
 }
 .usage-content {
+  container: usage / inline-size;
   padding: var(--mar-settings-page-padding, 0.875rem 1rem);
 }
 header,
@@ -838,8 +868,11 @@ header,
   flex-wrap: wrap;
 }
 header {
-  align-items: flex-start;
-  row-gap: 0.5rem;
+  row-gap: 0;
+}
+header .mar-settings-page-summary {
+  flex-basis: 100%;
+  margin-top: 0;
 }
 h3,
 h4 {
@@ -862,29 +895,79 @@ p:where(:not(.mar-settings-page-summary)) {
   gap: 0.5rem 1rem;
   flex-wrap: wrap;
 }
+.results-pending {
+  min-height: 12rem;
+}
 .overview {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0.5rem 0 1rem;
   border-bottom: 1px solid var(--mar-border-default);
   margin-bottom: 1rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .overview-cell {
-  padding: 0 1rem 0.75rem 0;
+  padding-right: 1rem;
 }
 .overview-cell + .overview-cell {
   border-left: 1px solid var(--mar-border-default);
-  padding-left: 1rem;
+  padding: 0 0 0 1rem;
 }
-.overview-cell strong {
-  display: inline-block;
-  font-size: var(--mar-font-size-display);
-  font-weight: 600;
-  margin-right: 0.4rem;
-  font-variant-numeric: tabular-nums;
+.overview-cell h3 {
+  margin: 0 0 0.35rem;
 }
-.overview-cell p {
+.overview-total {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 0.35rem;
   font-size: var(--mar-font-size-meta);
-  line-height: 1.6;
+  color: var(--mar-text-secondary);
+}
+.overview-total strong {
+  color: var(--mar-text-primary);
+  font-size: var(--mar-font-size-page-title);
+  font-weight: 600;
+}
+.overview-metrics {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.2rem 0.375rem;
+  font-size: var(--mar-font-size-meta);
+  line-height: 1.5;
+  margin: 0.55rem 0 0;
+}
+.overview-metrics dd {
+  margin: 0;
+  text-align: end;
+}
+@container usage (width >= 48rem) {
+  .overview-cell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 1rem;
+  }
+  .overview-metrics {
+    grid-area: 1 / 2 / 4 / 3;
+    margin: 0;
+    align-self: center;
+    font-size: var(--mar-font-size-body);
+  }
+}
+@container usage (width < 21rem) {
+  .overview {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+  }
+  .overview-cell {
+    padding: 0;
+  }
+  .overview-cell + .overview-cell {
+    border-left: 0;
+    border-top: 1px solid var(--mar-border-default);
+    padding: 0.75rem 0 0;
+  }
 }
 .filters {
   container: usage-filters / inline-size;
@@ -934,6 +1017,7 @@ p:where(:not(.mar-settings-page-summary)) {
 .trend {
   padding: 0.5rem 0 1rem;
 }
+.usage-total-count[tabindex],
 .usage-count[tabindex],
 .trend-bucket {
   cursor: pointer;
@@ -1052,14 +1136,8 @@ dd {
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 640px) {
-  .overview,
   .distributions {
     grid-template-columns: 1fr;
-  }
-  .overview-cell + .overview-cell {
-    border-left: 0;
-    border-top: 1px solid var(--mar-border-default);
-    padding-left: 0;
   }
   .record-detail {
     grid-template-columns: 1fr;

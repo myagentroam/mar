@@ -1,10 +1,18 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test, type Locator } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
-test.use({ timezoneId: 'Asia/Shanghai', hasTouch: true });
+test.use({ timezoneId: 'Asia/Shanghai' });
 
 // Mock APIs isolate browser behavior; the ledger integration has its own real database test.
 for (const locale of ['en-US', 'zh-CN'] as const) {
+  test.describe(locale, () => {
+    test.use({ hasTouch: locale === 'zh-CN' });
+    usageStatisticsCase(locale);
+  });
+}
+
+function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
   test(`Usage statistics filters, pagination and recovery remain accessible in ${locale}`, async ({
     page
   }, testInfo) => {
@@ -170,6 +178,8 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     const requests: URL[] = [];
     let categoryTesting = false;
     let failure = false;
+    let failAppend = false;
+    const failedRefresh = Promise.withResolvers<void>();
     let rollTrendForward = false;
     let finishInitialRead!: () => void;
     const pendingInitialRead = new Promise<void>((resolve) => {
@@ -185,6 +195,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
       const url = new URL(route.request().url());
       requests.push(url);
       await pendingInitialRead;
+      if (failure) await failedRefresh.promise;
       if (failure)
         return json(
           route,
@@ -204,6 +215,12 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
             nextCursor: null
           });
         if (mobile && number === 2) await (filteredMobileAppend ?? nextMobilePage).promise;
+        if (failAppend && number === 2)
+          return json(
+            route,
+            { error: { code: 'USAGE_TEST_UNAVAILABLE', message: 'Append failed.' } },
+            503
+          );
         if (number === 4) await pendingPageRead;
         return json(route, {
           records: records.slice((number - 1) * pageSize, number * pageSize),
@@ -240,7 +257,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     await expect(page.getByRole('heading', { name: /^(Account Security|账户安全)$/ })).toBeVisible({
       timeout: 15_000
     });
-    if (locale === 'zh-CN') await page.getByRole('button', { name: '设置', exact: true }).click();
+    if (locale === 'zh-CN') await selectMobileMode(page, '设置');
     await page.getByRole('button', { name: labels.title, exact: true }).click();
     const panel = page.getByTestId('usage-statistics');
     await expect(panel.getByRole('heading', { name: labels.title, exact: true })).toBeVisible();
@@ -259,21 +276,23 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     const tableLoading = recordsTable.locator('tbody').getByRole('progressbar');
     const loadingMask = panel.locator('.mar-ui-loading');
     await expect(recordsTable).toHaveAttribute('aria-busy', 'true');
-    await expect(tableLoading).toBeVisible();
-    await expect(tableLoading).toHaveText('');
-    await expect(loadingMask).toHaveCount(0);
-    const bodyViewport = await recordsTable.locator('.mar-ui-table__viewport').boundingBox();
-    const spinner = await tableLoading.boundingBox();
+    await expect(tableLoading).toHaveCount(0);
+    await expect(loadingMask).toHaveAttribute('data-variant', 'page');
+    await expect(loadingMask).toBeVisible();
+    const bodyViewport = await panel.boundingBox();
+    const spinner = await loadingMask.locator('.mar-ui-loading__indicator').boundingBox();
     expect(bodyViewport).not.toBeNull();
     expect(spinner).not.toBeNull();
     expect(
       Math.abs(spinner!.x + spinner!.width / 2 - (bodyViewport!.x + bodyViewport!.width / 2))
     ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(spinner!.y + spinner!.height / 2 - (bodyViewport!.y + bodyViewport!.height / 2))
+    ).toBeLessThanOrEqual(2);
     await expect(panel.locator('header').getByRole('status')).toBeEmpty();
     await expect(panel.getByText('Loading usage…', { exact: true })).toHaveCount(0);
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     await page.clock.runFor(250);
-    await tableLoading.scrollIntoViewIfNeeded();
     await page.screenshot({
       animations: 'disabled',
       path: testInfo.outputPath('usage-initial-loading.png')
@@ -383,10 +402,10 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     await expect(panel.locator('.overview-cell')).toHaveCount(2);
     for (const card of await panel.locator('.overview-cell').all())
       await expectMetricOrder(card, [
+        labels.totalTokens,
         labels.input,
         labels.cache,
-        labels.output,
-        labels.totalTokens
+        labels.output
       ]);
     await expectMetricOrder(panel.locator('.legend'), [labels.input, labels.cache, labels.output]);
     await expectMetricOrder(panel.locator('.section-heading .usage-count').first(), [
@@ -427,8 +446,8 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     const total = panel.locator('.overview-cell strong').first();
     await expect(total).toHaveText(compact(totals.totalTokens));
     const cacheSummary = `${compact(totals.cacheReadTokens)} (25%)`;
-    await expect(panel.locator('.overview-cell').first()).toContainText(
-      `${labels.cache} ${cacheSummary}`
+    await expect(panel.locator('.overview-cell').first().locator('dd').nth(1)).toHaveText(
+      cacheSummary
     );
     await expect(panel.locator('.legend')).toContainText(labels.cache);
     await expect(panel.locator('.legend')).not.toContainText(/[\d%]/u);
@@ -455,8 +474,10 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
       await target.scrollIntoViewIfNeeded();
       await target.hover();
     };
-    await hoverForTooltip(total);
+    if (mobile) await total.tap();
+    else await hoverForTooltip(total);
     await expect(tooltip).toHaveText(exact(totals.totalTokens));
+    if (mobile) await panel.locator('.overview-cell h3').first().tap();
     const bars = trend.locator('.trend-bucket');
     await expect(bars).toHaveCount(2);
     const bucket = bars.first();
@@ -619,6 +640,11 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
       await pager.locator('.mar-ui-pagination__page').filter({ hasText: /^4$/u }).click();
       await expect(recordsTable).toHaveAttribute('aria-busy', 'true');
       await expect(tableLoading).toBeVisible();
+      const viewport = await recordsTable.locator('.mar-ui-table__viewport').boundingBox();
+      const indicator = await tableLoading.boundingBox();
+      expect(
+        Math.abs(indicator!.x + indicator!.width / 2 - (viewport!.x + viewport!.width / 2))
+      ).toBeLessThanOrEqual(2);
       await expect(loadingMask).toBeHidden();
       await expect(panel.locator('header').getByRole('status')).toHaveText(refreshedStatus);
       await expect(panel.getByRole('button', { name: labels.next, exact: true })).toBeDisabled();
@@ -701,22 +727,42 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     );
     if (!mobile) await expect(pager.locator('[aria-current="page"]')).toContainText('1');
     else await expect(rows).toHaveCount(20);
-    filteredMobileAppend?.resolve();
+    const retryAppend = pager.getByRole('button');
+    if (mobile) {
+      failAppend = true;
+      filteredMobileAppend?.resolve();
+      await pager.scrollIntoViewIfNeeded();
+      await expect(retryAppend).toBeVisible();
+      await expect(rows).toHaveCount(20);
+    }
     failure = true;
     await refreshButton.focus();
     await page.keyboard.press('Enter');
+    await expect(refreshButton).toHaveAttribute('aria-busy', 'true');
+    await expect(recordsTable.locator('.mar-ui-table__loading')).toHaveCount(0);
+    await expect(rows).toHaveCount(20);
+    failedRefresh.resolve();
     const failureNotice = page
       .getByRole('alert')
       .filter({ hasText: 'Usage is temporarily unavailable.' });
     await expect(failureNotice).toBeVisible();
-    await expect(rows).toHaveCount(0);
-    await expect(recordsTable.locator('.mar-ui-table__empty')).toBeVisible();
-    await expect(pager).toHaveCount(0);
+    await expect(rows).toHaveCount(20);
+    await expect(rows.first()).toContainText('2026-10-14 09:44:04');
+    await expect(recordsTable.locator('.mar-ui-table__empty')).toHaveCount(0);
+    await expect(pager).toHaveCount(1);
+    await expect(refreshButton).toBeEnabled();
     await failureNotice
       .getByRole('button', { name: locale === 'en-US' ? 'Close' : '关闭', exact: true })
       .click();
     await expect(failureNotice).toBeHidden();
     failure = false;
+    if (mobile) {
+      failAppend = false;
+      await expect(retryAppend).toBeVisible();
+      await retryAppend.click();
+      await expect(rows).toHaveCount(40);
+      await expect(retryAppend).toHaveCount(0);
+    }
     await refreshButton.click();
     await expect(panel.locator('.overview-cell')).toHaveCount(2);
     await expect(recordsTable).toHaveAttribute('aria-busy', 'false');

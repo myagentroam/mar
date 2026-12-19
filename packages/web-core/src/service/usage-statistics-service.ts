@@ -34,6 +34,8 @@ export class UsageStatisticsService {
     page: computed(() => this.pagination.page.value),
     total: computed(() => String(this.pagination.total.value)),
     overview: undefined as PersonalUsageOverview | undefined,
+    retainedWindows: undefined as
+      Pick<PersonalUsageOverview, 'last24Hours' | 'last7Days'> | undefined,
     records: computed(() => this.pagination.items.value),
     availableModels: [] as PersonalUsageOverview['models']
   });
@@ -57,17 +59,23 @@ export class UsageStatisticsService {
     options: { reset?: boolean; rolling?: boolean } = {}
   ): Promise<boolean> {
     this.pagination.invalidate(options.reset !== false);
-    const generation = this.begin();
-    this.query = { ...query };
-    this.rollingWindow = options.rolling ? query.to - query.from : undefined;
-    this.state.loading = true;
-    this.state.failed = false;
     if (options.reset !== false) {
+      // Only the two purpose-wide windows survive a change of filters.
+      if (query.purpose !== this.query?.purpose) this.state.retainedWindows = undefined;
+      else if (this.state.overview) {
+        const { last24Hours, last7Days } = this.state.overview;
+        this.state.retainedWindows = { last24Hours, last7Days };
+      }
       this.interacting = false;
       this.state.overview = undefined;
       this.state.recordsStale = false;
       this.recordsQuery = undefined;
     }
+    const generation = this.begin();
+    this.query = { ...query };
+    this.rollingWindow = options.rolling ? query.to - query.from : undefined;
+    this.state.loading = true;
+    this.state.failed = false;
     return await this.readOverview(query, generation, false);
   }
 
@@ -113,6 +121,7 @@ export class UsageStatisticsService {
       const nextPage =
         records && (!automatic || !this.preserveRecords) ? usagePage(records, 1) : undefined;
       this.state.overview = overview;
+      this.state.retainedWindows = undefined;
       if (nextPage) {
         this.recordsQuery = { ...query };
         this.pagination.replace(nextPage);
@@ -132,12 +141,9 @@ export class UsageStatisticsService {
       this.state.failed = true;
       this.state.refreshFailed = automatic;
       this.failures++;
-      if (!automatic) {
-        this.recordsQuery = undefined;
-        this.pagination.invalidate(true);
-        this.state.recordsStale = false;
-        this.reportError(error);
-      }
+      // A scope change already cleared the old page in load(). A failed refresh
+      // must keep the last validated page and its original pagination query together.
+      if (!automatic) this.reportError(error);
       return false;
     } finally {
       if (generation === this.generation) {
@@ -170,6 +176,7 @@ export class UsageStatisticsService {
   }
 
   async retryPage(): Promise<void> {
+    if (this.state.loading) return;
     await this.pagination.retry();
     this.schedule();
   }
@@ -235,6 +242,7 @@ export class UsageStatisticsService {
     this.state.loading = false;
     this.state.refreshing = false;
     this.state.overview = undefined;
+    this.state.retainedWindows = undefined;
     this.state.availableModels = [];
   }
   private path(kind: string, query: PersonalUsageQuery, page = 1): string {

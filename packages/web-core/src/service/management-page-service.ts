@@ -75,12 +75,13 @@ export function createManagementPageService<T>(input: {
     generation++;
     loading.value = false;
     loadingMore.value = false;
-    failure.value = undefined;
+    // Cancelling a retry keeps the failed page attached to the current rows.
     if (clearData) clear();
   }
 
   function replace(response: ManagementPage<T>): void {
     invalidate();
+    failure.value = undefined;
     context = input.context();
     contextKey.value = context;
     const identities = new Set<string | number>();

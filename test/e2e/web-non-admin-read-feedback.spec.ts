@@ -36,13 +36,21 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => closeConsole?.());
 
-async function setup(page: Page, width: number, enterprise = false): Promise<void> {
+async function setup(
+  page: Page,
+  width: number,
+  enterprise = false,
+  preferences?: { locale: string; theme: string }
+): Promise<void> {
   await page.setViewportSize({ width, height: 860 });
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
-  await page.addInitScript((mobile) => {
-    localStorage.setItem('mar.locale.v2', 'en-US');
-    localStorage.setItem('mar.theme', mobile ? 'daylight' : 'dark');
-  }, width < 768);
+  await page.addInitScript(
+    ({ theme, locale }) => {
+      localStorage.setItem('mar.locale.v2', locale);
+      localStorage.setItem('mar.theme', theme);
+    },
+    preferences ?? { locale: 'en-US', theme: width < 768 ? 'daylight' : 'dark' }
+  );
   await page.route('**/api/auth/me', (route) =>
     json(route, {
       authenticated: true,
@@ -353,7 +361,7 @@ for (const width of [1280, 390]) {
     await expect(table.getByRole('progressbar')).toHaveCount(0);
   });
 
-  test(`Usage initial and manual reads share the table indicator at ${width}px`, async ({
+  test(`Usage opens with a page mask and retries on the refresh button at ${width}px`, async ({
     page
   }, info) => {
     await setup(page, width);
@@ -403,9 +411,8 @@ for (const width of [1280, 390]) {
     const button = panel.getByRole('button', { name: 'Refresh', exact: true });
     const records = panel.locator('.records');
     const loading = records.locator('tbody').getByRole('progressbar');
-    await expect(loading).toBeVisible();
-    await expect(panel.locator('.mar-ui-loading')).toHaveCount(0);
-    await loading.scrollIntoViewIfNeeded();
+    await expect(panel.locator('.mar-ui-loading[data-variant=page]')).toBeVisible();
+    await expect(loading).toHaveCount(0);
     await capture(page, info, 'usage-loading');
     first.resolve();
     await expect(page.locator('.mar-message--error')).toHaveCount(1);
@@ -415,11 +422,11 @@ for (const width of [1280, 390]) {
     await page.locator('.mar-message--error .mar-message-close').click();
     await button.click();
     await expect(button).toBeDisabled();
-    await expect(button.locator('[data-mar-icon="refresh"]')).toBeVisible();
-    await expect(loading).toBeVisible();
+    await expect(button.locator('[data-mar-icon="loading-action"]')).toBeVisible();
+    await expect(button).toHaveAttribute('aria-busy', 'true');
+    await expect(loading).toHaveCount(0);
     await expect(records.getByText('No data', { exact: true })).toHaveCount(0);
     await expect(panel.locator('.mar-ui-loading')).toHaveCount(0);
-    await loading.scrollIntoViewIfNeeded();
     await capture(page, info, 'usage-refreshing');
     refresh.resolve();
     await expect(panel.getByText('No recorded requests in this range.').first()).toBeVisible();
@@ -538,3 +545,165 @@ for (const width of [1280, 390]) {
     });
   }
 }
+
+async function usageReads(page: Page) {
+  const day = {
+    inputTokens: '1020000000',
+    cacheReadTokens: '996540000',
+    cacheWriteTokens: '0',
+    outputTokens: '2088000',
+    totalTokens: '1022088000',
+    requests: '7366'
+  };
+  const week = {
+    ...day,
+    inputTokens: '7070000000',
+    cacheReadTokens: '6836890000',
+    outputTokens: '18783000',
+    totalTokens: '7088783000',
+    requests: '49511'
+  };
+  const gates = [
+    Promise.withResolvers<void>(),
+    Promise.withResolvers<void>(),
+    Promise.withResolvers<void>()
+  ];
+  let reads = 0;
+  await page.route('**/api/me/usage/**', async (route) => {
+    if (!new URL(route.request().url()).pathname.endsWith('/overview'))
+      return json(route, { records: [], total: '0', page: 1, nextCursor: null });
+    await gates[reads++]?.promise;
+    const now = Date.now();
+    const selected = reads === 3 ? week : day;
+    return json(route, {
+      asOf: now,
+      availableFrom: null,
+      firstRecordedAt: null,
+      lastReceivedAt: now,
+      last24Hours: day,
+      last7Days: week,
+      selected,
+      buckets:
+        selected === week
+          ? [{ ...week, from: now - 7 * 86400000, to: now }]
+          : [2, 1, 1, 0, 0, 0, 1, 2, 4, 5, 7, 6, 3, 4, 8, 6, 5, 4, 2, 5, 8, 12, 9, 5].map(
+              (percent, index) => {
+                const to = now - (23 - index) * 3600000;
+                const part = (count: string) => String((Number(count) * percent) / 100);
+                return {
+                  from: to - 3600000,
+                  to,
+                  inputTokens: part(day.inputTokens),
+                  cacheReadTokens: part(day.cacheReadTokens),
+                  cacheWriteTokens: '0',
+                  outputTokens: part(day.outputTokens),
+                  totalTokens: part(day.totalTokens),
+                  requests: String(Math.round((Number(day.requests) * percent) / 100))
+                };
+              }
+            ),
+      runners: [{ ...selected, key: 'mar-agent', label: 'MAR Agent' }],
+      models: [{ ...selected, key: 'demo', label: 'Demo Model' }]
+    });
+  });
+  return gates;
+}
+
+test('Usage comparison aligns desktop totals and breakdowns across themes', async ({
+  page
+}, info) => {
+  await setup(page, 1440, false, { locale: 'zh-CN', theme: 'dark' });
+  const gates = await usageReads(page);
+  gates[0]!.resolve();
+  await page.goto(`${consoleUrl}console?view=settings&settings=account`);
+  await page.getByRole('button', { name: '用量统计', exact: true }).click();
+  const panel = page.getByTestId('usage-statistics');
+  const cards = panel.locator('.overview-cell');
+  await expect(cards).toHaveCount(2);
+  for (const theme of ['dark', 'daylight']) {
+    await page.evaluate(
+      (value) => document.documentElement.setAttribute('data-theme', value),
+      theme
+    );
+    const boxes = await cards.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const total = node.querySelector('strong')!.getBoundingClientRect();
+        const metrics = node.querySelector('dl')!.getBoundingClientRect();
+        return {
+          top: total.top,
+          separate: total.right < metrics.left,
+          fits: node.scrollWidth <= node.clientWidth
+        };
+      })
+    );
+    expect(boxes[0]!.top).toBe(boxes[1]!.top);
+    expect(boxes.every((box) => box.separate && box.fits)).toBe(true);
+    await capture(page, info, `usage-desktop-${theme}`);
+  }
+});
+
+test.describe('Mobile usage', () => {
+  test.use({ deviceScaleFactor: 2, hasTouch: true, timezoneId: 'Asia/Shanghai' });
+  test('Usage windows remain aligned and visible during mobile filtering and refresh', async ({
+    page
+  }, info) => {
+    await setup(page, 390, false, { locale: 'zh-CN', theme: 'dark' });
+    const gates = await usageReads(page);
+    await page.goto(`${consoleUrl}console?view=settings&settings=account`);
+    await selectMobileMode(page, '设置');
+    await page.getByRole('button', { name: '用量统计', exact: true }).click();
+    const panel = page.getByTestId('usage-statistics');
+    const mask = panel.locator('.mar-ui-loading');
+    await expect(mask).toHaveAttribute('data-variant', 'page');
+    await capture(page, info, 'overview-first');
+    await page.setViewportSize({ width: 390, height: 320 });
+    const scrollArea = panel.locator('.page-loading-content');
+    await scrollArea.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    expect(await scrollArea.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    await expect(mask.locator('.mar-ui-loading__indicator')).toBeInViewport();
+    // End the short-viewport scroll check before measuring the refresh layout.
+    await scrollArea.evaluate((node) => node.scrollTo({ top: 0, behavior: 'instant' }));
+    await expect.poll(() => scrollArea.evaluate((node) => node.scrollTop)).toBe(0);
+    await page.setViewportSize({ width: 390, height: 860 });
+    gates[0]!.resolve();
+    const windows = panel.locator('.overview-cell');
+    await expect(windows.first()).toContainText('7,366');
+    await expect(windows.last()).toContainText('49,511');
+    const positions = () =>
+      windows.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top));
+    await expect(windows.first()).toBeInViewport();
+    const initial = await positions();
+    expect(initial[0]).toEqual(initial[1]);
+    await expect(mask).toBeHidden();
+    await capture(page, info, 'overview-ready');
+    const button = panel.getByRole('button', { name: '刷新', exact: true });
+    await button.click();
+    await expect(button.locator('[data-mar-icon="loading-action"]')).toBeVisible();
+    await expect(mask).toBeHidden();
+    await expect(windows.first()).toBeVisible();
+    await expect.poll(positions).toEqual(initial);
+    await capture(page, info, 'overview-refresh');
+    gates[1]!.resolve();
+    await expect(button).toBeEnabled();
+    await panel.getByRole('combobox', { name: '时间范围', exact: true }).click();
+    await page.getByRole('option', { name: '最近 7 天', exact: true }).click();
+    await expect(mask).toHaveAttribute('data-variant', 'region');
+    await expect(windows.first()).toBeVisible();
+    await expect.poll(positions).toEqual(initial);
+    await expect(panel.locator('.trend')).toHaveCount(0);
+    await capture(page, info, 'overview-filter');
+    gates[2]!.resolve();
+    await expect(panel.locator('.section-heading').first()).toContainText('49,511');
+    await expect(mask).toBeHidden();
+    await page.setViewportSize({ width: 320, height: 740 });
+    await expect
+      .poll(async () => {
+        const [first, last] = await positions();
+        return last! > first!;
+      })
+      .toBe(true);
+    expect(await scrollArea.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  });
+});
