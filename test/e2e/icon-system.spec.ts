@@ -1227,7 +1227,7 @@ for (const width of [390, 1280]) {
         return color;
       }, width === 390);
       await expect(icon).toHaveCSS('stroke', expectedStroke);
-      // The lightning keeps its own width even though it now matches the menu default.
+      // The sparkle keeps its own stroke width outside the navigation menu too.
       await expect(page.locator('[data-mar-icon="automation"] path').last()).toHaveAttribute(
         'stroke-width',
         '1.55'
