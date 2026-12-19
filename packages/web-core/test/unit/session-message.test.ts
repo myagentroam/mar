@@ -868,6 +868,22 @@ describe('Workbench Message Submission Status', () => {
     }
   );
 
+  it('retires a pending clear even when the original session is immediately reselected', async () => {
+    const { MarMessageBox } = await import('../../src/service/message-box-service.js');
+    const harness = pendingRequestHarness();
+    harness.selectedCommand.value = { id: 'clear', interaction: 'DESTRUCTIVE_ACTION' } as never;
+    const sessionId = harness.selectedSessionId.value;
+    vi.mocked(MarMessageBox.confirm).mockImplementationOnce(async () => {
+      harness.selectedSessionId.value = 'other';
+      harness.selectedSessionId.value = sessionId;
+      return 'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>;
+    });
+    await harness.service.send();
+    expect(harness.executeCommand).not.toHaveBeenCalled();
+    expect(vi.mocked(MarMessageBox.confirm).mock.lastCall?.[2]?.signal?.aborted).toBe(true);
+    expect(harness.submission.pending.value).toBe(false);
+  });
+
   it('does not execute a destructive command after its confirmation crosses Workspaces', async () => {
     const { MarMessageBox } = await import('../../src/service/message-box-service.js');
     const harness = pendingRequestHarness();

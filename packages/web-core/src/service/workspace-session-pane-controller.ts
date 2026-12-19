@@ -303,8 +303,11 @@ export function createWorkspaceSessionPaneController(
       }
   )
 ) {
-  const dialogSignal = useMessageBoxSignal();
   const { state } = options;
+  const dialogSignal = useMessageBoxSignal(
+    () => state.workspaceTarget.value,
+    () => state.sessionId.value
+  );
   const operationLoading = ref(false);
   const configurationPending = ref(false);
   const secondaryDraftOpen = ref(false);

@@ -38,8 +38,9 @@ function state(
       })
     );
   const selected = bindSession('selected');
+  const workspaceId = ref('workspace');
   const service = createWorkbenchEntityService({
-    workspaceTarget: workspaceTargetRef(ref('node')),
+    workspaceTarget: workspaceTargetRef(ref('node'), workspaceId),
     request: async <T>(path: string, init?: RequestInit) => (await request(path, init)) as T,
     renewCsrfToken,
     sessionPathId: encodeURIComponent,
@@ -51,6 +52,7 @@ function state(
     errorMessage: String
   });
   return {
+    workspaceId,
     service,
     loading: service.loading,
     renewCsrfToken,
@@ -213,6 +215,37 @@ describe('Public workbench entity actions', () => {
     expect(sessions.value).toEqual([session]);
     expect(selectedSessionId.value).toBe(session.id);
     expect(openDraft).not.toHaveBeenCalled();
+  });
+
+  it('does not apply a pending session rename after switching workspaces on the same node', async () => {
+    const request = vi.fn();
+    const current = state(request);
+    dialogs.prompt.mockImplementationOnce(async () => {
+      current.workspaceId.value = 'other';
+      return { value: 'new title' };
+    });
+    await current.service.renameSession({ id: 'session', workspaceId: 'workspace' } as Session);
+    expect(request).not.toHaveBeenCalled();
+    expect(dialogs.prompt.mock.lastCall?.[2].signal.aborted).toBe(true);
+  });
+
+  it('settles deletion in the original workspace without reporting success to its replacement', async () => {
+    const response = Promise.withResolvers<void>();
+    const request = vi.fn(() => response.promise);
+    const current = state(request);
+    const cleanup = vi.fn();
+    dialogs.confirm.mockImplementation(confirmWrite);
+    const pending = current.service.deleteSession(
+      { id: 'session', workspaceId: 'workspace', runner: 'mar-agent' } as Session,
+      cleanup
+    );
+    expect(request).toHaveBeenCalledOnce();
+    current.workspaceId.value = 'other';
+    response.resolve();
+    expect(await pending).toBe(false);
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(current.notice).not.toHaveBeenCalled();
+    expect(current.loading.value).toBe(false);
   });
 
   it.each(['before', 'during'] as const)(

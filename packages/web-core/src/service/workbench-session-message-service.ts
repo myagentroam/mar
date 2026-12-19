@@ -136,7 +136,10 @@ interface MessageSendReceipt {
 
 /** Captures and settles user submissions; the supplied receipt port owns Session/Run projection. */
 export function createWorkbenchSessionMessageService(options: WorkbenchSessionMessageOptions) {
-  const dialogSignal = useMessageBoxSignal();
+  const dialogSignal = useMessageBoxSignal(
+    () => options.workspaceTarget.value,
+    () => options.selectedSessionId.value
+  );
   const scope = getCurrentScope();
   const active = () => scope?.active !== false;
   const retryCandidates = new WeakMap<object, MessageSendReceipt>();
@@ -273,6 +276,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
     }
     if (command?.id === 'prune' || command?.interaction === 'DESTRUCTIVE_ACTION') {
       const pruning = command.id === 'prune';
+      const signal = dialogSignal();
       const confirmedSessionId = options.selectedSessionId.value;
       try {
         await MarMessageBox.confirm(
@@ -288,7 +292,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
           ),
           {
             ...(pruning ? {} : { type: 'danger' as const }),
-            signal: dialogSignal(),
+            signal,
             confirmButtonText: translate(
               pruning
                 ? 'generated.workbenchSessionMessageService.confirmPruneSession'
@@ -303,6 +307,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         return;
       }
       if (
+        signal.aborted ||
         confirmedSessionId === undefined ||
         !sameWorkspace() ||
         options.selectedSessionId.value !== confirmedSessionId ||

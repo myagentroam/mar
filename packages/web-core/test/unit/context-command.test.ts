@@ -135,6 +135,8 @@ describe('shared context command', () => {
       await f.service.compactCurrentContext();
       expect(f.beginSubmission).not.toHaveBeenCalled();
       expect(f.execute).not.toHaveBeenCalled();
+      if (change !== 'working')
+        expect(vi.mocked(MarMessageBox.confirm).mock.lastCall?.[2]?.signal?.aborted).toBe(true);
     }
   );
 

@@ -428,7 +428,7 @@ watch(content, (el, _, cleanup) => {
 const filesDragging = ref(false);
 const uploadingDroppedFiles = ref(false);
 const relatedFilesInput = ref<HTMLInputElement>();
-const dialogSignal = useMessageBoxSignal(() => props.active);
+const dialogSignal = useMessageBoxSignal(() => props.active, selectedConversationKey);
 const relatedFilesController = new AbortController();
 const deletingFiles = ref(false);
 const refreshingFiles = ref(false);

@@ -2,7 +2,7 @@ import { useMessageBoxSignal } from './message-box-lifetime.js';
 import type { MessageFeedback } from '../model/message-feedback.js';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { MarMessageBox } from './message-box-service.js';
-import { getCurrentScope, type ComputedRef, type Ref } from 'vue';
+import type { ComputedRef, Ref } from 'vue';
 import type { RunnerCommand, Session } from '../model/workbench.js';
 import { translate } from './locale-preference-service.js';
 
@@ -24,8 +24,10 @@ interface WorkbenchContextCommandServiceOptions {
 export function createWorkbenchContextCommandService(
   options: WorkbenchContextCommandServiceOptions
 ) {
-  const dialogSignal = useMessageBoxSignal();
-  const scope = getCurrentScope();
+  const dialogSignal = useMessageBoxSignal(
+    () => options.workspaceTarget.value,
+    () => options.selectedSession.value?.id
+  );
   async function compact(): Promise<void> {
     const workspace = options.workspaceTarget.value;
     const session = options.selectedSession.value;
@@ -37,9 +39,10 @@ export function createWorkbenchContextCommandService(
       !options.canCompact.value
     )
       return;
+    const signal = dialogSignal();
     const revision = options.currentRevision();
     const current = () =>
-      scope?.active !== false &&
+      !signal.aborted &&
       options.currentRevision() === revision &&
       options.workspaceTarget.value?.nodeId === workspace.nodeId &&
       options.workspaceTarget.value?.workspaceId === workspace.workspaceId &&
@@ -50,7 +53,7 @@ export function createWorkbenchContextCommandService(
         options.contextUsageLabel.value,
         translate('generated.workbenchContextCommandService.confirmCompactContext'),
         {
-          signal: dialogSignal(),
+          signal,
           confirmButtonText: translate('generated.workbenchContextCommandService.compact'),
           cancelButtonText: translate('generated.workbenchContextCommandService.cancel')
         }

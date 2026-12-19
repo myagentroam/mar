@@ -28,6 +28,10 @@ export function createWorkbenchEntityService(options: {
   readonly errorMessage: (error: unknown) => string;
 }) {
   const dialogSignal = useMessageBoxSignal();
+  const sessionDialogSignal = useMessageBoxSignal(
+    () => options.workspaceTarget.value?.nodeId,
+    () => options.workspaceTarget.value?.workspaceId
+  );
   const loading = ref(false);
   async function renameNode(node: NodeSummary): Promise<NodeSummary | undefined> {
     let value: string;
@@ -84,6 +88,7 @@ export function createWorkbenchEntityService(options: {
   async function renameSession(session: Session): Promise<Session | undefined> {
     const nodeId = options.workspaceTarget.value?.nodeId;
     if (nodeId === undefined) return;
+    const signal = sessionDialogSignal();
     const currentTitle = session.customTitle ?? session.runnerTitle ?? '';
     let value: string;
     try {
@@ -104,7 +109,7 @@ export function createWorkbenchEntityService(options: {
                 translate('generated.workbenchEntityService.sessionNameCannotExceed160Characters')
               );
             },
-            signal: dialogSignal(),
+            signal,
             confirmButtonText: translate('generated.workbenchEntityService.save2'),
             cancelButtonText: translate('generated.workbenchEntityService.cancel2')
           }
@@ -113,6 +118,7 @@ export function createWorkbenchEntityService(options: {
     } catch {
       return;
     }
+    if (signal.aborted) return;
     loading.value = true;
     try {
       const result = await options.request<{ session: Session }>(
@@ -122,8 +128,9 @@ export function createWorkbenchEntityService(options: {
           body: JSON.stringify({ nodeId, customTitle: value.trim() })
         }
       );
-      return result.session;
+      if (!signal.aborted) return result.session;
     } catch (error) {
+      if (signal.aborted) return;
       options.notice(
         translate('generated.workbenchEntityService.unableToUpdateTheSessionName', {
           value0: options.errorMessage(error)
@@ -150,7 +157,7 @@ export function createWorkbenchEntityService(options: {
         translate('sessionGroups.description'),
         translate('sessionGroups.move'),
         {
-          signal: dialogSignal(),
+          signal: sessionDialogSignal(),
           confirmButtonText: translate('sessionGroups.confirm'),
           cancelButtonText: translate('sessionGroups.cancel'),
           submitError: failure,
@@ -243,6 +250,7 @@ export function createWorkbenchEntityService(options: {
   async function deleteSession(session: Session, onDeleted?: () => void): Promise<boolean> {
     const nodeId = options.workspaceTarget.value?.nodeId;
     if (nodeId === undefined || options.canDeleteSession?.(session) === false) return false;
+    const signal = sessionDialogSignal();
     try {
       await MarMessageBox.confirm(
         translate('generated.workbenchEntityService.confirmDeleteSession', {
@@ -252,11 +260,12 @@ export function createWorkbenchEntityService(options: {
         translate('generated.workbenchEntityService.deleteSession'),
         {
           type: 'danger',
-          signal: dialogSignal(),
+          signal,
           confirmButtonText: translate('generated.workbenchEntityService.deleteSession2'),
           cancelButtonText: translate('generated.workbenchEntityService.cancel3'),
           submit: async () => {
             if (
+              signal.aborted ||
               options.workspaceTarget.value?.nodeId !== nodeId ||
               options.canDeleteSession?.(session) === false
             )
@@ -291,6 +300,7 @@ export function createWorkbenchEntityService(options: {
             })
         }
       );
+      if (signal.aborted) return false;
       options.notice(translate('generated.workbenchEntityService.sessionDeleted'), 'success');
       return true;
     } catch {
