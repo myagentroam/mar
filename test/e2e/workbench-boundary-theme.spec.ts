@@ -37,6 +37,40 @@ function contrastRatio(color: string, background: string) {
 
 const readColor = (shadow: string) => shadow.match(/(?:rgba?\(|color\(srgb )[^)]+\)/u)?.[0] ?? '';
 
+// @test-covers packages/web-core/src/view/AuthenticationUnavailable.vue
+test('Offline recovery keeps the login surface and a reachable retry on short screens', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 280 });
+  await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+  await mockConsoleApi(page, 'MANAGED', [], []);
+  let online = false;
+  await page.route('**/api/auth/me', (route) =>
+    online ? json(route, { authenticated: false }) : route.abort('connectionfailed')
+  );
+  await page.goto(`${fixture.url}new-session-group.html?docs`);
+  const panel = page.getByRole('region', { name: 'Sign-in status unavailable' });
+  await expect(panel).toHaveCSS('border-width', '0px');
+  await expect(panel).toHaveCSS('box-shadow', 'none');
+  await expect(panel.getByRole('heading')).toHaveCSS('text-align', 'center');
+  await expect(panel.getByRole('link', { name: 'Open documentation' })).toHaveAttribute(
+    'href',
+    '/docs/en-US/getting-started/overview'
+  );
+  const retry = panel.getByRole('button', { name: 'Retry connection' });
+  await retry.focus();
+  await expect(retry).toBeInViewport({ ratio: 0.99 });
+  const bounds = (await retry.boundingBox())!;
+  expect(bounds.width).toBeCloseTo((await panel.boundingBox())!.width, 1);
+  expect(
+    await page.locator('.console-shell').evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBe(0);
+  online = true;
+  await retry.press('Enter');
+  await expect(page.locator('input[autocomplete=username]')).toBeVisible();
+  expect((await page.locator('button[type=submit]').boundingBox())!.height).toBe(bounds.height);
+});
+
 for (const theme of ['dark', 'daylight'] as const) {
   test(`Empty login fields keep a readable edge through hover and keyboard focus in ${theme}`, async ({
     page

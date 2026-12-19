@@ -270,6 +270,10 @@ void reload();
 [role='alert'] {
   margin: 0.5rem;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--mar-color-warning-text);
+}
+.standalone-error {
+  color: var(--mar-color-danger-text);
 }
 </style>

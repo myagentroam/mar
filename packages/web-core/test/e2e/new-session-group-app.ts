@@ -33,4 +33,9 @@ const workbench = defineComponent({
     return () => h(WorkbenchPage, { page, surface: page });
   }
 });
-bootstrapConsole({ workbench, filePreview: defineComponent(() => () => null), management });
+bootstrapConsole({
+  documentationAvailable: new URLSearchParams(location.search).has('docs'),
+  workbench,
+  filePreview: defineComponent(() => () => null),
+  management
+});

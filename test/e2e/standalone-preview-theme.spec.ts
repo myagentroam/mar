@@ -8,6 +8,7 @@ import { onePixelPreview } from './support/file-preview-media.js';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 
 // @test-covers packages/web-core/src/view/workspace/StandaloneFilePreviewPage.vue
+// @test-covers packages/web-core/src/view/workspace/HtmlPreviewBrowser.vue
 // @test-covers packages/mar-ui/styles/code-syntax-theme.css
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
@@ -252,6 +253,7 @@ for (const theme of ['daylight', 'dark', 'custom']) {
 
 for (const locale of ['en-US', 'zh-CN']) {
   test(`Standalone HTML reports a missing file with diagnostics in ${locale}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
     await page.addInitScript((value) => localStorage.setItem('mar.locale.v2', value), locale);
     await page.route('**/api/html-preview/grants', (route) =>
       route.fulfill({
@@ -260,7 +262,7 @@ for (const locale of ['en-US', 'zh-CN']) {
           error: {
             code: 'FILE_NOT_FOUND',
             message: 'File not found.',
-            details: 'Missing HTML document.',
+            details: `Missing HTML document. ${'a'.repeat(80)}.html`,
             requestId: 'preview-request',
             upstreamRequestId: 'node-request'
           }
@@ -280,6 +282,8 @@ for (const locale of ['en-US', 'zh-CN']) {
     ])
       await expect(failure).toContainText(fact);
     await expect(failure).toHaveCSS('white-space', 'pre-wrap');
+    await expect(failure).toHaveCSS('color', 'rgb(207, 34, 46)');
+    expect(await failure.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     await expect(page.locator('iframe')).toHaveCount(0);
   });
 }
