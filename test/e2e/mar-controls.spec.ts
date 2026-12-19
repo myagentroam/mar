@@ -40,6 +40,46 @@ test('Forced colors retain checkbox and joined radio selection cues', async ({ p
   );
 });
 
+test('Forced colors distinguish period and tab after focus leaves', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  await page.goto(`${fixture.url}mar-controls.html`);
+  const period = page.getByRole('radiogroup', { name: 'Period' });
+  const tabs = page.getByRole('tablist').first().getByRole('tab');
+  for (const i of [0, 1]) {
+    const radio = period.getByRole('radio').nth(i);
+    await radio.press('Space');
+    await tabs.nth(i).click();
+    await page.getByRole('checkbox', { name: 'Select row' }).focus();
+    await page.mouse.move(0, 0);
+    await expect(radio).toBeChecked();
+    await expect(tabs.nth(i)).toHaveAttribute('aria-selected', 'true');
+    await expect(period.locator('label').nth(i)).toHaveCSS('text-decoration-line', 'underline');
+    await expect(period.locator('label').nth(1 - i)).toHaveCSS('text-decoration-line', 'none');
+    await expect(tabs.nth(i)).toHaveCSS('border-top-style', 'solid');
+    await expect(tabs.nth(1 - i)).toHaveCSS('border-top-style', 'none');
+  }
+});
+
+test('Forced colors distinguish the draft hour after focus leaves', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.goto(`${fixture.url}mar-controls.html`);
+  await page.getByRole('textbox', { name: 'Time', exact: true }).click();
+  const hours = page.locator('.mar-ui-time-picker__column').first();
+  for (const value of ['01', '02']) {
+    const choice = hours.getByRole('button', { name: value, exact: true });
+    await choice.click();
+    await page
+      .getByRole('dialog', { name: 'Time' })
+      .getByRole('button', { name: 'Cancel' })
+      .focus();
+    await page.mouse.move(0, 0);
+    await expect(choice).toHaveAttribute('aria-pressed', 'true');
+    await expect(choice).toHaveCSS('text-decoration-line', 'underline');
+    await expect(
+      hours.getByRole('button', { name: value === '01' ? '02' : '01', exact: true })
+    ).toHaveCSS('text-decoration-line', 'none');
+  }
+});
 test('Touch controls return to their resting appearance after a tap', async ({ browser }) => {
   const page = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
   try {
@@ -916,6 +956,7 @@ test('Empty range time fields align with both ends of the calendar divider', asy
           return { left, right, top, bottom, width };
         })
       );
+    if (!divider || !start || !end || !confirm) throw new Error('Incomplete range calendar footer');
     expect(start.left).toBeCloseTo(divider.left, 1);
     expect(end.right).toBeCloseTo(divider.right, 1);
     expect(start.top).toBe(end.top);

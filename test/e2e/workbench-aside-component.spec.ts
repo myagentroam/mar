@@ -33,8 +33,8 @@ for (const [width, theme] of [
       const terminalCommand = menu.getByRole('menuitem', { name: 'Terminal', exact: true });
       await expect(add).toBeInViewport();
       await expect(add).toHaveCSS('padding', '0px');
-      await expect(add).toHaveCSS('width', '30px');
-      await expect(add).toHaveCSS('height', '30px');
+      await expect(add).toHaveCSS('width', width < 768 ? '32px' : '30px');
+      await expect(add).toHaveCSS('height', width < 768 ? '32px' : '30px');
       await expect(add).toHaveAttribute('aria-haspopup', 'menu');
       await expect(tabs.getByRole('button', { name: addAsideLabel })).toHaveCount(0);
       await expect(add).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');

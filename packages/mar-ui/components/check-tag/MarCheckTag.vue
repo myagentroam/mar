@@ -78,4 +78,13 @@ const emit = defineEmits<{ change: [checked: boolean]; 'update:checked': [checke
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: -2px;
 }
+@media (forced-colors: active) {
+  .mar-ui-check-tag[data-checked='true']:not([role='tab']) {
+    text-decoration: underline;
+  }
+  .mar-ui-check-tag[role='tab']:not([data-checked='true']):not([data-flat]) {
+    border: 0;
+    padding: 1px 9px;
+  }
+}
 </style>

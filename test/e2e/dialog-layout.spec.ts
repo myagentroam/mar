@@ -991,6 +991,24 @@ for (const { width, height } of [
   });
 }
 
+test('Forced colors keep the Quick Open filter visible while typing', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.route('**/api/workspaces?*', (route) => route.fulfill({ json: { workspaces: [] } }));
+  await page.goto(`${fixture.url}dialog-layout.html?kind=quick&locale=en-US`);
+  await page.getByRole('button', { name: 'Open content' }).click();
+  const filters = page.getByRole('group', { name: 'Result types' });
+  for (const name of ['Workspace', 'All']) {
+    const current = filters.getByRole('button', { name, exact: true });
+    await current.click();
+    await page.getByRole('dialog').getByRole('textbox').first().focus();
+    await page.mouse.move(0, 0);
+    await expect(current).toHaveAttribute('aria-pressed', 'true');
+    await expect(current).toHaveCSS('text-decoration-line', 'underline');
+    await expect(
+      filters.getByRole('button', { name: name === 'All' ? 'Workspace' : 'All', exact: true })
+    ).toHaveCSS('text-decoration-line', 'none');
+  }
+});
 test('Quick Open shows all five filters and the empty result on narrow phones', async ({
   page
 }) => {

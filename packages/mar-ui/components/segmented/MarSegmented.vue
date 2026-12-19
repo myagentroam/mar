@@ -219,4 +219,9 @@ function navigateToEdge(event: KeyboardEvent): void {
       width 160ms ease-out;
   }
 }
+@media (forced-colors: active) {
+  .mar-segmented-option.is-selected {
+    text-decoration: underline;
+  }
+}
 </style>

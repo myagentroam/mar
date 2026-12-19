@@ -668,4 +668,20 @@ ColumnView.props = ['loading', 'empty'];
   max-inline-size: min(28rem, var(--mar-ui-popup-max-width, 100vw));
   user-select: text;
 }
+@media (forced-colors: active) {
+  /* Clip the border box because forced colors also paint transparent triangle edges. */
+  .mar-ui-table__viewport
+    :deep(.mar-ui-table__sort-indicators > [data-sort-order='ascending']::before) {
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  }
+  .mar-ui-table__viewport
+    :deep(.mar-ui-table__sort-indicators > [data-sort-order='descending']::before) {
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+  /* Keep both directional hit targets even when only the active arrow is painted. */
+  .mar-ui-table__viewport :deep(th[aria-sort='ascending'] [data-sort-order='descending']::before),
+  .mar-ui-table__viewport :deep(th[aria-sort='descending'] [data-sort-order='ascending']::before) {
+    visibility: hidden;
+  }
+}
 </style>

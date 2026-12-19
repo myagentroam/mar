@@ -359,4 +359,9 @@ input:disabled {
 .mar-ui-time-picker__footer > .mar-ui-button + .mar-ui-button {
   margin-inline-start: 0;
 }
+@media (forced-colors: active) {
+  .mar-ui-time-picker__column button[aria-pressed='true'] {
+    text-decoration: underline;
+  }
+}
 </style>

@@ -29,6 +29,7 @@ const hasOverflow = ref(false);
 const canScrollPrevious = ref(false);
 const canScrollNext = ref(false);
 let resizeObserver: ResizeObserver | undefined;
+let resizeFrame: number | undefined;
 const focusedId = ref<TabName | undefined>(props.modelValue);
 const rovingId = computed(() => {
   const enabled = props.tabs.filter((item) => !item.disabled);
@@ -94,8 +95,13 @@ onMounted(() => {
   if (typeof HTMLElement === 'undefined' || !(root.value instanceof HTMLElement)) return;
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
-      updateOverflow();
-      revealCurrentTab();
+      // Overflow buttons resize the observed strip. Apply changes outside this delivery cycle.
+      if (resizeFrame !== undefined) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = undefined;
+        updateOverflow();
+        revealCurrentTab();
+      });
     });
     observeTabs();
   }
@@ -103,6 +109,7 @@ onMounted(() => {
   revealCurrentTab();
 });
 onBeforeUnmount(() => {
+  if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
   resizeObserver?.disconnect();
   resizeObserver = undefined;
 });
@@ -519,6 +526,18 @@ function activate(name: Name): void {
   }
   :is(.mar-tab-label, :slotted(.mar-tab-label)) {
     max-width: 120px;
+  }
+}
+@media (forced-colors: active) {
+  /* Reserve the missing border space so selection never moves a label. */
+  .mar-ui-tabs__list [role='tab']:not([aria-selected='true']) {
+    border: 0;
+    padding-inline: calc(var(--mar-ui-compact-option-padding-inline) + 1px);
+    padding-block-start: 1px;
+  }
+  .mar-tab-strip-item:not(.is-active) {
+    border: 0;
+    padding: 1px 1px 0;
   }
 }
 </style>

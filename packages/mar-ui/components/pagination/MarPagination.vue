@@ -239,4 +239,9 @@ function caption(template: string, value: number): string {
     display: none;
   }
 }
+@media (forced-colors: active) {
+  .mar-ui-pagination__page[aria-current='page'] {
+    text-decoration: underline;
+  }
+}
 </style>

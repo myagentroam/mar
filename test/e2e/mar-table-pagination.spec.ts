@@ -13,6 +13,42 @@ test.beforeEach(async ({ page }) => {
   await page.goto(`${fixture.url}mar-table-pagination.html`);
 });
 
+test('Forced colors preserve sort direction and both directional targets', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  const name = page
+    .getByRole('table', { name: 'Records' })
+    .getByRole('columnheader', { name: 'Name', exact: true });
+  for (const direction of ['ascending', 'descending']) {
+    const target = name.locator(`[data-sort-order="${direction}"]`);
+    await target.click();
+    await page.mouse.move(0, 0);
+    await page.getByRole('button', { name: 'Accept page' }).focus();
+    await expect(name).toHaveAttribute('aria-sort', direction);
+    const active = await target.evaluate((el) => getComputedStyle(el, '::before').clipPath);
+    expect(active).toContain('polygon');
+    const other = name.locator(`[data-sort-order]:not([data-sort-order="${direction}"])`);
+    expect(await other.evaluate((el) => getComputedStyle(el, '::before').visibility)).toBe(
+      'hidden'
+    );
+  }
+});
+
+test('Forced colors mark only the accepted page after focus leaves', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  const pager = page.locator('.mar-ui-pagination');
+  for (const n of [2, 3]) {
+    const current = pager.getByRole('button', { name: `Page ${n}`, exact: true });
+    await current.click();
+    await page.getByRole('button', { name: 'Accept page' }).click();
+    await page.mouse.move(0, 0);
+    await expect(current).toHaveAttribute('aria-current', 'page');
+    await expect(current).toHaveCSS('text-decoration-line', 'underline');
+    await expect(pager.getByRole('button', { name: `Page ${n - 1}`, exact: true })).toHaveCSS(
+      'text-decoration-line',
+      'none'
+    );
+  }
+});
 test('Table updates conditional status slots without replacing the data', async ({ page }) => {
   const table = page.getByRole('table', { name: 'Empty table' });
   const empty = table.getByText('Nothing here', { exact: true });
