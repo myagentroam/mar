@@ -332,6 +332,36 @@ describe('WebPerformanceDiagnosticService', () => {
       reloaded.dispose();
     });
 
+    it.each(['longtask', 'long-animation-frame'])(
+      'persists a severe %s delivery once before reload',
+      (type) => {
+        let stored: string | null = null;
+        const setItem = vi.fn((_key: string, value: string) => {
+          stored = value;
+        });
+        vi.stubGlobal('sessionStorage', { getItem: () => stored, setItem });
+        const observer = installPerformanceObserver({ supportedEntryTypes: [type] });
+        const diagnostics = createWebPerformanceDiagnostics({ now: () => Date.now() });
+        diagnostics.start();
+        vi.advanceTimersByTime(6_000);
+        const deliver = observer.callbacks.get(type)!;
+        const entries = [700, 100, 800].map(
+          (duration, i) =>
+            ({ name: type, startTime: 7_000 + i * 1000, duration }) as PerformanceEntry
+        );
+        deliver(entries);
+        deliver([entries[1]!]);
+        expect(setItem).toHaveBeenCalledTimes(1);
+        const reloaded = createWebPerformanceDiagnostics({ now: () => Date.now() });
+        const detail = reloaded.detail();
+        const retained =
+          type === 'longtask' ? detail.retainedLongTasks : detail.longAnimationFrames;
+        expect(retained.map((entry) => entry.durationMs)).toEqual([700, 800]);
+        reloaded.dispose();
+        diagnostics.dispose();
+      }
+    );
+
     it('bounds retained history and tolerates malformed or unavailable storage', () => {
       vi.stubGlobal('sessionStorage', {
         getItem: () => '{malformed',

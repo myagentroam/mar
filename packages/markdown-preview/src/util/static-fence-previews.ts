@@ -14,11 +14,56 @@ type Fence = {
 const sameRender = (a: Input, b: Input) => a.source === b.source && a.palette === b.palette;
 const extendsSource = (source: string, previous: string) => source.startsWith(previous.trimEnd());
 
+type Render = (source: string, root: HTMLElement) => DocumentFragment | Promise<DocumentFragment>;
+
+// A single Vue patch can mount many replies. Share only the pending burst, not
+// diagram state, and split SVG sanitization and style work across browser tasks.
+const diagrams: { block: HTMLElement; current: () => boolean; resume: () => void }[] = [];
+// Leave headroom for style resolution after each batch of sanitized SVGs.
+const batchSize = 3;
+function diagramSlot(block: HTMLElement, current: () => boolean): Promise<void> {
+  return new Promise((resume) => {
+    diagrams.push({ block, current, resume });
+    if (diagrams.length === 1) queueMicrotask(flushDiagrams);
+  });
+}
+
+async function flushDiagrams(): Promise<void> {
+  // Snapshot once: later updates must not keep demoting an older offscreen fence.
+  const burst = diagrams.splice(0);
+  if (burst.length <= batchSize) {
+    for (const job of burst) job.resume();
+    return;
+  }
+  const visible: typeof burst = [];
+  const outside: typeof burst = [];
+  for (const job of burst) {
+    if (!job.current()) {
+      job.resume();
+      continue;
+    }
+    const { top, bottom } = job.block.getBoundingClientRect();
+    (bottom < 0 || top > window.innerHeight ? outside : visible).push(job);
+  }
+  const { scheduler } = window as Window & { scheduler?: { yield?: () => Promise<void> } };
+  let count = 0;
+  for (const job of [...visible, ...outside]) {
+    // A scroll or a session change can retire the remaining burst while yielding.
+    if (count === batchSize && job.current()) {
+      if (scheduler?.yield) await scheduler.yield();
+      else await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      count = 0;
+    }
+    job.resume();
+    if (job.current()) count++;
+  }
+}
+
 /** Owns static fence fragments and schedules at most one render per fence at a time. */
 export function createStaticFencePreviews(
   kind: 'mermaid' | 'math',
   label: () => string,
-  render: (source: string, root: HTMLElement) => DocumentFragment | Promise<DocumentFragment>
+  load: () => Promise<Render>
 ) {
   const fences = new Map<HTMLElement, Fence>();
   let overflow: ResizeObserver | undefined;
@@ -82,18 +127,27 @@ export function createStaticFencePreviews(
     }
     if (!input.final && !input.source.trim()) return;
 
+    const currentFence = () => fences.get(block) === fence && root.contains(block);
     async function run(): Promise<void> {
       delete fence.timer;
-      const input = fence.input;
+      let input = fence.input;
       fence.running = true;
       let content: DocumentFragment | undefined;
       try {
-        if (input.source.trim()) content = await render(input.source, root);
+        if (input.source.trim()) {
+          const render = await load();
+          if (kind === 'mermaid') await diagramSlot(block, currentFence);
+          if (!currentFence()) return;
+          // A queued fence can receive a newer source or palette while waiting.
+          input = fence.input;
+          content = await render(input.source, root);
+        }
       } catch {
         // A partial parse failure is not a failed fence; keep its last usable frame.
+      } finally {
+        fence.running = false;
       }
-      fence.running = false;
-      if (fences.get(block) !== fence || !root.contains(block)) return;
+      if (!currentFence()) return;
       fence.attempted = input;
       fence.failed = content === undefined;
       const current = fence.input;

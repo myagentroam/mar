@@ -397,17 +397,17 @@ const html = computed(() => {
 const diagrams = createStaticFencePreviews(
   'mermaid',
   () => props.labels.diagramPreview,
-  async (source, root) => {
+  async () => {
     const render = await loadMarkdownDiagramRenderer();
-    return render(source, props.darkDiagrams, root);
+    return (source, root) => render(source, props.darkDiagrams, root);
   }
 );
 const formulas = createStaticFencePreviews(
   'math',
   () => props.labels.mathPreview,
-  async (source) => {
+  async () => {
     const { renderMarkdownMath } = await import('./util/markdown-math.js');
-    return renderMarkdownMath(source);
+    return renderMarkdownMath;
   }
 );
 watch(

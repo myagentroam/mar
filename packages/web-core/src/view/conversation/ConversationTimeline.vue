@@ -153,14 +153,12 @@ const props = defineProps<{
 
 provide(CONVERSATION_MARKDOWN_CACHE_KEY, createConversationMarkdownCache());
 
-function markdownCacheIdentity(
-  turn: ConversationTurn,
-  item: ConversationItem
-): string[] | undefined {
+function markdownCacheIdentity(turn: ConversationTurn, item: ConversationItem): string | undefined {
   if (!isTerminalRunStatus(turn.status) || item.status !== 'COMPLETED') return undefined;
   const run = props.runs?.find((candidate) => candidate.id === turn.runId);
   if (run && !isTerminalRunStatus(run.status)) return undefined;
-  return [turn.sessionId, turn.id, item.id];
+  // A scalar keeps unchanged history out of Vue updates when another item streams.
+  return JSON.stringify([turn.sessionId, turn.id, item.id]);
 }
 
 const emit = defineEmits<{

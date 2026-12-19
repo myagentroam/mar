@@ -25,7 +25,7 @@ const props = defineProps<{
   readonly readOnlyPreview?: boolean;
   readonly workspaceRoot?: string;
   readonly imageResourceUrl?: ((path: string) => string) | undefined;
-  readonly cacheIdentity?: readonly string[] | undefined;
+  readonly cacheIdentity?: string | undefined;
   readonly openUrl?: ((url: string, alternate: boolean) => boolean) | undefined;
   readonly navigateSession?: OpenSessionReference | undefined;
 }>();
@@ -84,20 +84,9 @@ function deferImage(source: string): boolean {
   return source.startsWith('/api/');
 }
 
-// Parent renders recreate identity tuples; equal values must not invalidate mounted HTML.
-const stableCacheIdentity = computed<readonly string[] | undefined>((previous) => {
-  const next = props.cacheIdentity;
-  return previous &&
-    next &&
-    previous.length === next.length &&
-    previous.every((part, index) => part === next[index])
-    ? previous
-    : next;
-});
-
 function renderCached(render: () => string): string {
   const language = locale.value;
-  const identity = stableCacheIdentity.value;
+  const identity = props.cacheIdentity;
   // Resource callbacks can depend on live context; never reuse HTML containing image syntax.
   if (
     !cache ||
@@ -107,7 +96,7 @@ function renderCached(render: () => string): string {
     (props.imageResourceUrl && props.content.includes('!'))
   )
     return render();
-  return cache.render([...identity, props.content, props.workspaceRoot ?? '', language], render);
+  return cache.render([identity, props.content, props.workspaceRoot ?? '', language], render);
 }
 </script>
 

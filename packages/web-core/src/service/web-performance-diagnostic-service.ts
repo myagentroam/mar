@@ -338,7 +338,6 @@ export function createWebPerformanceDiagnostics(
     records.push({ capturedAt: Date.now(), value });
     if (records.length > RETAINED_TASK_LIMIT)
       records.splice(0, records.length - RETAINED_TASK_LIMIT);
-    persistRetained();
   }
 
   function retainedValues<T>(records: readonly RetainedRecord<T>[]): T[] {
@@ -712,6 +711,7 @@ export function createWebPerformanceDiagnostics(
       try {
         if (PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
           longTaskObserver = new PerformanceObserver((list) => {
+            let retainedAny = false;
             for (const entry of list.getEntries()) {
               if (entry.startTime < startupGraceUntil) continue;
               const sample = {
@@ -724,8 +724,10 @@ export function createWebPerformanceDiagnostics(
               longTaskSamples.push(sample);
               if (entry.duration >= SEVERE_TASK_MS) {
                 retain(retainedLongTasks, longTaskDetail(sample));
+                retainedAny = true;
               }
             }
+            if (retainedAny) persistRetained();
           });
           longTaskObserver.observe({ entryTypes: ['longtask'] });
           longTasksAvailable = true;
@@ -772,6 +774,7 @@ export function createWebPerformanceDiagnostics(
       try {
         if (PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')) {
           longAnimationFrameObserver = new PerformanceObserver((list) => {
+            let retainedAny = false;
             for (const entry of list.getEntries()) {
               const runtime = entry.startTime >= startupGraceUntil;
               if (!runtime && entry.duration < SEVERE_TASK_MS) continue;
@@ -790,8 +793,12 @@ export function createWebPerformanceDiagnostics(
                 if (recentAnimationFrames.length > RETAINED_TASK_LIMIT)
                   recentAnimationFrames.shift();
               }
-              if (entry.duration >= SEVERE_TASK_MS) retain(retainedAnimationFrames, sample);
+              if (entry.duration >= SEVERE_TASK_MS) {
+                retain(retainedAnimationFrames, sample);
+                retainedAny = true;
+              }
             }
+            if (retainedAny) persistRetained();
           });
           longAnimationFrameObserver.observe({ type: 'long-animation-frame' });
         }

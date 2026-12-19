@@ -36,12 +36,12 @@ vi.mock('../../src/view/conversation/AgentMarkdown.vue', () => ({
     name: 'AgentMarkdownStub',
     props: {
       content: { type: String, required: true },
-      cacheIdentity: Array,
+      cacheIdentity: String,
       previewFences: Boolean,
       streamingFences: Boolean
     },
     template:
-      '<div class="agent-markdown-stub" :data-cache-identity="cacheIdentity?.join(\':\')" :data-preview-fences="previewFences" :data-streaming-fences="streamingFences">{{ content }}</div>'
+      '<div class="agent-markdown-stub" :data-cache-identity="cacheIdentity && JSON.parse(cacheIdentity).join(\':\')" :data-preview-fences="previewFences" :data-streaming-fences="streamingFences">{{ content }}</div>'
   }
 }));
 

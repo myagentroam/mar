@@ -399,6 +399,84 @@ test('Mermaid defaults stay compact and readable in the conversation theme', asy
   }
 });
 
+test('Dense diagram replies yield between batches and survive replacement', async ({ page }) => {
+  await page.goto(fixture.url + 'conversation-style.html?text-stream');
+  const input = page.getByTestId('stream-text');
+  const diagrams = page.locator('[data-reply] .markdown-mermaid svg');
+  const contents = Array.from(
+    { length: 12 },
+    (_, i) => '~~~mermaid\nflowchart LR\n A[Start ' + i + '] --> B[Done]\n~~~\n\n'
+  ).join('');
+  await input.evaluate((textarea: HTMLTextAreaElement, text) => {
+    textarea.value = text;
+    textarea.dispatchEvent(new Event('input'));
+  }, contents);
+  await expect(diagrams).toHaveCount(12);
+  const toggle = page.getByTestId('toggle-stream');
+  await toggle.click();
+  await expect(diagrams).toHaveCount(0);
+  // Replace the reply before the renderer loads, not just between batches.
+  const detachedReads = await toggle.evaluate(async (button: HTMLButtonElement) => {
+    button.click();
+    await Promise.resolve();
+    const blocks = document.querySelectorAll<HTMLElement>(
+      '[data-reply] [data-fence-preview="mermaid"]'
+    );
+    let reads = 0;
+    for (const block of blocks) {
+      const measure = block.getBoundingClientRect.bind(block);
+      block.getBoundingClientRect = () => {
+        if (!block.isConnected) reads++;
+        return measure();
+      };
+    }
+    button.click();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    return { mounted: blocks.length, reads };
+  });
+  expect(detachedReads).toEqual({ mounted: 12, reads: 0 });
+  // Watch a warm remount so lazy module loading cannot masquerade as a yield.
+  const { count, staleYields } = await toggle.evaluate(async (button: HTMLButtonElement) => {
+    let staleYields = 0;
+    let removed = false;
+    // The first yield queues a task before the observer unmounts the reply.
+    Object.defineProperty(window, 'scheduler', {
+      configurable: true,
+      value: {
+        yield() {
+          if (removed) staleYields++;
+          return new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+      }
+    });
+    const count = await new Promise<number>((resolve) => {
+      const selector = '[data-reply] .markdown-mermaid svg';
+      const observer = new MutationObserver(() => {
+        const n = document.querySelectorAll(selector).length;
+        if (!n) return;
+        observer.disconnect();
+        queueMicrotask(() => {
+          resolve(document.querySelectorAll(selector).length);
+          removed = true;
+          button.click();
+        });
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      button.click();
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    Reflect.deleteProperty(window, 'scheduler');
+    return { count, staleYields };
+  });
+  expect(count).toBeLessThan(12);
+  expect(staleYields).toBe(0);
+  await expect(diagrams).toHaveCount(0);
+  await toggle.click();
+  await expect(diagrams).toHaveCount(12);
+  for (let i = 0; i < 12; i++) await expect(diagrams.nth(i)).toContainText('Start ' + i);
+  await expect(page.locator('[data-reply] pre:visible')).toHaveCount(0);
+});
+
 test('Streaming replies reveal each ready preview without exposing fenced source', async ({
   page
 }, info) => {

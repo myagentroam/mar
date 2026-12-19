@@ -73,7 +73,7 @@ it('reuses sanitized completed content only when its full context is stable', as
         h(AgentMarkdown, {
           content,
           workspaceRoot: root,
-          cacheIdentity: identity,
+          cacheIdentity: JSON.stringify(identity),
           imageResourceUrl: (path: string) => `/image/${path}`
         })
     });
@@ -164,6 +164,7 @@ it('keeps 80 mounted markdown entries cached across equivalent-identity parent u
     Array.from({ length: 80 }, (_, index) => ['session-1', 'turn-1', `item-${index}`])
   );
   const unrelated = ref(0);
+  const updated = vi.fn();
   const app = renderer.createApp({
     setup() {
       return () => {
@@ -174,8 +175,8 @@ it('keeps 80 mounted markdown entries cached across equivalent-identity parent u
             h(AgentMarkdownInteractive, {
               key: `markdown-${index}`,
               content,
-              // Match Timeline: equal identity values are re-created on each parent render.
-              cacheIdentity: [...identities.value[index]!]
+              cacheIdentity: JSON.stringify(identities.value[index]),
+              onVnodeUpdated: updated
             })
           )
         );
@@ -206,9 +207,11 @@ it('keeps 80 mounted markdown entries cached across equivalent-identity parent u
     expect(initialNodes).toHaveLength(80);
     expect(sanitize).toHaveBeenCalledTimes(80);
 
+    updated.mockClear();
     unrelated.value++;
     await nextTick();
     expect(sanitize).toHaveBeenCalledTimes(80);
+    expect(updated).not.toHaveBeenCalled();
     expect(markdownNodes().map((node) => node.innerHTML)).toEqual(initialHtml);
 
     contents.value = contents.value.map((content, index) =>
