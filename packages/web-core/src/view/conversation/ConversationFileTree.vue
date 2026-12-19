@@ -5,6 +5,7 @@ import type { ConversationFileProjection } from '@myagentroam/protocol';
 import type { ConversationFileTreeNode } from '../../service/conversation-file-tree-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { fileSizeLabel } from '../../util/file-presentation.js';
+import ConversationDirectoryStatus from './ConversationDirectoryStatus.vue';
 import ConversationBranch from './ConversationBranch.vue';
 import FileTypeIcon from '../workspace/FileTypeIcon.vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -13,6 +14,7 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 const props = withDefaults(
   defineProps<{
     nodes: readonly ConversationFileTreeNode[];
+    refreshing?: boolean;
     depth?: number;
     path?: string;
     pages?: ReturnType<typeof useConversationFilePages> | undefined;
@@ -83,15 +85,19 @@ function deleteLabel(node: ConversationFileTreeNode): string {
       />
     </ConversationBranch>
   </template>
-  <div v-if="!path && pages?.page(path)?.loading" role="status" class="file-page">
-    <MarIcon name="loading-action" /> {{ translate('generated.workspaceInspector.loading') }}
-  </div>
+  <ConversationDirectoryStatus
+    v-if="!path && !refreshing && !pages?.page(path)?.cursor"
+    :loading="pages?.page(path)?.loading === true"
+    :failed="!!pages?.page(path)?.error"
+    @retry="pages?.load(path)"
+  />
   <MarButton
     v-else-if="pages?.page(path)?.error || pages?.page(path)?.cursor"
+    :disabled="!path && refreshing"
     link
     class="file-page"
     :style="{ '--file-depth': depth }"
-    :loading="pages?.page(path)?.loading === true"
+    :loading="(!!path || !refreshing) && pages?.page(path)?.loading === true"
     @click="pages?.load(path, !!pages.page(path)?.cursor)"
   >
     {{ translate(pages?.page(path)?.error ? 'common.loadFailedRetry' : 'conversations.loadMore') }}

@@ -650,6 +650,15 @@ const filePages = useConversationFilePages({
   expanded: fileDirectoryExpanded,
   read: (query, signal) => props.workspace.readFilePage(query, signal)
 });
+const rootFilePage = computed(() => filePages.page(''));
+const fileListReady = computed(() =>
+  pagedFiles.value ? !!rootFilePage.value?.pageCount : !!props.workspace.snapshot.value
+);
+const fileReadPending = computed(() =>
+  !props.workspace.snapshot.value
+    ? waitingForSnapshot.value
+    : rootFilePage.value?.loading === true && !refreshingFiles.value
+);
 const fileTree = computed(() =>
   pagedFiles.value
     ? filePages.root.value
@@ -2709,7 +2718,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                     !interactionReady ||
                     deletingFiles ||
                     refreshingFiles ||
-                    filePages.page('')?.loading === true
+                    rootFilePage?.loading === true
                   "
                   :loading="refreshingFiles"
                   :aria-busy="refreshingFiles"
@@ -2719,25 +2728,26 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                 />
               </div>
               <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
-                <p v-if="!workspace.snapshot.value && waitingForSnapshot" role="status">
-                  <MarIcon name="loading-action" />
-                  {{ translate('generated.workspaceInspector.loading') }}
-                </p>
-                <div
-                  v-else-if="
-                    fileTree.length === 0 &&
-                    !filePages.page('')?.loading &&
-                    !filePages.page('')?.error &&
-                    workspace.snapshot.value
-                  "
-                  class="files-empty"
+                <MarRegionStatus
+                  v-if="!fileTree.length && (fileReadPending || rootFilePage?.error)"
+                  placement="center"
+                  class="files-read-state"
                 >
+                  <ConversationDirectoryStatus
+                    :key="selectedConversationKey"
+                    :loading="fileReadPending"
+                    :failed="!!rootFilePage?.error"
+                    @retry="filePages.load('')"
+                  />
+                </MarRegionStatus>
+                <div v-else-if="!fileTree.length && fileListReady" class="files-empty">
                   <p>{{ translate('conversations.noFiles') }}</p>
                 </div>
                 <ConversationFileTree
-                  v-else
+                  v-else-if="fileTree.length"
                   :key="selectedConversationKey"
                   :nodes="fileTree"
+                  :refreshing="refreshingFiles"
                   :pages="pagedFiles ? filePages : undefined"
                   :directory-expanded="fileDirectoryExpanded"
                   :directory-label="fileDirectoryActionLabel"
@@ -3168,10 +3178,14 @@ p.history-empty-text {
   padding: 0;
 }
 
-.files-list > p {
-  margin: 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
+.files-read-state :deep(.mar-read-loading-indicator) {
+  display: block;
+}
+
+.files-list:has(> .files-read-state) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
 }
 
 .conversation-history {

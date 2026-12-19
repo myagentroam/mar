@@ -1075,6 +1075,65 @@ test('Hosted BMP preview follows conversion during preflight and is released on 
   }
 });
 
+test('Related files center first read and retry, then refresh an empty result in place', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const gates = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
+  let reads = 0;
+  await page.route('**/conversations/conversation-1/files?*', async (route) => {
+    const index = reads++;
+    await gates[index]?.promise;
+    if (index < 2) return route.fulfill({ status: 500, json: {} });
+    await route.fulfill({ json: { directories: index === 2 ? [] : ['reports'], files: [] } });
+  });
+  try {
+    await openHostedSend(page, { paged: true });
+    const panel = page.locator('.files-list');
+    const ring = panel.locator('.mar-read-loading-indicator');
+    async function centered(item: typeof ring) {
+      await expect(item).toBeVisible();
+      await expect
+        .poll(() =>
+          item.evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            const area = el.closest('.files-list')!.getBoundingClientRect();
+            return Math.max(
+              Math.abs(box.x + box.width / 2 - area.x - area.width / 2),
+              Math.abs(box.y + box.height / 2 - area.y - area.height / 2)
+            );
+          })
+        )
+        .toBeLessThan(2);
+    }
+    await centered(ring);
+    await expect(panel).toHaveText('');
+    gates[0]!.resolve();
+    const retry = panel.getByRole('button', { name: /retry/i });
+    await centered(retry);
+    const refresh = page.getByRole('button', { name: 'Refresh files' });
+    await refresh.click();
+    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+    await expect(panel).toHaveText('');
+    await expect(ring).toHaveCount(0);
+    gates[1]!.resolve();
+    await centered(retry);
+    await retry.click();
+    await centered(ring);
+    await expect(panel.locator('button[aria-busy=true]')).toBeFocused();
+    gates[2]!.resolve();
+    await expect(panel).toHaveText('No files');
+    await refresh.click();
+    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+    await expect(panel).toHaveText('No files');
+    await expect(ring).toHaveCount(0);
+    gates[3]!.resolve();
+    await expect(panel.getByText('reports')).toBeVisible();
+  } finally {
+    for (const gate of gates) gate.resolve();
+  }
+});
+
 test('Related files fetch the mobile root only when the panel opens', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const reads: string[] = [];
@@ -1475,7 +1534,9 @@ test('Related files fetch one visible directory page, retry inline and refresh e
   await refresh.click();
   try {
     await expect(refresh).toHaveAttribute('aria-busy', 'true');
-    await expect(panel.getByRole('status')).toBeVisible();
+    await expect(
+      panel.locator('[role=status], .mar-busy-indicator, [data-mar-icon=loading-action]')
+    ).toHaveCount(0);
     await expect(panel.getByText('first.txt')).toBeVisible();
   } finally {
     finishRefresh();
