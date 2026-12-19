@@ -158,6 +158,18 @@ async function fixture() {
   };
 }
 
+it('uses work dialogue limits for the workspace Agent', async () => {
+  const f = await fixture();
+  try {
+    const lifetime = f.run('work');
+    const use = await f.registry.acquire(f.request, lifetime);
+    lifetime.finish(use);
+    expect(f.createAgent.mock.calls[0]![0].recentDialogueLimits).toBeUndefined();
+  } finally {
+    await f.close();
+  }
+});
+
 it('cannot retain a warm Runtime MCP lease after its authorized user or workspace changes', async () => {
   const f = await fixture();
   const acquire = (runId: string, mcpAuthorizationScope: string) => {

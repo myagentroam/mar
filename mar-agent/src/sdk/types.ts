@@ -149,6 +149,8 @@ export interface CreateAgentOptions {
   models: readonly AgentModelConfiguration[];
   defaultModelId?: string;
   systemInstruction?: string;
+  /** Whole exchanges and local estimated tokens, including markup. Defaults to 5 and 10,000. */
+  recentDialogueLimits?: import('../runtime/compaction/recent-dialogue.js').RecentDialogueLimits;
   workspaceMapping?: {
     readonly logicalPath: string;
     readonly physicalPath: string;

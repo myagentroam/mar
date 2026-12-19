@@ -1,6 +1,9 @@
 import { splitContextualPrompt } from '../runtime/context/contextual-blocks.js';
 import { AgentError } from '../error.js';
-import { selectRecentDialogue } from '../runtime/compaction/recent-dialogue.js';
+import {
+  selectRecentDialogue,
+  type RecentDialogueLimits
+} from '../runtime/compaction/recent-dialogue.js';
 import { compactSnapshotAnchor } from '../runtime/compaction/retained-context.js';
 import { DEFAULT_COMPACTION_FOCUS } from '../runtime/compaction/history.js';
 import type { SessionModelMessage, SessionModelRequest } from '../session/model-request.js';
@@ -35,6 +38,7 @@ type Snapshot = Parameters<typeof generateExecutionCompaction>[0]['snapshot'];
 
 /** Snapshots durable evidence and its request projection separately; adopts only a committed checkpoint. */
 export function createExecutionCompaction(ports: {
+  readonly recentDialogueLimits?: RecentDialogueLimits | undefined;
   readonly mode: 'run' | 'plan' | 'compact';
   readonly sessionId: string;
   readonly executionId: string;
@@ -345,13 +349,14 @@ export function createExecutionCompaction(ports: {
           if (worldTail.entries.length) await ports.ensureCompactTailSource();
           retainedWorld = projectCompactWorldTail(world, worldTail);
           // A provider overflow retry must free space even if only the handoff remains.
-          const recentDialogue = input.overflowRecovery
-            ? []
-            : selectRecentDialogue(replacedPrefix, ports.messageSources);
-          retainedDialogue = recentDialogue.length > 0;
+          const dialogue = selectRecentDialogue(replacedPrefix, ports.messageSources, {
+            limits: ports.recentDialogueLimits,
+            overflowRecovery: input.overflowRecovery
+          });
+          retainedDialogue = dialogue.recentDialogue.length > 0;
           return {
             summary: candidate.summary,
-            recentDialogue,
+            ...dialogue,
             // Installation and generation can belong to different operations; persist both before emitting progress.
             compactionId,
             ...(saved === undefined ? {} : { preparedCompactId: saved.id }),

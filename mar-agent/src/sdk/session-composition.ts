@@ -23,7 +23,10 @@ export interface AgentSessionComposition {
 export interface SessionServices {
   readonly host: AgentHost;
   readonly description: HostDescription;
-  readonly settings: Pick<CreateAgentOptions, 'workspaceMapping' | 'systemInstruction'>;
+  readonly settings: Pick<
+    CreateAgentOptions,
+    'workspaceMapping' | 'systemInstruction' | 'recentDialogueLimits'
+  >;
   readonly store: SessionStore;
   readonly extensions: ExtensionManager;
   readonly agentResources: AgentSessionComposition;

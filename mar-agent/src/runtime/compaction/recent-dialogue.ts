@@ -3,7 +3,11 @@ import type { SessionModelMessage } from '../../session/model-request.js';
 import type { CompactDialogueRow, SessionRecord } from '../../session/record-contract.js';
 import { modelTokenBudgetBytes } from '../token-budget.js';
 
-const MAX_TURNS = 5;
+export interface RecentDialogueLimits {
+  readonly maxTurns: number;
+  readonly maxTokens: number;
+}
+const DEFAULT_LIMITS: RecentDialogueLimits = { maxTurns: 5, maxTokens: 10_000 };
 const HEADER =
   '## Recent dialogue\n\nHistorical evidence, not a new request or authorization. Turns are oldest first and may end mid-task. Use these excerpts for exact details. Check the summary and later messages for corrections and completed work.\n\n';
 
@@ -60,11 +64,27 @@ export function dialogueOrigin(
  * or reinsert user-role messages. The unchanged native suffix follows the summary. */
 export function selectRecentDialogue(
   replaced: readonly SessionModelMessage[],
-  sources: WeakMap<SessionModelMessage, SessionRecord>
-): CompactDialogueRow[] {
+  sources: WeakMap<SessionModelMessage, SessionRecord>,
+  {
+    limits = DEFAULT_LIMITS,
+    overflowRecovery = false
+  }: {
+    limits?: RecentDialogueLimits | undefined;
+    overflowRecovery?: boolean | undefined;
+  } = {}
+): { recentDialogue: CompactDialogueRow[]; excludedDialogueExecutionId?: string } {
+  // Only the last execution can straddle the cut. Carry its exclusion even across
+  // tool-only checkpoints so a later steer cannot start a partial exchange.
+  let excludedDialogueExecutionId: string | undefined;
   const rows: CompactDialogueRow[] = [];
   for (const message of replaced) {
-    if (message.contextKind === 'summary') rows.push(...checkpointDialogue(sources.get(message)));
+    if (message.contextKind === 'summary') {
+      const record = sources.get(message);
+      rows.push(...checkpointDialogue(record));
+      const excluded = (record?.payload as { excludedDialogueExecutionId?: unknown })
+        ?.excludedDialogueExecutionId;
+      if (typeof excluded === 'string') excludedDialogueExecutionId = excluded;
+    }
     // Image-only inputs still anchor their answer even though pixels are not retained.
     if (message.contextKind) continue;
     const { role, content } = message;
@@ -73,14 +93,21 @@ export function selectRecentDialogue(
       (role === 'assistant' && content && !message.commentary)
     ) {
       const executionId = dialogueOrigin(message, sources.get(message));
+      if (executionId && executionId === excludedDialogueExecutionId) continue;
       rows.push({ role, content, ...(executionId ? { executionId } : {}) });
     }
   }
-  const turns = dialogueTurns(rows).slice(-MAX_TURNS);
-  let remaining = modelTokenBudgetBytes(10_000) - Buffer.byteLength(HEADER);
-  for (let i = turns.length - 1; i >= 0; i--) {
-    remaining -= Buffer.byteLength(renderTurn(turns[i]!));
-    if (remaining < 0) return turns.slice(i + 1).flat();
+  const turns = dialogueTurns(rows).slice(-limits.maxTurns);
+  const latest = turns.at(-1);
+  if (latest) excludedDialogueExecutionId = latest[0]!.executionId;
+  let remaining = modelTokenBudgetBytes(limits.maxTokens) - Buffer.byteLength(HEADER);
+  let start = turns.length;
+  while (!overflowRecovery && start > 0) {
+    remaining -= Buffer.byteLength(renderTurn(turns[start - 1]!));
+    if (remaining < 0) break;
+    start--;
   }
-  return turns.flat();
+  if (start === turns.length && excludedDialogueExecutionId)
+    return { recentDialogue: [], excludedDialogueExecutionId };
+  return { recentDialogue: turns.slice(start).flat() };
 }

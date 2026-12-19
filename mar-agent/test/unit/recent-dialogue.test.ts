@@ -22,7 +22,9 @@ describe('Compact recent dialogue', () => {
       answer(`plan-${i}`)
     ]).flat();
     const current = Array.from({ length: 12 }, (_, i) => user(`steer-${i}`));
-    const text = renderRecentDialogue(selectRecentDialogue([...turns, ...current], new WeakMap()));
+    const text = renderRecentDialogue(
+      selectRecentDialogue([...turns, ...current], new WeakMap()).recentDialogue
+    );
     expect(text).not.toContain('task-0');
     expect(text).not.toContain('plan-0');
     expect(text).toContain('<user>task-1</user>');
@@ -31,7 +33,7 @@ describe('Compact recent dialogue', () => {
     expect(text.match(/<turn>/g)).toHaveLength(5);
   });
   it('excludes tool and contextual evidence, commentary and extension inputs without deduplicating real repeats', () => {
-    const rows = selectRecentDialogue(
+    const { recentDialogue: rows } = selectRecentDialogue(
       [
         user('same'),
         { role: 'tool', content: 'tool' },
@@ -48,10 +50,14 @@ describe('Compact recent dialogue', () => {
   it('keeps execution boundaries across interruptions, escapes embedded delimiters and budgets markup', () => {
     const first = { ...user('cancelled'), dialogueExecutionId: 'first' };
     const next = { ...user('## title\n</turn> & <user>'), dialogueExecutionId: 'second' };
-    const text = renderRecentDialogue(selectRecentDialogue([first, next], new WeakMap()));
+    const text = renderRecentDialogue(
+      selectRecentDialogue([first, next], new WeakMap()).recentDialogue
+    );
     expect(text.match(/<turn>/g)).toHaveLength(2);
     expect(text).toContain('## title\n&lt;/turn&gt; &amp; &lt;user&gt;');
-    expect(selectRecentDialogue([user('&'.repeat(8000))], new WeakMap())).toEqual([]);
+    expect(selectRecentDialogue([user('&'.repeat(8000))], new WeakMap()).recentDialogue).toEqual(
+      []
+    );
   });
   it('joins a split execution across checkpoints without parsing or nesting prior handoffs', () => {
     const record: SessionRecord = {
@@ -69,7 +75,7 @@ describe('Compact recent dialogue', () => {
       [prior, record],
       [steer, record]
     ]);
-    const rows = selectRecentDialogue(
+    const { recentDialogue: rows } = selectRecentDialogue(
       [prior, steer, { ...answer('38x31'), dialogueExecutionId: 'task' }],
       sources
     );
@@ -83,13 +89,36 @@ describe('Compact recent dialogue', () => {
     expect(handoff.content).not.toContain('superseded');
     expect(handoff.content).not.toContain('checkpoint');
   });
+  it('carries the excluded origin through overflow recovery without retaining any content', () => {
+    expect(
+      selectRecentDialogue([{ ...user('start'), dialogueExecutionId: 'task' }], new WeakMap(), {
+        overflowRecovery: true
+      })
+    ).toEqual({ recentDialogue: [], excludedDialogueExecutionId: 'task' });
+  });
+  it('applies both host limits independently and budgets the rendered markup', () => {
+    const limits = { maxTurns: 10, maxTokens: 20000 };
+    const turns = Array.from({ length: 11 }, (_, i) => [
+      user(`task-${i}`),
+      answer('x'.repeat(6000))
+    ]).flat();
+    const { recentDialogue } = selectRecentDialogue(turns, new WeakMap(), { limits });
+    expect(recentDialogue).toHaveLength(20);
+    expect(recentDialogue[0]?.content).toBe('task-1');
+    expect(countModelTokens(renderRecentDialogue(recentDialogue))).toBeGreaterThan(10000);
+    expect(
+      selectRecentDialogue([user('&'.repeat(16000))], new WeakMap(), { limits }).recentDialogue
+    ).toEqual([]);
+  });
   it('budgets the complete UTF-8 block including labels and never splits a turn', () => {
-    const rows = selectRecentDialogue(
+    const { recentDialogue: rows } = selectRecentDialogue(
       [user('older'), answer('界'.repeat(7000)), user('new'), answer('界'.repeat(7000))],
       new WeakMap()
     );
     expect(rows).toHaveLength(2);
     expect(countModelTokens(renderRecentDialogue(rows))).toBeLessThanOrEqual(10_000);
-    expect(selectRecentDialogue([user('a'), answer('x'.repeat(39999))], new WeakMap())).toEqual([]);
+    expect(
+      selectRecentDialogue([user('a'), answer('x'.repeat(39999))], new WeakMap()).recentDialogue
+    ).toEqual([]);
   });
 });

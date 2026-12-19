@@ -10,6 +10,9 @@ import type { ModelEvent, ModelRequest } from '../../src/model/contracts.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import type { Agent } from '../../src/sdk/types.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
+import { selectRecentDialogue } from '../../src/runtime/compaction/recent-dialogue.js';
+import type { SessionModelMessage } from '../../src/session/model-request.js';
+import type { SessionRecord } from '../../src/session/record-contract.js';
 import { restoreMessages } from '../../src/runtime/context/restore.js';
 
 const homes: string[] = [];
@@ -240,10 +243,11 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
             });
           }
         };
-        const create = async () => {
+        const create = async (extended = false) => {
           const agent = await createAgentWithAdapter(
             {
               mode: 'normal',
+              ...(extended ? { recentDialogueLimits: { maxTurns: 10, maxTokens: 20000 } } : {}),
               host: new LocalAgentHost({ homeDirectory: home, workspace }),
               models: [configuration],
               extensions: [extension]
@@ -354,7 +358,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
         }
         await agent.dispose();
         agents.delete(agent);
-        agent = await create();
+        agent = await create(trigger === 'manual');
         const reopened = await agent.openSession(session.id);
         expect((await reopened.run({ prompt: 'Continue after restart' }).result()).status).toBe(
           'completed'
@@ -371,7 +375,18 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
             .messages.filter((message) => message.role === 'provider')
             .map((message) => message.item)
         ).toEqual(keptNative);
-        if (trigger === 'automatic') {
+        if (trigger === 'manual') {
+          expect((await reopened.run({ prompt: 'Sixth turn' }).result()).status).toBe('completed');
+          expect((await reopened.compact().result()).status).toBe('completed');
+          expect((await reopened.run({ prompt: 'Verify expanded dialogue' }).result()).status).toBe(
+            'completed'
+          );
+          const next = requests
+            .at(-1)!
+            .messages.find((message) => message.contextKind === 'summary')!.content;
+          expect(next.match(/<turn>/g)).toHaveLength(6);
+          expect(next).toContain('<user>seed-0</user>');
+        } else {
           // Roll the native suffix into the next checkpoint, including a retained commentary row.
           expect((await reopened.compact().result()).status).toBe('completed');
           expect((await reopened.run({ prompt: 'Check handoff' }).result()).status).toBe(
@@ -394,3 +409,67 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
     );
   }
 });
+
+it('never revives a discarded turn from later steers across cold Compact checkpoints', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mar-dialogue-'));
+  homes.push(home);
+  let store = await JsonlSessionStore.open(home);
+  const sources = new WeakMap<SessionModelMessage, SessionRecord>();
+  const user = (content: string, dialogueExecutionId = 'large'): SessionModelMessage => ({
+    role: 'user',
+    metadata: { source: 'user' },
+    content,
+    dialogueExecutionId
+  });
+  const initial = user('x'.repeat(41000));
+  const suffix: SessionModelMessage[] = [
+    user('steer'),
+    { role: 'assistant', content: 'answer', dialogueExecutionId: 'large' }
+  ];
+  const select = (messages: SessionModelMessage[]) => selectRecentDialogue(messages, sources);
+  try {
+    const { id } = await store.createSession({ workspace: home });
+    const once = select([initial, ...suffix]);
+    expect(once.recentDialogue).toEqual([]);
+    let selection = select([initial]);
+    for (const tail of [[], suffix, [user('more')]]) {
+      await store.compact(id, { summary: 'summary', ...selection });
+      await store.close();
+      store = await JsonlSessionStore.open(home);
+      const state = await store.readExecutionState(id);
+      const { messages } = await restoreMessages(store, id, state.contextRecords, {
+        includeImages: false,
+        messageSources: sources
+      });
+      expect(messages.find((m) => m.contextKind === 'summary')!.content).toMatch(
+        /^## History summary/
+      );
+      selection = select([...messages, ...tail]);
+      expect(selection).toEqual(once);
+      expect(select([...messages, ...tail, user('new', 'next')])).toEqual(
+        select([user('new', 'next')])
+      );
+    }
+  } finally {
+    await store.close();
+  }
+});
+
+it.each([
+  { maxTurns: 0, maxTokens: 10000 },
+  { maxTurns: 10, maxTokens: 1.5 }
+])(
+  'rejects invalid recent dialogue limits before acquiring resources: %o',
+  async (recentDialogueLimits) => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-dialogue-limits-'));
+    homes.push(home);
+    await expect(
+      createAgentWithAdapter({
+        mode: 'normal',
+        host: new LocalAgentHost({ homeDirectory: home, workspace: home }),
+        models: [],
+        recentDialogueLimits
+      })
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_DIALOGUE_LIMITS_INVALID' });
+  }
+);

@@ -22,6 +22,7 @@ import { OpenAiResponsesAdapter } from '../model/openai-responses.js';
 import { JsonlSessionStore } from '../session/store/jsonl/jsonl-store.js';
 import { createSessionCatalog } from '../session/catalog.js';
 import type { SessionStore } from '../session/store/contracts.js';
+import type { SessionServices } from './session-composition.js';
 import type { CreateAgentOptions, CreateSessionInput, Agent, AgentLiveSession } from './types.js';
 
 /** Validate models before Host negotiation and expose only built-in protocol adapters. */
@@ -39,6 +40,18 @@ export async function createAgentWithAdapter(
   options: CreateAgentOptions,
   adapterFactory?: (configuration: AgentModelConfiguration) => ModelAdapter
 ): Promise<Agent> {
+  const limits = options.recentDialogueLimits;
+  if (
+    limits !== undefined &&
+    ![limits?.maxTurns, limits?.maxTokens].every(
+      (value) => Number.isSafeInteger(value) && value > 0
+    )
+  )
+    throw new AgentError(
+      'MAR_AGENT_DIALOGUE_LIMITS_INVALID',
+      'Recent dialogue limits must be positive safe integers.'
+    );
+  const recentDialogueLimits = limits && { maxTurns: limits.maxTurns, maxTokens: limits.maxTokens };
   const resolvedModels = resolveAgentModels(options.models, options.defaultModelId);
   let { models, defaultModelId } = resolvedModels;
   let modelGeneration = 0;
@@ -223,7 +236,8 @@ export async function createAgentWithAdapter(
         runtime.collectActiveModelAdapters(activeAdapters);
     return activeAdapters;
   };
-  const settings: Pick<CreateAgentOptions, 'workspaceMapping' | 'systemInstruction'> = {
+  const settings: SessionServices['settings'] = {
+    ...(recentDialogueLimits ? { recentDialogueLimits } : {}),
     ...(options.workspaceMapping === undefined
       ? {}
       : { workspaceMapping: options.workspaceMapping }),

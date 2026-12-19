@@ -302,6 +302,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       })
     );
     for (const [options] of createAgent.mock.calls) {
+      expect(options.recentDialogueLimits).toEqual({ maxTurns: 10, maxTokens: 20000 });
       const source = options.extensions as ExtensionSource;
       expect(
         (await source.resolve({ signal: new AbortController().signal })).extensions.map(

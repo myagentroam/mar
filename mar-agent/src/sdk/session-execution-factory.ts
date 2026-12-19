@@ -99,7 +99,7 @@ import {
   type InternalExecutionOptions
 } from './session-execution.js';
 import { SessionRuntime } from './session-runtime.js';
-import type { CreateAgentOptions, ExecutionMode, RunInput } from './types.js';
+import type { ExecutionMode, RunInput } from './types.js';
 
 import type { AgentSessionComposition, SessionServices } from './session-composition.js';
 
@@ -152,7 +152,7 @@ export function createSessionExecutionFactory(ports: {
     | 'compact'
   >;
   description: HostDescription;
-  settings: Pick<CreateAgentOptions, 'workspaceMapping' | 'systemInstruction'>;
+  settings: SessionServices['settings'];
   sessionWriterOwner: object;
   activeExecutionAdapters: AgentSessionComposition['activeExecutionAdapters'];
   sessionId: string;
@@ -1066,6 +1066,7 @@ export function createSessionExecutionFactory(ports: {
             }).requestReasoningEffort;
           };
           const compactLeaf = createExecutionCompaction({
+            recentDialogueLimits: settings.recentDialogueLimits,
             mode,
             sessionId,
             executionId,

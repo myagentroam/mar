@@ -837,6 +837,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       } else {
         agent = await this.#createAgent({
           mode: 'node',
+          recentDialogueLimits: { maxTurns: 10, maxTokens: 20_000 },
           host,
           ...catalog,
           extensions:
