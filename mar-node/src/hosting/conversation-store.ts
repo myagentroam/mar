@@ -1843,8 +1843,10 @@ async function directorySize(path: string): Promise<number> {
   }
   if (!metadata.isDirectory()) throw new Error('CONVERSATION_STORAGE_INVALID');
   let total = 0;
-  for (const name of await readdir(path)) {
-    total += await directorySize(join(path, name));
+  for (const entry of await readdir(path, { withFileTypes: true })) {
+    // IPC endpoints have no stored payload and may disappear before a second lookup.
+    if (entry.isSocket() || entry.isFIFO()) continue;
+    total += await directorySize(join(path, entry.name));
     if (!Number.isSafeInteger(total)) throw new Error('CONVERSATION_STORAGE_INVALID');
   }
   return total;

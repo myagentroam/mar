@@ -11,6 +11,9 @@ import {
   symlink,
   writeFile
 } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -151,6 +154,76 @@ describe('Node conversation hosting maintenance', () => {
     });
     await expect(fixture.service.assertCanCreate()).resolves.toBeUndefined();
   });
+
+  it.runIf(process.platform === 'linux')(
+    'ignores live and stale Unix sockets and FIFOs in sandbox HOME during capacity and cleanup',
+    async () => {
+      const now = 100 * DAY_MS;
+      const fixture = await maintenanceFixture(now);
+      const server = createServer();
+      try {
+        const chat = await createConversation(fixture, 'ipc', now - 61 * DAY_MS);
+        const home = chat.paths.sandboxHomeDirectory;
+        const expected = await fixture.store.conversationStorageBytes(chat);
+        const total = await fixture.store.hostedStorageUsedBytes();
+        const config = 'saved settings';
+        await writeFile(join(home, 'config'), config);
+        const bytes = Buffer.byteLength(config);
+        // Bind at a short path, then rename so close() leaves a stale socket in the long HOME path.
+        const bound = join(fixture.directory, 'ipc.sock');
+        const socket = join(home, 'ipc.sock');
+        server.listen(bound);
+        await once(server, 'listening');
+        await rename(bound, socket);
+        await expect(fixture.service.storageCapacity()).resolves.toMatchObject({
+          hostedStorageUsedBytes: total + bytes
+        });
+        server.close();
+        await once(server, 'close');
+        expect((await lstat(socket)).isSocket()).toBe(true);
+        await expect(fixture.service.storageCapacity()).resolves.toMatchObject({
+          hostedStorageUsedBytes: total + bytes
+        });
+        execFileSync('mkfifo', [join(home, 'events')]);
+        const ops = fixture.service.operations();
+        await expect(
+          ops['conversation.hosting.cleanup.preview']!({ inactiveDays: 60 })
+        ).resolves.toMatchObject({
+          preview: { candidateConversationCount: 1, reclaimableBytes: expected + bytes }
+        });
+        await expect(
+          ops['conversation.hosting.cleanup.execute']!({ inactiveDays: 60 })
+        ).resolves.toMatchObject({
+          result: { deletedConversationCount: 1, releasedBytes: expected + bytes }
+        });
+        await expect(lstat(home)).rejects.toMatchObject({ code: 'ENOENT' });
+      } finally {
+        if (server.listening) server.close();
+        fixture.database.close();
+      }
+    }
+  );
+
+  it.runIf(process.platform === 'linux')(
+    'keeps measuring when an IPC endpoint disappears after directory listing',
+    async () => {
+      const fixture = await maintenanceFixture();
+      try {
+        const before = await fixture.store.hostedStorageUsedBytes();
+        const pipe = join(fixture.store.rootDirectory, 'transient');
+        execFileSync('mkfifo', [pipe]);
+        const list = vi.mocked(readdir).getMockImplementation()!;
+        vi.mocked(readdir).mockImplementationOnce(async (...args) => {
+          const entries = await list(...args);
+          await rm(pipe);
+          return entries;
+        });
+        await expect(fixture.store.hostedStorageUsedBytes()).resolves.toBe(before);
+      } finally {
+        fixture.database.close();
+      }
+    }
+  );
 
   it('retains an inactive conversation while it has a pending schedule', async () => {
     const now = 100 * DAY_MS;
