@@ -175,7 +175,7 @@ async function confirmRemoval(urls: string[]): Promise<void> {
   const selected = [...urls];
   try {
     await MarMessageBox.confirm(t('browser.deleteConfirm'), t('browser.deleteHistory'), {
-      confirmButtonType: 'danger',
+      type: 'danger',
       confirmButtonText: t('browser.delete'),
       cancelButtonText: t('browser.cancel'),
       signal: lifetime.signal,

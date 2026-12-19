@@ -257,8 +257,7 @@ async function remove(serverName: string): Promise<void> {
       translate('generated.mcpCenterPanel.removeFromTheCurrentTarget', { value0: serverName }),
       translate('generated.mcpCenterPanel.removeMCPServer'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submitError: mcpErrorMessage,
         submit: async () => {

@@ -955,7 +955,7 @@ describe('Workbench Message Submission Status', () => {
         expect(MarMessageBox.confirm).toHaveBeenLastCalledWith(
           expect.stringMatching(/20 MiB.*10 MiB.*(permanently remove older|永久移除)/iu),
           expect.stringMatching(/prune|裁剪/iu),
-          expect.objectContaining({ confirmButtonType: 'primary' })
+          expect.not.objectContaining({ type: expect.any(String) })
         );
         expect(harness.executeCommand).toHaveBeenCalledWith(session, command, '/prune');
         expect(harness.notice).toHaveBeenLastCalledWith(expected, pruned ? 'success' : 'info');

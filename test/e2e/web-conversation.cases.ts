@@ -3183,7 +3183,9 @@ for (const variant of [
     await rollbackButton.click();
     const confirmation = page.locator('.mar-message-box');
     await expect(confirmation).toContainText('永久删除这条用户消息及其后的全部对话记录');
-    await expect(confirmation.locator('[data-mar-icon="warning"]')).toBeVisible();
+    await expect(
+      confirmation.locator('[data-tone="danger"] [data-mar-icon="warning"]')
+    ).toBeVisible();
     await expect(
       confirmation.locator('.mar-ui-dialog__close [data-mar-icon="close"]')
     ).toBeVisible();
@@ -3420,7 +3422,7 @@ for (const outcome of [
         .getByRole('button', { name: '从此消息之前创建会话分支' })
         .click();
     const confirmation = page.locator('.mar-message-box');
-    await expect(confirmation.locator('[data-mar-icon="warning"]')).toBeVisible();
+    await expect(confirmation.locator('[data-mar-icon="info"]')).toBeVisible();
     await expect(
       confirmation.locator('.mar-ui-dialog__close [data-mar-icon="close"]')
     ).toBeVisible();

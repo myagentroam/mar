@@ -108,8 +108,7 @@ async function act(action: 'create' | 'rotate' | 'revoke', id?: string) {
         ),
         t('marAgentModels.keyTitle'),
         {
-          type: 'warning',
-          icon: marIcon('warning'),
+          type: 'danger',
           signal: lifetime.signal,
           submit: async () => {
             if (action === 'rotate') value = await service.rotate(id);

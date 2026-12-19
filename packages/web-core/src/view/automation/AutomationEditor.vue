@@ -557,7 +557,7 @@ async function remove() {
   if (!key || !task || pending.value) return;
   try {
     await MarMessageBox.confirm(msg('deleteConfirm', { name: task.name }), msg('remove'), {
-      type: 'warning',
+      type: 'danger',
       signal: lifetime.signal,
       submit: async () => {
         if (!alive.value || pending.value) throw 'cancel';

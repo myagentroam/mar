@@ -1141,7 +1141,7 @@ async function reloadContent(): Promise<void> {
       await MarMessageBox.confirm(
         translate('filePreviewContext.reloadUnsaved'),
         translate('fileEditor.unsavedTitle'),
-        { icon: marIcon('warning'), type: 'warning' }
+        { type: 'warning' }
       );
     } catch {
       return;

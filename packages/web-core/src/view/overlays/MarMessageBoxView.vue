@@ -46,6 +46,7 @@ provide(
 );
 
 const { doing, run } = useDialogSubmission();
+const danger = computed(() => props.options.type === 'danger');
 const open = ref(true);
 const closing = ref(false);
 const value = ref(props.options.inputValue ?? '');
@@ -69,7 +70,7 @@ onBeforeUnmount(() => {
 function confirmFromPanel(event: KeyboardEvent) {
   if (
     props.variant === 'prompt' ||
-    props.options.confirmButtonType === 'danger' ||
+    danger.value ||
     event.defaultPrevented ||
     event.isComposing ||
     event.repeat
@@ -82,8 +83,7 @@ function confirmFromPanel(event: KeyboardEvent) {
 function show(options: FocusOptions) {
   history.start();
   if (props.variant === 'prompt') input.value?.focus({ preventScroll: true });
-  else if (props.variant === 'confirm' && props.options.confirmButtonType === 'danger')
-    cancelAction.value?.focus(options);
+  else if (props.variant === 'confirm' && danger.value) cancelAction.value?.focus(options);
 }
 
 function settle(action: MarMessageBoxAction) {
@@ -155,8 +155,11 @@ const MessageBody = () => props.message;
     @update:model-value="settle('close')"
   >
     <div :id="`${id}-message`" class="mar-message-box__message" :data-tone="options.type">
-      <component :is="options.icon" v-if="options.icon" class="mar-message-box__icon" />
-      <MarIcon v-else-if="options.type" :name="options.type" class="mar-message-box__icon" />
+      <MarIcon
+        v-if="options.type"
+        :name="options.type === 'danger' ? 'warning' : options.type"
+        class="mar-message-box__icon"
+      />
       <div><MessageBody /></div>
     </div>
     <form
@@ -201,7 +204,7 @@ const MessageBody = () => props.message;
       <MarButton
         :disabled="unknown"
         :loading="doing"
-        :type="options.confirmButtonType ?? 'primary'"
+        :type="danger ? 'danger' : 'primary'"
         :native-type="variant === 'prompt' ? 'submit' : 'button'"
         :form="variant === 'prompt' ? id : undefined"
         @click="variant !== 'prompt' && submit()"
@@ -217,7 +220,7 @@ const MessageBody = () => props.message;
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  color: var(--mar-ui-text-secondary);
+  color: var(--mar-ui-text-primary);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -236,13 +239,16 @@ const MessageBody = () => props.message;
 }
 .mar-message-box__icon {
   flex: none;
-  inline-size: 20px;
-  block-size: 20px;
+  --icon-size: 18px;
+  inline-size: var(--icon-size);
+  block-size: var(--icon-size);
+  margin-block-start: calc((1lh - var(--icon-size)) / 2);
   color: var(--mar-ui-text-secondary);
 }
 [data-tone='warning'] > .mar-message-box__icon {
   color: var(--mar-ui-message-warning-color);
 }
+[data-tone='danger'] > .mar-message-box__icon,
 [data-tone='error'] > .mar-message-box__icon,
 .mar-message-box__error {
   color: var(--mar-ui-message-error-color);

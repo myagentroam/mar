@@ -1,5 +1,4 @@
 import { showMessage } from './message-feedback-service.js';
-import { marIcon } from '@myagentroam/mar-ui/icons';
 import { getCurrentScope, onScopeDispose, ref } from 'vue';
 import { MarMessageBox } from './message-box-service.js';
 import type { ResourceRow } from '../model/resource-management.js';
@@ -128,7 +127,6 @@ export function createResourceHostingService<Row extends ResourceRow>(
         translate('conversationHostingEnablement.enableConfirm'),
         translate('conversationHostingEnablement.enableConfirmTitle'),
         {
-          icon: marIcon('warning'),
           type: 'warning',
           signal: lifetime.signal,
           submit: async () => {
@@ -190,7 +188,6 @@ export function createResourceHostingService<Row extends ResourceRow>(
         translate('conversationHostingEnablement.disableConfirm'),
         translate('conversationHostingEnablement.disableConfirmTitle'),
         {
-          icon: marIcon('warning'),
           type: 'warning',
           signal: lifetime.signal,
           submit: async () => {

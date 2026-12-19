@@ -387,7 +387,10 @@ describe('Public resource operation behavior', () => {
       expect(request.mock.calls.some(([path]) => path.endsWith('/upgrade'))).toBe(false);
       await trigger(button(messages.pushUpgrade2), 'onClick');
       expect(confirmation).toHaveBeenCalledTimes(2);
-      expect(request).toHaveBeenCalledWith('/api/nodes/node-1/upgrade', { method: 'POST' });
+      expect(request).toHaveBeenCalledWith('/api/nodes/node-1/upgrade', {
+        method: 'POST',
+        body: JSON.stringify({ targetVersion: '0.10.40' })
+      });
       expect(button(messages.cancelUpgrade)).toBeDefined();
       expect(button(messages.cancelUpgrade).props['icon']).toBeTruthy();
       expect(button(messages.cancelUpgrade).props['type']).not.toBe('primary');

@@ -333,8 +333,7 @@ async function confirmProviderStatusChange(provider: OAuthProvider): Promise<voi
           }),
       translate('generated.oAuthManagementPage.updateOAuthProviderStatus'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: provider.enabled ? 'warning' : 'info',
         signal: lifetime.signal,
         submit: async () => {
           if (!props.writable) throw 'cancel';
@@ -365,8 +364,7 @@ async function remove(provider: OAuthProvider): Promise<void> {
       translate('generated.oAuthManagementPage.deleteOAuthProvider', { value0: provider.name }),
       translate('generated.oAuthManagementPage.deleteOAuthProvider2'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submit: async () => {
           if (!props.writable) throw 'cancel';

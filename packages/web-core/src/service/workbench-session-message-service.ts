@@ -1,6 +1,5 @@
 import { createUuid } from '../util/uuid.js';
 import type { MessageFeedback } from '../model/message-feedback.js';
-import { marIcon } from '@myagentroam/mar-ui/icons';
 import type { ComposerReference, SessionHistoryPruneResult } from '@myagentroam/protocol';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { getCurrentScope, type ComputedRef, type Ref } from 'vue';
@@ -286,7 +285,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
               : 'generated.workbenchSessionMessageService.clearSession'
           ),
           {
-            ...(pruning ? {} : { icon: marIcon('warning'), type: 'warning' as const }),
+            ...(pruning ? {} : { type: 'danger' as const }),
             confirmButtonText: translate(
               pruning
                 ? 'generated.workbenchSessionMessageService.confirmPruneSession'
@@ -294,8 +293,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
             ),
             cancelButtonText: translate(
               'generated.workbenchSessionMessageService.cancelClearSession'
-            ),
-            confirmButtonType: pruning ? 'primary' : 'danger'
+            )
           }
         );
       } catch {

@@ -62,7 +62,6 @@ import {
 } from '../util/conversation-domain.js';
 import { showMessage } from './message-feedback-service.js';
 import { translate } from './locale-preference-service.js';
-import { marIcon } from '@myagentroam/mar-ui/icons';
 import type {
   ComposerDeliveryIntent,
   ConversationHistoryReadingSnapshot,
@@ -654,10 +653,9 @@ export function createWorkspaceSessionPaneController(
           ),
           translate('generated.workbenchPageController.createSessionBranch'),
           {
-            icon: marIcon('warning'),
             confirmButtonText: translate('generated.workbenchPageController.createBranch'),
             cancelButtonText: translate('generated.workbenchPageController.cancel'),
-            type: 'warning'
+            type: 'info'
           }
         );
         return true;
@@ -671,12 +669,11 @@ export function createWorkspaceSessionPaneController(
           translate('generated.workbenchPageController.rollbackConversationWarning'),
           translate('generated.workbenchPageController.rollbackConversation'),
           {
-            icon: marIcon('warning'),
             confirmButtonText: translate(
               'generated.workbenchPageController.confirmRollbackConversation'
             ),
             cancelButtonText: translate('generated.workbenchPageController.cancel'),
-            type: 'warning'
+            type: 'danger'
           }
         );
         return true;

@@ -152,7 +152,7 @@ async function unbindOAuth(provider: OAuthBinding): Promise<void> {
     await MarMessageBox.confirm(
       translate('generated.settingsContent.unbindFromTheCurrentAccount', { value0: provider.name }),
       translate('generated.settingsContent.unbindOAuth'),
-      { icon: marIcon('warning'), type: 'warning' }
+      { type: 'danger', confirmButtonText: translate('generated.settingsContent.unbind') }
     );
     await props.request(`/api/oauth-bindings/${encodeURIComponent(provider.providerKey)}`, {
       method: 'DELETE'

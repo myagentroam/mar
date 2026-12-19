@@ -212,7 +212,7 @@ async function confirmLogoutSession(session: UserSessionSummary): Promise<void> 
     await MarMessageBox.confirm(
       translate('generated.settingsContent.confirmSignOutSession'),
       translate('generated.settingsContent.signOut'),
-      { icon: marIcon('warning'), type: 'warning' }
+      { type: 'danger', confirmButtonText: translate('generated.settingsContent.signOut') }
     );
   } catch {
     return;
@@ -224,7 +224,7 @@ async function confirmLogout(): Promise<void> {
     await MarMessageBox.confirm(
       translate('generated.settingsContent.confirmSignOut'),
       translate('generated.settingsContent.signOut2'),
-      { icon: marIcon('warning'), type: 'warning' }
+      { type: 'info' }
     );
   } catch {
     return;

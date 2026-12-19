@@ -947,8 +947,7 @@ async function remove(model: ModelSummary) {
       translate('marAgentModels.confirmRemove', { name: model.name }),
       translate('marAgentModels.remove'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submit: async () => {
           result = await managedModels.removeModel(model.id);
@@ -1249,8 +1248,7 @@ async function removeCredential(credential: CodexCredentialSummary): Promise<voi
       translate('marAgentModels.codexConfirmRemove', { name: credential.name }),
       translate('marAgentModels.remove'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submit: async () => {
           if (!beginCredentialAction(credential.id, 'REMOVE')) throw 'cancel';

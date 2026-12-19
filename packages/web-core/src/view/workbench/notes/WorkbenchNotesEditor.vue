@@ -176,8 +176,7 @@ async function command(id: string, action: Command): Promise<void> {
       t('notes.removeConfirmation', { name: label(note.title) }),
       t('notes.remove'),
       {
-        type: 'warning',
-        confirmButtonType: 'danger',
+        type: 'danger',
         confirmButtonText: t('notes.remove'),
         mountTarget: root.value,
         signal: lifetime.signal

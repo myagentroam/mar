@@ -1,5 +1,4 @@
 import type { MessageFeedback } from '../model/message-feedback.js';
-import { marIcon } from '@myagentroam/mar-ui/icons';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { MarMessageBox } from './message-box-service.js';
 import { ref, readonly, type Ref } from 'vue';
@@ -247,8 +246,7 @@ export function createWorkbenchEntityService(options: {
         }),
         translate('generated.workbenchEntityService.deleteSession'),
         {
-          icon: marIcon('warning'),
-          type: 'warning',
+          type: 'danger',
           confirmButtonText: translate('generated.workbenchEntityService.deleteSession2'),
           cancelButtonText: translate('generated.workbenchEntityService.cancel3'),
           submit: async () => {
@@ -284,8 +282,7 @@ export function createWorkbenchEntityService(options: {
           submitError: (error) =>
             translate('generated.workbenchEntityService.unableToDeleteTheSession', {
               value0: options.errorMessage(error)
-            }),
-          confirmButtonType: 'danger'
+            })
         }
       );
       options.notice(translate('generated.workbenchEntityService.sessionDeleted'), 'success');
@@ -303,8 +300,7 @@ export function createWorkbenchEntityService(options: {
         }),
         translate('generated.workbenchEntityService.deleteNode'),
         {
-          icon: marIcon('warning'),
-          type: 'warning',
+          type: 'danger',
           confirmButtonText: translate('generated.workbenchEntityService.deleteNode2'),
           cancelButtonText: translate('generated.workbenchEntityService.cancel4'),
           submit: async () => {
@@ -326,8 +322,7 @@ export function createWorkbenchEntityService(options: {
           submitError: (error) =>
             translate('generated.workbenchEntityService.unableToDeleteTheNode', {
               value0: options.errorMessage(error)
-            }),
-          confirmButtonType: 'danger'
+            })
         }
       );
       options.notice(

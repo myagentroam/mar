@@ -578,11 +578,27 @@ test('Account security shows at most five redacted login sessions', async ({ pag
   await expect(page.getByText(/192\.0\.2\.8/)).toBeVisible();
   await expect(page.locator('.admin-sessions li')).toHaveCSS('display', 'grid');
   await expect(page.getByRole('button', { name: '注销' })).toHaveClass(/mar-ui-button--danger/);
+  await page.getByRole('button', { name: '注销' }).click();
+  const confirmation = page.locator('.mar-message-box');
+  await expect(confirmation.getByRole('button', { name: '取消' })).toBeFocused();
+  await expect(confirmation.getByRole('button', { name: '注销' })).toHaveClass(
+    /mar-ui-button--danger/
+  );
+  await page.keyboard.press('Enter');
+  await expect(confirmation).toHaveCount(0);
+  await expect(page.getByText('当前设备')).toBeVisible();
 
   const updatePassword = page.getByRole('button', { name: '修改密码' });
   await expect(updatePassword).toBeEnabled();
   const logout = page.getByRole('button', { name: '退出登录' });
   await expect(logout).toHaveCSS('min-block-size', '26px');
+  await logout.click();
+  await expect(confirmation.locator('.mar-message-box__message')).toHaveAttribute(
+    'data-tone',
+    'info'
+  );
+  await page.keyboard.press('Escape');
+  await expect(confirmation).toHaveCount(0);
   await expect(page.locator('.admin-sessions')).toHaveCSS('border-bottom-width', '0px');
   await expect(page.locator('.account-actions')).toHaveCSS('border-top-width', '1px');
   await updatePassword.click();

@@ -213,15 +213,13 @@ async function save(key: string): Promise<void> {
           translate('generated.systemConfigurationPage.smtpDisableConfirmation'),
           translate('generated.systemConfigurationPage.smtpDisableTitle'),
           {
-            icon: marIcon('warning'),
-            type: 'warning',
+            type: 'danger',
             submit: async () => {
               if (!smtpDialogOpen.value || smtpEnabled.value || editingKey.value !== key)
                 throw 'cancel';
               service.setDraft(key, '{}');
               if (!(await service.save(key))) throw 'cancel';
             },
-            confirmButtonType: 'danger',
             confirmButtonText: translate('generated.systemConfigurationPage.smtpDisableTitle'),
             cancelButtonText: translate('common.cancel')
           }

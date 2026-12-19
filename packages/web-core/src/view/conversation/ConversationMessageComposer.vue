@@ -12,8 +12,6 @@ import { composerReferenceKey } from '../../util/composer-reference.js';
 import { serializeComposerMessage } from '../../service/composer-skill-token-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 
-import { marIcon } from '@myagentroam/mar-ui/icons';
-
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import ComposerAttachmentList from '../composer/ComposerAttachmentList.vue';
 import ImagePreviewDialogs from './ImagePreviewDialogs.vue';
@@ -692,7 +690,6 @@ async function confirmDroppedAttachments(files: readonly File[]): Promise<boolea
       translate('conversations.confirmDroppedAttachments', { count: files.length }),
       translate('conversations.confirmDroppedAttachmentsTitle'),
       {
-        icon: marIcon('warning'),
         type: 'warning',
         confirmButtonText: translate('conversations.confirmUpload'),
         cancelButtonText: translate('conversations.cancel')

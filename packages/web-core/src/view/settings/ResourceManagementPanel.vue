@@ -531,7 +531,6 @@ async function pushAllUpgrades(): Promise<void> {
       }),
       translate('generated.resourceSharingPage.confirmPushAllUpgrades'),
       {
-        icon: marIcon('warning'),
         signal: lifetime.signal,
         type: 'warning',
         confirmButtonText: translate('generated.resourceSharingPage.pushAllUpgrades'),
@@ -589,7 +588,6 @@ async function pushAllUpgrades(): Promise<void> {
         ),
         translate('generated.resourceSharingPage.pushAllUpgrades'),
         {
-          icon: marIcon('warning'),
           type: 'warning',
           ...(identity && { signal: identity }),
           customClass: 'bulk-upgrade-result',
@@ -626,7 +624,6 @@ async function pushUpgrade(row: Row, source: 'list' | 'details'): Promise<void> 
       }),
       translate('generated.resourceSharingPage.pushNodeUpgrade', { node: row.label }),
       {
-        icon: marIcon('warning'),
         signal: lifetime.signal,
         type: 'warning',
         confirmButtonText: translate('generated.resourceSharingPage.pushUpgrade'),
@@ -864,9 +861,8 @@ async function removeResource(row: Row): Promise<void> {
         ? translate('generated.resourceSharingPage.deleteNode')
         : translate('generated.resourceSharingPage.unregisterWorkspace'),
       {
-        icon: marIcon('warning'),
         signal: lifetime.signal,
-        type: 'warning',
+        type: isNode ? 'danger' : 'warning',
         submit: async () => {
           if (!props.writable) throw 'cancel';
           try {

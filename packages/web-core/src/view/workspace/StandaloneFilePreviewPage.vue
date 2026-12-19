@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
-import { marIcon } from '@myagentroam/mar-ui/icons';
 import { isComposerAttachmentResourcePath } from '@myagentroam/protocol';
 
 import githubMarkdownLightThemeUrl from 'github-markdown-css/github-markdown-light.css?url';
@@ -316,7 +315,7 @@ async function canCloseUnmountedTab(id: number): Promise<boolean> {
     await MarMessageBox.confirm(
       translate('fileEditor.unsavedMessage'),
       translate('fileEditor.unsavedTitle'),
-      { icon: marIcon('warning'), type: 'warning' }
+      { type: 'warning' }
     );
     return true;
   } catch {

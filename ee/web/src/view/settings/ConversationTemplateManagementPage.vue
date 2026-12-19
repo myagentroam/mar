@@ -139,8 +139,7 @@ async function changeGrant(grant?: ConversationTemplateGrant): Promise<void> {
               }
             },
             submitError: (error) => templateError(error, 'conversationTemplates.grantRemoveFailed'),
-            type: 'warning',
-            confirmButtonType: 'danger',
+            type: 'danger',
             confirmButtonText: translate('conversationTemplates.revoke'),
             cancelButtonText: translate('conversationTemplates.cancel')
           }

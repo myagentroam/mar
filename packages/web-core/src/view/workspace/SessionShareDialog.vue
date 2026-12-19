@@ -79,8 +79,7 @@ async function remove(id: string): Promise<void> {
       translate('sessionShare.deleteWarning'),
       translate('sessionShare.delete'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submit: async () => {
           removingId.value = id;

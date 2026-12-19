@@ -114,7 +114,7 @@ function revoke(id: string) {
         msg(items.value?.length === 1 ? 'webhookRevokeLast' : 'webhookRevokeConfirm'),
         msg('webhookRevoke'),
         {
-          type: 'warning',
+          type: 'danger',
           signal,
           submit: async () => {
             await props.client.revokeSecret(key, id);

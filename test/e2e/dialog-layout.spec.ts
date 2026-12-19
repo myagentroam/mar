@@ -328,8 +328,23 @@ test('MessageBox accepts fresh Enter only on a normal panel and respects button 
   await visit(page, 'danger');
   await trigger.click();
   await expect(cancel).toBeFocused();
+  await expect(panel.locator('[data-tone="danger"] .mar-message-box__icon')).toHaveAttribute(
+    'data-mar-icon',
+    'warning'
+  );
+  const confirm = panel.getByRole('button', { name: 'Confirm' });
+  await expect(confirm).toHaveClass(/mar-ui-button--danger/);
   await page.keyboard.press('Enter');
   await expect(page).toHaveTitle('cancelled');
+
+  await trigger.click();
+  await expect(cancel).toBeFocused();
+  await panel.focus();
+  await page.keyboard.press('Enter');
+  await expect(panel).toBeFocused();
+  await confirm.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveTitle('confirmed');
 });
 
 test('Reopening a detail dialog after Escape keeps the focus ring on keyboard controls only', async ({

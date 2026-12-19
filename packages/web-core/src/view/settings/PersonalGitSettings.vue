@@ -246,8 +246,7 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
       t('personalGit.removeConfirm', { name: value.name }),
       t('personalGit.remove'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submit: async (deadline) => {
           removingId.value = value.id;

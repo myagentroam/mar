@@ -858,6 +858,15 @@ test('Touch Context details stay readable without stealing the compact action', 
     await expect(stats).toBeVisible();
     expect((await stats.innerText()).split('\n')).toEqual([usageLine, gcLine]);
     const questionBox = (await prompt.boundingBox())!;
+    const icon = dialog.locator('.mar-message-box__icon');
+    await expect(icon).toHaveAttribute('data-mar-icon', 'info');
+    const bounds = (await icon.boundingBox())!;
+    const line = await prompt.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+    expect(bounds.height).toBe(18);
+    expect(Math.abs(bounds.y + bounds.height / 2 - questionBox.y - line / 2)).toBeLessThan(0.5);
+    expect(await prompt.evaluate((el) => getComputedStyle(el).color)).not.toBe(
+      await stats.evaluate((el) => getComputedStyle(el).color)
+    );
     expect((await stats.boundingBox())!.y).toBeGreaterThan(questionBox.y + questionBox.height);
     await expect(dialog).toHaveAccessibleDescription(`${question} ${usageLine} ${gcLine}`);
     await dialog.locator('.mar-ui-dialog').screenshot({
@@ -896,6 +905,7 @@ test('Desktop Compact confirmation shows the indicator placeholders with no usag
   const indicator = page.locator('.composer-context-button');
   await indicator.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Compact Context', exact: true });
+  await expect(dialog.locator('.mar-message-box__icon')).toHaveAttribute('data-mar-icon', 'info');
   await expect(dialog).toHaveAccessibleDescription(
     'Compact the current conversation’s context? Context Window: 0 / — tokens (0%) GC: 0 · 0 tokens'
   );

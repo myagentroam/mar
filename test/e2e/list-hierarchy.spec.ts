@@ -611,6 +611,11 @@ test('MCP removal keeps its confirmed target and blocks duplicate writes without
     const table = page.locator('.mcp-config-table');
     const remove = table.getByRole('button', { name: 'Delete', exact: true });
     await remove.click();
+    const confirmation = page.locator('.mar-message-box');
+    await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await expect(confirmation.getByRole('button', { name: 'Remove' })).toHaveClass(
+      /mar-ui-button--danger/
+    );
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     expect(removals).toBe(0);
     await remove.click();

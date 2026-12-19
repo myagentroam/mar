@@ -14,7 +14,7 @@ import {
   unmountMobileDialogReturn
 } from '@myagentroam/web-core/MobileDialogReturnService';
 import type { ConnectorInstance } from '@myagentroam/protocol';
-import { MarMessageBox } from '@myagentroam/web-core/MessageBoxService';
+import { confirmGrantRevocation } from '../../service/grant-revocation-service.js';
 import { showMessage } from '@myagentroam/web-core/message-feedback';
 import { errorMessage } from '@myagentroam/web-core/workbench-presentation';
 import {
@@ -184,12 +184,10 @@ async function revoke(grant: Grant): Promise<void> {
   if (!state || !props.writable || state.revokingGrantIds.has(grant.id)) return;
   state.revokingGrantIds.add(grant.id);
   try {
-    await MarMessageBox.confirm(
+    await confirmGrantRevocation(
       translate('generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect'),
       translate('generated.resourceSharingPage.revokeGrant'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
         signal: lifetime.signal,
         submit: async () => {
           if (

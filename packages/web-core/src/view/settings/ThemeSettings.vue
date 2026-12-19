@@ -13,7 +13,7 @@ import { PWA_APPLICATION_SERVICE_KEY } from '../../service/pwa-application-servi
 
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
-import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MarMessageBox } from '../../service/message-box-service.js';
@@ -92,7 +92,6 @@ async function confirmDiscard(): Promise<boolean> {
   if (!unsaved.value) return true;
   try {
     await MarMessageBox.confirm(t('customThemes.discard'), t('customThemes.title'), {
-      icon: marIcon('warning'),
       type: 'warning',
       confirmButtonText: t('customThemes.discardAction'),
       cancelButtonText: t('customThemes.cancel')
@@ -128,7 +127,6 @@ async function reset(): Promise<void> {
   if (!dirty.value) return;
   try {
     await MarMessageBox.confirm(t('customThemes.resetConfirm'), t('customThemes.title'), {
-      icon: marIcon('warning'),
       type: 'warning',
       confirmButtonText: t('customThemes.reset'),
       cancelButtonText: t('customThemes.cancel')
@@ -165,8 +163,7 @@ async function save(): Promise<void> {
 async function remove(item: Pick<CustomTheme, 'id'>): Promise<void> {
   try {
     await MarMessageBox.confirm(t('customThemes.deleteConfirm'), t('customThemes.title'), {
-      icon: marIcon('warning'),
-      type: 'warning',
+      type: 'danger',
       confirmButtonText: t('customThemes.remove'),
       cancelButtonText: t('customThemes.cancel')
     });

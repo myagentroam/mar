@@ -296,6 +296,7 @@ async function remove(model: ImageGenerationModel) {
       translate('marAgentModels.imageGenerationRemoveConfirm', { name: model.name }),
       translate('marAgentModels.remove'),
       {
+        type: 'danger',
         signal: lifetime.signal,
         submit: async () => {
           if (

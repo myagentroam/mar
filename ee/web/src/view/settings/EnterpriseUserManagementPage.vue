@@ -349,7 +349,6 @@ async function resetPassword(user: EnterpriseUser): Promise<void> {
       ),
       translate('generated.organizationUserManagementPage.resetPassword'),
       {
-        icon: marIcon('warning'),
         type: 'warning',
         signal: lifetime.signal,
         submit: async () => {
@@ -413,8 +412,7 @@ async function removeUser(user: EnterpriseUser): Promise<void> {
       ),
       translate('generated.organizationUserManagementPage.deleteUser'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submit: async () => {
           if (!props.writable) throw 'cancel';

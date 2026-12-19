@@ -351,8 +351,7 @@ async function confirmSourceStatusChange(source: SkillSourceCard): Promise<void>
             }),
         translate('generated.skillSourceManagementPage.updateSkillSourceStatus'),
         {
-          icon: marIcon('warning'),
-          type: 'warning',
+          type: source.enabled ? 'warning' : 'info',
           submit: () => service.setSourceEnabled(source.id, !source.enabled, false),
           confirmButtonText: source.enabled
             ? translate('generated.skillSourceManagementPage.disable')
@@ -434,10 +433,8 @@ async function removeSource(source: SkillSourceCard): Promise<void> {
         translate('generated.skillSourceManagementPage.deleteSkillSource', { value0: source.name }),
         translate('generated.skillSourceManagementPage.deleteSkillSource2'),
         {
-          icon: marIcon('warning'),
-          type: 'warning',
+          type: 'danger',
           submit: () => service.removeSource(source.id, false),
-          confirmButtonType: 'danger',
           confirmButtonText: translate('generated.skillSourceManagementPage.delete'),
           cancelButtonText: translate('generated.skillSourceManagementPage.cancel')
         }
@@ -471,10 +468,8 @@ async function removeSkill(id: string, name: string): Promise<void> {
         }),
         translate('generated.skillSourceManagementPage.removeSkill'),
         {
-          icon: marIcon('warning'),
-          type: 'warning',
+          type: 'danger',
           submit: () => service.remove(id, false),
-          confirmButtonType: 'danger',
           confirmButtonText: translate('generated.skillSourceManagementPage.remove'),
           cancelButtonText: translate('generated.skillSourceManagementPage.cancel2')
         }

@@ -1,5 +1,4 @@
 import type { MessageFeedback } from '../model/message-feedback.js';
-import { marIcon } from '@myagentroam/mar-ui/icons';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { MarMessageBox } from './message-box-service.js';
 import { getCurrentScope, h, type ComputedRef, type Ref } from 'vue';
@@ -53,10 +52,9 @@ export function createWorkbenchContextCommandService(
         }),
         translate('generated.workbenchContextCommandService.compactContext'),
         {
-          icon: marIcon('warning'),
           confirmButtonText: translate('generated.workbenchContextCommandService.compact'),
           cancelButtonText: translate('generated.workbenchContextCommandService.cancel'),
-          type: 'warning'
+          type: 'info'
         }
       );
     } catch {

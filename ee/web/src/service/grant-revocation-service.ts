@@ -4,7 +4,7 @@ import { MarMessageBox, type MarMessageBoxOptions } from '@myagentroam/web-core/
 export async function confirmGrantRevocation(
   message: string,
   title: string,
-  options: Omit<MarMessageBoxOptions, 'submit'> & {
+  options: Omit<MarMessageBoxOptions, 'submit' | 'type'> & {
     signal: AbortSignal;
     submit: () => Promise<void>;
   }
@@ -13,6 +13,7 @@ export async function confirmGrantRevocation(
   try {
     await MarMessageBox.confirm(message, title, {
       ...options,
+      type: 'danger',
       submit: async () => {
         if (options.signal.aborted) throw 'cancel';
         pending = options.submit();

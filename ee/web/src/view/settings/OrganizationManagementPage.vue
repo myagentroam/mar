@@ -196,8 +196,7 @@ async function removeOrganization(organization: Organization): Promise<void> {
         ),
         translate('generated.organizationUserManagementPage.deleteOrganization'),
         {
-          icon: marIcon('warning'),
-          type: 'warning',
+          type: 'danger',
           submit: async () => {
             removing.value = organization.id;
             try {
@@ -206,7 +205,6 @@ async function removeOrganization(organization: Organization): Promise<void> {
               removing.value = undefined;
             }
           },
-          confirmButtonType: 'danger',
           confirmButtonText: translate(
             'generated.organizationUserManagementPage.deleteOrganization2'
           ),

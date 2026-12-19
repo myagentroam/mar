@@ -199,7 +199,7 @@ function showMessageBox(): void {
     {
       confirmButtonText: 'Confirm',
       cancelButtonText: 'Cancel',
-      confirmButtonType: kind === 'danger' ? 'danger' : 'primary'
+      ...(kind === 'danger' ? { type: 'danger' as const } : {})
     }
   ).then(
     () => {

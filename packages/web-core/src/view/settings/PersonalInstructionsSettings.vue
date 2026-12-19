@@ -9,7 +9,6 @@ import { showMessage } from '../../service/message-feedback-service.js';
 
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import codexLogo from '../../assets/runner-codex.png';
@@ -209,8 +208,7 @@ async function clear(): Promise<void> {
       translate('personalInstructions.clearConfirmation'),
       translate('personalInstructions.clear'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submit: async (signal) => {
           operation.value = 'clear';

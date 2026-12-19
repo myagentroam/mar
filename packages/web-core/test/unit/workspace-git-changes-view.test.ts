@@ -80,7 +80,6 @@ it.each([
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(syncRepository).not.toHaveBeenCalled();
     const options = confirm.mock.calls[0]![2];
-    expect(options?.confirmButtonType ?? 'primary').toBe('primary');
     expect(options?.type).toBeUndefined();
   } finally {
     confirm.mockRestore();

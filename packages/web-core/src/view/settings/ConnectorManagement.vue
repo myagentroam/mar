@@ -478,8 +478,7 @@ async function remove(instance: ConnectorInstance): Promise<void> {
       translate('marAgentModels.connectorRemoveConfirm'),
       translate('marAgentModels.remove'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submit: async () => {
           if (!props.writable) throw 'cancel';

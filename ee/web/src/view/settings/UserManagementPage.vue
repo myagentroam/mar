@@ -108,7 +108,6 @@ async function confirmReset(user: ManagedUser): Promise<void> {
       }),
       translate('generated.userManagementPage.resetPassword'),
       {
-        icon: marIcon('warning'),
         signal: lifetime.signal,
         submit: async () => {
           const result = await props.request<{ temporaryPassword: string }>(
@@ -139,14 +138,13 @@ async function confirmRemove(user: ManagedUser): Promise<void> {
       }),
       translate('generated.userManagementPage.deleteUser'),
       {
-        icon: marIcon('warning'),
         signal: lifetime.signal,
         submit: async () => {
           await props.request(`/api/management/users/${user.id}`, { method: 'DELETE' });
         },
         confirmButtonText: translate('generated.userManagementPage.deleteUser2'),
         cancelButtonText: translate('generated.userManagementPage.cancel2'),
-        type: 'warning'
+        type: 'danger'
       }
     );
     if (!lifetime.signal.aborted) await load();

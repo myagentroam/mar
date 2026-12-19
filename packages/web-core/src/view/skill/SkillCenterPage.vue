@@ -214,7 +214,6 @@ async function checkEnvironment(): Promise<void> {
         : translate('generated.skillCenterPage.environmentCheckPassed'),
       {
         confirmButtonText: translate('generated.skillCenterPage.oK'),
-        icon: marIcon(issues > 0 ? 'warning' : 'success'),
         type: issues > 0 ? 'warning' : 'success'
       }
     );
@@ -273,7 +272,6 @@ async function install(favorite: (typeof service.favorites.value)[number]): Prom
         }),
         translate('generated.skillCenterPage.overwriteSkill'),
         {
-          icon: marIcon('warning'),
           type: 'warning',
           confirmButtonText: translate('generated.skillCenterPage.continue'),
           cancelButtonText: translate('generated.skillCenterPage.cancel')
@@ -304,7 +302,6 @@ async function install(favorite: (typeof service.favorites.value)[number]): Prom
           translate('generated.skillCenterPage.theTargetContainsGitTrackedFilesOverwritten'),
           translate('generated.skillCenterPage.overwriteTrackedFiles'),
           {
-            icon: marIcon('warning'),
             type: 'warning',
             signal: lifetime.signal,
             submit: () => service.install(favorite.id, nodeId, workspaceId, true),
@@ -380,6 +377,7 @@ async function removeInstalled(name: string) {
   const node = targetNodeId.value;
   const workspace = effectiveWorkspaceId.value;
   await confirmTargetChange(
+    'danger',
     translate('generated.skillCenterPage.deleteFromTheCurrentTargetTheSystem', { value0: name }),
     translate('generated.skillCenterPage.deleteSkill'),
     translate('generated.skillCenterPage.deleteDirectory'),
@@ -393,6 +391,7 @@ async function repairGitExclude() {
   const workspace = effectiveWorkspaceId.value;
   if (workspace === undefined) return;
   await confirmTargetChange(
+    'warning',
     translate('generated.skillCenterPage.repairingTheEnvironmentUpdatesTheWorkspaceS'),
     translate('generated.skillCenterPage.repairSkillEnvironment'),
     translate('generated.skillCenterPage.repair'),
@@ -402,6 +401,7 @@ async function repairGitExclude() {
   );
 }
 async function confirmTargetChange(
+  type: 'warning' | 'danger',
   message: string,
   title: string,
   confirmButtonText: string,
@@ -419,8 +419,7 @@ async function confirmTargetChange(
   try {
     await MarMessageBox.confirm(message, title, {
       signal: lifetime.signal,
-      icon: marIcon('warning'),
-      type: 'warning',
+      type,
       confirmButtonText,
       cancelButtonText,
       submit: async () => {

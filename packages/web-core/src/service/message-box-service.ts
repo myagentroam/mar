@@ -1,10 +1,9 @@
-import { createApp, type Component, type VNode } from 'vue';
+import { createApp, type VNode } from 'vue';
 import MarMessageBoxView from '../view/overlays/MarMessageBoxView.vue';
 
 export interface MarMessageBoxOptions {
-  type?: 'info' | 'success' | 'warning' | 'error';
-  icon?: Component;
-  confirmButtonType?: 'primary' | 'danger';
+  /** Danger describes an action, not a failed result. Omit the tone for ordinary confirmations. */
+  type?: 'info' | 'success' | 'warning' | 'danger' | 'error';
   confirmButtonText?: string;
   cancelButtonText?: string;
   customClass?: string;

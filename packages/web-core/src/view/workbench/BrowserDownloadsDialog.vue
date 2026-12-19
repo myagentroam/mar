@@ -115,6 +115,7 @@ async function change(item: BrowserDownloadInfo, action: 'cancel' | 'delete'): P
         t('browser.downloadDeleteConfirm', { name: item.name }),
         t('browser.downloadDelete'),
         {
+          type: 'danger',
           signal: lifetime.signal,
           submit: async () => {
             if (status.value !== 'ready') throw 'cancel';
@@ -127,7 +128,6 @@ async function change(item: BrowserDownloadInfo, action: 'cancel' | 'delete'): P
             }
           },
           submitError: () => t('browser.downloadDeleteFailed'),
-          confirmButtonType: 'danger',
           confirmButtonText: t('browser.delete'),
           cancelButtonText: t('browser.cancel')
         }

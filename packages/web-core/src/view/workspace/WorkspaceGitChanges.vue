@@ -411,9 +411,8 @@ async function deleteFolderUntracked(
       action,
       {
         confirmButtonText: translate('generated.workspaceInspector.delete2'),
-        confirmButtonType: 'danger',
         cancelButtonText: translate('generated.workspaceInspector.cancel3'),
-        type: 'warning'
+        type: 'danger'
       }
     );
   } catch {
@@ -482,9 +481,8 @@ async function restoreToHead(
       action,
       {
         confirmButtonText: action,
-        confirmButtonType: 'danger',
         cancelButtonText: translate('generated.workspaceInspector.cancel3'),
-        type: 'warning'
+        type: 'danger'
       }
     );
   } catch {
@@ -555,9 +553,8 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
       translate('generated.workspaceInspector.deleteUntrackedFile'),
       {
         confirmButtonText: translate('generated.workspaceInspector.delete2'),
-        confirmButtonType: 'danger',
         cancelButtonText: translate('generated.workspaceInspector.cancel3'),
-        type: 'warning'
+        type: 'danger'
       }
     );
   } catch {

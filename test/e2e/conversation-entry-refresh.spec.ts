@@ -138,6 +138,10 @@ for (const [width, theme, createColor] of [
       await expect(action.locator('[data-mar-icon="' + icon + '"]')).toBeVisible({ timeout: 2500 });
       await action.click();
       await expect(page.locator('.mar-message-box')).not.toContainText(/memory/i);
+      await expect(page.locator('.mar-message-box__message')).toHaveAttribute(
+        'data-tone',
+        'warning'
+      );
       await expect(
         page.getByText(
           label.startsWith('Set') ? 'run commands and transfer files' : 'delegated work continues',

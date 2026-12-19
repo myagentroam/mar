@@ -1067,8 +1067,7 @@ async function deleteProject(project: ConversationProject): Promise<void> {
       translate('conversations.deleteProjectConfirmation', { name: project.name }),
       translate('conversations.deleteProjectTitle'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         confirmButtonText: translate('conversations.deleteProject'),
         cancelButtonText: translate('conversations.cancel')
       }
@@ -1148,8 +1147,7 @@ async function deleteConversation(conversation: Conversation): Promise<void> {
       }),
       translate('conversations.deleteTitle'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         confirmButtonText: translate('conversations.delete'),
         cancelButtonText: translate('conversations.cancel')
       }
@@ -1314,7 +1312,7 @@ async function changeHistory(
       ),
       translate(fork ? 'conversations.forkTitle' : 'conversations.rollbackTitle'),
       {
-        ...(fork ? {} : { icon: marIcon('warning'), type: 'warning' as const }),
+        type: fork ? 'info' : 'danger',
         confirmButtonText: translate(fork ? 'conversations.fork' : 'conversations.rollback'),
         cancelButtonText: translate('common.cancel')
       }
@@ -1467,9 +1465,7 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
         : translate('conversations.fileDeleteConfirmation', { name }),
       translate(folder ? 'conversations.folderDeleteTitle' : 'conversations.fileDeleteTitle'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
-        confirmButtonType: 'danger',
+        type: 'danger',
         confirmButtonText: translate(
           folder ? 'conversations.folderDelete' : 'conversations.fileDelete'
         ),

@@ -139,8 +139,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
       translate('quickPrompts.removeConfirmation', { value0: `#${prompt.phrase}` }),
       translate('quickPrompts.remove'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: owner.signal,
         submit: async (deadline) => {
           removingId.value = prompt.id;

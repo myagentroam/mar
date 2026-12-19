@@ -229,8 +229,7 @@ async function onFileTreeAction(
         : translate('generated.workspaceInspector.deleteFile', { value0: node.name }),
       translate('generated.workspaceInspector.confirmDeletion'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submit: async () => {
           if (!current()) throw 'cancel';

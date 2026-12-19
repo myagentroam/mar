@@ -253,8 +253,7 @@ async function executeCleanup(): Promise<void> {
           error instanceof Error
             ? errorMessage(error)
             : translate('conversationHostingMaintenance.executeFailed'),
-        icon: marIcon('warning'),
-        type: 'warning',
+        type: 'danger',
         confirmButtonText: translate('conversationHostingMaintenance.execute'),
         cancelButtonText: translate('conversationHostingMaintenance.cancel')
       }

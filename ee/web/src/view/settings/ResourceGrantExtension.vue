@@ -143,9 +143,7 @@ async function writeGrant(row: EnterpriseResourceRow, target: Omit<Grant, 'id'>,
         translate('generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect'),
         translate('generated.resourceSharingPage.revokeGrant'),
         {
-          icon: marIcon('warning'),
           signal,
-          type: 'warning',
           confirmButtonText: translate('generated.resourceSharingPage.revoke'),
           cancelButtonText: translate('generated.resourceSharingPage.cancel3'),
           submit: async () => {

@@ -229,8 +229,6 @@ async function removeGrant(dialog: GrantOpening, grant: Grant): Promise<void> {
       translate('marAgentModels.confirmRevoke'),
       translate('marAgentModels.revoke'),
       {
-        icon: marIcon('warning'),
-        type: 'warning',
         confirmButtonText: translate('marAgentModels.revoke'),
         signal: dialog.signal,
         submit: async () => {

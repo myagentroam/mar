@@ -1,5 +1,4 @@
 import type { MessageFeedback } from '../model/message-feedback.js';
-import { marIcon } from '@myagentroam/mar-ui/icons';
 import type {
   WorkspaceTarget,
   NodeSummary,
@@ -421,7 +420,6 @@ export function createWorkbenchWorkspaceTreeController(
         ),
         translate('generated.workbenchWorkspaceTreeController.unregisterWorkspace'),
         {
-          icon: marIcon('warning'),
           submit: async () => {
             if (!workspace.manageable) throw 'cancel';
             loading.value = true;

@@ -301,8 +301,7 @@ async function confirmSourceStatusChange(source: Source): Promise<void> {
             }),
         translate('generated.mcpSourceManagementPage.updateMCPSourceStatus'),
         {
-          icon: marIcon('warning'),
-          type: 'warning',
+          type: source.enabled ? 'warning' : 'info',
           submit: async () => {
             await props.request(`/api/mcp-sources/${encodeURIComponent(source.id)}`, {
               method: 'PATCH',
@@ -330,14 +329,12 @@ async function removeSource(source: Source): Promise<void> {
         translate('generated.mcpSourceManagementPage.deleteMCPSource', { value0: source.name }),
         translate('generated.mcpSourceManagementPage.deleteMCPSource2'),
         {
-          icon: marIcon('warning'),
-          type: 'warning',
+          type: 'danger',
           submit: async () => {
             await props.request(`/api/mcp-sources/${encodeURIComponent(source.id)}`, {
               method: 'DELETE'
             });
           },
-          confirmButtonType: 'danger',
           confirmButtonText: translate('generated.mcpSourceManagementPage.delete'),
           cancelButtonText: translate('generated.mcpSourceManagementPage.cancel')
         }
@@ -477,14 +474,12 @@ async function removeCatalog(entry: CatalogEntry): Promise<void> {
         }),
         translate('generated.mcpSourceManagementPage.removeCatalogEntry'),
         {
-          icon: marIcon('warning'),
-          type: 'warning',
+          type: 'danger',
           submit: async () => {
             await props.request(`/api/mcp-catalog/${encodeURIComponent(entry.id)}`, {
               method: 'DELETE'
             });
           },
-          confirmButtonType: 'danger',
           confirmButtonText: translate('generated.mcpSourceManagementPage.remove'),
           cancelButtonText: translate('generated.mcpSourceManagementPage.cancel2')
         }

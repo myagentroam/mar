@@ -816,8 +816,7 @@ function templateError(error: unknown, fallbackKey: string): string {
 
 function confirmationOptions(actionKey: string, type: 'warning' | 'danger' = 'warning') {
   return {
-    type: type === 'danger' ? ('error' as const) : ('warning' as const),
-    confirmButtonType: type === 'danger' ? ('danger' as const) : ('primary' as const),
+    type,
     confirmButtonText: translate(actionKey),
     cancelButtonText: translate('conversationTemplates.cancel')
   };

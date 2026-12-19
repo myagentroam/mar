@@ -336,11 +336,9 @@ async function remove(secret: Secret): Promise<void> {
           }
         },
         submitError: message,
-        confirmButtonType: 'danger',
-        icon: marIcon('warning'),
         confirmButtonText: translate('generated.environmentSecretManager.deleteSecret2'),
         cancelButtonText: translate('generated.environmentSecretManager.cancel'),
-        type: 'warning'
+        type: 'danger'
       }
     );
   } catch {

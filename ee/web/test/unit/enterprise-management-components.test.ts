@@ -441,7 +441,7 @@ describe('Enterprise management components', () => {
       })
     );
     try {
-      const enable = button(enableView, 'Enable hosted conversations');
+      const enable = button(enableView, 'Enable conversation hosting');
       expect(enable.props['type']).toBe('primary');
       expect(await renderToString(createSSRApp(enable.props['icon'] as Component))).toContain(
         'data-mar-icon="success"'
@@ -478,7 +478,7 @@ describe('Enterprise management components', () => {
       })
     );
     try {
-      const disable = button(disableView, 'Disable hosted conversations');
+      const disable = button(disableView, 'Disable conversation hosting');
       expect(disable.props['type']).toBe('warning');
       expect(await renderToString(createSSRApp(disable.props['icon'] as Component))).toContain(
         'data-mar-icon="error"'
@@ -597,6 +597,7 @@ describe('Enterprise management components', () => {
         expect(button(view, 'Grant').props.disabled).toBe(false);
         const removing = trigger(button(view, 'Revoke'), 'onClick');
         await flushComponent();
+        expect(vi.mocked(MarMessageBox.confirm).mock.lastCall?.[2]?.type).toBe('danger');
         expect(request).toHaveBeenLastCalledWith('/api/resource-grants/created', {
           method: 'DELETE'
         });
@@ -718,6 +719,7 @@ describe('Enterprise management components', () => {
       await flushComponent();
       expect(reads).toHaveBeenCalledTimes(2);
       await trigger(button(view, 'Revoke'), 'onClick');
+      expect(vi.mocked(MarMessageBox.confirm).mock.lastCall?.[2]?.type).toBe('danger');
       expect(request).toHaveBeenCalledWith('/api/resource-grants/connector-grant', {
         method: 'DELETE'
       });

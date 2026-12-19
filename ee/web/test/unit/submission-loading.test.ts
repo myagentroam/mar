@@ -43,7 +43,10 @@ beforeEach(() => {
     history: { replaceState() {} },
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   });
-  vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm' as never);
+  vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_message, _title, options) => {
+    await options?.submit?.(new AbortController().signal);
+    return 'confirm' as const;
+  });
 });
 afterEach(() => {
   i18n.global.locale.value = originalLocale;
@@ -113,7 +116,7 @@ describe('submission and authoritative reread loading', () => {
       expect(button(view, 'Cancel').props.disabled).toBe(true);
       expect(view.findAll('MarForm')[0]!.props.disabled).toBe(true);
       expect(table().props['aria-busy']).toBe(false);
-      expect(view.findAll('MarDialog')[0]!.props['close-locked']).toBe(true);
+      expect(view.findAll('MarDialog')[0]!.props.doing).toBe(true);
       await clickPending(view, 'Save');
       expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
       if (outcome === 'failure') {
@@ -122,7 +125,7 @@ describe('submission and authoritative reread loading', () => {
         await flushComponent();
         expect(button(view, 'Save').props.loading).toBe(false);
         expect(view.findAll('MarForm')[0]!.props.disabled).toBe(false);
-        expect(view.findAll('MarDialog')[0]!.props['close-locked']).toBe(false);
+        expect(view.findAll('MarDialog')[0]!.props.doing).toBe(false);
         expect(request).toHaveBeenCalledTimes(2);
       } else {
         write.resolve({});
@@ -188,7 +191,7 @@ describe('submission and authoritative reread loading', () => {
         else {
           expect(confirm).toHaveBeenCalledOnce();
           expect(confirm.mock.lastCall?.[2]).toMatchObject({
-            confirmButtonType: 'danger',
+            type: 'danger',
             signal: { aborted: true }
           });
         }
