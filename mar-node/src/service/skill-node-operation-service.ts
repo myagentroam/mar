@@ -63,12 +63,13 @@ export class SkillNodeOperationService {
     const name = text(input['name'], 'SKILL_NAME_CONFLICT');
     const ticket = text(input['artifactTicket'], 'SKILL_INSTALL_FAILED');
     const metadata = skillInstallMetadataSchema.parse(input['metadata']);
+    const confirmTracked = input['confirmTracked'] === true;
     const workspace = target === 'WORKSPACE' ? this.workspacePath(input['workspaceId']) : undefined;
     if (workspace === undefined) await this.installer.recoverNodeHome(homedir());
     else await this.installer.recoverWorkspace(workspace);
     if (
       workspace !== undefined &&
-      input['confirmTracked'] !== true &&
+      !confirmTracked &&
       (await workspaceSkillTracked(workspace, name))
     )
       throw new Error('WORKSPACE_SKILL_TRACKED_CONFIRM_REQUIRED');
@@ -87,6 +88,7 @@ export class SkillNodeOperationService {
           name,
           ticket,
           metadata,
+          confirmTracked,
           ...(workspace === undefined ? {} : { workspace })
         });
         terminal = { status: 'SUCCEEDED' };
@@ -124,6 +126,7 @@ export class SkillNodeOperationService {
     target: 'NODE' | 'WORKSPACE';
     name: string;
     ticket: string;
+    confirmTracked: boolean;
     metadata: Parameters<SkillInstallService['installNodeHome']>[3];
     workspace?: string;
   }): Promise<void> {
@@ -138,7 +141,7 @@ export class SkillNodeOperationService {
           bundle,
           input.metadata,
           {
-            confirmTracked: true,
+            confirmTracked: input.confirmTracked,
             includeParentRepository:
               this.database().getWorkspaceByPath(input.workspace!)?.includeParentRepository ?? true
           }
