@@ -14,8 +14,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/markdown-preview/src/util/markdown-math.ts
 // @test-covers packages/markdown-preview/src/interactive/preview.css
 // @test-covers packages/markdown-preview/src/interactive/preview-runtime.ts
-
-// @test-covers packages/markdown-preview/src/interactive/ui4a-visuals.tsx
+// @test-covers packages/markdown-preview/src/interactive/chart-theme.ts
 // @test-covers packages/markdown-preview/scripts/preview-runtime.ts
 
 declare const window: Window & {
@@ -475,7 +474,7 @@ test('React previews accept a render entry and keep module bindings local', asyn
       streaming
     ] as const);
   const source = [
-    '~~~ui4a/tsx',
+    '~~~ui/tsx',
     'function GymCompare({ start, label }: { start: number; label?: string }) {',
     '  const [visits, setVisits] = React.useState(start);',
     '  return <button onClick={() => setVisits(visits + 1)}>{label}{visits}</button>;',
@@ -499,7 +498,7 @@ test('React previews accept a render entry and keep module bindings local', asyn
       'export default function App() { return <p>Default entry</p>; }',
       '~~~',
       '',
-      '~~~ui4a/tsx',
+      '~~~ui/tsx',
       'const React = { label: "Local binding" };',
       'const render = () => <p>{React.label}</p>;',
       'export default render;',
@@ -524,7 +523,7 @@ test('React preview forms handle Enter locally without navigating the host', asy
   await page.evaluate(() =>
     window.updateLiveInteractiveFixture(
       [
-        '~~~ui4a/tsx',
+        '~~~ui/tsx',
         'export default function App() {',
         '  const [count, setCount] = React.useState(0);',
         '  return <><form onSubmit={event => {',
@@ -645,7 +644,7 @@ test('Markdown appends and theme changes do not rerender a closed React preview'
   const renderCount = () =>
     page.evaluate(() => performance.getEntriesByName('preview-render').length);
   const fence =
-    '~~~ui4a/tsx\nexport default function App() { performance.mark("preview-render"); return <p>Ready</p>; }\n~~~';
+    '~~~ui/tsx\nexport default function App() { performance.mark("preview-render"); return <p>Ready</p>; }\n~~~';
   const update = (text: string) =>
     page.evaluate((value) => window.updateLiveInteractiveFixture(value, true), text);
   await update(fence);
@@ -689,13 +688,14 @@ test('React streams the last renderable prefix and keeps state through the final
   await expect(reply.locator('.markdown-interactive')).toHaveCount(0);
 });
 
-test('React aliases execute only in the intended preview; failures and legacy charts stay copyable', async ({
+test('Only ui/tsx executes in replies; failures and unsupported fences stay copyable', async ({
   page
 }) => {
   await page.goto(`${fixture.url}${entry}?react-invalid`);
   const reply = page.locator('#rich');
-  await expect(reply.locator('pre:visible')).toHaveCount(6, { timeout: 15_000 });
-  await expect(reply.getByRole('button', { name: 'Copy code' })).toHaveCount(7);
+  await expect(reply.locator('pre:visible')).toHaveCount(7, { timeout: 15_000 });
+  await expect(reply.getByRole('button', { name: 'Copy code' })).toHaveCount(8);
+  await expect(reply.locator('pre').filter({ hasText: 'Unsupported fence' })).toBeVisible();
   const view = reply.locator('.markdown-interactive');
   await expect(view.locator('output')).toHaveText('0');
   await view.getByRole('button').click();
@@ -830,7 +830,7 @@ test('A React render error after interaction restores only that fence’s source
   await expect(other.locator('output')).toHaveText('1');
 });
 
-test('React previews render UI4A chart and math, share the page, and fit on a narrow screen', async ({
+test('React previews render Recharts chart and math, share the page, and fit on a narrow screen', async ({
   page
 }, info) => {
   await page.setViewportSize({ width: 390, height: 820 });
@@ -852,7 +852,7 @@ test('React previews render UI4A chart and math, share the page, and fit on a na
   expect(await inner.evaluate((node) => node.getBoundingClientRect().width)).toBeLessThanOrEqual(
     390
   );
-  await inner.screenshot({ path: info.outputPath('ui4a-chart.png') });
+  await inner.screenshot({ path: info.outputPath('react-chart.png') });
 });
 
 test('React chart defaults follow the theme without overriding authored styles', async ({
@@ -916,7 +916,7 @@ test('React chart defaults follow the theme without overriding authored styles',
         width: Math.floor(box.width),
         height: Math.floor(box.height)
       },
-      path: info.outputPath(`ui4a-colors-${theme}.png`)
+      path: info.outputPath(`react-colors-${theme}.png`)
     });
     const sharp = createRequire(new URL('../../mar-node/package.json', import.meta.url))('sharp');
     const pixel = await sharp(image)
@@ -934,19 +934,21 @@ test('React chart defaults follow the theme without overriding authored styles',
   }
 });
 
-test('UI4A distinguishes unstyled series and pie slices across theme changes', async ({ page }) => {
+test('Recharts distinguishes unstyled series and pie slices across theme changes', async ({
+  page
+}) => {
   await page.goto(`${fixture.url}${entry}?live-interactive&chart-style`);
   await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
   await page.evaluate(() =>
     window.updateLiveInteractiveFixture(
       [
-        '~~~ui4a/tsx',
-        'import {ChartContainer, BarChart, Bar, PieChart, Pie, Legend, ComposedChart, Area, Line} from "$ui4a/ui/charts";',
+        '~~~ui/tsx',
+        'import {ResponsiveContainer, BarChart, Bar, PieChart, Pie, Legend, ComposedChart, Area, Line} from "recharts";',
         'const data = [{a: 40, b: 60}, {a: 60, b: 40}];',
         'export default function App(){ return <>',
-        '<ChartContainer><BarChart data={data}><Legend/><Bar dataKey="a"/><Bar dataKey="b"/></BarChart></ChartContainer>',
-        '<ChartContainer><PieChart><Pie data={data} dataKey="a"/></PieChart></ChartContainer>',
-        '<ChartContainer><ComposedChart data={data}><Area dataKey="a"/><Line dataKey="b"/></ComposedChart></ChartContainer>',
+        '<ResponsiveContainer width="100%" height={240}><BarChart data={data}><Legend/><Bar dataKey="a"/><Bar dataKey="b"/></BarChart></ResponsiveContainer>',
+        '<ResponsiveContainer width="100%" height={240}><PieChart><Pie data={data} dataKey="a"/></PieChart></ResponsiveContainer>',
+        '<ResponsiveContainer width="100%" height={240}><ComposedChart data={data}><Area dataKey="a"/><Line dataKey="b"/></ComposedChart></ResponsiveContainer>',
         '</> }',
         '~~~'
       ].join('\n'),
@@ -980,11 +982,49 @@ test('UI4A distinguishes unstyled series and pie slices across theme changes', a
   await expect(line).toHaveCSS('stroke', 'rgb(175, 117, 208)');
 });
 
+test('Recharts and native SVG share all six host series without remounting', async ({
+  page
+}, info) => {
+  await page.goto(`${fixture.url}${entry}?live-interactive&chart-style`);
+  await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+  await page.evaluate(() =>
+    window.updateLiveInteractiveFixture(
+      [
+        '~~~ui/tsx',
+        'import { ResponsiveContainer,BarChart,Bar,XAxis,Legend } from "recharts";',
+        'const data=[{x:"Sales",A:7,B:5,C:4,D:6,E:3,F:8}];',
+        'export default function Example(){return <><input aria-label="Notes"/><ResponsiveContainer width="100%" height={240}><BarChart data={data}><XAxis dataKey="x"/><Legend/>{["A","B","C","D","E","F"].map(k=><Bar key={k} dataKey={k} isAnimationActive={false}/>)}</BarChart></ResponsiveContainer>',
+        '<svg width="180" height="20" aria-label="Palette">{[1,2,3,4,5,6].map(i=><rect key={i} x={30*(i-1)} width={24} height={20} fill={"var(--series-"+i+")"}/>)}</svg></>}',
+        '~~~'
+      ].join('\n'),
+      false
+    )
+  );
+  const preview = page.locator('#rich .markdown-interactive');
+  const bars = preview.locator('.recharts-bar-rectangle path');
+  await expect(bars).toHaveCount(6);
+  await preview.getByRole('textbox').fill('Retain');
+  for (const theme of ['daylight', 'dark']) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    const expected = await preview
+      .locator('[aria-label="Palette"] rect')
+      .evaluateAll((nodes) => nodes.map((n) => getComputedStyle(n).fill));
+    expect(new Set(expected).size).toBe(6);
+    await expect
+      .poll(() => bars.evaluateAll((nodes) => nodes.map((n) => getComputedStyle(n).fill)))
+      .toEqual(expected);
+    await expect(preview.getByRole('textbox')).toHaveValue('Retain');
+    await preview.screenshot({ path: info.outputPath(`series-${theme}.png`) });
+  }
+});
+
 test('Read-only or disabled interactive previews keep React as source', async ({ page }) => {
   for (const policy of ['read-only-react', 'disable-react']) {
     await page.goto(`${fixture.url}${entry}?react-chart&${policy}`);
     const reply = page.locator('#rich');
-    await expect(reply.locator('pre')).toContainText('ChartContainer');
+    await expect(reply.locator('pre')).toContainText('ResponsiveContainer');
     await expect(reply.locator('pre')).toBeVisible();
     await expect(reply.locator('.markdown-interactive')).toHaveCount(0);
     await expect(reply.getByRole('button', { name: 'Open preview in new tab' })).toHaveCount(0);
@@ -1067,7 +1107,7 @@ test('React previews share dependencies but isolate styles, module state and cle
   const update = (text: string) =>
     page.evaluate((value) => window.updateLiveInteractiveFixture(value, true), text);
   const fence = [
-    '~~~ui4a/tsx',
+    '~~~ui/tsx',
     'import { useEffect, useState } from "react";',
     'let value = 0;',
     'export default function Counter() {',
@@ -1180,13 +1220,13 @@ test('Mermaid theme roles and readable legacy fills survive theme changes', asyn
   await expect(label('Skip')).toHaveCSS('fill', 'rgb(0, 0, 0)');
 });
 
-test('UI4A theme colors follow the host without resetting controls', async ({ page }) => {
+test('Native SVG theme colors follow the host without resetting controls', async ({ page }) => {
   await page.goto(`${fixture.url}${entry}?live-interactive&chart-style`);
   await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
   await page.evaluate(() =>
     window.updateLiveInteractiveFixture(
       [
-        '~~~ui4a/tsx',
+        '~~~ui/tsx',
         'export default function Demo(){return <><input aria-label="State"/>',
         '<svg><rect width="80" height="40" fill="var(--success-bg)" stroke="var(--success-border)"/><text fill="var(--success)">OK</text></svg></>}',
         '~~~'

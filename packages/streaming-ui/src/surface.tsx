@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from 'react';
+import { Component, type ReactElement, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Revision, type Frame } from './module.js';
@@ -21,7 +21,11 @@ class Boundary extends Component<
 
 /** A synchronous root commit is the publication point, not completion of import.
  * Interaction errors occur outside that commit and belong to the visible tree. */
-export function createSurface(container: HTMLElement, interactionFailed: () => void) {
+export function createSurface(
+  container: HTMLElement,
+  interactionFailed: () => void,
+  wrap?: (element: ReactElement) => ReactElement
+) {
   const root = createRoot(container, { onCaughtError: () => {} });
   let generation = 0;
   function commit(frame: Frame) {
@@ -35,7 +39,9 @@ export function createSurface(container: HTMLElement, interactionFailed: () => v
     flushSync(() =>
       root.render(
         <Boundary key={generation} onError={onError}>
-          <Revision.Provider value={frame.view}>{frame.element}</Revision.Provider>
+          <Revision.Provider value={frame.view}>
+            {wrap ? wrap(frame.element) : frame.element}
+          </Revision.Provider>
         </Boundary>
       )
     );

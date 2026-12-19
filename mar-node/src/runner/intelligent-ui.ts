@@ -40,18 +40,15 @@ Only \`math\` fences render LaTeX. Write simple inline expressions
 as plain text.
 
 For interactive previews:
-- Start with exactly \`\`\`ui4a/tsx on its own line.
+- Start with exactly \`\`\`ui/tsx on its own line.
   Plain \`tsx\` and \`jsx\` fences display source code.
 - Import what you use and default-export a self-contained
   React component. The preview mounts it.
-- Native HTML/SVG, \`react\`, \`recharts\`, \`$ui4a/ui\` and
-  \`$ui4a/ui/charts\` are available. Prefer themed chart components
-  from \`$ui4a/ui/charts\`.
-- Keep state local and styling minimal. Inherit fonts and colors.
-  Use currentColor for SVG text or CSS variables like var(--fg),
-  --muted, --surface, --surface-2, --border and --accent.
-  Pair --success, --warning or --danger with its -bg and -border.
-  Use var(--series-1) through var(--series-6) for data series.
+- Use standard HTML, CSS, SVG and React. Prefer native HTML controls.
+  Keep state local. Import from \`react\`, \`recharts\` for charts or \`lucide-react\`
+  for icons. Give responsive charts a definite height.
+- Theme defaults are provided. For custom styles, use currentColor,
+  --fg, --muted, --surface, --border, --accent or --series-1 to --series-6.
 
 Distinguish facts from assumptions. Keep explanations and
 calculations consistent as inputs change.

@@ -372,7 +372,7 @@ const previewReply = [
   '流程、计算公式和每日完成量如下。',
   '```mermaid\nflowchart LR\n  A[接收任务] --> B[核对结果]\n```',
   '```math\nE = \\frac{3 + 5}{2} = 4\n```',
-  '```ui4a/tsx\nexport default function App() { return ('
+  '```ui/tsx\nexport default function App() { return ('
 ].join('\n\n');
 
 const standaloneFenceFixture = new URL(location.href).searchParams.has('standalone-fences');
@@ -590,7 +590,7 @@ if (markdownBlocksFixture) {
                   ...(new URL(location.href).searchParams.has('chart-theme')
                     ? [
                         '',
-                        '```ui4a/tsx',
+                        '```ui/tsx',
                         'export default function App() { return <output>count</output>; }',
                         '```'
                       ]

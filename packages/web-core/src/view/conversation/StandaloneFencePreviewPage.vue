@@ -31,7 +31,7 @@ function fenceContent(source: string, kind: 'mermaid' | 'interactive'): string {
   let length = 3;
   for (const run of source.matchAll(/~{3,}/gu)) length = Math.max(length, run[0].length + 1);
   const marker = '~'.repeat(length);
-  return `${marker}${kind === 'mermaid' ? kind : 'ui4a/tsx'}\n${source}${source.endsWith('\n') ? '' : '\n'}${marker}`;
+  return `${marker}${kind === 'mermaid' ? kind : 'ui/tsx'}\n${source}${source.endsWith('\n') ? '' : '\n'}${marker}`;
 }
 </script>
 

@@ -82,7 +82,7 @@ const playIconSvg = marIconSvg('play');
 const imageIconSvg = marIconSvg('image');
 
 const defaultFenceRenderer = renderer.renderer.rules.fence ?? (() => '');
-const interactiveFence = /^(?:ui(?:4a)?\/tsx)(?:\s|$)/iu;
+const interactiveFence = /^ui\/tsx(?:\s|$)/iu;
 renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
   const token = tokens[index]!;
   const info = renderer.utils.unescapeAll(token.info).trim();

@@ -249,3 +249,17 @@ test('helpers cannot mutate bindings captured by a split view', () => {
     assert.ok(compile(src, true)?.identity, write);
   }
 });
+
+test('host preloading sees static value imports, not types or quoted examples', () => {
+  const source = `import type {Item} from 'types';import { type Props } from 'other-types';
+    import {Unused} from 'unused';import {InputProps} from 'implicit-types';
+    import {Search as Find} from 'icons';import 'side-effect';
+    export default function App(props:InputProps){return <p title="import a from 'example'"><Find/></p>}`;
+  assert.deepEqual(compile(source, true)?.imports, ['icons', 'side-effect']);
+});
+
+test('host preloading distinguishes static re-exports from type-only exports', () => {
+  const source = `export type {Props} from 'types';export { type Row } from 'rows';
+    export * from 'values';export { Search as default } from 'icons';`;
+  assert.deepEqual(compile(source, true)?.imports, ['values', 'icons']);
+});

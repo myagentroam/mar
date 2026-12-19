@@ -115,38 +115,37 @@
       ].join('\n');
       const reactStart = [
         'import { useState } from "react";',
-        'import { Button } from "$ui4a/ui";',
         'export default function Counter() {',
         '  const [count, setCount] = useState(0);',
-        '  return (<section><Button onClick={() => setCount(count + 1)}>Increment</Button><output>{count}</output>'
+        '  return (<section><button onClick={() => setCount(count + 1)}>Increment</button><output>{count}</output>'
       ].join('\n');
-      const reactShell = (source, close = true, name = 'ui4a/tsx') =>
+      const reactShell = (source, close = true, name = 'ui/tsx') =>
         ['Before the preview', '```' + name, source, ...(close ? ['```'] : [])].join('\n');
       const reactFinal = reactStart + '<p>{"Stream complete"}</p></section>); }';
       const reactBeforeHelper =
         reactStart + '<p>{(console.info("Streaming render error"), previewLabel())}</p>';
       const chart = [
         'import { useState } from "react";',
-        'import { Badge, Button, Card } from "$ui4a/ui";',
-        'import { ChartContainer, BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip } from "$ui4a/ui/charts";',
-        'import { MathBlock } from "$ui4a/ui/katex";',
+        'import { ResponsiveContainer, BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip } from "recharts";',
+        'import katex from "katex";',
         'export default function App() {',
         ' const [v, setV] = useState(2);',
         ...(chartStyle
           ? [
-              ' return <><Card aria-label="Chart options"><Badge>Estimate</Badge><h2>Review cost</h2><Button onClick={() => setV(2)}>Reset</Button></Card>',
-              ' <ChartContainer height={190}><BarChart data={[{name:"Draft", y:v * 5, other:6}, {name:"Review", y:12, other:8}]}><CartesianGrid/><XAxis dataKey="name"/><YAxis/><Tooltip/><Bar dataKey="y" name="Current"/><Bar dataKey="other" name="Previous" fill="#a06047" radius={0}/></BarChart></ChartContainer></>;'
+              ' return <><section style={{borderRadius:"var(--mar-radius-surface)"}} aria-label="Chart options"><span style={{borderRadius:4,background:"var(--surface-2)"}}>Estimate</span><h2>Review cost</h2><button style={{background:"var(--series-1)"}} onClick={() => setV(2)}>Reset</button></section>',
+              ' <ResponsiveContainer width="100%" height={190}><BarChart data={[{name:"Draft", y:v * 5, z:6}, {name:"Review", y:12, z:8}]}><CartesianGrid/><XAxis dataKey="name"/><YAxis/><Tooltip itemStyle={{color:"var(--fg)"}}/><Bar radius={4} dataKey="y" name="Current"/><Bar dataKey="z" name="Previous" fill="#a06047" radius={0}/></BarChart></ResponsiveContainer></>;'
             ]
           : [
               ' return <><label>Multiplier <input type="range" min="0" max="10" value={v} onChange={e => setV(+e.currentTarget.value)} /></label><output>{v * 5}</output>',
-              ' <MathBlock value="y=5x"/><ChartContainer height={160}><BarChart data={[{name:"A", y:v * 5}, {name:"B",y:12}]}><XAxis dataKey="name"/><YAxis/><Bar dataKey="y" /></BarChart></ChartContainer></>;'
+              ' <div dangerouslySetInnerHTML={{__html:katex.renderToString("y=5x",{output:"mathml"})}}/><ResponsiveContainer width="100%" height={160}><BarChart data={[{name:"A", y:v * 5}, {name:"B",y:12}]}><XAxis dataKey="name"/><YAxis/><Bar dataKey="y" /></BarChart></ResponsiveContainer></>;'
             ]),
         '}'
       ].join('\n');
       const invalid = [
-        '~~~ui4a/tsx\nexport default function Broken(\n~~~',
-        '~~~ui4a/tsx\nimport dependency from "unavailable-package"; export default function App() { return <b>{dependency}</b>; }\n~~~',
-        '~~~ui4a/tsx\nexport default function ErrorView(){ throw new Error("fixture error"); }\n~~~',
+        '~~~ui/tsx\nexport default function Broken(\n~~~',
+        '~~~ui/tsx\nimport dependency from "unavailable-package"; export default function App() { return <b>{dependency}</b>; }\n~~~',
+        '~~~ui/tsx\nexport default function ErrorView(){ throw new Error("fixture error"); }\n~~~',
+        '~~~ui4a/tsx\nexport default function Old(){return <b>Unsupported fence</b>}\n~~~',
         '~~~vega-lite\n{"mark":"bar"}\n~~~',
         '~~~tsx\nexport default function Example(){ return <b>Only source</b>; }\n~~~',
         reactShell(
@@ -154,7 +153,7 @@
           true,
           'ui/tsx'
         ),
-        '~~~ui4a/tsx\nexport default function Unclosed(){ return <p>Unclosed</p>; }'
+        '~~~ui/tsx\nexport default function Unclosed(){ return <p>Unclosed</p>; }'
       ].join('\n\n');
       const reactInteractionError = [
         reactShell(

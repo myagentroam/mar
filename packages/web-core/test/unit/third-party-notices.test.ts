@@ -12,12 +12,16 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-async function notices(moduleIds: readonly string[] = []) {
+async function notices(moduleIds: readonly string[] = [], embedded: readonly string[] = []) {
   const plugin = thirdPartyNoticesPlugin({ outputDirectory: directory });
   const hook = plugin.generateBundle;
   if (typeof hook !== 'function') throw new Error('NOTICE_GENERATION_HOOK_REQUIRED');
   const emitFile = vi.fn<(asset: unknown) => string>(() => 'notices');
-  await Reflect.apply(hook, { emitFile }, [{}, { chunk: { type: 'chunk', moduleIds } }, false]);
+  await Reflect.apply(
+    hook,
+    { emitFile, getModuleInfo: () => ({ meta: { marEmbeddedDistributionModules: embedded } }) },
+    [{}, { chunk: { type: 'chunk', moduleIds } }, false]
+  );
   expect(emitFile).toHaveBeenCalledTimes(1);
   const asset = emitFile.mock.calls[0]![0] as {
     type: string;
@@ -49,6 +53,12 @@ describe('shared third-party notices generation', () => {
     );
     expect(result).not.toMatch(/Seti File Icon Theme|Material (?:Design Icons|Icon Theme)/u);
     expect(result).not.toContain('packages/enterprise-web');
+  });
+
+  it('includes dependencies embedded inside lazy preview chunks', async () => {
+    const asset = packageModule('preview-icons', 'ISC', 'Bundled icon copyright');
+    const result = await notices(['virtual:preview'], [asset]);
+    expect(result).toContain('Bundled icon copyright');
   });
 
   it('includes only emitted third-party modules and deduplicates packages', async () => {

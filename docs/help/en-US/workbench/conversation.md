@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-20
 ---
 
 # Conversations, Tools, and Notifications
@@ -15,7 +15,7 @@ Local Markdown links in Agent replies open the [file preview](files.md). Add `#L
 
 **Settings → Appearance → Intelligent UI** is on by default and guides new replies. Turning it off affects only new replies; it does not change existing messages or disable Mermaid, Math, or interactive previews.
 
-The `mermaid`, `math`, and `ui4a/tsx` (also `ui/tsx`) fences in replies can show previews. If rendering fails, the source remains available to view and copy. Use LaTeX inside a Math fence; dollar signs and math delimiters outside a fence are ordinary Markdown. Hover over a preview or focus it with the keyboard to copy its source. The Copy button stays visible on touch screens. Ordinary `jsx` and `tsx` examples do not execute.
+The `mermaid`, `math`, and `ui/tsx` fences in replies can show previews. If rendering fails, the source remains available to view and copy. Use LaTeX inside a Math fence; dollar signs and math delimiters outside a fence are ordinary Markdown. Hover over a preview or focus it with the keyboard to copy its source. The Copy button stays visible on touch screens. Only `ui/tsx` runs React. Ordinary `jsx` and `tsx` examples and blocks with an older marker show source only. If an old preview depends on unsupported components, ask the Agent to rewrite it using native HTML controls and React, with Recharts for charts and Lucide React for icons.
 
 ## Read the conversation and tool results
 

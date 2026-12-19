@@ -1,7 +1,6 @@
 import { renderReference } from './support/streaming-ui-reference.js';
 import { expect, test, type Page } from '@playwright/test';
 
-// @test-covers packages/markdown-preview/src/interactive/ui4a-components.tsx
 // @test-covers packages/streaming-ui/src/index.ts
 // @test-covers packages/streaming-ui/src/module.ts
 // @test-covers packages/streaming-ui/src/surface.tsx
@@ -26,7 +25,7 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
         page.evaluate(
           ([source, final]) =>
             window.updateLiveInteractiveFixture(
-              '~~~ui4a/tsx\n' + source + (final ? '\n~~~' : ''),
+              '~~~ui/tsx\n' + source + (final ? '\n~~~' : ''),
               !final
             ),
           [source, final] as const
@@ -92,7 +91,7 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
     await page.setViewportSize({ width: 320, height: 720 });
     const { view, update } = await livePreview(page);
     await update(
-      `import {Field,Tabs} from '$ui4a/ui';export default function App(){return <div><div><table><tbody><tr>{Array.from({length:8},(_,i)=><td style={{whiteSpace:'nowrap'}} key={i}>Q{i}: 123456.00</td>)}</tr></tbody></table></div><span id="help">Custom</span><Field label="Name" hint="Hint" aria-describedby="help help"/><Tabs aria-label="Settings" items={['One','Two'].map(id=>({id,label:id,children:id+' panel'}))}/></div>}`,
+      `export default function App(){const [page,set]=React.useState(0);return <div><div><table><tbody><tr>{Array.from({length:8},(_,i)=><td style={{whiteSpace:'nowrap'}} key={i}>Q{i}: 123456.00</td>)}</tr></tbody></table></div><span id="help">Custom</span><label>Name<input aria-describedby="help hint"/></label><span id="hint">Hint</span><div role="tablist" aria-label="Settings" onKeyDown={e=>{if(e.key==="End"){set(1);e.currentTarget.lastChild.focus()}}}>{["One","Two"].map((x,i)=><button key={x} role="tab" tabIndex={page===i?0:-1} aria-selected={page===i} onClick={()=>set(i)}>{x}</button>)}</div><div role="tabpanel" tabIndex={0}>{page?"Two":"One"} panel</div></div>}`,
       true
     );
     const field = view.getByRole('textbox', { name: 'Name' });
@@ -140,9 +139,9 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
     page
   }) => {
     const { view, update } = await livePreview(page);
-    const start = `import {Tabs,Disclosure,Field} from '$ui4a/ui';import {ChartContainer,BarChart,Bar,XAxis,Tooltip} from '$ui4a/ui/charts';
- export default function Dashboard(){const [v,set]=React.useState('7');return <main><Disclosure title="Filters"><Field type="number" label="Scale" value={v} onChange={e=>set(e.target.value)}/></Disclosure>
- <Tabs items={[{id:'intro',label:'Info',children:'Overview'},{id:'chart',label:'Data',children:<ChartContainer height={180}><BarChart data={[{x:'Value',y:Number(v)}]}><XAxis dataKey="x"/><Bar dataKey="y"/><Tooltip/></BarChart></ChartContainer>}]}/>`;
+    const start = `import {ResponsiveContainer,BarChart,Bar,XAxis,Tooltip} from 'recharts';
+ export default function Dashboard(){const [v,set]=React.useState('7');const [show,toggle]=React.useState(false);return <main><details><summary>Filters</summary><label>Scale<input type="number" value={v} onChange={e=>set(e.target.value)}/></label></details>
+ <div role="tablist"><button role="tab" aria-selected={!show} onClick={()=>toggle(false)}>Info</button><button role="tab" aria-selected={show} onClick={()=>toggle(true)}>Data</button></div><p hidden={show}>Overview</p><div hidden={!show}><ResponsiveContainer width="100%" height={180}><BarChart data={[{x:'Value',y:Number(v)}]}><XAxis dataKey="x"/><Bar dataKey="y"/><Tooltip/></BarChart></ResponsiveContainer></div>`;
     await update(start);
     await view.getByText('Filters').click();
     const input = view.getByLabel('Scale');
@@ -249,7 +248,7 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
         URL.createObjectURL = create;
         queueMicrotask(() =>
           window.updateLiveInteractiveFixture(
-            '~~~ui4a/tsx\nexport default ()=><i>Replacement</i>\n~~~',
+            '~~~ui/tsx\nexport default ()=><i>Replacement</i>\n~~~',
             false
           )
         );
@@ -310,15 +309,15 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
     page
   }) => {
     const { view, update } = await livePreview(page);
-    const start = `import {Field,Button,Card,Badge} from '$ui4a/ui';
- export default function App(){const [n,set]=React.useState(0);const ref=React.useRef(null);return <Card><form onSubmit={e=>{e.preventDefault();set(n+1)}}><Field ref={ref} id="name" label="Name" hint="Required" required onCompositionEnd={e=>e.currentTarget.dataset.composed='yes'}/><textarea aria-label="Notes" defaultValue="Start"/><select aria-label="Color"><option>Blue</option><option>Red</option></select><input type="date" aria-label="Date"/><input type="range" aria-label="Level"/><input type="number" aria-label="Count"/><input type="radio" aria-label="Option"/><input type="checkbox" aria-label="Agree"/><Button onClick={()=>ref.current.focus()}>Focus</Button><Button type="submit">Save</Button><Button type="reset">Reset</Button></form><Badge>Saved:{n}</Badge>`;
+    const start = `
+ export default function App(){const [n,set]=React.useState(0);const ref=React.useRef(null);return <section><form onSubmit={e=>{e.preventDefault();set(n+1)}}><label htmlFor="name">Name</label><span id="hint">Required</span><input ref={ref} id="name" aria-describedby="hint" required onCompositionEnd={e=>e.currentTarget.dataset.composed='yes'}/><textarea aria-label="Notes" defaultValue="Start"/><select aria-label="Color"><option>Blue</option><option>Red</option></select><input type="date" aria-label="Date"/><input type="range" aria-label="Level"/><input type="number" aria-label="Count"/><input type="radio" aria-label="Option"/><input type="checkbox" aria-label="Agree"/><button type="button" onClick={()=>ref.current.focus()}>Focus</button><button type="submit">Save</button><button type="reset">Reset</button></form><span>Saved:{n}</span>`;
     await update(start);
     const name = view.getByLabel('Name');
     await view.getByText('Save', { exact: true }).click();
     await expect(name).toBeFocused();
     await expect(view.getByText('Saved:0')).toBeVisible();
     await name.dispatchEvent('compositionstart');
-    await name.fill('入力');
+    await name.fill('中文输入');
     await name.dispatchEvent('compositionend');
     await expect(name).toHaveAttribute('data-composed', 'yes');
     await view.getByLabel('Notes').fill('Changed');
@@ -330,9 +329,9 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
     await view.getByLabel('Option').check();
     await view.getByText('Focus').click();
     await expect(name).toBeFocused();
-    await update(start + '<em>Ready</em></Card>}', true);
+    await update(start + '<em>Ready</em></section>}', true);
     await expect(view.getByText('Ready')).toBeVisible();
-    await expect(name).toHaveValue('入力');
+    await expect(name).toHaveValue('中文输入');
     await expect(view.getByLabel('Color')).toHaveValue('Red');
     await expect(view.getByLabel('Level')).toHaveValue('100');
     await expect(view.getByLabel('Agree')).toBeChecked();
@@ -419,7 +418,7 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
     page
   }) => {
     const { view, update } = await livePreview(page);
-    const source = `import {Tabs,Field} from '$ui4a/ui';export default function Example(){const [order,reorder]=React.useState(['North','East','West']);const [selected,set]=React.useState('East');return <div><h4 id="labels">Direction</h4><Tabs aria-labelledby="labels" value={selected} onChange={id=>{if(id!=='West')set(id)}} items={order.map(id=>({id,label:id,children:<Field label={id+' value'}/>}))}/><button onClick={()=>reorder([...order].reverse())}>Reverse</button><button onClick={()=>reorder(order.filter(id=>id!=='North'))}>Remove</button>`;
+    const source = `export default function Example(){const [order,reorder]=React.useState(['North','East','West']);const [selected,set]=React.useState('East');return <div><h4 id="labels">Direction</h4><div role="tablist" aria-labelledby="labels" onKeyDown={e=>{const next=e.key==='Home'?order[0]:order[order.indexOf(e.target.textContent)+1];if(next){e.currentTarget.children[order.indexOf(next)].focus();if(next!=='West')set(next)}}}>{order.map(id=><button key={id} role="tab" aria-selected={selected===id} onClick={()=>set(id)}>{id}</button>)}</div>{order.map(id=><label key={id} hidden={selected!==id}>{id} value<input/></label>)}<button onClick={()=>reorder([...order].reverse())}>Reverse</button><button onClick={()=>reorder(order.filter(id=>id!=='North'))}>Remove</button>`;
     await update(source);
     const tabs = view.getByRole('tablist', { name: 'Direction' });
     const input = view.getByLabel('East value');
@@ -448,13 +447,13 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
   }, info) => {
     const { view, update } = await livePreview(page);
     await update(
-      `import {Field,Tabs,Button} from '$ui4a/ui';export default ()=><div><Field label="Account" defaultValue="Not set" readOnly/><Field label="Amount" hint="Enter a positive amount" aria-invalid="true"/><Button disabled>Save</Button><Tabs aria-label="Totals" items={[{id:'q',label:'Quarterly totals',children:'Values in USD'},{id:'y',label:'Yearly totals',children:'No results'}]}/><table><thead><tr>{[1,2,3,4,5,6,7,8].map(n=><th scope="col" key={n}>Q{n}</th>)}</tr></thead><tbody><tr>{[1,2,3,4,5,6,7,8].map(n=><td key={n} style={{whiteSpace:'nowrap'}}>{n}23,456.00</td>)}</tr></tbody></table></div>`,
+      `export default function Totals(){const [year,set]=React.useState(false);return <div><label>Account<input defaultValue="Not set" readOnly/></label><label>Amount<input aria-describedby="hint" aria-invalid="true"/></label><small id="hint">Enter a positive amount</small><button disabled>Save</button><div role="tablist" aria-label="Totals" onKeyDown={e=>{if(e.key==="End")set(true)}}><button role="tab" aria-selected={!year} onClick={()=>set(false)}>Quarterly totals</button><button role="tab" aria-selected={year} onClick={()=>set(true)}>Yearly totals</button></div><p>{year?"No results":"Values in USD"}</p><table><thead><tr>{[1,2,3,4,5,6,7,8].map(n=><th scope="col" key={n}>Q{n}</th>)}</tr></thead><tbody><tr>{[1,2,3,4,5,6,7,8].map(n=><td key={n} style={{whiteSpace:'nowrap'}}>{n}23,456.00</td>)}</tr></tbody></table></div>}`,
       true
     );
     await expect(view.getByLabel('Account')).not.toBeEditable();
     await expect(view.getByText('Save')).toBeDisabled();
     const table = view.getByRole('table');
-    for (const width of [960, 480, 320]) {
+    for (const width of [1280, 960, 768, 480, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({
         reducedMotion: 'reduce',
@@ -493,7 +492,7 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
     await expect(view.getByText('Clicks:1')).toBeVisible();
     await page.evaluate(async (text) => {
       await window.updateLiveInteractiveFixture(
-        '~~~ui4a/tsx\n' + text + '<b>Late</b></div>}\n~~~',
+        '~~~ui/tsx\n' + text + '<b>Late</b></div>}\n~~~',
         false
       );
       await window.updateLiveInteractiveFixture('removed', true);
@@ -617,7 +616,7 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
     const { view, update } = await livePreview(page);
     const source = 'export default ()=> <p>Recovered</p>';
     await page.evaluate(
-      (src) => window.updateLiveInteractiveFixture('~~~ui4a/tsx\n' + src + '\n', false),
+      (src) => window.updateLiveInteractiveFixture('~~~ui/tsx\n' + src + '\n', false),
       source
     );
     await expect(page.locator('#rich [data-fence-failed]')).toHaveCount(1);
@@ -809,7 +808,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
           streaming
         ] as const);
       const source = `export default function App(){const [n,set]=React.useState(0);return <div><button onClick={()=>set(n+1)}>Count:{n}</button><input/></div>}`;
-      const head = marker + 'ui4a/tsx\n' + source;
+      const head = marker + 'ui/tsx\n' + source;
       await send(head);
       await view.getByRole('button').click();
       const field = view.getByRole('textbox');
@@ -878,7 +877,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     const { view } = await livePreview(page);
     const send = (text: string) =>
       page.evaluate((text) => window.updateLiveInteractiveFixture(text, true), text);
-    const fence = '\n\n~~~ui4a/tsx\nexport default function App(){return <input/>}\n~~';
+    const fence = '\n\n~~~ui/tsx\nexport default function App(){return <input/>}\n~~';
     await send('Draft' + fence);
     const field = view.getByRole('textbox');
     await field.fill('local');
@@ -890,7 +889,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
   test('React exposes an unfinished closing line when a quoted stream stops', async ({ page }) => {
     const { view } = await livePreview(page);
     const source = 'export default function App(){return <input/>}';
-    const reply = `> ~~~ui4a/tsx\r\n> ${source}\r\n> ~~`;
+    const reply = `> ~~~ui/tsx\r\n> ${source}\r\n> ~~`;
     const send = (open: boolean) =>
       page.evaluate(([text, open]) => window.updateLiveInteractiveFixture(text, open), [
         reply,
@@ -909,8 +908,8 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.setViewportSize({ width: 390, height: 820 });
     const { view, update } = await livePreview(page);
-    const start = `import {Field} from '$ui4a/ui';import {ChartContainer, BarChart,Bar,XAxis} from '$ui4a/ui/charts';
-    export default function App(){const [open,set]=React.useState(false);return <main style={{minHeight:680}}><h2>Weekly activity</h2><Field label="Filter"/><button onClick={()=>set(!open)}>Details</button>{open&&<p>Expanded</p>}`;
+    const start = `import {ResponsiveContainer, BarChart,Bar,XAxis} from 'recharts';
+    export default function App(){const [open,set]=React.useState(false);return <main style={{minHeight:680}}><h2>Weekly activity</h2><label>Filter<input/></label><button onClick={()=>set(!open)}>Details</button>{open&&<p>Expanded</p>}`;
     await update(start);
     const holder = page.locator('#rich .markdown-interactive');
     await expect(view.getByRole('button')).toBeVisible();
@@ -956,7 +955,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     );
     const chart =
       cards +
-      `<ChartContainer id="chart" height={132}><BarChart data={[{name:'Mon',n:4},{name:'Tue',n:8}]}><XAxis dataKey="name"/><Bar dataKey="n" isAnimationActive={false}/></BarChart></ChartContainer><table id="summary"><tbody><tr><td>First</td></tr>`;
+      `<ResponsiveContainer id="chart" width="100%" height={132}><BarChart data={[{name:'Mon',n:4},{name:'Tue',n:8}]}><XAxis dataKey="name"/><Bar dataKey="n" isAnimationActive={false}/></BarChart></ResponsiveContainer><table id="summary"><tbody><tr><td>First</td></tr>`;
     await update(chart);
     await expect(view.locator('.recharts-bar-rectangle')).toHaveCount(2);
     await expect(view.locator('#summary')).toBeVisible();
@@ -1231,4 +1230,184 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await expect.poll(() => effects.jsonValue()).toEqual(['shown']);
     await expect(input).toHaveValue('keep');
   });
+  test('React loads standard Lucide exports only on demand and preserves the icon across commits', async ({
+    page
+  }) => {
+    const chunks: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes('mar-preview-icons')) chunks.push(request.url());
+    });
+    const { view, update } = await livePreview(page);
+    await update('export default function App(){return <b>Text</b>}');
+    await expect(view.getByText('Text')).toBeVisible();
+    expect(chunks).toEqual([]);
+    const start = `import { Search as Find, Plus, Download, Settings } from 'lucide-react';export default function App(){return <main><button><Find size={18} strokeWidth={3} aria-label="Search"/></button><Plus/><Download/><Settings/>`;
+    await update(start);
+    const icon = view.locator('svg[aria-label="Search"]');
+    await expect(icon).toHaveAttribute('width', '18');
+    await expect(icon).toHaveAttribute('stroke-width', '3');
+    await expect(icon).toHaveAttribute('stroke', 'currentColor');
+    const before = await icon.elementHandle();
+    await update(start + '<input/></main>}', true);
+    await expect(view.getByRole('textbox')).toBeVisible();
+    expect(await icon.evaluate((el, old) => el === old, before)).toBe(true);
+    await expect(view.locator('svg')).toHaveCount(4);
+    expect(chunks).toHaveLength(1);
+  });
+  test('React falls back to original source for an unknown icon', async ({ page }) => {
+    const { update } = await livePreview(page);
+    const source = `import { NoSuchIconHere } from 'lucide-react';export default ()=> <NoSuchIconHere/>`;
+    await update(source, true);
+    await expect(page.locator('#rich pre code')).toHaveText(source);
+  });
+  test('Standard composed charts preserve stacked negative data, dual axes and custom tooltip', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    await update(
+      `import {ResponsiveContainer,ComposedChart,Bar,Line,Tooltip,YAxis,XAxis,CartesianGrid} from 'recharts';
+    export default function Trend(){return <ResponsiveContainer width="100%" height={260}><ComposedChart stackOffset="sign" data={[{x:'Feb',a:-10,b:-5,c:80},{x:'Mar',a:3,b:7,c:90}]}>
+      <XAxis dataKey="x"/><YAxis yAxisId="amount"/><YAxis yAxisId="percent" orientation="right"/><CartesianGrid stroke="#123456"/>
+      <Bar dataKey="a" stackId="total" yAxisId="amount" isAnimationActive={false}/><Bar dataKey="b" stackId="total" yAxisId="amount" isAnimationActive={false}/>
+      <Line dataKey="c" yAxisId="percent" stroke="#219966" isAnimationActive={false}/><Tooltip content={({active,payload})=>active?<output>Delta: {payload[0]?.value}</output>:null}/>
+    </ComposedChart></ResponsiveContainer>}`,
+      true
+    );
+    const bars = view.locator('.recharts-bar-rectangle path');
+    await expect(bars).toHaveCount(4);
+    await expect(view.locator('.recharts-yAxis-tick-labels')).toHaveCount(2);
+    await expect(view.locator('.recharts-cartesian-grid line').first()).toHaveCSS(
+      'stroke',
+      'rgb(18, 52, 86)'
+    );
+    await expect(view.locator('.recharts-line-curve')).toHaveCSS('stroke', 'rgb(33, 153, 102)');
+    await bars.first().hover();
+    await expect(view.locator('output')).toHaveText('Delta: -10');
+  });
+  test('React defers icons until a streamed view actually uses them', async ({ page }) => {
+    const { view, update } = await livePreview(page);
+    const chunks: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes('mar-preview-icons')) chunks.push(request.url());
+    });
+    const prefix =
+      "import {Search,LucideProps} from 'lucide-react';export default function App(props:LucideProps){return <main><input/>";
+    await update(prefix);
+    const field = view.getByRole('textbox');
+    await field.fill('draft');
+    expect(chunks).toEqual([]);
+    await update(prefix + '<Search/></main>}', true);
+    await expect(view.locator('svg')).toBeVisible();
+    expect(chunks).toHaveLength(1);
+    await expect(field).toHaveValue('draft');
+    await expect(field).toBeFocused();
+  });
+  test('React resolves a static icon re-export on a cold page', async ({ page }) => {
+    const { view, update } = await livePreview(page);
+    await update("export { Search as default } from 'lucide-react';", true);
+    await expect(view.locator('svg')).toBeVisible();
+  });
+  test('React releases a pending factory when the icon chunk fails', async ({ page }) => {
+    const { update } = await livePreview(page);
+    await page.route(
+      (url) => url.href.includes('mar-preview-icons'),
+      (route) => route.abort()
+    );
+    await page.evaluate(() => {
+      const append = document.head.append.bind(document.head);
+      document.head.append = (...nodes) => {
+        const script = nodes[0];
+        if (!(script instanceof HTMLScriptElement) || !script.src.startsWith('blob:'))
+          return append(...nodes);
+        const revoke = URL.revokeObjectURL.bind(URL);
+        document.body.dataset.factory = 'pending';
+        URL.revokeObjectURL = (url) => {
+          if (url === script.src) document.body.dataset.factory = 'released';
+          revoke(url);
+        };
+      };
+    });
+    const source = "import {Search} from 'lucide-react';export default ()=> <Search/>";
+    await update(source);
+    await expect(page.locator('body')).toHaveAttribute('data-factory', 'released');
+    await update(source, true);
+    await expect(page.locator('#rich pre code')).toHaveText(source);
+  });
+  test('React does not wait for obsolete icon downloads when source is replaced', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const request = page.waitForRequest((r) => r.url().includes('mar-preview-icons'));
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      (url) => url.href.includes('mar-preview-icons'),
+      async (route) => {
+        await hold;
+        await route.continue();
+      }
+    );
+    try {
+      await update(
+        `import {Search} from 'lucide-react';export default function App(){return <Search/>}`
+      );
+      await request;
+      await page.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      );
+      await update('export default function App(){return <input aria-label="Replacement"/>}', true);
+      await expect(view.getByLabel('Replacement')).toBeVisible();
+    } finally {
+      release();
+    }
+  });
+  for (const theme of ['daylight', 'dark'])
+    test(`Native forms use host colors and remain overridable in ${theme}`, async ({
+      page
+    }, info) => {
+      await page.goto(`${fixtureUrl()}?live-interactive&chart-style&theme=${theme}`);
+      await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');
+      await page.evaluate(() =>
+        window.updateLiveInteractiveFixture(
+          [
+            '~~~ui/tsx',
+            'export default function App(){return <form><fieldset><legend>Delivery preferences</legend><label>Recipient<input required /></label><label>Method<select><option>Standard</option><option>Express</option></select></label><label>Notes<textarea defaultValue="Call before delivery"/></label><label><input type="checkbox"/> Email updates</label></fieldset><details><summary>Progress</summary><progress max={10} value={3}/><meter min={0} max={5} value={3}/></details><button type="button" onClick={e=>e.currentTarget.nextSibling.showModal()}>Review</button><dialog><button formMethod="dialog">Close</button></dialog><button disabled>Submit</button></form>}',
+            '~~~'
+          ].join('\n'),
+          false
+        )
+      );
+      const root = page.locator('#rich .markdown-interactive #preview');
+      const field = root.getByLabel('Recipient');
+      await field.fill('Example');
+      await expect(root).toHaveCSS('color-scheme', theme === 'dark' ? 'dark' : 'light');
+      await expect(field).toHaveCSS(
+        'color',
+        await root.evaluate((el) => getComputedStyle(el).color)
+      );
+      await field.press('Tab');
+      await expect(root.getByRole('combobox')).toBeFocused();
+      await root.getByText('Progress').click();
+      await expect(root.locator('progress')).toBeVisible();
+      await root.getByText('Review').click();
+      await expect(root.getByRole('dialog')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(root.getByText('Review')).toBeFocused();
+      for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({ width, height: 850 });
+        await expect
+          .poll(() => root.evaluate((el) => el.scrollWidth - el.clientWidth))
+          .toBeLessThanOrEqual(1);
+        await root.screenshot({ path: info.outputPath(`native-${theme}-${width}.png`) });
+      }
+      await root.evaluate((el) => {
+        const style = document.createElement('style');
+        style.textContent = 'input{color:rgb(101, 51, 171);border-radius:0}';
+        el.append(style);
+      });
+      await expect(field).toHaveCSS('color', 'rgb(101, 51, 171)');
+      await expect(field).toHaveCSS('border-radius', '0px');
+    });
 }

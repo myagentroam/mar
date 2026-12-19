@@ -8,6 +8,7 @@ if (typeof window !== 'undefined') disableScriptTags();
 export interface Program {
   code: string;
   identity?: string;
+  imports?: string[];
   source: string;
 }
 
@@ -87,6 +88,21 @@ export function compile(
   }
   const { slice, prefix } = extractLiterals(source, ast);
   const split = splitView(source, ast, slice);
+  // Collect authored dependencies after TypeScript erases unused bindings and
+  // before CommonJS lowers the remaining declarations to synchronous require().
+  let imports: string[] | undefined;
+  function collectImports({ node }: { node: typeof ast.program }) {
+    for (const stmt of node.body) {
+      if (stmt.start == null) continue; // JSX runtime injected by the compiler.
+      if (
+        (stmt.type === 'ImportDeclaration' ||
+          stmt.type === 'ExportNamedDeclaration' ||
+          stmt.type === 'ExportAllDeclaration') &&
+        stmt.source
+      )
+        (imports ??= []).push(stmt.source.value);
+    }
+  }
   const code =
     prefix +
     transform(split?.input ?? slice(), {
@@ -95,11 +111,14 @@ export function compile(
       configFile: false,
       presets: ['typescript', ['react', { runtime: 'automatic' }]],
       plugins: [
+        { visitor: { Program: { exit: collectImports } } },
         'transform-dynamic-import',
         ['transform-modules-commonjs', { allowTopLevelThis: false }]
       ],
       sourceType: 'module',
       comments: false
     }).code!;
-  return split ? { source, code, identity: split.identity } : { source, code };
+  const program: Program = split ? { source, code, identity: split.identity } : { source, code };
+  if (imports) program.imports = imports;
+  return program;
 }

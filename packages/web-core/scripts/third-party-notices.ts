@@ -160,6 +160,21 @@ export function createThirdPartyNotices(moduleIds: Iterable<string>): string {
   return `MyAgentRoam Third-Party Open Source Software Notices\n\n${notices.join('\n\n' + '='.repeat(80) + '\n\n')}\n`;
 }
 
+// Both the application build and the final PWA notice must expand the same
+// embedded inputs: prebundled virtual modules hide their dependencies from Vite.
+export function distributionModules(
+  ids: readonly string[],
+  getModuleInfo: (id: string) => { meta: Record<string, unknown> } | null
+) {
+  const modules = new Set(ids);
+  for (const id of ids) {
+    const embedded = getModuleInfo(id)?.meta.marEmbeddedDistributionModules as
+      readonly string[] | undefined;
+    for (const path of embedded ?? []) modules.add(path);
+  }
+  return modules;
+}
+
 export function thirdPartyNoticesPlugin(options: { readonly outputDirectory: string }): Plugin {
   const noticesPath = resolve(options.outputDirectory, 'THIRD_PARTY_NOTICES.txt');
   const serveNotices: Plugin['configureServer'] = (server) => {
@@ -184,12 +199,8 @@ export function thirdPartyNoticesPlugin(options: { readonly outputDirectory: str
       const moduleIds = new Set<string>();
       for (const output of Object.values(bundle)) {
         if (output.type !== 'chunk') continue;
-        for (const moduleId of output.moduleIds) {
-          moduleIds.add(moduleId);
-          const embedded = this.getModuleInfo(moduleId)?.meta.marEmbeddedDistributionModules as
-            readonly string[] | undefined;
-          for (const path of embedded ?? []) moduleIds.add(path);
-        }
+        for (const path of distributionModules(output.moduleIds, (id) => this.getModuleInfo(id)))
+          moduleIds.add(path);
       }
       this.emitFile({
         type: 'asset',
