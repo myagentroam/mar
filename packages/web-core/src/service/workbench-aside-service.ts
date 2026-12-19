@@ -75,8 +75,9 @@ export function createWorkbenchAsideService({
         if (target === undefined) return;
         if (manifest === undefined) {
           // Node-version-gated history search does not depend on a conversation Manifest.
+          // A temporary manifest gap must not evict file search or change the active tab.
           const tools: AsideTool[] = current(target).tools.filter((tool) => tool !== 'search');
-          if (historyReady) tools.push('search');
+          if (historyReady || tools.includes('files')) tools.push('search');
           ensure(target, tools);
           return;
         }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSurfaceConnection } from '../../service/surface-connection.js';
 import { type NotificationUnreadKind } from '../../util/notification-unread.js';
 import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import { usePersistentRowActions, useRowContextMenu } from '../overlays/row-context-menu.js';
@@ -108,6 +109,7 @@ const props = defineProps<{
   readonly automationOwner?: number | undefined;
   readonly automationInvalidation?: AutomationInvalidation | undefined;
   readonly connected?: boolean;
+  readonly nodeOffline?: boolean;
   readonly workspace: ReturnType<typeof createConversationWorkspaceService>;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly mobileViewport: boolean;
@@ -615,11 +617,19 @@ const draftProjectUnavailable = computed(() => {
     (projectId !== null && props.workspace.isProjectDeleted(projectId))
   );
 });
-// Cached content can accept local text without admitting actions against an unconfirmed Watch.
+const connection = useSurfaceConnection({
+  target: () =>
+    props.workspace.selectedConversationId.value ? selectedConversationKey.value : undefined,
+  disconnected: () => props.connected === false,
+  nodeOffline: () =>
+    props.nodeOffline === true || props.workspace.watchFailureCode.value === 'NODE_OFFLINE',
+  synchronized: () => props.workspace.watchReady.value || conversationLoadFailed.value
+});
+// Ordinary cached opens still allow local edits before remote actions are ready.
 const draftEditable = computed(() => {
   const conversation = props.workspace.snapshot.value?.conversation;
   return (
-    props.connected !== false &&
+    connection.value === 'ready' &&
     !conversationLoadFailed.value &&
     conversation !== undefined &&
     conversation.status === 'ACTIVE'
@@ -752,7 +762,9 @@ function fileDirectoryActionLabel(path: string): string {
   );
 }
 
-const canPageHistory = computed(() => props.connected !== false && !conversationLoadFailed.value);
+const canPageHistory = computed(
+  () => connection.value === 'ready' && !conversationLoadFailed.value
+);
 function handleConversationScroll(): void {
   conversationScrollService.handleScroll(() => {
     if (canPageHistory.value && props.workspace.olderHistoryError.value === undefined)
@@ -2598,13 +2610,13 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :history="history"
         :timeline="timeline"
         :pending="waitingForSnapshot"
-        :connected="connected"
+        :connected="connection !== 'reconnecting'"
         ref="composer"
         :key="selectedConversationKey"
         :workspace="workspace"
         :mobile-viewport="mobileViewport"
         :readonly="!draftEditable || historyPending"
-        :node-offline="workspace.watchFailureCode.value === 'NODE_OFFLINE'"
+        :node-offline="connection === 'offline'"
         :template-change-blocked="historyPending || uploadingDroppedFiles"
         @submitting-message="conversationScrollService.scrollToLatest"
       />

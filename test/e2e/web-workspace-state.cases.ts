@@ -465,14 +465,34 @@ test('Offline Workspace retains the open session and draft until the Node return
     });
   }
   expect(reads).toEqual([]);
-  await connect(true);
+  await page.setViewportSize({ width: 1440, height: 800 });
+  let manifestReads = 0;
+  let releaseManifest!: () => void;
+  const manifestGate = new Promise<void>((resolve) => (releaseManifest = resolve));
+  await page.route('**/api/nodes/node-1/workbench-capabilities', async (route) => {
+    manifestReads++;
+    await manifestGate;
+    await route.fallback();
+  });
+  const manifestRead = page.waitForRequest('**/api/nodes/node-1/workbench-capabilities');
+  try {
+    await connect(true);
+    await manifestRead;
+    await expect(status).toHaveText('正在重新连接');
+    await expect(file).toBeVisible();
+    await expect(file).toBeDisabled();
+    await expect(list).toHaveAttribute('inert', '');
+    await expect(editor).not.toBeEditable();
+    await expect(input).toHaveValue(draft);
+  } finally {
+    releaseManifest();
+  }
   await expect(editor).toBeEditable();
   await expect(editor).toHaveValue('尚未保存的编辑');
   await expect(status).toHaveCount(0);
   await expect(input).toBeEditable();
   await expect(input).toHaveValue(draft);
   await expect(main.locator('.command-picker')).toHaveCount(0);
-  await page.setViewportSize({ width: 1440, height: 800 });
   await expect(aside).toBeVisible();
   await expect(file).toBeEnabled();
   await expect(list).not.toHaveAttribute('inert');
@@ -480,6 +500,50 @@ test('Offline Workspace retains the open session and draft until the Node return
   const expandResources = page.getByRole('button', { name: '展开侧栏', exact: true });
   if (await expandResources.isVisible()) await expandResources.click();
   await expect.poll(mainBounds).toEqual(expanded);
+  // A ready socket is not a confirmed session. Hold the replacement Watch open.
+  let releaseSession!: () => void;
+  const sessionGate = new Promise<void>((resolve) => (releaseSession = resolve));
+  await page.route('**/api/agent-sessions/tree-1/watch', async (route) => {
+    if (route.request().method() === 'POST') await sessionGate;
+    await route.fallback();
+  });
+  const watchRead = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' && request.url().endsWith('/agent-sessions/tree-1/watch')
+  );
+  try {
+    await page.evaluate(() => {
+      (
+        window as unknown as { __consoleMockWorkbenchWebSocket: { closeActive(): void } }
+      ).__consoleMockWorkbenchWebSocket.closeActive();
+    });
+    await expect(status).toHaveText('正在重新连接');
+    await watchRead;
+    await expect(status).toHaveText('正在重新连接');
+    await expect(input).not.toBeEditable();
+    await expect(editor).not.toBeEditable();
+    await expect(file).toBeVisible();
+    await expect(aside).toHaveAttribute('inert', '');
+    await expect(list).toHaveAttribute('inert', '');
+    expect(await mainBounds()).toEqual(expanded);
+  } finally {
+    releaseSession();
+  }
+  await expect(input).toBeEditable();
+  await expect(input).toHaveValue(draft);
+  expect(manifestReads).toBe(1);
+  await expect(file).toBeEnabled();
+  await page.keyboard.press('Control+Shift+F');
+  const search = aside.locator('.content-search input[type="text"]');
+  await search.fill('unfinished search');
+  await connect(false);
+  await expect(status).toHaveText('节点离线');
+  await expect(search).toBeVisible();
+  await expect(search).toHaveValue('unfinished search');
+  await connect(true);
+  await expect(input).toBeEditable();
+  await expect(search).toBeVisible();
+  await expect(search).toHaveValue('unfinished search');
   await main.getByRole('button', { name: '收起辅助工作面' }).click();
   await expect(aside).toBeHidden();
   await page.locator('.workspace-grid').evaluate(async (grid) => {
@@ -4118,7 +4182,6 @@ test('Node reconnection and page realtime recovery resynchronize Node facts and 
     .getByRole('button', { name: 'project', exact: true })
     .click();
   await expect.poll(() => capabilityRequests).toBeGreaterThan(0);
-  const initialCapabilityRequests = capabilityRequests;
   await expect(page.locator('.readonly-banner')).toHaveCount(0);
   const terminalDock = page.locator('.terminal-dock');
   await expect(terminalDock).toHaveCount(0);
@@ -4131,6 +4194,7 @@ test('Node reconnection and page realtime recovery resynchronize Node facts and 
   });
   const mainBounds = await grid.locator('> .conversation-panel').boundingBox();
 
+  const initialCapabilityRequests = capabilityRequests;
   await page.evaluate(() => {
     const mock = (
       window as unknown as {
@@ -4172,12 +4236,12 @@ test('Node reconnection and page realtime recovery resynchronize Node facts and 
     ).__consoleMockWorkbenchWebSocket;
     mock.emitNodeConnection('node-1', true);
   });
-  await expect.poll(() => capabilityRequests).toBeGreaterThan(initialCapabilityRequests);
   await expect(page.locator('.readonly-banner')).toHaveCount(0);
   await expect(placeholder).toHaveCount(0);
   await expect(page.locator('.workspace-grid')).toBeVisible();
   await expect(terminalDock).toBeVisible();
 
+  expect(capabilityRequests).toBe(initialCapabilityRequests + 1);
   nodeConnected = false;
   await page.evaluate(() => {
     const mock = (

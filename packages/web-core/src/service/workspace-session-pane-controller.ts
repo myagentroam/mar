@@ -834,18 +834,16 @@ export function createWorkspaceSessionPaneController(
       return result;
     }
   });
-  watchRef(
-    () => {
-      const sessionId = state.sessionId.value;
-      return sessionId !== undefined && watch.hasInitialSessionSnapshot(sessionId);
-    },
-    (confirmed) => {
-      if (!confirmed) return;
-      // Reconnect can install a new initial snapshot without going through the pane loader.
-      state.conversation.initialLoadFailed.value = false;
-      state.conversation.initialFailureCause.value = undefined;
-    }
-  );
+  const sessionConfirmed = computed(() => {
+    const sessionId = state.sessionId.value;
+    return sessionId !== undefined && watch.hasInitialSessionSnapshot(sessionId);
+  });
+  watchRef(sessionConfirmed, (confirmed) => {
+    if (!confirmed) return;
+    // Reconnect can install a new initial snapshot without going through the pane loader.
+    state.conversation.initialLoadFailed.value = false;
+    state.conversation.initialFailureCause.value = undefined;
+  });
   function createWatchGate() {
     const watchTarget = computed(() => {
       const target = state.workspaceTarget.value;
@@ -1341,6 +1339,13 @@ export function createWorkspaceSessionPaneController(
     canInterrupt,
     filesReady,
     status,
+    // Provisional drafts have a selection but no session Watch to wait for.
+    sessionRecoverySettled: computed(
+      () =>
+        state.sessionId.value === undefined ||
+        sessionConfirmed.value ||
+        state.conversation.initialLoadFailed.value
+    ),
     copyMessage: (text: string, onSuccess: () => void) =>
       copyConversationMessage(text, onSuccess, common.notice),
     openFileChange,
@@ -1467,6 +1472,7 @@ export function createWorkspaceSessionPaneController(
     selectedWorkspace: controller.selectedWorkspace,
     sendMessage: controller.sendMessage,
     status: controller.status,
+    sessionRecoverySettled: controller.sessionRecoverySettled,
     submitting: controller.submitting,
     terminalReady: controller.terminalReady,
     userInput: controller.userInput

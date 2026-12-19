@@ -6,6 +6,7 @@ import { errorSummary } from '../../util/error-presentation.js';
 import { ApiError, errorCode } from '../../util/api-error.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
+import { useSurfaceConnection } from '../../service/surface-connection.js';
 import { automationExecutionApiVersion, conversationAutomationScope } from '@myagentroam/protocol';
 
 import {
@@ -305,17 +306,32 @@ const asideMode = computed(() => {
 const workspaceCapabilitiesLoading = computed(
   () => props.page.resources.nodeManifestLoading && props.page.resources.nodeManifest === undefined
 );
-const workspaceOffline = computed(
-  () =>
-    props.page.application.networkUnavailable ||
-    props.page.resources.workspaceHost?.connected === false
-);
-// A retained Main can replace the offline notice only for its confirmed session.
-const offlineSession = computed(() => {
+const connection = useSurfaceConnection({
+  target: () => {
+    const { workspaceTarget, selectedSessionId } = props.page.selection;
+    return (
+      workspaceTarget &&
+      JSON.stringify([workspaceTarget.nodeId, workspaceTarget.workspaceId, selectedSessionId])
+    );
+  },
+  disconnected: () =>
+    props.page.application.networkUnavailable || props.page.application.liveConnected === false,
+  nodeOffline: () => props.page.resources.workspaceHost?.connected === false,
+  synchronized: () => {
+    const { resources, selection, mainPaneController, application } = props.page;
+    return (
+      !resources.nodeManifestLoading &&
+      (resources.selectedWorkspace === undefined ||
+        application.workspaceWatchTopicStatus.sessions !== 'loading') &&
+      (selection.selectedSessionId === undefined || mainPaneController.sessionRecoverySettled.value)
+    );
+  }
+});
+const workspacePaused = computed(() => connection.value !== 'ready');
+const retainedSession = computed(() => {
   const { page } = props;
   return (
-    workspaceOffline.value &&
-    !page.application.networkUnavailable &&
+    workspacePaused.value &&
     page.resources.selectedWorkspace !== undefined &&
     page.selection.selectedSessionId !== undefined &&
     page.mainPaneController.status.hasReadableSession()
@@ -327,7 +343,7 @@ watch(
     () => props.page.application.view,
     () => props.page.selection.workspaceTarget,
     () => props.page.selection.workspaceSelectionLoading,
-    workspaceOffline
+    workspacePaused
   ],
   ([view, target, loading, offline], [, previousTarget]) => {
     if (view !== 'nodes' || target !== previousTarget || !loading || offline)
@@ -384,7 +400,7 @@ watch(
   { immediate: true }
 );
 const collaborationStatus = computed(() =>
-  workspaceOffline.value
+  workspacePaused.value
     ? 'failed'
     : props.page.application.workspaceWatchTopicStatus.sessionNavigation
 );
@@ -403,12 +419,12 @@ const asideDisplayed = computed(
     asideWidth.value !== undefined &&
     asideWidth.value > 0 &&
     (props.page.layout.mobileViewport
-      ? !workspaceOffline.value &&
+      ? !workspacePaused.value &&
         (props.page.layout.mobileWorkspaceSurface === 'inspector' ||
           props.page.layout.mobileWorkspaceSurface === 'terminal')
       : !props.page.aside.asideState.collapsed)
 );
-const asideInteractive = computed(() => !workspaceOffline.value && asideDisplayed.value);
+const asideInteractive = computed(() => !workspacePaused.value && asideDisplayed.value);
 const workspaceGridStyle = computed(() => ({
   '--main-min-width': `${mainMinWidth}px`,
   '--aside-width': `${asideDisplayed.value ? (asideWidth.value ?? 0) : 0}px`
@@ -487,13 +503,13 @@ function activeTool(tool: AsideTool | undefined): AsideTool | null {
     : tool;
 }
 const filesVisible = computed(
-  () => (workspaceOffline.value || props.page.files.filesReady) && activeTool('files') === 'files'
+  () => (workspacePaused.value || props.page.files.filesReady) && activeTool('files') === 'files'
 );
 const searchVisible = computed(() => {
   const active = props.page.aside.asideState?.active;
   return (
     asideDisplayed.value &&
-    (workspaceOffline.value ||
+    (workspacePaused.value ||
       props.page.files.contentSearchReady ||
       props.page.search.sessionHistorySearchReady) &&
     active?.kind === 'tool' &&
@@ -625,7 +641,7 @@ function updateCleanupDialogOpen(value: boolean): void {
 
 const mobileToolsFocus = createMobileSurfaceFocusService({
   isOpen: () =>
-    !workspaceOffline.value &&
+    !workspacePaused.value &&
     props.page.layout.mobileViewport &&
     props.page.layout.mobileWorkspaceSurface !== 'conversation',
   regions: () => [
@@ -803,7 +819,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       >
         <section
           v-if="
-            !workspaceOffline &&
+            !workspacePaused &&
             !page.resources.nodeReady &&
             page.resources.selectedNodeStatus !== undefined
           "
@@ -815,7 +831,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         </section>
         <section
           v-if="
-            !workspaceOffline &&
+            !workspacePaused &&
             page.selection.workspaceTarget !== undefined &&
             page.resources.selectedWorkspace === undefined
           "
@@ -857,7 +873,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         </section>
         <div
           ref="workspaceGrid"
-          v-else-if="page.resources.selectedWorkspace !== undefined || workspaceOffline"
+          v-else-if="page.resources.selectedWorkspace !== undefined || workspacePaused"
           :class="[
             'workspace-grid',
             { 'workspace-columns': page.resources.selectedWorkspace !== undefined },
@@ -867,7 +883,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         >
           <WorkspaceSessionList
             v-if="page.resources.selectedWorkspace !== undefined"
-            v-show="!workspaceOffline || !page.layout.mobileViewport"
+            v-show="!workspacePaused || !page.layout.mobileViewport"
             :aside-supported="page.aside.asideSupported"
             :automation-enabled="automationEnabled"
             :has-automation="page.sessionList.hasAutomation"
@@ -885,7 +901,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :load-more-error="page.sessionList.loadMoreWorkspaceSessionsError"
             :active="
               (!page.layout.mobileViewport || page.layout.mobileWorkspaceSurface === 'sessions') &&
-              !workspaceOffline
+              !workspacePaused
             "
             :watch-status="page.application.workspaceWatchTopicStatus.sessions"
             :node-ready="page.resources.nodeReady"
@@ -965,7 +981,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             @close="sessionDialog = undefined"
           />
           <section
-            v-if="workspaceOffline && !offlineSession"
+            v-if="workspacePaused && !retainedSession"
             class="workspace-offline-placeholder"
             role="status"
           >
@@ -976,7 +992,9 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                   translate(
                     page.application.networkUnavailable
                       ? 'generated.workbenchSurface.connectionOffline'
-                      : 'generated.workbenchSurface.offlineWorkspace'
+                      : connection === 'reconnecting'
+                        ? 'conversationActivity.reconnecting'
+                        : 'generated.workbenchSurface.offlineWorkspace'
                   )
                 }}
               </p>
@@ -984,9 +1002,9 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           </section>
           <WorkspaceSessionPane
             v-if="page.resources.selectedWorkspace !== undefined"
-            v-show="!workspaceOffline || offlineSession"
+            v-show="!workspacePaused || retainedSession"
             pane="main"
-            :node-offline="offlineSession"
+            :connection="connection"
             :controller="page.mainPaneController"
             :navigate-session="navigateSession"
             :open-browser-link="routeBrowserLink"
@@ -1021,10 +1039,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :adjacent-diff="page.files.adjacentWorkspaceDiff"
             :load-diff="page.files.loadWorkspaceDiff"
             :open-external="page.files.openWorkspaceFileExternal"
-            :enabled="page.files.filesReady"
+            :enabled="!workspacePaused && page.files.filesReady"
             :prediction-enabled="page.application.workPromptCompletion.enabled"
-            :code-navigation-enabled="page.application.codeNavigationReady"
-            :file-write-enabled="page.files.fileWriteReady"
+            :code-navigation-enabled="!workspacePaused && page.application.codeNavigationReady"
+            :file-write-enabled="!workspacePaused && page.files.fileWriteReady"
             :standalone-file-mode="page.files.standaloneFileMode"
             @open-html-preview="page.aside.openHtmlAside"
             @notice="page.application.notice"
@@ -1033,7 +1051,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :enabled="
               page.layout.mobileViewport &&
               page.selection.workspaceTarget !== undefined &&
-              !workspaceOffline
+              !workspacePaused
             "
           >
             <div
@@ -1081,7 +1099,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
               >
                 <template #tool="{ tool, visible }">
                   <p
-                    v-if="tool === 'node-browser' && visible && workspaceOffline"
+                    v-if="tool === 'node-browser' && visible && workspacePaused"
                     class="workspace-tool-unavailable"
                   >
                     {{ translate('browser.disconnected') }}
@@ -1132,7 +1150,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :ref="(instance) => page.files.setWorkspaceFilesPanel(instance as never)"
                     :service="page.files.workspaceFiles"
                     :visible="filesVisible"
-                    :disabled="workspaceOffline"
+                    :disabled="workspacePaused"
                     :watch-status="page.application.workspaceWatchTopicStatus.files"
                     :workspace-path="page.resources.selectedWorkspace?.path"
                     :local-file-manager-enabled="page.resources.workspaceLocalFileManagerAvailable"
@@ -1161,9 +1179,8 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :session-history-search="page.search.sessionHistory"
                     :active-segment="page.search.activeSegment"
                     :content-search-ready="page.files.contentSearchReady"
-                    :session-history-search-ready="page.search.sessionHistorySearchReady"
+                    :paused="workspacePaused"
                     :current-history-search="page.search.currentHistory"
-                    :current-history-search-ready="page.search.currentHistorySearchReady"
                     :current-history-session-id="page.search.currentHistorySessionId"
                     :history-scope="page.search.historyScope"
                     :node-id="page.selection.workspaceTarget?.nodeId"
@@ -1180,7 +1197,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                   />
                   <p
                     v-if="
-                      !workspaceOffline &&
+                      !workspacePaused &&
                       ((activeTool(tool) === 'files' && !page.files.filesReady) ||
                         (activeTool(tool) === 'search' &&
                           page.search.activeSegment === 'files' &&
@@ -1212,7 +1229,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                   >
                     <p
                       v-if="
-                        !workspaceOffline &&
+                        !workspacePaused &&
                         !page.files.filesReady &&
                         (workspaceCapabilitiesLoading || workspaceFilesRestriction !== undefined)
                       "
@@ -1229,7 +1246,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                           : workspaceFilesRestriction
                       }}
                     </p>
-                    <template v-else-if="workspaceOffline || page.files.filesReady">
+                    <template v-else-if="workspacePaused || page.files.filesReady">
                       <WorkspaceGitChanges
                         v-if="activeTool(tool) === 'changes'"
                         :service="page.files.workspaceGit"
@@ -1251,7 +1268,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                 <template #session>
                   <WorkspaceSessionPane
                     pane="aside"
-                    :node-offline="workspaceOffline"
+                    :connection="connection"
                     :controller="page.aside.asidePaneController"
                     :navigate-session="navigateSession"
                     :open-browser-link="routeBrowserLink"
@@ -1283,10 +1300,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           v-show="
             terminalVisible &&
             tab.id === page.selection.activeWorkspaceTabId &&
-            (workspaceOffline || page.terminal.terminalReady)
+            (workspacePaused || page.terminal.terminalReady)
           "
           tabindex="-1"
-          :inert="workspaceOffline || !terminalVisible"
+          :inert="workspacePaused || !terminalVisible"
           class="terminal-dock"
         >
           <TerminalDock
@@ -1345,7 +1362,14 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :strip="page.selection.strip"
       :aside-width="page.aside.asideWidth"
       @resize-aside="page.layout.setPanelWidth('compact', $event)"
-      :connected="page.application.liveConnected"
+      :connected="page.application.liveConnected && !page.application.networkUnavailable"
+      :node-offline="
+        page.resources.nodes.some(
+          (node) =>
+            node.id === page.conversation.conversationWorkspace.selectedNodeId.value &&
+            !node.connected
+        )
+      "
       :workspace="page.conversation.conversationWorkspace"
       :automation-owner="page.identity.admin.userId"
       :automation-invalidation="page.application.scheduleInvalidation"
@@ -1434,7 +1458,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :title="collaborationDialog.title"
       :snapshot="page.sessionList.sessionNavigationSnapshot"
       :status="collaborationStatus"
-      :can-retry="!workspaceOffline && collaborationStatus === 'failed'"
+      :can-retry="!workspacePaused && collaborationStatus === 'failed'"
       :read-message="page.sessionList.readCollaborationMessage"
       @close="closeCollaboration()"
       @open="openSessionFromCollaboration"

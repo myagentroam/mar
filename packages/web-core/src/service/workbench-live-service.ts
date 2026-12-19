@@ -39,7 +39,8 @@ interface WorkbenchLiveConnectionOptions {
   readonly onAutomationChanged?: (message: AutomationChangedMessage) => void;
   readonly onNotificationMessage?: (message: unknown) => boolean;
   readonly onResyncRequired: (nodeId: string) => void;
-  readonly onNodeConnection: (nodeId: string, connected: boolean) => void;
+  /** Returns true if the inventory also observed a transition from offline. */
+  readonly onNodeConnection: (nodeId: string, connected: boolean) => boolean | void;
   readonly onNodeUpgrade?: (nodeId: string, snapshot: unknown) => void;
   readonly onNodeReplaced: (nodeId: string) => void;
   readonly onReconnect: () => void;
@@ -231,14 +232,14 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
         sequences.delete(message.nodeId);
         needsResync = true;
       }
-      options.onNodeConnection(message.nodeId, message.connected);
+      const restored = options.onNodeConnection(message.nodeId, message.connected);
       if (message.reason === 'CONNECTION_REPLACED') {
         options.diagnostics?.resetActiveRuns();
         sequences.delete(message.nodeId);
         options.onNodeReplaced(message.nodeId);
         needsResync = true;
       }
-      if (needsResync) options.onResyncRequired(message.nodeId);
+      if (needsResync || restored) options.onResyncRequired(message.nodeId);
       return;
     }
     if (message.type !== 'event' || typeof message.event !== 'object' || message.event === null)

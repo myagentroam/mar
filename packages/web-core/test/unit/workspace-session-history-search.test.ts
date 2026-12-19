@@ -252,6 +252,36 @@ describe('Workspace session history search service', () => {
     expect(service.nextCursor.value).toBeNull();
   });
 
+  it('keeps confirmed results offline without allowing searches or accepting a late refresh', async () => {
+    const ready = ref(true);
+    const supported = ref(true);
+    const late = Promise.withResolvers<SessionHistorySearchPage>();
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(page([hit('first')]))
+      .mockReturnValueOnce(late.promise);
+    const service = createWorkspaceSessionHistorySearchService({
+      http: { request } as unknown as ScopedHttpService,
+      workspace,
+      ready,
+      supported
+    });
+    await service.search('needle');
+    const refresh = service.search('needle');
+    ready.value = false;
+    expect(service.loading.value).toBe(false);
+    const count = request.mock.calls.length;
+    await service.search('offline');
+    expect(request).toHaveBeenCalledTimes(count);
+    ready.value = true;
+    late.resolve(page([hit('late')]));
+    await refresh;
+    expect(service.searchQuery.value).toBe('needle');
+    expect(service.matches.value.map((hit) => hit.itemId)).toEqual(['first']);
+    supported.value = false;
+    expect(service.matches.value).toEqual([]);
+  });
+
   it('clears results and ignores an in-flight response when Workspace readiness is revoked', async () => {
     let finishSearch!: (value: unknown) => void;
     const request = vi.fn((_path: string, init?: RequestInit) => {

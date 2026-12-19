@@ -3311,6 +3311,18 @@ describe('Workbench controller composition behavior', () => {
     }
   );
 
+  it('waits for a recovery snapshot only when the pane has a real session target', () => {
+    const { page } = controller();
+    captured.setTarget!({ nodeId: node.id, workspaceId: 'workspace-a' });
+    const settled = page.mainPaneController.sessionRecoverySettled;
+    captured.setSession!('draft:pending');
+    expect(settled.value).toBe(true);
+    captured.setSession!('session-a');
+    expect(settled.value).toBe(false);
+    page.mainPaneController.state.conversation.initialLoadFailed.value = true;
+    expect(settled.value).toBe(true);
+  });
+
   it('returns an already open draft to Main only on explicit New, preserving manual group changes', async () => {
     const { page } = controller();
     await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.19' }]);

@@ -18,6 +18,7 @@ export function createWorkspaceSessionHistorySearchService(options: {
   readonly http: ScopedHttpService;
   readonly workspace: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly ready: Readonly<Ref<boolean>>;
+  readonly supported?: Readonly<Ref<boolean>>;
   readonly sessionId?: Readonly<Ref<string | undefined>>;
 }) {
   const searchQuery = ref('');
@@ -61,16 +62,20 @@ export function createWorkspaceSessionHistorySearchService(options: {
     clearResults('');
   }
 
-  function clearResults(query: string): void {
+  function interrupt(): void {
     generation += 1;
     cancelScan();
+    loading.value = false;
+    loadingMore.value = false;
+  }
+
+  function clearResults(query: string): void {
+    interrupt();
     searchQuery.value = query;
     hasSearched.value = false;
     matches.value = [];
     nextCursor.value = null;
     truncated.value = false;
-    loading.value = false;
-    loadingMore.value = false;
     error.value = undefined;
     loadMoreError.value = undefined;
   }
@@ -272,9 +277,15 @@ export function createWorkspaceSessionHistorySearchService(options: {
     () => reset(),
     { flush: 'sync' }
   );
+  // An offline host pauses work without revoking the current scope or its results.
+  const supported = options.supported ?? options.ready;
   watch(
-    [options.ready, () => options.sessionId?.value],
-    () => {
+    [options.ready, supported, () => options.sessionId?.value],
+    ([ready, available, session], [, wasAvailable, previous]) => {
+      if (available && wasAvailable && session === previous) {
+        if (!ready) interrupt();
+        return;
+      }
       // Session switches invalidate results, not the term the user was looking for.
       clearResults(options.sessionId === undefined ? '' : searchQuery.value);
     },
@@ -293,6 +304,7 @@ export function createWorkspaceSessionHistorySearchService(options: {
     error: readonly(error),
     loadMoreError: readonly(loadMoreError),
     ready: options.ready,
+    supported,
     setSearchQuery,
     search,
     loadMore,

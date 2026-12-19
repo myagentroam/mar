@@ -115,6 +115,19 @@ describe('Public workbench capabilities', () => {
     expect(current.onNodeConnected).not.toHaveBeenCalled();
   });
 
+  it('keeps a newer disconnect when a background inventory completes late', async () => {
+    const inventory = { nodes: [{ id: 'node', connected: true }] };
+    const { service, onNodeConnected } = state(vi.fn().mockResolvedValue(inventory));
+    await service.refreshNodes();
+    const pending = service.refreshNodes();
+    service.setNodeConnection('node', false);
+    await pending;
+    expect(service.nodes.value[0]?.connected).toBe(false);
+    expect(onNodeConnected).not.toHaveBeenCalled();
+    await service.refreshNodes();
+    expect(onNodeConnected).toHaveBeenCalledExactlyOnceWith('node');
+  });
+
   it('shares the first Node read and only confirms a successful response', async () => {
     const request = vi
       .fn()
@@ -239,6 +252,24 @@ describe('Public workbench capabilities', () => {
     await latest;
     expect(current.manifest.value).toEqual({ manifestVersion: 1 });
     expect(current.manifestLoading.value).toBe(false);
+  });
+
+  it('uses the in-flight or current Workspace manifest for transport discovery, never an invalidated reply', async () => {
+    const first = { manifestVersion: 1, nodeGeneration: 'first' } as NodeWorkbenchManifest;
+    const request = vi.fn().mockResolvedValue({ manifest: first });
+    const { service } = state(request);
+    const refresh = service.refreshNodeManifest('node');
+    const discovery = service.discoverNodeManifest('node');
+    await refresh;
+    expect(await discovery).toEqual(first);
+    expect(await service.discoverNodeManifest('node')).toEqual(first);
+    expect(request).toHaveBeenCalledOnce();
+    const stale = service.refreshNodeManifest('node');
+    const waiting = service.discoverNodeManifest('node');
+    service.invalidateNodeManifest('node');
+    await stale;
+    expect(await waiting).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it('does not restore a manifest from a request invalidated by Node disconnection', async () => {

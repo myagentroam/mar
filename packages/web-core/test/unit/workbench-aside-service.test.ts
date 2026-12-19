@@ -34,6 +34,27 @@ describe('Workspace Aside metadata', () => {
     expect(service.current(target).tools).not.toContain('search');
   });
 
+  it('retains the selected file search until replacement capabilities arrive', async () => {
+    const service = createWorkbenchAsideService();
+    const target = { nodeId: 'node', workspaceId: 'workspace' };
+    const manifest = ref<NodeWorkbenchManifest | undefined>({
+      files: { available: true }
+    } as NodeWorkbenchManifest);
+    service.observeCapabilities({
+      workspace: ref(target),
+      manifest,
+      selectedWorkspace: ref(undefined),
+      sessionHistorySearchReady: ref(false)
+    });
+    service.selectTool(target, 'search');
+    manifest.value = undefined;
+    await nextTick();
+    expect(service.current(target).active).toEqual({ kind: 'tool', id: 'search' });
+    manifest.value = { files: { available: false } } as NodeWorkbenchManifest;
+    await nextTick();
+    expect(service.current(target).tools).not.toContain('search');
+  });
+
   it('keeps the desktop collapse preference when selecting content in the mobile surface', () => {
     const mobileViewport = ref(true);
     const service = createWorkbenchAsideService({ mobileViewport });

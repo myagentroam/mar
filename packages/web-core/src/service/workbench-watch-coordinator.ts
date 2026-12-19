@@ -184,29 +184,32 @@ export function createWorkbenchWatchRecovery(input: {
   const reactivateConnectedWorkspace = input.reactivate;
   const discardNodeViewCaches = input.discardNodeCache;
   const refreshSelectedSessionSnapshot = input.refreshSession;
-  function handleNodeConnected(nodeId: string, restartWatch = true): void {
+  function refreshActiveNode(nodeId: string, resync: boolean): boolean {
     invalidateNodeManifest(nodeId);
-    if (view.value !== 'nodes' || workspaceNodeId.value !== nodeId) return;
+    if (view.value !== 'nodes') return false;
+    if (resync) discardNodeViewCaches(nodeId);
+    if (workspaceNodeId.value !== nodeId) return false;
     if (
       activeWorkspaceId.value !== undefined &&
       selectedWorkspace.value === undefined &&
       reactivateConnectedWorkspace(nodeId)
     )
-      return;
+      return false;
     void refreshNodeManifest(nodeId);
-    if (!restartWatch) return;
+    return true;
+  }
+
+  function handleNodeConnected(nodeId: string, restartWatch = true): void {
+    if (!refreshActiveNode(nodeId, false) || !restartWatch) return;
     if (activeWorkspaceId.value !== undefined)
       void watchCoordinator.current?.restartWorkspace(activeWorkspaceId.value);
     if (selectedSessionId.value !== undefined) refreshSelectedSessionSnapshot();
   }
 
   function handleWorkbenchResync(nodeId: string): void {
-    invalidateNodeManifest(nodeId);
-    if (view.value !== 'nodes') return;
-    discardNodeViewCaches(nodeId);
+    if (!refreshActiveNode(nodeId, true)) return;
     const target = input.workspaceTarget.value;
-    if (target?.nodeId !== nodeId) return;
-    void refreshNodeManifest(nodeId);
+    if (!target) return;
     input.resetSession();
     const coordinator = watchCoordinator.current;
     void coordinator?.restartWorkspace(target.workspaceId);

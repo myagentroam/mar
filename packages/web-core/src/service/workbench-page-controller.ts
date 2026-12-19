@@ -160,7 +160,7 @@ import { PromptCompletionClientService } from './prompt-completion-client-servic
 import { createWorkbenchTabs } from './workbench-tabs.js';
 import { createWorkspaceTabService } from './workspace-tab-service.js';
 import { createWorkspaceTreeService } from './workspace-tree-service.js';
-import type { Session, Workspace, NodeWorkbenchManifest } from '../model/workbench.js';
+import type { Session, Workspace } from '../model/workbench.js';
 import { WORKSPACE_SESSION_PAGE_SIZE } from '../util/session-list.js';
 import { translate, currentLocale, localePreferenceService } from './locale-preference-service.js';
 import {
@@ -309,7 +309,7 @@ export function createWorkbenchPageController<
   const { selectedWorkspace, workspaceHost, nodeReady, filesReady, terminalReady } =
     workspaceContext;
   const contentSearchReady = computed(() => filesReady.value);
-  const sessionHistorySearchReady = computed(() => {
+  const sessionHistorySupported = computed(() => {
     const target = workspaceTarget.value;
     const workspace = selectedWorkspace.value;
     const host = workspaceHost.value;
@@ -317,13 +317,16 @@ export function createWorkbenchPageController<
       target !== undefined &&
       workspace?.id === target.workspaceId &&
       host?.id === target.nodeId &&
-      host.connected === true &&
       host.disabled === false &&
       host.nodeAppVersion !== undefined &&
       supportsNodeFeature(host.nodeAppVersion, SESSION_HISTORY_SEARCH)
     );
   });
+  const sessionHistorySearchReady = computed(
+    () => sessionHistorySupported.value && workspaceHost.value?.connected === true
+  );
   const sessionHistorySearch = createWorkspaceSessionHistorySearchService({
+    supported: sessionHistorySupported,
     http: workspaceToolsHttp,
     workspace: workspaceTarget,
     ready: sessionHistorySearchReady
@@ -333,9 +336,13 @@ export function createWorkbenchPageController<
   function selectSearchSegment(segment: WorkspaceSearchSegment): void {
     activeSearchSegment.value = segment;
   }
-  watch([contentSearchReady, sessionHistorySearchReady], ([files, history]) => {
-    if (files !== history) selectSearchSegment(files ? 'files' : 'session-history');
-  });
+  watch(
+    [contentSearchReady, sessionHistorySearchReady, nodeManifest],
+    ([files, history, manifest]) => {
+      if (!manifest || !workspaceHost.value?.connected) return;
+      if (files !== history) selectSearchSegment(files ? 'files' : 'session-history');
+    }
+  );
   onBeforeUnmount(sessionHistorySearch.reset);
   const codeNavigationReady = computed(() => filesReady.value);
   const codeNavigationPrewarmReady = computed(() => codeNavigationReady.value);
@@ -414,12 +421,14 @@ export function createWorkbenchPageController<
     onResyncRequired: handleWorkbenchResync,
     onNodeConnection: (nodeId, connected) => {
       scheduleInvalidation.value = { nodeId, verify: true, connectionOnly: true };
-      updateNodeConnection(nodeId, connected);
+      // The live dispatcher owns resync, including node replacement and missed events.
+      const wasConnected = workbenchCapabilityService.setNodeConnection(nodeId, connected);
       if (!connected) {
         conversationWorkspace.clearActivity(nodeId);
         directTransport.nodeInvalidated(nodeId);
         nodeConnections.closeNode(nodeId);
-      } else void refreshNodes().then(() => directTransport.refresh(nodeId, true));
+      } else void refreshNodes();
+      return connected && !wasConnected;
     },
     onNodeUpgrade: (nodeId, snapshot) => {
       const progress = snapshot === null ? null : parseNodeUpgradeProgress(snapshot);
@@ -430,6 +439,8 @@ export function createWorkbenchPageController<
       conversationWorkspace.clearActivity(nodeId);
       directTransport.nodeInvalidated(nodeId);
       nodeConnections.closeNode(nodeId);
+      // Replacement does not toggle eligibility, unlike an offline -> online transition.
+      void directTransport.refresh(nodeId);
       if (nodeId !== workspaceNodeId.value) return;
       showMessage(
         translate('generated.workbenchPageController.aNewerInstanceWithTheSameIdentity'),
@@ -514,12 +525,7 @@ export function createWorkbenchPageController<
     selectedNode: () => workspaceNodeId.value,
     onLeaseExpired: (nodeId) => nodeConnections.expireNode(nodeId),
     onDirectReady: (nodeId) => void nodeConnections.directReady(nodeId),
-    discover: async (nodeId) =>
-      (
-        await request<{ readonly manifest?: NodeWorkbenchManifest }>(
-          '/api/nodes/' + encodeURIComponent(nodeId) + '/workbench-capabilities'
-        )
-      ).manifest,
+    discover: workbenchCapabilityService.discoverNodeManifest,
     sendDirect: (message): boolean => workbenchLiveConnection.sendDirect(message),
     sendTerminalDirect: (message): boolean => workbenchLiveConnection.sendTerminalDirect(message)
   });
@@ -1062,16 +1068,20 @@ export function createWorkbenchPageController<
       ? session.id
       : undefined;
   });
-  const currentHistorySearchReady = computed(() => {
+  const currentHistorySupported = computed(() => {
     const version = workspaceHost.value?.nodeAppVersion;
     return (
-      sessionHistorySearchReady.value &&
+      sessionHistorySupported.value &&
       currentHistorySessionId.value !== undefined &&
       version !== undefined &&
       supportsNodeFeature(version, SCOPED_SESSION_HISTORY_SEARCH)
     );
   });
+  const currentHistorySearchReady = computed(
+    () => currentHistorySupported.value && workspaceHost.value?.connected === true
+  );
   const currentHistorySearch = createWorkspaceSessionHistorySearchService({
+    supported: currentHistorySupported,
     http: workspaceToolsHttp,
     workspace: workspaceTarget,
     sessionId: currentHistorySessionId,
@@ -1312,8 +1322,6 @@ export function createWorkbenchPageController<
     if (!asideSurfaceVisible.value || active?.kind !== 'tool') return;
     if (active.id === 'changes' || active.id === 'files') fileTools.refreshVisible(active.id);
   }
-
-  const { updateNodeConnection } = mainPaneController.events;
 
   const navigationWatchService = createWorkbenchNavigationWatchService({
     coordinator: () => watchCoordinator.current,
@@ -2231,7 +2239,7 @@ export function createWorkbenchPageController<
     workspace: workspaceTarget,
     manifest: nodeManifest,
     selectedWorkspace,
-    sessionHistorySearchReady
+    sessionHistorySearchReady: sessionHistorySupported
   });
   const { select: selectAsideTool, toggleTerminal: toggleAsideTerminal } =
     workbenchAsideService.createInteraction({

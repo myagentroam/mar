@@ -35,11 +35,10 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
   const manifestLoading = ref(false);
   const upgradeProgress = ref<Readonly<Record<string, NodeUpgradeProgress | null>>>({});
   const manifestsByNode = new Map<string, NodeWorkbenchManifest>();
-  const manifestRequestsByNode = new Map<string, number>();
-  let manifestRequest = 0;
+  const manifestRequestsByNode = new Map<string, Promise<NodeWorkbenchManifest>>();
   let nodesRequest = 0;
   let initialNodesRequest: Promise<void> | undefined;
-  let initialNodeConnections: Map<string, boolean> | undefined;
+  let pendingConnections: Map<string, boolean> | undefined;
 
   function applyUpgrade(nodeId: string, progress: NodeUpgradeProgress | null): void {
     upgradeProgress.value = { ...upgradeProgress.value, [nodeId]: progress };
@@ -55,7 +54,7 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
     nodes.value = nodes.value.filter((node) => node.id !== nodeId);
   }
   function setNodeConnection(nodeId: string, connected: boolean): boolean {
-    initialNodeConnections?.set(nodeId, connected);
+    pendingConnections?.set(nodeId, connected);
     const wasConnected = nodes.value.some((node) => node.id === nodeId && node.connected);
     nodes.value = nodes.value.map((node) => (node.id === nodeId ? { ...node, connected } : node));
     return wasConnected;
@@ -71,7 +70,7 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
   function resetResources(): void {
     nodesRequest += 1;
     initialNodesRequest = undefined;
-    initialNodeConnections = undefined;
+    pendingConnections = undefined;
     nodeListStatus.value = 'loading';
     nodes.value = [];
     serverVersion.value = '';
@@ -106,31 +105,26 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
     if (initialNodesRequest !== undefined) return initialNodesRequest;
     nodeListStatus.value = 'loading';
     // The startup caller and any concurrent refresh must see the same first result.
-    const connections = (initialNodeConnections = new Map<string, boolean>());
-    const pending = readNodes(
-      { signal: AbortSignal.timeout(INITIAL_NODE_LIST_TIMEOUT_MS) },
-      connections
-    ).finally(() => {
+    const pending = readNodes({
+      signal: AbortSignal.timeout(INITIAL_NODE_LIST_TIMEOUT_MS)
+    }).finally(() => {
       if (initialNodesRequest !== pending) return;
       initialNodesRequest = undefined;
-      initialNodeConnections = undefined;
     });
     initialNodesRequest = pending;
     return pending;
   }
 
-  async function readNodes(
-    init?: RequestInit,
-    connections?: ReadonlyMap<string, boolean>
-  ): Promise<void> {
+  async function readNodes(init?: RequestInit): Promise<void> {
     const requestId = ++nodesRequest;
+    const connections = (pendingConnections = new Map<string, boolean>());
     try {
       const inventory = (await options.request<{ nodes: NodeSummary[] }>('/api/nodes', init)).nodes;
       if (requestId !== nodesRequest) return;
       if (!Array.isArray(inventory)) throw new Error('Invalid Node list response.');
-      // Live events can arrive before the first inventory is published; retain their connection
+      // Live events can overtake any inventory read; retain their connection
       // facts without treating them as proof that an unlisted Node is visible to this account.
-      const next = connections?.size
+      const next = connections.size
         ? inventory.map((node) => ({
             ...node,
             connected: connections.get(node.id) ?? node.connected
@@ -158,6 +152,8 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
         'error',
         error
       );
+    } finally {
+      if (requestId === nodesRequest) pendingConnections = undefined;
     }
   }
 
@@ -175,19 +171,33 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
     }
   }
 
+  async function readManifest(nodeId: string): Promise<NodeWorkbenchManifest> {
+    const result = await options.request<{ manifest: NodeWorkbenchManifest }>(
+      `/api/nodes/${encodeURIComponent(nodeId)}/workbench-capabilities`
+    );
+    return result.manifest;
+  }
+
+  // Transport discovery consumes the current Node read. It does not own the
+  // Workspace projection or publish a result from an invalidated generation.
+  async function discoverNodeManifest(nodeId: string): Promise<NodeWorkbenchManifest | undefined> {
+    const pending = manifestRequestsByNode.get(nodeId);
+    if (!pending) return restoreNodeManifest(nodeId) ?? readManifest(nodeId);
+    await pending;
+    return restoreNodeManifest(nodeId);
+  }
+
   async function refreshNodeManifest(nodeId: string, throwOnError = false): Promise<void> {
-    const requestId = ++manifestRequest;
-    manifestRequestsByNode.set(nodeId, requestId);
-    const current = () => manifestRequestsByNode.get(nodeId) === requestId;
+    const pending = readManifest(nodeId);
+    manifestRequestsByNode.set(nodeId, pending);
+    const current = () => manifestRequestsByNode.get(nodeId) === pending;
     if (options.workspaceTarget.value?.nodeId === nodeId)
       manifestLoading.value = manifest.value === undefined;
     try {
-      const result = await options.request<{ manifest: NodeWorkbenchManifest }>(
-        `/api/nodes/${encodeURIComponent(nodeId)}/workbench-capabilities`
-      );
+      const next = await pending;
       if (current()) {
-        manifestsByNode.set(nodeId, result.manifest);
-        if (options.workspaceTarget.value?.nodeId === nodeId) manifest.value = result.manifest;
+        manifestsByNode.set(nodeId, next);
+        if (options.workspaceTarget.value?.nodeId === nodeId) manifest.value = next;
       }
     } catch (error) {
       if (current()) {
@@ -195,8 +205,10 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
         if (throwOnError) throw error;
       }
     } finally {
-      if (current() && options.workspaceTarget.value?.nodeId === nodeId)
-        manifestLoading.value = false;
+      if (current()) {
+        manifestRequestsByNode.delete(nodeId);
+        if (options.workspaceTarget.value?.nodeId === nodeId) manifestLoading.value = false;
+      }
     }
   }
 
@@ -225,6 +237,7 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
     refreshNodes,
     refreshServerCapabilities,
     refreshNodeManifest,
+    discoverNodeManifest,
     restoreNodeManifest,
     invalidateNodeManifest,
     retainNodeManifests

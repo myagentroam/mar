@@ -915,7 +915,29 @@ test('Hosted process activity stops on disconnect and resumes after synchronizat
     .locator('html')
     .evaluate((root) => root.style.setProperty('--mar-conversation-activity-fg', '#ff00ff'));
   await expect(page.locator('.conversation-replace-hint')).toHaveCount(0);
-  await page.clock.resume();
+  let releaseWatch!: () => void;
+  const watchGate = new Promise<void>((resolve) => (releaseWatch = resolve));
+  await page.route('**/conversations/conversation-1/watch', async (route) => {
+    if (route.request().method() === 'POST') await watchGate;
+    await route.fallback();
+  });
+  const replacement = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' && request.url().endsWith('/conversations/conversation-1/watch')
+  );
+  try {
+    await page.clock.resume();
+    await replacement;
+    await expect(composerStatus.getByRole('status')).toHaveText('正在重新连接');
+    await expect(page.locator('.composer-input')).not.toBeEditable();
+    await expect(
+      page.locator('.conversation-files .file-open[aria-label="result.txt"]')
+    ).toBeVisible();
+    await expect(page.locator('.conversation-files .files-list')).toHaveAttribute('inert', '');
+  } finally {
+    releaseWatch();
+  }
+  await expect(page.locator('.conversation-files .files-list')).not.toHaveAttribute('inert');
   await expect(indicator).toBeVisible();
   await expect(indicator).toHaveCSS('color', 'rgb(255, 0, 255)');
   await page

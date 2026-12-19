@@ -20,9 +20,8 @@ const props = defineProps<{
   visible: boolean;
   activeSegment: WorkspaceSearchSegment;
   contentSearchReady: boolean;
-  sessionHistorySearchReady: boolean;
+  paused: boolean;
   currentHistorySearch?: ReturnType<typeof createWorkspaceSessionHistorySearchService> | undefined;
-  currentHistorySearchReady?: boolean | undefined;
   currentHistorySessionId?: string | undefined;
   historyScope?: WorkspaceHistorySearchScope | undefined;
   nodeId: string | undefined;
@@ -100,7 +99,10 @@ defineExpose({ focus, snapshot, restore });
       />
     </div>
     <div
-      v-if="activeSegment === 'session-history' && (currentHistorySearchReady || currentOnly)"
+      v-if="
+        activeSegment === 'session-history' &&
+        (currentHistorySearch?.supported.value || currentOnly)
+      "
       class="workspace-search-panel__scope"
     >
       <span :id="historyScopeLabelId" class="workspace-search-panel__scope-label">
@@ -131,8 +133,8 @@ defineExpose({ focus, snapshot, restore });
       :key="currentOnly ? `session:${currentHistorySessionId ?? ''}` : 'workspace'"
       ref="sessionHistorySearchPanel"
       :service="historyService"
-      :enabled="currentOnly ? currentHistorySearchReady === true : sessionHistorySearchReady"
-      :active="visible && activeSegment === 'session-history'"
+      :enabled="historyService.supported.value"
+      :active="!paused && visible && activeSegment === 'session-history'"
       :current-session="currentOnly"
       :open-session="openSession"
     />
