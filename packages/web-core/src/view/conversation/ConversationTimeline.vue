@@ -702,6 +702,7 @@ const {
   trackStyle
 } = createConversationRenderWindow({
   root: timelineElement,
+  itemCount: renderedItemCount,
   blocks: processBlocks,
   expanded: (block) => disclosure.isOpen(block.id) === true,
   hit: () => hitEntry.value?.key,

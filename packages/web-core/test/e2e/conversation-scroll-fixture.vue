@@ -74,6 +74,13 @@ if (parameters.has('live-history')) {
     { flush: 'post' }
   );
 }
+function trimProcessHistory() {
+  const turn = turns.value.at(-1)!;
+  conversation.projection.restoreWindow(
+    [{ ...turn, items: turn.items.filter((item) => !item.processGroup) }],
+    null
+  );
+}
 function submitMessage() {
   scroll.scrollToLatest();
   requestAnimationFrame(() => {
@@ -139,7 +146,7 @@ if (parameters.has('detail-history')) {
     ],
     null
   );
-} else if (parameters.has('live-history')) {
+} else if (parameters.has('live-history') && !parameters.has('long-process')) {
   conversation.projection.restoreWindow(
     [
       {
@@ -154,26 +161,35 @@ if (parameters.has('detail-history')) {
   );
   appendLiveRows();
 } else if (parameters.has('long-process')) {
-  const steps = Array.from({ length: 500 }, (_, i) => ({
+  const compact = parameters.has('compact-history');
+  const live = parameters.has('live-history');
+  const stepCount = live ? 32 : 500;
+  const steps = Array.from({ length: stepCount }, (_, i) => ({
     id: 'step-' + i,
-    kind: 'assistant_message',
+    kind: compact ? 'reasoning' : 'assistant_message',
     status: 'COMPLETED',
     processGroup: { id: 'large', ...(i === 0 ? { isStart: true } : {}) },
-    payload: { text: 'Work step ' + i }
+    payload: compact ? { sections: [{ text: 'Work step ' + i }] } : { text: 'Work step ' + i }
   }));
-  const replies = Array.from({ length: 150 }, (_, i) => ({
+  const replyCount = compact ? 48 : 150;
+  const replies = Array.from({ length: replyCount }, (_, i) => ({
     id: 'reply-' + i,
     kind: 'assistant_message',
     status: 'COMPLETED',
-    payload: { text: 'After work ' + i }
+    payload: {
+      text:
+        compact && i < 10 && !parameters.has('tail-process')
+          ? 'Tall reply\n\n'.repeat(16)
+          : 'After work ' + i
+    }
   }));
   conversation.projection.restoreWindow(
     [
       {
         id: 'work',
         sessionId: selectedSessionId.value!,
-        runId: null,
-        status: 'SUCCEEDED',
+        runId: live ? 'running' : null,
+        status: live ? 'RUNNING' : 'SUCCEEDED',
         items: parameters.has('tail-process') ? [...replies, ...steps] : [...steps, ...replies]
       }
     ],
@@ -465,6 +481,13 @@ onMounted(async () => {
       </button>
     </template>
     <button data-testid="restore-cache" @click="restore">Restore cached conversation</button>
+    <button
+      v-if="parameters.has('compact-history')"
+      data-testid="trim-process"
+      @click="trimProcessHistory"
+    >
+      Trim process history
+    </button>
     <button
       v-if="parameters.has('live-history')"
       data-testid="append-live"

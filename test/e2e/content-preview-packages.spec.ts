@@ -1104,6 +1104,30 @@ test('React previews share dependencies but isolate styles, module state and cle
     .toEqual([2, 2]);
 });
 
+test('Reply flowcharts resolve contrast against the completed insertion batch', async ({
+  page
+}) => {
+  await page.goto(fixture.url + entry);
+  const colors = await page.evaluate(async () => {
+    const { applyReplyDiagramColors } = await import(
+      `${location.origin}/packages/markdown-preview/src/util/reply-diagram-colors.ts`
+    );
+    const holders = ['black', 'white'].map((background) => {
+      const holder = document.createElement('div');
+      holder.innerHTML = `<svg aria-roledescription="flowchart"><g class="node">
+        <rect fill="${background}"/><text fill="${background}">Label</text></g></svg>`;
+      document.body.append(holder);
+      applyReplyDiagramColors(holder);
+      return holder;
+    });
+    // A later insertion in the same patch can change the cascade of earlier siblings.
+    holders[0]!.querySelector('rect')!.style.fill = 'white';
+    await Promise.resolve();
+    return holders.map((holder) => getComputedStyle(holder.querySelector('text')!).fill);
+  });
+  expect(colors).toEqual(['rgb(0, 0, 0)', 'rgb(0, 0, 0)']);
+});
+
 test('Mermaid theme roles and readable legacy fills survive theme changes', async ({ page }) => {
   await page.goto(`${fixture.url}${entry}?live-interactive&chart-style`);
   await page.waitForFunction(() => typeof window.updateLiveInteractiveFixture === 'function');

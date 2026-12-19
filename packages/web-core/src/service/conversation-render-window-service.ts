@@ -24,10 +24,13 @@ export const conversationViewportKey: InjectionKey<{
   following: () => boolean;
 }> = Symbol('conversation-viewport');
 
+const rowSelector = '[data-window-block], .process-content > [data-entry-key]';
+
 /** One timeline owns its measurements and mounted range. Only the scroll service
  * moves the reader; grouping, disclosure and data paging stay outside this service. */
 export function createConversationRenderWindow(options: {
   root: Ref<HTMLElement | undefined>;
+  itemCount: Ref<number>;
   blocks: Ref<ConversationProcessBlock[]>;
   expanded: (block: ConversationProcessBlock) => boolean;
   hit: () => string | undefined;
@@ -137,19 +140,26 @@ export function createConversationRenderWindow(options: {
 
   // Seed estimates from the first real layout, not a fixed line height. Retain
   // the estimate for this width so scrolling never rescales the entire history.
-  function measureWidth(root: HTMLElement) {
+  function measureWidth(root: HTMLElement, seed?: ConversationRowIndex) {
     width = root.clientWidth;
     heights.clear();
     estimates.clear();
     const style = getComputedStyle(root);
     blockGap = parseFloat(style.rowGap);
     recordGap = parseFloat(style.getPropertyValue('--conversation-record-gap'));
-    const sample = [
-      ...root.querySelectorAll<HTMLElement>('[data-window-block]:not([data-process-id])')
-    ]
-      .map((e) => e.getBoundingClientRect().height)
-      .filter((h) => h > 0)
-      .sort((a, b) => a - b);
+    const sample: number[] = [];
+    for (const element of root.querySelectorAll<HTMLElement>(rowSelector)) {
+      const { windowBlock, entryKey, processId } = element.dataset;
+      const key = windowBlock ?? entryKey!;
+      const ordinary = windowBlock && !processId;
+      const retain = seed?.positions.has(key);
+      if (!ordinary && !retain) continue;
+      const height = rowHeight(element);
+      if (height <= 0) continue;
+      if (ordinary) sample.push(height);
+      if (retain) heights.set(key, height);
+    }
+    sample.sort((a, b) => a - b);
     estimate = sample.length ? Math.min(240, sample[Math.floor(sample.length / 2)]!) : 64;
   }
   function rebuild() {
@@ -158,18 +168,29 @@ export function createConversationRenderWindow(options: {
     const next = indexConversationRows(blocks, options.expanded);
     for (const key of estimates.keys()) if (!next.positions.has(key)) estimates.delete(key);
     for (const key of heights.keys()) if (!next.positions.has(key)) heights.delete(key);
+    // Progressive rendering hands long histories to the viewport in one batch.
+    // Collapsing a process must not mount all the remaining offscreen replies.
     if (
-      next.rows.length <= WINDOW_THRESHOLD ||
+      !next.rows.length ||
+      (next.rows.length <= WINDOW_THRESHOLD && options.itemCount.value <= WINDOW_THRESHOLD) ||
       (root && !viewport) ||
       typeof document === 'undefined'
     ) {
+      // Trimming history can replace estimated spacers with real rows above
+      // the reader. Let the scroll owner compensate only a surviving anchor.
+      const restore =
+        index && !following && !dragging && next.rows.length ? options.capture() : undefined;
       trackStyle.value = undefined;
       windowed.value = false;
       index = undefined;
       mounted.value = blocks.map((block) => ({ block, entries: block.entries, style: {} }));
+      if (restore) void nextTick(restore);
       return;
     }
-    if (root && (!index || width !== root.clientWidth)) measureWidth(root);
+    // When a live append first enables windowing, the reader's scroll offset
+    // still includes the actual heights of all preceding rows, not the median.
+    if (root && (!index || width !== root.clientWidth))
+      measureWidth(root, !index && !following ? next : undefined);
     next.layout(heights, blockGap, recordGap, estimate, 0, estimates);
     // Rebase before a prepend so its owner can restore the same DOM anchor after patching.
     const oldTop =
@@ -294,13 +315,7 @@ export function createConversationRenderWindow(options: {
   function observe() {
     const root = options.root.value;
     if (!root || !observer || (!index && !observed.size)) return;
-    const next = new Set(
-      index
-        ? root.querySelectorAll<HTMLElement>(
-            '[data-window-block], .process-content > [data-entry-key]'
-          )
-        : []
-    );
+    const next = new Set(index ? root.querySelectorAll<HTMLElement>(rowSelector) : []);
     settlePrefix(next);
     for (const element of observed)
       if (!next.has(element)) {

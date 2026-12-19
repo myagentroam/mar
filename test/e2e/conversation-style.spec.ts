@@ -1103,6 +1103,74 @@ for (const interrupt of [false, true]) {
   });
 }
 
+test('Starting virtualization on a live append preserves the current reply', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&long-process&compact-history&no-older&live-history&batch`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('After work 47', { exact: true })).toBeInViewport();
+  await expect(region.locator('.process-heading')).toHaveAttribute('aria-expanded', 'false');
+  await expect(region.locator('[data-windowed]')).toHaveCount(0);
+  const reply = region.getByText('After work 25', { exact: true });
+  await reply.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await expect(page.getByTestId('following')).toHaveText('false');
+  const before = await reply.evaluate((el) => el.getBoundingClientRect().top);
+  const shifts = await reply.evaluate(async (el, top) => {
+    document.querySelector<HTMLButtonElement>('[data-testid="append-live"]')!.click();
+    const shifts = [];
+    for (let i = 0; i < 5; i++) {
+      await new Promise(requestAnimationFrame);
+      shifts.push(Math.abs(el.getBoundingClientRect().top - top));
+    }
+    return shifts;
+  }, before);
+  await expect(region.locator('[data-windowed]')).toBeVisible();
+  expect(Math.max(...shifts)).toBeLessThan(2);
+  await expect(reply).toBeInViewport();
+});
+
+for (const nativeAnchoring of [true, false]) {
+  test(`Leaving virtualization keeps the current reply with native anchoring ${nativeAnchoring}`, async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&long-process&compact-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    if (!nativeAnchoring) await region.evaluate((el) => (el.style.overflowAnchor = 'none'));
+    await expect(region.locator('[data-windowed]')).toBeVisible();
+    await expect(region.getByText('After work 47', { exact: true })).toBeInViewport();
+    const reply = region.getByText('After work 39', { exact: true });
+    await reply.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await expect(page.getByTestId('following')).toHaveText('false');
+    const before = (await reply.boundingBox())!.y;
+    await page.getByTestId('trim-process').click();
+    await expect(region.locator('[data-windowed]')).toHaveCount(0);
+    await expect(reply).toBeInViewport();
+    expect(Math.abs((await reply.boundingBox())!.y - before)).toBeLessThan(2);
+    await expect(page.getByTestId('following')).toHaveText('false');
+  });
+}
+
+test('Collapsed history keeps distant replies outside the mounted window', async ({ page }) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&long-process&compact-history&tail-process&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  const first = region.getByText('After work 0', { exact: true });
+  const heading = region.locator('.process-heading');
+  await expect(heading).toBeInViewport();
+  await expect(region.locator('[data-windowed]')).toBeVisible();
+  await expect(first).toHaveCount(0);
+  await wheelToTop(page);
+  await expect(first).toBeInViewport();
+  await page.locator('.conversation-latest').click();
+  await expect(heading).toBeInViewport();
+  await expect(heading).toHaveAttribute('aria-expanded', 'false');
+});
+
 test('A windowed process preserves disclosure across eviction and bounds expanded work', async ({
   page
 }) => {

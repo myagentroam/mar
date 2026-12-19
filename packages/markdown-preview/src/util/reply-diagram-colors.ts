@@ -20,12 +20,15 @@ function luminance(element: SVGElement): number | undefined {
   return 0.2126 * linear(rgb[1]!) + 0.7152 * linear(rgb[2]!) + 0.0722 * linear(rgb[3]!);
 }
 
-/** Resolve the cascade after sanitized SVG insertion, without modifying the source or file previews. */
+// Several replies can insert SVGs in the same patch. Read their final cascade
+// together before paint, rather than forcing style resolution per diagram.
+let pendingLabels: [SVGElement, SVGTextElement][] = [];
+
+/** Apply reply roles without modifying the diagram source or file previews. */
 export function applyReplyDiagramColors(holder: HTMLElement): void {
   const nodes = holder.querySelectorAll<SVGGElement>(
     'svg[aria-roledescription^="flowchart"] g.node'
   );
-  const pairs: [SVGElement, SVGTextElement][] = [];
   for (const node of nodes) {
     const shapes = node.querySelectorAll<SVGElement>(
       ':scope > :is(rect, circle, ellipse, polygon, path)'
@@ -44,11 +47,17 @@ export function applyReplyDiagramColors(holder: HTMLElement): void {
       if (shape.getAttribute('stroke')?.startsWith('var(') && !shape.style.stroke)
         shape.style.stroke = ink;
     }
-    for (const text of texts) pairs.push([shape, text]);
+    if (!pendingLabels.length) queueMicrotask(resolveLabelContrast);
+    for (const text of texts) pendingLabels.push([shape, text]);
   }
-  // Batch style reads before writes so large diagrams don't force layout per label.
+}
+
+function resolveLabelContrast(): void {
+  const pairs = pendingLabels;
+  pendingLabels = [];
   const corrections = new Map<SVGElement, string>();
   for (const [shape, text] of pairs) {
+    if (!shape.isConnected || !text.isConnected) continue;
     const group = getComputedStyle(shape.parentElement!);
     if (group.opacity !== '1' || group.filter !== 'none') continue;
     const bg = luminance(shape);
