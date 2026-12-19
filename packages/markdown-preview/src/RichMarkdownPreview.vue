@@ -111,6 +111,14 @@ renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
       token.content.split('\n').length - Number(token.content.endsWith('\n') || !token.content);
     const closed = end - start > 1 + bodyLines;
     previewAttrs = ` data-fence-preview="${previewKind}" data-fence-key="${start}:${kind}:${token.markup}"${closed ? ' data-fence-closed' : ''}`;
+    // Markdown-it includes a partial closing line in the body until the last
+    // marker arrives. Keep the original code for copying, not for execution.
+    if (previewKind === 'interactive' && !closed) {
+      const tail = token.content.slice(token.content.lastIndexOf('\n') + 1);
+      const marker = tail.replace(/^ {0,3}/, '');
+      if (marker && marker.length < token.markup.length && token.markup.startsWith(marker))
+        previewAttrs += ` data-fence-pending="${end - 1}"`;
+    }
   }
   // Keep both button nodes stable when a streamed closing marker makes Play available.
   const openPreview =
@@ -379,6 +387,7 @@ const html = computed(() => {
         'data-fence-preview',
         'data-fence-key',
         'data-fence-closed',
+        'data-fence-pending',
         'data-custom-fence',
         'data-image-preview',
         'data-image-source',
@@ -436,7 +445,12 @@ type InteractiveView = ReturnType<
 >;
 const interactivePreviews = new Map<
   HTMLElement,
-  { source: string; phase: 'open' | 'closed' | 'incomplete'; view?: InteractiveView }
+  {
+    source: string;
+    phase: 'open' | 'closed' | 'incomplete';
+    pending?: { line: number; prefix: string };
+    view?: InteractiveView;
+  }
 >();
 // Once loaded, dispatch replacement and final updates in this Vue flush.
 // Awaiting another import would let an obsolete Blob factory run first.
@@ -486,22 +500,29 @@ watch(
       return;
     }
     if (sync !== interactiveSync) return;
+    // Compare the pending line only: preceding prose is not part of this session.
+    let lines: string[] | undefined;
+    const lineAt = (index: number) => (lines ??= props.content.split(/\r\n?|\n/))[index] ?? '';
     for (const block of blocks) {
       const body = block.querySelector('pre');
-      const source = body?.querySelector('code')?.textContent ?? '';
       if (!body) continue;
+      const code = body.querySelector('code')?.textContent ?? '';
       const phase = block.hasAttribute('data-fence-closed')
         ? 'closed'
         : streaming
           ? 'open'
           : 'incomplete';
+      const line = block.dataset.fencePending;
+      const pending = phase === 'open' && line !== undefined;
+      const source = pending ? code.slice(0, code.lastIndexOf('\n') + 1) : code;
       const previous = interactivePreviews.get(block);
       // A closed snapshot terminates its session. Only label and theme
       // changes may reuse it; edits and reopening own a fresh React root.
       const extendsSource =
         previous &&
         (previous.phase === 'open'
-          ? source.startsWith(previous.source)
+          ? source.startsWith(previous.source) &&
+            (!previous.pending || lineAt(previous.pending.line).startsWith(previous.pending.prefix))
           : phase === previous.phase && source === previous.source);
       let view = previous?.view;
       if (previous && !extendsSource) {
@@ -543,7 +564,12 @@ watch(
           fallback
         );
       }
-      interactivePreviews.set(block, { source, phase, view });
+      interactivePreviews.set(block, {
+        source,
+        phase,
+        view,
+        ...(pending ? { pending: { line: Number(line), prefix: lineAt(Number(line)) } } : {})
+      });
       view.update(source, phase === 'closed', dark === true, props.labels.chartPreview);
     }
   },

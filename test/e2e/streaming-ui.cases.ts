@@ -793,4 +793,115 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
       await expect(button).toHaveText('new2');
     }
   });
+  for (const [marker, indent] of [
+    ['~~~', ''],
+    ['```', ''],
+    ['~~~~~', '  '],
+    ['````', '   ']
+  ] as const) {
+    test(`React keeps the live input when a ${marker} closing fence arrives in pieces`, async ({
+      page
+    }) => {
+      const { view } = await livePreview(page);
+      const send = (text: string, streaming = true) =>
+        page.evaluate(([text, streaming]) => window.updateLiveInteractiveFixture(text, streaming), [
+          text,
+          streaming
+        ] as const);
+      const source = `export default function App(){const [n,set]=React.useState(0);return <div><button onClick={()=>set(n+1)}>Count:{n}</button><input/></div>}`;
+      const head = marker + 'ui4a/tsx\n' + source;
+      await send(head);
+      await view.getByRole('button').click();
+      const field = view.getByRole('textbox');
+      await field.fill('retained');
+      const original = await field.evaluateHandle((e: HTMLInputElement) => {
+        e.setSelectionRange(1, 4);
+        return e;
+      });
+      const block = page.locator('#rich [data-fence-preview="interactive"]');
+      const code = block.locator('pre code');
+      for (let i = indent.length + 1; i < indent.length + marker.length; i++) {
+        const tail = (indent + marker).slice(0, i);
+        await send(head + '\n' + tail);
+        await expect.poll(() => code.textContent()).toBe(source + '\n' + tail);
+      }
+      await send(head + '\n' + indent + marker, marker[0] === '`');
+      await expect(block).toHaveAttribute('data-fence-closed', '');
+      await expect.poll(() => code.textContent()).toBe(source + '\n');
+      await expect(field).toHaveValue('retained');
+      await expect(field).toBeFocused();
+      expect(
+        await field.evaluate(
+          (e: HTMLInputElement, original) => [e === original, e.selectionStart, e.selectionEnd],
+          original
+        )
+      ).toEqual([true, 1, 4]);
+      await view.getByRole('button').click();
+      await expect(view.getByRole('button')).toHaveText('Count:2');
+    });
+  }
+  test('React resets a pending fence when the closing line replaces rather than extends it', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const source = 'export default function App(){return <input/>}';
+    await update(source);
+    const field = view.getByRole('textbox');
+    await field.fill('old');
+    await update(source + '\n  ~~');
+    await expect.poll(() => page.locator('#rich pre code').textContent()).toBe(source + '\n  ~~');
+    await expect(field).toHaveValue('old');
+    // The two leading spaces were removed. This is not an append.
+    await update(source, true);
+    await expect(field).toHaveValue('');
+  });
+
+  test('React restores a possible closing marker to the source when it becomes JSX text', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const head = 'export default function App(){return <div><input/><p>Start';
+    await update(head);
+    const field = view.getByRole('textbox');
+    await field.fill('live');
+    await update(head + '\n~~');
+    await expect.poll(() => page.locator('#rich pre code').textContent()).toBe(head + '\n~~');
+    const source = head + '\n~~more</p></div>}';
+    await update(source);
+    await expect(view.locator('p')).toHaveText('Start ~~more');
+    await update(source, true);
+    await expect(field).toHaveValue('live');
+    await expect(field).toBeFocused();
+    await expect.poll(() => page.locator('#rich pre code').textContent()).toBe(source + '\n');
+  });
+  test('React keeps a pending fence independent of edits to preceding prose', async ({ page }) => {
+    const { view } = await livePreview(page);
+    const send = (text: string) =>
+      page.evaluate((text) => window.updateLiveInteractiveFixture(text, true), text);
+    const fence = '\n\n~~~ui4a/tsx\nexport default function App(){return <input/>}\n~~';
+    await send('Draft' + fence);
+    const field = view.getByRole('textbox');
+    await field.fill('local');
+    await send('Revised introduction' + fence + '~\n\nAfter');
+    await expect(page.locator('#rich [data-fence-closed]')).toHaveCount(1);
+    await expect(field).toHaveValue('local');
+    await expect(field).toBeFocused();
+  });
+  test('React exposes an unfinished closing line when a quoted stream stops', async ({ page }) => {
+    const { view } = await livePreview(page);
+    const source = 'export default function App(){return <input/>}';
+    const reply = `> ~~~ui4a/tsx\r\n> ${source}\r\n> ~~`;
+    const send = (open: boolean) =>
+      page.evaluate(([text, open]) => window.updateLiveInteractiveFixture(text, open), [
+        reply,
+        open
+      ] as const);
+    await send(true);
+    await expect(view.getByRole('textbox')).toBeVisible();
+    await send(false);
+    await expect(view).toHaveCount(0);
+    const raw = page.locator('#rich blockquote pre code');
+    await expect(raw).toBeVisible();
+    expect(await raw.textContent()).toBe(source + '\n~~');
+  });
 }
