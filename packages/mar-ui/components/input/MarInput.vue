@@ -300,10 +300,12 @@ defineExpose({
         @change="onChange"
         @blur="validateBlur"
       />
-      <span v-if="canClear || canReveal || wordLimit !== undefined" class="mar-ui-input__tools">
+      <span
+        v-if="((canClear || canReveal) && text) || wordLimit !== undefined"
+        class="mar-ui-input__tools"
+      >
         <button
-          v-if="canClear"
-          v-show="text"
+          v-if="canClear && text"
           type="button"
           class="mar-ui-field-action mar-ui-field-clear mar-ui-input__clear"
           :aria-label="locale.clear"
@@ -422,6 +424,7 @@ defineExpose({
   padding-inline: 11px;
 }
 .mar-ui-input__count {
+  font-variant-numeric: tabular-nums;
   color: var(--mar-ui-text-secondary);
   font-size: var(--mar-ui-font-size-meta);
   white-space: nowrap;

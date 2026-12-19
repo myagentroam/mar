@@ -452,4 +452,16 @@ input:disabled {
   line-height: 1.45;
   text-align: center;
 }
+@media (forced-colors: active) {
+  .mar-ui-cascader__option[aria-pressed='true'] {
+    text-decoration: underline;
+  }
+  .mar-ui-cascader__choose[aria-pressed='true']::before {
+    border: 4px double ButtonText;
+    padding: 0;
+  }
+  .mar-ui-cascader__option[aria-expanded='true'] :deep(.mar-icon) {
+    transform: rotate(90deg);
+  }
+}
 </style>

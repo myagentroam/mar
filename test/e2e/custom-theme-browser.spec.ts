@@ -1993,6 +1993,23 @@ for (const scheme of ['Light', 'Dark']) {
   );
 }
 
+test('Forced colors keep the inspected theme distinct after focus leaves', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  const choices = page.locator('.theme-choice');
+  for (const index of [1, 0]) {
+    const selected = choices.nth(index);
+    await selected.click();
+    await page.mouse.move(0, 0);
+    await selected.blur();
+    await expect(selected).toHaveAttribute('aria-pressed', 'true');
+    await expect(selected.locator('.theme-name')).toHaveCSS('text-decoration-line', 'underline');
+    await expect(choices.nth(1 - index).locator('.theme-name')).toHaveCSS(
+      'text-decoration-line',
+      'none'
+    );
+  }
+});
+
 test('theme choices apply immediately without replacing an unsaved draft', async ({
   page
 }, testInfo) => {
@@ -2700,7 +2717,11 @@ for (const scheme of ['Light', 'Dark']) {
         resolvedColorToHex(
           await menu.evaluate((element) => getComputedStyle(element).backgroundColor)
         )
-      ).toBe('#345678');
+      ).toBe(
+        (await page.evaluate(() => CSS.supports('backdrop-filter', 'blur(1px)')))
+          ? '#345678eb'
+          : '#345678'
+      );
     }
   );
 }

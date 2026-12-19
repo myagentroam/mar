@@ -10,6 +10,22 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Forced colors separate a single selection from the keyboard candidate', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.goto(`${fixture.url}mar-select.html`);
+  await page.getByRole('button', { name: 'Open at zero' }).click();
+  const list = page.getByRole('listbox', { name: 'Record state' });
+  const selected = list.getByRole('option', { selected: true });
+  await page.keyboard.press('ArrowDown');
+  await expect(selected.locator('.mar-ui-option__content')).toHaveCSS(
+    'text-decoration-line',
+    'underline'
+  );
+  await expect(
+    list.getByRole('option', { selected: false }).first().locator('.mar-ui-option__content')
+  ).toHaveCSS('text-decoration-line', 'none');
+});
+
 test('Dark Select hover is distinct from its popup and does not replace selection', async ({
   page
 }, testInfo) => {

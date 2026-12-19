@@ -186,4 +186,9 @@ function activate(event: MouseEvent) {
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
 }
+@media (forced-colors: active) {
+  .mar-ui-dropdown-item[aria-current='true'] .mar-ui-dropdown-item__label {
+    text-decoration: underline;
+  }
+}
 </style>

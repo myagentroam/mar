@@ -118,4 +118,9 @@ if (unregister) onBeforeUnmount(unregister);
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
 }
+@media (forced-colors: active) {
+  .mar-ui-option[aria-selected='true']:not(:has(.mar-ui-option__check)) .mar-ui-option__content {
+    text-decoration: underline;
+  }
+}
 </style>

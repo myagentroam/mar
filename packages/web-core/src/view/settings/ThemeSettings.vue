@@ -657,4 +657,9 @@ aside {
     padding: 1rem 0 0;
   }
 }
+@media (forced-colors: active) {
+  .theme-choice[aria-pressed='true'] .theme-name {
+    text-decoration: underline;
+  }
+}
 </style>

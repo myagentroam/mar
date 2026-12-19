@@ -128,7 +128,10 @@ test('MAR input preserves composition through a parent render and emits a single
   await page.goto(`${fixture.url}mar-input.html`);
   const field = page.getByRole('textbox', { name: 'Query' });
   const events = page.getByRole('status', { name: 'Input events' });
+  const body = field.locator('..');
+  await expect(field).toHaveValue('Initial');
   await field.fill('Search');
+  await expect(body).toHaveCSS('padding-inline-end', '1px');
   await expect(events).toHaveText('model:Search|input:Search');
   await field.press('Tab');
   await expect(events).toHaveText('model:Search|input:Search|change:Search');
@@ -140,6 +143,7 @@ test('MAR input preserves composition through a parent render and emits a single
   await expect(field).toHaveValue('');
   const cleared = 'model:Search|input:Search|change:Search|model:|change:|clear|input:';
   await expect(events).toHaveText(cleared);
+  await expect(body).toHaveCSS('padding-inline-end', '7px');
 
   const phase = Number(await field.getAttribute('data-phase'));
   await field.evaluate((element: HTMLInputElement) => {

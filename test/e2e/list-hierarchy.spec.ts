@@ -1282,8 +1282,12 @@ for (const theme of ['daylight', 'dark']) {
           await input.press('Escape');
           await expect(input).toHaveAttribute('aria-expanded', 'false');
           await expect(input).toBeFocused();
-          await page.keyboard.press('Shift+Tab');
-          await page.keyboard.press('Tab');
+          // Start at a known adjacent control; the first and last stops border browser chrome.
+          const sibling = kind === 'model-effort' ? 'runner' : 'model-effort';
+          const neighbor = page.locator(`.composer-${sibling}-select`).getByRole('combobox');
+          await neighbor.focus();
+          await expect(neighbor).toBeFocused();
+          await page.keyboard.press(kind === 'runner' ? 'Shift+Tab' : 'Tab');
           await expect(input).toBeFocused();
           await expect(wrapper).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
           await expect(wrapper).toHaveCSS('outline-style', 'solid');

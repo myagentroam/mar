@@ -30,6 +30,7 @@ const percentage = computed(() => Math.min(100, Math.max(0, props.percentage)));
 
 <style scoped>
 .mar-ui-progress {
+  font-variant-numeric: tabular-nums;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -88,6 +89,20 @@ progress::-moz-progress-bar {
   .mar-ui-progress__segment {
     animation: none;
     inset-inline-start: 35%;
+  }
+}
+@media (forced-colors: active) {
+  .mar-ui-progress__track {
+    outline: 1px solid CanvasText;
+  }
+  progress::-webkit-progress-value {
+    background: Highlight;
+  }
+  progress::-moz-progress-bar {
+    background: Highlight;
+  }
+  .mar-ui-progress__segment {
+    border-block-start: var(--progress-size) solid Highlight;
   }
 }
 @keyframes mar-progress-slide {

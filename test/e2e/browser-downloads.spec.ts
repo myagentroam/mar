@@ -27,6 +27,7 @@ test('Browser confirms a Workspace destination and distinguishes conflicts from 
   const fixture = await startCustomThemeFixture('test/e2e/support/browser-downloads.html');
   try {
     await page.goto(`${fixture.url}browser-downloads.html?workspaceSave`);
+    await expect(page.getByRole('button', { name: 'Downloads', exact: true })).toBeEnabled();
     await update(page, {
       revision: 5,
       items: [{ id: 'ready', name: 'report.bin', state: 'ready', size: 3 }]
@@ -169,9 +170,20 @@ test('Browser shows received bytes, a determinate bar when size is known, and co
     await expect(bar).toHaveAttribute('value', '25');
     await expect(bar).toHaveAttribute('aria-valuetext', '1 KB of 4 KB downloaded');
     await dialog.screenshot({ path: testInfo.outputPath('browser-download-progress.png') });
-
+    await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+    const track = bar.locator('..');
+    await expect(track).toHaveCSS('outline-style', 'solid');
+    const quarter = await track.screenshot();
     await update(page, {
       revision: 10,
+      items: [{ ...pending, receivedBytes: 3072, totalBytes: 4096 }, completing]
+    });
+    await expect(bar).toHaveAttribute('value', '75');
+    expect(await track.screenshot()).not.toEqual(quarter);
+    await page.emulateMedia({ forcedColors: 'none' });
+
+    await update(page, {
+      revision: 11,
       items: [pending, { ...completing, state: 'ready', size: 1234 }]
     });
     const ready = dialog.getByRole('listitem').filter({ hasText: completing.name });

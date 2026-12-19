@@ -189,6 +189,7 @@ button[data-outside='true'] {
   inset-inline-end: 50%;
 }
 .mar-ui-calendar-month__day-number {
+  font-variant-numeric: tabular-nums;
   position: relative;
   display: grid;
   place-items: center;
@@ -203,5 +204,13 @@ button[data-outside='true'] {
 }
 button:focus-visible {
   outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .mar-ui-calendar-month__day[data-range-band]::before {
+    border-block: 1px solid CanvasText;
+  }
+  .mar-ui-calendar-month__day[aria-pressed='true'] .mar-ui-calendar-month__day-number {
+    text-decoration: underline;
+  }
 }
 </style>

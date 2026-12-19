@@ -44,3 +44,10 @@ const options = computed(() => {
     @change="(value) => emit('change', value)"
   />
 </template>
+
+<style scoped>
+.mar-ui-time-select,
+.mar-ui-time-select :deep(.mar-ui-option) {
+  font-variant-numeric: tabular-nums;
+}
+</style>
