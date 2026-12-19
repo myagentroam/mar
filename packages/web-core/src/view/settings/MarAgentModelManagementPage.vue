@@ -321,12 +321,8 @@ const loginPoller = new CodexLoginAttemptPoller(credentialService, {
     else stopCountdown();
   },
   onTerminal: (attempt) => {
-    if (attempt.status === 'SUCCEEDED') {
-      showMessage(translate('marAgentModels.codexLoginSucceeded'), 'success');
-      void loadCredentials(false);
-    } else if (attempt.status !== 'CANCELLED') {
-      showCodexError(attempt.code, attempt.message, 'marAgentModels.codexLoginFailed');
-    }
+    // The dialog owns the terminal result; refreshing the list is a separate operation.
+    if (attempt.status === 'SUCCEEDED') void loadCredentials(false);
   },
   onError: (error) => showCodexRequestError(error, 'marAgentModels.codexLoginFailed')
 });
@@ -1401,13 +1397,12 @@ function showCodexRequestError(error: unknown, fallbackKey: string): void {
   );
 }
 
-function showCodexError(
-  code: string | undefined,
-  message: string | undefined,
-  fallbackKey: string
-) {
-  const key = code === undefined ? undefined : codexCredentialErrorMessageKey(code);
-  showMessage(key === undefined ? (message ?? translate(fallbackKey)) : translate(key), 'error');
+function loginFailureDetail({ code, message }: CodexLoginAttempt): string | undefined {
+  if (!code) return message;
+  const key = codexCredentialErrorMessageKey(code);
+  const reason = key === undefined ? message : translate(key);
+  const diagnostic = translate('errors.diagnosticCode', { value: code });
+  return reason && reason !== code ? `${reason} ${diagnostic}` : diagnostic;
 }
 
 function errorMessageOrFallback(error: unknown, fallbackKey: string): string {
@@ -2507,6 +2502,7 @@ onBeforeUnmount(() => {
       </template>
       <MarResult
         v-else-if="loginAttempt.status === 'SUCCEEDED'"
+        role="status"
         icon="success"
         :title="translate('marAgentModels.codexLoginSucceeded')"
         ><template #icon
@@ -2517,9 +2513,10 @@ onBeforeUnmount(() => {
       ></MarResult>
       <MarResult
         v-else
+        role="alert"
         icon="error"
         :title="translate('marAgentModels.codexLoginFailed')"
-        :sub-title="loginAttempt.code ?? loginAttempt.message"
+        :sub-title="loginFailureDetail(loginAttempt)"
         ><template #icon
           ><MarIcon name="error" size="64" style="color: var(--mar-color-danger-text)" /></template
       ></MarResult>

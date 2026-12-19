@@ -459,14 +459,23 @@ test('Codex credentials appear only after device login and support refresh, test
   const failedDialog = await startLogin(page, 'Failed Codex');
   await expect(failedDialog).toContainText('CODE-1');
   await failedDialog.getByRole('button', { name: '刷新登录状态', exact: true }).click();
-  await expect(failedDialog.getByText('OAuth 登录失败。', { exact: true })).toBeVisible();
-  await expect(page.getByText('Codex 设备登录服务暂时不可用。', { exact: true })).toBeVisible();
-  await failedDialog.getByRole('button', { name: '关闭', exact: true }).click();
+  const failure = failedDialog.getByRole('alert');
+  await expect(failure).toBeVisible();
+  await expect(failure).toContainText('OAuth 登录失败。');
+  await expect(failure).toContainText('Codex 设备登录服务暂时不可用。');
+  await expect(failure).toContainText('CODEX_DEVICE_AUTH_UNAVAILABLE');
+  await failedDialog.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(failedDialog).toBeHidden();
   await expect(page.getByRole('cell', { name: 'Team Codex', exact: true })).toHaveCount(0);
 
   const succeededDialog = await startLogin(page, 'Team Codex');
+  await expect(succeededDialog.getByRole('status')).toHaveText('OAuth 登录成功。');
   await expect(succeededDialog.getByText('OAuth 登录成功。', { exact: true })).toBeVisible();
-  await succeededDialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await succeededDialog
+    .locator('footer')
+    .getByRole('button', { name: '关闭', exact: true })
+    .click();
+  await expect(succeededDialog).toBeHidden();
   const row = page.locator('.mar-ui-table__row').filter({ hasText: 'Team Codex' });
   await expect(row).toBeVisible();
   await expect(row.getByText('account-secret', { exact: true })).toBeVisible();
@@ -511,10 +520,14 @@ test('Codex credentials appear only after device login and support refresh, test
   ).toBeVisible();
   await expect(credentialDetails.getByText('自定义元数据', { exact: true })).toHaveCount(0);
   await expect(credentialDetails.getByText('已导入模型', { exact: true })).toHaveCount(0);
-  await expect(credentialDetails.getByText(/2033年/u)).toBeVisible();
+  const expiry = credentialDetails
+    .locator('.mar-ui-descriptions__item')
+    .filter({ has: page.getByText('访问令牌到期时间', { exact: true }) })
+    .getByRole('definition');
+  await expect(expiry).toHaveText(/^2033-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/u);
   await credentialDetails.getByRole('button', { name: '刷新凭据', exact: true }).click();
   await expect(page.getByText('OAuth 凭据已刷新。', { exact: true })).toBeVisible();
-  await expect(credentialDetails.getByText(/2036年/u)).toBeVisible();
+  await expect(expiry).toHaveText(/^2036-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/u);
   const queryUsage = credentialDetails.getByRole('button', { name: '查询用量', exact: true });
   await expect(queryUsage.locator('[data-mar-icon]')).toBeVisible();
   await queryUsage.click();
@@ -542,8 +555,10 @@ test('Codex credentials appear only after device login and support refresh, test
   await expect(relogin.getByRole('textbox').first()).toHaveValue('Team Codex');
   await relogin.getByRole('button', { name: '开始设备登录', exact: true }).click();
   const reloginAttempt = page.getByRole('dialog', { name: 'Codex 设备登录' });
+  await expect(reloginAttempt.getByRole('status')).toHaveText('OAuth 登录成功。');
   await expect(reloginAttempt.getByText('OAuth 登录成功。', { exact: true })).toBeVisible();
-  await reloginAttempt.getByRole('button', { name: '关闭', exact: true }).click();
+  await reloginAttempt.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(reloginAttempt).toBeHidden();
 
   await page.getByRole('tab', { name: '模型', exact: true }).click();
   await page.getByRole('button', { name: '添加模型', exact: true }).click();
@@ -555,19 +570,20 @@ test('Codex credentials appear only after device login and support refresh, test
   const protocolSelect = addModel.getByRole('combobox', { name: /协议/u });
   await protocolSelect.click({ force: true });
   await page.getByRole('option', { name: 'OpenAI Responses', exact: true }).click();
-  await expect(
-    addModel.locator('.mar-ui-form-item').filter({ hasText: 'Responses 传输' })
-  ).toHaveCount(0);
+  const transport = addModel.getByRole('combobox', { name: 'Responses 传输', exact: true });
+  await expect(transport).toHaveText('HTTP/1.1');
+  await expect(addModel.getByRole('combobox', { name: 'OAuth 凭据' })).toHaveCount(0);
   await protocolSelect.click({ force: true });
   await page.getByRole('option', { name: 'Codex (legacy)', exact: true }).click();
   await expect(contextTokens).toHaveValue('256000');
   await expect(maxOutputTokens).toHaveValue('32000');
-  await expect(
-    addModel.locator('.mar-ui-form-item').filter({ hasText: 'Responses 传输' })
-  ).toBeVisible();
+  await expect(transport).toHaveText('WebSocket');
+  const continuation = addModel.getByRole('checkbox', { name: 'Responses 服务端续接' });
+  await continuation.check();
+  await expect(continuation).toBeChecked();
   await expect(
     addModel.locator('.mar-ui-form-item').filter({ hasText: 'Responses 编码' })
-  ).toContainText('Standard');
+  ).toHaveCount(0);
   const credentialSelect = addModel.getByRole('combobox', {
     name: 'OAuth 凭据',
     exact: true
@@ -609,6 +625,12 @@ test('Codex credentials appear only after device login and support refresh, test
   expect(modelCreateBodies).toEqual([
     {
       name: 'Custom Codex',
+      socks5Url: null,
+      contextGcMode: 'off',
+      conversationModel: true,
+      subagentModel: false,
+      unifiedCompact: false,
+      metadata: { useResourceUrl: false },
       protocol: 'OPENAI_RESPONSES',
       baseUrl: 'https://chatgpt.com/backend-api/codex',
       credential: { type: 'CREDENTIAL_REF', credentialId },
@@ -624,7 +646,6 @@ test('Codex credentials appear only after device login and support refresh, test
       serviceTier: 'default',
       hostedWebSearch: false,
       responsesTransport: { transport: 'WEBSOCKET' },
-      responsesEncoding: 'STANDARD',
       responsesPreviousResponseId: true,
       enabled: true,
       sortOrder: 0
@@ -1297,10 +1318,10 @@ test('Grok connection failures are shown as network errors instead of device aut
   await page.locator('.mar-ui-table__row').filter({ hasText: 'Grok network error' }).click();
   const details = page.getByRole('dialog', { name: 'OAuth 凭据详情' });
   await details.getByRole('button', { name: '查询用量', exact: true }).click();
-  await expect(
-    page.getByText('无法连接 X订阅服务，请检查网络连接和 SOCKS5 代理。', { exact: true })
-  ).toBeVisible();
-  await expect(page.getByText('X订阅设备授权服务暂时不可用。', { exact: true })).toHaveCount(0);
+  const alert = page.getByRole('alert').filter({ hasText: 'XAI_REQUEST_FAILED' });
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText('无法连接 X订阅服务，请检查网络连接和 SOCKS5 代理。');
+  await expect(page.getByText('X订阅设备授权服务暂时不可用。')).toHaveCount(0);
 });
 
 test('Model tabs support saving and cancelling drag ordering', async ({ page }) => {
@@ -1461,13 +1482,13 @@ test('Standard OpenAI Responses edits retain transport and HTTP continuation', a
 });
 
 for (const english of [false, true]) {
-  test(`Codex Responses encoding survives switching and reopening edits ${english ? 'en-US' : 'zh-CN'}`, async ({
+  test(`Codex Responses transport persists without an encoding field after reopening edits ${english ? 'en-US' : 'zh-CN'}`, async ({
     page
   }) => {
     if (english) await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
     await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
     await mockManagementShell(page);
-    let model = { ...importedModel(), responsesEncoding: 'LITE' };
+    let model = importedModel();
     const updates: Record<string, unknown>[] = [];
     await page.route(/\/api\/admin\/mar-agent\/models$/, (route) =>
       json(route, { models: [model] })
@@ -1475,7 +1496,7 @@ for (const english of [false, true]) {
     await page.route(/\/api\/admin\/mar-agent\/models\/model-codex-imported$/, (route) => {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       updates.push(body);
-      model = { ...model, responsesEncoding: String(body.responsesEncoding) };
+      model = { ...model, ...body };
       return json(route, { model });
     });
     await page.route(/\/api\/admin\/mar-agent\/codex-credentials$/, (route) =>
@@ -1483,8 +1504,8 @@ for (const english of [false, true]) {
     );
     await openManagement(page, english);
     for (const [before, after] of [
-      ['Lite', 'Standard'],
-      ['Standard', 'Lite']
+      ['WebSocket', 'HTTP/2'],
+      ['HTTP/2', 'WebSocket']
     ] as const) {
       await page
         .locator('.mar-ui-table__row')
@@ -1492,15 +1513,21 @@ for (const english of [false, true]) {
         .getByRole('button', { name: english ? 'Edit' : '编辑', exact: true })
         .click();
       const dialog = page.getByRole('dialog', { name: english ? 'Edit' : '编辑', exact: true });
-      const field = dialog
-        .locator('.mar-ui-form-item')
-        .filter({ hasText: english ? 'Responses encoding' : 'Responses 编码' });
-      await expect(field).toContainText(before);
-      await field.getByRole('combobox').click({ force: true });
+      await expect(
+        dialog.getByText(english ? 'Responses encoding' : 'Responses 编码', { exact: true })
+      ).toHaveCount(0);
+      const field = dialog.getByRole('combobox', {
+        name: english ? 'Responses transport' : 'Responses 传输'
+      });
+      await expect(field).toHaveText(before);
+      await field.click();
       await page.getByRole('option', { name: after, exact: true }).click();
       await dialog.getByRole('button', { name: english ? 'Save' : '保存', exact: true }).click();
       await expect(dialog).not.toBeVisible();
-      expect(updates.at(-1)?.responsesEncoding).toBe(after.toUpperCase());
+      expect(updates.at(-1)).not.toHaveProperty('responsesEncoding');
+      expect(updates.at(-1)?.responsesTransport).toEqual(
+        after === 'WebSocket' ? { transport: 'WEBSOCKET' } : { transport: 'HTTP', httpVersion: '2' }
+      );
     }
     expect(updates).toHaveLength(2);
   });
