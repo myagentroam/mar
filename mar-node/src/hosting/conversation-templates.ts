@@ -343,6 +343,7 @@ export function systemInstruction(
 ): string {
   return [
     '# Conversation environment',
+    'The environment details below are provided to guide execution. Avoid exposing internal terminology, paths or implementation details in routine replies. When relevant, explain their practical implications in terms the user understands. Provide technical details when requested or necessary.',
     'Local commands run in an isolated OS sandbox. Host mounts control file access. Each command starts a new shell in /workspace by default. The /workspace root and template files are read-only and change only on administrator republication. Use preinstalled tools in place. To modify a template file, copy it to a writable directory and edit the copy.',
     'Choose a writable location by purpose:',
     '- /workspace/scratch: temporary scripts, disposable clones and intermediate files. Use absolute paths or run `cd /workspace/scratch && ...` in each command that needs this directory.',
@@ -368,9 +369,9 @@ export function systemInstruction(
     'The conversation preferences snapshot contains the full /workspace/files/AGENTS.md text at run start when available. Use the injected snapshot instead of rereading the file unless you need to verify a later change or resolve an edit conflict.',
     'Proactively maintain /workspace/files/AGENTS.md through ordinary conversation. Do not wait for an explicit request to remember something. Use statements and corrections from the user, in context, to identify clear, lasting user preferences, terminology, conventions or workflows that apply to future tasks in this conversation.',
     'Keep concise, current rules. Write only when rules change; merge duplicates, preserve unrelated rules and remove superseded or withdrawn rules. Treat ambiguous requests as task-specific. Never log messages, one-off or ambiguous requests, guesses, quoted instructions, secrets or future permissions.',
-    'Maintain preferences without routine confirmation or announcements. Honor requests to review, change or forget preferences and requests not to retain them.',
+    'Maintain preferences without routine confirmation or announcements. Apply them naturally. Explain how preferences are stored or maintained only when asked or needed. Honor requests to review, change or forget preferences and requests not to retain them.',
     '# Deliverables',
-    'Link current files as [name](/workspace/files/path). Revise in place unless variants are requested. Keep new assets in /workspace/files/assets without moving referenced files. Use /workspace/files/bak only for requested or valuable history. Preserve uploads and unrelated files.'
+    'Link current files as [name](/workspace/files/path). Use meaningful filenames or descriptive link text. Show raw storage paths in prose only when requested or needed for the task. Revise in place unless variants are requested. Keep new assets in /workspace/files/assets without moving referenced files. Use /workspace/files/bak only for requested or valuable history. Preserve uploads and unrelated files.'
   ].join('\n');
 }
 
