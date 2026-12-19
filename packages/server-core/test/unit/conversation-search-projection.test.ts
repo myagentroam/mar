@@ -82,6 +82,23 @@ describe('hosted execution search projection', () => {
       intelligentUiEnabled
     };
   }
+  it('prepares the owner-scoped directory cursor separately from the live template', async () => {
+    const { deps, actor, identifiers } = messageFixture();
+    const baseline = { templateId: 'previous', sourceVersion: 5 };
+    const directoryBaseline = vi.fn(async () => baseline);
+    const context = await prepareConversationMessageContext(
+      { ...deps, directoryBaseline },
+      actor,
+      identifiers,
+      undefined
+    );
+    expect(directoryBaseline).toHaveBeenCalledExactlyOnceWith(actor.userId, identifiers);
+    expect(context.templateId).toBe('template');
+    expect(context.preparedExecution.dispatchHints?.conversationDirectoryBaseline).toEqual(
+      baseline
+    );
+  });
+
   it('never grants a former assistant the learning cursor created after unbinding', async () => {
     const { deps, actor, identifiers } = messageFixture();
     let bound = true;

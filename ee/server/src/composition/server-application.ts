@@ -924,6 +924,7 @@ export async function composeServerApplication(
         )
     });
     const conversationRuntime = {
+      directoryBaseline: conversationDirectory.readBaseline.bind(conversationDirectory),
       personalAgentRevision: personalAgent.revision.bind(personalAgent),
       prepareMemory: memoryRuntime.prepare.bind(memoryRuntime),
       personalEnvironment: (userId: number) => environmentSecrets.resolvePersonal(userId),

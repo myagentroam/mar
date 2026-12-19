@@ -13,6 +13,33 @@ const connector = {
 };
 
 describe('prepared connector projection', () => {
+  it('accepts a directory baseline only from the prepared chat message or template switch', () => {
+    const baseline = { templateId: 'old', sourceVersion: 4 };
+    const raw = { __conversationDirectoryBaseline: { ...baseline, sourceVersion: 99 } };
+    const prepared = preparedExecutionSchema.parse({
+      dispatchHints: { conversationDirectoryBaseline: { ...baseline, future: true } }
+    });
+    expect(prepared.dispatchHints?.conversationDirectoryBaseline).toEqual(baseline);
+    for (const invalid of [
+      { ...baseline, sourceVersion: 0 },
+      { ...baseline, templateId: '' }
+    ])
+      expect(
+        preparedExecutionSchema.safeParse({
+          dispatchHints: { conversationDirectoryBaseline: invalid }
+        }).success
+      ).toBe(false);
+    for (const op of ['conversation.runtime.message', 'conversation.runtime.template.switch']) {
+      expect(projectPreparedExecution(op, raw, {}, undefined)).toEqual({});
+      expect(projectPreparedExecution(op, raw, prepared, undefined)).toEqual({
+        __conversationDirectoryBaseline: baseline
+      });
+    }
+    expect(
+      projectPreparedExecution('conversation.runtime.create', raw, prepared, undefined)
+    ).toEqual({});
+  });
+
   it('forwards only an authenticated consumed memory revision on hosted messages', () => {
     const operation = 'conversation.runtime.message';
     const raw = { __consumedMemoryVersion: 999 };

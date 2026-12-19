@@ -424,15 +424,15 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         conversationId: request.params.conversationId
       });
       const authorized = await authorizeExistingConversation(input, actor, request.params);
-      const { template, runtime } = await prepareTemplateRuntime(
-        actor,
-        request.params.nodeId,
-        data.templateId
-      );
+      const [{ template, runtime }, baseline] = await Promise.all([
+        prepareTemplateRuntime(actor, request.params.nodeId, data.templateId),
+        input.directoryBaseline?.(actor.userId, request.params)
+      ]);
+      const preparedExecution = prepareConversationRuntimeResources(runtime, baseline);
       const parsed = conversationRuntimeTemplateSwitchResultSchema.safeParse(
         await requestConversationNode(
           nodeControl,
-          { ...actor, preparedExecution: prepareConversationRuntimeResources(runtime) },
+          { ...actor, preparedExecution },
           request.params.nodeId,
           'conversation.runtime.template.switch',
           { ...data, __template: template }

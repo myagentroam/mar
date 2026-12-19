@@ -13,7 +13,9 @@ export async function lockConversationTarget(
     'SELECT template_id FROM conversation_directory WHERE user_id=? AND node_id=? AND conversation_id=? FOR SHARE',
     [userId, nodeId, id]
   );
-  if (rows[0]?.['template_id'] !== templateId) throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
+  const target = rows[0];
+  if (!target) throw new Error('CONVERSATION_DIRECTORY_NOT_FOUND');
+  if (target['template_id'] !== templateId) throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
 }
 
 /** A deleted target cannot be rebound. A template change requires an explicit resume. */

@@ -807,6 +807,11 @@ describe('Server conversation routes', () => {
       };
       await seedVersion(node, 'office-v1', 2, targetDraft);
       const original = await createConversation(node, [nodeModelOne, nodeModelTwo]);
+      // Model a registered chat whose manifest predates the local directory cursor.
+      expect(node.store.acknowledgeDirectoryChange(original.id, 1)).toBe(true);
+      node.database.raw
+        .prepare('DELETE FROM conversation_directory_state WHERE conversation_id=?')
+        .run(original.id);
       const target = {
         ...template,
         id: targetDraft.templateId,
@@ -831,6 +836,7 @@ describe('Server conversation routes', () => {
       closeApp = () => app.close();
       registerConversationRoutes({
         directory: directoryFixture(),
+        directoryBaseline: async () => ({ templateId: original.templateId, sourceVersion: 3 }),
         app,
         database: fixture.database,
         templates: fixture.templates,
@@ -847,6 +853,15 @@ describe('Server conversation routes', () => {
       });
 
       expect(switched.statusCode, switched.json().error?.code).toBe(200);
+      expect(node.store.pendingDirectoryChanges()).toMatchObject([
+        {
+          kind: 'template',
+          conversationId: original.id,
+          previousTemplateId: original.templateId,
+          templateId: target.id,
+          version: 4
+        }
+      ]);
       expect(switched.json()).toMatchObject({
         conversation: {
           id: original.id,

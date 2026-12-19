@@ -635,6 +635,24 @@ describe('Node hosted conversation store', () => {
     expect(await readdir(outside)).toEqual([]);
   });
 
+  it('seeds only an absent cursor and never rewinds it from a stale request', async () => {
+    const f = await storeFixture();
+    try {
+      seedVersion(f.database);
+      const { conversation } = await createActiveConversation(f, 'older');
+      f.store.restoreDirectoryBinding(42, conversation, {
+        templateId: conversation.templateId,
+        sourceVersion: 8
+      });
+      f.store.restoreDirectoryBinding(42, conversation, { templateId: 'stale', sourceVersion: 1 });
+      expect(f.store.pendingDirectoryChanges()).toEqual([]);
+      await f.store.saveConversation({ ...conversation, lastActivityAt: 2000 });
+      expect(f.store.pendingDirectoryChanges()).toMatchObject([{ kind: 'activity', version: 9 }]);
+    } finally {
+      f.database.close();
+    }
+  });
+
   it('waits for the latest pending template binding independently of earlier directory changes', async () => {
     const { database, store } = await storeFixture();
     const conversationId = 'chat';

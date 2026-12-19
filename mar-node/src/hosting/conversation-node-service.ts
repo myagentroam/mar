@@ -2,6 +2,8 @@ import { ConversationHtmlPreview } from './conversation-html-preview.js';
 import {
   conversationPreviewSchema,
   conversationPreviewReadSchema,
+  conversationDirectoryBaselineSchema,
+  type ConversationDirectoryBaseline,
   conversationApprovalDecisionSchema,
   conversationAutomationSchema,
   type ConversationAutomation,
@@ -896,14 +898,21 @@ export class ConversationNodeService {
         input.attachmentIds.length)
     )
       throw new Error('SCHEDULE_DISPATCH_INVALID');
-    this.assertTemplateContext(
-      payload,
-      this.options.store.requireConversation(payload.userId, input.conversationId)
+    const conversation = this.options.store.requireConversation(
+      payload.userId,
+      input.conversationId
     );
+    this.assertTemplateContext(payload, conversation);
     if (this.historyMutations.has(input.conversationId))
       return Promise.reject(new Error('CONVERSATION_STATE_INVALID'));
     if (this.cleanupLocks.has(input.conversationId)) throw new Error('CONVERSATION_STATE_INVALID');
     this.options.assertCanStartWork?.();
+    if (payload.directoryBaseline)
+      this.options.store.restoreDirectoryBinding(
+        payload.userId,
+        conversation,
+        payload.directoryBaseline
+      );
     return this.runs.admitMessage(
       payload.userId,
       input.conversationId,
@@ -1135,6 +1144,12 @@ export class ConversationNodeService {
       const unchanged = current.templateId === input.templateId;
       if (!unchanged && current.templateId !== input.expectedTemplateId)
         throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
+      if (payload.directoryBaseline)
+        this.options.store.restoreDirectoryBinding(
+          payload.userId,
+          current,
+          payload.directoryBaseline
+        );
       const version = await this.templates.loadTemplateVersion(
         unchanged ? current.activeVersionId : template.currentVersionId!,
         template.id
@@ -1524,6 +1539,7 @@ interface SnapshotContext {
 }
 
 interface ConversationRequestPayload extends SnapshotContext {
+  readonly directoryBaseline?: ConversationDirectoryBaseline;
   readonly queuedExecution?: boolean;
   readonly queueSource?: ConversationWorkSource;
   readonly automation?: ConversationAutomation;
@@ -1570,6 +1586,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __intelligentUi,
     personalInstructions,
     __workspaceWatchSessionHash,
+    __conversationDirectoryBaseline,
     __conversationOwnerProbe,
     __templateDeleted,
     __sourceTemplateId,
@@ -1608,6 +1625,13 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     ...(__automation === undefined
       ? {}
       : { automation: conversationAutomationSchema.parse(__automation) }),
+    ...(__conversationDirectoryBaseline === undefined
+      ? {}
+      : {
+          directoryBaseline: conversationDirectoryBaselineSchema.parse(
+            __conversationDirectoryBaseline
+          )
+        }),
     ...(__conversationOwnerProbe === true ? { ownerProbe: true } : {}),
     ...(__hostedProcess ? { processResources: __hostedProcess as HostedProcessResources } : {}),
     ...(typeof __personalAgentRevision === 'number'

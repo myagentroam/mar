@@ -36,6 +36,69 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation watch', () => {
+  it('replays a missing directory binding before scheduling in an older chat', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      expect(f.store.acknowledgeDirectoryChange(conversationId, 1)).toBe(true);
+      f.database.raw
+        .prepare('DELETE FROM conversation_directory_state WHERE conversation_id=?')
+        .run(conversationId);
+      const operation = 'conversation.runtime.message';
+      const baseline = { templateId: 'previous', sourceVersion: 6 };
+      await f.service.operations()[operation]!(
+        projectPreparedExecution(
+          operation,
+          {
+            conversationId,
+            clientMessageId: randomUUID(),
+            prompt: 'Schedule a check',
+            attachmentIds: [],
+            __requestUserId: 7
+          },
+          {
+            model: { selected: model, catalog: [model] },
+            dispatchHints: { conversationDirectoryBaseline: baseline }
+          },
+          undefined
+        )
+      );
+      expect(f.store.pendingDirectoryChanges()).toMatchObject([
+        {
+          kind: 'template',
+          userId: 7,
+          conversationId,
+          previousTemplateId: 'previous',
+          templateId: 'template-1',
+          version: 7
+        }
+      ]);
+      const invoke = f.runtime.startRun.mock.calls[0]![0].automationTool!;
+      const signal = new AbortController().signal;
+      const pending = invoke(
+        {
+          action: 'create',
+          name: 'Morning',
+          objective: 'Report',
+          triggers: [{ kind: 'daily', time: '07:00' }]
+        },
+        signal
+      );
+      await invoke({ action: 'list' }, signal);
+      expect(f.automationTool).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ command: { action: 'list' } }),
+        signal
+      );
+      expect(f.store.acknowledgeDirectoryChange(conversationId, 7)).toBe(true);
+      await pending;
+      expect(f.automationTool).toHaveBeenCalledTimes(2);
+      expect(f.store.pendingDirectoryChanges()[0]).toMatchObject({ kind: 'activity', version: 8 });
+    } finally {
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await f.service.dispose();
+    }
+  });
+
   it('waits for the hosted binding before creating a task but not for activity or title sync', async () => {
     const f = await watchFixture();
     try {

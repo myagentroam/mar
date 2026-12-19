@@ -27,6 +27,7 @@ export function projectPreparedExecution(
     __memory: _memory,
     __personalAgentRevision: _personalAgentRevision,
     __consumedMemoryVersion: _consumedMemoryVersion,
+    __conversationDirectoryBaseline: _untrustedBaseline,
     __conversationOwnerProbe: _untrustedProbe,
     __intelligentUi: _untrustedIntelligentUi,
     connectors: _untrustedConnectors,
@@ -86,6 +87,11 @@ export function projectPreparedExecution(
     return {
       ...input,
       ...replyGuidance,
+      ...((operation === 'conversation.runtime.message' ||
+        operation === 'conversation.runtime.template.switch') &&
+      prepared?.dispatchHints?.conversationDirectoryBaseline
+        ? { __conversationDirectoryBaseline: prepared.dispatchHints.conversationDirectoryBaseline }
+        : {}),
       ...(operation === 'conversation.runtime.message' && prepared?.dispatchHints?.queueSource
         ? { __queueSource: prepared.dispatchHints.queueSource }
         : {}),

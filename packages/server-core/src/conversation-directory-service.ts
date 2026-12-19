@@ -307,6 +307,14 @@ export class ConversationDirectoryService {
     return { ...location, conversation: this.present(actor.userId, location.conversation) };
   }
 
+  /** Only existing owner-scoped entries can resume the Node's ordered change stream. */
+  readBaseline(
+    userId: number,
+    { nodeId, conversationId }: { nodeId: string; conversationId: string }
+  ) {
+    return this.entries.readBaseline(userId, nodeId, conversationId);
+  }
+
   /** Caller has already authorized the Watch snapshot; this read intentionally does not authorize again. */
   async readItem(
     userId: number,

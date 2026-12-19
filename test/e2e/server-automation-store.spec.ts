@@ -5,6 +5,7 @@ import type { AutomationRunsBefore } from '../../packages/protocol/src/index.js'
 import type { AuditEvent } from '../../packages/server-core/src/audit.js';
 import { conversationAutomationScope } from '../../packages/protocol/src/index.js';
 import { CONVERSATION_DIRECTORY_SCHEMA } from '../../packages/server-core/src/conversation-directory-migration.js';
+import { ConversationDirectoryService } from '../../packages/server-core/src/conversation-directory-service.js';
 import { pauseConversationTasks } from '../../packages/server-core/src/conversation-automation-store.js';
 import { AutomationCommands } from '../../packages/server-core/src/automation-commands.js';
 import { AUTOMATION_SCHEMA_MIGRATION } from '../../packages/server-core/src/automation-schema.js';
@@ -89,15 +90,38 @@ test('Server automation owns the cursor, revision and deletion without a Node co
           triggers: [{ kind: 'daily' as const, time: '09:00' }]
         }
       };
+      const missingOwner = { ...chat, userId: 2 };
       await expect(
-        commandsForChat.invokeConversation('node', { ...createChatTask, userId: 2 })
-      ).rejects.toThrow('CONVERSATION_TEMPLATE_CONFLICT');
+        commandsForChat.invokeConversation('node', { ...missingOwner, command: { action: 'list' } })
+      ).resolves.toEqual({ items: [] });
+      await expect(
+        commandsForChat.invokeConversation('node', {
+          ...missingOwner,
+          command: createChatTask.command
+        })
+      ).rejects.toThrow('CONVERSATION_DIRECTORY_NOT_FOUND');
       await expect(commandsForChat.invokeConversation('node', createChatTask)).rejects.toThrow(
         'CONVERSATION_TEMPLATE_CONFLICT'
       );
-      await pool.query(
-        "UPDATE conversation_directory SET template_id='template' WHERE user_id=1 AND node_id='node' AND conversation_id='chat'"
+      expect(await store.nextWake()).toBeNull();
+      await pool.query(CONVERSATION_DIRECTORY_SCHEMA.conversation_directory_tombstones);
+      const directory = new ConversationDirectoryService(
+        pool,
+        async () => true,
+        () => {},
+        () => now
       );
+      const target = { nodeId: 'node', conversationId: chat.conversationId };
+      expect(await directory.readBaseline(2, target)).toBeUndefined();
+      const baseline = await directory.readBaseline(1, target);
+      expect(baseline).toEqual({ templateId: 'previous', sourceVersion: 1 });
+      await directory.applyNodeChange('node', {
+        ...chat,
+        kind: 'template',
+        templateName: 'Template',
+        previousTemplateId: baseline!.templateId,
+        version: baseline!.sourceVersion + 1
+      });
       const created = (await commandsForChat.invokeConversation('node', createChatTask)) as {
         taskId: string;
       };

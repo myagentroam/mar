@@ -23,6 +23,7 @@ import {
   type ConversationFileProjection,
   type ConversationFilesInput,
   type ConversationFiles,
+  type ConversationDirectoryBaseline,
   type ConversationDirectoryChange,
   type ConversationManifest
 } from '@myagentroam/protocol';
@@ -325,6 +326,36 @@ export class ConversationStore {
     const scratchDirectory = join(root, 'scratch');
     await this.ensureDirectory(scratchDirectory, root);
     return { root, scratchDirectory, temporaryDirectory: tmp };
+  }
+
+  /** Older manifests may lack an outbox cursor. Only a matching Server entry can seed it;
+   * never rewind a live cursor or replace a tombstone with a stale request. */
+  restoreDirectoryBinding(
+    userId: number,
+    conversation: ConversationManifest,
+    baseline: ConversationDirectoryBaseline
+  ) {
+    const db = this.options.database.raw;
+    if (
+      db
+        .prepare('SELECT 1 FROM conversation_directory_state WHERE conversation_id=?')
+        .get(conversation.id)
+    )
+      return;
+    const queued = this.commitDirectoryMutation(() => {
+      db.prepare(
+        'INSERT INTO conversation_directory_state(conversation_id,user_id,version) VALUES (?,?,?)'
+      ).run(conversation.id, userId, baseline.sourceVersion);
+      return (
+        baseline.templateId !== conversation.templateId &&
+        this.appendDirectoryChange(db, conversation.id, conversation.templateId, {
+          kind: 'template',
+          previousTemplateId: baseline.templateId,
+          templateName: conversation.templateName
+        })
+      );
+    });
+    if (queued) this.notifyDirectoryChangeQueued();
   }
 
   /** Ordered delivery makes the latest pending binding sufficient, even behind unrelated changes. */

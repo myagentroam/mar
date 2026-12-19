@@ -93,6 +93,15 @@ export class ConversationEntryStore {
     return rows.map(toDirectoryItem);
   }
 
+  async readBaseline(userId: number, nodeId: string, conversationId: string) {
+    const [rows] = await this.pool.execute<DirectoryRow[]>(
+      'SELECT template_id,source_version FROM conversation_directory WHERE user_id=? AND node_id=? AND conversation_id=?',
+      [userId, nodeId, conversationId]
+    );
+    const row = rows[0];
+    return row && { templateId: row.template_id, sourceVersion: asSafeNumber(row.source_version) };
+  }
+
   async getDirectoryItem(
     userId: number,
     nodeId: string,

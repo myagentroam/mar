@@ -1,4 +1,4 @@
-import type { PreparedExecution } from '@myagentroam/protocol';
+import type { ConversationDirectoryBaseline, PreparedExecution } from '@myagentroam/protocol';
 import {
   conversationIdInputSchema,
   conversationRuntimeSnapshotSchema,
@@ -18,6 +18,7 @@ import { prepareGitExecutionContext } from './git-execution-forwarding.js';
 import type { PersonalGitService } from './personal-git-service.js';
 
 export interface ConversationProcessResources {
+  readonly directoryBaseline?: import('./conversation-directory-service.js').ConversationDirectoryService['readBaseline'];
   readonly personalEnvironment?: (userId: number) => Promise<Readonly<Record<string, string>>>;
   readonly git?: Pick<PersonalGitService, 'getRuntime'>;
 }
@@ -177,13 +178,18 @@ export async function prepareConversationMessageContext(
   );
   if (requested !== undefined && (!requested.enabled || requested.conversationModel === false))
     throw new Error('MAR_AGENT_MODEL_DISABLED');
-  const preparedExecution = prepareConversationRuntimeResources(runtime);
-  const [environment, git, instructions, intelligentUi] = await Promise.all([
-    input.personalEnvironment?.(actor.userId),
-    input.git && prepareGitExecutionContext(input.git, actor.userId),
-    input.conversationInstructions?.(actor.userId),
-    input.intelligentUiEnabled?.(actor.userId)
-  ]);
+  const [environment, git, instructions, intelligentUi, conversationDirectoryBaseline] =
+    await Promise.all([
+      input.personalEnvironment?.(actor.userId),
+      input.git && prepareGitExecutionContext(input.git, actor.userId),
+      input.conversationInstructions?.(actor.userId),
+      input.intelligentUiEnabled?.(actor.userId),
+      input.directoryBaseline?.(actor.userId, identifiers)
+    ]);
+  const preparedExecution = prepareConversationRuntimeResources(
+    runtime,
+    conversationDirectoryBaseline
+  );
   if (environment) preparedExecution.environment = environment;
   if (git?.gitConfiguration) preparedExecution.gitConfiguration = git.gitConfiguration;
   if (instructions) preparedExecution.personalInstructions = instructions;
@@ -365,24 +371,29 @@ export async function conversationRuntimeModels(input: {
 }
 
 /** Base resources exclude Workspace settings. Only authorized messages add Conversation preferences. */
-export function prepareConversationRuntimeResources(runtime: {
-  readonly searchBackendAvailable?: boolean;
-  readonly compact?: import('@myagentroam/protocol').MarAgentRuntimeCompactConfiguration;
-  readonly runtimeScopeId?: string;
-  readonly connectors?: readonly import('@myagentroam/protocol').PreparedConnector[];
-  readonly model?: MarAgentRuntimeModelConfiguration;
-  readonly modelCatalog: readonly MarAgentRuntimeModelConfiguration[];
-}): PreparedExecution {
-  return {
+export function prepareConversationRuntimeResources(
+  runtime: {
+    readonly searchBackendAvailable?: boolean;
+    readonly compact?: import('@myagentroam/protocol').MarAgentRuntimeCompactConfiguration;
+    readonly runtimeScopeId?: string;
+    readonly connectors?: readonly import('@myagentroam/protocol').PreparedConnector[];
+    readonly model?: MarAgentRuntimeModelConfiguration;
+    readonly modelCatalog: readonly MarAgentRuntimeModelConfiguration[];
+  },
+  conversationDirectoryBaseline?: ConversationDirectoryBaseline
+): PreparedExecution {
+  const prepared: PreparedExecution = {
     model: {
       selected: runtime.model,
       catalog: runtime.modelCatalog,
       compact: runtime.compact,
       runtimeScopeId: runtime.runtimeScopeId
     },
-    ...(runtime.searchBackendAvailable === undefined
-      ? {}
-      : { dispatchHints: { searchBackendAvailable: runtime.searchBackendAvailable } }),
     ...(runtime.connectors === undefined ? {} : { connectors: [...runtime.connectors] })
   };
+  if (runtime.searchBackendAvailable !== undefined)
+    prepared.dispatchHints = { searchBackendAvailable: runtime.searchBackendAvailable };
+  if (conversationDirectoryBaseline)
+    prepared.dispatchHints = { ...prepared.dispatchHints, conversationDirectoryBaseline };
+  return prepared;
 }

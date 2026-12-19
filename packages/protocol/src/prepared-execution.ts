@@ -18,6 +18,12 @@ const preparedModelSchema = z.object({
   runtimeScopeId: z.unknown().optional()
 });
 
+export const conversationDirectoryBaselineSchema = z.object({
+  templateId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/),
+  sourceVersion: z.number().int().positive().safe()
+});
+export type ConversationDirectoryBaseline = z.infer<typeof conversationDirectoryBaselineSchema>;
+
 export const preparedExecutionSchema = z.object({
   connectors: preparedConnectorsSchema.optional(),
   model: preparedModelSchema.optional(),
@@ -36,6 +42,7 @@ export const preparedExecutionSchema = z.object({
       queueSource: conversationWorkSourceSchema.optional(),
       personalAgentRevision: z.number().int().positive().optional(),
       consumedMemoryVersion: z.number().int().nonnegative().optional(),
+      conversationDirectoryBaseline: conversationDirectoryBaselineSchema.optional(),
       conversationOwnerProbe: z.boolean().optional(),
       intelligentUi: z.boolean().optional()
     })
