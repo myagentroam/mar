@@ -11,6 +11,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 // @test-covers packages/web-core/src/styles.css
+// @test-covers packages/web-core/src/service/workbench-tabs.ts
 // @test-covers packages/web-core/src/view/LoginPage.vue
 // @test-covers packages/web-core/src/view/workbench/notes/WorkbenchNotes.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchPage.vue
@@ -293,6 +294,33 @@ test('Directory search refreshes loaded workspaces without losing the search', a
   await expect(tree.getByText('巡检项目', { exact: true })).toHaveCount(0);
 });
 
+test('Desktop mixed tabs keep the directory chosen in the sidebar', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+  );
+  await page.goto(fixture.url + 'new-session-group.html');
+  const tree = page.locator('.workspace-tree');
+  await tree.getByRole('button', { name: /node-1/ }).click();
+  await tree.getByRole('button', { name: 'project' }).click();
+  const chats = tree.getByRole('radio', { name: '对话', exact: true });
+  const workspaces = tree.getByRole('radio', { name: '工作区', exact: true });
+  await chats.check();
+  await tree.getByRole('button', { name: '新建对话', exact: true }).click();
+  const workspace = page.locator('.workspace-tab[data-type=workspace] [role=tab]');
+  const draft = page.locator('.workspace-tab[data-type=chat] [role=tab]');
+  await expect(draft).toBeVisible();
+  await workspace.click();
+  await expect(workspace).toHaveAttribute('aria-selected', 'true');
+  await expect(chats).toBeChecked();
+  await workspaces.check();
+  await draft.click();
+  await expect(draft).toHaveAttribute('aria-selected', 'true');
+  await expect(workspaces).toBeChecked();
+  await expect(tree.getByRole('button', { name: 'project' })).toBeVisible();
+});
+
 test('Mobile mixed tabs keep their height when switching to a tall conversation', async ({
   page
 }) => {
@@ -332,6 +360,9 @@ test('Mobile mixed tabs keep their height when switching to a tall conversation'
   await workspace.click();
   await expect(workspace).toHaveAttribute('aria-selected', 'true');
   expect(await geometry()).toEqual(baseline);
+  await strip.locator('.workbench-tree-toggle').click();
+  await expect(page.getByRole('radio', { name: '对话', exact: true })).toBeChecked();
+  await expect(page.locator('#conversation-pane-history')).toBeVisible();
 });
 
 test('Workspace directory after a chat reload shows confirmed nodes without leaving chat', async ({
@@ -349,6 +380,7 @@ test('Workspace directory after a chat reload shows confirmed nodes without leav
   await expect(page.locator('.conversation-draft')).toBeVisible();
   await page.reload();
   await expect(page.locator('.conversation-workspace')).toBeVisible();
+  await expect(page.getByRole('radio', { name: '对话', exact: true })).toBeChecked();
   await page.getByRole('radio', { name: '工作区', exact: true }).check();
   const tree = page.locator('.workspace-tree');
   const node = tree.getByRole('button', { name: /node-1/ });

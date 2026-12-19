@@ -30,9 +30,7 @@ export function createWorkbenchTabs(input: {
   show: (view: 'conversations' | 'nodes') => void;
 }) {
   const { chats, view, collection } = input;
-  const directory = ref<'nodes' | 'conversations'>(
-    view.value === 'conversations' ? 'conversations' : 'nodes'
-  );
+  const directory = ref<'nodes' | 'conversations'>('nodes');
   const draft = ref(false);
   const selected = computed(() => {
     const node = chats.selectedNodeId.value,
@@ -70,9 +68,6 @@ export function createWorkbenchTabs(input: {
         collection.update(tab);
     });
   });
-  watch(view, (surface) => {
-    if (surface === 'nodes' || surface === 'conversations') directory.value = surface;
-  });
   // The draft owns no Conversation identity until its first send is acknowledged.
   function startDraft() {
     draft.value = true;
@@ -82,7 +77,6 @@ export function createWorkbenchTabs(input: {
     // Reopening a draft must not detach the Watch already bound for its first upload.
     if (!draft.value) input.clearChat();
     startDraft();
-    directory.value = 'conversations';
     input.show('conversations');
   }
   function conversationTab(nodeId: string, id: string) {
@@ -109,7 +103,6 @@ export function createWorkbenchTabs(input: {
   }
   async function activate(tab: WorkbenchTab) {
     if ('workspaceId' in tab) {
-      directory.value = 'nodes';
       const opening = input.openWorkspace(tab);
       if (view.value === 'conversations') input.show('nodes');
       await opening;
@@ -119,7 +112,6 @@ export function createWorkbenchTabs(input: {
       newChat();
       return;
     }
-    directory.value = 'conversations';
     if (!draft.value && selected.value?.id === tab.id) {
       collection.touch(tab.id);
       input.show('conversations');

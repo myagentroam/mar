@@ -7,7 +7,7 @@ lastUpdated: 2026-12-19
 
 To work on a project, open **Work**, expand a Node in the left sidebar, and select a registered Workspace you can access. Selecting a Node name only expands or collapses the group. It doesn't switch Workspaces. To start with a preset environment, use [Chat](hosted-conversations.md).
 
-In **Work**, use **Workspace** or **Chat** above the search field to browse either list without switching tabs. Each chat opens in its own tab beside your Workspaces. Selecting an open chat returns to that tab. Closing a chat tab doesn't delete the chat, stop a running task, or clear that chat's text draft. In the same browser tab, reopen the chat from **Chat** to continue editing.
+In **Work**, use **Workspace** or **Chat** above the search field to browse either list without switching tabs. Switching tabs also leaves your sidebar on the list you chose. Each chat opens in its own tab beside your Workspaces. Selecting an open chat returns to that tab. Closing a chat tab doesn't delete the chat, stop a running task, or clear that chat's text draft. In the same browser tab, reopen the chat from **Chat** to continue editing.
 
 Under **Workspace**, search loaded Nodes and Workspaces by name, group, or path. If you can't find a Workspace, clear the search, expand its Node, and search again once the list loads. Use **Refresh Nodes and Workspaces** on the right of the search field to update the list without clearing your search. To search chat titles instead, switch to [Chat](hosted-conversations.md).
 

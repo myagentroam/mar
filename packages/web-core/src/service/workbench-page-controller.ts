@@ -1622,6 +1622,8 @@ export function createWorkbenchPageController<
     conversationWorkspace.composerDraft.bindStorage(session);
     workbenchLayoutService.bindStorage({ local, session });
     workbenchRouteService.bindStorage(local);
+    // Seed the directory from the restored route once. Tab switches only change the main view.
+    strip.directory.value = view.value === 'conversations' ? 'conversations' : 'nodes';
     workspaceUploadService.bindStorage(session);
     workbenchNotificationService.bindStorage(local, local.physicalKey);
     restoreWorkbenchState();

@@ -541,6 +541,24 @@ describe('Workbench controller composition behavior', () => {
     expect(page.application.view).toBe('conversations');
   });
 
+  it('seeds the directory from the saved mode without following later chat tab activations', async () => {
+    vi.spyOn(localStorage, 'getItem').mockImplementation((key) =>
+      key.endsWith('mar.workbench.mode.v1') ? 'conversations' : null
+    );
+    const { page, navigation } = controller();
+    const strip = page.selection.strip;
+    expect(strip.directory).toBe('conversations');
+    strip.rememberChat('host-node', 'saved-chat');
+    const chat = strip.tabs[0]!;
+    strip.directory = 'nodes';
+    navigation.selectView('nodes');
+    await flushComponent();
+    await strip.activate(chat);
+    await flushComponent();
+    expect(strip.activeId).toBe(chat.id);
+    expect(strip.directory).toBe('nodes');
+  });
+
   it('recovers the node directory in Chat without restoring the cached Workspace', async () => {
     const workspace = { nodeId: node.id, workspaceId: 'workspace-a' };
     vi.spyOn(localStorage, 'getItem').mockImplementation((key) =>
