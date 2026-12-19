@@ -599,7 +599,30 @@ for (const labels of [
         )
       )
       .toBe(shareText);
+    // A delayed password challenge must not reopen UI after its share dialog closes.
+    const copyPath = '**/api/agent-sessions/session-1/shares/*/copy*';
+    const pending = page.waitForRequest(copyPath);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(copyPath, async (route) => {
+      await gate;
+      await json(route, { password: null });
+    });
+    await historicalCopy.click();
+    const request = await pending;
     await dialog.locator('.mar-ui-dialog__close').click();
+    await expect(dialog).toHaveCount(0);
+    release();
+    await (await request.response())!.finished();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        )
+    );
+    await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 }
 

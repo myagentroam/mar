@@ -1197,6 +1197,24 @@ test('custom theme JSON flows through warnings, save, Appearance, reload, export
   expect(apiRequests).toEqual([]);
 });
 
+test('Leaving theme settings dismisses a pending deletion without deleting the theme', async ({
+  page
+}) => {
+  const rows = page.locator('.theme-option');
+  await useThemeMenu(page, rows.first(), 'Duplicate');
+  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
+  await expect(rows).toHaveCount(3);
+  const saved = await page.evaluate(() => localStorage.getItem('mar.customThemes'));
+  await useThemeMenu(page, rows.last(), 'Delete');
+  const dialog = page.getByRole('dialog', { name: 'Delete theme', exact: true });
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  // Simulate a route change outside the modal, not a pointer click through it.
+  await page.locator('nav button').filter({ hasText: 'Appearance' }).dispatchEvent('click');
+  await expect(page.locator('.theme-settings')).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('mar.customThemes'))).toBe(saved);
+});
+
 test('duplicate, draft protection and formatting work without changing the active palette', async ({
   page
 }) => {

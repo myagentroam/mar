@@ -382,7 +382,9 @@ test('Work session shares preserve the original conversation, readonly previews 
     );
     const revokedRelay = fileRelays.get(b)![0]!;
     expect(revokedRelay.isClosed()).toBe(false);
-    await consolePage.locator('.mar-ui-dialog__footer .mar-ui-button--primary').click();
+    const revoke = consolePage.getByRole('dialog', { name: 'Delete share', exact: true });
+    await expect(revoke.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+    await revoke.getByRole('button', { name: 'Delete', exact: true }).click();
     expect((await removal).status()).toBe(204);
     await expect(shareRow(first.share.id)).toHaveCount(0);
     await expect(a.locator('.share-entry')).toContainText('no longer available');

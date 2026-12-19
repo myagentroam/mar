@@ -581,6 +581,7 @@ async function confirmDiscard(): Promise<boolean> {
   try {
     await MarMessageBox.confirm(msg('discardConfirm'), msg('discard'), {
       type: 'danger',
+      signal: lifetime.signal,
       confirmButtonText: msg('discard')
     });
     return true;

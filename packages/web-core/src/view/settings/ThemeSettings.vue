@@ -89,11 +89,13 @@ const rules = computed<FormRules>(() => ({
   ]
 }));
 
+const lifetime = new AbortController();
 async function confirmDiscard(): Promise<boolean> {
   if (!unsaved.value) return true;
   try {
     await MarMessageBox.confirm(t('customThemes.discard'), t('customThemes.discardTitle'), {
       type: 'danger',
+      signal: lifetime.signal,
       confirmButtonText: t('customThemes.discardAction'),
       cancelButtonText: t('customThemes.cancel')
     });
@@ -129,6 +131,7 @@ async function reset(): Promise<void> {
   try {
     await MarMessageBox.confirm(t('customThemes.resetConfirm'), t('customThemes.resetTitle'), {
       type: 'danger',
+      signal: lifetime.signal,
       confirmButtonText: t('customThemes.reset'),
       cancelButtonText: t('customThemes.cancel')
     });
@@ -169,6 +172,7 @@ async function remove(id: CustomTheme['id'], name: string): Promise<void> {
       t('customThemes.deleteTitle'),
       {
         type: 'danger',
+        signal: lifetime.signal,
         confirmButtonText: t('customThemes.remove'),
         cancelButtonText: t('customThemes.cancel')
       }
@@ -241,7 +245,10 @@ onMounted(() => {
   void selectTheme(themes.value[0]!);
   window.addEventListener('beforeunload', beforeUnload);
 });
-onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
+onBeforeUnmount(() => {
+  lifetime.abort();
+  window.removeEventListener('beforeunload', beforeUnload);
+});
 </script>
 
 <template>

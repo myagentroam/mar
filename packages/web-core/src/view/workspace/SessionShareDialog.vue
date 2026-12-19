@@ -133,6 +133,7 @@ async function copyRecord(id: string): Promise<void> {
         translate('sessionShare.restorePassword'),
         translate('sessionShare.copyTitle'),
         {
+          signal: lifetime.signal,
           confirmButtonText: translate('sessionShare.copy'),
           inputType: 'password',
           inputPattern: /^[0-9]{6}$/u,
@@ -141,10 +142,11 @@ async function copyRecord(id: string): Promise<void> {
       );
       password = await service.copyPassword(id, result.value);
     }
-    if (password !== null)
+    if (!lifetime.signal.aborted && password !== null)
       await copy(translate('sessionShare.shareText', { link: link(id), password }));
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close') showMessage(errorMessage(error), 'error', error);
+    if (!lifetime.signal.aborted && error !== 'cancel' && error !== 'close')
+      showMessage(errorMessage(error), 'error', error);
   }
 }
 </script>

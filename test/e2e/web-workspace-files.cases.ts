@@ -1930,8 +1930,10 @@ test('Text files default to read-only and support editing, saving, replacement, 
   await expect(preview).toBeVisible();
   await editor.click({ button: 'right' });
   await page.getByRole('menuitem', { name: '重新加载' }).click();
-  await expect(page.locator('.mar-message-box')).toContainText('重新加载会丢弃未保存的修改');
-  await page.locator('.mar-ui-dialog__footer .mar-ui-button--primary').click();
+  const unsaved = page.getByRole('dialog', { name: '存在未保存的修改', exact: true });
+  await expect(unsaved).toContainText('重新加载将丢失尚未保存的修改。');
+  await expect(unsaved.getByRole('button', { name: '取消' })).toBeFocused();
+  await unsaved.getByRole('button', { name: '放弃修改并重新加载', exact: true }).click();
   await expect(editor).toContainText('answer1()');
   await expect(editor).toHaveAttribute('contenteditable', 'false');
   await preview.getByRole('button', { name: '编辑文件', exact: true }).click();
@@ -1973,7 +1975,8 @@ test('Text files default to read-only and support editing, saving, replacement, 
   await expect(preview).toBeVisible();
   await expect(editor).toContainText('// pasted from menu');
   await closeWindow.click();
-  await page.locator('.mar-ui-dialog__footer .mar-ui-button--primary').click();
+  await expect(unsaved.getByRole('button', { name: '取消' })).toBeFocused();
+  await unsaved.getByRole('button', { name: '放弃修改', exact: true }).click();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
 });
 
