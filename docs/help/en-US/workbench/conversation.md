@@ -87,7 +87,7 @@ If the composer is empty both when you start Rollback and when the history reloa
 
 ## Live performance
 
-A conversation segment may show **Latency** and **TPS** in its heading. Hover, focus, or tap **Info** for available **Input**, **Output**, and **Cache Hit Rate**. These are observations for an individual model request, not totals for a turn or Session. Missing values show `—`, not zero. While a Run is active, **Waiting for First Response** and **Last Visible Response** show time awaiting the first response or visible progress. A long wait alone does not mean the model is stuck. Metrics are available only on the current page and Run; they are not conversation history.
+A conversation segment may show **Latency** and **TPS** in its heading. Hover over, focus, or tap **Info** to see **Input**, **Output**, and **Cache Hit Rate**. Clicking shows the details immediately. Clicking again neither closes nor pins the tooltip. Move the pointer away or press Esc to dismiss it. These are observations for an individual model request, not totals for a turn or Session. Missing values show `—`, not zero. While a Run is active, **Waiting for First Response** and **Last Visible Response** show time awaiting the first response or visible progress. A long wait alone does not mean the model is stuck. Metrics are available only on the current page and Run; they are not conversation history.
 
 ## Clear a MAR Agent session history
 
