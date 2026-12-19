@@ -1205,6 +1205,9 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
   await page.route('**/api/runner-usage/status?nodeId=personal-node', (route) =>
     json(route, { statuses: [] })
   );
+  await page.route('**/api/connectors/nodes/*/overrides', (route) =>
+    json(route, { overrides: [] })
+  );
   await page.route('**/api/environment-secrets**', (route) => json(route, { secrets: [] }));
   let hostingCapability:
     | {
@@ -1323,8 +1326,9 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
   await expect.poll(() => nodeDirectoryRequests).toBeGreaterThanOrEqual(1);
   await page.getByRole('button', { name: '管理', exact: true }).click();
   await page.getByRole('button', { name: '节点管理' }).click();
-  await page.getByRole('cell', { name: '个人托管节点', exact: true }).click();
+  await page.getByRole('button', { name: '个人托管节点', exact: true }).click();
   const personalDetails = page.getByRole('dialog', { name: '节点详情' });
+  await expect(personalDetails).toBeVisible();
   await expect(
     personalDetails.getByRole('button', { name: '启用对话承载', exact: true })
   ).toHaveCount(0);
@@ -1332,7 +1336,7 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
   await page.keyboard.press('Escape');
   await expect(personalDetails).toHaveCount(0);
 
-  await page.getByRole('cell', { name: '托管节点', exact: true }).click();
+  await page.getByRole('button', { name: '托管节点', exact: true }).click();
   const details = page.getByRole('dialog', { name: '节点详情' });
   const enable = details.getByRole('button', { name: '启用对话承载', exact: true });
   await expect(enable).toBeEnabled();

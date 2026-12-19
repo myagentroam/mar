@@ -3,6 +3,64 @@ import type { BrowserFindOperation } from '../../packages/protocol/src/browser-a
 import { BrowserPageFind } from '../../mar-node/src/browser/browser-page-find.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
+test('Find actions stay in place as counts clear and return near the wrap boundary', async ({
+  page
+}) => {
+  const app = await startCustomThemeFixture('test/e2e/support/browser-find.html');
+  try {
+    await page.clock.install();
+    await page.exposeFunction('fixtureFind', (operation: BrowserFindOperation) => {
+      if (operation.action !== 'start') return;
+      if (operation.query === 'failed') return;
+      if (operation.query === 'partial') return { index: 0, total: 0, limited: true };
+      return operation.query === 'many'
+        ? { index: 500, total: 500, limited: true }
+        : { index: 1, total: 2, limited: false };
+    });
+    await page.goto(`${app.url}browser-find.html`);
+    await page.getByRole('button', { name: 'Browser commands', exact: true }).press('Control+f');
+    const finder = page.getByRole('search', { name: 'Find in page' });
+    const query = finder.getByRole('textbox');
+    const status = finder.getByRole('status');
+    const layout = () =>
+      finder.evaluate((bar) => {
+        const bounds = bar.getBoundingClientRect();
+        return [
+          bounds.height,
+          ...Array.from(bar.querySelectorAll('button'), (button) => {
+            const box = button.getBoundingClientRect();
+            return [box.left - bounds.left, box.top - bounds.top];
+          })
+        ];
+      });
+    await expect(finder.getByRole('button')).toHaveCount(3);
+    for (const width of [280, 300, 320, 360, 1024]) {
+      await page.setViewportSize({ width, height: 640 });
+      await query.fill('');
+      await expect(status).toBeEmpty();
+      const initial = await layout();
+      for (const [term, count] of [
+        ['few', '1/2'],
+        ['many', '500/500+'],
+        ['partial', 'Incomplete results'],
+        ['failed', 'Find unavailable']
+      ] as const) {
+        await query.fill(term);
+        await expect(status).toHaveAttribute('aria-busy', 'true');
+        await expect(status).toBeEmpty();
+        expect(await layout()).toEqual(initial);
+        await page.clock.runFor(200);
+        await expect(status).toHaveText(count);
+        await expect(query).toBeFocused();
+        expect.soft(await layout(), `${width}px: ${count}`).toEqual(initial);
+        expect(await finder.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+    }
+  } finally {
+    await app.close();
+  }
+});
+
 test('Find coalesces typing while an earlier request still awaits the Node', async ({ page }) => {
   const app = await startCustomThemeFixture('test/e2e/support/browser-find.html');
   const calls: string[] = [];

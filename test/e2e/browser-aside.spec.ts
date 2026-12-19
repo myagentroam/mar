@@ -1585,7 +1585,16 @@ async function browserAsideJourney(
     expect(remoteViewport?.narrow).toBe(true);
     const narrowTabs = tabRow.getByRole('tab');
     await expect(narrowTabs).toHaveCount(3);
-    for (const tab of await narrowTabs.all()) await expect(tab).toBeInViewport({ ratio: 0.99 });
+    // The strip can overflow at three pages; each focused tab must scroll fully into view.
+    const selectedTab = tabRow.locator('[role="tab"][aria-selected="true"]');
+    await expect(selectedTab).toBeInViewport({ ratio: 0.99 });
+    await selectedTab.press('Home');
+    for (const [index, tab] of (await narrowTabs.all()).entries()) {
+      if (index > 0) await page.keyboard.press('ArrowRight');
+      await expect(tab).toBeFocused();
+      await expect(tab).toBeInViewport({ ratio: 0.99 });
+    }
+    await expect(address).toHaveValue(`${origin}/touch`);
     await expect(newWebTab).toBeInViewport({ ratio: 0.99 });
     await captureBrowserChrome('browser-chrome-tabs-mobile.png');
     await test.step('Reveal focused tabs in the overflowing strip and restore focus on close', async () => {

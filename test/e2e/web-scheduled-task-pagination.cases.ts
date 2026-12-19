@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { selectMobileMode } from './support/mobile-mode.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 test('Scheduled task cards replace desktop pages and append mobile pages with retry', async ({
@@ -169,8 +170,8 @@ for (const width of [1440, 390]) {
       });
       await page.goto('/console');
       await page.getByRole('button', { name: '进入控制台' }).click();
-      const nav = page.getByRole('button', { name: '自动化', exact: true });
-      await nav.click();
+      if (width === 390) await selectMobileMode(page, '自动化');
+      else await page.getByRole('button', { name: '自动化', exact: true }).click();
       await page.getByRole('button', { name: card.name, exact: true }).click();
       const editor = page.getByRole('dialog', { name: card.name, exact: true });
       const name = editor.getByRole('textbox', { name: '任务名称' });
@@ -215,7 +216,7 @@ for (const width of [1440, 390]) {
       await name.fill(card.name);
       await editor.getByRole('button', { name: '取消', exact: true }).click();
       await expect(editor).toHaveCount(0);
-      if (width === 390) await nav.click();
+      if (width === 390) await page.getByRole('button', { name: '展开侧栏' }).click();
       await page
         .getByRole('navigation', { name: '自动化', exact: true })
         .getByRole('button', { name: '执行记录', exact: true })

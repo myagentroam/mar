@@ -108,7 +108,9 @@ function onKey(event: KeyboardEvent): void {
   box-shadow: var(--mar-ui-overlay-shadow);
 }
 .browser-find-count {
-  max-inline-size: 8em;
+  /* Keep the capped count and two-line status messages within the same action row. */
+  inline-size: 10ch;
+  line-height: 1.15;
 }
 .browser-find-actions {
   border-inline-start: 1px solid var(--mar-ui-overlay-border);

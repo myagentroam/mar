@@ -1616,19 +1616,17 @@ test('Selecting a Slash skill adds a tag and submits hidden XML input', async ({
   const picker = page.locator('.command-picker');
   await expect(picker.getByText('命令', { exact: true })).toBeVisible();
   await expect(picker.getByText('技能', { exact: true })).toBeVisible();
-  await expect(picker.getByRole('option', { name: /\/compact/ })).toBeVisible();
-  await expect(picker.getByRole('option', { name: /db-query/ })).toBeVisible();
-  await expect(picker.getByRole('option', { name: /db-query/ }).locator('strong')).toHaveText(
-    'db-query'
-  );
-  await expect(picker.getByRole('option', { name: /\/compact/ }).locator('span')).toHaveAttribute(
-    'title',
-    '立即压缩当前会话上下文。'
-  );
-  await expect(picker.getByRole('option', { name: /db-query/ }).locator('span')).toHaveAttribute(
-    'title',
-    '查询数据库'
-  );
+  for (const [label, description] of [
+    ['/compact', '立即压缩当前会话上下文。'],
+    ['db-query', '查询数据库']
+  ] as const) {
+    const candidate = picker.getByRole('option', { name: new RegExp(label) });
+    await expect(candidate).toBeVisible();
+    await expect(candidate.locator('.candidate-name')).toHaveText(label);
+    await expect(candidate.locator('.candidate-description')).toHaveText(description);
+    await candidate.hover();
+    await expect(page.locator('.mar-tooltip:visible')).toHaveText(description);
+  }
   expect(skillRequests).toBe(1);
 
   await composer.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');

@@ -1974,6 +1974,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   margin-inline: auto;
 }
 .node-browser-blank :deep(.mar-ui-field-frame) {
+  --mar-ui-field-value-size: 1em;
   min-block-size: 2.75rem;
   border-radius: 999px;
   font-size: max(1rem, var(--mar-ui-font-size-input));
