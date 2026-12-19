@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { parseComposerTags, composerVisibleText } from '@myagentroam/protocol';
 import { ConversationFileView } from '../../src/hosting/conversation-file-page.js';
 import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
@@ -48,6 +49,88 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation files', () => {
+  it('serves granted HTML, observes shell writes and atomic replacement, then releases the preview', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    const root = fixture.store.pathsForConversation(7, conversationId).filesDirectory;
+    await writeFile(join(root, 'index.html'), '<title>Test</title>');
+    await writeFile(join(root, 'app.js'), 'initial');
+    const operations = fixture.service.operations();
+    const identity = {
+      conversationId,
+      workbenchConnectionId: 'connection-1',
+      watchId: 'watch-123',
+      __requestUserId: 7,
+      __workspaceWatchSessionHash: 'session-1'
+    };
+    const { events } = fixture;
+    const preview = { ...identity, previewId: 'preview-123' };
+    const open = operations['conversation.runtime.html.preview']!;
+    const read = (path: string, offset = 0) =>
+      operations['conversation.runtime.html.read']!({
+        ...preview,
+        path,
+        offset,
+        limit: 1024,
+        extra: true
+      }) as Promise<{ bytes: Uint8Array; size: number }>;
+    try {
+      await operations['conversation.runtime.watch']!({
+        ...identity,
+        mode: 'initial',
+        __marAgentModels: [model]
+      });
+      await open({ ...preview, action: 'open', path: 'index.html', extra: true });
+      const first = await read('index.html');
+      const parts = [first.bytes];
+      for (let offset = first.bytes.length; offset < first.size; offset += 1024)
+        parts.push((await read('index.html', offset)).bytes);
+      const html = Buffer.concat(parts).toString();
+      expect(html).toContain('mar-html-preview');
+      expect(html).toContain('<title>Test</title>');
+      expect(Buffer.from((await read('app.js')).bytes).toString()).toBe('initial');
+      // Repeat references do not spend the combined site budget twice.
+      await writeFile(join(root, 'big.bin'), 'x');
+      await truncate(join(root, 'big.bin'), 9 * 1024 * 1024);
+      await read('big.bin');
+      await read('big.bin');
+      await writeFile(join(root, 'over.bin'), 'x');
+      await truncate(join(root, 'over.bin'), 8 * 1024 * 1024);
+      await expect(read('over.bin')).rejects.toThrow('CONVERSATION_FILE_TOO_LARGE');
+      await expect(read('../secret')).rejects.toThrow();
+      await expect(read('AGENTS.md')).rejects.toThrow();
+      await expect(
+        open({ ...preview, action: 'open', watchId: 'other-watch', path: 'index.html' })
+      ).rejects.toThrow();
+      await expect(
+        open({ ...preview, previewId: 'missing-preview', action: 'open', path: 'missing.html' })
+      ).rejects.toThrow('CONVERSATION_FILE_NOT_FOUND');
+      expect(Buffer.from((await read('app.js')).bytes).toString()).toBe('initial');
+      const changes = () =>
+        events.filter(
+          (item) =>
+            (item as { event?: { payload: { kind: string } } }).event?.payload.kind ===
+            'html-preview-changed'
+        );
+      await writeFile(join(root, 'unrelated.txt'), 'ignored');
+      execFileSync(
+        process.execPath,
+        ['-e', "require('node:fs').writeFileSync('app.js','generated')"],
+        { cwd: root }
+      );
+      await expect.poll(() => changes().length, { timeout: 4000 }).toBe(1);
+      await writeFile(join(root, 'new.tmp'), 'replacement');
+      await rename(join(root, 'new.tmp'), join(root, 'app.js'));
+      await expect.poll(() => changes().length, { timeout: 4000 }).toBe(2);
+      expect(Buffer.from((await read('app.js')).bytes).toString()).toBe('replacement');
+      await open({ ...preview, action: 'close' });
+      await expect(read('app.js')).rejects.toThrow();
+    } finally {
+      await operations['conversation.runtime.unwatch']!(identity);
+      fixture.database.close();
+    }
+  });
+
   it('loads the complete UTF-8 preference file on each run and clears deleted rules', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'conversation-preferences-'));
     directories.push(dir);
@@ -2250,10 +2333,12 @@ async function fileFixture(
   let id = 0;
   let currentNow: number | undefined;
   const readImage = vi.fn(async (): Promise<unknown | undefined> => undefined);
+  const events: unknown[] = [];
   const service = new ConversationNodeService({
     database,
     store,
     runtime,
+    emitWatchEvent: (event) => events.push(event),
     nodeId: () => 'node-1',
     now: () => currentNow ?? 2_000 + id,
     id: () => `id-${++id}`,
@@ -2340,6 +2425,7 @@ async function fileFixture(
     runtime,
     pending,
     service,
+    events,
     readImage,
     setNow(value: number) {
       currentNow = value;

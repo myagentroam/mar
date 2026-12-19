@@ -1,3 +1,10 @@
+import { createRequire } from 'node:module';
+import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { ConversationHtmlPreview } from '../../../mar-node/src/hosting/conversation-html-preview.js';
+import { registerConversationPreview } from '../../../packages/server-core/src/conversation-html-preview.js';
+import { hashOpaque } from '../../../packages/server-core/src/session-token.js';
 import type { Page } from '@playwright/test';
 import { NodeStreamMux } from '../../../packages/protocol/src/node-stream-mux.js';
 import { encodeNodeRelayHandshake } from '../../../packages/protocol/src/node-stream-wire.js';
@@ -10,7 +17,7 @@ export async function previewFiles(page: Page) {
       'one.html': `<title>Preview source</title><link rel="stylesheet" href="theme.css"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Ccircle cx='8' cy='8' r='8'/%3E%3C/svg%3E"><body><button style="background-image:url('tile (1).svg#first')" onclick="document.title='Clicked'">Change</button><input value="Copy me"><textarea></textarea><textarea aria-label="Other editor"></textarea><a href="two.htm" target="_blank">Next</a><a href="https://outside.invalid/">External</a><script src="app.js"></script></body>`,
       'shrink.html': '<h1>Small again</h1>',
       'repeat.html': '<img src="picture.png">'.repeat(16) + '<script src="after.js"></script>',
-      'fits.html': '<link rel="stylesheet" href="fits.css"><p>Fits</p>',
+      'fits.html': '<link rel="stylesheet" href="fits.css"><p>Fits</p><b>Image</b>',
       'fits.css': 'b{background:url(picture.png)}'.repeat(8) + 'p{color:rgb(10,20,30)}',
       'repeat-css.html':
         '<link rel="stylesheet" href="repeat.css"><script src="after.js"></script>',
@@ -20,6 +27,19 @@ export async function previewFiles(page: Page) {
       'after.js': '',
       'over.html': '<img src="large.png">',
       'large.png': 'small',
+      'demo/start.html': `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>测试页面</title>
+        <link rel="stylesheet" href="../theme.css"></head><body><h1>真实页面</h1>
+        <a href="?id=7&amp;name=中文#result">Show detail</a><a href="#note">Note</a><p id="note"></p><p id="result"></p>
+        <script>document.querySelector('#result').textContent=Array.from(new URLSearchParams(location.search).values()).join(':')</script>
+        <input aria-label="Draft"><output>Loading</output><img alt="sample" src="./图 标.svg">
+        <script type="module">const {value}=await import('../dynamic.mjs');
+          const data=await fetch('./数据.json?v=2').then(r=>r.json());
+          document.querySelector('output').textContent='总计 '+(value+data.value)</script></body></html>`,
+      'demo/图 标.svg':
+        '<svg xmlns="http://www.w3.org/2000/svg" width="23" height="13"><circle r="8"/></svg>',
+      'demo/数据.json': '{"value":10}',
+      'dynamic.mjs': 'export const value=42',
+      'data.json': '{"value":7}',
       'two.htm': '<title>Ready: two.htm</title><h1>Second</h1>',
       'app.js':
         ' '.repeat(512 * 1024) +
@@ -32,8 +52,8 @@ export async function previewFiles(page: Page) {
         body::after{content:'url(large.png)'}`
     })
   );
-  const projections = Array.from(files, ([name, source]) => ({
-    id: name,
+  const projections = Array.from(files, ([name, source], index) => ({
+    id: name.includes('/') ? 'demo-' + index : name,
     conversationId: 'conversation-1',
     relativePath: name === 'tile.svg' ? 'tile (1).svg' : name,
     category: 'FILE' as const,
@@ -53,6 +73,96 @@ export async function previewFiles(page: Page) {
     createdAt: 1,
     updatedAt: 1
   }));
+  const root = await mkdtemp(join(tmpdir(), 'chat-preview-'));
+  const app: Parameters<typeof registerConversationPreview>[0]['app'] = createRequire(
+    new URL('../../../packages/server-core/package.json', import.meta.url)
+  )('fastify')();
+  let preview: ConversationHtmlPreview | undefined;
+  let changed: ((previewId: string) => Promise<void>) | undefined;
+  const store = {
+    async filePage(_: number, query: { path?: string | undefined }) {
+      return { files: projections.filter((f) => 'files/' + f.relativePath === query.path) };
+    },
+    filePath(_: number, file: { relativePath: string }) {
+      return join(root, file.relativePath);
+    }
+  };
+  page.once('close', () => {
+    preview?.close();
+    void app.close().then(() => rm(root, { recursive: true, force: true }));
+  });
+  await mkdir(join(root, 'demo'));
+  await Promise.all(
+    projections.map((file) =>
+      writeFile(join(root, file.relativePath), files.get(file.displayName)!)
+    )
+  );
+  registerConversationPreview(
+    {
+      app,
+      publicOrigin: undefined,
+      htmlPreviewOrigin: { read: async () => '' },
+      database: {
+        findCurrentUserSession: () => ({
+          userId: 7,
+          sessionHash: 'fixture',
+          username: 'test',
+          isAdmin: false,
+          mustChangePassword: false,
+          csrfTokenHash: hashOpaque('fixture')
+        })
+      },
+      nodeControl: {
+        ownsWorkbenchConnection: () => true,
+        async requestConversationNode(_, op, raw) {
+          const { previewId, action, path, offset, limit } = raw as {
+            previewId: string;
+            action: string;
+            path: string;
+            offset: number;
+            limit: number;
+          };
+          if (op === 'conversation.runtime.html.preview') {
+            if (action === 'close') {
+              if (preview?.id === previewId) preview.close();
+              return { closed: true };
+            }
+            preview?.close();
+            preview = new ConversationHtmlPreview(previewId, store, 7, 'conversation-1', () => {
+              void changed?.(previewId);
+            });
+            await preview.resolve(path);
+            return { previewId };
+          }
+          if (preview?.id !== previewId) throw new Error('FILE_PREVIEW_UNAVAILABLE');
+          const chunk = await preview.read(path, offset, limit);
+          if (!offset) reads.push(projections.find((f) => f.relativePath === path)!.id);
+          return chunk;
+        }
+      }
+    },
+    async () => 'template-1'
+  );
+  // Use a real second origin for iframe navigation, script, fetch, and CSS requests.
+  const site = await app.listen({ host: '127.0.0.1', port: 0 });
+  await page.route(site + '/**', (route) => route.continue());
+  await page.route('**/conversations/conversation-1/html-preview', async (route) => {
+    const result = await app.inject({
+      method: 'POST',
+      url: new URL(route.request().url()).pathname,
+      headers: {
+        host: new URL(site).host,
+        cookie: 'mar_user_session=fixture',
+        'x-csrf-token': 'fixture'
+      },
+      payload: route.request().postDataJSON()
+    });
+    await route.fulfill({
+      status: result.statusCode,
+      contentType: 'application/json',
+      body: result.rawPayload
+    });
+  });
   for (const file of projections) {
     await page.route('**/files/' + file.id + '/metadata', (route) => route.fulfill({ json: file }));
     await page.route('**/files/' + file.id + '/stream-ticket', (route) =>
@@ -82,8 +192,18 @@ export async function previewFiles(page: Page) {
   return {
     reads,
     projections,
+    onChange(handler: (id: string) => Promise<void>) {
+      changed = handler;
+    },
+    async update(id: string, content: string) {
+      files.set(id, content);
+      const file = projections.find((item) => item.displayName === id)!;
+      file.size = Buffer.byteLength(content);
+      file.updatedAt++;
+      await writeFile(join(root, file.relativePath), content);
+    },
     shrink(id: string) {
-      const file = projections.find((item) => item.id === id)!;
+      const file = projections.find((item) => item.displayName === id)!;
       file.size = Buffer.byteLength(files.get(id)!);
       file.updatedAt++;
     }

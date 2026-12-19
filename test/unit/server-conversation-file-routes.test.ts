@@ -19,6 +19,101 @@ const headers = {
 };
 
 describe('Server hosted conversation routes', () => {
+  it('isolates a conversation site from Workspace, rejects stale grants and relays byte ranges', async () => {
+    const fixture = routeFixture();
+    const app = Fastify();
+    let origin = 'https://preview.example.test';
+    registerConversationRoutes({
+      app,
+      directory: directoryFixture(),
+      ...fixture,
+      htmlPreviewOrigin: { read: async () => origin },
+      publicOrigin: 'https://console.example.test'
+    });
+    const url = '/api/nodes/node-1/conversations/conversation-1/html-preview';
+    const payload = {
+      action: 'open',
+      path: 'reports/a b.html',
+      workbenchConnectionId: 'connection-id',
+      watchId: 'watch-001',
+      previewId: 'preview-id'
+    };
+    const post = { method: 'POST' as const, url, headers, payload };
+    const content = Buffer.from('hello');
+    fixture.nodeControl.requestConversationNode.mockImplementation(
+      async (_: string, operation: string, data: { offset: number; limit: number }) => {
+        if (operation === 'conversation.runtime.get') return conversationSnapshot();
+        if (operation === 'conversation.runtime.html.preview')
+          return { previewId: payload.previewId };
+        if (operation === 'conversation.runtime.html.read')
+          return {
+            revision: 1,
+            offset: data.offset,
+            size: content.length,
+            bytes: content.subarray(data.offset, data.offset + data.limit)
+          };
+        throw new Error('UNEXPECTED_OPERATION');
+      }
+    );
+    try {
+      expect((await app.inject({ ...post, headers: { cookie: headers.cookie } })).statusCode).toBe(
+        403
+      );
+      expect(
+        (await app.inject({ ...post, payload: { ...payload, path: '../private.html' } })).statusCode
+      ).toBe(400);
+      fixture.templates.assertCanUse.mockRejectedValueOnce(
+        new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED')
+      );
+      expect((await app.inject(post)).statusCode).toBe(403);
+      const grant = await app.inject(post);
+      expect(grant.statusCode).toBe(200);
+      const frame = new URL(grant.json().url);
+      expect(frame.origin).toBe(origin);
+      const load = (path: string, host = frame.host) =>
+        app.inject({
+          url: new URL(path, frame).pathname,
+          headers: { host, origin: 'null', range: 'bytes=1-3' }
+        });
+      const shell = await load('frame');
+      expect(shell.body).toContain('files/reports/a%20b.html');
+      expect(shell.body).not.toContain('srcdoc');
+      // A rejected open and late close from another Watch cannot invalidate this site.
+      fixture.templates.assertCanUse.mockRejectedValueOnce(
+        new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED')
+      );
+      const stale = { ...payload, watchId: 'old-watch' };
+      expect(
+        (await app.inject({ ...post, payload: { ...stale, previewId: 'old-preview' } })).statusCode
+      ).toBe(403);
+      expect((await load('frame')).statusCode).toBe(200);
+      await app.inject({ ...post, payload: { ...stale, action: 'close' } });
+      expect((await load('frame')).statusCode).toBe(200);
+      const resource = await load('files/reports/main.mjs');
+      expect(resource.statusCode).toBe(206);
+      expect(resource.body).toBe('ell');
+      expect(resource.headers['content-type']).toContain('text/javascript');
+      expect(resource.headers['access-control-allow-origin']).toBe('null');
+      expect(resource.headers['access-control-allow-credentials']).toBeUndefined();
+      expect((await load('files/index.html')).headers['content-security-policy']).toContain(
+        'sandbox allow-scripts;'
+      );
+      expect((await load('files/main.js', 'console.example.test')).statusCode).toBe(403);
+      origin = 'https://different.example.test';
+      expect((await load('files/main.js')).statusCode).toBe(403);
+      origin = frame.origin;
+      fixture.nodeControl.ownsWorkbenchConnection.mockReturnValueOnce(false);
+      expect((await load('files/main.js')).statusCode).toBe(403);
+      expect(
+        (await app.inject({ ...post, payload: { ...payload, action: 'close' } })).statusCode
+      ).toBe(204);
+      expect((await load('files/main.js')).statusCode).toBe(403);
+      expect(fixture.nodeControl.requestNode).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
   it('authorizes each immutable resource page through the hosted boundary', async () => {
     const fixture = routeFixture();
     const resourceRef = 'c10a59dd-680f-46f6-9b75-31bfbd520506';

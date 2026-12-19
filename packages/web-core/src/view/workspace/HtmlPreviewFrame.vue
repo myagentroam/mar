@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue';
+import type { HtmlFrameSource } from './html-preview-document.js';
 import FilePreviewLoading from './FilePreviewLoading.vue';
 
 // Owns iframe navigation and swaps a loaded replacement without moving its DOM node.
 const props = defineProps<{
-  inline?: { readonly document: string } | undefined;
+  source?: HtmlFrameSource | undefined;
   loading: boolean;
   title: string;
 }>();
 const emit = defineEmits<{ load: [frame: HTMLIFrameElement] }>();
-type Frame = { readonly id: number; readonly document: string };
+type Frame = HtmlFrameSource & { readonly id: number };
 const visible = shallowRef<Frame>();
 const pending = shallowRef<Frame>();
 const frames = computed(() =>
@@ -19,9 +20,9 @@ const rendering = computed(() => pending.value !== undefined);
 let nextId = 0;
 
 watch(
-  () => props.inline,
-  (inline) => {
-    pending.value = inline ? { id: nextId++, document: inline.document } : undefined;
+  () => props.source,
+  (source) => {
+    pending.value = source ? { id: nextId++, ...source } : undefined;
   },
   { immediate: true }
 );
@@ -43,7 +44,7 @@ function onLoad(frame: Frame, event: Event): void {
       :key="frame.id"
       class="html-preview-frame"
       :class="{ 'is-pending': frame === pending, 'is-buffered': visible && frame === pending }"
-      :srcdoc="frame.document"
+      v-bind="'url' in frame ? { src: frame.url } : { srcdoc: frame.document }"
       :title="title"
       :inert="frame === pending"
       sandbox="allow-scripts"
@@ -54,6 +55,11 @@ function onLoad(frame: Frame, event: Event): void {
 </template>
 
 <style scoped>
+.html-preview-body,
+.html-preview-body > .file-preview-loading,
+iframe {
+  background: inherit;
+}
 .html-preview-body {
   position: relative;
   display: flex;
@@ -65,7 +71,6 @@ iframe {
   flex: 1;
   min-height: 0;
   border: 0;
-  background: white;
 }
 .is-pending {
   visibility: hidden;

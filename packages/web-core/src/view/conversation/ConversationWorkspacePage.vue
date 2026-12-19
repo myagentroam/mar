@@ -2668,7 +2668,9 @@ const timeline = computed<WindowTimeline | undefined>(() => {
             v-if="tool === 'node-browser' && html.target.value"
             :key="html.key.value"
             :file="html.target.value"
-            :resolve="resolveFile"
+            :open="workspace.openHtmlPreview"
+            :change="workspace.previewChange.value"
+            :watch-id="workspace.watchReady.value ? workspace.selectedWatchId() : undefined"
             :read="workspace.readFile"
             @presentation="html.present"
           />

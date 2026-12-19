@@ -240,6 +240,8 @@ const CONVERSATION_OPERATIONS = [
   'conversation.runtime.files.list',
   'conversation.runtime.file.read',
   'conversation.runtime.file.describe',
+  'conversation.runtime.html.preview',
+  'conversation.runtime.html.read',
   'conversation.runtime.file.stream.prepare',
   'conversation.runtime.file.delete',
   'conversation.runtime.directory.delete',

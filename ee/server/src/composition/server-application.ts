@@ -1158,6 +1158,7 @@ export async function composeServerApplication(
     }
     {
       registerConversationRoutes({
+        htmlPreviewOrigin,
         ...conversationRuntime,
         directory: conversationDirectory,
         app,

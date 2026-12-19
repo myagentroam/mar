@@ -72,7 +72,9 @@ If a new file is missing, open **Related files** and select **Refresh files** to
 
 Before opening a page, you can ask the Agent to test its buttons or take a mobile screenshot. If Playwright is available, the Agent can run the page in an isolated browser under the chat’s network rules. It can’t use your Workspace browser sign-ins. If the check can’t run, you can still preview the file yourself.
 
-Only preview trusted files. Scripts run inside the page. Click an `.html` or `.htm` file link in a reply to preview it under its page title, or its filename if untitled. Another HTML file replaces the current preview and discards unsaved input. Close the tab to return to Related files.
+Only preview trusted files. Page scripts can read other files in **Related files** in this chat. Click an `.html` or `.htm` link in a reply. The side panel tab shows the page title or, if there is none, the filename. Opening another HTML file replaces the page and discards unsaved input. Close the preview tab to return to **Related files**.
+
+When the current HTML file or a local file it loaded changes, the side panel reloads the page. **You lose any unsaved input on the page.** If you are on another tab, the update waits until you return. Select **Reload** if the page still looks out of date. Temporary attachments and separate windows do not reload automatically.
 
 To inspect the source first, select the filename in **Related files**. Choose **Run HTML preview** or press `Ctrl/⌘ + Shift + V` to run it. Hold `Ctrl` (`⌘` on macOS) while clicking a file link in a message to open the file in a separate window.
 
@@ -80,7 +82,7 @@ Follow relative HTML links in this chat, then use **Back**, **Forward** or **Rel
 
 External sites and network resources are unavailable. If styles or charts are missing, ask the Agent to embed them or use relative paths to files in this chat.
 
-The HTML and supporting files must total no more than 16 MiB, counting each file once. The page source and embedded resources have a separate 16 MiB limit. Each use of the same image counts toward that limit. If the preview fails to load, ask the Agent to compress images or reduce repeated references, then select **Reload** on the preview toolbar.
+Each page can load up to 512 files totaling 16 MiB, counting each file once. If the page fails to open or some content is missing, ask the Agent to check relative paths, compress images, or reduce the file count, then select **Reload**.
 
 ## Switch environments in a conversation
 

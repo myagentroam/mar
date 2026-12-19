@@ -45,7 +45,7 @@ export function htmlPreviewResourcePath(resource: unknown): string | undefined {
 // Omitting it would select ordinary file reads without preview boundary verification.
 const PREVIEW_DIRECTORY = '';
 
-function resourceContentType(path: string): string {
+export function resourceContentType(path: string): string {
   const extension = path.split('.').at(-1)?.toLowerCase();
   return (
     {
@@ -170,7 +170,9 @@ export function registerHtmlPreviewRoutes(input: {
       return;
     if (
       !['GET', 'HEAD'].includes(request.method) ||
-      !/^\/api\/html-preview\/grants\/[a-f0-9]{64}\/files\/[^?]+(?:\?|$)/u.test(request.url)
+      !/^\/api\/html-preview\/(?:grants\/[a-f0-9]{64}\/files\/[^?]+|conversations\/[a-f0-9]{64}\/(?:frame|files\/[^?]+))(?:\?|$)/u.test(
+        request.url
+      )
     )
       return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
   });

@@ -3873,6 +3873,29 @@ export const conversationUnwatchInputSchema = z
   .strict();
 export type ConversationUnwatchInput = z.infer<typeof conversationUnwatchInputSchema>;
 
+const htmlPreviewPath = conversationRelativePathSchema.refine((path) => !/[\p{Cc}:]/u.test(path));
+export const conversationPreviewIdentitySchema = z.object({
+  ...conversationUnwatchInputSchema.shape,
+  previewId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/u)
+});
+export type ConversationPreviewIdentity = z.infer<typeof conversationPreviewIdentitySchema>;
+export const conversationPreviewSchema = z.discriminatedUnion('action', [
+  conversationPreviewIdentitySchema.extend({
+    action: z.literal('open'),
+    path: htmlPreviewPath.refine((path) => /\.html?$/iu.test(path))
+  }),
+  conversationPreviewIdentitySchema.extend({ action: z.literal('close') })
+]);
+export const conversationPreviewReadSchema = conversationPreviewIdentitySchema.extend({
+  path: htmlPreviewPath,
+  offset: z.number().int().nonnegative(),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .max(512 * 1024)
+});
+
 const conversationUploadFileSchema = z
   .object({
     name: z
@@ -4818,6 +4841,8 @@ export const workbenchNodeOperationSchema = z.enum([
   'conversation.runtime.files.list',
   'conversation.runtime.file.read',
   'conversation.runtime.file.describe',
+  'conversation.runtime.html.preview',
+  'conversation.runtime.html.read',
   'conversation.runtime.file.stream.prepare',
   'conversation.runtime.file.delete',
   'conversation.runtime.directory.delete',

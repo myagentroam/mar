@@ -3908,6 +3908,198 @@ for (const [width, decision] of [
   });
 }
 
+for (const theme of ['dark', 'daylight'])
+  test(`Conversation HTML canvas follows ${theme} during initial load and reload`, async ({
+    page
+  }) => {
+    await page.emulateMedia({ colorScheme: null });
+    await page.setViewportSize({ width: 1280, height: 850 });
+    const source = await previewFiles(page);
+    const turn = conversationHistoryTurn('session-1', 'Preview');
+    turn.items.push({
+      ...turn.items[0]!,
+      id: 'site',
+      kind: 'assistant_message',
+      payload: { text: '[Site](/workspace/files/two.htm)', format: 'markdown', model: null }
+    });
+    await openHostedSend(page, { theme, historyTurns: [turn], previewFiles: source.projections });
+    const aside = page.locator('#conversation-aside');
+    const body = aside.locator('.html-preview-body');
+    const frame = body.frameLocator('iframe:not([inert])').frameLocator('iframe');
+    async function pixel() {
+      const image = await body.screenshot();
+      return page.evaluate(async (base64) => {
+        const img = new Image();
+        img.src = 'data:image/png;base64,' + base64;
+        await img.decode();
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.drawImage(img, -Math.floor(img.width / 2), -Math.floor(img.height / 2));
+        const [r, g, b] = ctx.getImageData(30, 0, 1, 1).data;
+        return 'rgb(' + r + ', ' + g + ', ' + b + ')';
+      }, image.toString('base64'));
+    }
+    const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let count = 0;
+    await page.route('**/files/two.htm', async (route) => {
+      await gates[count++]?.promise;
+      await route.fallback();
+    });
+    try {
+      await page.getByText('Site', { exact: true }).click();
+      await expect.poll(() => count).toBe(1);
+      const surface = await aside
+        .locator('.html-browser')
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+      await expect(page.locator('html')).toHaveCSS(
+        'color-scheme',
+        theme === 'dark' ? 'dark' : 'light'
+      );
+      expect(await pixel()).toBe(surface);
+      gates[0]!.resolve();
+      await expect(frame.getByText('Second')).toBeVisible();
+      await expect(frame.getByText('Second')).toHaveCSS(
+        'color',
+        theme === 'dark' ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)'
+      );
+      expect(await pixel()).toBe(surface);
+      await source.update(
+        'two.htm',
+        '<body style="background:rgb(13, 58, 90);color:white">Styled</body>'
+      );
+      await aside.getByRole('button', { name: 'Reload', exact: true }).click();
+      await expect.poll(() => count).toBe(2);
+      expect(await pixel()).toBe(surface);
+      gates[1]!.resolve();
+      await expect(frame.getByText('Styled')).toBeVisible();
+      expect(await pixel()).toBe('rgb(13, 58, 90)');
+    } finally {
+      for (const gate of gates) gate.resolve();
+    }
+  });
+
+test('Conversation HTML serves a nested site over HTTP and coalesces burst edits', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const source = await previewFiles(page);
+  const turn = conversationHistoryTurn('session-1', 'Build a site');
+  turn.items.push({
+    ...turn.items[0]!,
+    id: 'nested',
+    kind: 'assistant_message',
+    payload: { text: '[Site](/workspace/files/demo/start.html)', format: 'markdown', model: null }
+  });
+  const chat = await openHostedSend(page, {
+    previewFiles: source.projections,
+    historyTurns: [turn]
+  });
+  const changes: number[] = [];
+  source.onChange(async (previewId) => {
+    changes.push(performance.now());
+    await chat.emit({ kind: 'html-preview-changed', previewId });
+  });
+  await page.getByText('Site', { exact: true }).click();
+  const frame = page
+    .locator('#conversation-aside')
+    .frameLocator('iframe:not([inert])')
+    .frameLocator('iframe');
+  await expect(frame.locator('output')).toHaveText('总计 52');
+  await expect(frame.getByAltText('sample')).toHaveJSProperty('naturalWidth', 23);
+  await frame.getByLabel('Draft').fill('unsaved');
+  await source.update('two.htm', 'unrelated');
+  await source.update('demo/数据.json', '{"value":11}');
+  await source.update('demo/数据.json', '{"value":12}');
+  const start = performance.now();
+  await source.update('dynamic.mjs', 'export const value=50');
+  await expect(frame.locator('output')).toHaveText('总计 62');
+  expect(changes).toHaveLength(1);
+  expect(changes[0]! - start).toBeGreaterThanOrEqual(980);
+  await expect(frame.getByLabel('Draft')).toHaveValue('');
+  await frame.getByText('Show detail').click();
+  await expect(frame.locator('#result')).toHaveText('7:中文');
+  const aside = page.locator('#conversation-aside');
+  await aside.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(frame.locator('#result')).toHaveText('');
+  await aside.getByRole('button', { name: 'Forward', exact: true }).click();
+  await expect(frame.locator('#result')).toHaveText('7:中文');
+  await frame.getByLabel('Draft').fill('retain on anchor');
+  await frame.getByText('Note', { exact: true }).click();
+  await expect(frame.getByLabel('Draft')).toHaveValue('retain on anchor');
+  await source.update('demo/数据.json', '{"value":20}');
+  await expect(frame.locator('output')).toHaveText('总计 70');
+  await expect(frame.locator('#result')).toHaveText('7:中文');
+  expect(changes).toHaveLength(2);
+});
+
+test('Conversation HTML streams resources and reloads changes without resetting unchanged pages or navigation', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.clock.install();
+  const source = await previewFiles(page);
+  const turn = conversationHistoryTurn('session-1', 'Generate HTML');
+  turn.items.push({
+    ...turn.items[0]!,
+    id: 'report',
+    kind: 'assistant_message',
+    payload: { text: '[Report](/workspace/files/one.html)', format: 'markdown', model: null }
+  });
+  const checks: string[] = [];
+  await page.route('**/conversations/conversation-1/files?*', async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('view') !== 'lookup')
+      return route.fulfill({ json: { files: source.projections } });
+    const path = query.get('path')!;
+    checks.push(path);
+    await route.fulfill({
+      json: { files: source.projections.filter((f) => 'files/' + f.relativePath === path) }
+    });
+  });
+  const chat = await openHostedSend(page, { paged: true, historyTurns: [turn] });
+  const notifications: string[] = [];
+  source.onChange(async (previewId) => {
+    notifications.push(previewId);
+    await chat.emit({ kind: 'html-preview-changed', previewId });
+  });
+  const aside = page.locator('#conversation-aside');
+  await page.getByText('Report', { exact: true }).click();
+  const frame = aside.frameLocator('iframe:not([inert])').frameLocator('iframe');
+  await frame.getByRole('button', { name: 'Change' }).click();
+  const tab = aside.getByRole('tab', { name: /Clicked/ });
+  await expect(tab).toBeVisible();
+  checks.length = 0;
+  await page.clock.fastForward(5100);
+  expect(checks).toHaveLength(0);
+  await expect(aside.locator('iframe:not([inert])')).toHaveAttribute(
+    'src',
+    /html-preview\/conversations\//u
+  );
+  await expect(aside.locator('iframe:not([inert])')).not.toHaveAttribute('srcdoc');
+  await expect(tab).toBeVisible();
+  expect(source.reads.filter((id) => id === 'one.html')).toHaveLength(1);
+  await aside.getByRole('tab', { name: 'Related files' }).click();
+  await source.update(
+    'one.html',
+    `<title>Updated</title><a href="two.htm">Next</a><script type="module">const m=await import('./dynamic.mjs'); const json=await (await fetch('./data.json')).json();document.body.append('Total '+(m.value+json.value));</script>`
+  );
+  await expect.poll(() => notifications.length).toBe(1);
+  await page.clock.fastForward(11000);
+  expect(source.reads.filter((id) => id === 'one.html')).toHaveLength(1);
+  await tab.click();
+  await page.clock.fastForward(5100);
+  await expect(aside.getByRole('tab', { name: /Updated/ })).toBeVisible();
+  await expect(frame.getByText('Total 49')).toBeVisible();
+  await frame.getByText('Next').click();
+  await expect(frame.getByText('Second')).toBeVisible();
+  await source.update('two.htm', '<link rel="stylesheet" href="theme.css"><h1>Edited</h1>');
+  await page.clock.fastForward(5100);
+  await expect(frame.getByText('Edited')).toBeVisible();
+  await source.update('theme.css', 'h1{color:rgb(7, 8, 9)}');
+  await expect(frame.getByText('Edited')).toHaveCSS('color', 'rgb(7, 8, 9)');
+  await aside.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(frame.getByText('Next')).toBeVisible();
+});
+
 test('Closing a conversation HTML tab cancels a pending replacement lookup', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 850 });
   const source = await previewFiles(page);
@@ -3971,26 +4163,27 @@ for (const name of ['shrink.html', 'over.html', 'repeat.html', 'repeat-css.html'
     await page.getByText('Report', { exact: true }).click();
     const aside = page.locator('#conversation-aside');
     const frame = aside.frameLocator('iframe').frameLocator('iframe');
-    if (name === 'fits.html') {
+    if (name === 'shrink.html') {
+      await expect(aside.getByRole('alert')).toContainText('Cannot load the HTML preview');
+      expect(source.reads).toEqual([]);
+      source.shrink(name);
+      await aside.getByRole('button', { name: 'Reload', exact: true }).click();
+      await expect(frame.getByText('Small again')).toBeVisible();
+    } else if (name === 'over.html') {
+      await expect(frame.locator('img')).toHaveAttribute('src', 'large.png');
+      expect(source.reads).toEqual([name]);
+      source.shrink('large.png');
+      await aside.getByRole('button', { name: 'Reload', exact: true }).click();
+      await expect.poll(() => source.reads).toEqual([name, name, 'large.png']);
+    } else if (name === 'fits.html') {
       await expect(frame.getByText('Fits')).toHaveCSS('color', 'rgb(10, 20, 30)');
       expect(source.reads).toEqual([name, 'fits.css', 'picture.png']);
-      return;
+    } else {
+      await expect.poll(() => source.reads).toContain('after.js');
+      if (name === 'repeat.html') await expect(frame.locator('img')).toHaveCount(16);
+      else expect(source.reads).toContain('repeat.css');
+      expect(source.reads.filter((id) => id === 'picture.png').length).toBeLessThanOrEqual(1);
     }
-    await expect(aside.getByRole('alert')).toContainText('Cannot load the HTML preview');
-    await expect(aside.locator('iframe')).toHaveCount(0);
-    if (name.startsWith('repeat')) {
-      expect(source.reads).toEqual(
-        name === 'repeat.html' ? [name, 'picture.png'] : [name, 'repeat.css', 'picture.png']
-      );
-      return;
-    }
-    const entry = name === 'shrink.html';
-    expect(source.reads).toEqual(entry ? [] : [name]);
-    source.shrink(entry ? name : 'large.png');
-    await aside.getByRole('button', { name: 'Reload', exact: true }).click();
-    if (entry) await expect(frame.getByText('Small again')).toBeVisible();
-    else await expect(frame.locator('img')).toHaveAttribute('src', /^data:image\/png/);
-    expect(source.reads).toEqual(entry ? [name] : [name, name, 'large.png']);
   });
 
 test('Conversation mobile Aside animates both directions unless motion is reduced', async ({
@@ -4081,12 +4274,10 @@ for (const width of [1280, 800, 390])
     const frame = aside.frameLocator('iframe:not([inert])').frameLocator('iframe');
     const change = frame.getByRole('button', { name: 'Change' });
     await expect(change).toHaveCSS('color', 'rgb(10, 20, 30)');
-    await expect(change).toHaveCSS('background-image', /data:image\/svg\+xml.*#first/);
-    await expect(frame.locator('input')).toHaveCSS(
-      'background-image',
-      /data:image\/svg\+xml.*#second/
-    );
-    expect(source.reads.filter((name) => name === 'tile.svg')).toHaveLength(1);
+    await expect(change).toHaveCSS('background-image', /tile.*svg#first/);
+    await expect(frame.locator('input')).toHaveCSS('background-image', /tile.*svg#second/);
+    // The inline URL uses literal parentheses; the stylesheet uses percent escapes.
+    expect(source.reads.filter((name) => name === 'tile.svg')).toHaveLength(2);
     await expect(aside.getByRole('button', { name: 'Back', exact: true })).toBeDisabled();
     expect(
       await change.evaluate(() => {
@@ -4212,13 +4403,15 @@ for (const width of [1280, 800, 390])
       const pending = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       await page.route(
-        '**/files/one.html/metadata',
+        '**/conversations/conversation-1/html-preview',
         async (route) => {
-          pending.resolve();
-          await release.promise;
+          if (route.request().postDataJSON().action === 'open') {
+            pending.resolve();
+            await release.promise;
+          }
           await route.fallback();
         },
-        { times: 1 }
+        { times: 2 }
       );
       await aside.getByRole('button', { name: 'Reload', exact: true }).click();
       await pending.promise;
@@ -4232,9 +4425,8 @@ for (const width of [1280, 800, 390])
       await expect(aside.getByRole('tab', { name: /Ready: two.htm/ })).toBeVisible();
       await expect(aside.locator('iframe')).toHaveCount(1);
       await page.getByText('Oversize', { exact: true }).click();
-      await expect(aside.getByRole('alert')).toContainText('Cannot load the HTML preview');
+      await expect(frame.locator('img')).toHaveAttribute('src', 'large.png');
       expect(source.reads).not.toContain('large.png');
-      await expect(aside.locator('iframe')).toHaveCount(0);
       await page.getByText('Second report', { exact: true }).click();
       await expect(second).toBeVisible();
     }

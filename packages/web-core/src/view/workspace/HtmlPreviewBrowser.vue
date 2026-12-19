@@ -11,6 +11,7 @@ import { isHtmlFile } from '../../util/file-preview.js';
 import {
   htmlPreviewShell,
   previewLocation,
+  type HtmlFrameSource,
   type HtmlPresentation,
   type HtmlDocumentLoader
 } from './html-preview-document.js';
@@ -24,7 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{ presentation: [value: HtmlPresentation]; close: [] }>();
 const surface = ref<HTMLElement>();
 const fullscreen = typeof document !== 'undefined' && document.fullscreenEnabled;
-const page = shallowRef<{ document: string; icon?: string | undefined }>();
+const page = shallowRef<HtmlFrameSource>();
 const loading = ref(false),
   failure = shallowRef<unknown>();
 const menu = shallowRef<{
@@ -34,7 +35,7 @@ const menu = shallowRef<{
   paste: boolean;
   keyboard: boolean;
 }>();
-const entries = shallowRef([{ path: props.path, hash: '' }]);
+const entries = shallowRef([{ path: props.path, search: '', hash: '' }]);
 const index = ref(0);
 const current = computed(() => entries.value[index.value]!);
 const history = computed(() => ({
@@ -79,8 +80,14 @@ async function reload() {
   present();
   try {
     const next = await props.load(current.value.path, controller.signal);
-    if (!controller.signal.aborted)
+    if (controller.signal.aborted) return;
+    if ('url' in next) {
+      const site = new URL(next.url);
+      site.search = current.value.search;
+      page.value = { url: site.href };
+    } else {
       page.value = { document: htmlPreviewShell(next, current.value.path), icon: next.icon };
+    }
   } catch (error) {
     if (controller.signal.aborted) return;
     failure.value = error;
@@ -90,15 +97,16 @@ async function reload() {
   }
 }
 function activateEntry() {
-  if (current.value.path !== props.path || current.value.hash) move(0);
+  if (current.value.path !== props.path || current.value.search || current.value.hash) move(0);
 }
-defineExpose({ activateEntry });
+defineExpose({ activateEntry, reload });
 function move(next: number) {
   if (!entries.value[next]) return;
   dismiss();
-  const previous = current.value.path;
+  const previous = current.value;
   index.value = next;
-  if (port && previous === current.value.path) scroll();
+  if (port && previous.path === current.value.path && previous.search === current.value.search)
+    scroll();
   else void reload();
 }
 function traverse(direction: 'back' | 'forward') {
@@ -109,21 +117,43 @@ function scroll() {
 }
 function navigate(href: string) {
   const from = current.value;
-  const destination = previewLocation(from.path, href);
+  const destination = previewLocation(from.path, href, from.search);
   if (!destination || !isHtmlFile(destination.path)) return;
-  if (from.path === destination.path && destination.hash === from.hash) return scroll();
+  // Only URL-backed sites have a document query. Keep inline anchor navigation local.
+  if (!page.value || !('url' in page.value)) destination.search = '';
+  if (
+    from.path === destination.path &&
+    from.search === destination.search &&
+    destination.hash === from.hash
+  )
+    return scroll();
   entries.value = [...entries.value.slice(0, index.value + 1), destination];
   move(index.value + 1);
 }
 function loaded(element: HTMLIFrameElement) {
   const child = element.contentWindow?.frames[0];
-  if (!child || !page.value) return;
+  if (!page.value) return;
+  if (!child) {
+    failure.value = new Error('FILE_PREVIEW_UNAVAILABLE');
+    loading.value = false;
+    present();
+    return;
+  }
   disconnect();
   const channel = new MessageChannel();
   port = channel.port1;
   port.onmessage = ({ data }) => {
     if (port !== channel.port1 || !data) return;
     const { type, value } = data;
+    if (
+      type === 'icon' &&
+      page.value &&
+      'url' in page.value &&
+      typeof value === 'string' &&
+      value.startsWith('data:image/') &&
+      value.length <= 65536
+    )
+      page.value.icon = value;
     if (type === 'title' && typeof value === 'string') present(value.slice(0, 256));
     if (type === 'navigate' && typeof value === 'string') void navigate(value);
     if (type === 'dismiss') dismiss();
@@ -219,7 +249,7 @@ void reload();
     </p>
     <HtmlPreviewFrame
       v-else
-      :inline="page"
+      :source="page"
       :loading="loading"
       :title="current.path"
       @load="loaded"

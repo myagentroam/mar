@@ -12,6 +12,24 @@ import {
 } from '../../src/index.js';
 
 describe('binary file relay', () => {
+  it('relays preview bytes separately from the control grant', () => {
+    const operation = 'conversation.runtime.html.read';
+    expect(isFileRelayOperation('conversation.runtime.html.preview', {})).toBe(false);
+    expect(isFileRelayOperation(operation, {})).toBe(true);
+    const bytes = Buffer.from('<title>Document</title>');
+    const { metadata, payload } = decodeFileRelayFrame(
+      encodeFileRelayEnvelope(
+        createEnvelope('node.response', { result: { offset: 0, bytes } }),
+        operation
+      )
+    );
+    const envelope = nodeEnvelopeSchema.parse(metadata.envelope);
+    expect(envelope.payload).toEqual({ result: { offset: 0 } });
+    restoreFileRelayBody(envelope, operation, payload, metadata.byteLength);
+    expect(envelope.payload).toEqual({ result: { offset: 0, bytes: payload } });
+    expect(Buffer.from(payload).equals(bytes)).toBe(true);
+  });
+
   it('keeps a full chunk outside metadata and keeps the Terminal payload bound unchanged', () => {
     const bytes = new Uint8Array(FILE_RELAY_CHUNK_BYTES).fill(0xff);
     const operation = 'workspace.file.content.read';

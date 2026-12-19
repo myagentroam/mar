@@ -6,16 +6,24 @@ export interface HtmlDocumentSource {
   base?: string;
   icon?: string | undefined;
 }
-export type HtmlDocumentLoader = (path: string, signal: AbortSignal) => Promise<HtmlDocumentSource>;
+export type HtmlFrameSource =
+  { document: string; icon?: string | undefined } | { url: string; icon?: string | undefined };
+export type HtmlDocumentLoader = (
+  path: string,
+  signal: AbortSignal
+) => Promise<HtmlDocumentSource | { url: string }>;
 /** Resolve projected file segments before URL normalization can clamp excess '..' at root. */
-export function previewLocation(file: string, href: string) {
+export function previewLocation(file: string, href: string, currentSearch = '') {
   const value = href.trim().replaceAll('\\', '/');
   if (!value || /^[a-z][a-z\d+.-]*:|^\/|\p{Cc}/iu.test(value)) return;
   try {
     const fragment = value.indexOf('#');
     const hash = fragment < 0 ? '' : decodeURIComponent(value.slice(fragment + 1));
-    const relative = value.split(/[?#]/u, 1)[0]!;
-    if (!relative) return { path: file, hash };
+    const link = value.split('#', 1)[0]!;
+    const query = link.indexOf('?');
+    const relative = query < 0 ? link : link.slice(0, query);
+    const search = query < 0 ? (relative ? '' : currentSearch) : link.slice(query);
+    if (!relative) return { path: file, search, hash };
     const parts = file.split('/').slice(0, -1);
     const segments = relative.split('/').map(decodeURIComponent);
     for (const segment of segments) {
@@ -26,7 +34,7 @@ export function previewLocation(file: string, href: string) {
       } else if (segment !== '.') parts.push(segment);
     }
     if (segments.at(-1) === '.' || segments.at(-1) === '..') return;
-    return { path: parts.join('/'), hash };
+    return { path: parts.join('/'), search, hash };
   } catch {
     return;
   }
@@ -43,5 +51,5 @@ export function htmlPreviewShell(source: HtmlDocumentSource, title: string) {
     value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
   const baseTag = base ? `<base href="${escape(base.href)}">` : '';
   const content = `<!doctype html>${baseTag}<script>${bridge}</script>${source.html}`;
-  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><style>body{margin:0}iframe{display:block;border:none;width:100vw;height:100vh}</style><iframe title="${escape(title)}" srcdoc="${escape(content)}"></iframe>`;
+  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="color-scheme" content="light dark"><style>:root{color-scheme:light dark}body{margin:0}iframe{display:block;border:none;width:100vw;height:100vh}</style><iframe title="${escape(title)}" srcdoc="${escape(content)}"></iframe>`;
 }

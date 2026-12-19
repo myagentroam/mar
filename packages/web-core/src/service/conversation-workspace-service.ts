@@ -479,12 +479,36 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     return operation;
   }
 
+  const previewChange = ref<{ id: string }>();
+  async function openHtmlPreview(path: string, previewId: string, signal: AbortSignal) {
+    const url = conversationBasePath(requireSelectedContext()) + '/html-preview';
+    const identity = {
+      workbenchConnectionId: options.workbenchConnectionId(),
+      watchId: selectedWatchId(),
+      previewId
+    };
+    const close = () =>
+      void options
+        .request(url, { method: 'POST', body: JSON.stringify({ ...identity, action: 'close' }) })
+        .catch(() => undefined);
+    signal.addEventListener('abort', close, { once: true });
+    return options.request<{ url: string }>(url, {
+      method: 'POST',
+      body: JSON.stringify({ ...identity, action: 'open', path }),
+      signal
+    });
+  }
+
   function applyConversationPayload(
     payload: Record<string, unknown>,
     sourceSequence: number
   ): void {
     const current = snapshot.value;
     if (current === undefined) return;
+    if (payload.kind === 'html-preview-changed' && typeof payload.previewId === 'string') {
+      previewChange.value = { id: payload.previewId };
+      return;
+    }
     if (payload.kind === 'template-changed' && payload.conversationId === current.conversation.id) {
       void refreshTemplateBinding(requireSelectedContext(), selectedWatchId());
       return;
@@ -1173,6 +1197,8 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     watchReady,
     watchFailureCode,
     selectedWatchId,
+    previewChange,
+    openHtmlPreview,
     watchFailure,
     watchLoading,
     messageSubmitting: messageSubmission.pending,

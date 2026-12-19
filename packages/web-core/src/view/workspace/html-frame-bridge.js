@@ -1,5 +1,24 @@
 // Runs only inside the opaque document, before its scripts. Never expose host APIs.
 (() => {
+  // Opt an unstyled document into the host scheme before the frame is revealed.
+  // A page with its own canvas or scheme must keep its own default text contrast.
+  document.addEventListener(
+    'DOMContentLoaded',
+    () => {
+      const root = document.documentElement;
+      if (getComputedStyle(root).colorScheme !== 'normal') return;
+      for (const element of [root, document.body]) {
+        if (!element) return;
+        const style = getComputedStyle(element);
+        if (style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none')
+          return;
+      }
+      const defaults = document.createElement('style');
+      defaults.textContent = ':where(:root){color-scheme:light dark}';
+      document.head.append(defaults);
+    },
+    { once: true }
+  );
   let port;
   let contextId = 0;
   let edit;
@@ -46,6 +65,8 @@
           );
         }
       };
+      const icon = document.querySelector('link[rel~="icon"]')?.href;
+      if (icon?.startsWith('data:image/') && icon.length <= 65536) send('icon', icon);
       title();
       new MutationObserver(title).observe(document.head, {
         subtree: true,

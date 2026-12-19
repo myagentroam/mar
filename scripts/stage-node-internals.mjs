@@ -7,6 +7,10 @@ const vnc = resolve(dist, 'browser-vnc');
 const navigation = resolve(dist, 'code-navigation');
 const cli = resolve(dist, 'marctl');
 
+// The same isolated browser asset runs in standalone Web and Hosted previews.
+const bridge = 'packages/web-core/src/view/workspace/html-frame-bridge.js';
+await cp(resolve(root, bridge), resolve(dist, 'hosting/html-frame-bridge.js'));
+
 await cp(
   resolve(root, 'mar-node/src/terminal-pty-host.mjs'),
   resolve(dist, 'terminal-pty-host.mjs')
@@ -46,7 +50,8 @@ async function rewrite(directory) {
     }
     if (!entry.name.endsWith('.js')) continue;
     const source = await readFile(path, 'utf8');
-    const output = source.replace(
+    const staged = source.replace('../../../' + bridge, './html-frame-bridge.js');
+    const output = staged.replace(
       /@myagentroam\/(browser-vnc|code-navigation(?:\/symbol-navigation)?|marctl\/(?:bin\/(?:marctl|marnodes|marssh|marscp)\.mjs|src\/(?:node-relay\.mjs|terminal-relay-sender\.mjs|tcp-forward-socket\.mjs|scp-worker-close\.mjs|scp-worker\.cjs)))(?=['"])/gu,
       (_, target) => {
         const destination = target.startsWith('code-navigation')

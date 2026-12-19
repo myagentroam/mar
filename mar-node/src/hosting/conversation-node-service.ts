@@ -1,4 +1,7 @@
+import { ConversationHtmlPreview } from './conversation-html-preview.js';
 import {
+  conversationPreviewSchema,
+  conversationPreviewReadSchema,
   conversationApprovalDecisionSchema,
   conversationAutomationSchema,
   type ConversationAutomation,
@@ -290,6 +293,8 @@ export class ConversationNodeService {
       'conversation.runtime.image.read': (raw) => this.readImage(raw),
       'conversation.runtime.tool-resource.read': (raw) => this.readToolResource(raw),
       'conversation.runtime.files.list': (raw) => this.listFiles(raw),
+      'conversation.runtime.html.preview': (raw) => this.htmlPreview(raw),
+      'conversation.runtime.html.read': (raw) => this.readHtmlPreview(raw),
       'conversation.runtime.file.read': (raw) => this.readFile(raw),
       'conversation.runtime.file.describe': (raw) => this.describeFile(raw),
       'conversation.runtime.file.stream.prepare': (raw) => this.prepareFileDownload(raw),
@@ -1284,6 +1289,32 @@ export class ConversationNodeService {
       image:
         input.preview === undefined ? image : await imagePreviews.fromImage(image, input.preview)
     };
+  }
+
+  private async htmlPreview(raw: unknown) {
+    const payload = conversationRequest(raw);
+    const input = conversationPreviewSchema.parse(payload.data);
+    const { userId } = payload;
+    const session = requireWatchSessionHash(payload.sessionHash);
+    if (input.action === 'close') return this.conversationWatch.setPreview(input, session, userId);
+    const { store } = this.options;
+    this.assertTemplateContext(payload, store.requireConversation(userId, input.conversationId));
+    return this.conversationWatch.setPreview(input, session, userId, {
+      path: input.path,
+      create: (changed) =>
+        new ConversationHtmlPreview(input.previewId, store, userId, input.conversationId, changed)
+    });
+  }
+
+  private async readHtmlPreview(raw: unknown) {
+    const payload = conversationRequest(raw);
+    const input = conversationPreviewReadSchema.parse(payload.data);
+    const preview = this.conversationWatch.preview(
+      input,
+      requireWatchSessionHash(payload.sessionHash),
+      payload.userId
+    );
+    return preview.read(input.path, input.offset, input.limit);
   }
 
   private async readFile(raw: unknown): Promise<unknown> {

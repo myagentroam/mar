@@ -32,12 +32,14 @@ describe('HTML preview paths', () => {
     expect(previewLocation('pages/start.html', href)).toBeUndefined();
   });
   it('resolves escaped filenames and local anchors without a network base', () => {
-    expect(previewLocation('pages/a #.htm', '#heading%201')).toEqual({
+    expect(previewLocation('pages/a #.htm', '#heading%201', '?id=7')).toEqual({
       path: 'pages/a #.htm',
+      search: '?id=7',
       hash: 'heading 1'
     });
     expect(previewLocation('pages/a.htm', '..\\sibling%23.htm')).toEqual({
       path: 'sibling#.htm',
+      search: '',
       hash: ''
     });
   });

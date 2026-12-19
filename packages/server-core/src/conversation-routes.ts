@@ -1,3 +1,4 @@
+import { registerConversationPreview } from './conversation-html-preview.js';
 import { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -134,6 +135,7 @@ export type ConversationFileStreamTicket = {
     }
 );
 interface ConversationRouteDependencies extends ConversationProcessResources {
+  readonly htmlPreviewOrigin?: { read(): Promise<string> };
   readonly directory: ConversationDirectory;
   readonly searchBackendAvailable?: () => boolean;
   readonly prepareMemory?: import('./memory/memory-runtime.js').MemoryRuntime['prepare'];
@@ -152,6 +154,11 @@ interface ConversationRouteDependencies extends ConversationProcessResources {
 type ConversationFileContentChunk = FileContentChunk & ConversationFileReadResult;
 
 export function registerConversationRoutes(input: ConversationRouteDependencies): void {
+  if (input.htmlPreviewOrigin)
+    registerConversationPreview(
+      { ...input, htmlPreviewOrigin: input.htmlPreviewOrigin },
+      (actor, target) => authorizeConversationRelayTarget(input, actor, target)
+    );
   const {
     app,
     database,
