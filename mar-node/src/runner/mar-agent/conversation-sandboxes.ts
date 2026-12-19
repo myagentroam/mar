@@ -62,20 +62,31 @@ export class ConversationSandbox implements LocalProcessExecutor {
     request.signal?.throwIfAborted();
     const { signal } = this.#lifetime;
     signal.throwIfAborted();
-    this.#opening ??= this.policy
-      .openSession(
-        this.workspace,
-        this.#run?.signal ? AbortSignal.any([signal, this.#run.signal]) : signal
-      )
-      .catch((error) => {
+    if (!this.#opening || this.#session?.closed) {
+      const previous = this.#session;
+      this.#session = undefined;
+      this.#expiresAt = 0;
+      const startup = this.#run?.signal ? AbortSignal.any([signal, this.#run.signal]) : signal;
+      this.#opening = this.#open(previous, startup).catch((error) => {
         this.#opening = undefined;
         throw error;
       });
-    this.#session = await this.#opening;
+    }
+    const session = await this.#opening;
     signal.throwIfAborted();
-    const child = await this.#session.spawn(request);
+    const child = await session.spawn(request);
     this.#renew();
     return child;
+  }
+
+  async #open(previous: Sandbox | undefined, signal: AbortSignal) {
+    // closed also covers shutdown in progress. Share the drain and startup across callers;
+    // only new requests enter the replacement, never replay an already submitted command.
+    if (previous) await previous.dispose();
+    signal.throwIfAborted();
+    const session = await this.policy.openSession(this.workspace, signal);
+    this.#session = session;
+    return session;
   }
 
   #renew() {

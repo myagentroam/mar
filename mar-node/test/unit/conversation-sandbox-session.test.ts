@@ -14,6 +14,24 @@ import { conversationSandboxProfile } from '../../src/hosting/conversation-sandb
 import { MarAgentConversationRuntime } from '../../src/runner/mar-agent/conversation-runtime.js';
 import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
 
+const model: MarAgentRuntimeModelConfiguration = {
+  id: 'm',
+  name: 'Model',
+  protocol: 'OPENAI_RESPONSES',
+  baseUrl: 'https://model.invalid/v1',
+  credential: { type: 'INLINE_API_KEY', value: 'fixture' },
+  modelId: 'm',
+  contextWindowTokens: 100000,
+  maxOutputTokens: 4096,
+  inputCapabilities: ['TEXT'],
+  outputCapabilities: ['TEXT'],
+  reasoningEfforts: ['high'],
+  defaultReasoningEffort: 'high',
+  hostedWebSearch: false,
+  responsesPreviousResponseId: false,
+  enabled: true
+};
+
 it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
   'reuses the live sandbox and its managed process across hosted Runs and renews only on sandbox use',
   async () => {
@@ -23,23 +41,6 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
     const filesDirectory = join(root, 'files');
     const scratchDirectory = join(root, 'scratch');
     const temporaryDirectory = join(root, 'tmp');
-    const model: MarAgentRuntimeModelConfiguration = {
-      id: 'm',
-      name: 'Model',
-      protocol: 'OPENAI_RESPONSES',
-      baseUrl: 'https://model.invalid/v1',
-      credential: { type: 'INLINE_API_KEY', value: 'fixture' },
-      modelId: 'm',
-      contextWindowTokens: 100000,
-      maxOutputTokens: 4096,
-      inputCapabilities: ['TEXT'],
-      outputCapabilities: ['TEXT'],
-      reasoningEfforts: ['high'],
-      defaultReasoningEffort: 'high',
-      hostedWebSearch: false,
-      responsesPreviousResponseId: false,
-      enabled: true
-    };
     const sandbox = (networkMode: 'NONE' | 'UNRESTRICTED' = 'NONE', maxMemoryBytes = 1024 ** 3) =>
       new BubblewrapSandboxExecutor({
         profile: conversationSandboxProfile({
@@ -178,6 +179,129 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
   30000
 );
 
+it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
+  'runs memory_recall through Code Mode after a sandbox exits during the same Run',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-code-recall-'));
+    const workspaceDirectory = join(root, 'workspace');
+    const sandboxHomeDirectory = join(root, 'sandbox-home');
+    const filesDirectory = join(root, 'files');
+    const scratchDirectory = join(root, 'scratch');
+    const temporaryDirectory = join(root, 'tmp');
+    const starts = vi.spyOn(BubblewrapSandboxExecutor.prototype, 'openSession');
+    const keywords = ['release workflow', 'stage-node-internals'];
+    const memoryRecall = vi.fn(async () => ({ result: 'recall-ok' }));
+    let output = '';
+    let calls = 0;
+    const runtime = new MarAgentConversationRuntime({
+      generateTitle: async () => undefined,
+      createAgent: (options) =>
+        createAgentWithAdapter(options, (configuration) => ({
+          configuration,
+          async *start(request): AsyncIterable<ModelEvent> {
+            if (calls++ === 0) {
+              yield {
+                type: 'client_tool.call',
+                callId: 'start',
+                name: 'run_code',
+                arguments: { code: 'observe.text(40+2)', permission: null }
+              };
+              yield { type: 'completed', reason: 'tool_use' };
+              return;
+            }
+            if (calls === 2) {
+              // Force loss of the real namespace between two model calls in one active Run.
+              const first = await starts.mock.results[0]!.value;
+              await first.dispose();
+              expect(
+                JSON.stringify(request.tools.find((tool) => tool.name === 'run_code'))
+              ).toContain('read the result from .data');
+              yield {
+                type: 'client_tool.call',
+                callId: 'recall',
+                name: 'run_code',
+                arguments: {
+                  code: `observe.text((await tools.memory_recall({keywords:${JSON.stringify(keywords)}})).data)`,
+                  permission: null
+                }
+              };
+              yield { type: 'completed', reason: 'tool_use' };
+              return;
+            }
+            output = JSON.stringify(request.messages);
+            yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
+            yield { type: 'completed', reason: 'completed' };
+          }
+        }))
+    });
+    try {
+      for (const path of [
+        join(workspaceDirectory, 'files'),
+        join(workspaceDirectory, 'scratch'),
+        filesDirectory,
+        scratchDirectory,
+        temporaryDirectory,
+        sandboxHomeDirectory
+      ])
+        await mkdir(path, { recursive: true });
+      const base = {
+        conversationId: 'chat',
+        workspaceDirectory,
+        homeDirectory: join(root, 'home'),
+        systemInstruction: 'Hosted.',
+        models: [{ ...model, codeMode: true }],
+        pathMounts: [
+          { logicalPath: '/workspace', physicalPath: workspaceDirectory, writable: false }
+        ],
+        processExecutor: new BubblewrapSandboxExecutor({
+          profile: conversationSandboxProfile({
+            workspaceDirectory,
+            sandboxHomeDirectory,
+            filesDirectory,
+            scratchDirectory,
+            temporaryDirectory,
+            networkMode: 'NONE',
+            sourceWorkspacePath: '/home/template/source'
+          })
+        })
+      };
+      const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
+      const memory = {
+        summary: '',
+        progressId: '66a9988f-5db3-4df0-abc3-458523d38392',
+        recallId: 'f41ce4e5-8a15-4041-80fb-2e99dba27c05'
+      };
+      const handle = await runtime.startRun({
+        ...base,
+        sessionId,
+        clientMessageId: 'message',
+        prompt: 'Recall',
+        userPrompt: 'Recall',
+        attachmentIds: [],
+        access: 'auto',
+        modelId: model.id,
+        temporaryDirectory,
+        webAccess: false,
+        memory,
+        memoryRecall
+      });
+      expect(await handle.completion).toMatchObject({ status: 'SUCCEEDED' });
+      expect(output).toContain('recall-ok');
+      expect(starts).toHaveBeenCalledTimes(2);
+      expect(memoryRecall).toHaveBeenCalledExactlyOnceWith(
+        memory.recallId,
+        { keywords },
+        expect.any(AbortSignal)
+      );
+    } finally {
+      starts.mockRestore();
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  15000
+);
+
 function sandboxFixture() {
   const policy = new BubblewrapSandboxExecutor({
     profile: conversationSandboxProfile({
@@ -211,6 +335,64 @@ it('shares lazy startup between concurrent commands and retries a failed launch'
   await sandbox.dispose();
   expect(session.dispose).toHaveBeenCalledTimes(1);
 });
+
+it('replaces an exited sandbox for new requests without replaying a failed command', async () => {
+  const { session, sandbox, request, open } = sandboxFixture();
+  const replacement = {
+    closed: false,
+    spawn: vi.fn().mockResolvedValue({}),
+    dispose: vi.fn().mockResolvedValue(undefined)
+  };
+  session.spawn.mockImplementationOnce(async () => {
+    session.closed = true;
+    throw new Error('sandbox exited');
+  });
+  open.mockResolvedValueOnce(session).mockResolvedValueOnce(replacement);
+  await expect(sandbox.spawn(request)).rejects.toThrow('sandbox exited');
+  expect(open).toHaveBeenCalledTimes(1);
+  await Promise.all([sandbox.spawn(request), sandbox.spawn(request)]);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(session.spawn).toHaveBeenCalledTimes(1);
+  expect(replacement.spawn).toHaveBeenCalledTimes(2);
+  await sandbox.dispose();
+  expect(replacement.dispose).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])(
+  'waits for namespace teardown before replacement (release: %s)',
+  async (release) => {
+    const { session, sandbox, request, open } = sandboxFixture();
+    await sandbox.spawn(request);
+    const drained = Promise.withResolvers<void>();
+    session.closed = true;
+    session.dispose.mockReturnValue(drained.promise);
+    const replacement = sandboxFixture().session;
+    open.mockResolvedValue(replacement);
+    const commands = Promise.allSettled([sandbox.spawn(request), sandbox.spawn(request)]);
+    const closing = release ? sandbox.dispose() : undefined;
+    try {
+      await Promise.resolve();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(session.dispose).toHaveBeenCalledTimes(1);
+    } finally {
+      drained.resolve();
+    }
+    const results = await commands;
+    if (release) {
+      await closing;
+      expect(results).toMatchObject(
+        Array(2).fill({ status: 'rejected', reason: { name: 'AbortError' } })
+      );
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(replacement.spawn).not.toHaveBeenCalled();
+    } else {
+      expect(results).toMatchObject(Array(2).fill({ status: 'fulfilled' }));
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(replacement.spawn).toHaveBeenCalledTimes(2);
+      await sandbox.dispose();
+    }
+  }
+);
 
 it('honors a later command started by a retained code cell while the conversation is idle', async () => {
   const { sandbox, session, request } = sandboxFixture();
