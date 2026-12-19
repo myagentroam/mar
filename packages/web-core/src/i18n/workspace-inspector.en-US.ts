@@ -21,9 +21,9 @@ export const workspaceInspectorEnUS = {
       newFolder: 'New folder',
       rename: 'Rename',
       deleteFolderAndAllOfItsContents:
-        'Delete folder “{value0}” and all of its contents recursively?',
-      deleteFile: 'Delete file “{value0}”?',
-      confirmDeletion: 'Confirm deletion',
+        'The folder “{value0}” and all its contents will be deleted.',
+      deleteFile: 'The file “{value0}” will be deleted.',
+      confirmDeletion: 'Delete file or folder',
       delete: 'Delete',
       cancel2: 'Cancel',
       fileOperation: 'file operation',
@@ -37,7 +37,7 @@ export const workspaceInspectorEnUS = {
       deleteUntrackedBatch: 'Delete untracked files',
       deleteFolderUntracked: 'Delete untracked files under {path}',
       confirmFolderDeleteUntracked:
-        'Permanently delete these {count} untracked file(s) under “{path}” in {repository}? This cannot be undone.',
+        'Permanently delete the untracked files listed below from “{path}” in {repository}? Files to delete: {count}. This cannot be undone.',
       deleteUntrackedSelectionChanged:
         'The selection changed. Nothing was deleted. Review the changes and try again.',
       deleteUntrackedRejected:
@@ -52,8 +52,8 @@ export const workspaceInspectorEnUS = {
       confirmFileRestoreToHead:
         'Restore “{path}” in {repository} to HEAD? Staged and unstaged changes will be discarded. This cannot be undone.',
       confirmFolderRestoreToHead:
-        'Restore {count} file(s) under “{path}” in {repository} to HEAD? Staged and unstaged changes will be discarded. Untracked files will be kept. This cannot be undone.',
-      restoreRemovesAdded: 'This removes {count} added file(s) that are not in HEAD.',
+        'Restore files under “{path}” in {repository} to HEAD? Files affected: {count}. Staged and unstaged changes will be lost. Untracked files will be kept. This cannot be undone.',
+      restoreRemovesAdded: 'New files not in HEAD will be removed: {count}.',
       restoredToHead: 'Restored {path} to HEAD',
       restoreSelectionChanged:
         'The selection changed. Nothing was restored. Review the changes and try again.',

@@ -89,7 +89,8 @@ export const filePreviewZhCN = {
     saveFailed: '文件保存失败。',
     conflict: '文件已被其他操作修改，请重新加载后再编辑。',
     unsavedTitle: '存在未保存的修改',
-    unsavedMessage: '退出将丢失未保存的修改，是否继续？',
+    discardChanges: '放弃修改',
+    unsavedMessage: '关闭文件将丢失尚未保存的修改。',
     symbols: '符号表',
     searchSymbols: '搜索符号',
     noSymbols: '暂无符号',
@@ -110,7 +111,8 @@ export const filePreviewZhCN = {
     paste: '粘贴',
     reload: '重新加载',
     clipboardFailed: '无法访问剪贴板。',
-    reloadUnsaved: '重新加载会丢弃未保存的修改，是否继续？'
+    discardAndReload: '放弃修改并重新加载',
+    reloadUnsaved: '重新加载将丢失尚未保存的修改。'
   },
   markdownPreview: {
     open: '打开 Markdown 预览',

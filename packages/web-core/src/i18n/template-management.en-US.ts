@@ -58,6 +58,7 @@ export const templateManagementEnUS = {
   updatedAt: 'Updated',
   actions: 'Actions',
   publish: 'Publish',
+  publishTitle: 'Publish template',
   publishConfirmation:
     'Publish the current configuration of “{name}”? A successful publication creates the next version.',
   publishSucceeded: 'Template published.',
@@ -79,8 +80,11 @@ export const templateManagementEnUS = {
   archived: 'Template archived.',
   archiveFailed: 'Unable to archive the template.',
   remove: 'Delete',
+  archiveTitle: 'Archive template',
+  disableTitle: 'Disable template',
+  removeTitle: 'Delete template',
   removeConfirmation:
-    'Delete “{name}”? New conversations become unavailable immediately; existing conversations retain the template name snapshot and last version.',
+    'Deleting “{name}” prevents new chats from using this template. Existing chats retain the template name and last version.',
   removed: 'Template deleted.',
   removeFailed: 'Unable to delete the template.',
   currentVersion: 'Current published version',

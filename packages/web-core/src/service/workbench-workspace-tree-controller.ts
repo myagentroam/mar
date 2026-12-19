@@ -437,8 +437,7 @@ export function createWorkbenchWorkspaceTreeController(
               value0: options.errorMessage(error)
             }),
           confirmButtonText: translate('generated.workbenchWorkspaceTreeController.unregister'),
-          cancelButtonText: translate('generated.workbenchWorkspaceTreeController.cancel'),
-          type: 'warning'
+          cancelButtonText: translate('generated.workbenchWorkspaceTreeController.cancel')
         }
       );
     } catch {

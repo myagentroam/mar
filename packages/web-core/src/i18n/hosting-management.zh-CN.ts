@@ -14,10 +14,9 @@ export const hostingManagementZhCN = {
     readOnly: '当前管理状态不允许修改 Node 配置。',
     stateUnknown: 'Node 未上报可确认的对话承载配置状态。',
     enableConfirmTitle: '启用对话承载？',
-    enableConfirm: '启用后，Node 会持久化私有配置并立即初始化对话承载服务，是否继续？',
+    enableConfirm: 'Node 将保存私有配置并立即初始化对话承载服务。',
     disableConfirmTitle: '禁用对话承载？',
-    disableConfirm:
-      '禁用不会删除对话存储目录、会话历史或配置路径。活动或启动中的 Run 会使 Node 拒绝禁用，且不会被自动取消，是否继续？',
+    disableConfirm: '保留存储目录、对话历史和配置路径。任务启动或运行期间无法禁用。',
     enabled: '对话承载已启用。',
     enabledUnavailable: '配置已启用，但对话承载能力暂不可用：{code}',
     enableFailed: '无法启用对话承载。',

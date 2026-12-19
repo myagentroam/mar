@@ -945,7 +945,7 @@ async function remove(model: ModelSummary) {
   try {
     await MarMessageBox.confirm(
       translate('marAgentModels.confirmRemove', { name: model.name }),
-      translate('marAgentModels.remove'),
+      translate('marAgentModels.removeTitle'),
       {
         type: 'danger',
         signal: lifetime.signal,
@@ -1246,7 +1246,7 @@ async function removeCredential(credential: CodexCredentialSummary): Promise<voi
   try {
     await MarMessageBox.confirm(
       translate('marAgentModels.codexConfirmRemove', { name: credential.name }),
-      translate('marAgentModels.remove'),
+      translate('marAgentModels.codexRemoveTitle'),
       {
         type: 'danger',
         signal: lifetime.signal,

@@ -98,7 +98,7 @@ export const workbenchPageZhCN = {
       rollbackConversationWarning:
         '此操作会在当前会话中永久删除这条用户消息及其后的全部对话记录。工作区文件不会回滚。仅当输入框为空时，才会回填这条消息的文字。',
       rollbackConversation: '回滚对话',
-      confirmRollbackConversation: '确认回滚',
+      confirmRollbackConversation: '回滚',
       unableToRollbackConversation: '无法回滚对话：{value0}'
     }
   }

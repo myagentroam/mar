@@ -333,7 +333,6 @@ async function confirmProviderStatusChange(provider: OAuthProvider): Promise<voi
           }),
       translate('generated.oAuthManagementPage.updateOAuthProviderStatus'),
       {
-        type: provider.enabled ? 'warning' : 'info',
         signal: lifetime.signal,
         submit: async () => {
           if (!props.writable) throw 'cancel';

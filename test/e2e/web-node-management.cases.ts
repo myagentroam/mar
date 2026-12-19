@@ -506,7 +506,9 @@ test('Administrators configure SMTP, view built-in templates, and test email thr
   await reopenedViewer.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
   await smtpDialog.locator('.smtp-toggle').getByRole('switch').click();
   await smtpDialog.getByRole('button', { name: '保存' }).click();
-  await expect(page.getByText('停用后将删除已保存的 SMTP 配置与密码')).toBeVisible();
+  await expect(
+    page.getByText('已保存的 SMTP 配置和密码将被删除。重新启用时需要再次填写。')
+  ).toBeVisible();
   await page.getByRole('button', { name: '取消' }).last().click();
   expect(smtpWrites).toHaveLength(2);
   await smtpDialog.getByRole('button', { name: '保存' }).click();
@@ -834,7 +836,7 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   await panel.getByPlaceholder('请输入名称或 ID').fill('可升级甲');
   await expect(panel.getByRole('cell', { name: '可升级乙' })).toHaveCount(0);
   await panel.getByRole('button', { name: '推送全部' }).click();
-  const confirmation = page.getByRole('dialog', { name: '确认推送全部升级' });
+  const confirmation = page.getByRole('dialog', { name: '推送全部升级' });
   await expect(confirmation).toContainText('3 台可升级节点');
   await confirmation.getByRole('button', { name: '取消' }).click();
   expect(pushed).toEqual([]);

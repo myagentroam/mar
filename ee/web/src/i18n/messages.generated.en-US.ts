@@ -635,8 +635,6 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
     skillConfigurationEnUS.generated.skillCenterPage.overwriteTrackedFiles,
   'skillCenterPage.overwriteFiles': skillConfigurationEnUS.generated.skillCenterPage.overwriteFiles,
   'skillCenterPage.cancel2': skillConfigurationEnUS.generated.skillCenterPage.cancel2,
-  'skillCenterPage.skillInstalled2':
-    skillConfigurationEnUS.generated.skillCenterPage.skillInstalled2,
   'skillCenterPage.skillInstallationDidNotCompleteTryAgain':
     skillConfigurationEnUS.generated.skillCenterPage.skillInstallationDidNotCompleteTryAgain,
   'skillCenterPage.skillInstallationDidNotCompleteTryAgain2':
@@ -1520,7 +1518,7 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'resourceSharingPage.unableToLoadGrants': 'Unable to load grants',
   'resourceSharingPage.unableToCreateGrant': 'Unable to create grant',
   'resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect':
-    'After revocation, the target immediately loses direct access to this resource.',
+    '“{target}” will immediately lose the direct grant for “{resource}”.',
   'resourceSharingPage.revokeGrant': 'Revoke Grant',
   'resourceSharingPage.revoke': 'Revoke',
   'resourceSharingPage.cancel3': 'Cancel',
@@ -2002,13 +2000,13 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'userManagementPage.passwordReset': 'Password Reset',
   'userManagementPage.unableToResetPassword': 'Unable to reset password',
   'userManagementPage.resetThePasswordForTheUserMust':
-    'Reset the password for “{value0}”? The user must sign in with the new temporary password and change it.',
+    '“{value0}” will be signed out everywhere and must change the temporary password at next sign-in.',
   'userManagementPage.resetPassword': 'Reset Password',
   'userManagementPage.resetPassword2': 'Reset password',
   'userManagementPage.cancel': 'Cancel',
   'userManagementPage.unableToDeleteUser': 'Unable to delete user',
   'userManagementPage.deleteUserNodesRegisteredByThisUser':
-    'Delete user “{value0}”? Nodes registered by this user will also be deleted.',
+    'Deleting “{value0}” will also remove the nodes registered by this user.',
   'userManagementPage.deleteUser': 'Delete User',
   'userManagementPage.deleteUser2': 'Delete user',
   'userManagementPage.cancel2': 'Cancel',
@@ -2062,7 +2060,7 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'organizationUserManagementPage.userUpdated': 'User updated',
   'organizationUserManagementPage.unableToUpdateUser': 'Unable to update user',
   'organizationUserManagementPage.resetThePasswordForExistingSessionsWill':
-    'Reset the password for “{value0}”? Existing sessions will be revoked immediately.',
+    '“{value0}” will be signed out everywhere and must change the temporary password at next sign-in.',
   'organizationUserManagementPage.resetPassword': 'Reset Password',
   'organizationUserManagementPage.resetPassword2': 'Reset password',
   'organizationUserManagementPage.cancel': 'Cancel',

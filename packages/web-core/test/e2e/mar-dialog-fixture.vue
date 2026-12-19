@@ -79,7 +79,10 @@ async function prompt() {
   <div id="confirmation-host"></div>
   <button type="button" @click="opened">Open editor</button>
   <button type="button" @click="prompt">Open prompt</button>
-  <button type="button" @click="MarMessageBox.alert('Operation completed.', 'Result')">
+  <button
+    type="button"
+    @click="MarMessageBox.alert('Operation completed.', 'Result', { type: 'success' })"
+  >
     Open alert
   </button>
   <button type="button" @click="showMessage('Background saved', 'success')">

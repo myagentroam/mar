@@ -195,6 +195,8 @@ for (const language of [
     await sync.click();
     const box = page.locator('.mar-message-box:visible');
     await expect(box).toContainText('origin/feature/long-branch-name');
+    await expect(box).toContainText('/tmp/project');
+    await expect(box.locator('.mar-message-box__message [data-mar-icon]')).toHaveCount(0);
     await expect(box).toContainText(zh ? '合并提交' : 'merge commit');
     await box.getByRole('button', { name: zh ? '取消' : 'Cancel', exact: true }).click();
     expect(calls).toEqual([]);
@@ -1339,7 +1341,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await page.getByRole('menuitem', { name: '新建文件夹' }).click();
   const createDirectoryDialog = page.getByRole('dialog', { name: '新建文件夹' });
   await createDirectoryDialog.getByRole('textbox').fill('created-folder');
-  await createDirectoryDialog.getByRole('button', { name: '确认' }).click();
+  await createDirectoryDialog.getByRole('button', { name: '新建文件夹' }).click();
   await expect
     .poll(() => fileMutation)
     .toMatchObject({

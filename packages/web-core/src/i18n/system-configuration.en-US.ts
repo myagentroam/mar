@@ -46,7 +46,7 @@ export const systemConfigurationEnUS = {
         'Enter a password for a new username; leave blank to retain the password for the same username. Maximum 1,024 characters.',
       smtpDisableTitle: 'Disable email sending',
       smtpDisableConfirmation:
-        'Disabling email will delete the saved SMTP configuration and password. You will need to enter them again to re-enable it. Continue?',
+        'The saved SMTP settings and password will be deleted. You will need to enter them again to re-enable email.',
       smtpDialogHint:
         'Passwords are hidden after saving. Leave blank to keep the saved password when the username is unchanged. Test email uses the saved configuration.',
       mailTemplates: 'Email templates',

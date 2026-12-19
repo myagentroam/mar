@@ -558,6 +558,7 @@ async function remove() {
   try {
     await MarMessageBox.confirm(msg('deleteConfirm', { name: task.name }), msg('remove'), {
       type: 'danger',
+      confirmButtonText: msg('remove'),
       signal: lifetime.signal,
       submit: async () => {
         if (!alive.value || pending.value) throw 'cancel';
@@ -578,7 +579,10 @@ async function remove() {
 async function confirmDiscard(): Promise<boolean> {
   if (initialDraft === serializeDraft()) return true;
   try {
-    await MarMessageBox.confirm(msg('discardConfirm'), msg('discard'), { type: 'warning' });
+    await MarMessageBox.confirm(msg('discardConfirm'), msg('discard'), {
+      type: 'danger',
+      confirmButtonText: msg('discard')
+    });
     return true;
   } catch {
     return false;

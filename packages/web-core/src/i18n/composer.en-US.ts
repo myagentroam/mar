@@ -190,11 +190,11 @@ export const composerEnUS = {
       selectAWorkspaceBeforeSendingAMessage: 'Select a workspace before sending a message.',
       unableToSendTheMessage: 'Unable to send the message: {value0}',
       clearSessionConfirmation:
-        'This permanently clears all conversation history and context in the current session. The session title and configuration are kept. Continue?',
+        'All history and context in this session will be permanently cleared. The session title and settings will be kept.',
       clearSession: 'Clear Session',
       confirmClearSession: 'Clear session',
       pruneSessionConfirmation:
-        'If history exceeds 20 MiB, keep about 10 MiB at a compaction boundary and permanently remove older records and unreferenced history resources. Workspace files are unaffected. Continue?',
+        'If history exceeds 20 MiB, pruning will keep about 10 MiB at a compaction boundary and permanently remove older records and unused history resources. Workspace files are unaffected.',
       pruneSession: 'Prune conversation history',
       confirmPruneSession: 'Prune history',
       pruneCompleted: 'History pruned: {before} → {after}. Resources removed: {count}.',
@@ -217,7 +217,6 @@ export const composerEnUS = {
     workbenchApprovalService: { approvalWasNotSubmitted: 'Approval was not submitted: {value0}' },
     workbenchContextCommandService: {
       confirmCompactContext: 'Compact the current conversation’s context?',
-      compactContext: 'Compact Context',
       compact: 'Compact',
       cancel: 'Cancel',
       unableToCompactContext: 'Unable to compact context: {value0}'

@@ -207,8 +207,14 @@ function closePasswordDialog(): void {
 async function confirmLogoutSession(session: UserSessionSummary): Promise<void> {
   try {
     await MarMessageBox.confirm(
-      translate('generated.settingsContent.confirmSignOutSession'),
-      translate('generated.settingsContent.signOut'),
+      translate('generated.settingsContent.confirmSignOutSession', {
+        device: session.current
+          ? translate('generated.settingsContent.currentDevice')
+          : session.userAgent,
+        ip: session.ipAddress,
+        time: props.formatSessionTime(session.createdAt)
+      }),
+      translate('generated.settingsContent.signOutSessionTitle'),
       { type: 'danger', confirmButtonText: translate('generated.settingsContent.signOut') }
     );
   } catch {
@@ -221,7 +227,7 @@ async function confirmLogout(): Promise<void> {
     await MarMessageBox.confirm(
       translate('generated.settingsContent.confirmSignOut'),
       translate('generated.settingsContent.signOut2'),
-      { type: 'info' }
+      { confirmButtonText: translate('generated.settingsContent.signOut2') }
     );
   } catch {
     return;

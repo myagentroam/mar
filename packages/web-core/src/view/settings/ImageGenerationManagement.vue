@@ -294,9 +294,10 @@ async function remove(model: ImageGenerationModel) {
   try {
     await MarMessageBox.confirm(
       translate('marAgentModels.imageGenerationRemoveConfirm', { name: model.name }),
-      translate('marAgentModels.remove'),
+      translate('marAgentModels.imageGenerationRemoveTitle'),
       {
         type: 'danger',
+        confirmButtonText: translate('marAgentModels.remove'),
         signal: lifetime.signal,
         submit: async () => {
           if (

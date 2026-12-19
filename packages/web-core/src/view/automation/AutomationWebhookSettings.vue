@@ -107,14 +107,20 @@ function reveal(id: string) {
     if (!signal.aborted) plaintext.value[id] = result.secret;
   });
 }
-function revoke(id: string) {
+function revoke({ id, name, createdAt }: AutomationWebhookSecret) {
   return act(id, async (key, signal) => {
     try {
       await MarMessageBox.confirm(
-        msg(items.value?.length === 1 ? 'webhookRevokeLast' : 'webhookRevokeConfirm'),
-        msg('webhookRevoke'),
+        translate(
+          items.value?.length === 1
+            ? 'generated.automation.webhookRevokeLast'
+            : 'generated.automation.webhookRevokeConfirm',
+          { name: name || managementDateTime(createdAt) }
+        ),
+        msg('webhookRevokeTitle'),
         {
           type: 'danger',
+          confirmButtonText: msg('webhookRevoke'),
           signal,
           submit: async () => {
             await props.client.revokeSecret(key, id);
@@ -273,7 +279,7 @@ function copyUrl(channel: AutomationWebhookChannel) {
                   link
                   type="danger"
                   :disabled="!!pending || saving"
-                  @click="revoke(row.id)"
+                  @click="revoke(row)"
                   >{{ msg('webhookRevoke') }}</MarButton
                 >
               </template>

@@ -475,10 +475,11 @@ async function remove(instance: ConnectorInstance): Promise<void> {
   if (!props.writable) return;
   try {
     await MarMessageBox.confirm(
-      translate('marAgentModels.connectorRemoveConfirm'),
-      translate('marAgentModels.remove'),
+      translate('marAgentModels.connectorRemoveConfirm', { name: instance.packageId }),
+      translate('marAgentModels.connectorRemoveTitle'),
       {
         type: 'danger',
+        confirmButtonText: translate('marAgentModels.remove'),
         signal: lifetime.signal,
         submit: async () => {
           if (!props.writable) throw 'cancel';

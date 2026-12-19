@@ -843,13 +843,18 @@ test('Touch Context details stay readable without stealing the compact action', 
     await expect(hint).toContainText(gcLine);
     await expect(hint).toContainText('currently unavailable');
     await expect(compact).toHaveAttribute('aria-disabled', 'true');
-    await expect(page.getByRole('dialog', { name: 'Compact Context', exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('dialog', { name: 'Compact the current conversation’s context?', exact: true })
+    ).toHaveCount(0);
     await expect(page.getByTestId('compact-count')).toHaveText('0');
     await page.getByRole('button', { name: 'Toggle availability', exact: true }).tap();
     await expect(hint).toHaveCount(0);
 
     await compact.tap();
-    const dialog = page.getByRole('dialog', { name: 'Compact Context', exact: true });
+    const dialog = page.getByRole('dialog', {
+      name: 'Compact the current conversation’s context?',
+      exact: true
+    });
     await expect(dialog).toBeVisible();
     const question = 'Compact the current conversation’s context?';
     const prompt = dialog.getByText(question, { exact: true });
@@ -858,17 +863,14 @@ test('Touch Context details stay readable without stealing the compact action', 
     await expect(stats).toBeVisible();
     expect((await stats.innerText()).split('\n')).toEqual([usageLine, gcLine]);
     const questionBox = (await prompt.boundingBox())!;
-    const icon = dialog.locator('.mar-message-box__icon');
-    await expect(icon).toHaveAttribute('data-mar-icon', 'info');
-    const bounds = (await icon.boundingBox())!;
-    const line = await prompt.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
-    expect(bounds.height).toBe(18);
-    expect(Math.abs(bounds.y + bounds.height / 2 - questionBox.y - line / 2)).toBeLessThan(0.5);
+    await expect(dialog.locator('.mar-message-box__message [data-mar-icon]')).toHaveCount(0);
+    await expect(dialog.locator('.mar-ui-dialog__footer')).toHaveCSS('border-top-width', '0px');
+    expect((await stats.boundingBox())!.x).toBeCloseTo(questionBox.x, 0);
     expect(await prompt.evaluate((el) => getComputedStyle(el).color)).not.toBe(
       await stats.evaluate((el) => getComputedStyle(el).color)
     );
     expect((await stats.boundingBox())!.y).toBeGreaterThan(questionBox.y + questionBox.height);
-    await expect(dialog).toHaveAccessibleDescription(`${question} ${usageLine} ${gcLine}`);
+    await expect(dialog).toHaveAccessibleDescription(`${usageLine} ${gcLine}`);
     await dialog.locator('.mar-ui-dialog').screenshot({
       animations: 'disabled',
       path: testInfo.outputPath('compact-context-mobile-en.png')
@@ -884,9 +886,9 @@ test('Touch Context details stay readable without stealing the compact action', 
 
     await page.goto(`${fixture.url}visual-alignment.html?mobile=1&context-confirm=1&locale=zh-CN`);
     await page.locator('.composer-context-button').tap();
-    const chineseDialog = page.getByRole('dialog', { name: '压缩上下文', exact: true });
+    const chineseDialog = page.getByRole('dialog', { name: '压缩当前会话的上下文？', exact: true });
     await expect(chineseDialog).toHaveAccessibleDescription(
-      '确定压缩当前会话的上下文吗？ 上下文窗口：42k / 100k tokens (42%) GC：3 次 · 12k tokens'
+      '上下文窗口：42k / 100k tokens (42%) GC：3 次 · 12k tokens'
     );
     await expect(chineseDialog.getByRole('button', { name: '压缩', exact: true })).toBeVisible();
     await chineseDialog.locator('.mar-ui-dialog').screenshot({
@@ -904,10 +906,13 @@ test('Desktop Compact confirmation shows the indicator placeholders with no usag
   await page.goto(`${fixture.url}visual-alignment.html?context-confirm=1&empty-context`);
   const indicator = page.locator('.composer-context-button');
   await indicator.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Compact Context', exact: true });
-  await expect(dialog.locator('.mar-message-box__icon')).toHaveAttribute('data-mar-icon', 'info');
+  const dialog = page.getByRole('dialog', {
+    name: 'Compact the current conversation’s context?',
+    exact: true
+  });
+  await expect(dialog.locator('.mar-message-box__message [data-mar-icon]')).toHaveCount(0);
   await expect(dialog).toHaveAccessibleDescription(
-    'Compact the current conversation’s context? Context Window: 0 / — tokens (0%) GC: 0 · 0 tokens'
+    'Context Window: 0 / — tokens (0%) GC: 0 · 0 tokens'
   );
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);

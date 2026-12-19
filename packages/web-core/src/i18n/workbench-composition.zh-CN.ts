@@ -20,14 +20,14 @@ export const workbenchCompositionZhCN = {
       unableToMoveThePinnedSession: '无法移动置顶会话：{value0}',
       confirmDeleteSession:
         '将永久删除 {agent} 会话「{title}」及其所有子会话（含更深层级），此操作无法撤销。',
-      deleteSession: '确认删除会话',
+      deleteSession: '删除会话',
       deleteSession2: '删除会话',
       cancel3: '取消',
       sessionDeleted: '会话已删除。',
       unableToDeleteTheSession: '无法删除会话：{value0}',
       deletingDisconnectsItAndRemovesItsServer:
         '删除“{value0}”将断开连接、删除 Server 保存的凭据和节点记录。目标机器需使用新的注册密钥才能重新绑定。',
-      deleteNode: '确认删除节点',
+      deleteNode: '删除节点',
       deleteNode2: '删除节点',
       cancel4: '取消',
       nodeDeletedCreateANewRegistrationToken:

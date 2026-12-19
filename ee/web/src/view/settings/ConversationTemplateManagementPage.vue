@@ -124,8 +124,11 @@ async function changeGrant(grant?: ConversationTemplateGrant): Promise<void> {
       confirmation = pending;
       try {
         await MarMessageBox.confirm(
-          translate('conversationTemplates.revokeConfirmation'),
-          translate('conversationTemplates.revoke'),
+          translate('conversationTemplates.revokeConfirmation', {
+            resource: row.name,
+            target: grantTargetLabel(grant)
+          }),
+          translate('conversationTemplates.revokeTitle'),
           {
             signal: pending.signal,
             submit: async () => {

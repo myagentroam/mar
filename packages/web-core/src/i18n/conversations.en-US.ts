@@ -19,6 +19,7 @@ export const conversationsEnUS = {
     assistantUnavailable: 'Unavailable',
     setAssistant: 'Set as Personal Agent',
     unsetAssistant: 'Remove Personal Agent',
+    unsetAssistantAction: 'Remove Personal Agent',
     assistantSettings: 'Personal Agent settings',
     autoHandle: 'Automatic handling',
     saveSettings: 'Save',
@@ -33,7 +34,7 @@ export const conversationsEnUS = {
     switchTemplate: 'Switch environment',
     templateSwitchTitle: 'Switch environment?',
     templateSwitchConfirmation:
-      'Switch to “{name}”? Existing history and files will be kept. The new instructions and environment apply to the next run.',
+      'The environment will switch to “{name}”. Existing history and files will be kept. The new instructions and environment apply to the next run.',
     templateOptionsFailed: 'Unable to load environments. Reopen the menu to retry.',
     noSameNodeTemplates: 'No available environments on this Node.',
     eyebrow: 'Chat',
@@ -121,13 +122,13 @@ export const conversationsEnUS = {
     folderDeleteNamed: 'Delete folder “{name}”',
     folderDeleteTitle: 'Delete folder?',
     folderDeleteConfirmation:
-      'Permanently delete the folder “{name}” and all its contents? This cannot be undone.',
+      'The folder “{name}” and all its contents will be permanently deleted. This cannot be undone.',
     folderDeleted: 'Deleted folder “{name}”.',
     folderDeleteStopped: 'Could not delete the folder. {reason} Refresh to check what remains.',
     fileDelete: 'Delete file',
     fileDeleteNamed: 'Delete file “{name}”',
     fileDeleteTitle: 'Delete file?',
-    fileDeleteConfirmation: 'Deleting “{name}” cannot be undone. Continue?',
+    fileDeleteConfirmation: 'The file “{name}” will be permanently deleted. This cannot be undone.',
     fileDeleted: 'Deleted “{name}”.',
     fileNotFound: 'The file does not exist or was deleted by another operation.',
     fileConflict: 'The file changed. Wait for related files to refresh, then try again.',
@@ -149,7 +150,8 @@ export const conversationsEnUS = {
     unreadLabel: 'Unread',
     deleteNamed: 'Delete conversation “{title}”',
     deleteTitle: 'Delete conversation?',
-    deleteConfirmation: 'Deleting “{title}” cannot be undone. Continue?',
+    deleteConfirmation:
+      'The conversation “{title}” will be permanently deleted. This cannot be undone.',
     delete: 'Delete',
     cancel: 'Cancel',
     deleted: 'Conversation permanently deleted.',
@@ -161,7 +163,8 @@ export const conversationsEnUS = {
     running: 'MAR Agent is running',
     addAttachment: 'Add temporary attachment',
     confirmDroppedAttachmentsTitle: 'Upload dropped files?',
-    confirmDroppedAttachments: 'Upload {count} dropped file(s) to this message?',
+    confirmDroppedAttachments:
+      'Files to upload: {count}. They will be attached to the current message without sending it.',
     confirmUpload: 'Upload',
     attachmentLimit: 'Each message can include up to 32 attachments.',
     folderAttachmentUnsupported:
@@ -209,7 +212,7 @@ export const conversationsEnUS = {
     forkMarker: 'Branched from the original chat',
     rollbackTitle: 'Roll back conversation?',
     rollbackConfirmation:
-      'Rollback permanently removes this message and all later conversation history and cannot be undone. Continue?',
+      'This message and all later messages will be permanently deleted. This cannot be undone.',
     rollback: 'Roll back',
     rollbackTargetInvalid: 'The rollback boundary changed. Reopen the conversation and try again.',
     upgradeFailed: 'The environment upgrade failed and the message was not run.',

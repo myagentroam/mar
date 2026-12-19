@@ -632,8 +632,6 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
     skillConfigurationZhCN.generated.skillCenterPage.overwriteTrackedFiles,
   'skillCenterPage.overwriteFiles': skillConfigurationZhCN.generated.skillCenterPage.overwriteFiles,
   'skillCenterPage.cancel2': skillConfigurationZhCN.generated.skillCenterPage.cancel2,
-  'skillCenterPage.skillInstalled2':
-    skillConfigurationZhCN.generated.skillCenterPage.skillInstalled2,
   'skillCenterPage.skillInstallationDidNotCompleteTryAgain':
     skillConfigurationZhCN.generated.skillCenterPage.skillInstallationDidNotCompleteTryAgain,
   'skillCenterPage.skillInstallationDidNotCompleteTryAgain2':
@@ -1332,7 +1330,7 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'oAuthManagementPage.oAuthConfigurationTestFailed': 'OAuth 配置测试失败',
   'oAuthManagementPage.unableToUpdateProviderStatus': '更新启用状态失败',
   'oAuthManagementPage.deleteOAuthProvider': '删除 OAuth 来源“{value0}”？',
-  'oAuthManagementPage.deleteOAuthProvider2': '确认删除来源',
+  'oAuthManagementPage.deleteOAuthProvider2': '删除 OAuth 来源',
   'oAuthManagementPage.delete': '删除',
   'oAuthManagementPage.cancel': '取消',
   'oAuthManagementPage.unableToDeleteOAuthProvider': '删除 OAuth 来源失败',
@@ -1506,8 +1504,8 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'resourceSharingPage.unableToLoadGrants': '读取授权失败',
   'resourceSharingPage.unableToCreateGrant': '创建授权失败',
   'resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect':
-    '撤销后目标用户将立即失去该资源的直接使用权。',
-  'resourceSharingPage.revokeGrant': '确认撤销授权',
+    '撤销后，“{target}”将立即失去对“{resource}”的直接授权。',
+  'resourceSharingPage.revokeGrant': '撤销授权',
   'resourceSharingPage.revoke': '撤销',
   'resourceSharingPage.cancel3': '取消',
   'resourceSharingPage.nodeManagement':
@@ -1984,14 +1982,14 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'userManagementPage.passwordReset': '密码重置成功',
   'userManagementPage.unableToResetPassword': '重置密码失败',
   'userManagementPage.resetThePasswordForTheUserMust':
-    '重置“{value0}”的密码后，该用户需要使用新的临时密码登录并修改密码。',
-  'userManagementPage.resetPassword': '确认重置密码',
+    '“{value0}”将立即退出所有设备，下次登录需使用临时密码并修改密码。',
+  'userManagementPage.resetPassword': '重置密码',
   'userManagementPage.resetPassword2': '重置密码',
   'userManagementPage.cancel': '取消',
   'userManagementPage.unableToDeleteUser': '删除用户失败',
   'userManagementPage.deleteUserNodesRegisteredByThisUser':
-    '确定删除用户“{value0}”吗？该用户登记的节点也将一并删除。',
-  'userManagementPage.deleteUser': '确认删除用户',
+    '删除用户“{value0}”也会删除该用户登记的节点。',
+  'userManagementPage.deleteUser': '删除用户',
   'userManagementPage.deleteUser2': '删除用户',
   'userManagementPage.cancel2': '取消',
   'userManagementPage.usernamePassword': '用户名：{value0}\n密码：{value1}',
@@ -2040,8 +2038,8 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'organizationUserManagementPage.userUpdated': '用户已更新',
   'organizationUserManagementPage.unableToUpdateUser': '更新用户失败',
   'organizationUserManagementPage.resetThePasswordForExistingSessionsWill':
-    '重置“{value0}”的密码会立即撤销其现有会话。',
-  'organizationUserManagementPage.resetPassword': '确认重置密码',
+    '“{value0}”将立即退出所有设备，下次登录需使用临时密码并修改密码。',
+  'organizationUserManagementPage.resetPassword': '重置密码',
   'organizationUserManagementPage.resetPassword2': '重置密码',
   'organizationUserManagementPage.cancel': '取消',
   'organizationUserManagementPage.passwordReset': '密码已重置',
@@ -2051,12 +2049,12 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
     '无法访问剪贴板，请手动复制用户名和密码。',
   'organizationUserManagementPage.deletingRemovesPersonalNodesPersonalWorkspacesSessions':
     '删除“{value0}”将清理 Server 中的 {value1} 个个人节点、{value2} 个个人工作区、{value3} 个会话、{value4} 个外部身份和 {value5} 个直接授权；不会删除节点主机上的目录或文件。',
-  'organizationUserManagementPage.deleteUser': '确认删除用户',
+  'organizationUserManagementPage.deleteUser': '删除用户',
   'organizationUserManagementPage.deleteUser2': '删除用户',
   'organizationUserManagementPage.cancel2': '取消',
   'organizationUserManagementPage.deleteItsOrganizationResourcesWillBeTransferred':
     '删除“{value0}”后，其组织资源归属转移到上级组织。',
-  'organizationUserManagementPage.deleteOrganization': '确认删除组织',
+  'organizationUserManagementPage.deleteOrganization': '删除组织',
   'organizationUserManagementPage.deleteOrganization2': '删除组织',
   'organizationUserManagementPage.cancel3': '取消',
   'organizationUserManagementPage.organizationManagement': '组织管理',

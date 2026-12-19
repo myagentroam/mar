@@ -1815,10 +1815,8 @@ test('Composer displays Node-reported context usage and compacts only after conf
 
   const indicator = page.getByRole('button', { name: /上下文窗口：156k \/ 258k tokens/ });
   await indicator.click();
-  const confirmation = page.getByRole('dialog', { name: '压缩上下文' });
-  await expect(
-    confirmation.getByText('确定压缩当前会话的上下文吗？', { exact: true })
-  ).toBeVisible();
+  const confirmation = page.getByRole('dialog', { name: '压缩当前会话的上下文？', exact: true });
+  await expect(confirmation).toBeVisible();
   await expect(confirmation).toContainText('上下文窗口：156k / 258k tokens (60.4%)');
   await expect(confirmation).not.toContainText('GC：');
   const working = page.locator('.composer-working');

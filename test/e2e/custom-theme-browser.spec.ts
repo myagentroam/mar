@@ -779,8 +779,11 @@ test('Message, Dialog and MessageBox close controls share the icon action surfac
     await page.getByTestId(trigger).click();
     const close = page.locator(selector);
     await expect(close).toBeVisible();
-    const target = (await close.boundingBox())!;
-    expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(24);
+    const target = await close.evaluate((button) => {
+      const { width, height } = button.getBoundingClientRect();
+      return Math.min(width, height);
+    });
+    expect(target).toBeGreaterThanOrEqual(24);
     await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(close.locator('svg')).toHaveCSS('color', 'rgb(136, 153, 170)');
     await close.hover();

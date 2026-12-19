@@ -301,7 +301,6 @@ async function confirmSourceStatusChange(source: Source): Promise<void> {
             }),
         translate('generated.mcpSourceManagementPage.updateMCPSourceStatus'),
         {
-          type: source.enabled ? 'warning' : 'info',
           submit: async () => {
             await props.request(`/api/mcp-sources/${encodeURIComponent(source.id)}`, {
               method: 'PATCH',

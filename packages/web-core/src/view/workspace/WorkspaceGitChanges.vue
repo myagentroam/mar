@@ -264,6 +264,7 @@ async function sync(repository: ChangeRepository): Promise<void> {
     return;
   }
   if (!head || !tracking.upstreamHead || !syncSupported.value) return;
+  const path = worktreePath || repositoryPath || repository.physicalPath;
   const explanation = tracking.ahead
     ? tracking.behind
       ? 'gitSync.confirmMerge'
@@ -271,12 +272,11 @@ async function sync(repository: ChangeRepository): Promise<void> {
     : 'gitSync.confirmPull';
   try {
     await MarMessageBox.confirm(
-      h('div', { style: { overflowWrap: 'anywhere' } }, [
-        h('strong', repository.repositoryName),
-        h('div', worktreePath || repositoryPath || repository.physicalPath),
-        h('div', `${branch} → ${tracking.upstream}`),
-        h('div', `↓ ${tracking.behind} ↑ ${tracking.ahead}`),
-        h('p', translate(explanation))
+      h('div', [
+        h('strong', { style: { color: 'var(--mar-ui-text-primary)' } }, repository.repositoryName),
+        path && path !== repository.repositoryName ? h('div', path) : null,
+        h('div', `${branch} → ${tracking.upstream} · ↓ ${tracking.behind} ↑ ${tracking.ahead}`),
+        h('p', { style: { marginBlockStart: '8px' } }, translate(explanation))
       ]),
       translate('gitSync.title'),
       {

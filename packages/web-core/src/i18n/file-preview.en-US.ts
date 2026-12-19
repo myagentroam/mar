@@ -94,7 +94,8 @@ export const filePreviewEnUS = {
     saveFailed: 'Unable to save the file.',
     conflict: 'The file changed elsewhere. Reload it before editing again.',
     unsavedTitle: 'Unsaved changes',
-    unsavedMessage: 'Closing will discard your unsaved changes. Continue?',
+    discardChanges: 'Discard changes',
+    unsavedMessage: 'Closing this file will discard your unsaved changes.',
     symbols: 'Symbols',
     searchSymbols: 'Search symbols',
     noSymbols: 'No symbols',
@@ -116,7 +117,8 @@ export const filePreviewEnUS = {
     paste: 'Paste',
     reload: 'Reload',
     clipboardFailed: 'Unable to access the clipboard.',
-    reloadUnsaved: 'Reloading will discard your unsaved changes. Continue?'
+    discardAndReload: 'Discard changes and reload',
+    reloadUnsaved: 'Reloading will discard your unsaved changes.'
   },
   markdownPreview: {
     open: 'Open Markdown preview',

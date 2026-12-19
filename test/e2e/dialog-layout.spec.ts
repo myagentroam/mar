@@ -328,10 +328,7 @@ test('MessageBox accepts fresh Enter only on a normal panel and respects button 
   await visit(page, 'danger');
   await trigger.click();
   await expect(cancel).toBeFocused();
-  await expect(panel.locator('[data-tone="danger"] .mar-message-box__icon')).toHaveAttribute(
-    'data-mar-icon',
-    'warning'
-  );
+  await expect(panel.locator('.mar-message-box__message [data-mar-icon]')).toHaveCount(0);
   const confirm = panel.getByRole('button', { name: 'Confirm' });
   await expect(confirm).toHaveClass(/mar-ui-button--danger/);
   await page.keyboard.press('Enter');
@@ -404,7 +401,7 @@ test('Dialog and MessageBox titles use the panel title size', async ({ page }) =
       }));
       expect(sizes.actual).toBe(viewport.width < 768 ? '14px' : sizes.expected);
       const actions = page.locator('.mar-ui-dialog:visible > .mar-ui-dialog__footer');
-      await expect(actions).toHaveCSS('border-top-width', '1px');
+      await expect(actions).toHaveCSS('border-top-width', kind === 'message' ? '0px' : '1px');
       for (const action of await actions.getByRole('button').all()) {
         expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(30);
       }

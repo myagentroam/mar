@@ -126,7 +126,7 @@ async function promptName(title: string, initialValue = ''): Promise<string | un
     const result = await MarMessageBox.prompt('', title, {
       inputValue: initialValue,
       inputPlaceholder: translate('generated.workspaceInspector.enterAName'),
-      confirmButtonText: translate('generated.workspaceInspector.confirm'),
+      confirmButtonText: title,
       cancelButtonText: translate('generated.workspaceInspector.cancel'),
       inputValidator: (value) =>
         value.trim().length > 0 &&

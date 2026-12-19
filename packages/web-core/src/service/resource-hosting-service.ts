@@ -127,7 +127,6 @@ export function createResourceHostingService<Row extends ResourceRow>(
         translate('conversationHostingEnablement.enableConfirm'),
         translate('conversationHostingEnablement.enableConfirmTitle'),
         {
-          type: 'warning',
           signal: lifetime.signal,
           submit: async () => {
             if (!describe(row)?.canEnable) throw 'cancel';
@@ -188,7 +187,6 @@ export function createResourceHostingService<Row extends ResourceRow>(
         translate('conversationHostingEnablement.disableConfirm'),
         translate('conversationHostingEnablement.disableConfirmTitle'),
         {
-          type: 'warning',
           signal: lifetime.signal,
           submit: async () => {
             if (!describe(row)?.canDisable) throw 'cancel';

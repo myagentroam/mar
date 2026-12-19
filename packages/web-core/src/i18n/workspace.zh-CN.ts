@@ -146,7 +146,7 @@ export const workspaceZhCN = {
       thisWorkspaceIsNoLongerInThe: '该工作区已不在当前节点快照中，不能继续打开。',
       unableToLoadNodeWorkspaces: '无法读取节点工作区：{value0}',
       unregisterThisDoesNotDeleteTheLocal:
-        '移除工作区“{value0}”？不会删除本机目录；存在运行中任务时会被拒绝。',
+        '将移除工作区“{value0}”的登记，保留本机目录。有任务运行时无法移除。',
       unregisterWorkspace: '移除工作区',
       unregister: '移除工作区',
       cancel: '取消',

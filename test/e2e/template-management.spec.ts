@@ -175,7 +175,7 @@ test('Canceling publication returns keyboard focus to the preflight trigger', as
   const publish = page.getByRole('row').getByRole('button', { name: 'Publish', exact: true });
   await publish.focus();
   await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Publish', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Publish template', exact: true });
   await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -300,7 +300,7 @@ test('Freezing the template page dismisses a pending revoke without removing acc
   const dialog = page.getByRole('dialog', { name: /Access for/ });
   const revoke = dialog.getByRole('button', { name: 'Revoke' });
   await revoke.click();
-  const confirm = page.getByRole('dialog', { name: 'Revoke', exact: true });
+  const confirm = page.getByRole('dialog', { name: 'Revoke template access', exact: true });
   await expect(confirm).toBeVisible();
   await page.evaluate(() => window.managementPageFixture.setWritable(false));
   await expect(confirm).toHaveCount(0);
@@ -349,7 +349,7 @@ test('Template grants serialize creation and revocation through the list refresh
     created.resolve();
     await expect(revoke).toHaveCount(2);
     await revoke.first().click();
-    const confirm = page.getByRole('dialog', { name: 'Revoke', exact: true });
+    const confirm = page.getByRole('dialog', { name: 'Revoke template access', exact: true });
     await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
     await confirm.getByRole('button', { name: 'Revoke' }).click();
     await expect.poll(() => writes).toEqual(['POST', 'DELETE']);

@@ -185,11 +185,11 @@ export const composerZhCN = {
       selectAWorkspaceBeforeSendingAMessage: '请先选择工作区，再发送消息。',
       unableToSendTheMessage: '无法发送消息：{value0}',
       clearSessionConfirmation:
-        '此操作会永久清空当前会话中的全部对话历史和上下文，但会保留会话标题与配置。是否继续？',
+        '当前会话的全部对话历史和上下文将被永久清除。会话标题与配置会保留。',
       clearSession: '清空会话',
       confirmClearSession: '清空会话',
       pruneSessionConfirmation:
-        '历史超过 20 MiB 时，将按压缩边界保留最近约 10 MiB，永久移除更早的记录和不再使用的历史资源。工作区文件不受影响。是否继续？',
+        '历史超过 20 MiB 时，将按压缩边界保留最近约 10 MiB，永久移除更早的记录和不再使用的历史资源。工作区文件不受影响。',
       pruneSession: '裁剪对话历史',
       confirmPruneSession: '裁剪历史',
       pruneCompleted: '历史已裁剪：{before} → {after}，已移除 {count} 项资源。',
@@ -211,8 +211,7 @@ export const composerZhCN = {
     },
     workbenchApprovalService: { approvalWasNotSubmitted: '审批未提交：{value0}' },
     workbenchContextCommandService: {
-      confirmCompactContext: '确定压缩当前会话的上下文吗？',
-      compactContext: '压缩上下文',
+      confirmCompactContext: '压缩当前会话的上下文？',
       compact: '压缩',
       cancel: '取消',
       unableToCompactContext: '无法压缩上下文：{value0}'

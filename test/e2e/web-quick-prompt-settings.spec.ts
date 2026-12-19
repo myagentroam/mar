@@ -200,10 +200,13 @@ test('Quick prompt deletion blocks stale refresh and other writes until the list
     (request) => request.method() === 'DELETE' && request.url().endsWith('/api/quick-prompts/first')
   );
   try {
-    await page.getByRole('dialog').getByRole('button', { name: 'OK', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await sent;
     const confirm = page.getByRole('dialog');
-    await expect(confirm.getByRole('button', { name: 'OK' })).toHaveAttribute('aria-busy', 'true');
+    await expect(confirm.getByRole('button', { name: 'Delete' })).toHaveAttribute(
+      'aria-busy',
+      'true'
+    );
     await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(confirm).toBeVisible();
@@ -283,7 +286,7 @@ test('Quick prompt delete keeps failures retryable and reports refresh separatel
   await openSettings(page);
   await page.locator('.prompt-item').getByRole('button', { name: 'Delete' }).click();
   const dialog = page.getByRole('dialog');
-  const ok = dialog.getByRole('button', { name: 'OK' });
+  const ok = dialog.getByRole('button', { name: 'Delete' });
   await ok.click();
   await expect(dialog.getByRole('alert')).toContainText('Unable to delete quick prompt');
   await ok.click();

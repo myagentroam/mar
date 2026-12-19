@@ -185,7 +185,13 @@ async function revoke(grant: Grant): Promise<void> {
   state.revokingGrantIds.add(grant.id);
   try {
     await confirmGrantRevocation(
-      translate('generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect'),
+      translate('generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect', {
+        resource: state.instance.packageId,
+        target:
+          grant.targetType === 'USER'
+            ? userLabel(grant.targetUserId)
+            : organizationLabel(grant.targetOrganizationId)
+      }),
       translate('generated.resourceSharingPage.revokeGrant'),
       {
         signal: lifetime.signal,

@@ -1141,7 +1141,7 @@ async function reloadContent(): Promise<void> {
       await MarMessageBox.confirm(
         translate('filePreviewContext.reloadUnsaved'),
         translate('fileEditor.unsavedTitle'),
-        { type: 'warning' }
+        { type: 'danger', confirmButtonText: translate('filePreviewContext.discardAndReload') }
       );
     } catch {
       return;

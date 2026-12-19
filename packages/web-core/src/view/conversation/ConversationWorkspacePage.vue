@@ -802,8 +802,7 @@ async function changeAssistant(item?: Conversation) {
       ),
       action,
       {
-        type: 'warning',
-        confirmButtonText: action,
+        confirmButtonText: clear ? translate('conversations.unsetAssistantAction') : action,
         cancelButtonText: translate('conversations.cancel')
       }
     );
@@ -1324,7 +1323,7 @@ async function changeHistory(
       ),
       translate(fork ? 'conversations.forkTitle' : 'conversations.rollbackTitle'),
       {
-        type: fork ? 'info' : 'danger',
+        ...(!fork && { type: 'danger' as const }),
         confirmButtonText: translate(fork ? 'conversations.fork' : 'conversations.rollback'),
         cancelButtonText: translate('common.cancel')
       }

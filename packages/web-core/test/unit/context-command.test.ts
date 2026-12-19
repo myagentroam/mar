@@ -60,13 +60,8 @@ describe('shared context command', () => {
     const pending = f.service.compactCurrentContext();
     f.contextUsageLabel.value = 'Context Window: 55k / 100k tokens (55%)\nGC: 4 · 15k tokens';
     expect(MarMessageBox.confirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        props: expect.objectContaining({
-          question: 'Compact the current conversation’s context?',
-          contextUsageLabel: openingUsage
-        })
-      }),
-      'Compact Context',
+      openingUsage,
+      'Compact the current conversation’s context?',
       expect.any(Object)
     );
     expect(f.beginSubmission).not.toHaveBeenCalled();

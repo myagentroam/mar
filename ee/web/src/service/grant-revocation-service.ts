@@ -1,10 +1,10 @@
-import { MarMessageBox, type MarMessageBoxOptions } from '@myagentroam/web-core/MessageBoxService';
+import { MarMessageBox, type MarConfirmOptions } from '@myagentroam/web-core/MessageBoxService';
 
 /** Dismissing a detached prompt cancels the choice, not a revoke already sent to the server. */
 export async function confirmGrantRevocation(
   message: string,
   title: string,
-  options: Omit<MarMessageBoxOptions, 'submit' | 'type'> & {
+  options: Omit<MarConfirmOptions, 'submit' | 'type'> & {
     signal: AbortSignal;
     submit: () => Promise<void>;
   }

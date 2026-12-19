@@ -124,7 +124,10 @@ describe('Model grant dialog', () => {
     readGrants.mockResolvedValueOnce({ grants: [] });
     refresh.mockResolvedValueOnce([{ ...modelB, name: 'Refreshed B' }]);
     await trigger(button('Revoke'), 'onClick');
-    expect(vi.mocked(MarMessageBox.confirm).mock.lastCall?.[2]?.type).toBe('danger');
+    const confirmation = vi.mocked(MarMessageBox.confirm).mock.lastCall;
+    expect(confirmation?.[0]).toContain('Research');
+    expect(confirmation?.[0]).toContain('Assistant B');
+    expect(confirmation?.[2]?.type).toBe('danger');
 
     expect(writeGrant.mock.calls).toEqual([
       ['/api/resource-grants/grant%2Fb', { method: 'DELETE' }]

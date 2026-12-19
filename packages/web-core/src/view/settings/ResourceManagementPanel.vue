@@ -532,7 +532,6 @@ async function pushAllUpgrades(): Promise<void> {
       translate('generated.resourceSharingPage.confirmPushAllUpgrades'),
       {
         signal: lifetime.signal,
-        type: 'warning',
         confirmButtonText: translate('generated.resourceSharingPage.pushAllUpgrades'),
         cancelButtonText: translate('generated.resourceSharingPage.cancel')
       }
@@ -586,7 +585,7 @@ async function pushAllUpgrades(): Promise<void> {
             value2: failures.join('\n')
           })
         ),
-        translate('generated.resourceSharingPage.pushAllUpgrades'),
+        translate('generated.resourceSharingPage.pushResultTitle'),
         {
           type: 'warning',
           ...(identity && { signal: identity }),
@@ -625,7 +624,6 @@ async function pushUpgrade(row: Row, source: 'list' | 'details'): Promise<void> 
       translate('generated.resourceSharingPage.pushNodeUpgrade', { node: row.label }),
       {
         signal: lifetime.signal,
-        type: 'warning',
         confirmButtonText: translate('generated.resourceSharingPage.pushUpgrade'),
         cancelButtonText: translate('generated.resourceSharingPage.cancel')
       }
@@ -853,16 +851,19 @@ async function removeResource(row: Row): Promise<void> {
   try {
     await MarMessageBox.confirm(
       isNode
-        ? translate('generated.resourceSharingPage.deletingTheNodeRegistrationRequiresANew')
+        ? translate('generated.resourceSharingPage.deletingTheNodeRegistrationRequiresANew', {
+            name: row.label
+          })
         : translate(
-            'generated.resourceSharingPage.unregisteringTheWorkspaceRemovesOnlyItsRegistration'
+            'generated.resourceSharingPage.unregisteringTheWorkspaceRemovesOnlyItsRegistration',
+            { name: row.label }
           ),
       isNode
         ? translate('generated.resourceSharingPage.deleteNode')
         : translate('generated.resourceSharingPage.unregisterWorkspace'),
       {
         signal: lifetime.signal,
-        type: isNode ? 'danger' : 'warning',
+        ...(isNode && { type: 'danger' as const }),
         submit: async () => {
           if (!props.writable) throw 'cancel';
           try {

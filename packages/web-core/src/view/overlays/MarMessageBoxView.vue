@@ -26,7 +26,8 @@ import { createMobileLayerHistoryService } from '../../service/mobile-layer-hist
 import { localePreferenceService } from '../../service/locale-preference-service.js';
 import type {
   MarMessageBoxAction,
-  MarMessageBoxOptions,
+  MarAlertOptions,
+  MarConfirmOptions,
   MarMessageBoxVariant
 } from '../../service/message-box-service.js';
 
@@ -34,7 +35,7 @@ import type {
 const props = defineProps<{
   readonly message: string | VNode;
   readonly title: string;
-  readonly options: MarMessageBoxOptions;
+  readonly options: MarConfirmOptions | MarAlertOptions;
   readonly variant: MarMessageBoxVariant;
 }>();
 const emit = defineEmits<{ finish: [action: MarMessageBoxAction, value?: string] }>();
@@ -46,7 +47,10 @@ provide(
 );
 
 const { doing, run } = useDialogSubmission();
-const danger = computed(() => props.options.type === 'danger');
+const danger = computed(() => props.variant === 'confirm' && props.options.type === 'danger');
+const alertIcon = computed(() =>
+  props.variant === 'alert' && props.options.type !== 'danger' ? props.options.type : undefined
+);
 const open = ref(true);
 const closing = ref(false);
 const value = ref(props.options.inputValue ?? '');
@@ -83,7 +87,7 @@ function confirmFromPanel(event: KeyboardEvent) {
 function show(options: FocusOptions) {
   history.start();
   if (props.variant === 'prompt') input.value?.focus({ preventScroll: true });
-  else if (props.variant === 'confirm' && danger.value) cancelAction.value?.focus(options);
+  else if (danger.value) cancelAction.value?.focus(options);
 }
 
 function settle(action: MarMessageBoxAction) {
@@ -146,7 +150,7 @@ const MessageBody = () => props.message;
     :append-to-body="options.mountTarget === undefined"
     align-center
     class="mar-message-box"
-    :class="options.customClass"
+    :class="[options.customClass, { 'mar-message-box--confirm': variant === 'confirm' }]"
     width="min(420px, calc(100vw - 32px))"
     @focus="show"
     @keydown.enter.self.exact="confirmFromPanel"
@@ -154,13 +158,9 @@ const MessageBody = () => props.message;
     @keydown.esc="options.mountTarget && $event.stopPropagation()"
     @update:model-value="settle('close')"
   >
-    <div :id="`${id}-message`" class="mar-message-box__message" :data-tone="options.type">
-      <MarIcon
-        v-if="options.type"
-        :name="options.type === 'danger' ? 'warning' : options.type"
-        class="mar-message-box__icon"
-      />
-      <div><MessageBody /></div>
+    <div :id="`${id}-message`" class="mar-message-box__message" :data-tone="alertIcon">
+      <MarIcon v-if="alertIcon" :name="alertIcon" class="mar-message-box__icon" />
+      <div :class="{ 'mar-message-box__text': typeof message === 'string' }"><MessageBody /></div>
     </div>
     <form
       v-if="variant === 'prompt'"
@@ -216,17 +216,23 @@ const MessageBody = () => props.message;
 </template>
 
 <style scoped>
+:global(.mar-message-box--confirm > .mar-ui-dialog__footer) {
+  border-block-start: 0;
+  padding-block-start: 4px;
+}
+.mar-message-box__text {
+  white-space: pre-line;
+}
 .mar-message-box__message {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  color: var(--mar-ui-text-primary);
+  color: var(--mar-ui-text-secondary);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .mar-message-box__message > div {
   min-width: 0;
-  text-wrap: balance;
 }
 .mar-message-box__message :deep(p:first-child) {
   margin-block-start: 0;
@@ -248,7 +254,6 @@ const MessageBody = () => props.message;
 [data-tone='warning'] > .mar-message-box__icon {
   color: var(--mar-ui-message-warning-color);
 }
-[data-tone='danger'] > .mar-message-box__icon,
 [data-tone='error'] > .mar-message-box__icon,
 .mar-message-box__error {
   color: var(--mar-ui-message-error-color);

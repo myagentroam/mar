@@ -301,7 +301,7 @@ test('Skill installation runs asynchronously in the current Workspace and refres
       ]
     })
   );
-  await page.route('**/api/resources', (route) =>
+  await page.route('**/api/resources*', (route) =>
     json(route, {
       nodes: [
         {
@@ -345,7 +345,16 @@ test('Skill installation runs asynchronously in the current Workspace and refres
     manageable: true
   };
   await page.route('**/api/skill-sources', (route) => json(route, { sources: [] }));
-  await page.route('**/api/skill-favorites', (route) => json(route, { favorites: [favorite] }));
+  await page.route('**/api/skill-favorites*', (route) =>
+    json(route, {
+      favorites: [favorite],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+      hasMore: false,
+      facets: { tags: [] }
+    })
+  );
   let repairCalls = 0;
   await page.route(
     '**/api/workspaces/workspace-1/skills/git-exclude-repair?nodeId=node-1',
@@ -355,11 +364,11 @@ test('Skill installation runs asynchronously in the current Workspace and refres
     }
   );
   let installed = false;
-  let installAttempts = 0;
+  const trackedConsents: boolean[] = [];
   await page.route('**/api/workspaces/workspace-1/skills?nodeId=node-1', (route) => {
     if (route.request().method() === 'POST') {
-      installAttempts += 1;
-      return json(route, { installJobId: `job-${installAttempts}` }, 202);
+      trackedConsents.push(route.request().postDataJSON().confirmTracked);
+      return json(route, { installJobId: `job-${trackedConsents.length}` }, 202);
     }
     return json(route, {
       targetKind: 'WORKSPACE',
@@ -383,6 +392,12 @@ test('Skill installation runs asynchronously in the current Workspace and refres
   await page.route('**/api/skill-install-jobs/job-1', (route) =>
     json(route, { installJobId: 'job-1', status: 'FAILED', errorCode: 'SKILL_CONTENT_INVALID' })
   );
+  await page.route(/\/api\/skill-install-jobs\/job-[34]$/u, (route) =>
+    json(route, { status: 'FAILED', errorCode: 'WORKSPACE_SKILL_TRACKED_CONFIRM_REQUIRED' })
+  );
+  await page.route('**/api/skill-install-jobs/job-5', (route) =>
+    json(route, { status: 'SUCCEEDED' })
+  );
   await page.route('**/api/skill-install-jobs/job-2', (route) => {
     installed = true;
     return json(route, { installJobId: 'job-2', status: 'SUCCEEDED' });
@@ -396,8 +411,15 @@ test('Skill installation runs asynchronously in the current Workspace and refres
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('navigation', { name: '管理菜单' }).getByText('技能配置').click();
-  await page.getByText('工作区', { exact: true }).click();
+  await page
+    .getByRole('navigation', { name: '管理菜单' })
+    .getByRole('button', { name: '技能配置' })
+    .click();
+  await expect(page).toHaveURL(/management=skill-config/);
+  await page
+    .getByRole('region', { name: '技能配置目标' })
+    .getByRole('radio', { name: '工作区' })
+    .check();
   await expect(page.locator('.target-select').nth(0)).toContainText('node-1');
   await expect(page.locator('.target-select').nth(1)).toContainText('project');
   await page.getByRole('button', { name: '检查环境', exact: true }).click();
@@ -414,7 +436,7 @@ test('Skill installation runs asynchronously in the current Workspace and refres
   await repairButton.click();
   await page
     .getByRole('dialog', { name: '修正技能环境' })
-    .getByRole('button', { name: '确认修正' })
+    .getByRole('button', { name: '修正' })
     .click();
   await expect(page.getByText('Git 本地排除规则已修复')).toBeVisible();
   expect(repairCalls).toBe(1);
@@ -443,6 +465,21 @@ test('Skill installation runs asynchronously in the current Workspace and refres
     installedSkill.getByRole('button', { name: '删除' }).locator('[data-mar-icon]')
   ).toBeVisible();
   await expect(installedSkill.getByRole('button', { name: '重新安装' })).toBeVisible();
+  await installedSkill.getByRole('button', { name: '重新安装' }).click();
+  const overwrite = page.getByRole('dialog', { name: '覆盖技能' });
+  await expect(overwrite.getByRole('button', { name: '取消' })).toBeFocused();
+  await overwrite.getByRole('button', { name: '覆盖文件' }).click();
+  const tracked = page.getByRole('dialog', { name: '覆盖已跟踪文件' });
+  await expect(tracked.getByRole('button', { name: '取消' })).toBeFocused();
+  expect(trackedConsents).toEqual([false, false, false]);
+  await tracked.getByRole('button', { name: '取消' }).click();
+  await expect(tracked).toBeHidden();
+  expect(trackedConsents).toEqual([false, false, false]);
+  await installedSkill.getByRole('button', { name: '重新安装' }).click();
+  await overwrite.getByRole('button', { name: '覆盖文件' }).click();
+  await tracked.getByRole('button', { name: '覆盖已跟踪文件' }).click();
+  await expect(tracked).toBeHidden();
+  expect(trackedConsents).toEqual([false, false, false, false, true]);
 });
 
 test('Enterprise administrators choose child organizations for skill sources and submit scalar organization IDs', async ({

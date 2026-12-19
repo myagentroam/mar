@@ -2264,7 +2264,11 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await expect(selectedHistoryMore).toHaveAttribute('aria-expanded', 'true');
   const historyMenu = page.getByRole('menu').last();
   const deleteHistory = historyMenu.getByRole('menuitem', { name: '删除', exact: true });
-  await expect(historyMenu.locator('.mar-ui-dropdown-item--divided')).toHaveCount(1);
+  await expect(historyMenu.locator('.mar-ui-dropdown-item--divided')).toHaveText([
+    '对话自动化',
+    '移动到项目',
+    '删除'
+  ]);
   await expect(deleteHistory).toHaveClass(/\bmar-ui-dropdown-item--divided\b/u);
   expect(
     await deleteHistory.evaluate((element) => {
@@ -2279,11 +2283,15 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   ).toEqual({ height: '1px', usesSubtleBorder: true });
   await historyMenu.getByRole('menuitem').first().focus();
   await page.mouse.move(600, 5);
-  const menuItemColor = await historyMenu
-    .getByRole('menuitem')
-    .nth(1)
-    .evaluate((element) => getComputedStyle(element).color);
-  await expect(deleteHistory).toHaveCSS('color', menuItemColor);
+  const dangerColor = await deleteHistory.evaluate((element) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--mar-ui-color-danger-text)';
+    element.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(deleteHistory).toHaveCSS('color', dangerColor);
   await expect(selectedHistoryMore).not.toBeFocused();
   expect(await selectedHistoryMore.evaluate((element) => element.matches(':hover'))).toBe(false);
   await expect(selectedHistoryMore).toHaveCSS('color', utilityHoverColor);
@@ -2560,7 +2568,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     name: '上传拖放的文件？'
   });
   await expect(droppedAttachmentConfirmation).toContainText(
-    '要将拖放的 1 个文件上传并附加到本条消息吗？'
+    '将上传 1 个文件并附加到当前消息，不会自动发送。'
   );
   await expect(page.locator('.conversation-attachments')).toHaveCount(0);
   await droppedAttachmentConfirmation.getByRole('button', { name: '上传', exact: true }).click();
@@ -2651,7 +2659,7 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     .toBeLessThanOrEqual(28);
   await page.getByRole('button', { name: '删除文件“result.txt”' }).click();
   const deleteDialog = page.locator('.mar-message-box');
-  await expect(deleteDialog).toContainText('删除“result.txt”后无法恢复。是否继续？');
+  await expect(deleteDialog).toContainText('文件“result.txt”将被永久删除，无法恢复。');
   await deleteDialog.getByRole('button', { name: '删除文件', exact: true }).click();
   await expect(deleteDialog).toBeHidden();
   await expect(projectedFile).toHaveCount(0);
@@ -2948,13 +2956,18 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   await history.getByRole('button', { name: '“审查发布变更”的更多操作', exact: true }).click();
   await page.getByRole('menu').last().getByRole('menuitem', { name: '删除', exact: true }).click();
   const deleteConversationDialog = page.locator('.mar-message-box');
-  await expect(deleteConversationDialog).toContainText('删除“审查发布变更”后无法恢复。是否继续？');
+  await expect(deleteConversationDialog).toContainText(
+    '对话“审查发布变更”将被永久删除，无法恢复。'
+  );
   await deleteConversationDialog.getByRole('button', { name: '删除', exact: true }).click();
   const conversationDeletionFeedback = page
     .locator('.mar-feedback-stack')
     .getByRole('status')
     .filter({ hasText: '对话已永久删除。' });
-  await conversationDeletionFeedback.getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(conversationDeletionFeedback).toBeVisible();
+  await conversationDeletionFeedback
+    .getByRole('button', { name: '关闭', exact: true })
+    .press('Enter');
   await expect(conversationDeletionFeedback).toBeHidden();
   await expect(selectedConversationRow).toHaveCount(0);
   await expect(historyRows[1]).toBeVisible();
@@ -3227,7 +3240,7 @@ test('Running hosted chats synchronize automatic titles before interruption and 
 
   await rollbackButton.click();
   const cancelled = page.locator('.mar-message-box');
-  await expect(cancelled).toContainText('回滚会永久移除此消息及其后的对话历史');
+  await expect(cancelled).toContainText('这条消息及之后的全部对话记录将被永久删除，无法恢复。');
   await cancelled.getByRole('button', { name: '取消', exact: true }).click();
   await expect(userMessage).toBeVisible();
   await expect(composer).toHaveValue('未发送草稿');

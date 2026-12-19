@@ -134,7 +134,7 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     async function setTitle(title: string) {
       await rename.click();
       await renameDialog.getByRole('textbox').fill(title);
-      await renameDialog.getByRole('button', { name: 'OK', exact: true }).click();
+      await renameDialog.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(renameDialog).toHaveCount(0);
     }
     for (const name of ['To verify', 'Before release']) {

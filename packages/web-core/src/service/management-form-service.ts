@@ -1,6 +1,6 @@
 import type { FormInstance } from '@myagentroam/mar-ui/form';
 import { getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue';
-import { MarMessageBox, type MarMessageBoxOptions } from './message-box-service.js';
+import { MarMessageBox, type MarConfirmOptions } from './message-box-service.js';
 
 /** Scope confirmations and form submissions to one writable session of a management page. */
 export function createManagementFormService(
@@ -28,7 +28,7 @@ export function createManagementFormService(
     return !signal.aborted && writable() && !busy();
   }
 
-  async function confirm(message: string, title: string, options: MarMessageBoxOptions) {
+  async function confirm(message: string, title: string, options: MarConfirmOptions) {
     const { signal } = lifetime;
     if (confirming || saving.value || !canSubmit(signal)) return false;
     // Keep the invoker focusable while the modal owns interaction.

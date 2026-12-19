@@ -137,9 +137,10 @@ async function remove(prompt: QuickPrompt): Promise<void> {
   try {
     await MarMessageBox.confirm(
       translate('quickPrompts.removeConfirmation', { value0: `#${prompt.phrase}` }),
-      translate('quickPrompts.remove'),
+      translate('quickPrompts.removeTitle'),
       {
         type: 'danger',
+        confirmButtonText: translate('quickPrompts.remove'),
         signal: owner.signal,
         submit: async (deadline) => {
           removingId.value = prompt.id;

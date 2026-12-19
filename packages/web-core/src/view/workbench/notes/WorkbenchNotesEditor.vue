@@ -164,6 +164,7 @@ async function command(id: string, action: Command): Promise<void> {
       await props.service.move(id, direction);
   } else if (action === 'rename') {
     const result = await MarMessageBox.prompt(t('notes.renameHint'), t('notes.rename'), {
+      confirmButtonText: t('common.save'),
       inputValue: note.title,
       inputValidator: (value) =>
         value.trim().length <= limits.title || t('notes.titleTooLong', { limit: limits.title }),

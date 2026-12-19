@@ -87,7 +87,7 @@ function reset() {
 function expired(key: UserApiKey) {
   return key.expiresAt !== null && key.expiresAt <= Date.now();
 }
-async function act(action: 'create' | 'rotate' | 'revoke', id?: string) {
+async function act(action: 'create' | 'rotate' | 'revoke', key?: UserApiKey) {
   if (busy.value) return;
   busy.value = true;
   try {
@@ -99,16 +99,21 @@ async function act(action: 'create' | 'rotate' | 'revoke', id?: string) {
         expiresAt: draft.days ? Date.now() + draft.days * 86400000 : null,
         metadata: { connectors: draft.manage ? ['manage'] : [] }
       });
-    } else if (id !== undefined) {
+    } else if (key) {
+      const { id, name } = key;
       await MarMessageBox.confirm(
         t(
           action === 'rotate'
             ? 'marAgentModels.keyRotateConfirm'
-            : 'marAgentModels.keyRevokeConfirm'
+            : 'marAgentModels.keyRevokeConfirm',
+          { name }
         ),
-        t('marAgentModels.keyTitle'),
+        t(action === 'rotate' ? 'marAgentModels.rotateTitle' : 'marAgentModels.revokeKeyTitle'),
         {
           type: 'danger',
+          confirmButtonText: t(
+            action === 'rotate' ? 'marAgentModels.keyRotate' : 'marAgentModels.keyRevoke'
+          ),
           signal: lifetime.signal,
           submit: async () => {
             if (action === 'rotate') value = await service.rotate(id);
@@ -196,7 +201,7 @@ onBeforeUnmount(() => {
             link
             :icon="marIcon('swap')"
             :disabled="busy || loading"
-            @click="act('rotate', row.id)"
+            @click="act('rotate', row)"
           >
             {{ t('marAgentModels.keyRotate') }}
           </MarButton>
@@ -205,7 +210,7 @@ onBeforeUnmount(() => {
             type="danger"
             :icon="marIcon('delete')"
             :disabled="busy || loading"
-            @click="act('revoke', row.id)"
+            @click="act('revoke', row)"
           >
             {{ t('marAgentModels.keyRevoke') }}
           </MarButton>

@@ -398,7 +398,7 @@ for (const [width, itemsPerSegment, running] of [
       await expect(rollback).toBeEnabled();
       await page.getByText('Branchable cached message').hover();
       await rollback.click();
-      await page.getByRole('button', { name: /^(确认回滚|Rollback)$/u }).click();
+      await page.getByRole('button', { name: /^(回滚|Rollback)$/u }).click();
       await expect(page.getByText(/Fixture rollback boundary changed/)).toBeVisible();
       expect(rollbackRequests).toBe(1);
       await expect(page.getByText('Branchable cached message')).toBeVisible();

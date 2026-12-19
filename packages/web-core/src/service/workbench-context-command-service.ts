@@ -1,10 +1,9 @@
 import type { MessageFeedback } from '../model/message-feedback.js';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { MarMessageBox } from './message-box-service.js';
-import { getCurrentScope, h, type ComputedRef, type Ref } from 'vue';
+import { getCurrentScope, type ComputedRef, type Ref } from 'vue';
 import type { RunnerCommand, Session } from '../model/workbench.js';
 import { translate } from './locale-preference-service.js';
-import CompactContextMessage from '../view/composer/CompactContextMessage.vue';
 
 interface WorkbenchContextCommandServiceOptions {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
@@ -46,15 +45,11 @@ export function createWorkbenchContextCommandService(
     try {
       // Snapshot the same usage and GC details as the indicator, without its action hint.
       await MarMessageBox.confirm(
-        h(CompactContextMessage, {
-          question: translate('generated.workbenchContextCommandService.confirmCompactContext'),
-          contextUsageLabel: options.contextUsageLabel.value
-        }),
-        translate('generated.workbenchContextCommandService.compactContext'),
+        options.contextUsageLabel.value,
+        translate('generated.workbenchContextCommandService.confirmCompactContext'),
         {
           confirmButtonText: translate('generated.workbenchContextCommandService.compact'),
-          cancelButtonText: translate('generated.workbenchContextCommandService.cancel'),
-          type: 'info'
+          cancelButtonText: translate('generated.workbenchContextCommandService.cancel')
         }
       );
     } catch {

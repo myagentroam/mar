@@ -648,7 +648,7 @@ async function publish(row: AdminConversationTemplateSummary): Promise<void> {
     }
     await MarMessageBox.confirm(
       translate('conversationTemplates.publishConfirmation', { name: row.name }),
-      translate('conversationTemplates.publish'),
+      translate('conversationTemplates.publishTitle'),
       { ...confirmationOptions('conversationTemplates.publish'), signal }
     );
     if (signal.aborted) return;
@@ -753,7 +753,7 @@ async function confirmedMutation(
   action: (deadline: AbortSignal) => Promise<void>,
   successKey: string,
   fallbackKey: string,
-  type: 'warning' | 'danger' = 'warning'
+  type?: 'danger'
 ): Promise<void> {
   if (
     disposed ||
@@ -769,7 +769,7 @@ async function confirmedMutation(
   try {
     await MarMessageBox.confirm(
       translate(confirmationKey, { name: row.name }),
-      translate(actionKey),
+      translate(`${actionKey}Title`),
       {
         ...confirmationOptions(actionKey, type),
         signal,
@@ -814,9 +814,9 @@ function templateError(error: unknown, fallbackKey: string): string {
   return error instanceof Error ? errorMessage(error) : translate(fallbackKey);
 }
 
-function confirmationOptions(actionKey: string, type: 'warning' | 'danger' = 'warning') {
+function confirmationOptions(actionKey: string, type?: 'danger') {
   return {
-    type,
+    ...(type && { type }),
     confirmButtonText: translate(actionKey),
     cancelButtonText: translate('conversationTemplates.cancel')
   };

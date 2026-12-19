@@ -275,7 +275,7 @@ test('Personal Git settings persist commit identity in the unified Server, redac
     .filter({ hasText: editedCredentialName })
     .getByRole('button', { name: '删除', exact: true });
   await deleteButton.click();
-  const deleteDialog = page.getByRole('dialog', { name: '删除' });
+  const deleteDialog = page.getByRole('dialog', { name: '删除 Git 凭据' });
   await expect(deleteDialog).toBeVisible();
   await deleteDialog.getByRole('button', { name: '取消', exact: true }).click();
   await expect(deleteDialog).toHaveCount(0);
@@ -286,8 +286,8 @@ test('Personal Git settings persist commit identity in the unified Server, redac
     isPersonalGitResponse('DELETE', `/api/personal-git/credentials/${firstCredential.id}`)
   );
   await page
-    .getByRole('dialog', { name: '删除' })
-    .getByRole('button', { name: '确定', exact: true })
+    .getByRole('dialog', { name: '删除 Git 凭据' })
+    .getByRole('button', { name: '删除', exact: true })
     .click();
   const deletedConfiguration = await personalGitResponse(deleted);
   expect(deleteRequests).toBe(1);
@@ -297,7 +297,8 @@ test('Personal Git settings persist commit identity in the unified Server, redac
 
   const refreshed = page.waitForResponse(isPersonalGitResponse('GET', '/api/personal-git'));
   await page.reload();
-  await openPersonalGitSettings(page);
+  await page.getByRole('button', { name: '展开侧栏', exact: true }).click();
+  await page.getByRole('button', { name: 'Git 配置', exact: true }).click();
   const reloaded = await personalGitResponse(refreshed);
   expect(reloaded.configuration.credentials).not.toEqual(
     expect.arrayContaining([expect.objectContaining({ id: firstCredential.id })])

@@ -194,7 +194,7 @@ test('Enterprise account identity keeps OAuth unlinking without passing roles to
   await bindings.getByRole('button', { name: '解绑', exact: true }).click();
   await page
     .getByRole('dialog', { name: '解除 OAuth 绑定' })
-    .getByRole('button', { name: '确定', exact: true })
+    .getByRole('button', { name: '解绑', exact: true })
     .click();
   await expect(bindings.getByRole('button', { name: '绑定', exact: true })).toBeVisible();
   expect(deletes).toBe(1);
@@ -581,6 +581,8 @@ test('Account security shows at most five redacted login sessions', async ({ pag
   await page.getByRole('button', { name: '注销' }).click();
   const confirmation = page.locator('.mar-message-box');
   await expect(confirmation.getByRole('button', { name: '取消' })).toBeFocused();
+  await expect(confirmation).toContainText('192.0.2.8');
+  await expect(confirmation).toContainText('当前设备');
   await expect(confirmation.getByRole('button', { name: '注销' })).toHaveClass(
     /mar-ui-button--danger/
   );
@@ -593,10 +595,8 @@ test('Account security shows at most five redacted login sessions', async ({ pag
   const logout = page.getByRole('button', { name: '退出登录' });
   await expect(logout).toHaveCSS('min-block-size', '26px');
   await logout.click();
-  await expect(confirmation.locator('.mar-message-box__message')).toHaveAttribute(
-    'data-tone',
-    'info'
-  );
+  await expect(confirmation.locator('.mar-message-box__message [data-mar-icon]')).toHaveCount(0);
+  await expect(confirmation.locator('.mar-ui-button--primary')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(confirmation).toHaveCount(0);
   await expect(page.locator('.admin-sessions')).toHaveCSS('border-bottom-width', '0px');

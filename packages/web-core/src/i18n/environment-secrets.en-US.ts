@@ -21,7 +21,7 @@ export const environmentSecretsEnUS = {
       scope2: 'Scope',
       selectAScope: 'Select a scope',
       deleteEnvironmentSecretNewConversationRunsAnd:
-        'Delete environment secret “{value0}”? New Agent runs and terminals will no longer receive this environment variable. Processes that have already started are not affected.',
+        'New Agent runs and terminals will no longer receive “{value0}”. Running processes are unaffected.',
       deleteSecret: 'Delete Environment Secret',
       deleteSecret2: 'Delete',
       cancel: 'Cancel',

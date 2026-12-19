@@ -615,8 +615,9 @@ export const enUS = {
     selectOrganization: 'Select an organization',
     grantAccess: 'Grant access',
     revoke: 'Revoke',
+    revokeTitle: 'Revoke template access',
     revokeConfirmation:
-      'After revocation, the target cannot use this template for new conversations. Continue?',
+      'Revoke access to “{resource}” for “{target}”? Users who lose access cannot open or start chats with this template. Running tasks continue.',
     grantsLoadFailed: 'Unable to load template access grants.',
     grantCreated: 'Template access granted.',
     grantCreateFailed: 'Unable to grant template access.',
@@ -795,8 +796,9 @@ export const enUS = {
     grantAccess: 'Grant access',
     revoke: 'Revoke',
     close: modelManagementEnUS.marAgentModels.close,
+    revokeTitle: 'Revoke model access',
     confirmRevoke:
-      'After revocation, the target cannot use this model in subsequent sessions, messages, or commands. Continue?',
+      'Revoke the grant that lets “{target}” use “{resource}” for future sessions, messages, and commands?',
     grantCreated: 'Model access granted.',
     grantRemoved: 'Model access revoked.',
     grantResultForModel: '“{name}”: {message}',

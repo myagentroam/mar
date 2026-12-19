@@ -108,6 +108,7 @@ async function confirmReset(user: ManagedUser): Promise<void> {
       }),
       translate('generated.userManagementPage.resetPassword'),
       {
+        type: 'danger',
         signal: lifetime.signal,
         submit: async () => {
           const result = await props.request<{ temporaryPassword: string }>(
@@ -117,8 +118,7 @@ async function confirmReset(user: ManagedUser): Promise<void> {
           password = result.temporaryPassword;
         },
         confirmButtonText: translate('generated.userManagementPage.resetPassword2'),
-        cancelButtonText: translate('generated.userManagementPage.cancel'),
-        type: 'warning'
+        cancelButtonText: translate('generated.userManagementPage.cancel')
       }
     );
     credentialResult.value = {

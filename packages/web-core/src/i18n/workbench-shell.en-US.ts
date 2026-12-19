@@ -132,10 +132,10 @@ export const workbenchShellEnUS = {
       webhookHideSecret: 'Hide Secret',
       webhookCopySecret: 'Copy Secret',
       webhookRevoke: 'Revoke',
-      webhookRevokeConfirm:
-        'Revoke this Secret? Callers using it will no longer be able to trigger the automation.',
+      webhookRevokeConfirm: 'Callers using “{name}” will no longer be able to trigger this task.',
+      webhookRevokeTitle: 'Revoke webhook secret',
       webhookRevokeLast:
-        'Revoking the last Secret stops Webhook deliveries. Any schedule stays unchanged.',
+        'Revoking “{name}” leaves no active webhook secret. Scheduled runs are unaffected.',
       webhookCopied: 'Copied',
       webhookCopyFailed: 'Could not copy. Check clipboard permission.',
       webhookLoadFailed: 'Could not manage Webhook Secrets.',
@@ -291,7 +291,7 @@ export const workbenchShellEnUS = {
       previewHint: 'Select a node and Workspace, then fill in the run times to preview.',
       deleteConfirm: 'Delete “{name}” and its execution records? This cannot be undone.',
       discard: 'Discard changes',
-      discardConfirm: 'Discard your unsaved changes?',
+      discardConfirm: 'Unsaved changes to this task will be lost.',
       state: {
         CLAIMED: 'Preparing',
         WAITING: 'Waiting',

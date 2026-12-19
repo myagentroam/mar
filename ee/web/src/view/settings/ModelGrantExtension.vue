@@ -226,8 +226,11 @@ async function removeGrant(dialog: GrantOpening, grant: Grant): Promise<void> {
   dialog.revokingGrantIds.add(grantId);
   try {
     await confirmGrantRevocation(
-      translate('marAgentModels.confirmRevoke'),
-      translate('marAgentModels.revoke'),
+      translate('marAgentModels.confirmRevoke', {
+        resource: dialog.model.name,
+        target: grantTargetLabel(dialog, grant)
+      }),
+      translate('marAgentModels.revokeTitle'),
       {
         confirmButtonText: translate('marAgentModels.revoke'),
         signal: dialog.signal,

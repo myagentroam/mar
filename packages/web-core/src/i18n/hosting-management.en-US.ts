@@ -18,10 +18,10 @@ export const hostingManagementEnUS = {
     stateUnknown: 'The Node did not report a confirmable conversation hosting configuration state.',
     enableConfirmTitle: 'Enable conversation hosting?',
     enableConfirm:
-      'The Node will persist its private configuration and initialize conversation hosting immediately. Continue?',
+      'The Node will save its private configuration and start setting up conversation hosting immediately.',
     disableConfirmTitle: 'Disable conversation hosting?',
     disableConfirm:
-      'This preserves the conversation storage directory, conversation history, and configured paths. Node rejects disablement while a Run is active or starting and never cancels it automatically. Continue?',
+      'Storage, history, and configured paths are kept. Hosting cannot be disabled while a run is starting or active.',
     enabled: 'Conversation hosting enabled.',
     enabledUnavailable: 'Hosting was enabled, but the capability is unavailable: {code}',
     enableFailed: 'Unable to enable conversation hosting.',

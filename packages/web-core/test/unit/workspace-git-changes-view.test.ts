@@ -60,6 +60,7 @@ it.each([
 ])('uses a normal sync confirmation for ↑ %i ↓ %i', async (ahead, behind) => {
   const service = gitServiceFixture();
   Object.assign(service.repositories.value[0]!, {
+    worktreePath: 'root',
     head: 'a'.repeat(40),
     tracking: { upstream: 'origin/main', upstreamHead: 'b'.repeat(40), ahead, behind }
   });
@@ -79,6 +80,9 @@ it.each([
     await trigger(sync!, 'onClick');
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(syncRepository).not.toHaveBeenCalled();
+    const message = confirm.mock.calls[0]![0];
+    const html = await renderToString(createSSRApp({ render: () => message }));
+    expect(html.match(/>root</g)).toHaveLength(1);
     const options = confirm.mock.calls[0]![2];
     expect(options?.type).toBeUndefined();
   } finally {

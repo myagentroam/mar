@@ -73,13 +73,14 @@ async function create(): Promise<void> {
 }
 const lifetime = new AbortController();
 onBeforeUnmount(() => lifetime.abort());
-async function remove(id: string): Promise<void> {
+async function remove(id: string, createdAt: number): Promise<void> {
   try {
     await MarMessageBox.confirm(
-      translate('sessionShare.deleteWarning'),
-      translate('sessionShare.delete'),
+      translate('sessionShare.deleteWarning', { time: managementDateTime(createdAt) }),
+      translate('sessionShare.deleteTitle'),
       {
         type: 'danger',
+        confirmButtonText: translate('sessionShare.delete'),
         signal: lifetime.signal,
         submit: async () => {
           removingId.value = id;
@@ -130,8 +131,9 @@ async function copyRecord(id: string): Promise<void> {
     if (password === null) {
       const result = await MarMessageBox.prompt(
         translate('sessionShare.restorePassword'),
-        translate('sessionShare.password'),
+        translate('sessionShare.copyTitle'),
         {
+          confirmButtonText: translate('sessionShare.copy'),
           inputType: 'password',
           inputPattern: /^[0-9]{6}$/u,
           inputErrorMessage: translate('sessionShare.passwordFormat')
@@ -281,7 +283,7 @@ async function copyRecord(id: string): Promise<void> {
             :icon="marIcon('delete')"
             :disabled="busy || readState === 'loading'"
             :loading="removingId === row.id"
-            @click="remove(row.id)"
+            @click="remove(row.id, row.createdAt)"
             >{{ translate('sessionShare.delete') }}</MarButton
           >
         </template></MarTableColumn

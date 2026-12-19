@@ -298,11 +298,15 @@ test('external navigation respects the file window draft guard and awaits the ex
     const request = () => page.locator('#external-navigation').dispatchEvent('click');
     const guard = page.getByRole('dialog', { name: 'Unsaved changes' });
     await request();
-    await guard.getByRole('button', { name: 'Cancel' }).click();
+    await expect(guard.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await expect(guard.getByRole('button', { name: 'Discard changes' })).toHaveClass(
+      /mar-ui-button--danger/
+    );
+    await page.keyboard.press('Enter');
     await expect(page.locator('#dismiss-result')).toHaveText('cancelled');
     await expect(editor).toContainText('Keep this draft');
     await request();
-    await guard.getByRole('button', { name: 'OK', exact: true }).click();
+    await guard.getByRole('button', { name: 'Discard changes', exact: true }).click();
     await expect(page.locator('#dismiss-result')).toHaveText('closed');
     await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
   } finally {

@@ -18,7 +18,7 @@ export const environmentSecretsZhCN = {
       scope2: '范围',
       selectAScope: '请选择范围',
       deleteEnvironmentSecretNewConversationRunsAnd:
-        '确定删除环境密钥“{value0}”吗？删除后，新建的 Agent 运行和终端将不再注入该环境变量；已经启动的进程不受影响。',
+        '删除“{value0}”后，新启动的 Agent 和终端将不再注入该环境变量。已启动的进程不受影响。',
       deleteSecret: '删除环境密钥',
       deleteSecret2: '删除',
       cancel: '取消',

@@ -140,7 +140,10 @@ async function writeGrant(row: EnterpriseResourceRow, target: Omit<Grant, 'id'>,
       const signal = opening?.signal;
       if (!signal) return;
       await confirmGrantRevocation(
-        translate('generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect'),
+        translate(
+          'generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect',
+          context
+        ),
         translate('generated.resourceSharingPage.revokeGrant'),
         {
           signal,

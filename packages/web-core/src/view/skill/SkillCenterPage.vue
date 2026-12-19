@@ -259,24 +259,32 @@ async function install(favorite: (typeof service.favorites.value)[number]): Prom
   if (!targetReady.value || targetNodeId.value === '' || targetMutationPending.value) return;
   const nodeId = targetNodeId.value;
   const workspaceId = effectiveWorkspaceId.value;
-  const targetKey = `${nodeId}:${workspaceId ?? ''}`;
-  const overwrite = installedFor(favorite.id, favorite.normalizedName) !== undefined;
+  const current = () =>
+    !lifetime.signal.aborted &&
+    targetReady.value &&
+    nodeId === targetNodeId.value &&
+    workspaceId === effectiveWorkspaceId.value;
   const installed = installedFor(favorite.id, favorite.normalizedName);
+  const success = installed
+    ? 'generated.skillCenterPage.skillUpdated'
+    : 'generated.skillCenterPage.skillInstalled';
   let operationStarted = false;
   let progressTimer: number | undefined;
   try {
-    if (overwrite && installed?.localStatus !== 'INVALID_LINK')
+    if (installed && installed.localStatus !== 'INVALID_LINK')
       await MarMessageBox.confirm(
         translate('generated.skillCenterPage.reinstallingWillOverwriteExistingFilesForManual', {
           value0: favorite.normalizedName
         }),
         translate('generated.skillCenterPage.overwriteSkill'),
         {
-          type: 'warning',
+          type: 'danger',
+          signal: lifetime.signal,
           confirmButtonText: translate('generated.skillCenterPage.continue'),
           cancelButtonText: translate('generated.skillCenterPage.cancel')
         }
       );
+    if (!current()) return;
     targetMutationPending.value = true;
     installingFavoriteId.value = favorite.id;
     showInstallProgress.value = false;
@@ -284,33 +292,34 @@ async function install(favorite: (typeof service.favorites.value)[number]): Prom
       if (installingFavoriteId.value === favorite.id) showInstallProgress.value = true;
     }, 800);
     operationStarted = true;
-    await service.install(favorite.id, nodeId, workspaceId, overwrite);
-    showMessage(
-      overwrite
-        ? translate('generated.skillCenterPage.skillUpdated')
-        : translate('generated.skillCenterPage.skillInstalled'),
-      'success'
-    );
+    // Replacing a skill does not authorize overwriting Git-tracked files.
+    await service.install(favorite.id, nodeId, workspaceId);
+    if (current()) showMessage(translate(success), 'success');
   } catch (error) {
-    if (isDialogCancellation(error)) return;
+    if (!current() || isDialogCancellation(error)) return;
     if (
       workspaceId !== undefined &&
       errorCode(error) === 'WORKSPACE_SKILL_TRACKED_CONFIRM_REQUIRED'
     ) {
       try {
         await MarMessageBox.confirm(
-          translate('generated.skillCenterPage.theTargetContainsGitTrackedFilesOverwritten'),
+          translate('generated.skillCenterPage.theTargetContainsGitTrackedFilesOverwritten', {
+            name: favorite.normalizedName
+          }),
           translate('generated.skillCenterPage.overwriteTrackedFiles'),
           {
-            type: 'warning',
+            type: 'danger',
             signal: lifetime.signal,
-            submit: () => service.install(favorite.id, nodeId, workspaceId, true),
+            submit: async () => {
+              if (!current()) throw 'cancel';
+              await service.install(favorite.id, nodeId, workspaceId, true);
+            },
             confirmButtonText: translate('generated.skillCenterPage.overwriteFiles'),
             cancelButtonText: translate('generated.skillCenterPage.cancel2')
           }
         );
 
-        showMessage(translate('generated.skillCenterPage.skillInstalled2'), 'success', error);
+        if (current()) showMessage(translate(success), 'success');
       } catch (confirmationError) {
         if (!isDialogCancellation(confirmationError))
           showMessage(
@@ -337,11 +346,7 @@ async function install(favorite: (typeof service.favorites.value)[number]): Prom
     targetMutationPending.value = false;
     installingFavoriteId.value = undefined;
     showInstallProgress.value = false;
-    if (
-      operationStarted &&
-      `${targetNodeId.value}:${effectiveWorkspaceId.value ?? ''}` === targetKey
-    )
-      await run(inspectTarget);
+    if (operationStarted && current()) await run(inspectTarget);
   }
 }
 
@@ -391,7 +396,7 @@ async function repairGitExclude() {
   const workspace = effectiveWorkspaceId.value;
   if (workspace === undefined) return;
   await confirmTargetChange(
-    'warning',
+    'normal',
     translate('generated.skillCenterPage.repairingTheEnvironmentUpdatesTheWorkspaceS'),
     translate('generated.skillCenterPage.repairSkillEnvironment'),
     translate('generated.skillCenterPage.repair'),
@@ -401,7 +406,7 @@ async function repairGitExclude() {
   );
 }
 async function confirmTargetChange(
-  type: 'warning' | 'danger',
+  type: 'normal' | 'danger',
   message: string,
   title: string,
   confirmButtonText: string,
@@ -419,7 +424,7 @@ async function confirmTargetChange(
   try {
     await MarMessageBox.confirm(message, title, {
       signal: lifetime.signal,
-      type,
+      ...(type === 'danger' && { type }),
       confirmButtonText,
       cancelButtonText,
       submit: async () => {

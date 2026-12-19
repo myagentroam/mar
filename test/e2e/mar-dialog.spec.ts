@@ -188,6 +188,7 @@ test('MessageBox alert keeps its explicit acknowledgement on Escape and backdrop
   await trigger.click();
   const alert = page.getByRole('dialog', { name: 'Result' });
   await expect(alert).toBeVisible();
+  await expect(alert.locator('.mar-message-box__icon')).toHaveAttribute('data-mar-icon', 'success');
   await page.keyboard.press('Escape');
   await page.mouse.click(4, 4);
   await expect(alert).toBeVisible();

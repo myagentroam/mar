@@ -92,8 +92,8 @@ const rules = computed<FormRules>(() => ({
 async function confirmDiscard(): Promise<boolean> {
   if (!unsaved.value) return true;
   try {
-    await MarMessageBox.confirm(t('customThemes.discard'), t('customThemes.title'), {
-      type: 'warning',
+    await MarMessageBox.confirm(t('customThemes.discard'), t('customThemes.discardTitle'), {
+      type: 'danger',
       confirmButtonText: t('customThemes.discardAction'),
       cancelButtonText: t('customThemes.cancel')
     });
@@ -127,8 +127,8 @@ async function selectTheme(item: ThemeRow): Promise<void> {
 async function reset(): Promise<void> {
   if (!dirty.value) return;
   try {
-    await MarMessageBox.confirm(t('customThemes.resetConfirm'), t('customThemes.title'), {
-      type: 'warning',
+    await MarMessageBox.confirm(t('customThemes.resetConfirm'), t('customThemes.resetTitle'), {
+      type: 'danger',
       confirmButtonText: t('customThemes.reset'),
       cancelButtonText: t('customThemes.cancel')
     });
@@ -147,7 +147,8 @@ function applyTheme(item: ThemeRow): void {
 }
 function themeAction(item: ThemeRow, command: string): void {
   if (command === 'duplicate') duplicate(item);
-  else if (command === 'remove' && !item.builtin) void remove({ id: item.id as CustomTheme['id'] });
+  else if (command === 'remove' && !item.builtin)
+    void remove(item.id as CustomTheme['id'], item.name);
 }
 async function save(): Promise<void> {
   if (isBuiltin.value) return;
@@ -161,19 +162,23 @@ async function save(): Promise<void> {
     showMessage(t('customThemes.storageFailed'), 'error');
   }
 }
-async function remove(item: Pick<CustomTheme, 'id'>): Promise<void> {
+async function remove(id: CustomTheme['id'], name: string): Promise<void> {
   try {
-    await MarMessageBox.confirm(t('customThemes.deleteConfirm'), t('customThemes.title'), {
-      type: 'danger',
-      confirmButtonText: t('customThemes.remove'),
-      cancelButtonText: t('customThemes.cancel')
-    });
+    await MarMessageBox.confirm(
+      t('customThemes.deleteConfirm', { name }),
+      t('customThemes.deleteTitle'),
+      {
+        type: 'danger',
+        confirmButtonText: t('customThemes.remove'),
+        cancelButtonText: t('customThemes.cancel')
+      }
+    );
   } catch {
     return;
   }
   try {
-    service.deleteCustomTheme(item.id);
-    if (selectedId.value === item.id) {
+    service.deleteCustomTheme(id);
+    if (selectedId.value === id) {
       selectedId.value = undefined;
       baseline.value = draft.source;
     }

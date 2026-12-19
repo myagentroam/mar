@@ -98,7 +98,7 @@ test('account changes reload the document and discard attachments and uploads wh
     const navigation = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame());
     await page
       .getByRole('dialog', { name: '退出登录' })
-      .getByRole('button', { name: '确定', exact: true })
+      .getByRole('button', { name: '退出登录', exact: true })
       .click();
     await expect(page.locator('.sign-out-mask .mar-ui-loading')).toBeVisible();
     await expect(page.locator('.console-shell')).toHaveAttribute('inert', '');

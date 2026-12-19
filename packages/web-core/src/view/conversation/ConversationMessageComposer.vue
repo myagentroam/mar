@@ -690,7 +690,6 @@ async function confirmDroppedAttachments(files: readonly File[]): Promise<boolea
       translate('conversations.confirmDroppedAttachments', { count: files.length }),
       translate('conversations.confirmDroppedAttachmentsTitle'),
       {
-        type: 'warning',
         confirmButtonText: translate('conversations.confirmUpload'),
         cancelButtonText: translate('conversations.cancel')
       }

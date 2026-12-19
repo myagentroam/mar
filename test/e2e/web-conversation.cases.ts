@@ -3161,7 +3161,7 @@ for (const variant of [
 
     for (const [button, confirmName] of [
       ...(localOnly ? [] : ([[rewindButton, '创建分支']] as const)),
-      [rollbackButton, '确认回滚']
+      [rollbackButton, '回滚']
     ] as const) {
       await button.click();
       await expect(page.locator('.mar-message-box')).toBeVisible();
@@ -3183,13 +3183,14 @@ for (const variant of [
     await rollbackButton.click();
     const confirmation = page.locator('.mar-message-box');
     await expect(confirmation).toContainText('永久删除这条用户消息及其后的全部对话记录');
-    await expect(
-      confirmation.locator('[data-tone="danger"] [data-mar-icon="warning"]')
-    ).toBeVisible();
+    await expect(confirmation.locator('.mar-message-box__message [data-mar-icon]')).toHaveCount(0);
+    await expect(confirmation.getByRole('button', { name: '回滚' })).toHaveClass(
+      /mar-ui-button--danger/
+    );
     await expect(
       confirmation.locator('.mar-ui-dialog__close [data-mar-icon="close"]')
     ).toBeVisible();
-    await confirmation.getByRole('button', { name: '确认回滚', exact: true }).click();
+    await confirmation.getByRole('button', { name: '回滚', exact: true }).click();
 
     await expect(userMessage).toHaveCount(0);
     await expect(page.getByText('稍后会被删除的回复', { exact: true })).toHaveCount(0);
@@ -3422,7 +3423,10 @@ for (const outcome of [
         .getByRole('button', { name: '从此消息之前创建会话分支' })
         .click();
     const confirmation = page.locator('.mar-message-box');
-    await expect(confirmation.locator('[data-mar-icon="info"]')).toBeVisible();
+    await expect(confirmation.getByRole('button', { name: '创建分支', exact: true })).toHaveClass(
+      /mar-ui-button--primary/
+    );
+    await expect(confirmation.locator('.mar-message-box__message [data-mar-icon]')).toHaveCount(0);
     await expect(
       confirmation.locator('.mar-ui-dialog__close [data-mar-icon="close"]')
     ).toBeVisible();
@@ -3601,7 +3605,7 @@ for (const operation of ['rewind', 'rollback'] as const) {
       await page
         .locator('.mar-message-box')
         .getByRole('button', {
-          name: operation === 'rewind' ? '创建分支' : '确认回滚',
+          name: operation === 'rewind' ? '创建分支' : '回滚',
           exact: true
         })
         .click();

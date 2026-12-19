@@ -1761,7 +1761,12 @@ test('a late dirty reload confirmation cannot discard the newly selected file so
     ).quoteFixture.setFileSource('src/other.ts', 'Other source draft', 'r2')
   );
   await expect(editor).toContainText('Other source draft');
-  await confirmation.getByRole('button', { name: 'OK', exact: true }).click();
+  const reload = confirmation.getByRole('button', {
+    name: 'Discard changes and reload',
+    exact: true
+  });
+  await expect(reload).toHaveClass(/mar-ui-button--danger/);
+  await reload.click();
   await expect(confirmation).toHaveCount(0);
 
   await expect(editor).toContainText('Other source draft');

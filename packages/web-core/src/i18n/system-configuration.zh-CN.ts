@@ -41,8 +41,7 @@ export const systemConfigurationZhCN = {
       smtpPasswordKeep: '留空沿用已保存的密码',
       smtpPasswordInvalid: '填写认证账号时请输入密码；原账号未变可留空沿用。密码最长 1024 字符。',
       smtpDisableTitle: '停用邮件发送',
-      smtpDisableConfirmation:
-        '停用后将删除已保存的 SMTP 配置与密码，重新启用需要重新填写。确定停用吗？',
+      smtpDisableConfirmation: '已保存的 SMTP 配置和密码将被删除。重新启用时需要再次填写。',
       smtpDialogHint: '保存后密码不会回显；账号不变时留空可沿用原密码。测试邮件使用已保存的配置。',
       mailTemplates: '邮件模板',
       mailTemplateView: '查看邮件模板',

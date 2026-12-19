@@ -2,8 +2,6 @@ import { createApp, type VNode } from 'vue';
 import MarMessageBoxView from '../view/overlays/MarMessageBoxView.vue';
 
 export interface MarMessageBoxOptions {
-  /** Danger describes an action, not a failed result. Omit the tone for ordinary confirmations. */
-  type?: 'info' | 'success' | 'warning' | 'danger' | 'error';
   confirmButtonText?: string;
   cancelButtonText?: string;
   customClass?: string;
@@ -22,6 +20,14 @@ export interface MarMessageBoxOptions {
   mountTarget?: HTMLElement | undefined;
 }
 
+export interface MarConfirmOptions extends MarMessageBoxOptions {
+  type?: 'danger';
+}
+
+export interface MarAlertOptions extends MarMessageBoxOptions {
+  type?: 'info' | 'success' | 'warning' | 'error';
+}
+
 export type MarMessageBoxVariant = 'alert' | 'confirm' | 'prompt';
 export type MarMessageBoxAction = 'confirm' | 'cancel' | 'close';
 type Message = string | VNode;
@@ -33,7 +39,7 @@ function open(
   variant: MarMessageBoxVariant,
   message: Message,
   title: string,
-  options: MarMessageBoxOptions = {}
+  options: MarConfirmOptions | MarAlertOptions = {}
 ) {
   return new Promise<{ value: string; action: 'confirm' }>((resolve, reject) => {
     if (options.signal?.aborted) return reject('cancel');
@@ -79,11 +85,11 @@ function open(
 }
 
 export const MarMessageBox = {
-  async alert(message: Message, title: string, options?: MarMessageBoxOptions) {
+  async alert(message: Message, title: string, options?: MarAlertOptions) {
     await open('alert', message, title, options);
     return 'confirm' as const;
   },
-  async confirm(message: Message, title: string, options?: MarMessageBoxOptions) {
+  async confirm(message: Message, title: string, options?: MarConfirmOptions) {
     await open('confirm', message, title, options);
     return 'confirm' as const;
   },

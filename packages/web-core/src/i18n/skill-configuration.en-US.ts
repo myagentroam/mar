@@ -20,7 +20,7 @@ export const skillConfigurationEnUS = {
       updateAvailable2: 'Update Available',
       mCPInstallationWasValidatedOnTheNode: 'MCP installation was validated on the node.',
       mCPServerDisabled: 'MCP server disabled.',
-      removeFromTheCurrentTarget: 'Remove {value0} from the current target?',
+      removeFromTheCurrentTarget: 'Remove the MCP server “{value0}” from the current target?',
       removeMCPServer: 'Remove MCP Server',
       remove: 'Remove',
       cancel: 'Cancel',
@@ -108,18 +108,17 @@ export const skillConfigurationEnUS = {
       reinstall: 'Reinstall',
       update: 'Update',
       reinstallingWillOverwriteExistingFilesForManual:
-        'Reinstalling will overwrite existing files for “{value0}”. Manual changes will not be preserved.',
+        'Installing “{value0}” will overwrite its existing files. Manual changes will be lost.',
       overwriteSkill: 'Overwrite Skill',
-      continue: 'Continue',
+      continue: 'Overwrite files',
       cancel: 'Cancel',
       skillUpdated: 'Skill updated',
       skillInstalled: 'Skill installed',
       theTargetContainsGitTrackedFilesOverwritten:
-        'The target contains Git-tracked files. Overwritten changes will remain visible in Git Changes.',
+        '“{name}” will overwrite tracked files. Edits will still appear in Git Changes.',
       overwriteTrackedFiles: 'Overwrite Tracked Files',
       overwriteFiles: 'Overwrite files',
       cancel2: 'Cancel',
-      skillInstalled2: 'Skill installed',
       skillInstallationDidNotCompleteTryAgain:
         'Skill installation did not complete. Try again later.',
       skillInstallationDidNotCompleteTryAgain2:
@@ -139,7 +138,7 @@ export const skillConfigurationEnUS = {
       unableToConfirmDeletionTryAgainLater: 'Unable to confirm deletion. Try again later.',
       skillDeleted: 'Skill deleted',
       repairingTheEnvironmentUpdatesTheWorkspaceS:
-        'Repairing the environment updates the workspace’s local Git exclude rules so compatibility directories do not appear in Git changes. Continue?',
+        'This updates the workspace’s local Git exclude rules to keep compatibility directories out of Git Changes.',
       repairSkillEnvironment: 'Repair Skill Environment',
       repair: 'Repair',
       cancel4: 'Cancel',

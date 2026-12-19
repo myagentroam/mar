@@ -244,9 +244,10 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
   try {
     await MarMessageBox.confirm(
       t('personalGit.removeConfirm', { name: value.name }),
-      t('personalGit.remove'),
+      t('personalGit.removeTitle'),
       {
         type: 'danger',
+        confirmButtonText: t('personalGit.remove'),
         signal: lifetime.signal,
         submit: async (deadline) => {
           removingId.value = value.id;

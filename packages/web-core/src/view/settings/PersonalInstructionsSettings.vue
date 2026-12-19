@@ -206,10 +206,13 @@ async function clear(): Promise<void> {
   const content = formState.value.content;
   try {
     await MarMessageBox.confirm(
-      translate('personalInstructions.clearConfirmation'),
-      translate('personalInstructions.clear'),
+      translate('personalInstructions.clearConfirmation', {
+        scope: translate(activeItem.value.label)
+      }),
+      translate('personalInstructions.clearTitle'),
       {
         type: 'danger',
+        confirmButtonText: translate('personalInstructions.clear'),
         signal: lifetime.signal,
         submit: async (signal) => {
           operation.value = 'clear';

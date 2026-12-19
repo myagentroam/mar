@@ -4,7 +4,7 @@ import { isComposerAttachmentResourcePath } from '@myagentroam/protocol';
 
 import githubMarkdownLightThemeUrl from 'github-markdown-css/github-markdown-light.css?url';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { MarMessageBox } from '../../service/message-box-service.js';
+import { confirmDiscardFileDraft } from '../../service/file-draft-confirm-service.js';
 import { createScopedHttpService } from '../../service/scoped-http-service.js';
 import type { createSessionShareAccessService } from '../../service/session-share-access-service.js';
 import { createSessionShareClientService } from '../../service/session-share-client-service.js';
@@ -311,16 +311,7 @@ async function canCloseUnmountedTab(id: number): Promise<boolean> {
   const tab = standaloneTabs.value.find((candidate) => candidate.id === id);
   if (tab === undefined || !dirtyDrafts.value.some((draft) => draft.tabIdentity === tab.identity))
     return true;
-  try {
-    await MarMessageBox.confirm(
-      translate('fileEditor.unsavedMessage'),
-      translate('fileEditor.unsavedTitle'),
-      { type: 'warning' }
-    );
-    return true;
-  } catch {
-    return false;
-  }
+  return confirmDiscardFileDraft();
 }
 
 function closeStandaloneTabs(): void {

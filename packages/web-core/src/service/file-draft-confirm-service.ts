@@ -6,7 +6,7 @@ export async function confirmDiscardFileDraft(): Promise<boolean> {
     await MarMessageBox.confirm(
       translate('fileEditor.unsavedMessage'),
       translate('fileEditor.unsavedTitle'),
-      { type: 'warning' }
+      { type: 'danger', confirmButtonText: translate('fileEditor.discardChanges') }
     );
     return true;
   } catch {

@@ -162,7 +162,7 @@ for (const english of [false, true]) {
     await expect(dialog.locator('.mar-ui-table__row')).toHaveCount(5);
     await dialog.locator('.mar-ui-table__row').last().getByRole('button').click();
     const confirmation = page.getByRole('dialog', {
-      name: english ? 'Revoke' : '撤销',
+      name: english ? 'Revoke template access' : '撤销模板授权',
       exact: true
     });
     await expect(
@@ -206,7 +206,7 @@ for (const english of [false, true]) {
     const revoke = { name: english ? 'Revoke' : '撤销', exact: true };
     await dialog.getByRole('button', revoke).click();
     await page
-      .getByRole('dialog', { name: english ? 'Revoke Grant' : '确认撤销授权' })
+      .getByRole('dialog', { name: english ? 'Revoke Grant' : '撤销授权' })
       .getByRole('button', revoke)
       .click();
     await expect(dialog).toHaveCount(0);

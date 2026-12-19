@@ -349,7 +349,7 @@ async function resetPassword(user: EnterpriseUser): Promise<void> {
       ),
       translate('generated.organizationUserManagementPage.resetPassword'),
       {
-        type: 'warning',
+        type: 'danger',
         signal: lifetime.signal,
         submit: async () => {
           if (!props.writable) throw 'cancel';

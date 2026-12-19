@@ -654,8 +654,7 @@ export function createWorkspaceSessionPaneController(
           translate('generated.workbenchPageController.createSessionBranch'),
           {
             confirmButtonText: translate('generated.workbenchPageController.createBranch'),
-            cancelButtonText: translate('generated.workbenchPageController.cancel'),
-            type: 'info'
+            cancelButtonText: translate('generated.workbenchPageController.cancel')
           }
         );
         return true;

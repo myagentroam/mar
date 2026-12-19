@@ -351,7 +351,6 @@ async function confirmSourceStatusChange(source: SkillSourceCard): Promise<void>
             }),
         translate('generated.skillSourceManagementPage.updateSkillSourceStatus'),
         {
-          type: source.enabled ? 'warning' : 'info',
           submit: () => service.setSourceEnabled(source.id, !source.enabled, false),
           confirmButtonText: source.enabled
             ? translate('generated.skillSourceManagementPage.disable')
