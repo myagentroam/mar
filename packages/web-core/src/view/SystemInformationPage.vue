@@ -100,6 +100,7 @@ function msg(key: string): string {
   background: var(--mar-bg-panel);
 }
 .system-information__panel {
+  max-width: 780px;
   padding-top: 12px;
 }
 .system-brand {

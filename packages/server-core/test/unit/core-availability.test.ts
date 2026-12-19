@@ -97,3 +97,52 @@ it('keeps the latest incident for a repeated service transition at the same time
   c.sample(t + 1000, { ...ready, hosting: 'partial' });
   expect(c.events).toEqual([{ key: 'hosting', start: t, last: t + 1000, peak: 'failed' }]);
 });
+
+it('distinguishes a disabled service across midnight from a day without observations', () => {
+  const c = new CoreAvailability();
+  const tomorrow = new Date(2026, 11, 20).getTime();
+  for (let at = t; at <= tomorrow + 60000; at += 60000) c.sample(at, ready);
+  const dates = [dayOf(t - 1), dayOf(t), dayOf(tomorrow)];
+  const report = c.report(dates);
+  expect(report.memory.days).toMatchObject([
+    { state: 'unknown', gap: true },
+    { state: 'disabled', gap: false, observedMs: 0, healthyMs: 0 },
+    { state: 'disabled', gap: false, observedMs: 0, healthyMs: 0 }
+  ]);
+  expect(report.overall).toMatchObject({
+    healthyMs: tomorrow + 60000 - t,
+    observedMs: tomorrow + 60000 - t
+  });
+  expect(c.events).toEqual([]);
+  const restored = new CoreAvailability(c.takeDirty());
+  restored.sample(tomorrow + 90000, ready);
+  expect(restored.report(dates).memory.days.slice(1)).toMatchObject([
+    { state: 'disabled', gap: false },
+    { state: 'disabled', gap: true }
+  ]);
+});
+
+it('counts disabled intervals as coverage only and preserves unknown time and real faults', () => {
+  const c = new CoreAvailability();
+  c.sample(t, ready);
+  c.sample(t + 10000, { ...ready, memory: 'normal' });
+  c.sample(t + 20000, { ...ready, memory: 'failed' });
+  c.sample(t + 25000, ready);
+  c.sample(t + 30000, { ...ready, memory: 'unknown' });
+  const day = () => c.report([dayOf(t)]).memory.days[0];
+  expect(day()).toEqual({ state: 'failed', gap: false, healthyMs: 10000, observedMs: 15000 });
+  c.sample(t + 35000, ready);
+  expect(day()).toEqual({ state: 'failed', gap: true, healthyMs: 10000, observedMs: 15000 });
+});
+
+it('retains a single disabled observation before a missed midnight without filling the gap', () => {
+  const c = new CoreAvailability();
+  c.sample(t - 60000, ready);
+  c.sample(t + 120000, ready);
+  expect(c.report([dayOf(t - 1)]).memory.days[0]).toEqual({
+    state: 'disabled',
+    observedMs: 0,
+    healthyMs: 0,
+    gap: true
+  });
+});

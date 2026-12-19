@@ -10,7 +10,11 @@ import {
 } from '@myagentroam/protocol';
 import { dayOf, dayStart, retainedStartDay } from './system-status-calendar.js';
 import { minute, severity } from './system-status-health.js';
-export type CoreDay = Omit<AvailabilityDay, 'gap'> & { key: AvailabilityKey; day: string };
+export type CoreDay = Omit<AvailabilityDay, 'gap'> & {
+  key: AvailabilityKey;
+  day: string;
+  disabledMs: number;
+};
 const keys: readonly AvailabilityKey[] = ['overall', ...statusChecks];
 const recent = (event: AvailabilityEvent) =>
   event.end ?? (event.interrupted ? event.last : Infinity);
@@ -71,8 +75,8 @@ export class CoreAvailability {
     }
     for (const key of keys) {
       const state = states[key];
-      // A point observation can establish a daily peak even if the next interval is missing.
-      if (severity[state] > severity.normal) this.add(key, today, state, 0);
+      // Preserve disabled and fault observations even if the next interval is missing.
+      if (state === 'disabled' || severity[state] > severity.normal) this.add(key, today, state, 0);
       if (state !== 'normal') this.since.delete(key);
       else if (!this.since.has(key)) this.since.set(key, at);
       if (key !== 'overall') this.track(key, state, at);
@@ -81,10 +85,19 @@ export class CoreAvailability {
     this.at = at;
   }
   private add(key: AvailabilityKey, day: string, state: Health, ms: number) {
-    if (!known(state)) return;
+    if (!known(state) && state !== 'disabled') return;
     const id = key + day;
-    const row = this.rows.get(id) ?? { key, day, state, healthyMs: 0, observedMs: 0 };
-    row.observedMs += ms;
+    const row = this.rows.get(id) ?? {
+      key,
+      day,
+      state,
+      healthyMs: 0,
+      observedMs: 0,
+      disabledMs: 0
+    };
+    // Disabled time proves coverage but is never part of the availability denominator.
+    if (state === 'disabled') row.disabledMs += ms;
+    else row.observedMs += ms;
     if (state === 'normal') row.healthyMs += ms;
     if (severity[state] > severity[row.state]) row.state = state;
     this.rows.set(id, row);
@@ -185,7 +198,7 @@ export class CoreAvailability {
               : (row?.state ?? 'unknown'),
           healthyMs: healthy,
           observedMs: observed,
-          gap: observed < spans[i]!
+          gap: observed + (row?.disabledMs ?? 0) < spans[i]!
         };
       });
       const since = this.since.get(key);

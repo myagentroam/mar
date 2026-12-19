@@ -294,7 +294,7 @@ export class SystemStatusStore {
       } else incidents.push(incident as StatusIncident);
     }
     const [coreRows] = await this.pool.query<DayRow[]>(
-      "SELECT component,status_day,state,online_ms,observed_ms FROM system_status_days WHERE component LIKE 'core:%' AND time_zone=? AND status_day BETWEEN ? AND ?",
+      "SELECT component,status_day,state,online_ms,observed_ms,total_ms FROM system_status_days WHERE component LIKE 'core:%' AND time_zone=? AND status_day BETWEEN ? AND ?",
       [this.timeZone, retainedStartDay(currentDay), currentDay]
     );
     const coreDays = coreRows.map((row) => ({
@@ -302,6 +302,7 @@ export class SystemStatusStore {
       day: row.status_day,
       state: row.state,
       healthyMs: asNumber(row.online_ms),
+      disabledMs: asNumber(row.total_ms),
       observedMs: asNumber(row.observed_ms)
     }));
     const enabledNodeIds = new Set(enabledNodes.map((node) => node.id));
@@ -470,12 +471,13 @@ export class SystemStatusStore {
           d.day,
           d.state,
           d.healthyMs,
-          d.observedMs
+          d.observedMs,
+          d.disabledMs
         ]);
         await connection.execute(
-          `INSERT INTO system_status_days(component,time_zone,status_day,state,online_ms,observed_ms,reasons)
-        VALUES ${batch.map(() => '(?,?,?,?,?,?,JSON_OBJECT())').join(',')}
-        ON DUPLICATE KEY UPDATE state=VALUES(state),online_ms=VALUES(online_ms),observed_ms=VALUES(observed_ms)`,
+          `INSERT INTO system_status_days(component,time_zone,status_day,state,online_ms,observed_ms,total_ms,reasons)
+        VALUES ${batch.map(() => '(?,?,?,?,?,?,?,JSON_OBJECT())').join(',')}
+        ON DUPLICATE KEY UPDATE state=VALUES(state),online_ms=VALUES(online_ms),observed_ms=VALUES(observed_ms),total_ms=VALUES(total_ms)`,
           values
         );
       }

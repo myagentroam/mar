@@ -297,6 +297,7 @@ test('System status restores absolute counts and excludes a restart across midni
     await first.start();
     try {
       expect((await first.summary(7)).checks?.hosting).toBe('failed');
+      first.gauge('memory', { enabled: 0 });
       first.connected('node-status', true);
       first.hosting('node-status', { state: 'AVAILABLE', acceptsNewConversations: true });
       await first.summary(7);
@@ -369,6 +370,14 @@ test('System status restores absolute counts and excludes a restart across midni
       await import('../../packages/server-core/src/system-status/system-status-store.js');
     const store = new SystemStatusStore(pool);
     const recovered = await store.recover(clock);
+    expect(recovered.coreDays).toContainEqual(
+      expect.objectContaining({
+        key: 'memory',
+        state: 'disabled',
+        disabledMs: minute,
+        observedMs: 0
+      })
+    );
     const day = recovered.days.find(
       (d) => d.key === 'login' && d.day === new Date(clock).toLocaleDateString('sv-SE')
     )!;

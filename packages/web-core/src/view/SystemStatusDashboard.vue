@@ -534,20 +534,22 @@ onBeforeUnmount(() => {
                   <MarButton :disabled="selectedIndex === days - 1" @click="selectedIndex++">{{
                     msg('nextDay')
                   }}</MarButton>
+                  <p v-if="selectedDay">
+                    {{ msg('selectedDay', { date: formatDay(selectedDay) }) }}
+                    <template v-if="selectedDayEntry">
+                      ·
+                      {{
+                        key === 'workbench'
+                          ? msg('handshakes', { count: selectedDayEntry.success })
+                          : healthLabel(selectedDayEntry.state)
+                      }}
+                      <span v-if="selectedDayEntry.gap"> · {{ msg('gap') }}</span>
+                    </template>
+                  </p>
                 </div>
-                <p v-if="selectedDay">
-                  {{ msg('selectedDay', { date: formatDay(selectedDay) }) }}
-                  <template v-if="selectedDayEntry">
-                    ·
-                    {{
-                      key === 'workbench'
-                        ? msg('handshakes', { count: selectedDayEntry.success })
-                        : healthLabel(selectedDayEntry.state)
-                    }}
-                    <span v-if="selectedDayEntry.gap"> · {{ msg('gap') }}</span>
-                  </template>
+                <p v-if="detail" class="system-status__as-of">
+                  {{ msg('detailAsOf', { time: formatTime(detail.asOf) }) }}
                 </p>
-                <p v-if="detail">{{ msg('detailAsOf', { time: formatTime(detail.asOf) }) }}</p>
                 <p v-if="detailLoading" role="status">{{ msg('loading') }}</p>
                 <div v-else-if="detailError" role="alert">
                   {{ msg('detailFailed') }}
@@ -571,10 +573,10 @@ onBeforeUnmount(() => {
                       <dd>{{ gaugeValue(gauge, value) }}</dd>
                     </div>
                   </dl>
-                  <p v-if="selectedDayEntry" class="system-status__selected-day">
+                  <p v-if="selectedDayEntry">
                     {{ dayTotals(selectedDayEntry) }}
                   </p>
-                  <p v-if="selectedDayEntry" class="system-status__selected-day">
+                  <p v-if="selectedDayEntry">
                     {{ msg('dayReasons', { reasons: dayReasons(selectedDayEntry) }) }}
                   </p>
                   <ul v-if="visibleIncidents.length" class="system-status__incidents">
@@ -588,7 +590,7 @@ onBeforeUnmount(() => {
                       ><span>{{ msg('incidentCount', { count: incident.count }) }}</span>
                     </li>
                   </ul>
-                  <p v-else>{{ msg('noIncidents') }}</p>
+                  <p v-else class="system-status__empty">{{ msg('noIncidents') }}</p>
                 </template>
               </section>
             </div>
@@ -630,7 +632,9 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <section v-if="expandedKey === 'nodes'" class="system-status__detail">
-              <p v-if="nodePage">{{ msg('detailAsOf', { time: formatTime(nodePage.asOf) }) }}</p>
+              <p v-if="nodePage" class="system-status__as-of">
+                {{ msg('detailAsOf', { time: formatTime(nodePage.asOf) }) }}
+              </p>
               <p v-if="nodeLoading" role="status">{{ msg('loading') }}</p>
               <div v-else-if="nodeError" role="alert">
                 {{ msg('detailFailed') }}
@@ -716,7 +720,7 @@ onBeforeUnmount(() => {
                 ><span>{{ formatTime(incident.start) }} – {{ incidentEndLabel(incident) }}</span>
               </li>
             </ul>
-            <p v-else>{{ msg('noIncidents') }}</p>
+            <p v-else class="system-status__empty">{{ msg('noIncidents') }}</p>
           </section>
         </template>
       </template>
@@ -727,8 +731,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .system-status {
   container-type: inline-size;
-  max-width: 780px;
-  margin-inline: auto;
   --status-columns: minmax(0, 1fr) auto;
   font-variant-numeric: tabular-nums;
 }
@@ -753,6 +755,7 @@ onBeforeUnmount(() => {
 }
 .system-status__selector {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
@@ -837,7 +840,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 16px;
-  margin: 0 0 12px;
+  font-weight: 600;
 }
 .system-status__row-wrap {
   border-bottom: 1px solid color-mix(in srgb, var(--mar-border-subtle) 65%, transparent);
@@ -878,30 +881,42 @@ onBeforeUnmount(() => {
   color: var(--mar-text-secondary);
 }
 .system-status__detail {
-  padding: 12px 16px 16px;
-  margin: 0 0 8px 18px;
-  border-inline-start: 2px solid var(--mar-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  border-radius: var(--mar-radius-surface);
   background: var(--mar-bg-subtle);
+  font-size: var(--mar-font-size-detail);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.system-status__detail p,
+.system-status__detail dl,
+.system-status__detail dd {
+  margin: 0;
+}
+.system-status__detail .system-status__incidents,
+.system-status__detail .system-status__pager {
+  margin-top: 0;
+}
+.system-status__as-of,
+.system-status__empty,
+.system-status__gauges dt {
+  font-size: var(--mar-font-size-meta);
+  color: var(--mar-text-secondary);
 }
 .system-status__gauges {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
   gap: 10px 16px;
+  padding-block: 10px;
+  border-block: 1px solid var(--mar-border-subtle);
 }
-.system-status__gauges div {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-.system-status__gauges dt,
 .system-status__gauges dd {
-  margin: 0;
-}
-.system-status__gauges dt {
-  color: var(--mar-text-secondary);
-}
-.system-status__selected-day {
-  margin: 8px 0;
+  font-weight: 500;
+  margin-top: 3px;
 }
 .system-status__incidents,
 .system-status__recent ul,
@@ -970,19 +985,6 @@ onBeforeUnmount(() => {
   color: var(--mar-text-primary);
   font-weight: 600;
 }
-.system-status__gauges dd {
-  font-weight: 600;
-  text-align: end;
-}
-.system-status__gauges div {
-  flex-direction: column;
-  gap: 3px;
-  align-items: flex-start;
-}
-.system-status__gauges {
-  margin: 0;
-  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
-}
 .system-status__row--nodes {
   grid-template-columns: minmax(14rem, 19%) 1fr;
 }
@@ -1041,7 +1043,7 @@ onBeforeUnmount(() => {
   }
 
   .system-status__detail {
-    margin-inline-start: 4px;
+    padding: 12px;
   }
 }
 @media (forced-colors: active) {
