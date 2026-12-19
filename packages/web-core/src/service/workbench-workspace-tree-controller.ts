@@ -1,3 +1,4 @@
+import { useMessageBoxSignal } from './message-box-lifetime.js';
 import type { MessageFeedback } from '../model/message-feedback.js';
 import type {
   WorkspaceTarget,
@@ -60,6 +61,7 @@ export interface WorkbenchWorkspaceTreeControllerOptions {
 export function createWorkbenchWorkspaceTreeController(
   options: WorkbenchWorkspaceTreeControllerOptions
 ) {
+  const dialogSignal = useMessageBoxSignal();
   const loading = ref(false);
   const refreshingTree = ref(false);
   const workspaceRequestIds = new Map<string, number>();
@@ -382,6 +384,7 @@ export function createWorkbenchWorkspaceTreeController(
               if (length === 0) return translate('generated.workspaceTree.workspaceNameRequired');
               return length <= 255 || translate('generated.workspaceTree.workspaceNameTooLong');
             },
+            signal: dialogSignal(),
             confirmButtonText: translate('generated.workspaceTree.save'),
             cancelButtonText: translate('generated.workspaceTree.cancel')
           }
@@ -436,6 +439,7 @@ export function createWorkbenchWorkspaceTreeController(
             translate('generated.workbenchWorkspaceTreeController.unableToUnregisterTheWorkspace', {
               value0: options.errorMessage(error)
             }),
+          signal: dialogSignal(),
           confirmButtonText: translate('generated.workbenchWorkspaceTreeController.unregister'),
           cancelButtonText: translate('generated.workbenchWorkspaceTreeController.cancel')
         }

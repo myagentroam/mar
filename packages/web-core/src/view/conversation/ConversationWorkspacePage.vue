@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { useSurfaceConnection } from '../../service/surface-connection.js';
 import { type NotificationUnreadKind } from '../../util/notification-unread.js';
 import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
@@ -427,6 +428,7 @@ watch(content, (el, _, cleanup) => {
 const filesDragging = ref(false);
 const uploadingDroppedFiles = ref(false);
 const relatedFilesInput = ref<HTMLInputElement>();
+const dialogSignal = useMessageBoxSignal(() => props.active);
 const relatedFilesController = new AbortController();
 const deletingFiles = ref(false);
 const refreshingFiles = ref(false);
@@ -802,6 +804,7 @@ async function changeAssistant(item?: Conversation) {
       ),
       action,
       {
+        signal: dialogSignal(),
         confirmButtonText: clear ? translate('conversations.unsetAssistantAction') : action,
         cancelButtonText: translate('conversations.cancel')
       }
@@ -1000,6 +1003,7 @@ async function promptProjectName(
           if (length === 0) return translate('conversations.projectNameRequired');
           return length <= 128 || translate('conversations.projectNameTooLong');
         },
+        signal: dialogSignal(),
         confirmButtonText: translate(
           initialValue.length === 0 ? 'conversations.createProject' : 'common.save'
         ),
@@ -1079,6 +1083,7 @@ async function deleteProject(project: ConversationProject): Promise<void> {
       translate('conversations.deleteProjectTitle'),
       {
         type: 'danger',
+        signal: dialogSignal(),
         confirmButtonText: translate('conversations.deleteProject'),
         cancelButtonText: translate('conversations.cancel')
       }
@@ -1112,6 +1117,7 @@ async function editConversationTitle(conversation: Conversation): Promise<void> 
             if (length === 0) return translate('conversations.titleRequired');
             return length <= 160 || translate('conversations.titleTooLong');
           },
+          signal: dialogSignal(),
           confirmButtonText: translate('common.save'),
           cancelButtonText: translate('common.cancel')
         }
@@ -1159,6 +1165,7 @@ async function deleteConversation(conversation: Conversation): Promise<void> {
       translate('conversations.deleteTitle'),
       {
         type: 'danger',
+        signal: dialogSignal(),
         confirmButtonText: translate('conversations.delete'),
         cancelButtonText: translate('conversations.cancel')
       }
@@ -1324,6 +1331,7 @@ async function changeHistory(
       translate(fork ? 'conversations.forkTitle' : 'conversations.rollbackTitle'),
       {
         ...(!fork && { type: 'danger' as const }),
+        signal: dialogSignal(),
         confirmButtonText: translate(fork ? 'conversations.fork' : 'conversations.rollback'),
         cancelButtonText: translate('common.cancel')
       }
@@ -1477,6 +1485,7 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
       translate(folder ? 'conversations.folderDeleteTitle' : 'conversations.fileDeleteTitle'),
       {
         type: 'danger',
+        signal: dialogSignal(),
         confirmButtonText: translate(
           folder ? 'conversations.folderDelete' : 'conversations.fileDelete'
         ),

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import type { MessageType } from '../../model/message-feedback.js';
 import { isComposerAttachmentResourcePath } from '@myagentroam/protocol';
@@ -66,6 +67,7 @@ const emit = defineEmits<{
   notice: [value: string, type: MessageType, cause?: unknown];
   openHtmlPreview: [path: string];
 }>();
+const dialogSignal = useMessageBoxSignal();
 const workspaceFileTabsRef = ref<InstanceType<typeof WorkspaceFileTabs>>();
 const fileWorkbench = props.controller;
 watch(workspaceFileTabsRef, (page, previous) => props.registerPage(page, previous), {
@@ -302,7 +304,11 @@ function suspendFileWindowForHtml(path: string): void {
 
 async function canCloseUnmountedTab(id: number): Promise<boolean> {
   const tab = fileWorkbench.tabList.value.find((item) => item.id === id);
-  return tab === undefined || !fileWorkbench.hasDraft(tab.identity) || confirmDiscardFileDraft();
+  return (
+    tab === undefined ||
+    !fileWorkbench.hasDraft(tab.identity) ||
+    confirmDiscardFileDraft(dialogSignal())
+  );
 }
 
 defineExpose({

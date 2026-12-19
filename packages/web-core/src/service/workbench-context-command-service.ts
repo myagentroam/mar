@@ -1,3 +1,4 @@
+import { useMessageBoxSignal } from './message-box-lifetime.js';
 import type { MessageFeedback } from '../model/message-feedback.js';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { MarMessageBox } from './message-box-service.js';
@@ -23,6 +24,7 @@ interface WorkbenchContextCommandServiceOptions {
 export function createWorkbenchContextCommandService(
   options: WorkbenchContextCommandServiceOptions
 ) {
+  const dialogSignal = useMessageBoxSignal();
   const scope = getCurrentScope();
   async function compact(): Promise<void> {
     const workspace = options.workspaceTarget.value;
@@ -48,6 +50,7 @@ export function createWorkbenchContextCommandService(
         options.contextUsageLabel.value,
         translate('generated.workbenchContextCommandService.confirmCompactContext'),
         {
+          signal: dialogSignal(),
           confirmButtonText: translate('generated.workbenchContextCommandService.compact'),
           cancelButtonText: translate('generated.workbenchContextCommandService.cancel')
         }

@@ -1,6 +1,8 @@
 import { createApp, type VNode } from 'vue';
 import MarMessageBoxView from '../view/overlays/MarMessageBoxView.vue';
 
+export { useMessageBoxSignal } from './message-box-lifetime.js';
+
 export interface MarMessageBoxOptions {
   confirmButtonText?: string;
   cancelButtonText?: string;

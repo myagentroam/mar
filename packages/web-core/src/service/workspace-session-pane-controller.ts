@@ -6,6 +6,7 @@
  * Connect domain capabilities, then the shared Watch coordinator, before activating the page.
  * Do not add page-wide selection state, file HTTP protocols or a second Watch lifecycle here.
  */
+import { useMessageBoxSignal } from './message-box-lifetime.js';
 import {
   computed,
   nextTick,
@@ -302,6 +303,7 @@ export function createWorkspaceSessionPaneController(
       }
   )
 ) {
+  const dialogSignal = useMessageBoxSignal();
   const { state } = options;
   const operationLoading = ref(false);
   const configurationPending = ref(false);
@@ -653,6 +655,7 @@ export function createWorkspaceSessionPaneController(
           ),
           translate('generated.workbenchPageController.createSessionBranch'),
           {
+            signal: dialogSignal(),
             confirmButtonText: translate('generated.workbenchPageController.createBranch'),
             cancelButtonText: translate('generated.workbenchPageController.cancel')
           }
@@ -668,6 +671,7 @@ export function createWorkspaceSessionPaneController(
           translate('generated.workbenchPageController.rollbackConversationWarning'),
           translate('generated.workbenchPageController.rollbackConversation'),
           {
+            signal: dialogSignal(),
             confirmButtonText: translate(
               'generated.workbenchPageController.confirmRollbackConversation'
             ),

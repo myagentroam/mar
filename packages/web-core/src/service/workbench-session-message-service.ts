@@ -1,3 +1,4 @@
+import { useMessageBoxSignal } from './message-box-lifetime.js';
 import { createUuid } from '../util/uuid.js';
 import type { MessageFeedback } from '../model/message-feedback.js';
 import type { ComposerReference, SessionHistoryPruneResult } from '@myagentroam/protocol';
@@ -135,6 +136,7 @@ interface MessageSendReceipt {
 
 /** Captures and settles user submissions; the supplied receipt port owns Session/Run projection. */
 export function createWorkbenchSessionMessageService(options: WorkbenchSessionMessageOptions) {
+  const dialogSignal = useMessageBoxSignal();
   const scope = getCurrentScope();
   const active = () => scope?.active !== false;
   const retryCandidates = new WeakMap<object, MessageSendReceipt>();
@@ -286,6 +288,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
           ),
           {
             ...(pruning ? {} : { type: 'danger' as const }),
+            signal: dialogSignal(),
             confirmButtonText: translate(
               pruning
                 ? 'generated.workbenchSessionMessageService.confirmPruneSession'

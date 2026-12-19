@@ -66,7 +66,7 @@ it.each([
   });
   const confirm = vi.spyOn(MarMessageBox, 'confirm').mockRejectedValue('cancel');
   const syncRepository = vi.fn();
-  const view = renderComponent(WorkspaceGitChanges, {
+  const props = shallowReactive({
     service: {
       ...service,
       syncSupported: ref(true),
@@ -75,6 +75,8 @@ it.each([
     },
     target: { nodeId: 'node', workspaceId: 'workspace' }
   });
+  const view = renderComponent(WorkspaceGitChanges, props);
+  let nextSignal: AbortSignal | undefined;
   try {
     const sync = view.findAll('button').find((node) => node.props.class === 'repository-sync-tag');
     await trigger(sync!, 'onClick');
@@ -85,10 +87,22 @@ it.each([
     expect(html.match(/>root</g)).toHaveLength(1);
     const options = confirm.mock.calls[0]![2];
     expect(options?.type).toBeUndefined();
+    expect(options?.signal?.aborted).toBe(false);
+    props.target = { nodeId: 'node', workspaceId: 'other' };
+    await nextTick();
+    expect(options?.signal?.aborted).toBe(true);
+    const nextSync = view
+      .findAll('button')
+      .find((node) => node.props.class === 'repository-sync-tag');
+    await trigger(nextSync!, 'onClick');
+    expect(confirm).toHaveBeenCalledTimes(2);
+    nextSignal = confirm.mock.calls[1]![2]?.signal;
+    expect(nextSignal?.aborted).toBe(false);
   } finally {
-    confirm.mockRestore();
     view.unmount();
+    confirm.mockRestore();
   }
+  expect(nextSignal?.aborted).toBe(true);
 });
 
 it('keeps the global refresh in the root repository title row', async () => {

@@ -213,6 +213,7 @@ async function checkEnvironment(): Promise<void> {
         ? translate('generated.skillCenterPage.environmentCheckFoundIssues')
         : translate('generated.skillCenterPage.environmentCheckPassed'),
       {
+        signal: lifetime.signal,
         confirmButtonText: translate('generated.skillCenterPage.oK'),
         type: issues > 0 ? 'warning' : 'success'
       }

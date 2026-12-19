@@ -1,3 +1,4 @@
+import { useMessageBoxSignal } from './message-box-lifetime.js';
 import type { MessageFeedback } from '../model/message-feedback.js';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { MarMessageBox } from './message-box-service.js';
@@ -26,6 +27,7 @@ export function createWorkbenchEntityService(options: {
   readonly notice: MessageFeedback;
   readonly errorMessage: (error: unknown) => string;
 }) {
+  const dialogSignal = useMessageBoxSignal();
   const loading = ref(false);
   async function renameNode(node: NodeSummary): Promise<NodeSummary | undefined> {
     let value: string;
@@ -41,6 +43,7 @@ export function createWorkbenchEntityService(options: {
             inputValidator: (candidate) =>
               candidate.length <= 80 ||
               translate('generated.workbenchEntityService.nodeNameCannotExceed80Characters'),
+            signal: dialogSignal(),
             confirmButtonText: translate('generated.workbenchEntityService.save'),
             cancelButtonText: translate('generated.workbenchEntityService.cancel')
           }
@@ -101,6 +104,7 @@ export function createWorkbenchEntityService(options: {
                 translate('generated.workbenchEntityService.sessionNameCannotExceed160Characters')
               );
             },
+            signal: dialogSignal(),
             confirmButtonText: translate('generated.workbenchEntityService.save2'),
             cancelButtonText: translate('generated.workbenchEntityService.cancel2')
           }
@@ -146,6 +150,7 @@ export function createWorkbenchEntityService(options: {
         translate('sessionGroups.description'),
         translate('sessionGroups.move'),
         {
+          signal: dialogSignal(),
           confirmButtonText: translate('sessionGroups.confirm'),
           cancelButtonText: translate('sessionGroups.cancel'),
           submitError: failure,
@@ -247,6 +252,7 @@ export function createWorkbenchEntityService(options: {
         translate('generated.workbenchEntityService.deleteSession'),
         {
           type: 'danger',
+          signal: dialogSignal(),
           confirmButtonText: translate('generated.workbenchEntityService.deleteSession2'),
           cancelButtonText: translate('generated.workbenchEntityService.cancel3'),
           submit: async () => {
@@ -301,6 +307,7 @@ export function createWorkbenchEntityService(options: {
         translate('generated.workbenchEntityService.deleteNode'),
         {
           type: 'danger',
+          signal: dialogSignal(),
           confirmButtonText: translate('generated.workbenchEntityService.deleteNode2'),
           cancelButtonText: translate('generated.workbenchEntityService.cancel4'),
           submit: async () => {

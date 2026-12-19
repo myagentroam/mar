@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarLink } from '@myagentroam/mar-ui/link';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
@@ -105,6 +106,7 @@ const emit = defineEmits<{
   checkForUpdates: [];
   applyWebUpdate: [];
 }>();
+const dialogSignal = useMessageBoxSignal(() => props.section);
 const passwordDialogOpen = ref(false);
 const themeService = themePreferenceService();
 const theme = themeService.theme;
@@ -215,7 +217,11 @@ async function confirmLogoutSession(session: UserSessionSummary): Promise<void> 
         time: props.formatSessionTime(session.createdAt)
       }),
       translate('generated.settingsContent.signOutSessionTitle'),
-      { type: 'danger', confirmButtonText: translate('generated.settingsContent.signOut') }
+      {
+        type: 'danger',
+        signal: dialogSignal(),
+        confirmButtonText: translate('generated.settingsContent.signOut')
+      }
     );
   } catch {
     return;
@@ -227,7 +233,7 @@ async function confirmLogout(): Promise<void> {
     await MarMessageBox.confirm(
       translate('generated.settingsContent.confirmSignOut'),
       translate('generated.settingsContent.signOut2'),
-      { confirmButtonText: translate('generated.settingsContent.signOut2') }
+      { signal: dialogSignal(), confirmButtonText: translate('generated.settingsContent.signOut2') }
     );
   } catch {
     return;

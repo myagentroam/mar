@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import ComposerModelEffortSelect from '../composer/ComposerModelEffortSelect.vue';
@@ -203,6 +204,7 @@ function attachmentTarget() {
   }
   return JSON.stringify([selectedSubmissionContext.value, props.workspace.selectedWatchId()]);
 }
+const dialogSignal = useMessageBoxSignal(attachmentTarget);
 const submitting = computed(
   () =>
     (props.draft === true && props.entry?.submitting.value === true) ||
@@ -633,6 +635,7 @@ async function selectTemplate(templateId: string): Promise<void> {
       translate('conversations.templateSwitchConfirmation', { name: target.name }),
       translate('conversations.templateSwitchTitle'),
       {
+        signal: dialogSignal(),
         confirmButtonText: translate('conversations.switchTemplate'),
         cancelButtonText: translate('common.cancel')
       }
@@ -690,6 +693,7 @@ async function confirmDroppedAttachments(files: readonly File[]): Promise<boolea
       translate('conversations.confirmDroppedAttachments', { count: files.length }),
       translate('conversations.confirmDroppedAttachmentsTitle'),
       {
+        signal: dialogSignal(),
         confirmButtonText: translate('conversations.confirmUpload'),
         cancelButtonText: translate('conversations.cancel')
       }

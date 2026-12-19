@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Owns file-body selection and preview commands; CodeFileEditor owns editing.
 // WorkspacePreviewContextMenu renders commands; Composer retains draft ownership.
+import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { useSelectionTouch } from '../../service/selection-touch-service.js';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
@@ -161,6 +162,7 @@ const emit = defineEmits<{
   reload: [];
   'dirty-draft-applied': [tabIdentity: string];
 }>();
+const dialogSignal = useMessageBoxSignal(() => props.tabIdentity);
 const codeEditor = ref<{
   goTo(position: number): void;
   scrollToLine(line: number, column?: number, moveFocus?: boolean): void;
@@ -1062,7 +1064,7 @@ async function canClose(): Promise<boolean> {
   if (dirty.value) {
     confirmingClose.value = true;
     try {
-      return await confirmDiscardFileDraft();
+      return await confirmDiscardFileDraft(dialogSignal());
     } finally {
       confirmingClose.value = false;
     }
@@ -1141,7 +1143,11 @@ async function reloadContent(): Promise<void> {
       await MarMessageBox.confirm(
         translate('filePreviewContext.reloadUnsaved'),
         translate('fileEditor.unsavedTitle'),
-        { type: 'danger', confirmButtonText: translate('filePreviewContext.discardAndReload') }
+        {
+          type: 'danger',
+          signal: dialogSignal(),
+          confirmButtonText: translate('filePreviewContext.discardAndReload')
+        }
       );
     } catch {
       return;

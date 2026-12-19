@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import { isComposerAttachmentResourcePath } from '@myagentroam/protocol';
 
@@ -101,6 +102,7 @@ const STANDALONE_DRAFTS_KEY = 'mar.standalone-file-drafts.v1' + storageScope;
 interface StandaloneFileTab extends WorkspaceFileTab {
   readonly url: string;
 }
+const dialogSignal = useMessageBoxSignal();
 const standaloneTabs = ref<readonly StandaloneFileTab[]>([]);
 const activeStandaloneTabId = ref<number>();
 const standaloneFileTabs = ref<{ captureDirtyDrafts(): readonly unknown[] }>();
@@ -311,7 +313,7 @@ async function canCloseUnmountedTab(id: number): Promise<boolean> {
   const tab = standaloneTabs.value.find((candidate) => candidate.id === id);
   if (tab === undefined || !dirtyDrafts.value.some((draft) => draft.tabIdentity === tab.identity))
     return true;
-  return confirmDiscardFileDraft();
+  return confirmDiscardFileDraft(dialogSignal());
 }
 
 function closeStandaloneTabs(): void {

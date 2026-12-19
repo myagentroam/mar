@@ -124,6 +124,7 @@ function childPath(directory: string, name: string): string {
 async function promptName(title: string, initialValue = ''): Promise<string | undefined> {
   try {
     const result = await MarMessageBox.prompt('', title, {
+      signal: lifetime.signal,
       inputValue: initialValue,
       inputPlaceholder: translate('generated.workspaceInspector.enterAName'),
       confirmButtonText: title,

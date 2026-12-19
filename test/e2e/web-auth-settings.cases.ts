@@ -192,6 +192,18 @@ test('Enterprise account identity keeps OAuth unlinking without passing roles to
     .click();
   expect(deletes).toBe(0);
   await bindings.getByRole('button', { name: '解绑', exact: true }).click();
+  const unlink = page.getByRole('dialog', { name: '解除 OAuth 绑定' });
+  await expect(unlink.getByRole('button', { name: '取消' })).toBeFocused();
+  // Simulate navigation initiated outside the modal, not a pointer click through it.
+  await page
+    .locator('button')
+    .filter({ hasText: /^外观$/u })
+    .dispatchEvent('click');
+  await expect(page.getByRole('heading', { name: '外观' })).toBeVisible();
+  await expect(unlink).toHaveCount(0);
+  expect(deletes).toBe(0);
+  await page.getByRole('button', { name: '账户安全', exact: true }).click();
+  await bindings.getByRole('button', { name: '解绑', exact: true }).click();
   await page
     .getByRole('dialog', { name: '解除 OAuth 绑定' })
     .getByRole('button', { name: '解绑', exact: true })

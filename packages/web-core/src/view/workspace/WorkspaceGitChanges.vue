@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import '../../styles/region-retry-action.css';
 import '../../styles/file-change-colors.css';
 import './git-inline-loading.css';
@@ -57,6 +58,10 @@ const props = defineProps<{
   readonly target: WorkspaceFileOperationTarget | undefined;
   readonly watchStatus?: WorkspaceWatchTopicStatus;
 }>();
+const dialogSignal = useMessageBoxSignal(
+  () => props.target?.nodeId,
+  () => props.target?.workspaceId
+);
 const emit = defineEmits<{
   open: [entry: ChangeEntry, external: boolean];
   notice: [value: string, type: MessageType, cause?: unknown];
@@ -280,6 +285,7 @@ async function sync(repository: ChangeRepository): Promise<void> {
       ]),
       translate('gitSync.title'),
       {
+        signal: dialogSignal(),
         confirmButtonText: translate('gitSync.action'),
         cancelButtonText: translate('generated.workspaceInspector.cancel3')
       }
@@ -410,6 +416,7 @@ async function deleteFolderUntracked(
       ]),
       action,
       {
+        signal: dialogSignal(),
         confirmButtonText: translate('generated.workspaceInspector.delete2'),
         cancelButtonText: translate('generated.workspaceInspector.cancel3'),
         type: 'danger'
@@ -480,6 +487,7 @@ async function restoreToHead(
           : ''),
       action,
       {
+        signal: dialogSignal(),
         confirmButtonText: action,
         cancelButtonText: translate('generated.workspaceInspector.cancel3'),
         type: 'danger'
@@ -552,6 +560,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
       translate('generated.workspaceInspector.confirmDeleteUntrackedFile', { path }),
       translate('generated.workspaceInspector.deleteUntrackedFile'),
       {
+        signal: dialogSignal(),
         confirmButtonText: translate('generated.workspaceInspector.delete2'),
         cancelButtonText: translate('generated.workspaceInspector.cancel3'),
         type: 'danger'

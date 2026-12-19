@@ -6,7 +6,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { showMessage } from '@myagentroam/web-core/message-feedback';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { MarMessageBox } from '@myagentroam/web-core/MessageBoxService';
+import { MarMessageBox, useMessageBoxSignal } from '@myagentroam/web-core/MessageBoxService';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { SettingsSection, UserSessionSummary, QuickPrompt } from '@/model/workbench';
 import { oauthErrorMessage } from '@/util/oauth-callback';
@@ -117,20 +117,28 @@ async function bindOAuth(provider: OAuthBinding): Promise<void> {
     );
   }
 }
+const dialogSignal = useMessageBoxSignal(
+  () => props.section,
+  () => props.edition
+);
 async function unbindOAuth(provider: OAuthBinding): Promise<void> {
+  const signal = dialogSignal();
   try {
     await MarMessageBox.confirm(
       translate('generated.settingsContent.unbindFromTheCurrentAccount', { value0: provider.name }),
       translate('generated.settingsContent.unbindOAuth'),
-      { type: 'danger', confirmButtonText: translate('generated.settingsContent.unbind') }
+      { signal, type: 'danger', confirmButtonText: translate('generated.settingsContent.unbind') }
     );
+    if (signal.aborted) return;
     await props.request(`/api/oauth-bindings/${encodeURIComponent(provider.providerKey)}`, {
       method: 'DELETE'
     });
+    if (signal.aborted) return;
     await loadOAuthBindings();
-    showMessage(translate('generated.settingsContent.oAuthBindingRemoved'), 'success');
+    if (!signal.aborted)
+      showMessage(translate('generated.settingsContent.oAuthBindingRemoved'), 'success');
   } catch (error) {
-    if (error !== 'cancel')
+    if (!signal.aborted && error !== 'cancel')
       showMessage(
         oauthErrorMessage(error, translate('generated.settingsContent.unableToRemoveOAuthBinding')),
         'error',
