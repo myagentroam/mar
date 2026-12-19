@@ -7,6 +7,7 @@ import * as ReactDOMClient from 'react-dom/client';
 import * as jsx from 'react/jsx-runtime';
 import * as jsxDev from 'react/jsx-dev-runtime';
 import * as Recharts from 'recharts';
+import * as Lucide from 'lucide-react';
 import * as katex from 'katex';
 import { chartTheme } from './chart-theme.js';
 
@@ -17,15 +18,9 @@ const modules = new Map<string, object>([
   ['react/jsx-runtime', jsx],
   ['react/jsx-dev-runtime', jsxDev],
   ['recharts', Recharts],
+  ['lucide-react', Lucide],
   ['katex', katex]
 ]);
-
-function preload(imports: readonly string[]) {
-  if (!imports.includes('lucide-react') || modules.has('lucide-react')) return;
-  return import('virtual:mar-preview-icons').then(({ loadIcons }) => {
-    if (!modules.has('lucide-react')) modules.set('lucide-react', loadIcons(loadModule));
-  });
-}
 
 function loadModule(name: string): object {
   const dependency = modules.get(name);
@@ -118,7 +113,6 @@ export function mountPreview(holder: HTMLElement, reveal: () => void, fallback: 
   }
   const session = createSession(surface, {
     resolve: loadModule,
-    preload,
     wrap: (element) =>
       React.createElement(Recharts.RechartsThemeProvider, { value: chartTheme }, element),
     maxLength: 48_000,

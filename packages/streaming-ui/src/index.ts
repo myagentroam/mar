@@ -5,8 +5,6 @@ import { enqueue, withdraw } from './turns.js';
 import { createSurface } from './surface.js';
 
 interface Options {
-  /** Host dependencies are ready before synchronous evaluation and publication. */
-  preload?: (imports: readonly string[]) => Promise<void> | undefined;
   /** Providers wrap the published tree, never the component used for state reconciliation. */
   wrap?: (element: Frame['element']) => Frame['element'];
   resolve: ResolveModule;
@@ -67,9 +65,7 @@ export function createSession(container: HTMLElement, options: Options) {
       }
       if (visible?.program.code !== program.code) {
         loading = new AbortController();
-        const dependencies = program.imports && options.preload?.(program.imports);
-        const factory = prepare(program, loading.signal);
-        const init = dependencies ? (await Promise.all([factory, dependencies]))[0] : await factory;
+        const init = await prepare(program, loading.signal);
         if (!current()) return;
         const frame = evaluate(program, init, options.resolve, visible);
         if (!current()) return;
@@ -82,9 +78,6 @@ export function createSession(container: HTMLElement, options: Options) {
       }
       if (current()) options.onCommit(final);
     } catch {
-      // A dependency can reject before the parallel script settles, even
-      // for an open revision that keeps the previous preview mounted.
-      loading?.abort();
       if (current() && final) options.onFailure();
     } finally {
       loading = undefined;

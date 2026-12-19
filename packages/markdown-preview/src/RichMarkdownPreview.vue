@@ -491,15 +491,6 @@ watch(
       view?.dispose();
       interactivePreviews.delete(block);
     }
-    if (blocks.length === 0) return;
-    try {
-      if (!mount)
-        ({ mountPreview: mount } = await import('virtual:mar-interactive-preview-runtime'));
-    } catch {
-      if (sync === interactiveSync) for (const block of blocks) block.dataset.fenceFailed = '';
-      return;
-    }
-    if (sync !== interactiveSync) return;
     // Compare the pending line only: preceding prose is not part of this session.
     let lines: string[] | undefined;
     const lineAt = (index: number) => (lines ??= props.content.split(/\r\n?|\n/))[index] ?? '';
@@ -526,6 +517,9 @@ watch(
           : phase === previous.phase && source === previous.source);
       let view = previous?.view;
       if (previous && !extendsSource) {
+        // A replacement may suspend on its first import. A reverted snapshot
+        // must not reuse the fallback record whose DOM flags we just reset.
+        interactivePreviews.delete(block);
         view?.dispose();
         block.querySelector('.markdown-interactive')?.remove();
         delete block.dataset.fenceReady;
@@ -549,6 +543,17 @@ watch(
         continue;
       }
       if (!source.trim()) continue;
+      // Empty and incomplete history must not wait for the React bundle.
+      if (!mount) {
+        try {
+          ({ mountPreview: mount } = await import('virtual:mar-interactive-preview-runtime'));
+        } catch {
+          if (sync === interactiveSync)
+            for (const target of blocks) target.dataset.fenceFailed = '';
+          return;
+        }
+        if (sync !== interactiveSync) return;
+      }
       delete block.dataset.fenceFailed;
       if (!view) {
         const holder = document.createElement('div');

@@ -17,22 +17,21 @@ export function pwaBuildMetadata(prefix: '/'): Plugin {
       const immutable: string[] = [];
       const files: string[] = [];
       const modules = new Set<string>();
-      // Office renderers and optional preview icons load on demand. Cut them from
+      // Office needs an online file read. Cut the three lazy provider entries from
       // the install graph; dependencies also reachable from the shell stay cached.
       const chunks = Object.values(bundle).filter((output) => output.type === 'chunk');
-      const onDemandRoots = new Set(
+      const officeRoots = new Set(
         chunks
           .filter(
             (chunk) =>
-              chunk.moduleIds.some((id) => this.getModuleInfo(id)?.meta.marPreviewIcons) ||
-              (chunk.facadeModuleId !== null &&
-                /\/file-preview\/src\/providers\/(?:Docx|Xlsx|Pptx)Preview\.vue$/u.test(
-                  chunk.facadeModuleId
-                ))
+              chunk.facadeModuleId !== null &&
+              /\/file-preview\/src\/providers\/(?:Docx|Xlsx|Pptx)Preview\.vue$/u.test(
+                chunk.facadeModuleId
+              )
           )
           .map((chunk) => chunk.fileName)
       );
-      function collect(roots: Iterable<string>, skipOnDemandImports = false): Set<string> {
+      function collect(roots: Iterable<string>, skipOfficeImports = false): Set<string> {
         const seen = new Set<string>();
         const pending = [...roots];
         for (const name of pending) {
@@ -43,7 +42,7 @@ export function pwaBuildMetadata(prefix: '/'): Plugin {
           pending.push(...output.imports, ...output.referencedFiles);
           pending.push(
             ...output.dynamicImports.filter(
-              (target) => !skipOnDemandImports || !onDemandRoots.has(target)
+              (target) => !skipOfficeImports || !officeRoots.has(target)
             )
           );
           const metadata = output.viteMetadata;
@@ -51,17 +50,17 @@ export function pwaBuildMetadata(prefix: '/'): Plugin {
         }
         return seen;
       }
-      const onDemandResources = collect(onDemandRoots);
+      const officeResources = collect(officeRoots);
       const appResources = collect(
         chunks
-          .filter((chunk) => chunk.isEntry || !onDemandResources.has(chunk.fileName))
+          .filter((chunk) => chunk.isEntry || !officeResources.has(chunk.fileName))
           .map((chunk) => chunk.fileName),
         true
       );
       for (const output of Object.values(bundle)) {
         if (
           output.fileName.startsWith('assets/') &&
-          (!onDemandResources.has(output.fileName) || appResources.has(output.fileName))
+          (!officeResources.has(output.fileName) || appResources.has(output.fileName))
         ) {
           files.push(prefix + output.fileName);
         }

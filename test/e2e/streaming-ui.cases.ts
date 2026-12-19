@@ -1230,17 +1230,38 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await expect.poll(() => effects.jsonValue()).toEqual(['shown']);
     await expect(input).toHaveValue('keep');
   });
-  test('React loads standard Lucide exports only on demand and preserves the icon across commits', async ({
+  test('React skips the shared runtime for empty and unfinished historical fences', async ({
     page
   }) => {
-    const chunks: string[] = [];
-    page.on('request', (request) => {
-      if (request.url().includes('mar-preview-icons')) chunks.push(request.url());
+    const requests: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes('mar-interactive-preview-runtime')) requests.push(r.url());
     });
     const { view, update } = await livePreview(page);
+    await page.evaluate(() =>
+      window.updateLiveInteractiveFixture(
+        '~~~ui/tsx\n  \n~~~\n\n~~~ui/tsx\nexport default () => <p>Unfinished</p>',
+        false
+      )
+    );
+    await expect(page.locator('#rich [data-fence-failed] pre')).toHaveCount(2);
+    await expect(page.locator('#rich pre').last()).toBeVisible();
+    expect(requests).toEqual([]);
+    await update('export default () => <p>Ready</p>', true);
+    await expect(view).toHaveText('Ready');
+    expect(requests).toHaveLength(1);
+  });
+  test('React shares one lazy runtime across text and Lucide previews', async ({ page }) => {
+    const chunks: string[] = [];
+    page.on('request', (request) => {
+      if (/mar-interactive-preview-runtime|mar-preview-icons/.test(request.url()))
+        chunks.push(request.url());
+    });
+    const { view, update } = await livePreview(page);
+    expect(chunks).toEqual([]);
     await update('export default function App(){return <b>Text</b>}');
     await expect(view.getByText('Text')).toBeVisible();
-    expect(chunks).toEqual([]);
+    expect(chunks).toHaveLength(1);
     const start = `import { Search as Find, Plus, Download, Settings } from 'lucide-react';export default function App(){return <main><button><Find size={18} strokeWidth={3} aria-label="Search"/></button><Plus/><Download/><Settings/>`;
     await update(start);
     const icon = view.locator('svg[aria-label="Search"]');
@@ -1252,6 +1273,24 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await expect(view.getByRole('textbox')).toBeVisible();
     expect(await icon.evaluate((el, old) => el === old, before)).toBe(true);
     await expect(view.locator('svg')).toHaveCount(4);
+    await page.evaluate(
+      (source) =>
+        window.updateLiveInteractiveFixture(
+          [
+            '~~~ui/tsx',
+            source,
+            '~~~',
+            '',
+            '~~~ui/tsx',
+            "export {Plus as default} from 'lucide-react';",
+            '~~~'
+          ].join('\n'),
+          false
+        ),
+      start + '<input/></main>}'
+    );
+    await expect(view).toHaveCount(2);
+    await expect(view.last().locator('svg')).toBeVisible();
     expect(chunks).toHaveLength(1);
   });
   test('React falls back to original source for an unknown icon', async ({ page }) => {
@@ -1284,21 +1323,15 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await bars.first().hover();
     await expect(view.locator('output')).toHaveText('Delta: -10');
   });
-  test('React defers icons until a streamed view actually uses them', async ({ page }) => {
+  test('React keeps input state when a later revision uses an icon', async ({ page }) => {
     const { view, update } = await livePreview(page);
-    const chunks: string[] = [];
-    page.on('request', (request) => {
-      if (request.url().includes('mar-preview-icons')) chunks.push(request.url());
-    });
     const prefix =
       "import {Search,LucideProps} from 'lucide-react';export default function App(props:LucideProps){return <main><input/>";
     await update(prefix);
     const field = view.getByRole('textbox');
     await field.fill('draft');
-    expect(chunks).toEqual([]);
     await update(prefix + '<Search/></main>}', true);
     await expect(view.locator('svg')).toBeVisible();
-    expect(chunks).toHaveLength(1);
     await expect(field).toHaveValue('draft');
     await expect(field).toBeFocused();
   });
@@ -1307,61 +1340,68 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await update("export { Search as default } from 'lucide-react';", true);
     await expect(view.locator('svg')).toBeVisible();
   });
-  test('React releases a pending factory when the icon chunk fails', async ({ page }) => {
+  test('React preserves source when the shared preview runtime cannot load', async ({ page }) => {
     const { update } = await livePreview(page);
     await page.route(
-      (url) => url.href.includes('mar-preview-icons'),
+      (url) => url.href.includes('mar-interactive-preview-runtime'),
       (route) => route.abort()
     );
-    await page.evaluate(() => {
-      const append = document.head.append.bind(document.head);
-      document.head.append = (...nodes) => {
-        const script = nodes[0];
-        if (!(script instanceof HTMLScriptElement) || !script.src.startsWith('blob:'))
-          return append(...nodes);
-        const revoke = URL.revokeObjectURL.bind(URL);
-        document.body.dataset.factory = 'pending';
-        URL.revokeObjectURL = (url) => {
-          if (url === script.src) document.body.dataset.factory = 'released';
-          revoke(url);
-        };
-      };
-    });
     const source = "import {Search} from 'lucide-react';export default ()=> <Search/>";
-    await update(source);
-    await expect(page.locator('body')).toHaveAttribute('data-factory', 'released');
     await update(source, true);
-    await expect(page.locator('#rich pre code')).toHaveText(source);
+    await expect(page.locator('#rich [data-fence-failed] pre code')).toHaveText(source);
+    await expect(page.locator('#rich pre')).toBeVisible();
   });
-  test('React does not wait for obsolete icon downloads when source is replaced', async ({
-    page
-  }) => {
-    const { view, update } = await livePreview(page);
-    const request = page.waitForRequest((r) => r.url().includes('mar-preview-icons'));
+  async function holdRuntime(page: Page) {
+    const request = page.waitForRequest((r) => r.url().includes('mar-interactive-preview-runtime'));
     let release!: () => void;
     const hold = new Promise<void>((resolve) => {
       release = resolve;
     });
     await page.route(
-      (url) => url.href.includes('mar-preview-icons'),
+      (url) => url.href.includes('mar-interactive-preview-runtime'),
       async (route) => {
         await hold;
         await route.continue();
       }
     );
+    return { request, release };
+  }
+  test('React restores unfinished source when a pending first load is superseded', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const unfinished = () =>
+      page.evaluate(() => window.updateLiveInteractiveFixture('~~~ui/tsx\nunfinished', false));
+    await unfinished();
+    const pre = page.locator('#rich pre');
+    await expect(pre).toBeVisible();
+    const { request, release } = await holdRuntime(page);
     try {
-      await update(
-        `import {Search} from 'lucide-react';export default function App(){return <Search/>}`
-      );
+      await update('export default ()=> <p>Temporary</p>', true);
       await request;
-      await page.evaluate(
-        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-      );
-      await update('export default function App(){return <input aria-label="Replacement"/>}', true);
-      await expect(view.getByLabel('Replacement')).toBeVisible();
+      await unfinished();
+      await expect(pre).toHaveText('unfinished');
+      await expect(pre).toBeVisible();
     } finally {
       release();
     }
+    await update('export default ()=> <p>Latest</p>', true);
+    await expect(view).toHaveText('Latest');
+  });
+  test('React uses the latest source when the shared preview runtime arrives', async ({ page }) => {
+    const { view, update } = await livePreview(page);
+    const { request, release } = await holdRuntime(page);
+    try {
+      await update(
+        "import {Search} from 'lucide-react';export default function App(){return <Search/>}"
+      );
+      await request;
+      await update('export default function App(){return <input aria-label="Replacement"/>}', true);
+    } finally {
+      release();
+    }
+    await expect(view.getByLabel('Replacement')).toBeVisible();
+    await expect(view.locator('svg')).toHaveCount(0);
   });
   for (const theme of ['daylight', 'dark'])
     test(`Native forms use host colors and remain overridable in ${theme}`, async ({
