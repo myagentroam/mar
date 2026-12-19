@@ -141,7 +141,7 @@ onBeforeUnmount(cancel);
   background: transparent;
   content: '';
 }
-.mar-panel-resize-handle:focus-visible::before,
+.mar-panel-resize-handle:focus-visible:not(:where([data-mar-quiet-focus]))::before,
 .mar-panel-resize-handle.dragging::before {
   background: var(--mar-ui-control-focus);
 }

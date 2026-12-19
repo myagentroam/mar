@@ -179,7 +179,7 @@ const emit = defineEmits<{
 }
 
 @media (any-hover: hover) {
-  .composer-attachment-preview:hover:not(:focus-visible) {
+  .composer-attachment-preview:hover:is(:not(:focus-visible), [data-mar-quiet-focus]) {
     outline: 1px solid var(--mar-border-strong);
     outline-offset: 2px;
   }

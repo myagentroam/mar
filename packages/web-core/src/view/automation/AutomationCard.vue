@@ -213,7 +213,7 @@ function onCardClick(event: MouseEvent): void {
     background: color-mix(in srgb, var(--mar-bg-panel), var(--mar-fill-row-hover) 34%);
   }
 }
-.card:has(.card-title-action:focus-visible) {
+.card:has(.card-title-action:focus-visible:not(:where([data-mar-quiet-focus]))) {
   outline: 2px solid var(--mar-control-focus);
   outline-offset: 2px;
 }

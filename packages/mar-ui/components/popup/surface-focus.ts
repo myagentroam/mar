@@ -6,8 +6,13 @@ export function isPointerReturn(target: Element): boolean {
   return target.hasAttribute(pointerReturn);
 }
 
-export function hasPointerFocus(target: HTMLElement): boolean {
-  return isPointerReturn(target) || !target.matches(':focus-visible');
+export function hasPointerFocus(target: Element): boolean {
+  // Modifier keys can change the native match without changing the focus indication.
+  return (
+    isPointerReturn(target) ||
+    target.hasAttribute('data-mar-quiet-focus') ||
+    !target.matches(':focus-visible')
+  );
 }
 
 function clearPointerReturn(this: HTMLElement) {

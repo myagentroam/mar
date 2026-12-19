@@ -446,7 +446,7 @@ onBeforeUnmount(() => {
 .system-status__day[aria-pressed='true'] {
   border-bottom: 3px solid var(--mar-text-primary);
 }
-.system-status__day:focus-visible {
+.system-status__day:focus-visible:not(:where([data-mar-quiet-focus])) {
   outline: 2px solid var(--mar-control-focus);
   outline-offset: 0;
 }

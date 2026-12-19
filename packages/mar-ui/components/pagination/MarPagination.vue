@@ -228,14 +228,18 @@ function caption(template: string, value: number): string {
   cursor: not-allowed;
 }
 @media (hover: none) {
-  .mar-ui-pagination__jump:not(:focus-visible) :deep(.mar-ui-button__icon),
-  .mar-ui-pagination__jump:focus-visible :deep(.mar-ui-button__label) {
+  .mar-ui-pagination__jump:is(:not(:focus-visible), [data-mar-quiet-focus])
+    :deep(.mar-ui-button__icon),
+  .mar-ui-pagination__jump:focus-visible:not(:where([data-mar-quiet-focus]))
+    :deep(.mar-ui-button__label) {
     display: none;
   }
 }
 @media (hover: hover) {
-  .mar-ui-pagination__jump:not(:hover, :focus-visible) :deep(.mar-ui-button__icon),
-  .mar-ui-pagination__jump:is(:hover, :focus-visible) :deep(.mar-ui-button__label) {
+  .mar-ui-pagination__jump:not(:hover, :focus-visible:not(:where([data-mar-quiet-focus])))
+    :deep(.mar-ui-button__icon),
+  .mar-ui-pagination__jump:is(:hover, :focus-visible:not(:where([data-mar-quiet-focus])))
+    :deep(.mar-ui-button__label) {
     display: none;
   }
 }

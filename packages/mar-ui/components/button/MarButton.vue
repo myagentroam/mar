@@ -88,7 +88,7 @@ function handleClick(event: MouseEvent): void {
 }
 
 .mar-ui-button.mar-icon-action:is(
-    :focus-visible:not(:where([data-mar-pointer-return])),
+    :focus-visible:not(:where([data-mar-pointer-return], [data-mar-quiet-focus])),
     .is-active,
     [aria-expanded='true']:not(:where(.mar-icon-action--panel-toggle))
   ):not(:disabled, [aria-disabled='true']) {

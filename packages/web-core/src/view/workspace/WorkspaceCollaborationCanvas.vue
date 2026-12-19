@@ -835,7 +835,9 @@ function showFocusedEdge(event: FocusEvent) {
 .network-edges :is(.edge-parent, .network-arrow).is-related {
   stroke: var(--mar-text-secondary);
 }
-.network-edges g:has(.edge-hit-area:focus-visible) .edge-sharing {
+.network-edges
+  g:has(.edge-hit-area:focus-visible:not(:where([data-mar-quiet-focus])))
+  .edge-sharing {
   stroke: var(--mar-text-primary);
   stroke-width: 2.5;
 }

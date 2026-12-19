@@ -70,6 +70,50 @@ test('Console suppresses native tap rings without losing keyboard or editing foc
   }
 });
 
+// @test-covers packages/web-core/src/service/console-focus-indication.ts
+test('Modifier keys preserve the current Console focus indication', async ({ page }) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/console-focus-styles.html');
+  try {
+    await page.goto(`${fixture.url}console-focus-styles.html`);
+    const button = page.getByRole('button', { name: 'Native action' });
+    await button.click();
+    await expect(button).toHaveCSS('outline-style', 'none');
+    await page.keyboard.down('Shift');
+    await expect(button).toHaveCSS('outline-style', 'none');
+    await page.keyboard.up('Shift');
+    await expect(button).toBeFocused();
+    await expect(button).toHaveCSS('outline-style', 'none');
+    await page.keyboard.press('Tab');
+    const text = page.getByRole('textbox');
+    await expect(text).toBeFocused();
+    await page.keyboard.press('Shift+A');
+    await expect(text).toHaveValue('A');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift');
+    await expect(button).toBeFocused();
+    await expectFocusOutline(button, 'rgb(23, 78, 158)');
+
+    const toggle = page.getByRole('switch');
+    const track = page.locator('.mar-ui-switch__track');
+    await toggle.click();
+    await page.keyboard.press('Shift');
+    await expect(track).toHaveCSS('outline-style', 'none');
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press('Space');
+    // Firefox keeps pointer focus on activation; follow the native indication.
+    if (await toggle.evaluate((element) => element.matches(':focus-visible')))
+      await expectFocusOutline(track, 'rgb(23, 78, 158)');
+    else await expect(track).toHaveCSS('outline-style', 'none');
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByRole('link')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(toggle).toBeFocused();
+    await expectFocusOutline(track, 'rgb(23, 78, 158)');
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Console focus and link colors are independent in built-in and custom themes', async ({
   page
 }) => {

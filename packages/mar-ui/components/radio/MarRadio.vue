@@ -147,7 +147,7 @@ input:disabled + label {
 .mar-ui-radio--button input:checked + label {
   background: var(--mar-ui-fill-selection);
 }
-.mar-ui-radio--button input:focus-visible + label {
+.mar-ui-radio--button input:focus-visible:not(:where([data-mar-quiet-focus])) + label {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: -2px;
 }

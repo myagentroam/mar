@@ -729,7 +729,9 @@ function onKeydown(event: KeyboardEvent): void {
   text-underline-offset: 0.14em;
 }
 @media (forced-colors: active) {
-  .quick-open-results li[aria-selected='true'] button:not(:focus-visible) {
+  .quick-open-results
+    li[aria-selected='true']
+    button:is(:not(:focus-visible), [data-mar-quiet-focus]) {
     outline: 1px solid Highlight;
     outline-offset: -2px;
   }

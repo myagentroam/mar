@@ -49,7 +49,7 @@
 }
 
 .mar-ui-field-frame:where([data-invalid='true']):where(
-    :has(.mar-ui-field-frame__control:focus-visible)
+    :has(.mar-ui-field-frame__control:focus-visible:not(:where([data-mar-quiet-focus])))
   ) {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: 1px;

@@ -712,7 +712,7 @@ watch(controlDisabled, (disabled) => {
   color: var(--mar-ui-text-primary);
   cursor: pointer;
 }
-.mar-ui-select__field:has(.mar-ui-select__trigger:focus-visible)
+.mar-ui-select__field:has(.mar-ui-select__trigger:focus-visible:not(:where([data-mar-quiet-focus])))
   + .mar-ui-popup:not([data-pointer-driven]) {
   --mar-ui-select-option-focus: 2px solid var(--mar-ui-control-focus);
 }
@@ -833,7 +833,7 @@ input.mar-ui-select__trigger {
     visibility: visible;
   }
 }
-[data-space-down] .mar-ui-select__action:focus-visible,
+[data-space-down] .mar-ui-select__action:focus-visible:not(:where([data-mar-quiet-focus])),
 .mar-ui-select__action:active:hover {
   color: var(--mar-ui-text-primary);
 }

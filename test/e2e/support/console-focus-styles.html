@@ -24,5 +24,14 @@
     <input aria-label="Text field" />
     <button class="styled-action">Styled action</button>
     <a href="#">Theme link</a>
+    <div id="switch"></div>
+    <script type="module">
+      import { createApp } from 'vue';
+      import { MarSwitch } from '/packages/mar-ui/components/switch/index.ts';
+      import { connectConsoleFocusIndication } from '/packages/web-core/src/service/console-focus-indication.ts';
+
+      connectConsoleFocusIndication(document);
+      createApp(MarSwitch, { 'aria-label': 'Switch' }).mount('#switch');
+    </script>
   </body>
 </html>

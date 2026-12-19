@@ -15,6 +15,7 @@ import marEn from '@myagentroam/mar-ui/locale/en';
 import marZhCn from '@myagentroam/mar-ui/locale/zh-cn';
 import { marUiLocaleKey } from '@myagentroam/mar-ui/locale';
 import { localePreferenceService } from './service/locale-preference-service.js';
+import { connectConsoleFocusIndication } from './service/console-focus-indication.js';
 import { consoleKeyboardShortcutService } from './service/console-keyboard-shortcut-service.js';
 import SharedTooltipHost from './view/overlays/SharedTooltipHost.vue';
 const SessionSharePage = defineAsyncComponent(
@@ -60,7 +61,9 @@ function revealApplication(): void {
   document.getElementById('mar-bootstrap')?.remove();
 }
 
+let disconnectFocusIndication: () => void;
 onMounted(() => {
+  disconnectFocusIndication = connectConsoleFocusIndication(document);
   if (location.pathname === '/' || location.pathname === '/index.html')
     window.history.replaceState(
       window.history.state,
@@ -72,6 +75,7 @@ onMounted(() => {
     document.addEventListener('keydown', consoleKeyboardShortcutService.handle, { capture: true });
 });
 onBeforeUnmount(() => {
+  disconnectFocusIndication();
   MarMessageBox.close();
   clearMessages();
   document.removeEventListener('keydown', consoleKeyboardShortcutService.handle, { capture: true });

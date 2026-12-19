@@ -14,6 +14,7 @@ import { showMessage } from '../../service/message-feedback-service.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { marIcon } from '@myagentroam/mar-ui/icons';
+import { hasPointerFocus } from '@myagentroam/mar-ui/surface-focus';
 import { MarTooltip } from '@myagentroam/mar-ui/tooltip';
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -582,7 +583,7 @@ onUnmounted(() => {
                 @pointerenter="$event.pointerType !== 'touch' && showBucket(index, $event)"
                 @pointerleave="
                   $event.pointerType !== 'touch' &&
-                  !($event.currentTarget as SVGGElement).matches(':focus-visible') &&
+                  hasPointerFocus($event.currentTarget as SVGGElement) &&
                   hideBucket($event)
                 "
                 @click="showBucket(index, $event)"
@@ -1019,7 +1020,7 @@ p:where(:not(.mar-settings-page-summary)) {
 .bucket-hit-area {
   fill: transparent;
 }
-.trend-bucket:focus-visible .bucket-hit-area {
+.trend-bucket:focus-visible:not(:where([data-mar-quiet-focus])) .bucket-hit-area {
   stroke: var(--mar-text-secondary);
   stroke-dasharray: 3 2;
   vector-effect: non-scaling-stroke;

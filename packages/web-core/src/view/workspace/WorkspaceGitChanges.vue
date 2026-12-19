@@ -1297,7 +1297,7 @@ button.repository-sync-tag:disabled {
 button.repository-sync-tag[aria-busy='true'] {
   cursor: progress;
 }
-button.repository-sync-tag:focus-visible {
+button.repository-sync-tag:focus-visible:not(:where([data-mar-quiet-focus])) {
   outline: 2px solid var(--mar-control-focus);
   outline-offset: -2px;
 }

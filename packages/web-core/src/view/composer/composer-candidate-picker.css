@@ -41,7 +41,8 @@
 }
 
 @media (forced-colors: active) {
-  .mar-composer-candidate-picker [role='option'][aria-selected='true']:not(:focus-visible) {
+  .mar-composer-candidate-picker
+    [role='option'][aria-selected='true']:is(:not(:focus-visible), [data-mar-quiet-focus]) {
     outline: 1px solid Highlight;
     outline-offset: -2px;
   }

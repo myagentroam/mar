@@ -177,7 +177,7 @@ function deleteLabel(node: ConversationFileTreeNode): string {
 }
 
 .file-row:hover,
-.file-row:has(> .file-directory:focus-visible) {
+.file-row:has(> .file-directory:focus-visible:not(:where([data-mar-quiet-focus]))) {
   background: var(--mar-fill-row-hover);
 }
 

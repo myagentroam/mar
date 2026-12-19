@@ -192,7 +192,7 @@ function navigateToEdge(event: KeyboardEvent): void {
   cursor: not-allowed;
 }
 .mar-segmented[data-keyboard-focus] .mar-segmented-option:focus-within,
-.mar-segmented-option:has(:focus-visible) {
+.mar-segmented-option:has(:focus-visible:not(:where([data-mar-quiet-focus]))) {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: -2px;
 }

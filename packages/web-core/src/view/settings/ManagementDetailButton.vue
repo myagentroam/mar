@@ -41,7 +41,7 @@ function open(event: MouseEvent) {
   text-align: start;
   user-select: text;
 }
-.management-detail-button:focus-visible {
+.management-detail-button:focus-visible:not(:where([data-mar-quiet-focus])) {
   outline-offset: 0;
   text-decoration: underline;
 }

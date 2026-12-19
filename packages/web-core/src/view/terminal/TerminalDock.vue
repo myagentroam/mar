@@ -723,7 +723,7 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
   }
 }
 
-.terminal-tab-select:focus-visible {
+.terminal-tab-select:focus-visible:not(:where([data-mar-quiet-focus])) {
   outline: 2px solid var(--mar-control-focus);
   outline-offset: -2px;
 }

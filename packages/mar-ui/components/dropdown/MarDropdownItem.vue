@@ -161,7 +161,9 @@ function activate(event: MouseEvent) {
 }
 .mar-ui-dropdown-item:enabled:is(
     [aria-expanded='true'],
-    :focus-visible:not(.mar-ui-dropdown__popup[data-pointer-driven] *)
+    :focus-visible:not(:where([data-mar-quiet-focus])):not(
+        .mar-ui-dropdown__popup[data-pointer-driven] *
+      )
   ):not([aria-current='true'], [aria-checked='true']) {
   background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
 }

@@ -490,7 +490,7 @@ function activate(name: Name): void {
   cursor: not-allowed;
   opacity: 0.55;
 }
-.mar-tab-scroll:is(:active, :focus-visible):enabled {
+.mar-tab-scroll:is(:active, :focus-visible:not(:where([data-mar-quiet-focus]))):enabled {
   background: var(--mar-ui-fill-row-hover);
   color: var(--mar-ui-text-primary);
 }

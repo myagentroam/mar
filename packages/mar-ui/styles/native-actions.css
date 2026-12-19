@@ -52,7 +52,7 @@
 
 :is(.mar-icon-action, .mar-text-action):is(
     :active,
-    :focus-visible:not(:where([data-mar-pointer-return])),
+    :focus-visible:not(:where([data-mar-pointer-return], [data-mar-quiet-focus])),
     .is-active,
     [aria-expanded='true']:not(:where(.mar-icon-action--panel-toggle))
   ):not(:disabled, .is-disabled, [aria-disabled='true']) {

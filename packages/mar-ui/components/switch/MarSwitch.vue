@@ -115,7 +115,7 @@ async function onChange(event: Event) {
     100% - var(--mar-ui-switch-thumb-size) - var(--mar-ui-switch-thumb-inset)
   );
 }
-.mar-ui-switch > input:focus-visible + .mar-ui-switch__track {
+.mar-ui-switch > input:focus-visible:not(:where([data-mar-quiet-focus])) + .mar-ui-switch__track {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: 2px;
 }

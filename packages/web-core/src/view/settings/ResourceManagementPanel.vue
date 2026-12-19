@@ -1295,7 +1295,7 @@ onBeforeUnmount(() => {
   gap: 4px 6px;
 }
 
-.node-upgrade:enabled:is(:hover, :focus-visible) {
+.node-upgrade:enabled:is(:hover, :focus-visible:not(:where([data-mar-quiet-focus]))) {
   --mar-ui-tag-border-color: var(--mar-ui-color-warning-text);
 }
 

@@ -74,7 +74,7 @@ const emit = defineEmits<{ change: [checked: boolean]; 'update:checked': [checke
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
 }
-.mar-ui-check-tag:focus-visible {
+.mar-ui-check-tag:focus-visible:not(:where([data-mar-quiet-focus])) {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: -2px;
 }

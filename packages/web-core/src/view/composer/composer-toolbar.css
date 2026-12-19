@@ -100,7 +100,9 @@
 
 .mar-composer-toolbar
   .mar-composer-dropdown-trigger
-  > .mar-ui-select__field:has(.mar-ui-select__trigger:focus-visible) {
+  > .mar-ui-select__field:has(
+    .mar-ui-select__trigger:focus-visible:not(:where([data-mar-quiet-focus]))
+  ) {
   outline: 2px solid var(--mar-control-focus);
   outline-offset: -2px;
 }

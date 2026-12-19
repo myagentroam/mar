@@ -1129,7 +1129,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 }
 
 .workspace-group-toggle:hover,
-.workspace-group-toggle:focus-visible {
+.workspace-group-toggle:focus-visible:not(:where([data-mar-quiet-focus])) {
   background: var(--mar-fill-row-hover);
 }
 
@@ -1473,7 +1473,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 }
 
 .node-expand-button:hover,
-.node-expand-button:focus-visible {
+.node-expand-button:focus-visible:not(:where([data-mar-quiet-focus])) {
   color: var(--mar-text-primary);
 }
 

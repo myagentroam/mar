@@ -514,6 +514,8 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
     await bucket.click();
     await expect(trend.locator('.trend-bucket:focus-visible')).toHaveCount(0);
     await expect(bucket).toHaveCSS('outline-style', 'none');
+    await page.keyboard.press('Shift');
+    await expect(bucket.locator('.bucket-hit-area')).toHaveCSS('stroke', 'none');
     await expect(tooltip).toContainText(exact(buckets[0]!.inputTokens));
     await expect(bucket).toHaveAccessibleName(
       new RegExp(

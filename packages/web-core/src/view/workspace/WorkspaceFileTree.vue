@@ -1129,7 +1129,8 @@ defineExpose({ reveal });
   text-underline-offset: 0.15em;
 }
 
-.file-tree-row:focus-visible .tree-segment.is-focused:not(.drop-target) {
+.file-tree-row:focus-visible:not(:where([data-mar-quiet-focus]))
+  .tree-segment.is-focused:not(.drop-target) {
   outline: 1px solid currentColor;
   outline-offset: -1px;
 }
@@ -1161,7 +1162,7 @@ defineExpose({ reveal });
   cursor: pointer;
 }
 @media (forced-colors: active) {
-  .file-tree-row-shell.selected .file-tree-row:not(:focus-visible),
+  .file-tree-row-shell.selected .file-tree-row:is(:not(:focus-visible), [data-mar-quiet-focus]),
   .tree-segment.is-selected:not(.drop-target, .is-upload-drop-target) {
     outline: 1px solid CanvasText;
     outline-offset: -1px;

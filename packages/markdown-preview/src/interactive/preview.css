@@ -122,7 +122,7 @@
   opacity: 0.55;
 }
 
-:where(:focus-visible) {
+:where(:focus-visible:not([data-mar-quiet-focus])) {
   outline: 2px solid var(--mar-control-focus, Highlight);
   outline-offset: 2px;
 }

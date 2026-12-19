@@ -22,7 +22,7 @@ html.console-ui {
 }
 
 /* Suppress native pointer-focus rings without overriding component focus styles. */
-:where(html.console-ui :focus:not(:focus-visible)) {
+:where(html.console-ui :focus:is(:not(:focus-visible), [data-mar-quiet-focus])) {
   outline-style: none;
 }
 
