@@ -8,6 +8,7 @@ import { sendWorkspaceUpload } from './workspace-upload-stream.js';
 import {
   bindNodeDirectPath,
   NODE_STREAM_CHANNEL_LABEL,
+  NODE_STREAM_RTC_PROTOCOL,
   rtcNodeStreamCarrier
 } from '@myagentroam/protocol/node-stream-path';
 import type {
@@ -476,7 +477,10 @@ export function createWorkspaceDirectTransferService(
     try {
       const peer = createPeerConnection();
       // The SDP bootstrap is also the carrier; byte streams do not create their own channels.
-      const streamChannel = peer.createDataChannel(NODE_STREAM_CHANNEL_LABEL, { ordered: true });
+      const streamChannel = peer.createDataChannel(NODE_STREAM_CHANNEL_LABEL, {
+        ordered: true,
+        protocol: NODE_STREAM_RTC_PROTOCOL
+      });
       const transport: TransportSession = {
         request,
         directSessionId,

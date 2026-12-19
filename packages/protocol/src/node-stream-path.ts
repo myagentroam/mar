@@ -4,8 +4,13 @@ import { NodeStreamMux, type NodeStreamHandler, type NodeStreamOpen } from './no
 
 export const NODE_STREAM_CHANNEL_LABEL = 'mar-node-stream';
 
+// The opener offers this via DCEP. Only a matching OPENED enables expanded credit.
+export const NODE_STREAM_RTC_PROTOCOL = 'mar-window-v1';
+const highWater = 512 * 1024;
+
 export type NodeStreamCarrier = {
-  send(bytes: Uint8Array<ArrayBuffer>): Promise<void>;
+  readonly adaptive?: boolean;
+  send(bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal): Promise<void>;
   close(): void;
   onMessage(receive: (bytes: unknown) => void): void;
   onClose(disconnect: () => void): void;
@@ -14,12 +19,51 @@ export type NodeStreamCarrier = {
 /** WebRTC adapter shared by the browser and the Node's RTC implementation. */
 export function rtcNodeStreamCarrier(channel: RTCDataChannel): NodeStreamCarrier {
   channel.binaryType = 'arraybuffer';
-  channel.addEventListener('error', () => channel.close(), { once: true });
+  channel.bufferedAmountLowThreshold = highWater / 4;
+  const waiting = new Set<() => boolean>();
+  let closed = false;
+  const wake = () => {
+    // Submit in arrival order before a new OPEN can overtake a resumed one.
+    for (const resume of waiting) if (!resume()) break;
+  };
+  const stop = () => {
+    closed = true;
+    wake();
+  };
+  const close = () => {
+    stop();
+    channel.close();
+  };
+  channel.addEventListener('bufferedamountlow', wake);
+  channel.addEventListener('close', stop, { once: true });
+  channel.addEventListener('error', close, { once: true });
   return {
-    async send(bytes) {
-      channel.send(bytes);
+    adaptive: channel.protocol === NODE_STREAM_RTC_PROTOCOL,
+    async send(bytes, signal) {
+      signal?.throwIfAborted();
+      if (closed) throw new Error('NODE_STREAM_DISCONNECTED');
+      const fits = () => channel.bufferedAmount + bytes.length <= highWater;
+      if (!waiting.size && fits()) return channel.send(bytes);
+      return new Promise<void>((resolve, reject) => {
+        const resume = () => {
+          if (!closed && !signal?.aborted && !fits()) return false;
+          waiting.delete(resume);
+          signal?.removeEventListener('abort', resume);
+          try {
+            signal?.throwIfAborted();
+            if (closed) throw new Error('NODE_STREAM_DISCONNECTED');
+            channel.send(bytes);
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+          return true;
+        };
+        waiting.add(resume);
+        signal?.addEventListener('abort', resume, { once: true });
+      });
     },
-    close: () => channel.close(),
+    close,
     onMessage: (receive) => channel.addEventListener('message', (event) => receive(event.data)),
     onClose: (disconnect) => channel.addEventListener('close', disconnect, { once: true })
   };
@@ -27,18 +71,19 @@ export function rtcNodeStreamCarrier(channel: RTCDataChannel): NodeStreamCarrier
 
 /** Bind one carrier to the common byte-stream protocol. Handshake and authorization stay outside. */
 export function bindNodeStreamPath(input: {
-  carrier: Pick<NodeStreamCarrier, 'send' | 'close'>;
+  carrier: Pick<NodeStreamCarrier, 'send' | 'close' | 'adaptive'>;
   maxStreams: number;
   accept?(request: NodeStreamOpen, signal: AbortSignal): Promise<NodeStreamHandler | undefined>;
 }) {
   const { carrier, accept } = input;
   const mux = new NodeStreamMux({
     maxStreams: input.maxStreams,
-    send: async (bytes) => {
+    adaptive: carrier.adaptive === true,
+    send: async (bytes, signal) => {
       try {
-        await carrier.send(bytes);
+        await carrier.send(bytes, signal);
       } catch (error) {
-        close();
+        if (!signal?.aborted) close();
         throw error;
       }
     },

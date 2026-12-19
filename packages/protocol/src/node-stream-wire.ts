@@ -49,7 +49,7 @@ const header = z.discriminatedUnion('type', [
       grant: z.string().min(1).max(NODE_STREAM_GRANT_MAX)
     })
     .strict(),
-  z.object({ type: z.literal('OPENED'), streamId }).strict(),
+  z.object({ type: z.literal('OPENED'), streamId, adaptive: z.literal(true).optional() }).strict(),
   z.object({ type: z.literal('DATA'), streamId }).strict(),
   z
     .object({

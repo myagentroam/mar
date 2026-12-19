@@ -6,6 +6,24 @@ import {
 import { NodeStreamRelay } from '../../src/node-stream-relay.js';
 
 describe('Node stream relay', () => {
+  it('rejects a Direct-only expanded window on Relay before forwarding OPENED', async () => {
+    const node = vi.fn<(frame: NodeStreamFrame) => void>();
+    const client = vi.fn<(frame: NodeStreamFrame) => void>();
+    const relay = new NodeStreamRelay(node, { perClient: 1, perNode: 1 });
+    const port = relay.attachClient(client, async () => ({ grant: 'grant' }));
+    port.receive(
+      encodeNodeStreamFrame({ type: 'OPEN', streamId: 1, kind: 'file', grant: 'ticket' })
+    );
+    await vi.waitFor(() => expect(node).toHaveBeenCalledOnce());
+    relay.receiveNode(encodeNodeStreamFrame({ type: 'OPENED', streamId: 1, adaptive: true }));
+    expect(client).toHaveBeenCalledExactlyOnceWith({
+      type: 'RESET',
+      streamId: 1,
+      code: 'NODE_STREAM_STATE_INVALID'
+    });
+    relay.close();
+  });
+
   it('forwards the final FIN before the authorization owner can observe it as revocation', async () => {
     const node = vi.fn<(frame: NodeStreamFrame) => void>();
     const client = vi.fn<(frame: NodeStreamFrame) => void>();

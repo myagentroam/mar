@@ -131,7 +131,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
       { offset: bytes.length - 19, length: 19 }
     ];
     const actual = await page.evaluate(
-      async ({ modulePath, nodeId, generation, size, revision, ranges, uploadId }) => {
+      async ({ modulePath, wirePath, nodeId, generation, size, revision, ranges, uploadId }) => {
         const host = window as unknown as Window & {
           sendDirect(message: DirectBrowserMessage): Promise<void>;
           receiveDirect(message: DirectServerMessage): void;
@@ -141,6 +141,10 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
           modulePath
         )) as typeof BrowserFiles;
         const channels: string[] = [];
+        const { decodeNodeStreamFrame } = (await import(
+          wirePath
+        )) as typeof import('../../packages/protocol/src/node-stream-wire.js');
+        let adaptive = false;
         const service = createWorkspaceDirectTransferService({
           probeTimeoutMs: 8_000,
           createPeerConnection() {
@@ -148,7 +152,14 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
             const create = peer.createDataChannel.bind(peer);
             peer.createDataChannel = (label, init) => {
               channels.push(label);
-              return create(label, init);
+              const channel = create(label, init);
+              channel.addEventListener('message', ({ data }) => {
+                if (!adaptive) {
+                  const frame = decodeNodeStreamFrame(data);
+                  adaptive = frame.type === 'OPENED' && frame.adaptive === true;
+                }
+              });
+              return channel;
             };
             return peer;
           },
@@ -234,14 +245,23 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
             () => null,
             (error: Error) => error.message
           );
-          return { channels, firstRead, output, afterRevocation, newOpenError };
+          return { channels, adaptive, firstRead, output, afterRevocation, newOpenError };
         } finally {
           service.close();
         }
       },
-      { modulePath, nodeId, generation, ...metadata, ranges, uploadId }
+      {
+        modulePath,
+        wirePath: '/packages/protocol/src/node-stream-wire.ts',
+        nodeId,
+        generation,
+        ...metadata,
+        ranges,
+        uploadId
+      }
     );
     expect(actual.channels).toEqual(['mar-node-stream']);
+    expect(actual.adaptive).toBe(true);
     expect(perFileControl).toEqual([]);
     expect(actual.firstRead.checksum).toEqual(actual.output[1]?.checksum);
     expect(actual.afterRevocation.checksum).toEqual(actual.output[0]?.checksum);

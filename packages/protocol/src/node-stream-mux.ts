@@ -1,3 +1,4 @@
+import { StreamBudget } from './node-stream-flow.js';
 import { NodeStream } from './node-stream.js';
 import {
   decodeNodeStreamFrame,
@@ -10,13 +11,15 @@ export type NodeStreamHandler = (stream: NodeStream, signal: AbortSignal) => Pro
 type Entry = {
   stream: NodeStream;
   pending?: PromiseWithResolvers<NodeStream>;
-  scope?: AbortController;
+  opening?: Promise<void>;
+  scope: AbortController;
   accepting?: boolean;
 };
 
 type Options = {
-  send(bytes: Uint8Array<ArrayBuffer>): Promise<void>;
+  send(bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal): Promise<void>;
   maxStreams: number;
+  adaptive?: boolean;
   /** Authorize only. The returned handler starts after the stream is accepted. */
   accept?(request: NodeStreamOpen, signal: AbortSignal): Promise<NodeStreamHandler | undefined>;
 };
@@ -24,6 +27,8 @@ type Options = {
 /** Owns the substreams on one admitted carrier; the path adapter owns the carrier itself. */
 export class NodeStreamMux {
   readonly #entries = new Map<number, Entry>();
+  readonly #outgoing = new StreamBudget();
+  readonly #incoming = new StreamBudget();
   #lastStreamId = 0;
   #failure?: Error;
 
@@ -45,9 +50,11 @@ export class NodeStreamMux {
     const opened = (entry.pending = Promise.withResolvers<NodeStream>());
     const abort = () => entry.stream.close();
     signal?.addEventListener('abort', abort, { once: true });
-    void this.#send({ type: 'OPEN', streamId: id, kind: request.kind, grant: request.grant }).catch(
-      () => entry.stream.fail(new Error('NODE_STREAM_DISCONNECTED'))
+    entry.opening = this.#send(
+      { type: 'OPEN', streamId: id, kind: request.kind, grant: request.grant },
+      entry.scope.signal
     );
+    void entry.opening.catch(() => entry.stream.fail(new Error('NODE_STREAM_DISCONNECTED')));
     try {
       return await opened.promise;
     } finally {
@@ -71,7 +78,6 @@ export class NodeStreamMux {
         }).catch(() => {});
       } else {
         const entry = this.#create(frame.streamId);
-        entry.scope = new AbortController();
         void this.#accept(frame, entry, entry.scope.signal, accept);
       }
       return;
@@ -81,8 +87,13 @@ export class NodeStreamMux {
     const entry = this.#entries.get(frame.streamId);
     if (entry === undefined) return; // A reset can cross frames already in flight.
     if (frame.type === 'OPENED' && entry.pending !== undefined) {
+      if (frame.adaptive) {
+        if (!this.options.adaptive) return entry.stream.reset('NODE_STREAM_STATE_INVALID');
+        entry.stream.enableAdaptiveWindow(this.#outgoing, this.#incoming);
+      }
       entry.pending.resolve(entry.stream);
       delete entry.pending;
+      delete entry.opening;
     } else if (frame.type === 'RESET') {
       entry.stream.receive(frame);
     } else if (frame.type === 'OPENED' || entry.pending !== undefined || entry.accepting) {
@@ -99,15 +110,22 @@ export class NodeStreamMux {
   }
 
   #create(id: number): Entry {
+    const scope = new AbortController();
     const entry: Entry = {
+      scope,
       stream: new NodeStream(
         id,
-        (frame) => this.#send(frame),
+        (frame, signal = scope.signal) => {
+          if (frame.type !== 'RESET') return this.#send(frame, signal);
+          // An aborted OPEN still waiting for RTC capacity never reached the peer.
+          // Only reset a submitted stream, or the peer would see an unknown ID.
+          return entry.opening ? entry.opening.then(() => this.#send(frame)) : this.#send(frame);
+        },
         (error) => {
           this.#entries.delete(id);
           if (error !== undefined) {
             entry.pending?.reject(error);
-            entry.scope?.abort(error);
+            scope.abort(error);
           }
         }
       )
@@ -116,9 +134,9 @@ export class NodeStreamMux {
     return entry;
   }
 
-  async #send(frame: NodeStreamFrame): Promise<void> {
+  async #send(frame: NodeStreamFrame, signal?: AbortSignal): Promise<void> {
     if (this.#failure !== undefined) throw this.#failure;
-    await this.options.send(encodeNodeStreamFrame(frame));
+    await this.options.send(encodeNodeStreamFrame(frame), signal);
   }
 
   async #accept(
@@ -136,7 +154,15 @@ export class NodeStreamMux {
         return;
       }
       entry.accepting = false;
-      await this.#send({ type: 'OPENED', streamId: frame.streamId });
+      if (this.options.adaptive) entry.stream.enableAdaptiveWindow(this.#outgoing, this.#incoming);
+      await this.#send(
+        {
+          type: 'OPENED',
+          streamId: frame.streamId,
+          ...(this.options.adaptive ? { adaptive: true as const } : {})
+        },
+        signal
+      );
       if (!signal.aborted) await handler(entry.stream, signal);
     } catch {
       if (!signal.aborted) entry.stream.reset('NODE_STREAM_HANDLER_FAILED');

@@ -190,7 +190,7 @@ function recordFlow(
 ): boolean {
   if (frame.type === 'RESET') return true;
   if (frame.type === 'OPENED') {
-    if (fromClient || route.opened) return false;
+    if (fromClient || route.opened || frame.adaptive) return false;
     route.opened = true;
     return true;
   }

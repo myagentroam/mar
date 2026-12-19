@@ -53,6 +53,7 @@ function stubPreviewStorage(
 }
 
 class FakeDataChannel extends EventTarget {
+  bufferedAmount = 0;
   readyState = 'open' as RTCDataChannelState;
   binaryType: BinaryType = 'arraybuffer';
   ordered = true;
