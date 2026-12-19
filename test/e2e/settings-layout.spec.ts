@@ -198,20 +198,30 @@ test('Browser link destinations keep their labels and save independently on mobi
 });
 
 const sections = [
-  { id: 'appearance', selector: '.full', title: 'h2' },
-  { id: 'account', selector: '.full', title: 'h2' },
-  { id: 'api-keys', selector: '.user-api-keys', title: 'h2' },
-  { id: 'usage', selector: '.usage-content', title: 'h2' },
-  { id: 'memory', selector: '.memory-settings', title: 'h1' },
-  { id: 'custom-themes', selector: '.theme-settings', title: 'h2' },
-  { id: 'notifications', selector: '.notification-settings', title: 'h1' },
-  { id: 'quick-prompts', selector: '.quick-prompts-content', title: 'h2' },
-  { id: 'personal-instructions', selector: '.personal-instructions', title: 'h2' },
-  { id: 'browser', selector: '.browser-settings', title: 'h1' },
-  { id: 'git', selector: '.personal-git-settings', title: 'h2' },
-  { id: 'registration', selector: '.full', title: 'h2' },
-  { id: 'shortcuts', selector: '.full', title: 'h2' },
-  { id: 'about', selector: '.about-settings', title: '.system-brand' }
+  { id: 'appearance', body: '.appearance-options', selector: '.full', title: 'h2' },
+  { id: 'account', body: '.admin-sessions', selector: '.full', title: 'h2' },
+  { id: 'api-keys', body: 'ul', selector: '.user-api-keys', title: 'h2' },
+  { id: 'usage', body: '.overview', selector: '.usage-content', title: 'h2' },
+  { id: 'memory', body: '.memory-preference', selector: '.memory-settings', title: 'h1' },
+  { id: 'custom-themes', body: '.theme-options', selector: '.theme-settings', title: 'h2' },
+  {
+    id: 'notifications',
+    body: '.notification-preference',
+    selector: '.notification-settings',
+    title: 'h1'
+  },
+  { id: 'quick-prompts', body: 'ul', selector: '.quick-prompts-content', title: 'h2' },
+  {
+    id: 'personal-instructions',
+    body: '.instruction-scopes',
+    selector: '.personal-instructions',
+    title: 'h2'
+  },
+  { id: 'browser', body: ':scope > section', selector: '.browser-settings', title: 'h1' },
+  { id: 'git', body: 'ul', selector: '.personal-git-settings', title: 'h2' },
+  { id: 'registration', body: '.registration-action', selector: '.full', title: 'h2' },
+  { id: 'shortcuts', body: '.shortcut-group', selector: '.full', title: 'h2' },
+  { id: 'about', body: '.system-brand', selector: '.about-settings', title: 'h2' }
 ] as const;
 
 for (const theme of ['daylight', 'dark']) {
@@ -221,7 +231,7 @@ for (const theme of ['daylight', 'dark']) {
     { width: 390, locale: 'zh-CN' },
     { width: 320, locale: 'en-US' }
   ]) {
-    test(`Personal settings share full-width geometry in ${theme} at ${width}px`, async ({
+    test(`Personal settings share full-width headings and responsive body widths in ${theme} at ${width}px`, async ({
       page
     }) => {
       test.setTimeout(90_000);
@@ -246,12 +256,28 @@ for (const theme of ['daylight', 'dark']) {
           const panel = content.locator(section.selector).first();
           const title = panel.locator(section.title).first();
           await expect(title).toBeVisible();
-          const inset = await page.evaluate(() =>
-            Math.round(
-              parseFloat(getComputedStyle(document.documentElement).fontSize) *
-                (innerWidth < 768 ? 0.75 : 1)
-            )
-          );
+          const inset = width < 768 ? 12 : 16;
+          const divider = panel.locator('.mar-settings-heading');
+          await expect(divider).toHaveCSS('border-bottom-width', '1px');
+          const body = panel.locator(section.body).first();
+          await expect(body).toBeVisible();
+          const wide = ['usage', 'custom-themes', 'personal-instructions'].includes(section.id);
+          const outerBox = (await content.boundingBox())!;
+          const headerBox = (await divider.boundingBox())!;
+          if (width >= 768) expect(headerBox.height).toBe(48);
+          expect(headerBox.x).toBeCloseTo(outerBox.x, 0);
+          expect(headerBox.width).toBeCloseTo(outerBox.width, 0);
+          const bodyBox = (await body.boundingBox())!;
+          expect(bodyBox.x).toBeCloseTo(outerBox.x + inset, 0);
+          const available = outerBox.width - 2 * inset;
+          expect(bodyBox.width).toBeCloseTo(wide ? available : Math.min(780, available), 0);
+          expect(bodyBox.y).toBeGreaterThan(headerBox.y + headerBox.height);
+          if (section.id === 'registration') {
+            const token = panel.locator('.registration-token');
+            await expect(token).toBeVisible();
+            expect((await token.boundingBox())!.width).toBeCloseTo(bodyBox.width, 0);
+            expect(await token.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+          }
           await expect
             .poll(async () => {
               const outer = (await content.boundingBox())!;
@@ -305,10 +331,7 @@ for (const theme of ['daylight', 'dark']) {
             const text = (await label.boundingBox())!;
             const mobileGap = input.y - (text.y + text.height);
             if (width > 767) {
-              const rootFontSize = await page.evaluate(() =>
-                parseFloat(getComputedStyle(document.documentElement).fontSize)
-              );
-              expect(bounds.width).toBeLessThanOrEqual(rootFontSize * 36);
+              expect(bounds.width).toBeCloseTo(780, 0);
               expect(input.width).toBeLessThan(320);
               expect(Math.abs(bounds.x + bounds.width - input.x - input.width)).toBeLessThan(2);
             } else {
@@ -346,7 +369,14 @@ for (const theme of ['daylight', 'dark']) {
             await expect(add).toHaveClass(/mar-ui-button--primary/u);
             const left = (await refresh.boundingBox())!;
             const right = (await add.boundingBox())!;
-            expect(left.x).toBeCloseTo((await title.boundingBox())!.x, 0);
+            const label = (await title.boundingBox())!;
+            if (width > 767) {
+              expect(left.y + left.height / 2).toBeCloseTo(label.y + label.height / 2, 0);
+              expect(right.x + right.width).toBeCloseTo(headerBox.x + headerBox.width - inset, 0);
+            } else if (left.y >= label.y + label.height) {
+              expect(left.x).toBeCloseTo(label.x, 0);
+            }
+            expect(left.y + left.height).toBeLessThan(headerBox.y + headerBox.height);
             expect(left.y).toBeCloseTo(right.y, 0);
             expect(right.x - left.x - left.width).toBeCloseTo(8, 0);
             await expect(panel.getByRole('listitem').first()).toBeVisible();
@@ -478,8 +508,8 @@ test('Settings navigation and theme editor respond to the available content widt
     const style = getComputedStyle(element);
     return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   });
-  // Desktop rem scaling produces fractional widths: both sides of the breakpoint must be covered.
-  await page.setViewportSize({ width: Math.floor(1000 - containerWidth + 760), height: 900 });
+  // Start just below the inclusive 760px two-column breakpoint.
+  await page.setViewportSize({ width: Math.floor(1000 - containerWidth + 759), height: 900 });
   await expect
     .poll(async () => {
       const left = (await editor.boundingBox())!;

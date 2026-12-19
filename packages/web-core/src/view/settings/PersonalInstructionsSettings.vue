@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './settings-layout.css';
 import '../session/runner-brand-icon.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
@@ -239,11 +240,13 @@ async function clear(): Promise<void> {
 <template>
   <section
     v-mar-loading:page="loading && !retrying"
-    class="personal-instructions settings-panel"
+    class="personal-instructions settings-panel mar-settings-page mar-settings-wide"
     :aria-busy="loading"
   >
     <header>
-      <h2 class="mar-settings-page-title">{{ translate('personalInstructions.title') }}</h2>
+      <div class="mar-settings-heading">
+        <h2 class="mar-settings-page-title">{{ translate('personalInstructions.title') }}</h2>
+      </div>
       <p class="mar-settings-page-summary">{{ translate('personalInstructions.scopeHelp') }}</p>
     </header>
     <div

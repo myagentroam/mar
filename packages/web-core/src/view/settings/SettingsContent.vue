@@ -249,8 +249,12 @@ async function confirmLogout(): Promise<void> {
     <MemorySettings v-if="section === 'memory'" :request="request" />
     <UsageStatisticsSettings v-if="section === 'usage'" :request="request" />
     <PersonalGitSettings v-else-if="section === 'git'" :request="request" />
-    <section v-if="section === 'account'" class="full settings-panel">
-      <h2>{{ translate('generated.settingsContent.accountSecurity') }}</h2>
+    <section v-if="section === 'account'" class="full settings-panel mar-settings-page">
+      <header class="mar-settings-heading">
+        <h2 class="mar-settings-page-title">
+          {{ translate('generated.settingsContent.accountSecurity') }}
+        </h2>
+      </header>
       <p class="account-summary">
         {{ translate('generated.settingsContent.currentAccountAdminUpTo5Devices') }}
       </p>
@@ -391,8 +395,12 @@ async function confirmLogout(): Promise<void> {
         >
       </MarDialog>
     </section>
-    <section v-else-if="section === 'registration'" class="full settings-panel">
-      <h2>{{ translate('generated.settingsContent.nodeRegistration') }}</h2>
+    <section v-else-if="section === 'registration'" class="full settings-panel mar-settings-page">
+      <header class="mar-settings-heading">
+        <h2 class="mar-settings-page-title">
+          {{ translate('generated.settingsContent.nodeRegistration') }}
+        </h2>
+      </header>
       <p class="registration-summary">
         {{ translate('generated.settingsContent.createAOneTimeTokenThenComplete') }}
       </p>
@@ -422,8 +430,10 @@ async function confirmLogout(): Promise<void> {
       </p>
     </section>
     <ThemeSettings v-else-if="section === 'custom-themes'" class="full" />
-    <section v-else-if="section === 'appearance'" class="full settings-panel">
-      <h2>{{ t('settings.appearance') }}</h2>
+    <section v-else-if="section === 'appearance'" class="full settings-panel mar-settings-page">
+      <header class="mar-settings-heading">
+        <h2 class="mar-settings-page-title">{{ t('settings.appearance') }}</h2>
+      </header>
       <p class="account-summary">{{ t('settings.appearanceSummary') }}</p>
       <div class="appearance-options">
         <div class="mar-settings-option-row">
@@ -502,13 +512,15 @@ async function confirmLogout(): Promise<void> {
     </section>
     <section
       v-else-if="section === 'notifications'"
-      class="notification-settings mar-settings-grouped-page"
+      class="notification-settings mar-settings-page mar-settings-grouped-page"
       :aria-labelledby="notificationTitleId"
     >
       <header>
-        <h1 :id="notificationTitleId" class="mar-settings-page-title">
-          {{ t('workbenchNotificationCenter.preferences.title') }}
-        </h1>
+        <div class="mar-settings-heading">
+          <h1 :id="notificationTitleId" class="mar-settings-page-title">
+            {{ t('workbenchNotificationCenter.preferences.title') }}
+          </h1>
+        </div>
         <p class="mar-settings-page-summary">
           {{ t('workbenchNotificationCenter.preferences.summary') }}
         </p>
@@ -530,8 +542,12 @@ async function confirmLogout(): Promise<void> {
       class="full"
       :request="request"
     />
-    <section v-else-if="section === 'shortcuts'" class="full settings-panel">
-      <h2>{{ translate('generated.settingsContent.keyboardShortcuts') }}</h2>
+    <section v-else-if="section === 'shortcuts'" class="full settings-panel mar-settings-page">
+      <header class="mar-settings-heading">
+        <h2 class="mar-settings-page-title">
+          {{ translate('generated.settingsContent.keyboardShortcuts') }}
+        </h2>
+      </header>
       <p class="account-summary">
         {{ translate('generated.settingsContent.theFollowingShortcutsAreAvailableInThe') }}
       </p>
@@ -798,7 +814,13 @@ async function confirmLogout(): Promise<void> {
         </dl>
       </section>
     </section>
-    <section v-else-if="section === 'about'" class="about-settings full settings-panel">
+    <section
+      v-else-if="section === 'about'"
+      class="about-settings full settings-panel mar-settings-page"
+    >
+      <header class="mar-settings-heading">
+        <h2 class="mar-settings-page-title">{{ t('settings.about') }}</h2>
+      </header>
       <div class="system-brand" :aria-label="t('settings.about')">
         <img :src="logoIcon" alt="" />
         <div>
@@ -888,6 +910,7 @@ async function confirmLogout(): Promise<void> {
   background: var(--mar-bg-panel);
 }
 .system-brand {
+  margin-top: 12px;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -971,7 +994,6 @@ async function confirmLogout(): Promise<void> {
 }
 
 .registration-token {
-  width: min(100%, 520px);
   margin: 0.65rem 0 0;
 }
 
@@ -994,7 +1016,6 @@ async function confirmLogout(): Promise<void> {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  padding: var(--mar-settings-page-padding);
 }
 
 .settings-content.page-settings-content {
@@ -1042,7 +1063,6 @@ async function confirmLogout(): Promise<void> {
 }
 
 .appearance-options {
-  max-width: 34rem;
   margin-top: 0.5rem;
 }
 

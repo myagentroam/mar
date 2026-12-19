@@ -164,7 +164,7 @@ for (const width of [1280, 390]) {
     const signOut = area.getByRole('button', { name: 'Sign out', exact: true });
     await signOut.click();
     const confirm = page.getByRole('dialog');
-    await confirm.getByRole('button', { name: 'OK' }).click();
+    await confirm.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(signOut).toHaveAttribute('aria-busy', 'true');
     await expect(page.locator('.account-actions button[aria-busy="true"]')).toHaveCount(0);
     await capture(page, info, 'account-signing-out');

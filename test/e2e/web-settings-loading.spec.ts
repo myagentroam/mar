@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { selectMobileMode } from './support/mobile-mode.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 // Mock APIs hold initial reads so short pages cannot hide loading geometry regressions.
@@ -77,9 +78,9 @@ for (const viewport of [
           return json(route, entry.response);
         });
         await page.goto(entry.url);
-        if (viewport.width < 768)
-          await page.getByRole('button', { name: entry.navigation, exact: true }).click();
+        if (viewport.width < 768) await selectMobileMode(page, entry.navigation);
         await page.getByRole('button', { name: entry.label, exact: true }).click();
+        const controlSize = viewport.width < 768 ? '13px' : '12px';
         const panel = page.locator(entry.selector);
         const mask = panel.locator(':scope > .mar-ui-loading');
         const progress = panel.getByRole('progressbar', { name: 'Loading' });
@@ -144,7 +145,10 @@ for (const viewport of [
             Math.abs(spinnerBox!.y + spinnerBox!.height / 2 - (available.y + available.height / 2))
           ).toBeLessThanOrEqual(2);
         }
-        const navigationButton = page.getByRole('button', { name: entry.navigation, exact: true });
+        const navigationButton =
+          viewport.width < 768
+            ? page.getByTestId('workbench-brand').getByRole('button')
+            : page.getByRole('button', { name: entry.navigation, exact: true });
         await expect
           .poll(() =>
             navigationButton.evaluate((element) => {
@@ -176,19 +180,21 @@ for (const viewport of [
           await expect(empty).toBeVisible();
           expect(heading.x).toBeGreaterThan((await panel.boundingBox())!.x);
           expect(summary.x).toBeCloseTo(heading.x);
-          expect(refresh.x).toBeCloseTo(heading.x);
-          expect(create.y).toBeGreaterThan(summary.y + summary.height);
+          if (viewport.width > 767) {
+            expect(refresh.x).toBeGreaterThan(heading.x + heading.width);
+            expect(refresh.y + refresh.height / 2).toBeCloseTo(heading.y + heading.height / 2, 0);
+          }
+          expect(summary.y).toBeGreaterThan(create.y + create.height);
           expect((await empty.boundingBox())!.y).toBeGreaterThan(create.y + create.height);
           expect(refresh.y).toBeCloseTo(create.y);
           expect(create.x - refresh.x - refresh.width).toBeCloseTo(8);
         }
         if (entry.name === 'environment secrets') {
-          const filterSize = '12px';
           const filter = panel.getByPlaceholder('Search names', { exact: true });
-          await expect(filter).toHaveCSS('font-size', filterSize);
+          await expect(filter).toHaveCSS('font-size', controlSize);
           expect(
             await filter.evaluate((element) => getComputedStyle(element, '::placeholder').fontSize)
-          ).toBe(filterSize);
+          ).toBe(controlSize);
         }
         await expect(panel).toBeVisible();
         const navigation = await navigationButton.boundingBox();
@@ -198,10 +204,10 @@ for (const viewport of [
         await expect(dialog).toBeVisible();
         if (entry.name === 'environment secrets') {
           const value = dialog.getByPlaceholder('Enter a secret value', { exact: true });
-          await expect(value).toHaveCSS('font-size', '12px');
+          await expect(value).toHaveCSS('font-size', controlSize);
           expect(
             await value.evaluate((element) => getComputedStyle(element, '::placeholder').fontSize)
-          ).toBe('12px');
+          ).toBe(controlSize);
         }
         await expect
           .poll(() =>

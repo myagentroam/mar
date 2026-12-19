@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './settings-layout.css';
 import { MarDatePicker } from '@myagentroam/mar-ui/date-picker';
 import { MarRadioButton, MarRadioGroup } from '@myagentroam/mar-ui/radio';
 import { MarTag, type TagProps } from '@myagentroam/mar-ui/tag';
@@ -345,24 +346,26 @@ onUnmounted(() => {
     class="usage settings-panel"
     data-testid="usage-statistics"
   >
-    <div class="usage-content">
+    <div class="usage-content mar-settings-page mar-settings-wide">
       <header>
-        <h2 class="mar-settings-page-title">{{ t('usageStatistics.title') }}</h2>
-        <div class="refresh-actions">
-          <span class="metadata" role="status">
-            {{ state.refreshFailed ? t('usageStatistics.refreshDelayed') : '' }}
-          </span>
-          <MarButton
-            v-tooltip="t('usageStatistics.refresh')"
-            class="mar-icon-action"
-            text
-            circle
-            :icon="marIcon('refresh')"
-            :loading="state.loading && readAction === 'refresh'"
-            :disabled="state.loading"
-            :aria-label="t('usageStatistics.refresh')"
-            @click="refresh()"
-          />
+        <div class="mar-settings-heading">
+          <h2 class="mar-settings-page-title">{{ t('usageStatistics.title') }}</h2>
+          <div class="refresh-actions">
+            <span class="metadata" role="status">
+              {{ state.refreshFailed ? t('usageStatistics.refreshDelayed') : '' }}
+            </span>
+            <MarButton
+              v-tooltip="t('usageStatistics.refresh')"
+              class="mar-icon-action"
+              text
+              circle
+              :icon="marIcon('refresh')"
+              :loading="state.loading && readAction === 'refresh'"
+              :disabled="state.loading"
+              :aria-label="t('usageStatistics.refresh')"
+              @click="refresh()"
+            />
+          </div>
         </div>
         <p class="mar-settings-page-summary">{{ t('usageStatistics.accountScope') }}</p>
       </header>
@@ -857,22 +860,13 @@ onUnmounted(() => {
 }
 .usage-content {
   container: usage / inline-size;
-  padding: var(--mar-settings-page-padding, 0.875rem 1rem);
 }
-header,
 .section-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
-}
-header {
-  row-gap: 0;
-}
-header .mar-settings-page-summary {
-  flex-basis: 100%;
-  margin-top: 0;
 }
 h3,
 h4 {

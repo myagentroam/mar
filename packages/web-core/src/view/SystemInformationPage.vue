@@ -100,7 +100,7 @@ function msg(key: string): string {
   background: var(--mar-bg-panel);
 }
 .system-information__panel {
-  max-width: 780px;
+  max-inline-size: var(--mar-page-content-max-width);
   padding-top: 12px;
 }
 .system-brand {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './settings-layout.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
 import { MarTag } from '@myagentroam/mar-ui/tag';
@@ -239,22 +240,25 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
 </script>
 
 <template>
-  <section class="theme-settings">
-    <h2 class="mar-settings-page-title">{{ t('customThemes.title') }}</h2>
-    <p class="mar-settings-page-summary">{{ t('customThemes.summary') }}</p>
-    <div class="actions">
-      <MarButton icon="upload" @click="fileInput?.click()">{{
-        t('customThemes.import')
-      }}</MarButton>
-      <input
-        ref="fileInput"
-        class="file-input"
-        type="file"
-        accept=".json,application/json"
-        :aria-label="t('customThemes.import')"
-        @change="importFile"
-      />
-    </div>
+  <section class="theme-settings mar-settings-page mar-settings-wide">
+    <header>
+      <div class="mar-settings-heading">
+        <h2 class="mar-settings-page-title">{{ t('customThemes.title') }}</h2>
+
+        <MarButton icon="upload" @click="fileInput?.click()">{{
+          t('customThemes.import')
+        }}</MarButton>
+        <input
+          ref="fileInput"
+          class="file-input"
+          type="file"
+          accept=".json,application/json"
+          :aria-label="t('customThemes.import')"
+          @change="importFile"
+        />
+      </div>
+      <p class="mar-settings-page-summary">{{ t('customThemes.summary') }}</p>
+    </header>
     <ul class="theme-options" :aria-label="t('customThemes.title')">
       <li
         v-for="item in themeOptions"
@@ -424,7 +428,6 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
 
 <style scoped>
 .theme-settings {
-  padding: var(--mar-settings-page-padding, 0.875rem 1rem);
   min-width: 0;
   container-type: inline-size;
   overflow: auto;
@@ -457,8 +460,8 @@ h3 {
 .actions {
   margin-bottom: 12px;
 }
-.theme-settings > .actions {
-  margin-top: 12px;
+.theme-settings > header {
+  margin-bottom: 12px;
 }
 .actions :deep(.mar-ui-button + .mar-ui-button) {
   margin-inline-start: 0;

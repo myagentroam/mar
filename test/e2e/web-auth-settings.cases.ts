@@ -1513,12 +1513,26 @@ test('Organization administrators see their node overview without deployment dia
     requests.push(route.request().url());
     return json(route, {});
   });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/console?view=management&management=system');
   await expect(page.locator('.system-information__legacy-status')).toBeVisible();
+  const panel = page.locator('.system-information__panel:visible');
+  const tabs = page.locator('.system-information').getByRole('tablist');
+  await expect(panel).toHaveCSS('width', '780px');
+  const tabBounds = (await tabs.boundingBox())!;
+  expect(tabBounds.width).toBeGreaterThan(780);
+  expect((await panel.boundingBox())!.x).toBeCloseTo(tabBounds.x, 0);
   await page.getByRole('tab', { name: '版本与授权' }).click();
+  await expect(panel).toHaveCSS('width', '780px');
+  expect((await panel.boundingBox())!.x).toBeCloseTo(tabBounds.x, 0);
   await expect(page.locator('.license-management')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 800 });
+  const narrowTabs = (await tabs.boundingBox())!;
+  expect(narrowTabs.width).toBeLessThanOrEqual(390);
+  expect((await panel.boundingBox())!.width).toBeCloseTo(narrowTabs.width, 0);
   await page.getByRole('tab', { name: '运行状态' }).click();
   await expect(page.locator('.system-status')).toHaveCount(0);
+  expect((await panel.boundingBox())!.width).toBeCloseTo(narrowTabs.width, 0);
   expect(requests).toEqual([]);
 });
 

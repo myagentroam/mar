@@ -115,8 +115,11 @@ async function send() {
 }
 </script>
 <template>
-  <section class="full mar-settings-grouped-page memory-settings" :aria-labelledby="titleId">
-    <header>
+  <section
+    class="full mar-settings-page mar-settings-grouped-page memory-settings"
+    :aria-labelledby="titleId"
+  >
+    <header class="mar-settings-heading">
       <h1 :id="titleId" class="mar-settings-page-title">{{ t('memory.title') }}</h1>
     </header>
     <div v-if="data" class="memory-preference">
@@ -195,7 +198,6 @@ async function send() {
 </template>
 <style scoped>
 .memory-settings {
-  grid-template-columns: minmax(0, 46rem);
   align-content: start;
 }
 .memory-details {

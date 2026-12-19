@@ -250,7 +250,7 @@ onBeforeUnmount(() => {
         ]"
         new-password=""
         password-validation-error=""
-        :registration-token="undefined"
+        :registration-token="'R'.repeat(43)"
         :registration-loading="false"
         :loading="false"
         :change-password="async () => true"

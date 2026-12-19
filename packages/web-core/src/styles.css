@@ -8,6 +8,7 @@
 
 :root,
 .mar-theme-preview {
+  --mar-page-content-max-width: 780px;
   --mar-conversation-column-max: 900px;
   --mar-conversation-gutter: clamp(0.8rem, 4%, 2.5rem);
   font-family: var(--mar-font-sans);

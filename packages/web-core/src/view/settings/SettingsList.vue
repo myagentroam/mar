@@ -18,30 +18,33 @@ const emit = defineEmits<{ refresh: []; create: [] }>();
 </script>
 
 <template>
-  <div class="mar-settings-list">
+  <div class="mar-settings-list mar-settings-page">
     <header>
-      <h2 class="mar-settings-page-title">{{ title }}</h2>
+      <div class="mar-settings-heading">
+        <h2 class="mar-settings-page-title">{{ title }}</h2>
+
+        <div class="mar-settings-list-toolbar mar-settings-actions">
+          <MarButton
+            :icon="marIcon('refresh')"
+            :disabled="disabled"
+            :loading="refreshing"
+            @click="emit('refresh')"
+          >
+            {{ translate('settings.refresh') }}
+          </MarButton>
+          <MarButton
+            type="primary"
+            :icon="marIcon('plus')"
+            :disabled="disabled"
+            @click="emit('create')"
+          >
+            {{ createLabel }}
+          </MarButton>
+        </div>
+      </div>
       <p class="mar-settings-page-summary">{{ summary }}</p>
     </header>
-    <div class="mar-settings-list-toolbar mar-settings-actions">
-      <MarButton
-        :icon="marIcon('refresh')"
-        :disabled="disabled"
-        :loading="refreshing"
-        @click="emit('refresh')"
-      >
-        {{ translate('settings.refresh') }}
-      </MarButton>
-      <MarButton
-        type="primary"
-        :icon="marIcon('plus')"
-        :disabled="disabled"
-        @click="emit('create')"
-      >
-        {{ createLabel }}
-      </MarButton>
-      <div v-if="$slots.tools" class="mar-settings-list-tools"><slot name="tools" /></div>
-    </div>
+    <div v-if="$slots.tools" class="mar-settings-list-tools"><slot name="tools" /></div>
     <slot name="status" />
     <ul v-if="count" :aria-label="title" role="list">
       <slot />
@@ -51,15 +54,12 @@ const emit = defineEmits<{ refresh: []; create: [] }>();
 </template>
 
 <style scoped>
-.mar-settings-list {
-  min-inline-size: 0;
-  padding: var(--mar-settings-page-padding, 0.875rem 1rem);
-}
-.mar-settings-list-toolbar {
-  margin-block: 12px;
+.mar-settings-list > header {
+  margin-bottom: 12px;
 }
 .mar-settings-list-tools {
-  margin-inline-start: auto;
+  text-align: end;
+  margin-bottom: 8px;
 }
 ul {
   list-style: none;

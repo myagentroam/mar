@@ -1,5 +1,4 @@
 .settings-content {
-  --mar-settings-page-padding: 0.875rem 1rem;
   inline-size: 100%;
   min-inline-size: 0;
   box-sizing: border-box;
@@ -7,14 +6,44 @@
   background: var(--mar-bg-panel);
 }
 
+/* Keep the page and its loading surface full width. Only body blocks are bounded. */
+.mar-settings-page {
+  --settings-inset: 16px;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: 0 var(--settings-inset) 12px;
+}
+
+.mar-settings-page:not(.mar-settings-wide) > :not(header),
+.mar-settings-page:not(.mar-settings-wide) > header > .mar-settings-page-summary {
+  max-inline-size: var(--mar-page-content-max-width);
+}
+
+.mar-settings-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline: calc(-1 * var(--settings-inset));
+  box-sizing: border-box;
+  min-block-size: 48px;
+  padding: 7px var(--settings-inset);
+  border-block-end: 1px solid var(--mar-border-subtle);
+}
+
+.mar-settings-page > header > .mar-settings-page-summary,
+.settings-content .mar-settings-page > header + p {
+  margin-top: 12px;
+}
+
 .mar-settings-grouped-page {
   display: grid;
   gap: 12px;
-  padding: var(--mar-settings-page-padding);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .mar-settings-grouped-page > section {
-  max-inline-size: 34rem;
   min-inline-size: 0;
 }
 
@@ -94,8 +123,8 @@
 }
 
 @media (max-width: 767px) {
-  .settings-content {
-    --mar-settings-page-padding: 0.75rem;
+  .mar-settings-page {
+    --settings-inset: 12px;
   }
 }
 
