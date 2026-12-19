@@ -3919,7 +3919,7 @@ for (const [width, decision] of [
 }
 
 for (const theme of ['dark', 'daylight'])
-  test(`Conversation HTML canvas follows ${theme} during initial load and reload`, async ({
+  test(`Conversation HTML preserves document colors in ${theme} during initial load and reload`, async ({
     page
   }) => {
     await page.emulateMedia({ colorScheme: null });
@@ -3967,21 +3967,42 @@ for (const theme of ['dark', 'daylight'])
       expect(await pixel()).toBe(surface);
       gates[0]!.resolve();
       await expect(frame.getByText('Second')).toBeVisible();
-      await expect(frame.getByText('Second')).toHaveCSS(
-        'color',
-        theme === 'dark' ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)'
-      );
-      expect(await pixel()).toBe(surface);
+      const black = 'rgb(0, 0, 0)';
+      const white = 'rgb(255, 255, 255)';
+      expect.soft(await pixel()).toBe(white);
+      expect
+        .soft(await frame.locator('body').evaluate((el) => getComputedStyle(el).color))
+        .toBe(black);
       await source.update(
         'two.htm',
         '<body style="background:rgb(13, 58, 90);color:white">Styled</body>'
       );
       await aside.getByRole('button', { name: 'Reload', exact: true }).click();
       await expect.poll(() => count).toBe(2);
-      expect(await pixel()).toBe(surface);
+      expect.soft(await pixel()).toBe(white);
       gates[1]!.resolve();
       await expect(frame.getByText('Styled')).toBeVisible();
       expect(await pixel()).toBe('rgb(13, 58, 90)');
+      const cases = [
+        ['Dark text', '<body style="color:#222">Dark text</body>', 'rgb(34, 34, 34)', white],
+        // Keep the canvas sample inside the card without styling html or body.
+        ['Card', '<article style="background:white;min-height:80vh">Card</article>', black, white],
+        ['White body', '<body style="background:white">White body</body>', black, white],
+        [
+          'Dark page',
+          '<style>:root{color-scheme:dark;background:#222}</style><p>Dark page</p>',
+          white,
+          'rgb(34, 34, 34)'
+        ]
+      ] as const;
+      for (const [label, html, text, canvas] of cases) {
+        await source.update('two.htm', html);
+        await aside.getByRole('button', { name: 'Reload', exact: true }).click();
+        const element = frame.getByText(label, { exact: true });
+        await expect(element).toBeVisible();
+        expect.soft(await element.evaluate((el) => getComputedStyle(el).color), label).toBe(text);
+        expect.soft(await pixel(), label).toBe(canvas);
+      }
     } finally {
       for (const gate of gates) gate.resolve();
     }
