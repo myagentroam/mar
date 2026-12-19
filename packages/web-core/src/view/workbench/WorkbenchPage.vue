@@ -181,13 +181,7 @@ function closeStandaloneFileWindow(): void {
         :workspace-label="page.selection.workspaceTabLabel"
         :workspaces="page.tree.orderedWorkspaces"
         @resize-sidebar="page.layout.setPanelWidth('sidebar', $event)"
-        @select-navigation="
-          page.application.selectNavigation(
-            $event === 'nodes' && page.application.view === 'conversations'
-              ? 'conversations'
-              : $event
-          )
-        "
+        @select-navigation="page.application.selectPrimaryNavigation"
         @select-schedule-section="page.application.selectScheduleSection"
         @select-mobile-utility-panel="page.layout.selectMobileUtilityPanel"
         @close-mobile-sidebar="page.layout.closeMobileSidebar"

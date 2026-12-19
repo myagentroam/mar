@@ -557,6 +557,15 @@ describe('Workbench controller composition behavior', () => {
     await flushComponent();
     expect(strip.activeId).toBe(chat.id);
     expect(strip.directory).toBe('nodes');
+
+    page.application.selectPrimaryNavigation('settings');
+    await flushComponent();
+    expect(page.application.view).toBe('settings');
+    page.application.selectPrimaryNavigation('nodes');
+    await flushComponent();
+    expect(page.application.view).toBe('conversations');
+    expect(strip.activeId).toBe(chat.id);
+    expect(strip.directory).toBe('nodes');
   });
 
   it('recovers the node directory in Chat without restoring the cached Workspace', async () => {

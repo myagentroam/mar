@@ -317,8 +317,20 @@ test('Desktop mixed tabs keep the directory chosen in the sidebar', async ({ pag
   await workspaces.check();
   await draft.click();
   await expect(draft).toHaveAttribute('aria-selected', 'true');
+  const rail = page.locator('.activity-rail');
+  const returnFromSettings = async () => {
+    await rail.getByRole('button', { name: '设置', exact: true }).click();
+    await expect(page).toHaveURL(/view=settings/);
+    await rail.getByRole('button', { name: '工作', exact: true }).click();
+  };
+  await returnFromSettings();
+  await expect(draft).toHaveAttribute('aria-selected', 'true');
+  await expect(page).toHaveURL(/view=conversations/);
   await expect(workspaces).toBeChecked();
   await expect(tree.getByRole('button', { name: 'project' })).toBeVisible();
+  await workspace.click();
+  await returnFromSettings();
+  await expect(workspace).toHaveAttribute('aria-selected', 'true');
 });
 
 test('Mobile mixed tabs keep their height when switching to a tall conversation', async ({
@@ -357,6 +369,13 @@ test('Mobile mixed tabs keep their height when switching to a tall conversation'
   await chat.click();
   await expect(chat).toHaveAttribute('aria-selected', 'true');
   expect(await geometry()).toEqual(baseline);
+  const brand = page.getByTestId('workbench-brand').getByRole('button');
+  await brand.click();
+  await page.getByRole('menuitemradio', { name: '设置' }).click();
+  await expect(page).toHaveURL(/view=settings/);
+  await brand.click();
+  await page.getByRole('menuitemradio', { name: '工作' }).click();
+  await expect(chat).toHaveAttribute('aria-selected', 'true');
   await workspace.click();
   await expect(workspace).toHaveAttribute('aria-selected', 'true');
   expect(await geometry()).toEqual(baseline);
@@ -451,6 +470,14 @@ test('Workbench restores the last mode per account across mobile and desktop', a
     'aria-current',
     'page'
   );
+  await page.goto(`${home}?view=settings`);
+  await expect(rail.getByRole('button', { name: '设置', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page'
+  );
+  await rail.getByRole('button', { name: '工作', exact: true }).click();
+  await expect(page).toHaveURL(/view=conversations/);
+  await expect(page.getByRole('radio', { name: '对话', exact: true })).toBeChecked();
   userId = 2;
   await page.goto(home);
   const work = rail.getByRole('button', { name: '工作', exact: true });
@@ -491,7 +518,10 @@ test('Returning from Settings records the latest mode across two tabs', async ({
   await other.locator('[data-tab-id=chat] .tab-close').click();
   await expect(other).toHaveURL(home);
   await button(page, '工作').click();
-  await page.locator('[data-tab-id=chat] [role=tab]').click();
+  await expect(page.locator('[data-tab-id=chat] [role=tab]')).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
   await expect(page).toHaveURL(/view=conversations/);
   await other.reload();
   await expect(other.getByRole('radio', { name: '对话' })).toBeChecked();

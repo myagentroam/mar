@@ -71,6 +71,7 @@ describe('Shared workbench routes', () => {
     view.value = 'settings';
     service.sync();
     expect(saved).toBe('nodes');
+    expect(service.workMode()).toBe('conversations');
     view.value = 'conversations';
     service.sync();
     expect(saved).toBe('conversations');
@@ -112,6 +113,9 @@ describe('Shared workbench routes', () => {
     const service = modeService(view);
     service.bindStorage(storage);
     expect(view.value).toBe(expected);
+    expect(service.workMode()).toBe(
+      expected === 'nodes' || expected === 'conversations' ? expected : saved
+    );
     if (search && (expected === 'nodes' || expected === 'conversations')) {
       expect(storage.setItem).toHaveBeenCalledWith('mar.workbench.mode.v1', expected);
     } else expect(storage.setItem).not.toHaveBeenCalled();

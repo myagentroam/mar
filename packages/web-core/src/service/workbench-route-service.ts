@@ -33,9 +33,12 @@ export function createWorkbenchRouteService(options: WorkbenchRouteServiceOption
   const conversationRoute = initialRoute.conversation;
   let storage = options.storage;
   let previousView = options.view.value;
+  // Work resumes this browser tab's mode, not a preference changed by another tab.
+  let workMode: 'nodes' | 'conversations' = 'nodes';
 
   function rememberMode(view: WorkbenchView): void {
     if (view !== 'nodes' && view !== 'conversations') return;
+    workMode = view;
     try {
       storage?.setItem(MODE_KEY, view);
     } catch {
@@ -46,12 +49,16 @@ export function createWorkbenchRouteService(options: WorkbenchRouteServiceOption
   function bindStorage(next: Storage): void {
     bindSelectionStorage(next);
     storage = next;
-    if (initialRoute.view !== undefined) {
+    if (initialRoute.view === 'nodes' || initialRoute.view === 'conversations') {
       rememberMode(options.view.value);
     } else {
+      workMode = options.view.value === 'conversations' ? 'conversations' : 'nodes';
       try {
         const saved = next.getItem(MODE_KEY);
-        if (saved === 'nodes' || saved === 'conversations') options.view.value = saved;
+        if (saved === 'nodes' || saved === 'conversations') {
+          workMode = saved;
+          if (initialRoute.view === undefined) options.view.value = saved;
+        }
       } catch {
         // Keep the default view when preferences are unavailable.
       }
@@ -108,5 +115,12 @@ export function createWorkbenchRouteService(options: WorkbenchRouteServiceOption
     captureMobileLayerRoute();
   }
 
-  return { restore, restoreSession, sync, conversationRoute, bindStorage };
+  return {
+    restore,
+    restoreSession,
+    sync,
+    conversationRoute,
+    bindStorage,
+    workMode: () => workMode
+  };
 }

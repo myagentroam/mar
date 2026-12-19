@@ -312,6 +312,7 @@ export interface WorkbenchApplicationView<ManagementSection extends string> {
   runnerBrandIcon: (value: Session['runner']) => string;
   selectManagementSection: (section: ManagementSection) => void;
   selectNavigation: (nextView: WorkbenchView) => void;
+  selectPrimaryNavigation: (target: WorkbenchView) => void;
   selectSettingsSection: (section: SettingsSection) => void;
   settingsItems: readonly { readonly id: SettingsSection; readonly label: string }[];
   settingsSection: SettingsSection;

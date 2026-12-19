@@ -1622,8 +1622,8 @@ export function createWorkbenchPageController<
     conversationWorkspace.composerDraft.bindStorage(session);
     workbenchLayoutService.bindStorage({ local, session });
     workbenchRouteService.bindStorage(local);
-    // Seed the directory from the restored route once. Tab switches only change the main view.
-    strip.directory.value = view.value === 'conversations' ? 'conversations' : 'nodes';
+    // An initial Settings or Management route can hide the restored Work mode.
+    strip.directory.value = workbenchRouteService.workMode();
     workspaceUploadService.bindStorage(session);
     workbenchNotificationService.bindStorage(local, local.physicalKey);
     restoreWorkbenchState();
@@ -2721,6 +2721,8 @@ export function createWorkbenchPageController<
       runnerBrandIcon,
       selectManagementSection,
       selectNavigation,
+      selectPrimaryNavigation: (target: WorkbenchView) =>
+        selectNavigation(target === 'nodes' ? workbenchRouteService.workMode() : target),
       selectSettingsSection,
       settingsItems,
       settingsSection,
