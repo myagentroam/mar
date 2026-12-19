@@ -35,6 +35,13 @@ for (const [width, theme] of [
       await expect(add).toHaveCSS('padding', '0px');
       await expect(add).toHaveCSS('width', width < 768 ? '32px' : '30px');
       await expect(add).toHaveCSS('height', width < 768 ? '32px' : '30px');
+      const gutters = await add.evaluate((button) => {
+        const header = button.closest('header')!;
+        const top = button.getBoundingClientRect().top - header.getBoundingClientRect().top;
+        return { top, bottom: header.clientHeight - top - button.offsetHeight };
+      });
+      expect(gutters.top).toBeGreaterThan(0);
+      expect(gutters.bottom).toBeCloseTo(gutters.top, 1);
       await expect(add).toHaveAttribute('aria-haspopup', 'menu');
       await expect(tabs.getByRole('button', { name: addAsideLabel })).toHaveCount(0);
       await expect(add).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -286,8 +293,8 @@ for (const [language, theme, width] of [
       expect(geometry.width).toBeLessThanOrEqual(geometry.limit);
       expect(geometry.truncated).toBe(true);
       expect(geometry.closeFits).toBe(true);
-      expect(geometry.headerHeight).toBe(36);
-      expect(geometry.tabHeight).toBe(32);
+      expect(geometry.headerHeight).toBe(width < 768 ? 34 : 32);
+      expect(geometry.tabHeight).toBe(width < 768 ? 30 : 28);
       expect(geometry.activity.afterTitle).toBe(true);
       expect(geometry.activity.beforeClose).toBe(true);
       expect(geometry.activity.centerOffset).toBeLessThan(1);
@@ -444,7 +451,10 @@ for (const width of [1280, 390]) {
         expect(
           await tabs.evaluate((el) => (el as HTMLElement).offsetHeight - el.clientHeight)
         ).toBe(0);
-        await expect(page.locator('.workbench-aside-header')).toHaveJSProperty('offsetHeight', 36);
+        await expect(page.locator('.workbench-aside-header')).toHaveJSProperty(
+          'offsetHeight',
+          width < 768 ? 34 : 32
+        );
         await expect(host).toHaveClass(/can-scroll-previous/);
         const controls = host.locator('.mar-tab-scroll');
         await expect(controls).toHaveCount(2);

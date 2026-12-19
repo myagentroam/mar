@@ -399,14 +399,18 @@ onBeforeUnmount(() => {
 }
 .workbench-aside-header {
   --mar-ui-radius-selection: var(--mar-workbench-control-radius);
-  --mar-tab-strip-item-height: 32px;
-  min-height: calc(var(--mar-tab-strip-item-height) + 4px);
 }
 .workbench-aside-tabs :deep(.mar-tab-strip) {
   align-items: flex-end;
   overscroll-behavior: contain;
 }
+.workbench-aside-tabs :deep(.mar-tab-strip-action) {
+  padding-block-start: 0;
+}
 @media (max-width: 767px) {
+  .workbench-aside-header {
+    --mar-tab-strip-item-height: 30px;
+  }
   .workbench-aside-tabs :deep(.mar-tab-strip-tab:only-child) {
     padding-inline: 4px;
   }

@@ -737,7 +737,7 @@ for (const theme of ['daylight', 'dark']) {
       expect(colors.body).toBe('rgb(26, 26, 26)');
       expect(colors.panel).toBe('rgb(30, 30, 30)');
       expect(colors.canvas).toBe('rgb(22, 22, 22)');
-      expect(colors.divider).toBe('rgb(48, 48, 48)');
+      expect(colors.divider).toBe('rgb(50, 50, 50)');
       expect(colors.secondaryDivider).toBe('rgb(52, 52, 52)');
     }
     expect(colors.canvas).not.toBe(colors.panel);
@@ -822,8 +822,8 @@ for (const theme of ['daylight', 'dark']) {
       const asideHeader = await asideTabs.boundingBox();
       const sessionHeader = await page.locator('.session-heading').boundingBox();
       expect(asideHeader!.y).toBeCloseTo(sessionHeader!.y, 1);
-      expect(asideHeader!.height).toBeCloseTo(36, 1);
-      await expect(asideTabs.locator('.mar-tab-strip-item.is-active')).toHaveCSS('height', '32px');
+      expect(asideHeader!.height).toBeCloseTo(32, 1);
+      await expect(asideTabs.locator('.mar-tab-strip-item.is-active')).toHaveCSS('height', '28px');
       const treeBounds = await page.locator('.workspace-tree').boundingBox();
       expect(treeBounds).not.toBeNull();
       expect(treeBounds!.y).toBe(bounds!.y);
