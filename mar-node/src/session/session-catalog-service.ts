@@ -7,6 +7,7 @@ import {
   QUICK_OPEN_SESSION_LIMIT,
   quickOpenScorer,
   quickOpenSessionQuerySchema,
+  sessionTitlesQuerySchema,
   sessionDisplayTitle,
   type QuickOpenSessionResult,
   type WorkspaceSessionCleanupResult,
@@ -164,10 +165,37 @@ export class SessionCatalogService {
   }
 
   private async list(input: Record<string, unknown>): Promise<unknown> {
+    if (input.view === 'titles') return this.titles(input);
     if (input.view === 'quick-open') return this.quickOpen(input);
     if (input.view === 'personal-agent-directory') return this.personalAgentDirectory(input);
     const page = await this.queryPage(input);
     return input.view === 'marctl' ? { view: 'marctl', ...this.summarizePage(page) } : page;
+  }
+
+  // Address registered sessions directly; do not discover native sessions or scan history.
+  private titles(input: Record<string, unknown>) {
+    const parsed = sessionTitlesQuerySchema.safeParse(input);
+    if (!parsed.success) throw new Error('SESSION_INVALID');
+    const { workspaceId, sessionIds } = parsed.data;
+    const ids = [...new Set(sessionIds)];
+    const records = new Map(
+      this.options
+        .database()
+        .sessionRecordsById(workspaceId, ids)
+        .map((row) => [row.id, row.metadata])
+    );
+    const titles = ids.flatMap((id) => {
+      const live = this.options.runtime.getAgentSessionById(id);
+      const current =
+        live?.workspaceId === workspaceId && live.externalSessionId === id ? live : undefined;
+      const stored = records.get(id);
+      const title = sessionDisplayTitle({
+        customTitle: current?.customTitle ?? stored?.customTitle ?? null,
+        runnerTitle: current?.runnerTitle ?? stored?.runnerTitle ?? null
+      });
+      return title ? [{ id, title }] : [];
+    });
+    return { titles };
   }
 
   private async personalAgentDirectory(input: Record<string, unknown>) {

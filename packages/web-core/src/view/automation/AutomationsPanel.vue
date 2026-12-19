@@ -27,6 +27,7 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
+import { createAutomationSessionTitles } from '../../service/automation-session-titles.js';
 import {
   affectsAutomationSource,
   automationClient,
@@ -158,32 +159,7 @@ const context = computed(() =>
 const date = (time: number | null) =>
   time === null ? msg('notRecorded') : managementDateTime(time);
 
-// Session metadata belongs to the Node. Share optional reads across cards and appended
-// pages without delaying the task list or making it depend on Node availability.
-let titleRead = new AbortController();
-const titles = new Map<string, Promise<string | undefined>>();
-function loadTitles(items: AutomationCardSummary[]) {
-  const { signal } = titleRead;
-  for (const item of items) {
-    const { nodeId, workspaceId, sessionId } = item;
-    if (item.targetKind !== 'existing' || !sessionId || item.offline || item.sessionTitle) continue;
-    if (sessionContext.value?.scope.sessionId === sessionId) {
-      item.sessionTitle = sessionContext.value.title;
-      continue;
-    }
-    const key = JSON.stringify([nodeId, workspaceId, sessionId]);
-    let title = titles.get(key);
-    if (!title) {
-      title = client
-        .sessionTitle({ nodeId, workspaceId, sessionId }, signal)
-        .catch(() => undefined);
-      titles.set(key, title);
-    }
-    void title.then((value) => {
-      if (value && !signal.aborted) item.sessionTitle = value;
-    });
-  }
-}
+const titles = createAutomationSessionTitles(client);
 
 async function load(next: number, reset = false, incremental = props.mobile === true && next > 1) {
   if (props.section === 'history') return;
@@ -196,6 +172,7 @@ async function load(next: number, reset = false, incremental = props.mobile === 
   loading.value = true;
   if (!incremental) failure.value = undefined;
   if (reset) {
+    titles.reset();
     tasks.value = [];
     page.value = 1;
     total.value = 0;
@@ -222,12 +199,10 @@ async function load(next: number, reset = false, incremental = props.mobile === 
       const seen = new Set(tasks.value.map(identity));
       tasks.value = [...tasks.value, ...result.items.filter((task) => !seen.has(identity(task)))];
     } else {
-      titleRead.abort();
-      titles.clear();
-      titleRead = new AbortController();
+      if (!reset) titles.reset();
       tasks.value = result.items;
     }
-    loadTitles(tasks.value.slice(start));
+    titles.load(tasks.value.slice(start), sessionContext.value);
     canCreateChat.value = result.canCreateConversation === true;
     if (fixedSession) sessionNodes.value = { scope: fixedSession, nodes: result.nodes };
     else if (!target) globalNodes.value = result.nodes;
@@ -282,9 +257,10 @@ watch(
     closeDetail();
     cancelRefresh();
     listRead?.abort();
-    titleRead.abort();
-    if (props.section === 'history') loading.value = false;
-    else void reload();
+    if (props.section === 'history') {
+      titles.reset();
+      loading.value = false;
+    } else void reload();
   },
   { immediate: true }
 );
@@ -316,7 +292,7 @@ function cancelRefresh() {
 onBeforeUnmount(() => {
   cancelRefresh();
   listRead?.abort();
-  titleRead.abort();
+  titles.reset();
   detailRead?.abort();
 });
 

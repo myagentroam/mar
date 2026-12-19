@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
+import { createAutomationSessionTitles } from '../../src/service/automation-session-titles.js';
 import { automationClient } from '../../src/service/automation-client.js';
 import type {
   AutomationCardSummary,
@@ -132,6 +133,130 @@ describe('Automations workbench', () => {
     } finally {
       view.unmount();
     }
+  });
+
+  it('batches 20 distinct titles in one Workspace without reading individual sessions', async () => {
+    const sessionIds = Array.from({ length: 20 }, (_, i) => 's' + i);
+    const request = vi.fn(async (path: string, _init?: RequestInit) => {
+      if (path.startsWith('/api/automations?'))
+        return taskPage(
+          sessionIds.map((id) => ({ ...task, id, sessionId: id, sessionTitle: null }))
+        );
+      if (path === '/api/agent-sessions/titles')
+        return {
+          titles: sessionIds
+            .slice(1)
+            .reverse()
+            .map((id) => ({ id, title: 'Title ' + id }))
+        };
+      throw new Error('Unexpected single read');
+    });
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
+    try {
+      await flushComponent();
+      expect(request).toHaveBeenCalledTimes(2);
+      const [path, init] = request.mock.calls[1]!;
+      expect(path).toBe('/api/agent-sessions/titles');
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual({ ...scope, sessionIds });
+      expect(button(view, 'Title s19')).toBeDefined();
+      expect(button(view, 'Existing session')).toBeDefined();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('does not fan out a batch when the compatibility flag is false', async () => {
+    const client = automationClient(vi.fn().mockResolvedValue({ unsupported: false }));
+    const single = vi.spyOn(client, 'sessionTitle');
+    const queue = createAutomationSessionTitles(client);
+    queue.load(['one', 'two'].map((id) => ({ ...task, id, sessionId: id, sessionTitle: null })));
+    await flushComponent();
+    expect(single).not.toHaveBeenCalled();
+    queue.reset();
+  });
+
+  it.each([true, false])(
+    'only retries individually on an explicit legacy response (legacy: %s)',
+    async (legacy) => {
+      const request = vi.fn(async (path: string) => {
+        if (path.startsWith('/api/automations?'))
+          return taskPage(
+            ['one', 'two'].map((id) => ({ ...task, id, sessionId: id, sessionTitle: null }))
+          );
+        if (path === '/api/agent-sessions/titles') {
+          if (legacy) return { unsupported: true };
+          throw new Error('Node disconnected');
+        }
+        return { session: { ...scope, externalSessionId: 'one', customTitle: 'First' } };
+      });
+      const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
+      try {
+        await flushComponent();
+        expect(request).toHaveBeenCalledTimes(legacy ? 4 : 2);
+        expect(button(view, legacy ? 'First' : 'Existing session')).toBeDefined();
+      } finally {
+        view.unmount();
+      }
+    }
+  );
+
+  it('shares pending and completed title reads with appended pages and splits at 100 IDs', async () => {
+    const response = deferred<{ titles: { id: string; title: string }[] }>();
+    const client = automationClient(vi.fn());
+    const read = vi.spyOn(client, 'sessionTitles').mockReturnValue(response.promise);
+    const queue = createAutomationSessionTitles(client);
+    const cards = Array.from({ length: 102 }, (_, i) => ({
+      ...task,
+      id: String(i),
+      sessionId: String(i),
+      sessionTitle: null
+    }));
+    const pending = { ...cards[0]!, id: 'pending' };
+    const completed = { ...cards[0]!, id: 'completed' };
+    queue.load(cards);
+    queue.load([pending]);
+    expect(read.mock.calls.map(([, ids]) => ids.length)).toEqual([100, 2]);
+    response.resolve({ titles: [{ id: '0', title: 'Updated' }] });
+    await flushComponent();
+    queue.load([completed]);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(pending.sessionTitle).toBe('Updated');
+    expect(completed.sessionTitle).toBe('Updated');
+    queue.reset();
+  });
+
+  it('bounds title requests across workspaces and drops queued reads on unmount', async () => {
+    const pending = Array.from({ length: 20 }, () => deferred<unknown>());
+    const signals: AbortSignal[] = [];
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/api/automations?'))
+        return taskPage(
+          pending.map((_, i) => ({
+            ...task,
+            id: String(i),
+            workspaceId: 'w' + i,
+            sessionTitle: null
+          }))
+        );
+      const index = signals.length;
+      signals.push(init!.signal!);
+      return pending[index]!.promise;
+    });
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
+    try {
+      await flushComponent();
+      expect(signals).toHaveLength(4);
+      pending[1]!.reject(new Error('Unavailable'));
+      await flushComponent();
+      expect(signals).toHaveLength(5);
+    } finally {
+      view.unmount();
+    }
+    for (const item of pending) item.resolve({});
+    await flushComponent();
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    expect(signals).toHaveLength(5);
   });
 
   it('resolves online work titles once per binding and keeps failed lookups usable', async () => {

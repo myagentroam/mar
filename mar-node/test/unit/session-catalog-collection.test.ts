@@ -75,6 +75,45 @@ function fixture() {
 }
 
 describe('Session Catalog collection', () => {
+  it('reads only requested titles from one Workspace without discovery or a catalog scan', async () => {
+    const f = fixture();
+    try {
+      const list = f.catalog.operations()['session.list']!;
+      const live = f.create('workspace-a', 'live');
+      f.runtime.setRunnerTitleFromNative(live.id, 'Original');
+      f.runtime.updateSessionMetadata({ sessionId: live.id, customTitle: 'Custom' });
+      const foreign = f.create('workspace-b', 'foreign');
+      f.runtime.updateSessionMetadata({ sessionId: foreign.id, customTitle: 'Private' });
+      for (const id of ['saved', 'unrelated', 'foreign'])
+        f.database.saveNativeSessionMetadata({
+          workspaceId: id === 'foreign' ? 'workspace-b' : 'workspace-a',
+          runner: 'claude-code',
+          externalSessionId: id,
+          runnerTitle: 'Stored'
+        });
+      const scan = vi.spyOn(f.database, 'listSessionRecords');
+      const read = vi.spyOn(f.database, 'sessionRecordsById');
+      const query = {
+        view: 'titles',
+        workspaceId: 'workspace-a',
+        sessionIds: ['live', 'saved', 'foreign', 'live', 'missing']
+      };
+      expect(await list({ ...query, future: true })).toEqual({
+        titles: [
+          { id: 'live', title: 'Custom' },
+          { id: 'saved', title: 'Stored' }
+        ]
+      });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(scan).not.toHaveBeenCalled();
+      expect(f.discover).not.toHaveBeenCalled();
+      expect(f.history).not.toHaveBeenCalled();
+      await expect(list({ ...query, sessionIds: [''] })).rejects.toThrow('SESSION_INVALID');
+    } finally {
+      f.database.close();
+    }
+  });
+
   it('ranks Quick Open titles before limiting, scoped to the group and independent of loaded pages', async () => {
     const f = fixture();
     try {

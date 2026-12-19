@@ -1713,6 +1713,22 @@ export const agentRunStatusSchema = z.enum([
 ]);
 export type AgentRunStatus = z.infer<typeof agentRunStatusSchema>;
 
+export const SESSION_TITLE_BATCH_LIMIT = 100;
+export const sessionTitlesQuerySchema = z.object({
+  workspaceId: z.string().min(1).max(128),
+  sessionIds: z.array(z.string().min(1).max(512)).min(1).max(SESSION_TITLE_BATCH_LIMIT)
+});
+export const sessionTitlesRequestSchema = sessionTitlesQuerySchema
+  .extend({
+    nodeId: z.string().min(1).max(128)
+  })
+  .strict();
+export const sessionTitlesResultSchema = z.object({
+  titles: z
+    .array(z.object({ id: z.string().min(1).max(512), title: z.string().min(1) }))
+    .max(SESSION_TITLE_BATCH_LIMIT)
+});
+
 export const workspaceSessionNavigationQuerySchema = z
   .object({
     sessionIds: z.array(z.string().min(1).max(512)),

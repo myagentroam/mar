@@ -529,6 +529,48 @@ describe('shared ordinary Session and Run routes', () => {
     }
   );
 
+  it('authorizes a bounded title batch once and never returns unrelated session data', async () => {
+    const { app, requestNode, headers } = fixture();
+    const payload = { nodeId: 'node-one', workspaceId: 'work-one', sessionIds: ['a', 'b', 'a'] };
+    const opts = { method: 'POST' as const, url: '/api/agent-sessions/titles', headers, payload };
+    expect(
+      (await app.inject({ ...opts, headers: { ...headers, 'x-csrf-token': 'invalid' } })).statusCode
+    ).toBe(403);
+    for (const sessionIds of [[], [''], Array(101).fill('a')])
+      expect((await app.inject({ ...opts, payload: { ...payload, sessionIds } })).statusCode).toBe(
+        400
+      );
+    expect(requestNode).not.toHaveBeenCalled();
+    requestNode.mockResolvedValueOnce({
+      titles: [
+        { id: 'a', title: 'Alpha', extra: true },
+        { id: 'c', title: 'Unrequested' }
+      ],
+      future: true
+    });
+    expect((await app.inject(opts)).json()).toEqual({ titles: [{ id: 'a', title: 'Alpha' }] });
+    expect(requestNode).toHaveBeenCalledTimes(1);
+    expect(requestNode).toHaveBeenCalledWith(
+      'node-one',
+      'session.list',
+      {
+        workspaceId: 'work-one',
+        sessionIds: ['a', 'b'],
+        view: 'titles',
+        registeredOnly: true,
+        limit: 1
+      },
+      expect.objectContaining({ userId: 1, workspaceId: 'work-one' }),
+      undefined
+    );
+    requestNode.mockResolvedValueOnce({ sessions: [{ id: 'old' }] });
+    expect((await app.inject(opts)).json()).toEqual({ unsupported: true });
+    requestNode.mockResolvedValueOnce({ titles: null, sessions: [] });
+    expect((await app.inject(opts)).statusCode).toBe(502);
+    requestNode.mockResolvedValueOnce({ titles: [{ id: 'a', title: 123 }] });
+    expect((await app.inject(opts)).statusCode).toBe(502);
+  });
+
   it('scopes Quick Open to the requested Workspace without changing the ordinary list', async () => {
     const { app, requestNode, headers } = fixture();
     const url =

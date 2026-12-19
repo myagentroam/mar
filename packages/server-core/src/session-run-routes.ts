@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
+  sessionTitlesRequestSchema,
+  sessionTitlesResultSchema,
   quickOpenSessionQuerySchema,
   sessionHistoryWindowInputSchema,
   sessionHistoryWindowSchema,
@@ -374,6 +376,42 @@ export function registerSessionRunRoutes(input: {
           ...(limit === undefined ? {} : { limit })
         })
       );
+    } catch (error) {
+      return databaseError(reply, error);
+    }
+  });
+
+  app.post('/api/agent-sessions/titles', async (request, reply) => {
+    if (!isAllowedOrigin(request, publicOrigin)) return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
+    const actor = protectedAdmin(database, request, reply);
+    if (actor === undefined) return;
+    if (!validCsrf(request, actor)) return sendError(reply, 403, 'CSRF_INVALID');
+    const parsed = sessionTitlesRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'SESSION_INVALID');
+    const { nodeId, workspaceId, sessionIds } = parsed.data;
+    const ids = new Set(sessionIds);
+    reply.header('cache-control', 'private, no-store');
+    try {
+      const result = await requestUserNode(nodeControl, actor, nodeId, 'session.list', {
+        view: 'titles',
+        workspaceId,
+        sessionIds: [...ids],
+        // Nodes predating this view interpret it as an ordinary list. Bound that response.
+        registeredOnly: true,
+        limit: 1
+      });
+      const page = sessionTitlesResultSchema.safeParse(result);
+      if (page.success)
+        return reply.send({ titles: page.data.titles.filter((item) => ids.has(item.id)) });
+      if (
+        result &&
+        typeof result === 'object' &&
+        !('titles' in result) &&
+        'sessions' in result &&
+        Array.isArray(result.sessions)
+      )
+        return reply.send({ unsupported: true });
+      return sendError(reply, 502, 'NODE_RESPONSE_INVALID');
     } catch (error) {
       return databaseError(reply, error);
     }

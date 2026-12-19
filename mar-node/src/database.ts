@@ -554,6 +554,20 @@ export class NodeDatabase {
     ).map(sessionRecord);
   }
 
+  sessionRecordsById(
+    workspaceId: string,
+    ids: readonly string[]
+  ): ReturnType<NodeDatabase['listSessionRecords']> {
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => '?').join(',');
+    const rows = this.raw
+      .prepare(
+        `SELECT id, workspace_id, runner, pin_order, metadata, parent_session_id FROM agent_sessions WHERE workspace_id = ? AND id IN (${placeholders})`
+      )
+      .all(workspaceId, ...ids) as readonly SqlRow[];
+    return rows.map(sessionRecord);
+  }
+
   getSessionRecord(
     sessionId: string
   ): ReturnType<NodeDatabase['listSessionRecords']>[number] | undefined {

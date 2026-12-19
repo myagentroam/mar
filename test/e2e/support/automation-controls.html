@@ -44,7 +44,14 @@
           const query = new URL(path, location.origin).searchParams;
           const source = query.get('source');
           const workspace = query.get('workspaceId');
-          const visible = examples.filter(
+          const visible = (
+            params.has('batch')
+              ? [
+                  examples[0],
+                  { ...examples[0], id: 'second', sessionId: 'other', name: 'Second review' }
+                ]
+              : examples
+          ).filter(
             (item) =>
               (!source || (source === 'chat') === (item.targetKind === 'conversation')) &&
               (!workspace || workspace === item.workspaceId)

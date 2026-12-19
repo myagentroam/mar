@@ -169,6 +169,34 @@ for (const width of [1280, 390]) {
   });
 }
 
+test('shows both bound titles from one workspace request without delaying the cards', async ({
+  page
+}) => {
+  const reads: string[] = [];
+  await page.route('**/api/agent-sessions/**', async (route) => {
+    reads.push(route.request().url());
+    expect(route.request().postDataJSON()).toEqual({
+      nodeId: 'node',
+      workspaceId: 'work',
+      sessionIds: ['bound', 'other']
+    });
+    await expect(page.getByRole('button', { name: 'Second review', exact: true })).toBeVisible();
+    await route.fulfill({
+      json: {
+        titles: [
+          { id: 'other', title: 'Two' },
+          { id: 'bound', title: 'One' }
+        ]
+      }
+    });
+  });
+  await page.goto(`${fixture.url}automation-controls.html?mixed&batch`);
+  await expect(page.getByRole('button', { name: 'One：打开会话' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Two：打开会话' })).toBeVisible();
+  expect(reads).toHaveLength(1);
+  expect(reads[0]).toMatch(/agent-sessions\/titles$/u);
+});
+
 for (const theme of ['dark', 'daylight']) {
   test(`mixed automation cards show session titles and neutral sources in ${theme}`, async ({
     page

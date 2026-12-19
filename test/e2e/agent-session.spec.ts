@@ -169,6 +169,29 @@ test('Admin queries and controls sessions through Server and Node without storin
     );
     expect((await listRequest).json()).toMatchObject({ sessions: [{ id: 'session-node-1' }] });
 
+    const titlesRequest = app.inject({
+      method: 'POST',
+      url: '/api/agent-sessions/titles',
+      headers: admin.headers,
+      payload: { nodeId, workspaceId: 'workspace-node-1', sessionIds: ['session-node-1', 'second'] }
+    });
+    const titlesCommand = await relayedMessage(socket, titlesRequest, 'session.list');
+    expect(titlesCommand.payload).toMatchObject({
+      operation: 'session.list',
+      data: {
+        view: 'titles',
+        workspaceId: 'workspace-node-1',
+        sessionIds: ['session-node-1', 'second']
+      }
+    });
+    const titles = [{ id: 'session-node-1', title: 'Release checks' }];
+    socket.send(
+      JSON.stringify(
+        createEnvelope('node.response', { result: { titles } }, { replyTo: titlesCommand.id })
+      )
+    );
+    expect((await titlesRequest).json()).toEqual({ titles });
+
     const discoverRequest = app.inject({
       method: 'POST',
       url: '/api/agent-sessions/discover',

@@ -240,6 +240,14 @@ export function automationClient(request: AutomationRequest) {
     },
     workspaces: (nodeId: string, signal: AbortSignal) =>
       request<{ workspaces: Workspace[] }>(`/api/workspaces${query({ nodeId })}`, { signal }),
+    sessionTitles: (target: AutomationScope, sessionIds: string[], signal: AbortSignal) =>
+      request<{ titles: { id: string; title: string }[] } | { unsupported: true }>(
+        '/api/agent-sessions/titles',
+        {
+          ...json('POST', { ...scope(target), sessionIds }),
+          signal
+        }
+      ),
     async sessionTitle(target: AutomationSessionScope, signal: AbortSignal) {
       const { session } = await request<{ session: Session }>(
         `/api/agent-sessions/${agentSessionPathId(target.sessionId)}${query(scope(target))}`,
