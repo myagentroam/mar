@@ -1,7 +1,7 @@
 import { computed, type Ref } from 'vue';
 import {
   createWorkbenchNotificationService,
-  type WorkbenchNotification
+  type NotificationClickHandler
 } from './workbench-notification-service.js';
 import { createAdminSessionStateService } from './admin-session-state-service.js';
 import { createWorkbenchHttpService } from './workbench-http-service.js';
@@ -31,7 +31,7 @@ export function createWorkbenchPageStateService<
   readonly onUnauthenticated: () => void;
   readonly navigation: Navigation;
   readonly onWorkspaceRunCompleted?: (nodeId: string, workspaceId: string) => void;
-  readonly onNotificationClick?: (notification: WorkbenchNotification) => Promise<void>;
+  readonly onNotificationClick?: NotificationClickHandler;
   readonly visibleWorkspaceTargets: () => readonly {
     readonly nodeId: string;
     readonly workspaceId: string;

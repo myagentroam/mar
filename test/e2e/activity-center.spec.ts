@@ -206,8 +206,26 @@ test('Notifications clamp long titles and bodies without changing row actions', 
     const collapse = row.getByRole('button', { name: 'Collapse', exact: true });
     await expect(collapse).toHaveAttribute('aria-expanded', 'true');
     expect(await topOffset()).toBeLessThanOrEqual(4);
-    for (const text of [title, body]) {
-      expect(await text.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
+    for (const [text, collapsedRows] of [
+      [title, 2],
+      [body, 3]
+    ] as const) {
+      // Firefox includes glyph overhang in scrollHeight. Verify the actual lines and
+      // clipping rules rather than equating ink bounds with the line boxes.
+      await expect(text).toHaveCSS('-webkit-line-clamp', 'none');
+      await expect(text).toHaveCSS('overflow-y', 'visible');
+      const rows = await text.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const lineHeight = parseFloat(getComputedStyle(element).lineHeight);
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const lines = Array.from(range.getClientRects(), (rect) =>
+          Math.floor((rect.top + rect.height / 2 - box.top) / lineHeight)
+        );
+        return { rendered: Math.round(box.height / lineHeight), content: Math.max(...lines) + 1 };
+      });
+      expect(rows.rendered).toBeGreaterThan(collapsedRows);
+      expect(rows.rendered).toBe(rows.content);
     }
     await expect(notification.getByText('Urgent', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Opened target')).toBeEmpty();
@@ -1054,4 +1072,87 @@ for (const width of [1280, 390]) {
       }
     });
   }
+}
+
+test('notification preview follows an opening modal without stealing focus or dismissing itself', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&preview=run`);
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  await expect(page.locator('.activity-preview')).toBeVisible();
+  // A programmatic opening is not an outside pointer dismissal.
+  await page.getByRole('button', { name: 'Open guarded details' }).dispatchEvent('click');
+  const dialog = page.getByRole('dialog', { name: 'Guarded details' });
+  await expect(dialog.locator('.activity-preview')).toBeVisible();
+  await expect(dialog.locator('[data-mar-dialog-panel]')).toBeFocused();
+  await page
+    .locator('button')
+    .filter({ hasText: /^Open image preview$/ })
+    .dispatchEvent('click');
+  const image = page.locator('dialog[open]').filter({ has: page.locator('.file-preview-surface') });
+  await expect(image.locator('.activity-preview')).toBeVisible();
+  await image.locator('.mar-ui-dialog__header button').first().dispatchEvent('click');
+  await expect(image).toHaveCount(0);
+  await expect(dialog.locator('.activity-preview')).toBeVisible();
+  await dialog.getByRole('button', { name: /^Workspace: Background session/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Confirm discard' })).toBeVisible();
+});
+
+for (const action of ['accept', 'cancel', 'image', 'locked', 'confirmation', 'nested', 'mobile']) {
+  test(`modal notification preview respects ${action}`, async ({ page }) => {
+    await page.goto(
+      `${fixture.url}workbench-mobile-drawer.html?locale=en-US&preview=run&${action}`
+    );
+    if (action === 'mobile') await page.setViewportSize({ width: 390, height: 820 });
+    const image = action === 'image';
+    const confirmation = action === 'confirmation';
+    await page
+      .getByRole('button', {
+        name: image ? 'Open image preview' : confirmation ? 'Open alert' : 'Open guarded details'
+      })
+      .click();
+    const dialog = page.locator('dialog[open]');
+    await expect(dialog).toHaveCount(1);
+    const draft = page.getByLabel('Draft');
+    if (!image && !confirmation) await draft.fill('Keep me');
+    if (action === 'nested') {
+      await page
+        .locator('button')
+        .filter({ hasText: /^Open image preview$/ })
+        .dispatchEvent('click');
+      await expect(dialog).toHaveCount(2);
+    }
+    // Simulate notification delivery without moving focus out of the modal.
+    await page
+      .locator('button')
+      .filter({ hasText: /^Preview notification$/ })
+      .evaluate((button) => (button as HTMLButtonElement).click());
+    const preview = dialog.locator('.activity-preview');
+    await expect(preview).toBeVisible();
+    if (!image && !confirmation && action !== 'nested') await expect(draft).toBeFocused();
+    await preview.getByRole('button', { name: /^Workspace: Background session/ }).click();
+    const opened = page.locator('output[aria-label="Opened target"]');
+    if (confirmation || action === 'locked') {
+      await expect(preview).toBeHidden();
+      await expect(dialog).toHaveCount(1);
+      await expect(opened).toBeEmpty();
+      return;
+    }
+    if (!image) {
+      const guard = page.getByRole('dialog', { name: 'Confirm discard' });
+      await expect(guard).toBeVisible();
+      await expect(opened).toBeEmpty();
+      await guard
+        .getByRole('button', { name: action === 'cancel' ? 'Cancel' : 'OK', exact: true })
+        .click();
+      if (action === 'cancel') {
+        await expect(guard).toHaveCount(0);
+        await expect(draft).toHaveValue('Keep me');
+        await expect(opened).toBeEmpty();
+        return;
+      }
+    }
+    await expect(opened).toHaveText('run-preview');
+    await expect(dialog).toHaveCount(0);
+  });
 }

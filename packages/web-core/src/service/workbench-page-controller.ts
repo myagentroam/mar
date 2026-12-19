@@ -10,6 +10,7 @@
  * ordinary page disposal stays with each domain and preserves allowed refresh recovery.
  * Views consume explicit view contracts, not this factory's inferred return type.
  */
+import { dismissMarDialogs, getMarDialogLayer } from '@myagentroam/mar-ui/dialog';
 import { createWorkbenchWatchRecovery } from './workbench-watch-coordinator.js';
 import {
   ACCOUNT_STORAGE_KEY,
@@ -87,8 +88,7 @@ import type { SettingsSection } from '../model/settings.js';
 import type { WorkbenchView } from '../util/workbench-route.js';
 import {
   createWorkbenchWebUpdateService,
-  createWorkbenchVisibleSessions,
-  type WorkbenchNotification
+  createWorkbenchVisibleSessions
 } from './workbench-notification-service.js';
 import { createWorkbenchTargetNavigation } from './workbench-notification-navigation-service.js';
 import { createSessionSnapshotRefreshService } from './session-snapshot-refresh-service.js';
@@ -219,7 +219,8 @@ export function createWorkbenchPageController<
     sessionPageSize: WORKSPACE_SESSION_PAGE_SIZE,
     onUnauthenticated: () => returnToLogin(),
     onWorkspaceRunCompleted: refreshCurrentVisibleTool,
-    onNotificationClick: openWorkbenchNotification,
+    onNotificationClick: (notification, begin) =>
+      targetNavigation.openWorkbenchNotification(notification, begin),
     visibleWorkspaceTargets: () => visibleWorkspaceNotificationTargets(),
     visibleConversationTarget
   });
@@ -1219,6 +1220,10 @@ export function createWorkbenchPageController<
   } = workspaceUploadService;
   const asideSessionLocation = shallowRef<import('./workbench-aside-service.js').AsideSession>();
   const targetNavigation = createWorkbenchTargetNavigation({
+    dismissDialogs: (current) =>
+      typeof document !== 'undefined' && getMarDialogLayer(document)
+        ? dismissMarDialogs(document, current)
+        : undefined,
     workspaceTarget,
     view,
     sessions,
@@ -1235,6 +1240,7 @@ export function createWorkbenchPageController<
     selectWorkspace,
     syncWorkspaceSessions: (workspaceId, isCurrent) =>
       workspaceSessionDiscovery.synchronize(workspaceId, { reportFailure: isCurrent }),
+    chatRevision: () => conversationSelection.revision(),
     openConversationTarget: (...args) => openConversationTarget(...args),
     openLinkedSchedule: (link) => {
       setScheduleLocation({
@@ -1250,9 +1256,6 @@ export function createWorkbenchPageController<
     },
     notice
   });
-  function openWorkbenchNotification(notification: WorkbenchNotification): Promise<void> {
-    return targetNavigation.openWorkbenchNotification(notification);
-  }
   const { openRecentRun, openSessionGroupTarget, openNavigatedSession } = targetNavigation;
 
   const openSessionFromList = (sessionId: string) =>

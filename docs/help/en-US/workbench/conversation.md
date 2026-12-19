@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-19
 ---
 
 # Conversations, Tools, and Notifications
@@ -40,6 +40,8 @@ Approval cards require an explicit Allow or Reject action. Complete every answer
 When MAR Agent submits an in-app notification successfully, a bubble appears in the conversation outside the collapsible work details. It stays in the conversation history even if you’re already viewing the conversation or later mark the notification as read or delete it. The bubble doesn’t confirm email or push delivery.
 
 Open **Sessions & notifications** from the main navigation. The panel opens on **Notifications** when unread items exist; otherwise it opens on **Recent Runs**. Opening the panel does not mark items as read. Selecting a notification opens its target if it is still accessible. Recent Runs shows the latest task for each main Workspace session and chat. The **Work** or **Chat** label before the title identifies the source. For Work, the Workspace name next to the time helps distinguish sessions with the same title. Select a row to open that session or chat. The combined list includes active tasks and up to 100 finished tasks from the last 12 hours. Active tasks awaiting approval or an answer appear first. Open child sessions from the Workspace session list or their notifications. When a notification arrives for the active session or you return to it, unread status updates after confirmation from the service. If marking it read fails, the unread indicator is not cleared locally.
+
+Selecting a notification preview closes any dialogs in the way before opening the target. Closing the file window closes all its tabs. Save your edits first or confirm that you want to discard them when prompted. Choose **Cancel** to keep your draft without navigating or marking the session notification as read. If a submission is in progress or a confirmation is already open, finish that action first, then retry from **Sessions & notifications**.
 
 Notifications may report completed or failed runs, approvals, questions, plans, and uploads. Run, approval, question, and plan notifications remain on the Server for 24 hours. Upload notices are local to the current browser and do not count as unread. Selecting a Workspace notification opens its Node, Workspace, and Session if accessible; a hosted-conversation notification switches to Chat and opens that conversation. Explicitly stopping a Workspace session or a conversation does not create a completion notification. Press `Ctrl+Shift+E` (`Command+Shift+E` on macOS) to toggle the panel.
 

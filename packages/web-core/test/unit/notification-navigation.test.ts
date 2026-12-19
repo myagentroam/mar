@@ -5,7 +5,10 @@ import {
   createWorkbenchTargetNavigation,
   navigateWorkbenchNotification
 } from '../../src/service/workbench-notification-navigation-service.js';
-import type { WorkbenchNotification } from '../../src/service/workbench-notification-service.js';
+import {
+  createWorkbenchNotificationService,
+  type WorkbenchNotification
+} from '../../src/service/workbench-notification-service.js';
 import type { WorkbenchView } from '../../src/util/workbench-route.js';
 
 function fixture() {
@@ -67,6 +70,7 @@ describe('Workspace notification navigation', () => {
         syncStarted.resolve();
         return syncFinished.promise;
       }),
+      chatRevision: () => 0,
       openConversationTarget: vi.fn(),
       openLinkedSchedule: vi.fn(),
       discovery: { groupSelectionRevision: () => 0, selectGroup: vi.fn() },
@@ -102,23 +106,29 @@ describe('Workspace notification navigation', () => {
     );
   });
 
-  it('reveals the conversation for notifications and recent runs, but keeps task links in scheduling', async () => {
+  function guardedNavigation() {
     const target = { nodeId: 'node-2', workspaceId: 'workspace-2' };
     const workspaceTarget = ref<WorkspaceTarget>(target);
     const openLinkedSchedule = vi.fn();
-    const openNavigatedSession = vi.fn(async () => undefined);
+    const openNavigatedSession = vi.fn(async (_sessionId: string) => undefined);
     const selectSession = vi.fn(async () => undefined);
     const selectView = vi.fn();
+    const openConversationTarget = vi.fn();
+    const dismissDialogs = vi.fn<() => Promise<'closed' | 'blocked' | 'cancelled'> | undefined>();
+    const chatRevision = ref(0);
+    const view = ref<WorkbenchView>('nodes');
     const navigation = createWorkbenchTargetNavigation({
+      chatRevision: () => chatRevision.value,
+      dismissDialogs,
       workspaceTarget,
-      view: ref<WorkbenchView>('nodes'),
+      view,
       sessions: ref([]),
       selectView,
       applyWebUpdate: vi.fn(),
       closeMobileSidebar: vi.fn(),
       selectWorkspace: vi.fn(),
       syncWorkspaceSessions: vi.fn(async () => undefined),
-      openConversationTarget: vi.fn(),
+      openConversationTarget,
       openLinkedSchedule,
       discovery: { groupSelectionRevision: () => 0, selectGroup: vi.fn() },
       selection: () => ({
@@ -143,14 +153,109 @@ describe('Workspace notification navigation', () => {
       target: notification
     } satisfies WorkbenchNotification;
 
-    await navigation.openWorkbenchNotification(entry);
-    await navigation.openWorkbenchNotification(entry);
+    return {
+      navigation,
+      view,
+      chatRevision,
+      openConversationTarget,
+      selectView,
+      openNavigatedSession,
+      selectSession,
+      openLinkedSchedule,
+      entry,
+      dismissDialogs,
+      workspaceTarget,
+      target
+    };
+  }
+
+  it('does not override a new Chat selection while waiting for dismissal', async () => {
+    const { navigation, view, chatRevision, entry, dismissDialogs, selectView } =
+      guardedNavigation();
+    view.value = 'conversations';
+    const pending = Promise.withResolvers<'closed'>();
+    dismissDialogs.mockReturnValueOnce(pending.promise);
+    const begin = vi.fn(() => true);
+    const opening = navigation.openWorkbenchNotification(entry, begin);
+    chatRevision.value++;
+    pending.resolve('closed');
+    await opening;
+    expect(begin).not.toHaveBeenCalled();
+    expect(selectView).not.toHaveBeenCalled();
+  });
+
+  it('guards a scheduled conversation before leaving its parent editor', async () => {
+    const { navigation, dismissDialogs, selectView, openConversationTarget } = guardedNavigation();
+    const target = { nodeId: 'node', workspaceId: '@conversation:7', sessionId: 'chat' };
+    dismissDialogs.mockResolvedValueOnce('cancelled').mockResolvedValueOnce('closed');
+    await navigation.openSessionGroupTarget(target);
+    expect(selectView).not.toHaveBeenCalled();
+    expect(openConversationTarget).not.toHaveBeenCalled();
+    await navigation.openSessionGroupTarget(target);
+    expect(selectView).toHaveBeenCalledExactlyOnceWith('conversations');
+    expect(openConversationTarget).toHaveBeenCalledExactlyOnceWith('node', 'chat');
+  });
+
+  it('keeps the original navigation when another click is blocked by its confirmation', async () => {
+    const { navigation, entry, dismissDialogs, openNavigatedSession } = guardedNavigation();
+    const pending = Promise.withResolvers<'closed'>();
+    dismissDialogs.mockReturnValueOnce(pending.promise).mockResolvedValueOnce('blocked');
+    const row = { ...entry, expiresAt: Date.now() + 60_000 };
+    const other = { ...row, id: 'other', target: { ...row.target, sessionId: 'other' } };
+    const service = createWorkbenchNotificationService(ref('user'), {
+      onNotificationClick: navigation.openWorkbenchNotification
+    });
+    try {
+      service.notifications.value = [row, other];
+      const first = service.openNotification(row);
+      await service.openNotification(other);
+      expect(dismissDialogs).toHaveBeenCalledTimes(2);
+      expect(openNavigatedSession).not.toHaveBeenCalled();
+      pending.resolve('closed');
+      await first;
+      expect(openNavigatedSession).toHaveBeenCalledOnce();
+      expect(openNavigatedSession.mock.calls[0]?.[0]).toBe(row.target.sessionId);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('reveals the conversation for notifications and recent runs, but keeps task links in scheduling', async () => {
+    const {
+      navigation,
+      selectView,
+      openNavigatedSession,
+      selectSession,
+      openLinkedSchedule,
+      entry,
+      dismissDialogs,
+      workspaceTarget,
+      target
+    } = guardedNavigation();
+    const begin = vi.fn(() => true);
+    dismissDialogs.mockResolvedValueOnce('blocked');
+    await navigation.openWorkbenchNotification(entry, begin);
+    expect(begin).not.toHaveBeenCalled();
+    expect(selectView).not.toHaveBeenCalled();
+    await navigation.openWorkbenchNotification(entry, begin);
+    await navigation.openWorkbenchNotification(entry, begin);
+    expect(begin).toHaveBeenCalledTimes(2);
     expect(selectView.mock.calls).toEqual([['nodes'], ['nodes']]);
     expect(selectView.mock.invocationCallOrder[0]).toBeLessThan(
       openNavigatedSession.mock.invocationCallOrder[0]!
     );
     expect(openNavigatedSession).toHaveBeenCalledTimes(2);
 
+    dismissDialogs.mockResolvedValueOnce('cancelled');
+    await navigation.openSessionGroupTarget(notification);
+    expect(selectView).toHaveBeenCalledTimes(2);
+    const pending = Promise.withResolvers<'closed'>();
+    dismissDialogs.mockReturnValueOnce(pending.promise);
+    const stale = navigation.openSessionGroupTarget(notification);
+    workspaceTarget.value = { ...target };
+    pending.resolve('closed');
+    await stale;
+    expect(selectView).toHaveBeenCalledTimes(2);
     await navigation.openRecentRun({
       ...target,
       workspaceName: 'Workspace',
@@ -176,16 +281,19 @@ describe('Workspace notification navigation', () => {
     expect(openLinkedSchedule).not.toHaveBeenCalled();
 
     const reference = { kind: 'occurrence', id: 'occurrence-1' } as const;
-    await navigation.openWorkbenchNotification({
-      ...entry,
-      target: {
-        ...target,
-        targetType: 'SCHEDULED_TASK',
-        taskId: 'task-1',
-        taskName: 'Build checks',
-        reference
-      }
-    });
+    await navigation.openWorkbenchNotification(
+      {
+        ...entry,
+        target: {
+          ...target,
+          targetType: 'SCHEDULED_TASK',
+          taskId: 'task-1',
+          taskName: 'Build checks',
+          reference
+        }
+      },
+      begin
+    );
     expect(openLinkedSchedule).toHaveBeenCalledExactlyOnceWith({
       ...target,
       id: 'task-1',

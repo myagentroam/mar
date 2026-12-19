@@ -3,7 +3,12 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef, watch 
 import { useMarUiLocale } from '../../locale/index.js';
 import { MarButton } from '../button/index.js';
 import { hasPointerFocus, restoreSurfaceFocus } from '../popup/surface-focus.js';
-import { closeModal, getActiveMarDialog, openModal } from './modal-layer.js';
+import {
+  type DialogDismissResult,
+  closeModal,
+  getActiveMarDialog,
+  openModal
+} from './modal-layer.js';
 
 /** Owns one modal surface. The caller owns the flow, its guard and its business state. */
 defineOptions({ inheritAttrs: false });
@@ -20,6 +25,8 @@ const props = withDefaults(
     showClose?: boolean;
     /** Block user dismissal, including mobile Back. The owner can still close via modelValue. */
     closeLocked?: boolean;
+    /** A decision must be made by the user, never by an outside navigation. */
+    blockExternalDismiss?: boolean | (() => boolean);
     /** A local submission, unlike a dismissible read, owns the dialog until settled. */
     doing?: boolean;
     focusCloseOnOpen?: boolean;
@@ -136,30 +143,50 @@ async function finish(fromUser: boolean, alreadyClosed = false) {
   });
 }
 
-function handleClose(): void {
+async function requestDismiss(): Promise<DialogDismissResult> {
+  const owner = dialog.value;
+  const blocked = props.blockExternalDismiss;
+  if (
+    (typeof blocked === 'function' ? blocked() : blocked) ||
+    locked.value ||
+    pending ||
+    leaving.value ||
+    !owner?.open
+  )
+    return 'blocked';
+  await handleClose();
+  // Some owners unmount directly rather than calling done (e.g. file windows).
+  await nextTick();
+  return !owner.open ? 'closed' : locked.value ? 'blocked' : 'cancelled';
+}
+
+function handleClose(): Promise<void> | void {
   if (locked.value || !dialog.value?.open || pending || leaving.value) return;
   if (!props.beforeClose) {
-    void finish(true);
-    return;
+    return finish(true);
   }
   const request = ++generation;
   pending = true;
+  let closing: Promise<void> | undefined;
   const done = (cancel?: boolean) => {
     if (request !== generation || disposed) return;
     generation += 1;
     pending = false;
-    if (!cancel && !locked.value) void finish(true);
+    if (!cancel && !locked.value) closing = finish(true);
   };
   // A synchronous guard may deliberately withhold done. An async guard settles on return,
   // unless it has already called done. Older callbacks never close a newer opening.
   try {
     const result = props.beforeClose(done);
-    if (result)
-      void result.then(
-        () => done(true),
-        () => done(true)
-      );
-    else pending = false;
+    if (result) {
+      const settled = () => {
+        done(true);
+        return closing;
+      };
+      return result.then(settled, settled);
+    }
+    pending = false;
+    return closing;
   } catch (error) {
     done(true);
     throw error;
@@ -191,7 +218,7 @@ function onNativeClose(event: Event) {
   }
   // The model still owns the modal. Restore it before running its normal
   // close policy, which may refuse or open an unsaved-changes confirmation.
-  openModal(owner);
+  openModal(owner, requestDismiss);
   if (focused instanceof HTMLElement && owner.contains(focused)) {
     focused.focus({ preventScroll: true });
   }
@@ -238,7 +265,7 @@ watch(
     if (content) content.toggleAttribute('autofocus', !content.querySelector('[autofocus]'));
     // The native dialog would otherwise focus the invoker before the owner's close hook runs.
     invoker?.blur();
-    openModal(owner);
+    openModal(owner, requestDismiss);
     emit('focus', { preventScroll: true, ...(pointerFocus ? { focusVisible: false } : {}) });
     void nextTick(() =>
       afterMotion(owner, () => {

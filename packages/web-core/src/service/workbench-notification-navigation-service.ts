@@ -1,3 +1,4 @@
+import { isConversationAutomationScope } from '@myagentroam/protocol';
 import { watch, type Ref } from 'vue';
 import type { AsideSession } from './workbench-aside-service.js';
 import type { Session } from '../model/workbench.js';
@@ -10,10 +11,11 @@ import type { WorkspaceTarget } from '../model/workbench.js';
 import type { WorkbenchNotificationTarget } from './workbench-notification-service.js';
 import type { AutomationLink } from './automation-client.js';
 
-type SessionNotificationTarget = Exclude<
-  WorkbenchNotificationTarget,
-  { targetType: 'SCHEDULED_TASK' }
->;
+// Execution records carry the conversation identity without the notification's display name.
+type NavigationTarget =
+  | WorkbenchNotificationTarget
+  | { targetType: 'CONVERSATION'; nodeId: string; conversationId: string };
+type SessionNotificationTarget = Exclude<NavigationTarget, { targetType: 'SCHEDULED_TASK' }>;
 
 export async function navigateWorkbenchNotification(
   target: SessionNotificationTarget,
@@ -68,6 +70,7 @@ export function createWorkbenchTargetNavigation(input: {
     restoreSession?: import('./workbench-workspace-selection-service.js').WorkspaceSessionRestoration
   ) => Promise<boolean>;
   readonly syncWorkspaceSessions: (workspaceId: string, isCurrent: () => boolean) => Promise<void>;
+  readonly chatRevision: () => number;
   readonly openConversationTarget: (nodeId: string, conversationId: string) => Promise<void>;
   readonly openLinkedSchedule: (link: AutomationLink) => void;
   readonly discovery: Pick<
@@ -82,6 +85,9 @@ export function createWorkbenchTargetNavigation(input: {
   >;
   readonly onAsideRevealed: (target: AsideSession) => void;
   readonly notice: MessageFeedback;
+  readonly dismissDialogs?: (
+    current: () => boolean
+  ) => Promise<import('@myagentroam/mar-ui/dialog').DialogDismissResult> | undefined;
 }) {
   const {
     workspaceTarget,
@@ -107,30 +113,25 @@ export function createWorkbenchTargetNavigation(input: {
     { flush: 'sync' }
   );
 
-  async function openWorkbenchNotification(notification: WorkbenchNotification): Promise<void> {
-    if (notification.action === 'RELOAD_PAGE') {
-      await applyWebUpdate();
+  async function openWorkbenchNotification(
+    notification: WorkbenchNotification,
+    begin: () => boolean
+  ): Promise<void> {
+    if (notification.action === 'RELOAD_PAGE') return applyWebUpdate();
+    if (!notification.target) {
+      begin();
       return;
     }
-    const target = notification.target;
-    if (target === undefined) return;
-    if (target.targetType === 'SCHEDULED_TASK') {
-      input.openLinkedSchedule({
-        nodeId: target.nodeId,
-        workspaceId: target.workspaceId,
-        id: target.taskId,
-        reference: target.reference
-      });
-      return;
-    }
-    await navigateWorkbenchTarget(target, 'reuse');
+    return navigateWorkbenchTarget(notification.target, 'reuse', begin);
   }
 
   async function navigateWorkbenchTarget(
-    target: SessionNotificationTarget,
-    destination: 'main' | 'reuse'
+    target: NavigationTarget,
+    destination: 'main' | 'reuse',
+    begin?: () => boolean
   ): Promise<void> {
-    const revision = ++targetRevision;
+    // A click blocked by an existing confirmation must not supersede its owner.
+    let revision = targetRevision;
     let expectedViewRevision = viewRevision;
     let paneRevision: number | undefined;
     const isCurrent = () =>
@@ -143,6 +144,33 @@ export function createWorkbenchTargetNavigation(input: {
       expectedViewRevision = viewRevision;
     };
     try {
+      // All explicit target links share this boundary, including same-workspace reuse.
+      const workspace = workspaceTarget.value;
+      const inChat = input.view.value === 'conversations';
+      const chatRevision = inChat ? input.chatRevision() : undefined;
+      if (!inChat) paneRevision = input.selection().currentNavigationRevision();
+      const current = () =>
+        isCurrent() &&
+        (inChat ? input.chatRevision() === chatRevision : workspaceTarget.value === workspace);
+      const dismissal = input.dismissDialogs?.(current);
+      if (dismissal) {
+        const result = await dismissal;
+        if (!current()) return;
+        if (result === 'blocked') notice(translate('activityCenter.dismissBlocked'), 'warning');
+        if (result !== 'closed') return;
+      }
+      if (begin && !begin()) return;
+      revision = ++targetRevision;
+      paneRevision = undefined;
+      if (target.targetType === 'SCHEDULED_TASK') {
+        input.openLinkedSchedule({
+          nodeId: target.nodeId,
+          workspaceId: target.workspaceId,
+          id: target.taskId,
+          reference: target.reference
+        });
+        return;
+      }
       let groupRevision: number | undefined;
       await navigateWorkbenchNotification(target, {
         isCurrent,
@@ -233,7 +261,12 @@ export function createWorkbenchTargetNavigation(input: {
     workspaceId: string;
     sessionId: string;
   }): Promise<void> {
-    return navigateWorkbenchTarget({ targetType: 'WORKSPACE_SESSION', ...target }, 'main');
+    return navigateWorkbenchTarget(
+      isConversationAutomationScope(target.workspaceId)
+        ? { targetType: 'CONVERSATION', nodeId: target.nodeId, conversationId: target.sessionId }
+        : { targetType: 'WORKSPACE_SESSION', ...target },
+      'main'
+    );
   }
 
   function openNavigatedSession(
@@ -266,5 +299,10 @@ export function createWorkbenchTargetNavigation(input: {
         );
   }
 
-  return { openWorkbenchNotification, openRecentRun, openSessionGroupTarget, openNavigatedSession };
+  return {
+    openWorkbenchNotification,
+    openRecentRun,
+    openSessionGroupTarget,
+    openNavigatedSession
+  };
 }

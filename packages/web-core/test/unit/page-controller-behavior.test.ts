@@ -3144,18 +3144,21 @@ describe('Workbench controller composition behavior', () => {
       expect(page.sessionList.workspaceSessionGroup).toBe(previousGroup);
 
       const now = Date.now();
-      await captured.notificationOptions!.onNotificationClick!({
-        id: 'recovered-aside',
-        source: 'server',
-        kind: 'agent',
-        title: 'Aside update',
-        message: 'The Aside session has an update.',
-        read: false,
-        createdAt: now,
-        updatedAt: now,
-        expiresAt: now + 60_000,
-        target: { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: session.id }
-      });
+      await captured.notificationOptions!.onNotificationClick!(
+        {
+          id: 'recovered-aside',
+          source: 'server',
+          kind: 'agent',
+          title: 'Aside update',
+          message: 'The Aside session has an update.',
+          read: false,
+          createdAt: now,
+          updatedAt: now,
+          expiresAt: now + 60_000,
+          target: { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: session.id }
+        },
+        () => true
+      );
       await flushComponent();
       expect(page.aside.asideSessionLocation).toMatchObject({
         ...workspace,

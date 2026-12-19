@@ -4,10 +4,12 @@ import { onBeforeUnmount, ref } from 'vue';
 
 const props = defineProps<{
   readonly overlay: boolean;
+  readonly requestDismiss: () => Promise<boolean | void>;
+  readonly blockExternalDismiss?: () => boolean;
   readonly dialogClose?: boolean;
   readonly label: string;
 }>();
-const emit = defineEmits<{ focus: []; close: [] }>();
+const emit = defineEmits<{ focus: [] }>();
 const dialog = ref<InstanceType<typeof MarDialog>>();
 const closing = ref(false);
 let finishClose: ((closed: boolean) => void) | undefined;
@@ -18,10 +20,10 @@ function focusContent(): void {
   if (dialog.value?.panel === document.activeElement) emit('focus');
 }
 
-function requestClose(): void {
+async function requestClose(): Promise<void> {
   // Backdrop and native cancel (including mobile close requests) ask the
   // owner to close its tabs. Only close() starts the leave transition.
-  if (!closing.value) emit('close');
+  if (!closing.value) await props.requestDismiss();
 }
 
 function close(): Promise<boolean> {
@@ -59,6 +61,7 @@ defineExpose({ close, cancelClose, focusClose: () => dialog.value?.focusClose() 
     :focus-close-on-open="dialogClose"
     :close-on-click-modal="true"
     :before-close="requestClose"
+    :block-external-dismiss="blockExternalDismiss ?? false"
     append-to-body
     align-center
     destroy-on-close

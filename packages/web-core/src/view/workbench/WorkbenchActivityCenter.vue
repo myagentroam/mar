@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '../session/session-markers.css';
+import { getMarDialogLayer } from '@myagentroam/mar-ui/dialog';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
@@ -50,6 +51,12 @@ const open = computed({
     else desktopOpen.value = value;
   }
 });
+// Recreate the native popover on owner changes: moving an open popover hides it.
+const previewLayer = computed(() =>
+  previewId.value !== undefined && typeof document !== 'undefined'
+    ? getMarDialogLayer(document)
+    : undefined
+);
 const popoverOpen = computed({
   get: () => previewVisible.value || (!props.mobileMode && open.value),
   set: (value: boolean) => {
@@ -202,43 +209,49 @@ onBeforeUnmount(() => {
         />
       </button>
     </span>
-    <MarPopover
-      v-if="trigger"
-      v-model:visible="popoverOpen"
-      :virtual-ref="trigger"
-      trigger="click"
-      :hide-after="0"
-      :placement="mobileMode ? 'bottom-start' : 'right-start'"
-      width="min(390px, calc(100vw - 16px))"
-      :show-arrow="!mobileMode && previewId !== undefined"
-      popper-class="workbench-activity-popover mar-content-popover"
+    <Teleport
+      :key="previewLayer?.key ?? 'page'"
+      :to="previewLayer?.dialog ?? 'body'"
+      :disabled="!previewLayer"
     >
-      <WorkbenchNotificationList
-        v-if="previewId !== undefined"
-        class="activity-preview"
-        :service="service"
-        :uploads="uploads"
-        :status-label="statusLabel"
-        :preview-id="previewId"
-        @open-notification="selectNotification"
-        @retry-upload="emit('retryUpload', $event)"
-        @cancel-upload="emit('cancelUpload', $event)"
-        @remove-upload="emit('removeUpload', $event)"
-      />
-      <WorkbenchActivityPanel
-        v-else-if="!mobileMode"
-        v-model:page="page"
-        :service="service"
-        :uploads="uploads"
-        :status-label="statusLabel"
-        :mobile-mode="false"
-        @open-recent-run="selectRun"
-        @open-notification="selectNotification"
-        @retry-upload="emit('retryUpload', $event)"
-        @cancel-upload="emit('cancelUpload', $event)"
-        @remove-upload="emit('removeUpload', $event)"
-      />
-    </MarPopover>
+      <MarPopover
+        v-if="trigger"
+        v-model:visible="popoverOpen"
+        :virtual-ref="trigger"
+        trigger="click"
+        :hide-after="0"
+        :placement="mobileMode ? 'bottom-start' : 'right-start'"
+        width="min(390px, calc(100vw - 16px))"
+        :show-arrow="!mobileMode && previewId !== undefined"
+        popper-class="workbench-activity-popover mar-content-popover"
+      >
+        <WorkbenchNotificationList
+          v-if="previewId !== undefined"
+          class="activity-preview"
+          :service="service"
+          :uploads="uploads"
+          :status-label="statusLabel"
+          :preview-id="previewId"
+          @open-notification="selectNotification"
+          @retry-upload="emit('retryUpload', $event)"
+          @cancel-upload="emit('cancelUpload', $event)"
+          @remove-upload="emit('removeUpload', $event)"
+        />
+        <WorkbenchActivityPanel
+          v-else-if="!mobileMode"
+          v-model:page="page"
+          :service="service"
+          :uploads="uploads"
+          :status-label="statusLabel"
+          :mobile-mode="false"
+          @open-recent-run="selectRun"
+          @open-notification="selectNotification"
+          @retry-upload="emit('retryUpload', $event)"
+          @cancel-upload="emit('cancelUpload', $event)"
+          @remove-upload="emit('removeUpload', $event)"
+        />
+      </MarPopover>
+    </Teleport>
     <Teleport
       v-if="mobileMode && (mobilePresented ?? open) && mobilePanelTarget"
       :to="mobilePanelTarget"

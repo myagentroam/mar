@@ -220,6 +220,9 @@ test('HTML preview waits for a pending save without handing off the editor', asy
     await editor.fill('unsaved content');
     await page.getByRole('button', { name: 'Save', exact: true }).first().click();
     await expect.poll(() => finishSave !== undefined).toBe(true);
+    await page.locator('#external-navigation').dispatchEvent('click');
+    await expect(page.locator('#dismiss-result')).toHaveText('blocked');
+    await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Run HTML preview' }).first().click();
     await expect(editor).toContainText('unsaved content');
     expect(grants).toBe(0);
@@ -266,6 +269,40 @@ test('HTML preview waits for a pending save without handing off the editor', asy
     expect(grants).toBe(2);
   } finally {
     finishSave?.();
+    await fixture.close();
+  }
+});
+
+test('external navigation respects the file window draft guard and awaits the exit', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
+  try {
+    await page.route('**/api/workspaces/workspace/files/read?*', (route) =>
+      route.fulfill({
+        json: {
+          file: { encoding: 'utf-8', size: 4, content: 'disk', nextOffset: null, revision: 'r1' }
+        }
+      })
+    );
+    await page.goto(`${fixture.url}file-tabs.html?html-handoff`);
+    await page.locator('#open-html-source').click();
+    const editor = page.locator('.cm-content');
+    await expect(editor).toBeVisible();
+    if ((await editor.getAttribute('contenteditable')) !== 'true')
+      await page.getByRole('button', { name: 'Edit file', exact: true }).first().click();
+    await editor.fill('Keep this draft');
+    const request = () => page.locator('#external-navigation').dispatchEvent('click');
+    const guard = page.getByRole('dialog', { name: 'Unsaved changes' });
+    await request();
+    await guard.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('#dismiss-result')).toHaveText('cancelled');
+    await expect(editor).toContainText('Keep this draft');
+    await request();
+    await guard.getByRole('button', { name: 'OK', exact: true }).click();
+    await expect(page.locator('#dismiss-result')).toHaveText('closed');
+    await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
+  } finally {
     await fixture.close();
   }
 });

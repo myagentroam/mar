@@ -1,4 +1,5 @@
 import { createFileAccessFixture } from '../support/file-access-fixture.js';
+import { dismissMarDialogs } from '@myagentroam/mar-ui/dialog';
 import { h, nextTick, ref } from 'vue';
 import { createTooltipApp } from './tooltip-app.js';
 import Tabs from '../../src/view/workspace/WorkspaceFileTabs.vue';
@@ -171,6 +172,7 @@ function fileView(standaloneFileMode = false) {
     }
   });
 }
+const dismissal = ref('');
 const htmlPath = ref<string>();
 const showInspector = ref(true);
 let savedInspectorSnapshot: WorkspaceFileWorkbenchSnapshot | undefined;
@@ -290,6 +292,17 @@ createTooltipApp({
       ]);
     if (query.has('html-handoff'))
       return h('div', [
+        h(
+          'button',
+          {
+            id: 'external-navigation',
+            onClick: async () => {
+              dismissal.value = await dismissMarDialogs(document, () => true);
+            }
+          },
+          'External navigation'
+        ),
+        h('output', { id: 'dismiss-result' }, dismissal.value),
         h(
           'button',
           { id: 'open-html-source', onClick: () => void fileWorkbench.openFile('index.html') },

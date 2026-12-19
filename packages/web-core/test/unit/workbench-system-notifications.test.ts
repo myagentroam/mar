@@ -182,7 +182,9 @@ async function fixture(
         sessionId: 'session-1'
       }
     ],
-    onNotificationClick: openNotification
+    onNotificationClick: async (item, begin) => {
+      if (begin()) await openNotification(item);
+    }
   });
   disposers.push(state.dispose);
   await state.start();

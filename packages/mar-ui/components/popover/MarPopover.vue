@@ -128,6 +128,13 @@ watch(
   { flush: 'post' }
 );
 
+// Register before usePopup tears down the native surface. Unmounting a controlled
+// popover (e.g. moving it to a new modal owner) is not an outside dismissal.
+onBeforeUnmount(() => {
+  syncing = true;
+  ++generation;
+  clearTimeout(timer);
+});
 const popup = usePopup(
   () => {
     if (!syncing && displayed.value && props.outsideDismiss) hide();
@@ -161,10 +168,6 @@ watch(
   },
   { flush: 'post' }
 );
-onBeforeUnmount(() => {
-  ++generation;
-  clearTimeout(timer);
-});
 defineExpose({ hide });
 </script>
 

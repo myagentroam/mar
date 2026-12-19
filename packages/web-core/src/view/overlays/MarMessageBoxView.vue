@@ -134,6 +134,7 @@ const MessageBody = () => props.message;
 
 <template>
   <MarDialog
+    block-external-dismiss
     v-if="open"
     ref="dialog"
     :model-value="open"

@@ -57,6 +57,10 @@ export type LocalNotification = LocalNotificationRecord &
   );
 export type WorkbenchNotification =
   (ServerNotification & { readonly source: 'server'; readonly action?: never }) | LocalNotification;
+export type NotificationClickHandler = (
+  notification: WorkbenchNotification,
+  begin: () => boolean
+) => Promise<void>;
 export type WorkbenchNotificationKind = WorkbenchNotification['kind'];
 
 export interface LocalWorkspaceNotificationTarget {
@@ -207,7 +211,7 @@ export function createWorkbenchNotificationService(
     readonly request?: <T>(path: string, init?: RequestInit) => Promise<T>;
     readonly activeTargets?: () => readonly ActiveNotificationTarget[];
     readonly onWorkspaceRunCompleted?: (nodeId: string, workspaceId: string) => void;
-    readonly onNotificationClick?: (notification: WorkbenchNotification) => Promise<void>;
+    readonly onNotificationClick?: NotificationClickHandler;
   } = {}
 ): WorkbenchNotificationService {
   let storage: Storage = typeof localStorage === 'undefined' ? unboundAccountStorage : localStorage;
@@ -286,7 +290,7 @@ export function createWorkbenchNotificationService(
   });
   const applicationBadge = createApplicationBadgeSynchronization(unreadCount);
   let openingNotificationCount = 0;
-  let openingTargetKey: string | undefined;
+  let openingTarget: { click: number; key: string } | undefined;
   let notificationClickGeneration = 0;
   const systemNotifications = createWorkbenchSystemNotificationService(
     username,
@@ -665,7 +669,6 @@ export function createWorkbenchNotificationService(
     const account = username.value;
     const generation = loadGeneration;
     const clickGeneration = ++notificationClickGeneration;
-    openingTargetKey = undefined;
     const id = typeof input === 'string' ? input : input.id;
     openingNotificationCount += 1;
     try {
@@ -676,26 +679,31 @@ export function createWorkbenchNotificationService(
         (input.source === 'server' && input.target.targetType === 'SCHEDULED_TASK')
       )
         await load();
-      if (
-        generation !== loadGeneration ||
-        clickGeneration !== notificationClickGeneration ||
-        account !== username.value
-      )
-        return;
-      const notification = notifications.value.find(
-        (item) =>
-          item.id === id &&
-          item.expiresAt > Date.now() &&
-          item.source === (typeof input === 'string' ? 'server' : input.source)
-      );
-      if (notification === undefined) return;
-      // Session panes confirm reads after activation, never on the click itself.
-      if (notification.source === 'server' && notification.target.targetType !== 'SCHEDULED_TASK')
-        openingTargetKey = activeTargetKey(notification.target);
-      else markRead(notification.id);
-      await options.onNotificationClick?.(notification);
+      const currentAccount = () => generation === loadGeneration && account === username.value;
+      // Only the latest lookup can start. Once dispatched, navigation owns supersession.
+      if (!currentAccount() || clickGeneration !== notificationClickGeneration) return;
+      const resolve = () =>
+        notifications.value.find(
+          (item) =>
+            item.id === id &&
+            item.expiresAt > Date.now() &&
+            item.source === (typeof input === 'string' ? 'server' : input.source)
+        );
+      const notification = resolve();
+      if (!notification) return;
+      // Only the accepted navigation may enable destination reads. The row can disappear
+      // while the user decides whether to leave the current work surface.
+      const begin = () => {
+        if (!currentAccount() || !resolve()) return false;
+        if (notification.source === 'server' && notification.target.targetType !== 'SCHEDULED_TASK')
+          openingTarget = { click: clickGeneration, key: activeTargetKey(notification.target) };
+        else markRead(notification.id);
+        return true;
+      };
+      if (options.onNotificationClick) await options.onNotificationClick(notification, begin);
+      else begin();
     } finally {
-      if (clickGeneration === notificationClickGeneration) openingTargetKey = undefined;
+      if (openingTarget?.click === clickGeneration) openingTarget = undefined;
       if (generation === loadGeneration) openingNotificationCount -= 1;
     }
   }
@@ -1093,7 +1101,7 @@ export function createWorkbenchNotificationService(
   ): Promise<void> {
     const key = activeTargetKey(target);
     if (
-      (openingNotificationCount > 0 && openingTargetKey !== key) ||
+      (openingNotificationCount > 0 && openingTarget?.key !== key) ||
       systemNotifications.hasPending() ||
       !isWorkbenchForeground()
     )
@@ -1217,7 +1225,7 @@ export function createWorkbenchNotificationService(
       document.removeEventListener?.('visibilitychange', syncWebUpdatePreview);
     systemNotifications.dispose();
     openingNotificationCount = 0;
-    openingTargetKey = undefined;
+    openingTarget = undefined;
     applicationBadge.dispose();
     loadGeneration += 1;
     refreshRequested = false;

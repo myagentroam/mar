@@ -300,7 +300,8 @@ defineExpose({
     :overlay="props.presentation !== 'window'"
     :label="previewLabel"
     @focus="focusActivePage"
-    @close="requestCloseAll"
+    :request-dismiss="requestCloseAll"
+    :block-external-dismiss="hasPendingSave"
   >
     <section
       ref="root"

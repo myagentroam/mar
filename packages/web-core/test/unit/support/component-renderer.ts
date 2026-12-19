@@ -20,6 +20,8 @@ export interface TestElement {
   ownerDocument: { activeElement: null };
   querySelector(): null;
   querySelectorAll(): [];
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
   addEventListener(): void;
   getRootNode(): null;
 }
@@ -36,6 +38,12 @@ function element(type: string, text = ''): TestElement {
     ownerDocument: { activeElement: null },
     querySelector: () => null,
     querySelectorAll: () => [],
+    setAttribute(name, value) {
+      this.props[name] = value;
+    },
+    removeAttribute(name) {
+      delete this.props[name];
+    },
     addEventListener() {},
     getRootNode: () => null
   };

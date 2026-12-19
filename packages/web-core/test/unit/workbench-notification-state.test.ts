@@ -145,7 +145,9 @@ function recoveryFixture(
     activeTargets: () =>
       active.target === undefined ? active.others : [active.target, ...active.others],
     onWorkspaceRunCompleted,
-    ...(onNotificationClick === undefined ? {} : { onNotificationClick })
+    onNotificationClick: async (item, begin) => {
+      if (begin()) await onNotificationClick?.(item);
+    }
   });
   return {
     active,
@@ -159,6 +161,37 @@ function recoveryFixture(
 }
 
 describe('Workspace session unread queries', () => {
+  it('keeps a cancelled target unread and rechecks availability after dismissal', async () => {
+    const open = vi.fn(async () => {});
+    const pending = Promise.withResolvers<boolean>();
+    const beforeTargetOpen = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockReturnValueOnce(pending.promise);
+    let rows = [notification('guarded')];
+    const state = createWorkbenchNotificationService({ value: 'admin' } as never, {
+      request: vi.fn(async () => ({ notifications: rows })) as never,
+      onNotificationClick: async (_, begin) => {
+        if ((await beforeTargetOpen()) && begin()) await open();
+      }
+    });
+    try {
+      await state.load();
+      const row = state.notifications.value[0]!;
+      await state.openNotification(row);
+      expect(state.notifications.value[0]?.read).toBe(false);
+      expect(open).not.toHaveBeenCalled();
+      const opening = state.openNotification(row);
+      rows = [];
+      await state.load();
+      pending.resolve(true);
+      await opening;
+      expect(beforeTargetOpen).toHaveBeenCalledTimes(2);
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      state.dispose();
+    }
+  });
   it.each(['complete', 'cancel', 'fail'] as const)(
     'confirms an independent Aside while Main readiness stays pending, then %s',
     async (outcome) => {

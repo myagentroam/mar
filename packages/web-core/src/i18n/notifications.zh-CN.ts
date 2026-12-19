@@ -1,5 +1,6 @@
 export const notificationsZhCN = {
   activityCenter: {
+    dismissBlocked: '请先完成当前操作，再重试跳转。',
     title: '会话与通知',
     shortcut: '会话与通知（Ctrl/Cmd+Shift+E）',
     activeTaskCount: '活动任务：{count}',

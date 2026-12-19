@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MarDialog } from '@myagentroam/mar-ui/dialog';
+import { MarDialog, dismissMarDialogs } from '@myagentroam/mar-ui/dialog';
 import { nextTick, onBeforeUnmount, provide, ref } from 'vue';
 import {
   mountMobileDialogReturn,
@@ -134,6 +134,10 @@ const notificationCount = params.has('many-notifications')
       ? 2
       : 30;
 const service = createWorkbenchNotificationService(ref('fixture-user'), {
+  onNotificationClick: async (item, begin) => {
+    if ((await dismissMarDialogs(document, () => true)) === 'closed' && begin())
+      opened.value = item.id;
+  },
   request: async <T,>(path: string, init?: RequestInit) => {
     if (path === '/api/notifications/read-all' && init?.method === 'POST') notificationsRead = true;
     return {
@@ -378,7 +382,7 @@ onBeforeUnmount(() => {
       @select-mobile-utility-panel="navigation.selectMobileUtilityPanel"
       @close-mobile-sidebar="navigation.closeMobileSidebar"
       @open-recent-run="opened = $event.sessionId"
-      @open-notification="opened = $event.id"
+      @open-notification="service.openNotification"
       @retry-upload="opened = `retry:${$event.id}`"
       @remove-upload="opened = `remove:${$event.id}`"
       @cancel-upload="opened = `cancel:${$event.id}`"
@@ -447,6 +451,7 @@ onBeforeUnmount(() => {
       v-if="detailsOpen"
       v-model="detailsOpen"
       title="Guarded details"
+      :close-locked="params.has('locked')"
       :before-close="closeDetails"
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"

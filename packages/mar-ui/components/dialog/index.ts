@@ -1,2 +1,7 @@
 export { default as MarDialog } from './MarDialog.vue';
-export { getActiveMarDialog } from './modal-layer.js';
+export {
+  getActiveMarDialog,
+  getMarDialogLayer,
+  dismissMarDialogs,
+  type DialogDismissResult
+} from './modal-layer.js';

@@ -2800,7 +2800,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           })
         "
         @focus="filePage?.focus()"
-        @close="dismissFilePreview"
+        :request-dismiss="dismissFilePreview"
       >
         <WorkspaceTextFilePage
           :quote-target="composer?.quoteTarget"

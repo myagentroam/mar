@@ -115,7 +115,7 @@ watch(
     overlay
     :label="title"
     dialog-close
-    @close="close"
+    :request-dismiss="close"
   >
     <WorkspaceFormatFilePage
       kind="image"

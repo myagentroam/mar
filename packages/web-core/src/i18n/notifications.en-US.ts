@@ -1,5 +1,6 @@
 export const notificationsEnUS = {
   activityCenter: {
+    dismissBlocked: 'Finish the current action, then try opening the target again.',
     title: 'Sessions & notifications',
     shortcut: 'Sessions & notifications (Ctrl/Cmd+Shift+E)',
     activeTaskCount: 'Active tasks: {count}',

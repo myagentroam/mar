@@ -10,11 +10,7 @@ import { errorSummary } from '../../util/error-presentation.js';
 import { ApiError, errorCode } from '../../util/api-error.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
-import {
-  automationExecutionApiVersion,
-  conversationAutomationScope,
-  isConversationAutomationScope
-} from '@myagentroam/protocol';
+import { automationExecutionApiVersion, conversationAutomationScope } from '@myagentroam/protocol';
 
 import {
   computed,
@@ -43,7 +39,6 @@ import WorkspaceSessionList from '../../view/workspace/WorkspaceSessionList.vue'
 import WorkspaceSessionActionsMenu from '../workspace/WorkspaceSessionActionsMenu.vue';
 import SessionPromptDialog from '../workspace/SessionPromptDialog.vue';
 import AutomationsPanel from '../automation/AutomationsPanel.vue';
-import type { AutomationSessionScope } from '../../service/automation-client.js';
 import SessionShareDialog from '../workspace/SessionShareDialog.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import WorkspaceSessionCleanupDialog from '../../view/workspace/WorkspaceSessionCleanupDialog.vue';
@@ -116,17 +111,6 @@ const schedules = computed(() =>
     ? props.page.application.scheduleLocation
     : undefined
 );
-function openScheduledTarget(target: AutomationSessionScope): void {
-  if (isConversationAutomationScope(target.workspaceId)) {
-    props.page.application.selectNavigation('conversations');
-    void props.page.conversation.selectConversation({
-      nodeId: target.nodeId,
-      id: target.sessionId
-    });
-    return;
-  }
-  void props.page.selection.openSessionGroupTarget(target);
-}
 const browserSource = ref<AsideWorkspace & { browserId: string }>();
 const browserReturn = ref<AsideWorkspace & { browserId: string }>();
 const browserData = ref<AsideWorkspace & { browserId: string; kind: 'cache' | 'history' }>();
@@ -756,7 +740,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :linked-task="schedules.link"
       :request="page.identity.request"
       :invalidation="page.application.scheduleInvalidation"
-      @open-target="openScheduledTarget"
+      @open-target="page.selection.openSessionGroupTarget"
       @update:ownership="page.application.selectScheduleSection('mine', $event)"
       @back-to-schedules="page.application.selectScheduleSection('mine', 'all')"
     />
