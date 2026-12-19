@@ -16,7 +16,8 @@ import {
 } from '../../service/workspace-session-history-search-service.js';
 import type { WorkbenchSelectionView } from '../../service/workbench-session-selection-service.js';
 import { translate } from '../../service/locale-preference-service.js';
-import { errorMessage } from '../../util/error-presentation.js';
+import { errorCode } from '../../util/api-error.js';
+import { errorMessage, errorSummary } from '../../util/error-presentation.js';
 import { absoluteSessionTime } from '../../util/workbench-presentation.js';
 
 const props = defineProps<{
@@ -227,32 +228,37 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
         </button>
       </form>
 
-      <div ref="resultsBody" class="session-history-search__body">
-        <MarRegionStatus
-          v-if="error !== undefined || (loading && !buttonLoading)"
-          :placement="hasSearched ? 'top' : 'center'"
+      <!-- Keep retry reachable without scrolling away from the current hits. -->
+      <MarRegionStatus
+        v-if="error !== undefined || (loading && !buttonLoading)"
+        :placement="hasSearched ? 'top' : 'center'"
+      >
+        <MarButton
+          v-if="error !== undefined"
+          v-tooltip="!loading ? errorMessage(error) : ''"
+          :aria-description="!loading ? errorMessage(error) : undefined"
+          class="mar-region-retry-action"
+          link
+          :aria-disabled="loading"
+          :aria-busy="loading || undefined"
+          :aria-label="loading ? loadingText : undefined"
+          @click="submit"
         >
-          <MarButton
-            v-if="error !== undefined"
-            v-tooltip="!loading ? errorMessage(error) : ''"
-            :aria-description="!loading ? errorMessage(error) : undefined"
-            class="mar-region-retry-action"
-            link
-            :aria-disabled="loading"
-            :aria-busy="loading || undefined"
-            :aria-label="loading ? loadingText : undefined"
-            @click="submit"
-          >
-            <span v-if="loading" class="mar-inline-loading">
-              <MarIcon name="loading-action" />{{ loadingText }}
-            </span>
-            <template v-else>{{ translate('common.loadFailedRetry') }}</template>
-          </MarButton>
-          <p v-else class="mar-region-status" role="status">
-            <MarIcon name="loading-action" />
-            {{ loadingText }}
-          </p>
-        </MarRegionStatus>
+          <span v-if="loading" class="mar-inline-loading">
+            <MarIcon name="loading-action" />{{ loadingText }}
+          </span>
+          <template v-else>{{
+            errorCode(error) === 'SESSION_HISTORY_SEARCH_INTERRUPTED'
+              ? errorSummary(error)
+              : translate('common.loadFailedRetry')
+          }}</template>
+        </MarButton>
+        <p v-else class="mar-region-status" role="status">
+          <MarIcon name="loading-action" />
+          {{ loadingText }}
+        </p>
+      </MarRegionStatus>
+      <div v-show="hasSearched" ref="resultsBody" class="session-history-search__body">
         <MarAlert
           v-if="openError !== undefined"
           class="session-history-search__notice"

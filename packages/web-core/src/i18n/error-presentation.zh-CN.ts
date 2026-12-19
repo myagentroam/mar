@@ -124,6 +124,7 @@ export const errorPresentationZhCN = {
     WATCH_REQUEST_TIMEOUT: '订阅请求超时，请重新加载。',
     SESSION_WATCH_SNAPSHOT_TIMEOUT: '等待会话初始快照超时，请重新加载。',
     SESSION_HISTORY_INITIAL_FAILED: '无法加载会话记录，请重新加载。',
+    SESSION_HISTORY_SEARCH_INTERRUPTED: '搜索中断，点击重试',
     SESSION_HISTORY_INPUT_INVALID: '请输入有效的搜索内容或消息位置。',
     SESSION_HISTORY_ANCHOR_NOT_FOUND: '这条命中消息已无法定位，请重新搜索。',
     SESSION_WORKSPACE_MISMATCH: '此会话不在当前工作区内。',

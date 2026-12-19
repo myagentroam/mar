@@ -151,6 +151,7 @@ export const errorPresentationEnUS = {
     SESSION_WATCH_SNAPSHOT_TIMEOUT:
       'Timed out waiting for the initial session snapshot. Reload to try again.',
     SESSION_HISTORY_INITIAL_FAILED: 'Unable to load conversation history. Reload it to try again.',
+    SESSION_HISTORY_SEARCH_INTERRUPTED: 'Search interrupted. Retry',
     SESSION_HISTORY_INPUT_INVALID: 'Enter a valid search query or message location.',
     SESSION_HISTORY_ANCHOR_NOT_FOUND: 'This message can no longer be located. Search again.',
     SESSION_WORKSPACE_MISMATCH: 'This session is not in the current Workspace.',

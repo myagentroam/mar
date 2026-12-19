@@ -252,6 +252,46 @@ describe('Workspace session history search service', () => {
     expect(service.nextCursor.value).toBeNull();
   });
 
+  it.each([undefined, 'session-a'])(
+    'keeps an interrupted scan retryable for scope %s',
+    async (sessionId) => {
+      const ready = ref(true);
+      const late = Promise.withResolvers<unknown>();
+      const first = hit('first');
+      const second = hit('second');
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ ...page([first]), scan: { offset: 1, done: false } })
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValueOnce(page([]))
+        .mockResolvedValueOnce({ ...page([first, second]), scan: { offset: 2, done: true } });
+      const service = createWorkspaceSessionHistorySearchService({
+        http: { request } as unknown as ScopedHttpService,
+        workspace,
+        ready,
+        supported: ref(true),
+        ...(sessionId ? { sessionId: ref(sessionId) } : {})
+      });
+      const running = service.search('needle');
+      await vi.waitFor(() => expect(service.scanning.value).toBe(true));
+      ready.value = false;
+      ready.value = true;
+      late.resolve({ ...page([second]), scan: { offset: 2, done: true } });
+      await running;
+      expect(service.matches.value).toEqual([first]);
+      expect(service.scanning.value).toBe(false);
+      expect(service.truncated.value).toBe(false);
+      expect(service.error.value).toMatchObject({ code: 'SESSION_HISTORY_SEARCH_INTERRUPTED' });
+      expect(request).toHaveBeenCalledTimes(3);
+      await service.search(service.searchQuery.value);
+      expect(service.matches.value).toHaveLength(2);
+      ready.value = false;
+      ready.value = true;
+      expect(service.error.value).toBeUndefined();
+      expect(service.matches.value).toHaveLength(2);
+    }
+  );
+
   it('keeps confirmed results offline without allowing searches or accepting a late refresh', async () => {
     const ready = ref(true);
     const supported = ref(true);

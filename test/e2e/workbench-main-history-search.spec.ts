@@ -643,6 +643,77 @@ for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
   });
 }
 
+test('Interrupted history search keeps early hits and retries from the start after reconnect', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWorkspace(page);
+  const hit = {
+    sessionId,
+    title: 'Release planning',
+    messageRef: 'first',
+    timestamp: 1_800_000_007_000,
+    snippet: { before: 'The ', match: needle, after: ' is ready.' }
+  };
+  const early = Array.from({ length: 30 }, (_, index) => ({
+    ...hit,
+    messageRef: `early-${index}`
+  }));
+  const pending = Promise.withResolvers<void>();
+  let searches = 0;
+  await page.route('**/api/workspaces/workspace-1/session-history/search', async (route) => {
+    const { scan } = route.request().postDataJSON();
+    if (scan.cancel) return json(route, { matches: [], nextCursor: null, partial: false });
+    if (scan.offset !== undefined) {
+      await pending.promise;
+      return route.abort();
+    }
+    const done = ++searches > 1;
+    const matches = done ? [...early, hit] : early;
+    return json(route, {
+      matches,
+      nextCursor: null,
+      partial: false,
+      scan: { offset: matches.length, done }
+    });
+  });
+  const connect = (online: boolean) =>
+    page.evaluate((value) => {
+      (
+        window as unknown as {
+          __consoleMockWorkbenchWebSocket: {
+            emitNodeConnection(id: string, online: boolean): void;
+          };
+        }
+      ).__consoleMockWorkbenchWebSocket.emitNodeConnection('node-1', value);
+    }, online);
+  try {
+    await page.keyboard.press('Control+Shift+H');
+    const aside = page.locator('.workspace-aside');
+    const input = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
+    await input.fill(needle);
+    await input.press('Enter');
+    const results = aside.locator('[data-session-history-result]');
+    await expect(results).toHaveCount(early.length);
+    await results.last().scrollIntoViewIfNeeded();
+    await expect(results.first()).not.toBeInViewport();
+    await connect(false);
+    await expect(aside.getByText('搜索中断，点击重试')).toBeVisible();
+    await connect(true);
+    const retry = aside.getByRole('button', { name: '搜索中断，点击重试' });
+    await expect(retry).toBeInViewport();
+    await expect(results.first()).not.toBeInViewport();
+    await expect(results).toHaveCount(early.length);
+    expect(searches).toBe(1);
+    await retry.click();
+    await expect(results).toHaveCount(early.length + 1);
+    await expect(retry).toHaveCount(0);
+    expect(searches).toBe(2);
+  } finally {
+    pending.resolve();
+  }
+});
+
 test('Search displays an actionable hit before the scan completes and inserts a newer late hit', async ({
   page
 }) => {

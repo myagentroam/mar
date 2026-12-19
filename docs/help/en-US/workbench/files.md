@@ -1,6 +1,6 @@
 ---
 title: Browse, Search, and Manage Files
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-19
 ---
 
 # Browse, Search, and Manage Files
@@ -63,6 +63,8 @@ To search ignored files such as local configuration files or logs, set `"search.
 ## Search session history
 
 In the **Search** tab, choose **File contents** or **Session contents**. Each mode keeps a separate query. Enter a query and click the refresh icon beside the input or press Enter. Session history search finds messages in main sessions of the current Workspace and does not require Files permission. It matches literal keywords, not regular expressions, and does not match across line breaks. It is available while the selected Node is online, enabled, and supports session history search. Nodes with live search support group confirmed matches into one-second batches, returning the final batch as soon as the scan ends. Newer messages appear first. The list shows up to 100 matches. With live search, a newer match can replace the oldest one even after the list fills. Selecting a hit opens its session at the matching message. If the hit is no longer available, the workbench keeps your current conversation and reading position and asks you to search again. Press `Ctrl+Shift+H` (`Cmd+Shift+H` on macOS) to open session history search directly. For loading context around a hit, returning to the latest messages, and what happens after a confirmed send or queue, see [Reading a history search result](conversation.md#reading-a-history-search-result).
+
+If you lose the connection during a search, the matches already shown stay visible, but the results may be incomplete. After reconnecting, select **Search interrupted. Retry** to run the search again.
 
 Session history search matches message text, not attachment contents or metadata. It primarily supports MAR Agent. Support for Codex, Claude Code, and OpenCode is limited to readable history, so older or unavailable messages may not appear. A hit inside a folded Agent collaboration group opens the matching message without expanding its neighbors. Live search receives results without scrolling. On Nodes without live search, more results load automatically when the end of the list is visible, even if no matches have appeared yet. Scroll to the end to continue, or retry there if loading fails. An empty result applies only to the history searched.
 

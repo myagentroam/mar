@@ -283,7 +283,15 @@ export function createWorkspaceSessionHistorySearchService(options: {
     [options.ready, supported, () => options.sessionId?.value],
     ([ready, available, session], [, wasAvailable, previous]) => {
       if (available && wasAvailable && session === previous) {
-        if (!ready) interrupt();
+        if (!ready) {
+          // A live scan has no resumable cursor, even after publishing its first hits.
+          if (active)
+            error.value = new ApiError(
+              'SESSION_HISTORY_SEARCH_INTERRUPTED',
+              'The history search was interrupted by a disconnect.'
+            );
+          interrupt();
+        }
         return;
       }
       // Session switches invalidate results, not the term the user was looking for.
