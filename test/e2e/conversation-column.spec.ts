@@ -14,6 +14,50 @@ test.afterAll(async () => {
 });
 
 for (const width of [1280, 390]) {
+  test(`Covered timeline actions cannot be clicked through the header at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(
+      `${fixture.url}conversation-style.html?empty-layout&kind=workspace&state=nonempty&working`
+    );
+    const scroll = page.locator('.conversation-scroll');
+    const action = scroll.getByRole('button', { name: 'Test action' });
+    await scroll.locator('.conversation-scroll-content').evaluate((el) => {
+      el.style.minHeight = '2000px';
+      const button = document.createElement('button');
+      button.textContent = 'Test action';
+      button.style.cssText = 'display:block; margin: 100px auto; height: 16px; padding:0';
+      button.onclick = () => (button.dataset.clicked = 'yes');
+      el.append(button);
+    });
+    const viewport = (await scroll.boundingBox())!;
+    const initial = (await action.boundingBox())!;
+    const x = initial.x + initial.width / 2;
+    const top = initial.y - viewport.y - 1;
+    await scroll.evaluate((el, offset) => (el.scrollTop = offset), top);
+    await expect(scroll.locator('..')).toHaveClass(/fade-top/);
+    await page.mouse.click(x, viewport.y + 9);
+    await expect(action).not.toHaveAttribute('data-clicked', 'yes');
+    await expect(action).not.toBeFocused();
+    await page.mouse.wheel(0, -100);
+    await expect.poll(async () => (await action.boundingBox())!.y).toBeGreaterThan(viewport.y + 48);
+    await action.click();
+    await expect(action).toHaveAttribute('data-clicked', 'yes');
+    await action.evaluate((button) => {
+      button.removeAttribute('data-clicked');
+      button.style.marginTop = '1100px';
+    });
+    const bottom = viewport.y + viewport.height - 10;
+    await scroll.evaluate((el, y) => {
+      const button = el.querySelector('button')!;
+      el.scrollTop += button.getBoundingClientRect().top + 8 - y;
+    }, bottom);
+    expect(Math.abs((await action.boundingBox())!.y + 8 - bottom)).toBeLessThan(1);
+    await page.mouse.click(x, bottom);
+    await expect(action).not.toHaveAttribute('data-clicked', 'yes');
+  });
+
   test(`Timeline fades only edges with hidden messages at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(

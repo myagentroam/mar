@@ -713,6 +713,24 @@ onBeforeUnmount(() => {
   .under-header .conversation-scroll {
     scroll-padding-block: var(--title-fade-height, 0px) var(--working-overlap, min(28px, 12%));
   }
+  /* Hit-test the covered rows inside the scrollport so wheel and touch still scroll natively. */
+  .fade-top .conversation-scroll::before,
+  .fade-bottom .conversation-scroll::after {
+    content: '';
+    display: block;
+    position: sticky;
+    z-index: 1;
+  }
+  .fade-top .conversation-scroll::before {
+    top: 0;
+    height: var(--title-overlap, 0px);
+    margin-bottom: calc(-1 * var(--title-overlap, 0px));
+  }
+  .fade-bottom .conversation-scroll::after {
+    bottom: 0;
+    height: var(--working-overlap, 0px);
+    margin-top: calc(-1 * var(--working-overlap, 0px));
+  }
   .fade-top::before,
   .fade-bottom::after {
     content: '';
