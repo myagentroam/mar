@@ -10,6 +10,5 @@ export type SettingsSection =
   | 'personal-instructions'
   | 'git'
   | 'browser'
-  | 'registration'
   | 'shortcuts'
   | 'about';

@@ -81,7 +81,6 @@ export const workbenchPageZhCN = {
         '当前节点已被同一身份的新实例接管，终端和未持久化运行状态可能已重置。',
       receivedAnUnreadableLiveUpdate: '收到无法读取的实时更新。',
       unknown: '未知',
-      unableToCreateARegistrationToken: '无法创建注册密钥：{value0}',
       createANewSessionBranchBeforeThis:
         '将从此用户消息之前创建新会话分支。原会话和工作区文件不会改变。',
       branchThroughMessage:

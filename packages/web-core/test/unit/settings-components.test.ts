@@ -54,8 +54,6 @@ async function render(section: SettingsSection, slots = {}) {
           newPassword: '',
           changePassword: async () => false,
           passwordValidationError: '',
-          registrationLoading: false,
-          registrationToken: undefined,
           loading: false,
           formatSessionTime: String,
           request: async <T>(path: string, init?: RequestInit) => (await request(path, init)) as T,
@@ -96,8 +94,6 @@ describe('Shared personal settings components', () => {
       newPassword: '',
       changePassword: async () => false,
       passwordValidationError: '',
-      registrationLoading: false,
-      registrationToken: undefined,
       loading: false,
       formatSessionTime: String,
       request: vi.fn(),
@@ -149,8 +145,6 @@ describe('Shared personal settings components', () => {
         newPassword: '',
         changePassword: async () => false,
         passwordValidationError: '',
-        registrationLoading: false,
-        registrationToken: undefined,
         loading: false,
         formatSessionTime: String,
         request: vi.fn(),
@@ -329,18 +323,13 @@ describe('Shared personal settings components', () => {
     }
   );
 
-  it('renders host identity and registration ownership only in their corresponding slots', async () => {
-    const slots = {
-      'account-identity': () => h('aside', 'identity-extension'),
-      'registration-owner': () => h('aside', 'ownership-extension')
-    };
+  it('renders the host identity extension only in account settings', async () => {
+    const slots = { 'account-identity': () => h('aside', 'identity-extension') };
     const account = await render('account', slots);
     expect(account.html).toContain('identity-extension');
-    expect(account.html).not.toContain('ownership-extension');
-    const registration = await render('registration', slots);
-    expect(registration.html).toContain('ownership-extension');
-    expect(registration.html).not.toContain('identity-extension');
-    expect(registration.request).not.toHaveBeenCalled();
+    const appearance = await render('appearance', slots);
+    expect(appearance.html).not.toContain('identity-extension');
+    expect(appearance.request).not.toHaveBeenCalled();
   });
 
   it.each(['en-US', 'zh-CN'] as const)(

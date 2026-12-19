@@ -65,7 +65,6 @@ const app = createApp({
           sessions: [],
           newPassword: '',
           passwordValidationError: '',
-          registrationToken: undefined,
           loading: false,
           changePassword: async () => true,
           formatSessionTime: String,

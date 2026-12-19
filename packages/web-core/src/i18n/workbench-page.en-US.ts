@@ -87,7 +87,6 @@ export const workbenchPageEnUS = {
         'A newer instance with the same identity has taken over this node. Terminals and unpersisted run state may have been reset.',
       receivedAnUnreadableLiveUpdate: 'Received an unreadable live update.',
       unknown: 'Unknown',
-      unableToCreateARegistrationToken: 'Unable to create a registration key: {value0}',
       createANewSessionBranchBeforeThis:
         'Create a new session branch before this user message. The original session and workspace files will not change.',
       branchThroughMessage:

@@ -2,18 +2,13 @@
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
-import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { showMessage } from '@myagentroam/web-core/message-feedback';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '@myagentroam/web-core/MessageBoxService';
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { SettingsSection, UserSessionSummary, QuickPrompt } from '@/model/workbench';
-import {
-  organizationPath,
-  type OrganizationSummary
-} from '@/service/enterprise-management-service';
 import { oauthErrorMessage } from '@/util/oauth-callback';
 import { translate } from '@/service/locale-preference-service';
 import SharedSettingsContent from '@myagentroam/web-core/SettingsContent.vue';
@@ -23,8 +18,6 @@ const props = defineProps<{
   readonly sessions: readonly UserSessionSummary[];
   readonly newPassword: string;
   readonly passwordValidationError: string;
-  readonly registrationToken: string | undefined;
-  readonly registrationLoading: boolean;
   readonly loading: boolean;
   readonly changePassword: (input: {
     readonly currentPassword: string;
@@ -34,7 +27,6 @@ const props = defineProps<{
   readonly formatSessionTime: (value: number) => string;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly edition?: 'COMMUNITY' | 'ENTERPRISE';
-  readonly role?: 'ADMIN' | 'ORG_ADMIN' | 'MEMBER' | null;
   readonly managementWritable?: boolean;
   readonly quickPrompts: readonly QuickPrompt[];
   readonly quickPromptsLoading: boolean;
@@ -42,17 +34,12 @@ const props = defineProps<{
   readonly refreshQuickPrompts: () => Promise<void>;
 }>();
 
-const emit = defineEmits<{
-  createRegistrationToken: [ownership?: { ownerType: 'ORGANIZATION'; ownerOrganizationId: number }];
-}>();
 const webVersion = __MAR_WEB_VERSION__;
 const sharedProps = computed(() => ({
   section: props.section,
   sessions: props.sessions,
   newPassword: props.newPassword,
   passwordValidationError: props.passwordValidationError,
-  registrationToken: props.registrationToken,
-  registrationLoading: props.registrationLoading,
   loading: props.loading,
   changePassword: props.changePassword,
   formatSessionTime: props.formatSessionTime,
@@ -62,9 +49,6 @@ const sharedProps = computed(() => ({
   quickPromptsFailed: props.quickPromptsFailed,
   refreshQuickPrompts: props.refreshQuickPrompts
 }));
-const organizations = ref<readonly OrganizationSummary[]>([]);
-const registrationOwnerLabel = useId();
-const registrationOwner = ref<'PERSONAL' | number>('PERSONAL');
 interface OAuthBinding {
   readonly providerKey: string;
   readonly name: string;
@@ -75,20 +59,6 @@ const oauthBindings = ref<readonly OAuthBinding[]>([]);
 const oauthLoading = ref(false);
 let oauthLoadSequence = 0;
 let oauthActive = false;
-watch(
-  () => [props.section, props.edition] as const,
-  async ([section, edition]) => {
-    if (section !== 'registration' || edition !== 'ENTERPRISE' || props.role === 'MEMBER') return;
-    try {
-      organizations.value = (
-        await props.request<{ organizations: readonly OrganizationSummary[] }>('/api/organizations')
-      ).organizations;
-    } catch {
-      organizations.value = [];
-    }
-  },
-  { immediate: true }
-);
 watch(
   () => [props.section, props.edition] as const,
   ([section, edition]) => {
@@ -168,21 +138,9 @@ async function unbindOAuth(provider: OAuthBinding): Promise<void> {
       );
   }
 }
-function createNodeToken(): void {
-  emit(
-    'createRegistrationToken',
-    typeof registrationOwner.value === 'number'
-      ? { ownerType: 'ORGANIZATION', ownerOrganizationId: registrationOwner.value }
-      : undefined
-  );
-}
 </script>
 <template>
-  <SharedSettingsContent
-    v-bind="{ ...sharedProps, ...$attrs }"
-    :web-version="webVersion"
-    @create-registration-token="createNodeToken"
-  >
+  <SharedSettingsContent v-bind="{ ...sharedProps, ...$attrs }" :web-version="webVersion">
     <template #account-identity>
       <section
         v-if="edition === 'ENTERPRISE'"
@@ -246,43 +204,9 @@ function createNodeToken(): void {
         </MarTable>
       </section>
     </template>
-    <template #registration-owner>
-      <label v-if="edition === 'ENTERPRISE'" class="registration-owner">
-        <span :id="registrationOwnerLabel">{{
-          translate('generated.settingsContent.nodeOwnership')
-        }}</span>
-        <MarSelect
-          v-model="registrationOwner"
-          :aria-labelledby="registrationOwnerLabel"
-          :placeholder="translate('generated.settingsContent.selectOwnership')"
-          :clear-icon="marIcon('clear-input')"
-          :suffix-icon="marIcon('chevron-down')"
-        >
-          <MarOption :label="translate('generated.settingsContent.personal')" value="PERSONAL" />
-          <MarOption
-            v-for="organization in organizations"
-            :key="organization.id"
-            :label="organizationPath(organizations, organization.id)"
-            :value="organization.id"
-            :disabled="role === 'MEMBER' || managementWritable !== true"
-          />
-        </MarSelect>
-      </label>
-    </template>
   </SharedSettingsContent>
 </template>
 <style scoped>
-.registration-owner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--mar-font-size-meta);
-}
-
-.registration-owner .mar-ui-select {
-  width: min(280px, 70vw);
-}
-
 .admin-sessions-heading {
   display: flex;
   align-items: center;

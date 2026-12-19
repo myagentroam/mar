@@ -49,7 +49,6 @@ const settingsIcons = {
   'personal-instructions': 'document',
   git: 'branch',
   browser: 'web',
-  registration: 'desktop',
   shortcuts: 'keyboard',
   about: 'info'
 } as const satisfies Record<SettingsSection, MarIconName>;

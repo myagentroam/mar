@@ -1,8 +1,4 @@
-<script
-  setup
-  lang="ts"
-  generic="ManagementSection extends string, RegistrationContext, NodeRegistrationContext"
->
+<script setup lang="ts" generic="ManagementSection extends string, RegistrationContext">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { createMobileSurfaceFocusService } from '../../service/mobile-surface-focus-service.js';
 import { shortcutTooltip, workspaceKeys } from '../../service/console-shortcut-keys.js';
@@ -79,7 +75,7 @@ const SettingsContent = defineAsyncComponent({
 });
 
 const props = defineProps<{
-  page: WorkbenchSurfaceView<ManagementSection, RegistrationContext, NodeRegistrationContext>;
+  page: WorkbenchSurfaceView<ManagementSection, RegistrationContext>;
 }>();
 const navigateSession: OpenSessionReference = async (target, pane) => {
   try {
@@ -1393,8 +1389,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           :sessions-read-state="page.identity.adminSessionsReadState"
           :session-revoking="page.identity.adminSessionRevoking"
           :password-validation-error="page.identity.passwordValidationError"
-          :registration-token="page.settings.registrationToken"
-          :registration-loading="page.settings.registrationLoading"
           :loading="page.identity.loading"
           :format-session-time="page.identity.formatSessionTime"
           :request="page.identity.request"
@@ -1408,7 +1402,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           @logout-session="page.identity.logoutAdminSession"
           :change-password="page.identity.changePassword"
           @logout="page.identity.logout"
-          @create-registration-token="page.settings.createRegistrationToken"
           @check-for-updates="page.application.checkForUpdates"
           @apply-web-update="page.application.applyWebUpdate"
         />

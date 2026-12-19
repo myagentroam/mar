@@ -1,8 +1,4 @@
-<script
-  setup
-  lang="ts"
-  generic="ManagementSection extends string, RegistrationContext, NodeRegistrationContext"
->
+<script setup lang="ts" generic="ManagementSection extends string, RegistrationContext">
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import LoginPage from '../../view/LoginPage.vue';
@@ -25,8 +21,8 @@ import NodeDetailsDialogs from '../settings/NodeDetailsDialogs.vue';
 import type { NodeDetailsData, WorkspaceDetailsData } from '../../model/node-details.js';
 import type { NodeSummary, Workspace } from '../../model/workbench.js';
 const props = defineProps<{
-  page: WorkbenchShellView<ManagementSection, RegistrationContext, NodeRegistrationContext>;
-  surface: WorkbenchSurfaceView<ManagementSection, RegistrationContext, NodeRegistrationContext>;
+  page: WorkbenchShellView<ManagementSection, RegistrationContext>;
+  surface: WorkbenchSurfaceView<ManagementSection, RegistrationContext>;
 }>();
 const emit = defineEmits<{ openWorkspaceDetails: [nodeId: string, workspace: Workspace] }>();
 const { t } = useI18n();

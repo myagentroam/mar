@@ -32,7 +32,6 @@ describe('Public personal settings ownership', () => {
     ['account', 'Account security'],
     ['appearance', 'Theme'],
     ['shortcuts', 'Shortcuts'],
-    ['registration', 'Node registration'],
     ['about', '3.7.9-fixture'],
     ['quick-prompts', 'Quick Prompts'],
     ['personal-instructions', 'Personal Instructions']
@@ -60,8 +59,6 @@ describe('Public personal settings ownership', () => {
               sessions: [],
               newPassword: '',
               passwordValidationError: '',
-              registrationToken: undefined,
-              registrationLoading: false,
               loading: false,
               changePassword: async () => true,
               formatSessionTime: String,
@@ -72,8 +69,7 @@ describe('Public personal settings ownership', () => {
               refreshQuickPrompts: async () => undefined
             },
             {
-              'account-identity': () => h('p', 'Host identity extension'),
-              'registration-owner': () => h('p', 'Host registration extension')
+              'account-identity': () => h('p', 'Host identity extension')
             }
           )
       });
@@ -82,7 +78,6 @@ describe('Public personal settings ownership', () => {
       const html = await renderToString(app);
       expect(html.toLowerCase()).toContain(content.toLowerCase());
       expect(html.includes('Host identity extension')).toBe(section === 'account');
-      expect(html.includes('Host registration extension')).toBe(section === 'registration');
       expect(request).not.toHaveBeenCalled();
     }
   );
@@ -147,7 +142,8 @@ describe('Public personal settings ownership', () => {
     vi.stubGlobal('localStorage', storage);
     vi.stubGlobal('sessionStorage', storage);
 
-    const request = vi.fn().mockResolvedValue({});
+    const draft = { phrase: 'private-prompt', prompt: 'API-only quick prompt body' };
+    const request = vi.fn().mockResolvedValue({ prompt: { ...draft, id: 'saved', updatedAt: 1 } });
     const refresh = vi.fn().mockResolvedValue(undefined);
     const view = renderComponent(QuickPromptSettings, {
       request,
@@ -169,7 +165,8 @@ describe('Public personal settings ownership', () => {
       await trigger(save, 'onClick');
       expect(request).toHaveBeenCalledWith('/api/quick-prompts', {
         method: 'POST',
-        body: JSON.stringify({ phrase: 'private-prompt', prompt: 'API-only quick prompt body' })
+        body: JSON.stringify(draft),
+        signal: expect.any(AbortSignal)
       });
       expect(refresh).toHaveBeenCalledTimes(2);
       expect(view.findAll('MarDialog')).toHaveLength(0);

@@ -40,7 +40,6 @@ import {
 } from 'vue';
 import { createConversationSelectionService } from '@myagentroam/web-core/conversation-selection';
 import { createAdminAuthService } from './admin-auth-service.js';
-import { createNodeRegistrationService } from './node-registration-service.js';
 import { createRunnerUsageService } from './runner-usage-service.js';
 import { createRunnerProfileService } from './runner-profile-service.js';
 import { createWorkspaceRegistrationService } from './workspace-registration-service.js';
@@ -188,8 +187,7 @@ const SESSION_WATCH_REQUEST_TIMEOUT_MS = 10_000;
  */
 export function createWorkbenchPageController<
   ManagementSection extends string,
-  RegistrationContext = void,
-  NodeRegistrationContext = void
+  RegistrationContext = void
 >(options: {
   readonly navigation: WorkbenchNavigationService<
     WorkbenchView,
@@ -206,10 +204,6 @@ export function createWorkbenchPageController<
     input: WorkspaceRegistrationInput,
     context: RegistrationContext | undefined
   ) => Promise<unknown>;
-  readonly submitNodeRegistration?: (
-    request: <T>(path: string, init?: RequestInit) => Promise<T>,
-    context: NodeRegistrationContext | undefined
-  ) => Promise<{ token: string }>;
 }) {
   const managementComposition = options.management;
   const workspaceStartupStatus = ref<'loading' | 'failed' | 'ready'>('loading');
@@ -1601,7 +1595,6 @@ export function createWorkbenchPageController<
     terminalDocks.clear();
     quickPromptService.dispose();
     composerSkillService.clear();
-    nodeRegistration.clear();
     closeWorkspaceRegistration();
     clearNodeDetails();
     retainNodeManifests(new Set());
@@ -2188,18 +2181,6 @@ export function createWorkbenchPageController<
     openDraftSessionComposer();
   }
   openNewSessionComposerShortcut = openNewSessionComposer;
-
-  const nodeRegistration = createNodeRegistrationService<NodeRegistrationContext>({
-    request,
-    ...(options.submitNodeRegistration === undefined
-      ? {}
-      : { submit: options.submitNodeRegistration }),
-    notice,
-    errorMessage: message
-  });
-  const registrationToken = nodeRegistration.token;
-  const registrationLoading = nodeRegistration.pending;
-  const createRegistrationToken = nodeRegistration.create;
 
   watch(
     [view, settingsSection, () => admin.value.authenticated, () => admin.value.mustChangePassword],
@@ -2791,10 +2772,7 @@ export function createWorkbenchPageController<
       quickPrompts: quickPromptTargets.prompts,
       quickPromptsLoading: quickPromptTargets.loading,
       quickPromptsFailed: quickPromptTargets.failed,
-      refreshQuickPrompts: quickPromptService.refresh,
-      createRegistrationToken,
-      registrationToken,
-      registrationLoading
+      refreshQuickPrompts: quickPromptService.refresh
     }),
     interactions: proxyRefs({
       attachmentPreview,
@@ -2819,8 +2797,8 @@ export function createWorkbenchPageController<
       workspaceUploadStatusLabel,
       workspaceUploadTasks
     })
-  } satisfies WorkbenchShellView<ManagementSection, RegistrationContext, NodeRegistrationContext> &
-    WorkbenchSurfaceView<ManagementSection, RegistrationContext, NodeRegistrationContext>;
+  } satisfies WorkbenchShellView<ManagementSection, RegistrationContext> &
+    WorkbenchSurfaceView<ManagementSection, RegistrationContext>;
 }
 
 /** Domain contracts consumed independently by the shell and work surface. */

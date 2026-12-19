@@ -42,8 +42,8 @@ const settingsItems = computed(() => [
   { id: 'about' as const, label: translate('navigation.about') }
 ]);
 const initial = new URL(location.href).searchParams.get('section');
-if (initial === 'registration' || settingsItems.value.some((item) => item.id === initial))
-  navigation.selectSettings(initial as SettingsSection);
+const selected = settingsItems.value.find((item) => item.id === initial);
+if (selected) navigation.selectSettings(selected.id);
 
 const browserSettingsHttp = createWorkbenchHttpService({
   csrfToken: ref('settings-layout-fixture'),
@@ -250,8 +250,6 @@ onBeforeUnmount(() => {
         ]"
         new-password=""
         password-validation-error=""
-        :registration-token="'R'.repeat(43)"
-        :registration-loading="false"
         :loading="false"
         :change-password="async () => true"
         :format-session-time="formatDateTime"

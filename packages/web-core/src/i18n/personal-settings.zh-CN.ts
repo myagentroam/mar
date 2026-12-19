@@ -496,10 +496,6 @@ export const personalSettingsZhCN = {
       confirmNewPassword2: '再次输入新密码',
       cancel: '取消',
       confirmChange: '确认修改',
-      nodeRegistration: '节点注册',
-      createAOneTimeTokenThenComplete: '创建注册密钥后，在目标设备上完成节点注册。',
-      viewNodeDeploymentAndAutoStartGuide: '查看节点部署与自启动说明',
-      createOneTimeNodeRegistrationToken: '创建注册密钥',
       keyboardShortcuts: '快捷键',
       theFollowingShortcutsAreAvailableInThe: '以下快捷键在当前工作台可用。'
     }

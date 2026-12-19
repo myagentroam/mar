@@ -86,8 +86,6 @@ const props = defineProps<{
   readonly sessionRevoking?: string | undefined;
   readonly newPassword: string;
   readonly passwordValidationError: string;
-  readonly registrationToken: string | undefined;
-  readonly registrationLoading: boolean;
   readonly loading: boolean;
   readonly changePassword: WorkbenchIdentityView['changePassword'];
   readonly formatSessionTime: (value: number) => string;
@@ -104,7 +102,6 @@ const emit = defineEmits<{
   refreshSessions: [];
   logoutSession: [session: UserSessionSummary];
   logout: [];
-  createRegistrationToken: [];
   checkForUpdates: [];
   applyWebUpdate: [];
 }>();
@@ -394,40 +391,6 @@ async function confirmLogout(): Promise<void> {
           ></template
         >
       </MarDialog>
-    </section>
-    <section v-else-if="section === 'registration'" class="full settings-panel mar-settings-page">
-      <header class="mar-settings-heading">
-        <h2 class="mar-settings-page-title">
-          {{ translate('generated.settingsContent.nodeRegistration') }}
-        </h2>
-      </header>
-      <p class="registration-summary">
-        {{ translate('generated.settingsContent.createAOneTimeTokenThenComplete') }}
-      </p>
-      <p v-if="documentationAvailable" class="registration-guide">
-        <MarLink
-          type="primary"
-          :icon="marIcon('link')"
-          :underline="false"
-          :href="localizedDocsPath(locale, 'deployment/node-installation')"
-          target="_blank"
-          rel="noopener noreferrer"
-          >{{ translate('generated.settingsContent.viewNodeDeploymentAndAutoStartGuide') }}</MarLink
-        >
-      </p>
-      <div class="registration-action">
-        <slot name="registration-owner" />
-        <MarButton
-          :loading="registrationLoading"
-          type="primary"
-          @click="emit('createRegistrationToken')"
-        >
-          {{ translate('generated.settingsContent.createOneTimeNodeRegistrationToken') }}
-        </MarButton>
-      </div>
-      <p v-if="registrationToken" class="token registration-token">
-        <code>{{ registrationToken }}</code>
-      </p>
     </section>
     <ThemeSettings v-else-if="section === 'custom-themes'" class="full" />
     <section v-else-if="section === 'appearance'" class="full settings-panel mar-settings-page">
@@ -992,23 +955,6 @@ async function confirmLogout(): Promise<void> {
   margin-top: 10px;
   font-weight: 600;
 }
-
-.registration-token {
-  margin: 0.65rem 0 0;
-}
-
-.registration-token code {
-  display: block;
-  font-size: var(--mar-font-size-body);
-  line-height: 1.5;
-}
-
-.token {
-  border: 1px dashed var(--mar-border-strong);
-  border-radius: 4px;
-  background: var(--mar-fill-subtle);
-  padding: 0.55rem;
-}
 </style>
 
 <style scoped>
@@ -1102,30 +1048,6 @@ async function confirmLogout(): Promise<void> {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-body);
   line-height: 1.55;
-}
-
-.registration-summary {
-  margin-bottom: 0.65rem;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
-  line-height: 1.55;
-}
-
-.registration-guide {
-  margin: -0.2rem 0 0.75rem;
-  font-size: var(--mar-font-size-body);
-  line-height: 1.55;
-}
-
-.registration-guide :deep(.mar-ui-link) {
-  font-size: var(--mar-font-size-body);
-}
-
-.registration-action {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .admin-sessions {

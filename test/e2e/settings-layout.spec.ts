@@ -219,7 +219,6 @@ const sections = [
   },
   { id: 'browser', body: ':scope > section', selector: '.browser-settings', title: 'h1' },
   { id: 'git', body: 'ul', selector: '.personal-git-settings', title: 'h2' },
-  { id: 'registration', body: '.registration-action', selector: '.full', title: 'h2' },
   { id: 'shortcuts', body: '.shortcut-group', selector: '.full', title: 'h2' },
   { id: 'about', body: '.system-brand', selector: '.about-settings', title: 'h2' }
 ] as const;
@@ -272,12 +271,6 @@ for (const theme of ['daylight', 'dark']) {
           const available = outerBox.width - 2 * inset;
           expect(bodyBox.width).toBeCloseTo(wide ? available : Math.min(780, available), 0);
           expect(bodyBox.y).toBeGreaterThan(headerBox.y + headerBox.height);
-          if (section.id === 'registration') {
-            const token = panel.locator('.registration-token');
-            await expect(token).toBeVisible();
-            expect((await token.boundingBox())!.width).toBeCloseTo(bodyBox.width, 0);
-            expect(await token.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-          }
           await expect
             .poll(async () => {
               const outer = (await content.boundingBox())!;

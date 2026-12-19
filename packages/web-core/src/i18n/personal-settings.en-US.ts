@@ -509,11 +509,6 @@ export const personalSettingsEnUS = {
       confirmNewPassword2: 'Confirm New Password',
       cancel: 'Cancel',
       confirmChange: 'Confirm change',
-      nodeRegistration: 'Node Registration',
-      createAOneTimeTokenThenComplete:
-        'Create a registration key, then register the device you want to connect.',
-      viewNodeDeploymentAndAutoStartGuide: 'View Node deployment and auto-start guide',
-      createOneTimeNodeRegistrationToken: 'Create registration key',
       keyboardShortcuts: 'Keyboard Shortcuts',
       theFollowingShortcutsAreAvailableInThe:
         'The following shortcuts are available in the current workbench.'

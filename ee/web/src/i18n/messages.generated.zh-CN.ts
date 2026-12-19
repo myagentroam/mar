@@ -1884,17 +1884,6 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
     personalSettingsZhCN.generated.settingsContent.confirmNewPassword2,
   'settingsContent.cancel': personalSettingsZhCN.generated.settingsContent.cancel,
   'settingsContent.confirmChange': personalSettingsZhCN.generated.settingsContent.confirmChange,
-  'settingsContent.nodeRegistration':
-    personalSettingsZhCN.generated.settingsContent.nodeRegistration,
-  'settingsContent.createAOneTimeTokenThenComplete':
-    personalSettingsZhCN.generated.settingsContent.createAOneTimeTokenThenComplete,
-  'settingsContent.viewNodeDeploymentAndAutoStartGuide':
-    personalSettingsZhCN.generated.settingsContent.viewNodeDeploymentAndAutoStartGuide,
-  'settingsContent.nodeOwnership': '节点归属',
-  'settingsContent.selectOwnership': '请选择归属',
-  'settingsContent.personal': '个人',
-  'settingsContent.createOneTimeNodeRegistrationToken':
-    personalSettingsZhCN.generated.settingsContent.createOneTimeNodeRegistrationToken,
   'settingsContent.keyboardShortcuts':
     personalSettingsZhCN.generated.settingsContent.keyboardShortcuts,
   'settingsContent.theFollowingShortcutsAreAvailableInThe':

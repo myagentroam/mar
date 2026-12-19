@@ -1899,17 +1899,6 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
     personalSettingsEnUS.generated.settingsContent.confirmNewPassword2,
   'settingsContent.cancel': personalSettingsEnUS.generated.settingsContent.cancel,
   'settingsContent.confirmChange': personalSettingsEnUS.generated.settingsContent.confirmChange,
-  'settingsContent.nodeRegistration':
-    personalSettingsEnUS.generated.settingsContent.nodeRegistration,
-  'settingsContent.createAOneTimeTokenThenComplete':
-    personalSettingsEnUS.generated.settingsContent.createAOneTimeTokenThenComplete,
-  'settingsContent.viewNodeDeploymentAndAutoStartGuide':
-    personalSettingsEnUS.generated.settingsContent.viewNodeDeploymentAndAutoStartGuide,
-  'settingsContent.nodeOwnership': 'Node Ownership',
-  'settingsContent.selectOwnership': 'Select ownership',
-  'settingsContent.personal': 'Personal',
-  'settingsContent.createOneTimeNodeRegistrationToken':
-    personalSettingsEnUS.generated.settingsContent.createOneTimeNodeRegistrationToken,
   'settingsContent.keyboardShortcuts':
     personalSettingsEnUS.generated.settingsContent.keyboardShortcuts,
   'settingsContent.theFollowingShortcutsAreAvailableInThe':

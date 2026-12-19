@@ -5,7 +5,7 @@ import type {
   WorkspaceHistorySearchScope
 } from '../service/workspace-session-history-search-service.js';
 import type { WorkbenchInteractionsView } from '../service/workbench-page-interaction-service.js';
-import type { WorkbenchSettingsView } from '../service/node-registration-service.js';
+import type { QuickPrompt } from '../model/workbench.js';
 import type { WorkbenchRegistrationView } from '../service/workspace-registration-service.js';
 import type { WorkbenchResourcesView } from '../service/workbench-capability-service.js';
 import type { WorkbenchIdentityView } from '../service/admin-auth-service.js';
@@ -27,11 +27,7 @@ import type {
 
 export type WorkspaceSearchSegment = 'files' | 'session-history';
 
-export interface WorkbenchShellView<
-  ManagementSection extends string,
-  RegistrationContext,
-  NodeRegistrationContext
-> {
+export interface WorkbenchShellView<ManagementSection extends string, RegistrationContext> {
   readonly application: WorkbenchApplicationView<ManagementSection>;
   readonly files: WorkbenchFilesView;
   readonly conversation: WorkbenchConversationView;
@@ -48,11 +44,7 @@ export interface WorkbenchShellView<
   readonly uploads: WorkbenchUploadsView;
 }
 
-export interface WorkbenchSurfaceView<
-  ManagementSection extends string,
-  RegistrationContext,
-  NodeRegistrationContext
-> {
+export interface WorkbenchSurfaceView<ManagementSection extends string, RegistrationContext> {
   readonly application: WorkbenchApplicationView<ManagementSection>;
   readonly aside: WorkbenchAsideView;
   readonly browser: WorkbenchBrowserService;
@@ -83,6 +75,11 @@ export interface WorkbenchSurfaceView<
   };
   readonly selection: WorkbenchSelectionView;
   readonly sessionList: WorkbenchSessionListView;
-  readonly settings: WorkbenchSettingsView<NodeRegistrationContext>;
+  readonly settings: {
+    readonly quickPrompts: readonly QuickPrompt[];
+    readonly quickPromptsLoading: boolean;
+    readonly quickPromptsFailed: boolean;
+    readonly refreshQuickPrompts: () => Promise<void>;
+  };
   readonly terminal: WorkbenchTerminalView;
 }

@@ -38,7 +38,7 @@ function pageFixture(
     application: {},
     registration: {},
     tree: {},
-    selection: {},
+    selection: { strip: { directory: 'nodes' } },
     notifications: {},
     uploads: {},
     conversation: {},

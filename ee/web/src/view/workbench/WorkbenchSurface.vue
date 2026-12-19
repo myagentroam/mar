@@ -24,9 +24,8 @@ const SettingsContent = defineAsyncComponent({
   loadingComponent,
   delay: 0
 });
-type NodeOwnership = Extract<WorkspaceRegistrationOwnership, { ownerType: 'ORGANIZATION' }>;
 type CoreSurfaceProps = Parameters<
-  typeof CoreSurface<ManagementSection, WorkspaceRegistrationOwnership, NodeOwnership>
+  typeof CoreSurface<ManagementSection, WorkspaceRegistrationOwnership>
 >[0];
 defineProps<{ page: CoreSurfaceProps['page']; schedules?: CoreSurfaceProps['schedules'] }>();
 </script>
@@ -68,13 +67,10 @@ defineProps<{ page: CoreSurfaceProps['page']; schedules?: CoreSurfaceProps['sche
         :sessions-read-state="page.identity.adminSessionsReadState"
         :session-revoking="page.identity.adminSessionRevoking"
         :password-validation-error="page.identity.passwordValidationError"
-        :registration-token="page.settings.registrationToken"
-        :registration-loading="page.settings.registrationLoading"
         :loading="page.identity.loading"
         :format-session-time="page.identity.formatSessionTime"
         :request="page.identity.request"
         :edition="page.identity.admin.edition ?? 'COMMUNITY'"
-        :role="page.identity.admin.role ?? null"
         :management-writable="page.identity.admin.managementWritable ?? true"
         :quick-prompts="page.settings.quickPrompts"
         :quick-prompts-loading="page.settings.quickPromptsLoading"
@@ -86,7 +82,6 @@ defineProps<{ page: CoreSurfaceProps['page']; schedules?: CoreSurfaceProps['sche
         @logout-session="page.identity.logoutAdminSession"
         :change-password="page.identity.changePassword"
         @logout="page.identity.logout"
-        @create-registration-token="page.settings.createRegistrationToken"
       />
     </template>
     <template #management-notice>
