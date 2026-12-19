@@ -43,8 +43,10 @@ const area = new URLSearchParams(location.search).get('area');
 const idle = area === 'idle-upgrade' || area === 'idle-node' || area === 'idle-management';
 const audit = area === 'audit';
 const usage = area === 'usage';
-const secrets = area === 'secrets' || area === 'node-secrets';
-const chinese = secrets || new URLSearchParams(location.search).get('locale') === 'zh-CN';
+const secrets = area === 'secrets' || area === 'node-secrets' || area === 'workspace-secrets';
+const longName = new URLSearchParams(location.search).has('long-name');
+const locale = new URLSearchParams(location.search).get('locale');
+const chinese = locale === 'zh-CN' || (secrets && locale === null);
 const tall = new URLSearchParams(location.search).has('tall');
 const many = new URLSearchParams(location.search).has('many');
 const pending: {
@@ -155,13 +157,15 @@ window.managementPageFixture = {
           entry.resolve({ value: 'demo-token-not-a-real-secret' });
         } else {
           const nodeId = url.searchParams.get('nodeId');
+          const workspaceId = url.searchParams.get('workspaceId');
           entry.resolve({
             secrets: [
               {
                 id: 'fixture-secret',
-                name: 'DEMO_API_TOKEN',
-                scope: nodeId ? 'NODE' : 'PERSONAL',
+                name: longName ? `DEMO_API_TOKEN_${'EXAMPLE_'.repeat(6)}` : 'DEMO_API_TOKEN',
+                scope: workspaceId ? 'WORKSPACE' : nodeId ? 'NODE' : 'PERSONAL',
                 nodeId,
+                workspaceId,
                 createdAt: 1,
                 updatedAt: 1
               }
@@ -341,6 +345,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       })
     );
   if (path === '/api/nodes') return { nodes } as T;
+  if (
+    secrets &&
+    (path === '/api/connectors/nodes/demo-node/overrides' ||
+      path === '/api/connectors/nodes/demo-node/workspaces/demo-workspace/overrides')
+  )
+    return { overrides: [] } as T;
   if (path === '/api/system-settings' && idle)
     return new Promise<T>((resolve, reject) =>
       pending.push({ path, resolve: (value) => resolve(value as T), reject })
@@ -414,6 +424,18 @@ function renderPage() {
         resourceType: 'NODE',
         writable: true,
         idleUpgradeAdmin: true
+      });
+    case 'workspace-secrets':
+      return h(NodeDetailsDialogs, {
+        request,
+        nodeOpen: false,
+        workspaceOpen: true,
+        usageOpen: false,
+        workspace: { id: 'demo-workspace', label: 'Example workspace', path: '/example' },
+        workspaceNodeId: 'demo-node',
+        workspaceSecretManageable: true,
+        usageDisabledReason: () => '',
+        secretWritable: true
       });
     case 'node-secrets':
       return h(NodeDetailsDialogs, {

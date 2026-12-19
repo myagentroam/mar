@@ -192,7 +192,13 @@ const displayRows = computed(() =>
   justify-content: space-between;
   gap: 0.75rem;
 }
+.connector-overrides header > button {
+  flex: none;
+  max-width: 100%;
+}
 .connector-overrides h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--mar-font-size-title);
   margin: 0;
 }

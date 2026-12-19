@@ -189,7 +189,51 @@ test('Node name validation on blur does not move Save out from under the pointer
 });
 
 // @test-covers packages/web-core/src/view/settings/EnvironmentSecretManager.vue
-for (const area of ['secrets', 'node-secrets'] as const) {
+for (const area of ['secrets', 'node-secrets', 'workspace-secrets'] as const) {
+  test(`English secret filter stays inside ${area} on narrow screens`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(`${fixture.url}management-page.html?area=${area}&locale=en-US&long-name`);
+    await expect
+      .poll(() => page.evaluate(() => window.managementPageFixture.calls().length))
+      .toBe(1);
+    await page.evaluate(() => window.managementPageFixture.settle(0, true));
+    const heading = page.locator('.secret-heading');
+    await heading.scrollIntoViewIfNeeded();
+    await expect(heading.getByRole('textbox')).toBeVisible();
+    expect(await heading.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect(heading.locator('.mar-ui-input')).toBeInViewport({ ratio: 0.99 });
+    const trigger = page.locator('.secret-table').getByRole('button', { name: /^DEMO_API_TOKEN_/ });
+    await trigger.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath('long-name.png') });
+    if (area !== 'secrets') {
+      const refresh = page
+        .locator('.connector-overrides header')
+        .getByRole('button', { name: 'Refresh' });
+      await expect(refresh).toBeVisible();
+      const lines = await refresh.evaluate((button) => {
+        const range = document.createRange();
+        const text = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+        while (text.nextNode()) {
+          if (text.currentNode.textContent?.trim() !== 'Refresh') continue;
+          range.selectNodeContents(text.currentNode);
+          return range.getClientRects().length;
+        }
+        return 0;
+      });
+      expect(lines).toBe(1);
+      expect(await refresh.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    }
+    await expect(trigger).toHaveCSS('text-align', 'start');
+    await trigger.press('Enter');
+    const detail = page.getByRole('dialog', { name: /^DEMO_API_TOKEN_/ });
+    await expect(detail).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 300 });
+    await expect(detail.locator('footer button')).toBeInViewport({ ratio: 0.99 });
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await expect(page.getByRole('dialog')).toHaveCount(area === 'secrets' ? 0 : 1);
+  });
+
   test(`Environment secret values stay out of ${area} lists and require explicit reveal`, async ({
     page
   }, testInfo) => {
@@ -202,7 +246,9 @@ for (const area of ['secrets', 'node-secrets'] as const) {
       .toEqual([
         area === 'secrets'
           ? expect.stringMatching(/^\/api\/environment-secrets\?page=1&/u)
-          : '/api/environment-secrets?nodeId=demo-node'
+          : area === 'node-secrets'
+            ? '/api/environment-secrets?nodeId=demo-node'
+            : '/api/environment-secrets?nodeId=demo-node&workspaceId=demo-workspace'
       ]);
     await page.evaluate(() => window.managementPageFixture.settle(0, true));
     const list = page.locator('.secret-table').getByRole('table');
@@ -514,6 +560,43 @@ test('An email catalog failure is not an empty catalog and reopening retries the
   await open.click();
   await expect(viewer.getByText(/Check the Server database migration/)).toBeVisible();
   expect(reads).toBe(2);
+});
+
+test('Forced colors mark only the chosen email template after focus leaves', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  const { smtp } = await openMailSettings(page);
+  await page.route('**/api/mail/templates', (route) =>
+    route.fulfill({
+      json: ['en-US', 'zh-CN'].map((locale) => ({
+        id: locale,
+        locale,
+        name: locale,
+        kind: 'TEST',
+        subject: 'Check email',
+        body: 'Message',
+        revision: 1,
+        isDefault: true
+      }))
+    })
+  );
+  await smtp.getByRole('button', { name: 'View email templates' }).click();
+  const choices = page.locator('.template-choice');
+  await expect(choices).toHaveCount(2);
+  for (const index of [1, 0]) {
+    const selected = choices.nth(index);
+    await selected.click();
+    await page.mouse.move(0, 0);
+    await selected.blur();
+    await expect(selected).toHaveAttribute('aria-pressed', 'true');
+    await expect(selected.locator('.template-choice__name')).toHaveCSS(
+      'text-decoration-line',
+      'underline'
+    );
+    await expect(choices.nth(1 - index).locator('.template-choice__name')).toHaveCSS(
+      'text-decoration-line',
+      'none'
+    );
+  }
 });
 
 test('Selecting the same email template retries a failed preview without reopening', async ({

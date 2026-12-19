@@ -400,4 +400,9 @@ async function sendTest(): Promise<void> {
     transition: none;
   }
 }
+@media (forced-colors: active) {
+  .template-choice[aria-pressed='true'] .template-choice__name {
+    text-decoration: underline;
+  }
+}
 </style>

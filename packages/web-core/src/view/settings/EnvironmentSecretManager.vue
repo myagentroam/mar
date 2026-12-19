@@ -469,9 +469,13 @@ function message(error: unknown): string {
         min-width="150"
       >
         <template #default="{ row }">
-          <MarButton link v-tooltip="row.name" @click.stop="openSecretDetails(row)">{{
-            row.name
-          }}</MarButton>
+          <MarButton
+            link
+            class="secret-name"
+            v-tooltip="row.name"
+            @click.stop="openSecretDetails(row)"
+            >{{ row.name }}</MarButton
+          >
         </template>
       </MarTableColumn>
       <MarTableColumn
@@ -677,8 +681,16 @@ function message(error: unknown): string {
   gap: 12px;
   padding: 10px 0 8px;
 }
+.secret-heading .mar-filter-field {
+  min-width: 0;
+  flex-wrap: wrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .secret-heading .mar-ui-input {
-  width: min(240px, 100%);
+  flex: 1 1 12rem;
+  min-width: 0;
+  width: 240px;
 }
 .secret-toolbar {
   display: flex;
@@ -701,6 +713,9 @@ function message(error: unknown): string {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   line-height: 1.45;
+}
+.secret-name {
+  text-align: start;
 }
 .secret-value-field {
   display: grid;
