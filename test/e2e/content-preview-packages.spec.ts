@@ -1,3 +1,4 @@
+import { registerStreamingUiCases } from './streaming-ui.cases.js';
 import { createRequire } from 'node:module';
 import { expect, test, type Page } from '@playwright/test';
 import { grantClipboardPermissions } from './support/clipboard.js';
@@ -13,7 +14,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/markdown-preview/src/util/markdown-math.ts
 // @test-covers packages/markdown-preview/src/interactive/preview.css
 // @test-covers packages/markdown-preview/src/interactive/preview-runtime.ts
-// @test-covers packages/markdown-preview/src/interactive/preview-compiler.ts
+
 // @test-covers packages/markdown-preview/src/interactive/ui4a-visuals.tsx
 // @test-covers packages/markdown-preview/scripts/preview-runtime.ts
 
@@ -41,6 +42,8 @@ test.beforeAll(async () => {
   });
 });
 test.afterAll(async () => fixture?.close());
+
+registerStreamingUiCases(() => fixture.url + entry);
 
 test('The editor and both Diff modes work without a workspace host', async ({ page }) => {
   await page.goto(fixture.url + entry);
@@ -407,7 +410,8 @@ test('A streamed ui/tsx fence stays hidden until React produces content', async 
     'Before the preview',
     '```ui/tsx',
     'export default function App() {',
-    '  console.info("React prefix rendered");'
+    '  console.info("React prefix rendered");',
+    '  return <>{null}'
   ].join('\n');
   const compiled = page.waitForEvent('console', {
     predicate: (message) => message.text() === 'React prefix rendered'
@@ -423,7 +427,7 @@ test('A streamed ui/tsx fence stays hidden until React produces content', async 
   await expect(fence).toBeHidden();
   await expect(fence).toHaveCSS('height', '0px');
   await expect(fence.getByRole('button', { name: 'Copy code' })).toHaveCount(0);
-  await update(`${prefix}\n  return <p>First visible content</p>;`);
+  await update(`${prefix}\n  <p>First visible content</p></>;`);
   await expect(app.getByText('First visible content')).toBeVisible();
   await expect(fence).toBeVisible();
   await expect(fence.locator('pre')).toBeHidden();

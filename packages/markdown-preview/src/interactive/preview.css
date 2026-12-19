@@ -137,7 +137,11 @@
   font-weight: 600;
 }
 
+/* Keep wide native tables scrollable without moving sibling controls. */
 :where(table) {
+  display: block;
+  max-inline-size: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
 }
 
@@ -184,6 +188,7 @@
 
 :where([data-ui4a-field]) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
 }
 
@@ -213,4 +218,31 @@
 :where([role='tab'][aria-selected='true']) {
   background: var(--mar-fill-selection, var(--surface-2));
   font-weight: 600;
+}
+
+:where(math[display='block']) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+:where(input, select, textarea):where(:user-invalid, [aria-invalid='true']) {
+  border-color: var(--danger);
+  border-inline-start-width: 0.2rem;
+}
+
+:where(button:enabled:active) {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+@media (forced-colors: active) {
+  :where(:disabled) {
+    opacity: 1;
+    color: GrayText;
+    background: Canvas;
+    border-color: GrayText;
+  }
+
+  :where([role='tab'][aria-selected='true']) {
+    border-block-end: 0.2rem solid Highlight;
+  }
 }

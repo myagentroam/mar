@@ -1,0 +1,28 @@
+{
+  "name": "@myagentroam/streaming-ui",
+  "version": "0.17.10",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./prefix": "./src/prefix.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test:unit": "node --import tsx --test test/unit/*.test.ts"
+  },
+  "dependencies": {
+    "@babel/standalone": "7.29.18"
+  },
+  "peerDependencies": {
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/babel__standalone": "7.1.9",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  }
+}

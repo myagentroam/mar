@@ -12,16 +12,14 @@
     "./url-segments": "./src/util/http-url-segments.ts"
   },
   "dependencies": {
-    "@babel/standalone": "7.29.18",
     "@myagentroam/mar-ui": "workspace:*",
+    "@myagentroam/streaming-ui": "workspace:*",
     "dompurify": "^3.5.1",
     "katex": "^0.19.1",
     "markdown-it": "^15.1.0",
     "markdown-it-task-lists": "^2.1.1",
     "mermaid": "13.0.0",
     "morphdom": "2.7.8",
-    "partial-react": "0.0.12",
-    "partial-tsx": "0.0.9",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "recharts": "3.11.3"
@@ -30,7 +28,6 @@
     "vue": "^3.5.46"
   },
   "devDependencies": {
-    "@types/babel__standalone": "7.1.9",
     "@types/markdown-it": "^14.1.2",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

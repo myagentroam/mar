@@ -25,9 +25,6 @@ export function markdownPreviewRuntimePlugin(): Plugin {
         metafile: true,
         legalComments: 'inline',
         jsx: 'automatic',
-        // Only the injected compiler is used; partial-react's Node-only paths cannot
-        // run in this browser bundle.
-        external: ['node:*'],
         define: { 'process.env.NODE_ENV': '"production"' }
       });
       const modules = Object.keys(bundled.metafile.inputs)

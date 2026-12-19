@@ -434,7 +434,13 @@ onBeforeUnmount(() => {
 type InteractiveView = ReturnType<
   (typeof import('virtual:mar-interactive-preview-runtime'))['mountPreview']
 >;
-const interactivePreviews = new Map<HTMLElement, { source: string; view?: InteractiveView }>();
+const interactivePreviews = new Map<
+  HTMLElement,
+  { source: string; phase: 'open' | 'closed' | 'incomplete'; view?: InteractiveView }
+>();
+// Once loaded, dispatch replacement and final updates in this Vue flush.
+// Awaiting another import would let an obsolete Blob factory run first.
+let mount: (typeof import('virtual:mar-interactive-preview-runtime'))['mountPreview'] | undefined;
 let interactiveSync = 0;
 function clearInteractive() {
   interactiveSync++;
@@ -472,9 +478,9 @@ watch(
       interactivePreviews.delete(block);
     }
     if (blocks.length === 0) return;
-    let mount: (typeof import('virtual:mar-interactive-preview-runtime'))['mountPreview'];
     try {
-      ({ mountPreview: mount } = await import('virtual:mar-interactive-preview-runtime'));
+      if (!mount)
+        ({ mountPreview: mount } = await import('virtual:mar-interactive-preview-runtime'));
     } catch {
       if (sync === interactiveSync) for (const block of blocks) block.dataset.fenceFailed = '';
       return;
@@ -484,10 +490,19 @@ watch(
       const body = block.querySelector('pre');
       const source = body?.querySelector('code')?.textContent ?? '';
       if (!body) continue;
-      const final = !streaming || block.hasAttribute('data-fence-closed');
+      const phase = block.hasAttribute('data-fence-closed')
+        ? 'closed'
+        : streaming
+          ? 'open'
+          : 'incomplete';
       const previous = interactivePreviews.get(block);
-      // Markdown-it appends a newline to EOF fences. Do not mistake the next delta for replacement.
-      const extendsSource = previous && source.startsWith(previous.source.trimEnd());
+      // A closed snapshot terminates its session. Only label and theme
+      // changes may reuse it; edits and reopening own a fresh React root.
+      const extendsSource =
+        previous &&
+        (previous.phase === 'open'
+          ? source.startsWith(previous.source)
+          : phase === previous.phase && source === previous.source);
       let view = previous?.view;
       if (previous && !extendsSource) {
         view?.dispose();
@@ -496,17 +511,18 @@ watch(
         delete block.dataset.fenceFailed;
         body.hidden = false;
         view = undefined;
-      } else if (previous && !view && source === previous.source) continue;
+      } else if (previous && !view && source === previous.source && phase === previous.phase)
+        continue;
       function fallback() {
-        interactivePreviews.set(block, {
-          source: interactivePreviews.get(block)?.source ?? source
-        });
+        const failed = interactivePreviews.get(block);
+        if (failed) delete failed.view;
         block.querySelector('.markdown-interactive')?.remove();
         delete block.dataset.fenceReady;
         block.dataset.fenceFailed = '';
         block.querySelector('pre')?.removeAttribute('hidden');
       }
-      if ((!streaming && !block.hasAttribute('data-fence-closed')) || (final && !source.trim())) {
+      if (phase === 'incomplete' || (phase === 'closed' && !source.trim())) {
+        interactivePreviews.set(block, { source, phase });
         view?.dispose();
         fallback();
         continue;
@@ -527,8 +543,8 @@ watch(
           fallback
         );
       }
-      interactivePreviews.set(block, { source, view });
-      view.update(source, final, dark === true, props.labels.chartPreview);
+      interactivePreviews.set(block, { source, phase, view });
+      view.update(source, phase === 'closed', dark === true, props.labels.chartPreview);
     }
   },
   { flush: 'post' }

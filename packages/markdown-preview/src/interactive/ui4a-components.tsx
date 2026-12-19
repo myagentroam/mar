@@ -18,15 +18,18 @@ export function Button({
 export function Field({
   label,
   hint,
+  'aria-describedby': describedBy,
   id,
   ...props
 }: ComponentProps<'input'> & { label: string; hint?: string }) {
   const fallback = useId();
   const inputId = id ?? fallback;
+  const description = new Set(describedBy?.split(/\s+/).filter(Boolean));
+  if (hint) description.add(inputId + '-hint');
   return (
     <div data-ui4a-field>
       <label htmlFor={inputId}>{label}</label>
-      <input id={inputId} aria-describedby={hint ? `${inputId}-hint` : undefined} {...props} />
+      <input id={inputId} aria-describedby={[...description].join(' ') || undefined} {...props} />
       {hint && <small id={`${inputId}-hint`}>{hint}</small>}
     </div>
   );
@@ -43,8 +46,12 @@ export function Badge(props: ComponentProps<'span'>) {
 export function Tabs({
   items,
   value,
-  onChange
+  onChange,
+  'aria-label': label,
+  'aria-labelledby': labelledBy
 }: {
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
   items: { id: string; label: ReactNode; children: ReactNode }[];
   value?: string;
   onChange?: (id: string) => void;
@@ -77,7 +84,13 @@ export function Tabs({
   }
   return (
     <div>
-      <div data-ui4a-tabs="" role="tablist" onKeyDown={move}>
+      <div
+        data-ui4a-tabs=""
+        role="tablist"
+        aria-label={label}
+        aria-labelledby={labelledBy}
+        onKeyDown={move}
+      >
         {items.map(({ id, label }, i) => (
           <button
             type="button"
@@ -98,6 +111,11 @@ export function Tabs({
           key={id}
           id={`${prefix}-panel-${i}`}
           role="tabpanel"
+          tabIndex={
+            id === active && (typeof children === 'string' || typeof children === 'number')
+              ? 0
+              : undefined
+          }
           aria-labelledby={`${prefix}-tab-${i}`}
           hidden={id !== active}
         >

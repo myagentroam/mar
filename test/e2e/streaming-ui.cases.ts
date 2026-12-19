@@ -1,0 +1,796 @@
+import { renderReference } from './support/streaming-ui-reference.js';
+import { expect, test, type Page } from '@playwright/test';
+
+// @test-covers packages/markdown-preview/src/interactive/ui4a-components.tsx
+// @test-covers packages/streaming-ui/src/index.ts
+// @test-covers packages/streaming-ui/src/module.ts
+// @test-covers packages/streaming-ui/src/surface.tsx
+// @test-covers packages/streaming-ui/src/program.ts
+// @test-covers packages/streaming-ui/src/turns.ts
+// @test-covers packages/streaming-ui/src/view.ts
+// @test-covers packages/streaming-ui/src/bindings.ts
+// @test-covers packages/streaming-ui/src/literals.ts
+// @test-covers packages/streaming-ui/src/prefix.ts
+// @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
+
+declare const window: Window & {
+  updateLiveInteractiveFixture: (text: string, streaming: boolean) => Promise<void>;
+};
+
+export function registerStreamingUiCases(fixtureUrl: () => string) {
+  async function livePreview(page: Page) {
+    await page.goto(`${fixtureUrl()}?live-interactive`);
+    return {
+      view: page.locator('#rich .markdown-interactive #preview'),
+      update: (source: string, final = false) =>
+        page.evaluate(
+          ([source, final]) =>
+            window.updateLiveInteractiveFixture(
+              '~~~ui4a/tsx\n' + source + (final ? '\n~~~' : ''),
+              !final
+            ),
+          [source, final] as const
+        )
+    };
+  }
+
+  test('React streaming keeps parent, child, focus and selection through an unrelated Hook declaration', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const prefix = `function Kid({label}){const [n,set]=React.useState(0);return <button onClick={()=>set(n+1)}>{label}:{n}</button>}
+ export default function App(){const [n,set]=React.useState(0);return <div><button onClick={()=>set(n+1)}>Root:{n}</button><Kid label={n}/><input/>`;
+    await update(prefix);
+    await view.getByText('Root:0').click();
+    await view.getByText('1:0').click();
+    const field = view.getByRole('textbox');
+    await field.fill('kept');
+    await field.evaluate((e: HTMLInputElement) => e.setSelectionRange(1, 3));
+    await update(prefix + '<b>More</b>');
+    await expect(view.getByText('More')).toBeVisible();
+    await expect(view.getByText('1:1')).toBeVisible();
+    await update(
+      prefix + '<b>More</b><i>Done</i></div>}\nfunction Helper(){React.useState(0);return null}',
+      true
+    );
+    await expect(view.getByText('Done')).toBeVisible();
+    await expect(view.getByText('1:1')).toBeVisible();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('kept');
+    await expect(
+      field.evaluate((e: HTMLInputElement) => [e.selectionStart, e.selectionEnd])
+    ).resolves.toEqual([1, 3]);
+    await view.getByText('Root:1').click();
+    await view.getByText('2:1').click();
+    await expect(view.getByText('2:2')).toBeVisible();
+  });
+
+  test('React streaming invalidates captured initial values but preserves shared references', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const prefix = `let seed=1;const obj={n:1};const token={};export default function App(){const [n]=React.useState(seed);const m=React.useMemo(()=>obj.n,[]);const r=React.useRef(token);return <p>{n}/{m}/{seed}/{String(r.current===token)}</p>}`;
+    await update(prefix);
+    await expect(view).toHaveText('1/1/1/true');
+    await update(prefix + '\nconst alias=obj;alias.n=2;seed=2;', true);
+    await expect(view).toHaveText('2/2/2/true');
+  });
+
+  test('React streaming displays anonymous and Unicode TSX entries before closure', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    for (const name of ['', '图表', '/* name */ App']) {
+      await update(`export default function ${name}(){return <div><b>OK${name.length}</b>`);
+      await expect(view).toHaveText(`OK${name.length}`);
+    }
+  });
+
+  test('React preview controls retain descriptions, keyboard panels and local table overflow', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    const { view, update } = await livePreview(page);
+    await update(
+      `import {Field,Tabs} from '$ui4a/ui';export default function App(){return <div><div><table><tbody><tr>{Array.from({length:8},(_,i)=><td style={{whiteSpace:'nowrap'}} key={i}>Q{i}: 123456.00</td>)}</tr></tbody></table></div><span id="help">Custom</span><Field label="Name" hint="Hint" aria-describedby="help help"/><Tabs aria-label="Settings" items={['One','Two'].map(id=>({id,label:id,children:id+' panel'}))}/></div>}`,
+      true
+    );
+    const field = view.getByRole('textbox', { name: 'Name' });
+    await expect(field).toHaveAccessibleDescription('Custom Hint');
+    await field.fill('local');
+    const list = view.getByRole('tablist', { name: 'Settings' });
+    await list.getByText('One').focus();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Tab');
+    await expect(view.getByRole('tabpanel')).toBeFocused();
+    await expect(view.getByRole('tabpanel')).toHaveText('Two panel');
+    const before = await field.boundingBox();
+    const table = view.getByRole('table');
+    await expect(table.getByRole('cell')).toHaveCount(8);
+    expect(
+      await table.evaluate((e) => {
+        e.scrollLeft = e.scrollWidth;
+        return e.scrollLeft;
+      })
+    ).toBeGreaterThan(0);
+    expect(await field.boundingBox()).toEqual(before);
+    expect(await view.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+  });
+
+  test('React streaming keeps module references and resets an explicitly changed render key', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const source = `const token={};function Counter({label}){const ref=React.useRef(token);const [n,set]=React.useState(0);return <button onClick={()=>set(n+1)}>{label}:{String(ref.current===token)}:{n}</button>}
+ render(<Counter key="current" label="A"/>);`;
+    await update(source);
+    const button = view.getByRole('button');
+    await button.click();
+    await expect(button).toHaveText('A:true:1');
+    const second =
+      source +
+      '\nfunction Unused(){React.useState(0)}\nrender(<Counter key="current" label="B"/>);';
+    await update(second);
+    await expect(button).toHaveText('B:true:1');
+    await update(second + '\nrender(<Counter key="new" label="C"/>);', true);
+    await expect(button).toHaveText('C:true:0');
+  });
+
+  test('React streaming preserves a chart in a hidden tab through append and resize', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const start = `import {Tabs,Disclosure,Field} from '$ui4a/ui';import {ChartContainer,BarChart,Bar,XAxis,Tooltip} from '$ui4a/ui/charts';
+ export default function Dashboard(){const [v,set]=React.useState('7');return <main><Disclosure title="Filters"><Field type="number" label="Scale" value={v} onChange={e=>set(e.target.value)}/></Disclosure>
+ <Tabs items={[{id:'intro',label:'Info',children:'Overview'},{id:'chart',label:'Data',children:<ChartContainer height={180}><BarChart data={[{x:'Value',y:Number(v)}]}><XAxis dataKey="x"/><Bar dataKey="y"/><Tooltip/></BarChart></ChartContainer>}]}/>`;
+    await update(start);
+    await view.getByText('Filters').click();
+    const input = view.getByLabel('Scale');
+    await input.fill('13');
+    await view.getByRole('tab', { name: 'Data' }).click();
+    const bar = view.locator('.recharts-bar-rectangle');
+    await expect(bar).toBeVisible();
+    await expect(view.locator('.recharts-xAxis-tick-labels')).toContainText('Value');
+    await update(start + '<output>{v}</output></main>}', true);
+    await expect(view.locator('output')).toHaveText('13');
+    await expect(input).toBeVisible();
+    for (const width of [320, 480, 960]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(bar).toBeVisible();
+      await expect(view.getByRole('tab', { name: 'Data' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+      await expect.poll(() => view.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+    }
+    await bar.hover();
+    await expect(view.locator('.recharts-tooltip-wrapper')).toContainText('13');
+  });
+
+  test('React streaming replaces equal-length source and rejects unavailable modules locally', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const requested: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes('not-available.invalid')) requested.push(request.url());
+    });
+    await update('export default function App(){return <b>Before</b>}');
+    await expect(view).toHaveText('Before');
+    await update('export default function App(){return <b>After!</b>}');
+    await expect(view).toHaveText('After!');
+    await update(
+      'import x from "https://not-available.invalid/module.js"; export default function App(){return <b>{x}</b>}',
+      true
+    );
+    await expect(page.locator('#rich pre')).toBeVisible();
+    await expect(view).toHaveCount(0);
+    expect(requested).toEqual([]);
+  });
+
+  test('React streaming preserves memo, context and custom Hooks while appending a list', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const prefix = `import {createContext, memo, useContext, useReducer} from 'react';
+ const Label=createContext('unavailable');
+ const useCount=()=>useReducer((n:number)=>n+1,0);
+ const Item=memo(({id}:{id:number})=>{const [n,add]=useCount();const label=useContext(Label);return <button onClick={add}>{label}:{id}:{n}</button>});
+ export default function App(){const [n,add]=useCount();return <Label.Provider value={'row'+n}><button onClick={add}>Parent {n}</button>{[1,2].map(id=><Item key={id} id={id}/>)}`;
+    await update(prefix);
+    await view.getByText('Parent 0').click();
+    await view.getByText('row1:2:0').click();
+    await update(prefix + '<b>Extra</b>');
+    await expect(view.getByText('Extra')).toBeVisible();
+    await expect(view.getByText('row1:2:1')).toBeVisible();
+    await update(prefix + '<b>Extra</b><output>{n}</output></Label.Provider>}', true);
+    await expect(view.locator('output')).toHaveText('1');
+    await view.getByText('Parent 1').click();
+    await expect(view.getByText('row2:2:1')).toBeVisible();
+  });
+
+  test('React streaming handles a typed alias, layout cleanup and an explicit key reset', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const log: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.text().startsWith('alias:')) log.push(msg.text());
+    });
+    const code = `import {useLayoutEffect, useState as state} from 'react';type P={text:string};const Panel=({text}:P)=>{const [n,set]=state(0);useLayoutEffect(()=>{console.log('alias:mount');return ()=>console.log('alias:dispose')},[]);return <button onClick={()=>set(n+1)}>{text}:{n}</button>};render(<Panel key="a" text="One"/>);`;
+    await update(code);
+    await view.getByText('One:0').click();
+    const next = code + '\nrender(<Panel key="a" text="Two"/>);';
+    await update(next);
+    await expect(view.getByText('Two:1')).toBeVisible();
+    expect(log).toEqual(['alias:mount']);
+    await update(next + '\nrender(<Panel key="b" text="Three"/>);', true);
+    await expect(view.getByText('Three:0')).toBeVisible();
+    expect(log).toEqual(['alias:mount', 'alias:dispose', 'alias:mount']);
+  });
+
+  test('React streaming recovers only the active module after a late evaluation and a rejected prefix', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const seen: string[] = [];
+    page.on('console', (m) => {
+      if (m.text().startsWith('fixture:')) seen.push(m.text());
+    });
+    const prefix = `console.info('fixture:original');export default function App(){return <b>Original</b>}`;
+    await update(prefix);
+    await expect(view).toHaveText('Original');
+    // Stop a pending import at the host boundary, then remove the fence. A
+    // stale factory must not run top-level effects even if it eventually loads.
+    await page.evaluate(() => {
+      const create = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (obj) => {
+        const url = create(obj);
+        URL.createObjectURL = create;
+        queueMicrotask(() =>
+          window.updateLiveInteractiveFixture(
+            '~~~ui4a/tsx\nexport default ()=><i>Replacement</i>\n~~~',
+            false
+          )
+        );
+        return url;
+      };
+    });
+    await update(prefix + `\nconsole.info('fixture:obsolete');`);
+    await expect(view).toHaveText('Replacement');
+    expect(seen).toEqual(['fixture:original']);
+  });
+
+  test('React streaming waits through a broken map, keeps a keyed row and updates its controlled field', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const start = `type Row = {id:number;name:string};
+ function RowView<T extends Row>({row}:{row:T}){const [n,inc]=React.useReducer((a:number)=>a+1,0);return <tr><th scope="row">{row.name}</th><td><button onClick={inc}>{row.name}:{n}</button></td></tr>}
+ export default function Form(){const [reverse,flip]=React.useState(false);const [q,set]=React.useState('');const rows=[{id:1,name:'A'},{id:2,name:'B'}] satisfies Row[];
+ return <section><input aria-label="Filter" value={q} onChange={e=>set(e.target.value)}/><button onClick={()=>flip(!reverse)}>Reverse</button><table><tbody>{(reverse?rows.reverse():rows).map(row=><RowView key={row.id} row={row}/>)}</tbody></table>`;
+    await update(start);
+    await view.getByText('A:0').click();
+    await view.getByText('Reverse').click();
+    const filter = view.getByLabel('Filter');
+    await filter.fill('日本語');
+    await filter.evaluate((e: HTMLInputElement) => e.setSelectionRange(1, 2));
+    const cut = start + '<b>Next</b>{rows.map(r=><output key={r.id}>';
+    await update(cut);
+    await expect(view.getByText('Next')).toBeVisible();
+    await expect(view.locator('output')).toHaveCount(0);
+    await update(cut + '{q}{r.name}</output>)}</section>}', true);
+    await expect(view.locator('output')).toHaveText(['日本語B', '日本語A']);
+    await expect(view.locator('tbody button')).toHaveText(['B:0', 'A:1']);
+    await expect(filter).toBeFocused();
+    expect(
+      await filter.evaluate((e: HTMLInputElement) => [e.selectionStart, e.selectionEnd])
+    ).toEqual([1, 2]);
+  });
+
+  test('React streaming never promotes a repaired or oversized program to a closed fence', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const source = 'export default function App(){return <b>Limit</b>}';
+    await update(source.padEnd(47999), true);
+    await expect(view).toHaveText('Limit');
+    await update('export default () => <b>Too long</b>'.padEnd(48000), true);
+    await expect(page.locator('#rich pre')).toBeVisible();
+    await expect(view).toHaveCount(0);
+    const broken = 'export default function App(){return <section><i>Partial</i>';
+    await update(broken);
+    await expect(view).toHaveText('Partial');
+    await update(broken, true);
+    await expect(page.locator('#rich pre')).toBeVisible();
+    await expect(view).toHaveCount(0);
+  });
+
+  test('React streaming keeps native form behavior while controls are composed and appended', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const start = `import {Field,Button,Card,Badge} from '$ui4a/ui';
+ export default function App(){const [n,set]=React.useState(0);const ref=React.useRef(null);return <Card><form onSubmit={e=>{e.preventDefault();set(n+1)}}><Field ref={ref} id="name" label="Name" hint="Required" required onCompositionEnd={e=>e.currentTarget.dataset.composed='yes'}/><textarea aria-label="Notes" defaultValue="Start"/><select aria-label="Color"><option>Blue</option><option>Red</option></select><input type="date" aria-label="Date"/><input type="range" aria-label="Level"/><input type="number" aria-label="Count"/><input type="radio" aria-label="Option"/><input type="checkbox" aria-label="Agree"/><Button onClick={()=>ref.current.focus()}>Focus</Button><Button type="submit">Save</Button><Button type="reset">Reset</Button></form><Badge>Saved:{n}</Badge>`;
+    await update(start);
+    const name = view.getByLabel('Name');
+    await view.getByText('Save', { exact: true }).click();
+    await expect(name).toBeFocused();
+    await expect(view.getByText('Saved:0')).toBeVisible();
+    await name.dispatchEvent('compositionstart');
+    await name.fill('入力');
+    await name.dispatchEvent('compositionend');
+    await expect(name).toHaveAttribute('data-composed', 'yes');
+    await view.getByLabel('Notes').fill('Changed');
+    await view.getByLabel('Color').selectOption('Red');
+    await view.getByLabel('Date').fill('2026-12-19');
+    await view.getByLabel('Level').press('End');
+    await view.getByLabel('Count').fill('8');
+    await view.getByLabel('Agree').check();
+    await view.getByLabel('Option').check();
+    await view.getByText('Focus').click();
+    await expect(name).toBeFocused();
+    await update(start + '<em>Ready</em></Card>}', true);
+    await expect(view.getByText('Ready')).toBeVisible();
+    await expect(name).toHaveValue('入力');
+    await expect(view.getByLabel('Color')).toHaveValue('Red');
+    await expect(view.getByLabel('Level')).toHaveValue('100');
+    await expect(view.getByLabel('Agree')).toBeChecked();
+    await expect(view.getByLabel('Count')).toHaveValue('8');
+    await expect(view.getByLabel('Date')).toHaveValue('2026-12-19');
+    await expect(view.getByLabel('Option')).toBeChecked();
+    await view.getByText('Save', { exact: true }).click();
+    await expect(view.getByText('Saved:1')).toBeVisible();
+    await view.getByText('Reset').click();
+    await expect(view.getByLabel('Notes')).toHaveValue('Start');
+    await expect(name).toHaveValue('');
+  });
+
+  test('React streaming handles class, lazy, transition, ref cleanup and an authored error boundary', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const events: string[] = [];
+    page.on('console', (m) => {
+      if (m.text().startsWith('ref:')) events.push(m.text());
+    });
+    await update(
+      `import * as R from 'react';const Lazy=R.lazy(()=>Promise.resolve({default:()=> <b>Loaded</b>}));
+ class Boundary extends R.Component {state={failed:false};static getDerivedStateFromError(){return {failed:true}}render(){return this.state.failed?<strong>Recovered</strong>:this.props.children}}
+ function Child({fail,ref}){if(fail)throw new Error('component');return <span ref={ref}>Attached</span>}
+ export default function App(){const [fail,set]=R.useState(false);const onRef=R.useCallback(node=>{console.info('ref:setup');return ()=>console.info('ref:cleanup')},[]);return <><R.Suspense fallback="Loading"><Lazy/></R.Suspense><Boundary><Child fail={fail} ref={onRef}/></Boundary><button onClick={()=>R.startTransition(()=>set(true))}>Switch</button></>}`,
+      true
+    );
+    await expect(view.getByText('Loaded')).toBeVisible();
+    await expect(view.getByText('Attached')).toBeVisible();
+    await view.getByText('Switch').click();
+    await expect(view.getByText('Recovered')).toBeVisible();
+    expect(events).toEqual(['ref:setup', 'ref:cleanup']);
+  });
+  for (const [title, source, expected, after] of [
+    [
+      'generic keyed rows',
+      `import {useState} from 'react';type Row={id:number}&({kind:'name';text?:string}|{kind:'none'}); const first=<T extends Row,>(xs:ReadonlyArray<T>)=>xs[0]!; const rows=[{id:1,kind:'name',text:'Ada'},{id:2,kind:'name',text:'Lin'}] satisfies Row[];
+   export default function Example(){const [data,set]=useState(rows);return <><button onClick={()=>set([...data].reverse())}>Sort</button><table><tbody>{data.map(({id,text})=><tr key={id}><td>{text??'-'}</td></tr>)}</tbody></table><i>{first(data)?.text}</i></>}`,
+      'SortAdaLinAda',
+      'SortLinAdaLin'
+    ],
+    [
+      'alias and spread order',
+      `import {forwardRef as forward,useReducer as reduce,useRef} from 'react';import type {ReactNode} from 'react';const pieces={Item:forward<HTMLInputElement,{children:ReactNode}>(({children},ref)=><label>{children}<input ref={ref}/></label>)};
+   export default function Example(){const [n,inc]=reduce((v:number)=>v+1,0);const r=useRef<HTMLInputElement>(null);const a={title:'Before'};return <div><pieces.Item ref={r}>Input</pieces.Item><button {...a} title="After" onClick={()=>{inc();r.current?.focus()}}>Count{n}</button></div>}`,
+      'InputCount0',
+      'InputCount1'
+    ],
+    [
+      'Unicode, division and template',
+      `import * as R from 'react';const name='界';export default function Example(){const [n,set]=R.useState(8);const x=/[{}<>]/.test('<')?n / 2:0;return <button onClick={()=>set(n+4)}>{\`\${name}\${x}\`}&amp;😀</button>}`,
+      '界4&😀',
+      '界6&😀'
+    ],
+    [
+      'class with member SVG',
+      `import {Component} from 'react'; export default class Example extends Component {state={n:1};render(){return <button onClick={()=>this.setState({n:this.state.n+1})}><svg width="90" height="30"><text y="15">Step{this.state.n}</text></svg></button>}}`,
+      'Step1',
+      'Step2'
+    ]
+  ] as const) {
+    test(`React streaming matches direct React DOM: ${title}`, async ({ page }) => {
+      const { view, update } = await livePreview(page);
+      const control = await renderReference(page, source);
+      await expect(control).toHaveText(expected);
+      for (const cut of [5, Math.trunc(source.length * 0.55), source.lastIndexOf('</')])
+        await update(source.slice(0, cut));
+      await update(source, true);
+      for (const target of [control, view]) {
+        await expect(target).toHaveText(expected);
+        const button = target.getByRole('button');
+        if (title === 'alias and spread order')
+          await expect(button).toHaveAttribute('title', 'After');
+        await button.click();
+        await expect(target).toHaveText(after);
+        if (title === 'alias and spread order')
+          await expect(target.getByRole('textbox')).toBeFocused();
+      }
+    });
+  }
+
+  test('React preview controls preserve keyed tab content, selection and focus through reordering', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const source = `import {Tabs,Field} from '$ui4a/ui';export default function Example(){const [order,reorder]=React.useState(['North','East','West']);const [selected,set]=React.useState('East');return <div><h4 id="labels">Direction</h4><Tabs aria-labelledby="labels" value={selected} onChange={id=>{if(id!=='West')set(id)}} items={order.map(id=>({id,label:id,children:<Field label={id+' value'}/>}))}/><button onClick={()=>reorder([...order].reverse())}>Reverse</button><button onClick={()=>reorder(order.filter(id=>id!=='North'))}>Remove</button>`;
+    await update(source);
+    const tabs = view.getByRole('tablist', { name: 'Direction' });
+    const input = view.getByLabel('East value');
+    await input.fill('remember');
+    await tabs.getByText('East').press('ArrowRight');
+    await expect(tabs.getByText('West')).toBeFocused();
+    await expect(input).toBeVisible();
+    await page.keyboard.press('Home');
+    await expect(view.getByLabel('North value')).toBeVisible();
+    const reverse = view.getByRole('button', { name: 'Reverse' });
+    await reverse.click();
+    await expect(reverse).toBeFocused();
+    await expect(tabs.getByRole('tab').first()).toHaveText('West');
+    await tabs.getByText('East').click();
+    await expect(input).toHaveValue('remember');
+    await view.getByText('Remove').click();
+    await update(source + '<span>Finished</span></div>}', true);
+    await expect(view.getByText('Finished')).toBeVisible();
+    await expect(input).toHaveValue('remember');
+    await expect(view.getByText('Remove')).toBeFocused();
+    await expect(tabs.getByRole('tab')).toHaveCount(2);
+  });
+
+  test('React preview controls keep wide numbers reachable at narrow widths and forced colors', async ({
+    page
+  }, info) => {
+    const { view, update } = await livePreview(page);
+    await update(
+      `import {Field,Tabs,Button} from '$ui4a/ui';export default ()=><div><Field label="Account" defaultValue="Not set" readOnly/><Field label="Amount" hint="Enter a positive amount" aria-invalid="true"/><Button disabled>Save</Button><Tabs aria-label="Totals" items={[{id:'q',label:'Quarterly totals',children:'Values in USD'},{id:'y',label:'Yearly totals',children:'No results'}]}/><table><thead><tr>{[1,2,3,4,5,6,7,8].map(n=><th scope="col" key={n}>Q{n}</th>)}</tr></thead><tbody><tr>{[1,2,3,4,5,6,7,8].map(n=><td key={n} style={{whiteSpace:'nowrap'}}>{n}23,456.00</td>)}</tr></tbody></table></div>`,
+      true
+    );
+    await expect(view.getByLabel('Account')).not.toBeEditable();
+    await expect(view.getByText('Save')).toBeDisabled();
+    const table = view.getByRole('table');
+    for (const width of [960, 480, 320]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.emulateMedia({
+        reducedMotion: 'reduce',
+        forcedColors: width === 320 ? 'active' : 'none',
+        colorScheme: width === 480 ? 'dark' : 'light'
+      });
+      await view.evaluate((e, w) => {
+        e.style.zoom = w === 480 ? '2' : '1';
+      }, width);
+      await expect(view.getByLabel('Amount')).toHaveAccessibleDescription(
+        'Enter a positive amount'
+      );
+      await view.getByRole('tab', { name: 'Quarterly totals' }).press('End');
+      await expect(view.getByText('No results')).toBeVisible();
+      expect(await view.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+      await table.getByText('823,456.00').scrollIntoViewIfNeeded();
+      const right = await table.evaluate((el) => el.getBoundingClientRect().right);
+      expect(
+        await table.getByText('823,456.00').evaluate((el) => el.getBoundingClientRect().right)
+      ).toBeLessThanOrEqual(right + 1);
+      if (width === 320) await expect(view.getByText('Save')).toHaveCSS('opacity', '1');
+      await view.screenshot({ path: info.outputPath(`controls-${width}.png`) });
+    }
+  });
+  test('React streaming drops queued work when the fence disappears and accepts an identical retry', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const events: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.text().startsWith('retry:')) events.push(msg.text());
+    });
+    const source = `export default function App(){const [count,set]=React.useState(0);React.useLayoutEffect(()=>{console.info('retry:setup');return()=>console.info('retry:cleanup')},[]);return <div><button onClick={()=>set(count+1)}>Clicks:{count}</button>`;
+    await update(source);
+    await view.getByText('Clicks:0').click();
+    await expect(view.getByText('Clicks:1')).toBeVisible();
+    await page.evaluate(async (text) => {
+      await window.updateLiveInteractiveFixture(
+        '~~~ui4a/tsx\n' + text + '<b>Late</b></div>}\n~~~',
+        false
+      );
+      await window.updateLiveInteractiveFixture('removed', true);
+    }, source);
+    await expect(view).toHaveCount(0);
+    await update(source);
+    await expect(view.getByText('Clicks:0')).toBeVisible();
+    await update(source + '<b>Current</b></div>}', true);
+    await expect(view.getByText('Current')).toBeVisible();
+    expect(events).toEqual(['retry:setup', 'retry:cleanup', 'retry:setup']);
+  });
+
+  test('React streaming releases a blocked factory on removal and rejects only a failed final load', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    await update('export default ()=><p>First</p>');
+    await expect(view).toHaveText('First');
+    await page.evaluate(() => {
+      const append = document.head.append.bind(document.head);
+      document.head.append = (...args) => {
+        const script = args[0];
+        if (!(script instanceof HTMLScriptElement) || !script.src.startsWith('blob:'))
+          return append(...args);
+        const revoke = URL.revokeObjectURL.bind(URL);
+        URL.revokeObjectURL = (url) => {
+          if (url === script.src) {
+            URL.revokeObjectURL = revoke;
+            document.body.dataset.released = 'yes';
+          }
+          revoke(url);
+        };
+        document.head.append = append;
+        document.body.dataset.held = 'yes';
+      };
+    });
+    await update('export default ()=><p>First</p>\nconsole.log(1)');
+    await expect(page.locator('body')).toHaveAttribute('data-held', 'yes');
+    await update('export default ()=><p>Removed</p>');
+    await expect(page.locator('body')).toHaveAttribute('data-released', 'yes');
+    await expect(view).toHaveText('Removed');
+    await page.evaluate(() => {
+      const append = document.head.append.bind(document.head);
+      document.head.append = (...args) => {
+        const script = args[0];
+        if (!(script instanceof HTMLScriptElement) || !script.src.startsWith('blob:'))
+          return append(...args);
+        document.head.append = append;
+        script.dispatchEvent(new Event('error'));
+      };
+    });
+    await update('export default ()=><p>Removed</p>\nconsole.log(2)', true);
+    await expect(view).toHaveCount(0);
+    await expect(page.locator('#rich pre')).toContainText('console.log(2)');
+  });
+  test('React streaming restarts a closed fence when its source grows or reopens', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const source = `function Item({label}){const [n,inc]=React.useReducer(x=>x+1,0);return <button onClick={inc}>{label}:{n}</button>}render(<Item label="A"/>);`;
+    await update(source, true);
+    await view.getByText('A:0').click();
+    await expect(view).toHaveText('A:1');
+    const second = source + '\nrender(<Item label="B"/>);';
+    await update(second, true);
+    await expect(view).toHaveText('B:0');
+    await view.getByText('B:0').click();
+    await expect(view).toHaveText('B:1');
+    await update(second + '\n');
+    await expect(view).toHaveText('B:0');
+  });
+  test('React streaming preserves root-reference equality on append', async ({ page }) => {
+    const { view, update } = await livePreview(page);
+    const src = `export default function Self(){const initial=React.useRef(Self);return <div>{String(initial.current===Self)}`;
+    await update(src);
+    await expect(view).toHaveText('true');
+    await update(src + '<span>done</span></div>}', true);
+    await expect(view).toHaveText('truedone');
+  });
+  test('React streaming does not turn an unrelated partial declaration into executable work', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const calls: string[] = [];
+    page.on('console', (m) => {
+      if (m.text().startsWith('no-entry:')) calls.push(m.text());
+    });
+    const head = `console.info('no-entry:run');const list=[`;
+    await update(head);
+    await page.waitForFunction(() =>
+      document.querySelector('#rich .markdown-interactive')?.shadowRoot?.querySelector('#preview')
+    );
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))
+        )
+    );
+    await update(head + '1,2];export default ()=><p>{list.length}</p>', true);
+    await expect(view).toHaveText('2');
+    expect(calls).toEqual(['no-entry:run']);
+  });
+
+  test('React streaming accepts indirect render calls and prioritizes a default alias', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    await update('const show = render;show(<p>Alias</p>);');
+    await expect(view).toHaveText('Alias');
+    await update('function show(){render(<p>Helper</p>)} show();');
+    await expect(view).toHaveText('Helper');
+    const src = 'const Card=()=> <p>Default</p>; render(<b>Ignored</b>);export {Card as default};';
+    await update(src);
+    await expect(view).toHaveText('Default');
+    await update(src, true);
+    await expect(view).toHaveText('Default');
+  });
+  test('React retries the same source when a missing closing fence is supplied', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const source = 'export default ()=> <p>Recovered</p>';
+    await page.evaluate(
+      (src) => window.updateLiveInteractiveFixture('~~~ui4a/tsx\n' + src + '\n', false),
+      source
+    );
+    await expect(page.locator('#rich [data-fence-failed]')).toHaveCount(1);
+    await expect(view).toHaveCount(0);
+    await update(source, true);
+    await expect(view).toHaveText('Recovered');
+  });
+  test('React streaming does not mix render props with a different module instance', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const src = `const token={};function Card({value,label,read,children}){return <p>{label}:{String(value===token && read()===token && children===token)}</p>}render(<Card label="first" value={token} read={()=>token}>{token}</Card>);`;
+    await update(src);
+    await expect(view).toHaveText('first:true');
+    await update(
+      src + 'render(<Card label="last" {...{value:token}} read={()=>token}>{token}</Card>);',
+      true
+    );
+    await expect(view).toHaveText('last:true');
+  });
+  test('React renders typed declarations without materializing erased bindings', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    await update(
+      `export default function App(){function label(x:number):string; function label(x:number){return String(x)} return <p>{label(3)}</p>}`,
+      true
+    );
+    await expect(view).toHaveText('3');
+  });
+  test('React streaming does not run a declaration-only component before its view arrives', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const messages: string[] = [];
+    page.on('console', (m) => {
+      if (m.text() === 'pending-body') messages.push(m.text());
+    });
+    const src = `export default function App(){console.info('pending-body');`;
+    await update(src);
+    await page.waitForFunction(() =>
+      document.querySelector('#rich .markdown-interactive')?.shadowRoot?.querySelector('#preview')
+    );
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))
+        )
+    );
+    await update(src + 'return <p>Complete</p>}', true);
+    await expect(view).toHaveText('Complete');
+    expect(messages).toEqual(['pending-body']);
+  });
+  test('React streaming retains state with a module constant passed as a primitive prop', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const src = `const start=4;function Card({value,label}){const [n,set]=React.useState(value);return <button onClick={()=>set(n+1)}>{label}:{n}</button>}render(<Card label="first" value={start}/>);`;
+    await update(src);
+    await view.getByText('first:4').click();
+    await expect(view).toHaveText('first:5');
+    await update(src + 'render(<Card label="last" value={start}/>);', true);
+    await expect(view).toHaveText('last:5');
+  });
+  test('React waits for the end of a trailing initializer before running it', async ({ page }) => {
+    const { view, update } = await livePreview(page);
+    const calls: string[] = [];
+    page.on('console', (m) => {
+      if (m.text() === 'tail:run') calls.push(m.text());
+    });
+    const head = `function run(){console.info('tail:run');return 2}export default function App(){return <p>{typeof amount==='undefined'?'Ready':amount}</p>}`;
+    await update(head);
+    await expect(view).toHaveText('Ready');
+    await update(head + '\nconst amount=run()');
+    await page.waitForTimeout(350);
+    await update(head + '\nconst amount=run()+1', true);
+    await expect(view).toHaveText('3');
+    expect(calls).toEqual(['tail:run']);
+  });
+  test('React streaming matches direct React DOM for focused child state and module references', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const prefix = `import * as React from 'react';const token={};function Field(){const [v,set]=React.useState('');return <input value={v} onChange={e=>set(e.target.value)}/>}
+export default function Example(){const [n,set]=React.useState(0);const [saved]=React.useState(token);return <main><Field/><button onClick={()=>set(n+1)}>Count:{n}</button>`;
+    const source = prefix + '<output>{String(token===saved)}</output></main>}';
+    const control = await renderReference(page, source);
+    for (const target of [control, view]) {
+      if (target === view) await update(prefix);
+      await target.getByRole('button').click();
+      const field = target.getByRole('textbox');
+      await field.fill('kept');
+      if (target === view) await update(source, true);
+      await expect(target.locator('output')).toHaveText('true');
+      await expect(target.getByRole('button')).toHaveText('Count:1');
+      await expect(field).toHaveValue('kept');
+      await expect(field).toBeFocused();
+    }
+  });
+  test('React previews keep new.target in the original render and event scopes', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const prefix = `export default function Example(){const [v,set]=React.useState('Ready');return <main><button onClick={()=>set(new.target===undefined?'Clicked':'Wrong')}>{v}</button>`;
+    const src = prefix + '<p>{new.target===undefined?"Function":"Wrong"}</p></main>}';
+    await update(prefix);
+    await expect(view.getByRole('button')).toHaveText('Ready');
+    await update(src, true);
+    await expect(view.locator('p')).toHaveText('Function');
+    await view.getByRole('button').click();
+    await expect(view.getByRole('button')).toHaveText('Clicked');
+  });
+  test('React streaming crosses the dense JSX threshold without losing hook state or lexical values', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const head = `import * as React from 'react';const unit='kg';export default function Example(){const [v,set]=React.useState(3);const step=<button onClick={()=>set(n=>n+1)}>Add</button>;const label='量';return <main>{step}`;
+    const item = '<span title="A &amp; B" data-row="reading">{label}:{v}{unit}</span>';
+    const source = head + item.repeat(480) + '</main>}';
+    const control = await renderReference(page, source);
+    await update(head + item);
+    for (const target of [control, view]) await target.getByRole('button').click();
+    await expect(view.locator('span')).toHaveText('量:4kg');
+    await update(head + item.repeat(270));
+    await expect(view.locator('span')).toHaveCount(270);
+    await expect(view.locator('span').last()).toHaveText('量:4kg');
+    await update(source, true);
+    for (const target of [control, view]) {
+      const items = target.locator('[data-row=reading]');
+      await expect(items).toHaveCount(480);
+      await expect(items.last()).toHaveAttribute('title', 'A & B');
+      await expect(items.last()).toHaveText('量:4kg');
+      await target.getByRole('button').click();
+      await expect(items.first()).toHaveText('量:5kg');
+    }
+    expect(await view.locator('main').innerHTML()).toEqual(
+      await control.locator('main').innerHTML()
+    );
+  });
+  test('React streaming renders compact returns before and after dense literal extraction', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const head =
+      'function rows(){return[' +
+      '1,'.repeat(1100) +
+      ']}export default function App(){const [n,set]=React.useState(rows().length);return<><button onClick={()=>set(n+1)}>{n}</button>';
+    await update(head);
+    const button = view.getByRole('button');
+    await expect(button).toHaveText('1100');
+    await button.click();
+    await update(head + '<strong>{n}</strong></>}', true);
+    await expect(view.locator('strong')).toHaveText('1101');
+    await button.click();
+    await expect(view.locator('strong')).toHaveText('1102');
+  });
+  test('React streaming matches lexical writes through helpers and module functions', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const prefix = `function label(){return 'old'}function swap(){label=()=> 'new'}
+    export default function Example({n=0}){function step(){n++}return <main><button onClick={e=>{step();swap();e.currentTarget.textContent=label()+n}}>Go</button>`;
+    const source = prefix + '</main>}';
+    const reference = await renderReference(page, source);
+    await update(prefix);
+    await expect(view.getByRole('button')).toBeVisible();
+    await update(source, true);
+    for (const target of [reference, view]) {
+      const button = target.getByRole('button');
+      await button.click();
+      await expect(button).toHaveText('new1');
+      await button.click();
+      await expect(button).toHaveText('new2');
+    }
+  });
+}

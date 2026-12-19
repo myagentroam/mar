@@ -334,7 +334,7 @@ test('Node pins binaries while navigation, Web features and CLI remain private w
         'packages/code-navigation',
         { name: '@myagentroam/code-navigation', version: '0.9.7', private: true }
       ],
-      ...['file-preview', 'code-editor', 'markdown-preview'].map((name) => [
+      ...['file-preview', 'code-editor', 'markdown-preview', 'streaming-ui'].map((name) => [
         `packages/${name}`,
         { name: `@myagentroam/${name}`, version: '1.0.0', private: true }
       ]),

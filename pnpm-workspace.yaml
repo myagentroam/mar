@@ -72,7 +72,6 @@ minimumReleaseAgeExclude:
 patchedDependencies:
   '@mermaid-js/diagram-xychart@13.0.0': patches/@mermaid-js__diagram-xychart@13.0.0.patch
   '@novnc/novnc@1.7.0': patches/@novnc__novnc@1.7.0.patch
-  partial-react@0.0.12: patches/partial-react@0.0.12.patch
 
 overrides:
   # VitePress 1.x still requires Vite 5. Keep this bridge local to the docs dependency.
