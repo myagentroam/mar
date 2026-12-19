@@ -348,7 +348,9 @@ async function prepareNetwork(
   });
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '工作', exact: true }).click();
+  const mobile = (page.viewportSize()?.width ?? 1280) < 768;
+  if (mobile) await selectMobileMode(page, '工作');
+  else await page.getByRole('button', { name: '工作', exact: true }).click();
   await page
     .locator('.workspace-tree')
     .getByRole('button', { name: /node-1/ })
@@ -357,8 +359,7 @@ async function prepareNetwork(
     .locator('.workspace-tree')
     .getByRole('button', { name: 'project', exact: true })
     .click();
-  if ((page.viewportSize()?.width ?? 1280) < 768)
-    await page.getByRole('button', { name: '打开会话列表', exact: true }).click();
+  if (mobile) await page.getByRole('button', { name: '打开会话列表', exact: true }).click();
   await page.locator('.session-link').filter({ hasText: '树会话 1' }).click();
   await expect(page.getByText('正文 tree-1', { exact: true })).toBeVisible();
   return { queries, legacyTreeReads: () => legacyTreeReads };
@@ -5952,7 +5953,9 @@ test('Unknown or unavailable Workbench Manifests keep session controls read-only
 
   await expect(page.getByText('节点 Workbench 能力不可用：STALE。', { exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: '输入消息' })).toHaveAttribute('readonly');
-  await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeDisabled();
+  const sessions = page.getByRole('complementary', { name: '工作区会话' });
+  await expect(sessions.getByRole('button', { name: '新建会话', exact: true })).toBeDisabled();
+  await expect(sessions.getByRole('button', { name: '刷新当前工作区会话' })).toBeDisabled();
   expect(writes).toEqual([]);
 });
 

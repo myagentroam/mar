@@ -333,7 +333,7 @@ function showMessageBox(): void {
         entries: entries.map((entry) => ({
           path: `/workspace/${entry.id}`,
           name: entry.name,
-          selectable: true
+          selectable: entry.id !== 'entry-0'
         }))
       }"
       :selected-path="registrationPath"

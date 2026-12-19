@@ -135,6 +135,8 @@ const directoryRules = computed<FormRules<typeof directoryFormValue>>(() => ({
 }));
 const canCreateDirectory = computed(() => props.nodeReady && props.directory?.selectable === true);
 const breadcrumbs = computed(() => directoryBreadcrumbs(props.directory));
+const directorySelected = (path: string) =>
+  !props.pendingDirectoryName && props.selectedPath === path;
 const filteredEntries = computed(
   () =>
     props.directory?.entries.filter((entry) =>
@@ -270,7 +272,7 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
             {{ translate('generated.workspaceRegistrationPicker.newDirectory') }}
           </MarButton>
           <MarButton
-            :class="{ selected: selectedPath === directory.currentPath }"
+            :aria-pressed="directorySelected(directory.currentPath)"
             :disabled="loadingDirectory || !directory.selectable"
             :icon="marIcon('check')"
             native-type="button"
@@ -321,10 +323,11 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
           v-for="entry in filteredEntries"
           :key="entry.path"
           class="workspace-directory-row"
-          :class="{ selected: !pendingDirectoryName && selectedPath === entry.path }"
+          :class="{ selected: directorySelected(entry.path) }"
         >
           <button
             class="workspace-directory-entry"
+            :aria-pressed="directorySelected(entry.path)"
             :disabled="loadingDirectory || !entry.selectable"
             type="button"
             @click="emit('select', entry.path)"
@@ -452,6 +455,7 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
 
 <style scoped>
 .workspace-picker {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 0.65rem;
 }
@@ -530,12 +534,25 @@ function directoryBreadcrumbs(directory: DirectoryListing | undefined): readonly
 }
 
 @media (hover: hover) {
-  .workspace-directory-row:not(.selected):hover:has(> button:not(:disabled)) {
+  .workspace-directory-row:not(.selected):has(> button:enabled:hover) {
     background: var(--mar-fill-row-hover);
   }
 }
 .workspace-directory-row:not(.selected):has(> button:enabled:active) {
   background: var(--mar-fill-row-hover);
+}
+
+@media (forced-colors: active) {
+  .workspace-directory-row.selected,
+  .workspace-picker-toolbar-actions [aria-pressed='true'] {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+}
+
+.workspace-picker-toolbar-actions [aria-pressed='true'] {
+  --mar-ui-button-bg: var(--mar-fill-selection);
+  --mar-ui-button-hover-bg: var(--mar-fill-selection);
 }
 
 .workspace-directory-row.selected {

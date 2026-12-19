@@ -12,7 +12,7 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import type { NodeSummary, Session, WorkspaceTab } from '../../model/workbench.js';
 import {
   createQuickOpenQueryService,
@@ -52,6 +52,7 @@ const emit = defineEmits<{
 }>();
 const dialog = ref<InstanceType<typeof MarDialog>>();
 const input = ref<InstanceType<typeof MarInput>>();
+const resultsId = useId();
 const results = ref<HTMLUListElement>();
 const tab = ref<QuickOpenTab>('ALL');
 const query = ref('');
@@ -467,18 +468,23 @@ function onKeydown(event: KeyboardEvent): void {
       class="quick-open-input mar-quick-filter"
       prefix-icon="search"
       :aria-label="translate('generated.quickOpenDialog.quickOpen')"
+      :aria-controls="entries.length ? resultsId : undefined"
+      :aria-activedescendant="entries.length ? `${resultsId}-${activeIndex}` : undefined"
       autocomplete="off"
       :placeholder="translate('generated.quickOpenDialog.enterANameOrPath')"
       @keydown="onKeydown"
     />
     <ul
       v-if="entries.length > 0"
+      :id="resultsId"
       ref="results"
+      :aria-label="translate('generated.quickOpenDialog.results')"
       class="quick-open-results mar-option-list"
       role="listbox"
     >
       <li
         v-for="(entry, index) in entries"
+        :id="`${resultsId}-${index}`"
         :key="entry.key"
         role="option"
         :aria-selected="index === activeIndex"
@@ -651,11 +657,11 @@ function onKeydown(event: KeyboardEvent): void {
 }
 @media (hover: hover) {
   .quick-open-results li button:hover {
-    background: var(--mar-fill-row-hover);
+    background: var(--mar-ui-overlay-row-hover, var(--mar-fill-row-hover));
   }
 }
 .quick-open-results li:not([aria-selected='true']) button:active {
-  background: var(--mar-fill-row-hover);
+  background: var(--mar-ui-overlay-row-hover, var(--mar-fill-row-hover));
 }
 .quick-open-results li[aria-selected='true'] button,
 .quick-open-results li[aria-selected='true'] button:hover {

@@ -25,6 +25,7 @@ export const fileNavigationEnUS = {
     quickOpenDialog: {
       quickOpen: 'Quick Open',
       resultTypes: 'Result types',
+      results: 'Search results',
       all: 'All',
       workspace: 'Workspace',
       session: 'Session',

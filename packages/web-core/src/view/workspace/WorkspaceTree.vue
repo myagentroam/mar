@@ -89,6 +89,8 @@ const groupedNodes = computed(() =>
     groups: groupWorkspaceTree(result.workspaces)
   }))
 );
+const workspaceSelected = (nodeId: string, workspaceId: string) =>
+  props.workspaceTarget?.nodeId === nodeId && props.workspaceTarget.workspaceId === workspaceId;
 const nodeExpanded = (nodeId: string) =>
   filterActive.value || props.expandedNodeIds.includes(nodeId);
 const expandedWorkspaceGroupKeys = ref<readonly string[]>([]);
@@ -569,6 +571,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
           <button
             v-tooltip="nodeLabel(result.node)"
             :aria-label="nodeLabel(result.node)"
+            :aria-expanded="nodeExpanded(result.node.id)"
             class="tree-node"
             :draggable="nodeDragEnabled"
             @dragstart.stop="startNodeDrag($event, result.node.id)"
@@ -681,9 +684,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                     'drop-after':
                       workspaceDropTargetKey === workspaceKey(result.node.id, workspace.id) &&
                       workspaceDropPosition === 'after',
-                    selected:
-                      workspaceTarget?.nodeId === result.node.id &&
-                      workspaceTarget.workspaceId === workspace.id
+                    selected: workspaceSelected(result.node.id, workspace.id)
                   }"
                   :draggable="nodeDragEnabled"
                   @mouseenter="hoveredWorkspaceKey = workspaceKey(result.node.id, workspace.id)"
@@ -717,10 +718,11 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                     v-tooltip="workspaceLabel(workspace)"
                     :aria-label="workspaceLabel(workspace)"
                     :class="{
-                      selected:
-                        workspaceTarget?.nodeId === result.node.id &&
-                        workspaceTarget.workspaceId === workspace.id
+                      selected: workspaceSelected(result.node.id, workspace.id)
                     }"
+                    :aria-current="
+                      workspaceSelected(result.node.id, workspace.id) ? 'true' : undefined
+                    "
                     class="workspace-branch-button"
                     type="button"
                     @click="selectWorkspace(result.node.id, workspace.id)"
@@ -872,9 +874,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                         'drop-after':
                           workspaceDropTargetKey === workspaceKey(result.node.id, workspace.id) &&
                           workspaceDropPosition === 'after',
-                        selected:
-                          workspaceTarget?.nodeId === result.node.id &&
-                          workspaceTarget.workspaceId === workspace.id
+                        selected: workspaceSelected(result.node.id, workspace.id)
                       }"
                       :draggable="nodeDragEnabled"
                       @mouseenter="hoveredWorkspaceKey = workspaceKey(result.node.id, workspace.id)"
@@ -914,10 +914,11 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                         v-tooltip="workspaceLabel(workspace)"
                         :aria-label="workspaceLabel(workspace)"
                         :class="{
-                          selected:
-                            workspaceTarget?.nodeId === result.node.id &&
-                            workspaceTarget.workspaceId === workspace.id
+                          selected: workspaceSelected(result.node.id, workspace.id)
                         }"
+                        :aria-current="
+                          workspaceSelected(result.node.id, workspace.id) ? 'true' : undefined
+                        "
                         class="workspace-branch-button"
                         type="button"
                         @click="selectWorkspace(result.node.id, workspace.id)"

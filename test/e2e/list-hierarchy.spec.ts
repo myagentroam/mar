@@ -1106,6 +1106,7 @@ for (const theme of ['daylight', 'dark']) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(`${fixture.url}visual-alignment.html?list-hierarchy=quick&theme=${theme}`);
       const palette = await colors(page);
+      const input = page.getByRole('textbox', { name: 'Quick Open', exact: true });
       const rows = page.locator('.quick-open-results li');
       const filters = page.getByRole('group', { name: 'Result types', exact: true });
       const all = filters.getByRole('button', { name: 'All', exact: true });
@@ -1119,6 +1120,8 @@ for (const theme of ['daylight', 'dark']) {
       await expect(files).toHaveCSS('background-color', palette.selected);
       await expect(all).toHaveAttribute('aria-pressed', 'false');
       await expect(rows).toHaveCount(0);
+      await expect(input).not.toHaveAttribute('aria-controls');
+      await expect(input).not.toHaveAttribute('aria-activedescendant');
       await all.click();
       // The dialog recenters as results change; keep the pointer off the rows during keyboard checks.
       await page.mouse.move(0, 0);
@@ -1128,7 +1131,6 @@ for (const theme of ['daylight', 'dark']) {
       await expect(rows.last().locator('.entry-name')).toHaveCSS('color', palette.primary);
       await expect(rows.last().locator('.entry-kind')).toHaveCSS('color', palette.secondary);
       await expect(rows.last().locator('button')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      const input = page.getByRole('textbox', { name: 'Quick Open', exact: true });
       await expect(page.locator('.quick-open-input [data-mar-icon="search"]')).toBeVisible();
       await expect(page.locator('.quick-open-input')).toHaveCSS(
         'height',
@@ -1148,7 +1150,20 @@ for (const theme of ['daylight', 'dark']) {
         'color',
         palette.match
       );
+      const results = page.getByRole('listbox', { name: 'Search results' });
+      await expect(results).toHaveAttribute('id', /.+/);
+      await expect(input).toHaveAttribute('aria-controls', (await results.getAttribute('id'))!);
+      await expect(rows.first()).toHaveAttribute('id', /.+/);
+      await expect(input).toHaveAttribute(
+        'aria-activedescendant',
+        (await rows.first().getAttribute('id'))!
+      );
       await input.press('ArrowDown');
+      await expect(input).toBeFocused();
+      await expect(input).toHaveAttribute(
+        'aria-activedescendant',
+        (await rows.last().getAttribute('id'))!
+      );
       await expect(rows.last()).toHaveAttribute('aria-selected', 'true');
       await expect(rows.last().locator('button')).toHaveCSS('background-color', palette.selected);
       await expect(rows.last().locator('.entry-name')).toHaveCSS('font-weight', '400');
@@ -1159,6 +1174,15 @@ for (const theme of ['daylight', 'dark']) {
         'background-color',
         'rgba(0, 0, 0, 0)'
       );
+      const firstResult = rows.first().locator('button');
+      await firstResult.hover();
+      await expect(firstResult).toHaveCSS('background-color', palette.overlayHover);
+      await expect(rows.last()).toHaveAttribute('aria-selected', 'true');
+      await expect(rows.last().locator('button')).toHaveCSS('background-color', palette.selected);
+      await rows.last().locator('button').hover();
+      await expect(rows.last().locator('button')).toHaveCSS('background-color', palette.selected);
+      await firstResult.hover();
+      await expect(input).toBeFocused();
       await input.press('Enter');
       await expect(page.getByTestId('opened')).toHaveText('Review second');
 

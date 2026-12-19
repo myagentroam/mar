@@ -1322,6 +1322,46 @@ for (const [notice, message, width] of [
   });
 }
 
+for (const [theme, width] of [
+  ['dark', 320],
+  ['light', 1280]
+] as const) {
+  test(`Navigation groups identify keyboard targets in ${theme} at ${width}px`, async ({
+    page
+  }, info) => {
+    await page.setViewportSize({ width, height: 720 });
+    for (const kind of ['symbols', 'files']) {
+      await page.goto(
+        `${fixture.url}file-editor-layout.html?text=code&navigationCandidate=${kind}&theme=${theme}`
+      );
+      const panel = page.locator('.file-navigation-dropdown');
+      const symbols = kind === 'symbols';
+      if (symbols)
+        await expect(
+          panel.getByRole('listbox', { name: 'Definitions' }).getByRole('option')
+        ).toContainText('src/target.ts');
+      const group = panel.getByRole('listbox', {
+        name: symbols ? 'References' : 'Files',
+        exact: true
+      });
+      const rows = group.getByRole('option');
+      await expect(rows).toHaveCount(symbols ? 1 : 2);
+      const target = rows.last();
+      const path = symbols ? 'src/use.ts' : 'test/fixtures/target.ts';
+      await expect(target.locator('.file-navigation-path')).toHaveText(path);
+      await expect(target.locator('small')).toHaveText(symbols ? '17 · 5' : '1');
+      await panel.getByRole('option').first().focus();
+      await page.keyboard.press('Tab');
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport({ ratio: 1 });
+      expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      await page.screenshot({ path: info.outputPath(`${kind}-${width}.png`) });
+      await page.keyboard.press('Enter');
+      await expect(page.locator('html')).toHaveAttribute('data-opened-navigation-target', path);
+    }
+  });
+}
+
 test('Long navigation scopes keep the path readable on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto(

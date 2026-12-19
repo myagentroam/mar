@@ -1599,7 +1599,11 @@ defineExpose({
         <p class="file-navigation-title">{{ translate('fileEditor.navigationResults') }}</p>
         <section v-if="definitionTargets.length > 0" class="file-navigation-group is-definition">
           <p class="file-navigation-group-title">{{ translate('fileEditor.definitions') }}</p>
-          <div class="file-symbol-list" role="listbox">
+          <div
+            class="file-symbol-list"
+            role="listbox"
+            :aria-label="translate('fileEditor.definitions')"
+          >
             <button
               v-for="target in definitionTargets"
               :key="`${target.source}:${target.path}:${target.line}:${target.kind ?? ''}:${target.scope ?? ''}`"
@@ -1623,7 +1627,11 @@ defineExpose({
         </section>
         <section v-if="referenceTargets.length > 0" class="file-navigation-group is-reference">
           <p class="file-navigation-group-title">{{ translate('fileEditor.references') }}</p>
-          <div class="file-symbol-list" role="listbox">
+          <div
+            class="file-symbol-list"
+            role="listbox"
+            :aria-label="translate('fileEditor.references')"
+          >
             <button
               v-for="target in referenceTargets"
               :key="`${target.source}:${target.path}:${target.line}:${target.column ?? 0}`"
@@ -1644,7 +1652,7 @@ defineExpose({
         </section>
         <section v-if="fileTargets.length > 0" class="file-navigation-group is-file">
           <p class="file-navigation-group-title">{{ translate('fileEditor.files') }}</p>
-          <div class="file-symbol-list" role="listbox">
+          <div class="file-symbol-list" role="listbox" :aria-label="translate('fileEditor.files')">
             <button
               v-for="target in fileTargets"
               :key="`${target.source}:${target.path}`"

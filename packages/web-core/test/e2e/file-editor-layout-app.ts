@@ -42,6 +42,21 @@ const navigationTargets = ref<WorkspaceNavigationTarget[]>(
       ]
     : []
 );
+if (query.get('navigationCandidate') === 'symbols') {
+  navigationTargets.value.push({
+    source: 'REFERENCE',
+    path: 'src/use.ts',
+    line: 17,
+    column: 5,
+    preview: 'use(target);'
+  });
+} else if (query.get('navigationCandidate') === 'files') {
+  navigationTargets.value = ['src/components', 'test/fixtures'].map((directory) => ({
+    source: 'FILE',
+    path: `${directory}/target.ts`,
+    line: 1
+  }));
+}
 themePreferenceService().setTheme(query.get('theme') === 'light' ? 'daylight' : 'dark');
 const longContent = query.has('long');
 const handle = ref<{

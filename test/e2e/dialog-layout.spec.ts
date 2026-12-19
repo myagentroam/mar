@@ -1130,6 +1130,84 @@ for (const kind of ['tokens', 'mail', 'registration', 'upload', 'quick']) {
   });
 }
 
+for (const [width, theme] of [
+  [320, 'daylight'],
+  [390, 'dark'],
+  [1280, 'daylight']
+] as const) {
+  test(`Directory picker separates browsing from selection in ${theme} at ${width}px`, async ({
+    page
+  }, info) => {
+    await page.setViewportSize({ width, height: 740 });
+    await visit(page, 'registration', theme);
+    await page.getByRole('button').first().click();
+    const dialog = page.getByRole('dialog', { name: 'Register Workspace' });
+    const rows = dialog.locator('.workspace-directory-row');
+    const locked = rows.first();
+    const entry = locked.locator('.workspace-directory-entry');
+    const arrow = locked.getByRole('button', { name: 'Open Skill 1', exact: true });
+    const register = dialog.getByRole('button', { name: 'Register Workspace', exact: true });
+    await expect(entry).toBeDisabled();
+    await expect(entry).toContainText('Outside Allowed Roots');
+    await expect(arrow).toBeEnabled();
+    await page.mouse.move(0, 0);
+    const background = await locked.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await entry.hover();
+    await expect(locked).toHaveCSS('background-color', background);
+    await arrow.hover();
+    await expect(locked).not.toHaveCSS('background-color', background);
+    await expect(arrow).toBeInViewport({ ratio: 1 });
+    await expect(entry.locator('span').filter({ hasText: 'Skill 1' })).toBeInViewport({ ratio: 1 });
+    const picker = dialog.locator('.workspace-picker:has(> .workspace-directory-list)');
+    expect(await picker.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(register).toBeDisabled();
+    const current = dialog.getByRole('button', { name: 'Select current directory' });
+    const second = rows.nth(1).locator('.workspace-directory-entry');
+    await page.mouse.move(0, 0);
+    const idle = await current.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await current.press('Enter');
+    await expect(current).toHaveAttribute('aria-pressed', 'true');
+    await expect(current).not.toHaveCSS('background-color', idle);
+    await second.press('Space');
+    await expect(current).toHaveAttribute('aria-pressed', 'false');
+    await expect(second).toHaveAttribute('aria-pressed', 'true');
+    await expect(rows.nth(1)).toHaveClass(/selected/);
+    await expect(register).toBeEnabled();
+    await expect(current).toHaveCSS('background-color', idle);
+    await expect(second).toBeInViewport({ ratio: 1 });
+    await dialog.screenshot({ path: info.outputPath('selection.png') });
+    const filter = dialog.getByRole('textbox', { name: 'Filter displayed items' });
+    await filter.fill('entry-0');
+    await expect(rows).toHaveCount(1);
+    await expect(dialog.locator('.workspace-picker-selection')).toContainText('/workspace/entry-1');
+    await filter.clear();
+    await expect(second).toHaveAttribute('aria-pressed', 'true');
+    await register.click();
+    await expect(page.getByLabel('Registered path')).toHaveText('/workspace/entry-1');
+  });
+}
+
+test('Directory picker retains only the chosen path marker after focus leaves in forced colors', async ({
+  page
+}) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await visit(page, 'registration');
+  await page.getByRole('button', { name: 'Open content' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Register Workspace' });
+  const filter = dialog.getByRole('textbox', { name: 'Filter displayed items' });
+  const current = dialog.getByRole('button', { name: 'Select current directory' });
+  const row = dialog.locator('.workspace-directory-row').nth(1);
+  await current.click();
+  await filter.focus();
+  await expect(current).toHaveCSS('outline-style', 'solid');
+  await expect(row).toHaveCSS('outline-style', 'none');
+  await row.locator('.workspace-directory-entry').click();
+  await filter.focus();
+  await page.mouse.move(0, 0);
+  await expect(current).toHaveCSS('outline-style', 'none');
+  await expect(row).toHaveCSS('outline-style', 'solid');
+});
+
 test('Workspace registration keeps new-directory confirmation separate from submission', async ({
   page
 }) => {

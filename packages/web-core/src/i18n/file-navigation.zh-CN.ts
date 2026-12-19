@@ -25,6 +25,7 @@ export const fileNavigationZhCN = {
     quickOpenDialog: {
       quickOpen: '快速打开',
       resultTypes: '结果类型',
+      results: '搜索结果',
       all: '全部',
       workspace: '工作区',
       session: '会话',

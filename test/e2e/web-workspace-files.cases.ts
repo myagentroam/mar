@@ -2,7 +2,7 @@ import { selectMobileMode } from './support/mobile-mode.js';
 import { grantClipboardPermissions } from './support/clipboard.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import {
   emitMockSessionEvent,
@@ -325,9 +325,7 @@ test('samples first and warm mobile Files opening with a populated directory', a
   ).toBe(true);
 });
 
-test('Hiding a constrained Aside preserves the dirty file window and its owner', async ({
-  page
-}) => {
+async function openDirtyFileWindow(page: Page) {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], [], 'GIT_WORKSPACE', true);
@@ -351,6 +349,98 @@ test('Hiding a constrained Aside preserves the dirty file window and its owner',
   await page.locator('.file-tree-row[data-file-path="src/main.ts"]').click();
   const editor = page.locator('.workspace-file-tabs .cm-content');
   await editor.fill('unsaved aside content');
+  await expect(editor).toContainText('unsaved aside content');
+  return editor;
+}
+
+test('Notification previews respect the file draft before navigating and marking the session read', async ({
+  page
+}) => {
+  const editor = await openDirtyFileWindow(page);
+  const target = {
+    targetType: 'WORKSPACE_SESSION',
+    nodeId: 'node-1',
+    workspaceId: 'workspace-1',
+    sessionId: 'session-1'
+  };
+  const reads: string[] = [];
+  const notifications: { id: string; read: boolean }[] = [];
+  await page.route('**/api/notifications', (route) => json(route, { notifications }));
+  await page.route(/\/api\/notifications\/(?:cancel|confirm)-navigation\/read$/, (route) => {
+    reads.push('unexpected individual read');
+    return json(route, {});
+  });
+  await page.route('**/api/notifications/session/read', (route) => {
+    reads.push(route.request().postDataJSON().sessionId);
+    for (const row of notifications) row.read = true;
+    return json(route, {});
+  });
+  for (const id of ['cancel-navigation', 'confirm-navigation']) {
+    await editor.focus();
+    const now = Date.now();
+    const notification = {
+      id,
+      target,
+      kind: 'run',
+      title: id,
+      message: 'Run completed',
+      read: false,
+      createdAt: now,
+      updatedAt: now,
+      expiresAt: now + 60_000
+    };
+    notifications.push(notification);
+    await page.evaluate((value) => {
+      const mock = (
+        window as unknown as { __consoleMockWorkbenchWebSocket: { instances: WebSocket[] } }
+      ).__consoleMockWorkbenchWebSocket;
+      const socket = mock.instances.find(
+        (entry) => entry.url.includes('/api/workbench/live') && entry.readyState === 1
+      );
+      if (!socket) throw new Error('Mock workbench connection is not ready');
+      socket.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({ type: 'notification.created', notification: value })
+        })
+      );
+    }, notification);
+    const preview = page
+      .locator('dialog[open] .activity-preview')
+      .getByRole('button', { name: new RegExp('^' + id) });
+    await expect(preview).toBeVisible();
+    await expect(editor).toBeFocused();
+    if (id === 'cancel-navigation')
+      await page.screenshot({
+        animations: 'disabled',
+        path: test.info().outputPath('file-notification.png')
+      });
+    await preview.click();
+    const guard = page.locator('.mar-message-box');
+    await expect(guard).toContainText('未保存的修改');
+    expect(reads).toEqual([]);
+    if (id === 'cancel-navigation') {
+      await page.screenshot({
+        animations: 'disabled',
+        path: test.info().outputPath('file-discard-guard.png')
+      });
+      await guard.getByRole('button', { name: '取消' }).click();
+      await expect(guard).toBeHidden();
+      await expect(editor).toContainText('unsaved aside content');
+      expect(reads).toEqual([]);
+    } else {
+      await guard.locator('.mar-ui-button--primary').click();
+      await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
+      await expect.poll(() => reads).toEqual(['session-1']);
+      await expect(page.getByText('正在同步对话', { exact: true })).toBeVisible();
+      expect(reads).toEqual(['session-1']);
+    }
+  }
+});
+
+test('Hiding a constrained Aside preserves the dirty file window and its owner', async ({
+  page
+}) => {
+  const editor = await openDirtyFileWindow(page);
   await editor.evaluate((element) => {
     (window as unknown as { asideEditor: Element }).asideEditor = element;
   });
@@ -2140,10 +2230,26 @@ test('The file tree renders MAR sprites when a removed icon theme is stored', as
   );
 });
 
+async function mockEmptyQuickOpenSymbols(page: Page): Promise<void> {
+  await page.route('**/api/workspaces/workspace-1/symbols/definition?**', (route) =>
+    json(route, {
+      definition: {
+        state: 'READY',
+        targets: [],
+        references: [],
+        referenceTruncated: false,
+        paths: [],
+        truncated: false
+      }
+    })
+  );
+}
+
 test('Quick Open narrows duplicate filenames with space-separated terms and clears stale results on input changes', async ({
   page
 }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await mockEmptyQuickOpenSymbols(page);
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) =>
     json(route, { files: { entries: [], nextCursor: null, truncated: false } })
   );
@@ -2178,6 +2284,11 @@ test('Quick Open narrows duplicate filenames with space-separated terms and clea
   const input = dialog.getByLabel('快速打开');
   await input.fill('app');
   await expect(dialog.locator('.quick-open-results button')).toHaveCount(2);
+  const other = dialog.getByRole('option', { selected: false }).locator('button');
+  await page.mouse.move(0, 0);
+  const idle = await other.evaluate((element) => getComputedStyle(element).backgroundColor);
+  await other.hover();
+  await expect(other).not.toHaveCSS('background-color', idle);
   await input.fill('app src');
   await expect(dialog.locator('.quick-open-results button')).toHaveCount(0);
   const result = dialog.locator('.quick-open-results button');
@@ -2187,9 +2298,8 @@ test('Quick Open narrows duplicate filenames with space-separated terms and clea
   await expect(result).toHaveCSS('cursor', 'pointer');
   const background = await result.evaluate((element) => getComputedStyle(element).backgroundColor);
   await result.hover();
-  await expect
-    .poll(() => result.evaluate((element) => getComputedStyle(element).backgroundColor))
-    .not.toBe(background);
+  await expect(dialog.getByRole('option', { selected: true })).toHaveCount(1);
+  await expect(result).toHaveCSS('background-color', background);
   expect(queries).toEqual(['app', 'app src']);
 });
 
@@ -2206,6 +2316,12 @@ test('Ctrl+Shift+O opens Workspace files from fuzzy results', async ({ page }) =
     '0.9.6',
     true
   );
+  await page
+    .context()
+    .route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
+      json(route, { preparation: { state: 'READY' } })
+    );
+  await mockEmptyQuickOpenSymbols(page);
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) =>
     json(route, { files: { entries: [], nextCursor: null, truncated: false } })
   );
@@ -2274,7 +2390,7 @@ test('Ctrl+Shift+O opens Workspace files from fuzzy results', async ({ page }) =
   await expect(results.getByRole('option', { selected: true })).toContainText('my-agent-roam.ts');
   await page.keyboard.press('Enter');
   const tree = page.getByRole('tree', { name: '文件树' });
-  await expect(tree.getByRole('treeitem', { name: /src/ })).toHaveAttribute(
+  await expect(tree.getByRole('treeitem', { name: 'src', exact: true })).toHaveAttribute(
     'aria-expanded',
     'true'
   );
@@ -2282,10 +2398,12 @@ test('Ctrl+Shift+O opens Workspace files from fuzzy results', async ({ page }) =
     'aria-selected',
     'true'
   );
-  const preview = page.getByRole('dialog', { name: 'my-agent-roam.ts 文件预览' });
+  const preview = page.getByRole('dialog', { name: 'src/my-agent-roam.ts 文件预览', exact: true });
   await expect(preview).toBeVisible();
   await expect(preview.locator('.cm-content')).toContainText('export');
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await expect(preview).toBeHidden();
+  await page.getByRole('tab', { name: 'project', exact: true }).focus();
   await page.keyboard.press('Control+Shift+O');
   await dialog.getByLabel('快速打开').fill('mar');
   await expect(dialog.getByText('src/my-agent-roam.ts', { exact: true })).toBeVisible();
@@ -2293,7 +2411,9 @@ test('Ctrl+Shift+O opens Workspace files from fuzzy results', async ({ page }) =
   await page.keyboard.press('Control+Enter');
   const popup = await popupPromise;
   await expect(popup).toHaveURL(/standaloneFile=1/);
-  await expect(popup.getByRole('dialog', { name: 'src/my-agent-roam.ts 文件预览' })).toBeVisible();
+  await expect(
+    popup.getByRole('region', { name: 'src/my-agent-roam.ts 文件预览', exact: true })
+  ).toBeVisible();
   await expect(popup.locator('.cm-content')).toContainText('export');
   const popupLine = popup.locator('.cm-line').first();
   const popupLineBounds = await popupLine.boundingBox();

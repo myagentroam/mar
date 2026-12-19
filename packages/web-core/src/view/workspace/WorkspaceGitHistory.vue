@@ -285,6 +285,7 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
               `${commit.subject || translate('generated.workspaceInspector.untitled')}\n${commit.authorName} · ${historyTime(commit.committedAt)}${commit.refs.length > 0 ? `\n${commit.refs.join(', ')}` : ''}`
             "
             :aria-label="`${commit.subject || translate('generated.workspaceInspector.untitled')}\n${commit.authorName} · ${historyTime(commit.committedAt)}${commit.refs.length > 0 ? `\n${commit.refs.join(', ')}` : ''}`"
+            :aria-expanded="expandedHistoryCommits.includes(commit.hash)"
             class="history-commit-row mar-inspector-row-action"
             type="button"
             @click="toggleHistoryCommit(commit)"

@@ -148,17 +148,22 @@ test('Workspace Tabs reveal the target and collapse other Nodes and groups witho
   await expect(target).toBeInViewport();
   await expect(targetTab).toBeFocused();
   await expect(target).toHaveClass(/selected/);
+  await expect(target).toHaveAttribute('aria-current', 'true');
   await expect(remote).toBeHidden();
   await expect(page.locator('.node-expand-button.expanded')).toHaveCount(1);
   await expect(page.locator('.workspace-group-toggle.expanded')).toHaveCount(1);
 
-  await page.getByRole('button', { name: 'other', exact: true }).click();
+  const other = page.getByRole('button', { name: 'other', exact: true });
+  await expect(other).toHaveAttribute('aria-expanded', 'false');
+  await other.press('Enter');
+  await expect(other).toHaveAttribute('aria-expanded', 'true');
   await expect(remote).toBeHidden();
   await page
     .getByRole('button', { name: 'Expand Workspace group Other team', exact: true })
     .click();
   await expect(remote).toBeVisible();
   await expect(remote).not.toHaveClass(/selected/);
+  await expect(remote).not.toHaveAttribute('aria-current', 'true');
   await expect(page.locator('.node-expand-button.expanded')).toHaveCount(2);
   await expect(page.locator('.workspace-group-toggle.expanded')).toHaveCount(2);
   await targetTab.click();
@@ -171,7 +176,9 @@ test('Workspace Tabs reveal the target and collapse other Nodes and groups witho
   await expect(page.locator('.workspace-group-toggle.expanded')).toHaveCount(1);
   await page.getByRole('tab', { name: 'Plain', exact: true }).click();
   await expect(page.locator('.workspace-group-toggle.expanded')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '/plain', exact: true })).toBeInViewport();
+  const plain = page.getByRole('button', { name: '/plain', exact: true });
+  await expect(plain).toBeInViewport();
+  await expect(plain).toHaveAttribute('aria-current', 'true');
   await targetTab.click();
 
   await group.click();

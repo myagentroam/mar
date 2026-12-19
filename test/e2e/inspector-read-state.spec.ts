@@ -177,7 +177,10 @@ test('Git History always compacts single-child folders in commit changes', async
   });
   await page.goto(`${fixture.url}inspector-read-state.html`);
   const history = page.getByTestId('Commit files');
-  await history.getByRole('button', { name: /^Update workspace files/u }).click();
+  const commit = history.getByRole('button', { name: /^Update workspace files/u });
+  await expect(commit).toHaveAttribute('aria-expanded', 'false');
+  await commit.click();
+  await expect(commit).toHaveAttribute('aria-expanded', 'true');
   const compact = history.getByRole('button', { name: compactPath, exact: true });
   const nested = history.getByRole('button', { name: 'nested', exact: true });
   const routes = history.getByRole('button', { name: 'routes/v1', exact: true });
@@ -210,6 +213,9 @@ test('Git History always compacts single-child folders in commit changes', async
   await history
     .locator('.git-history')
     .screenshot({ path: testInfo.outputPath('compact-history.png') });
+  await commit.press('Space');
+  await expect(commit).toHaveAttribute('aria-expanded', 'false');
+  await expect(compact).toHaveCount(0);
 });
 
 test.describe('Git History on touch', () => {

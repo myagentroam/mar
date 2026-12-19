@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { onePixelPreview } from './support/file-preview-media.js';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import {
   emitMockSessionEvent,
@@ -945,10 +946,6 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   let fileMutation: Record<string, unknown> | undefined;
   let includeLinkedWorktree = true;
   let linkedImageWorktreePath: string | null = null;
-  const imageBytes = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMInXn3PwAF3QLLQQsvVQAAAABJRU5ErkJggg==',
-    'base64'
-  );
   const previewBytes = new Map([
     ['src/main.ts', Buffer.from('export const answer = 42;\n')],
     ['scratch.txt', Buffer.from('未跟踪文件内容\n')],
@@ -965,7 +962,9 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
     if (path === 'assets/linked.png') linkedImageWorktreePath = params.get('worktreePath');
     if (path !== 'assets/logo.png' && path !== 'assets/linked.png')
       return route.fulfill({ status: 404 });
-    return route.fulfill({ contentType: 'image/png', body: imageBytes });
+    expect(params.get('maxWidth')).toBe('2560');
+    expect(params.get('maxHeight')).toBe('2560');
+    return route.fulfill(onePixelPreview);
   });
   await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
     json(route, { preparation: { state: 'UNAVAILABLE' } })
