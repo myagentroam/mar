@@ -37,6 +37,7 @@ import { vSessionReorderMotion } from '../session/session-reorder-motion.js';
 import '../session/session-list-title.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import WorkspaceSessionActionsMenu from './WorkspaceSessionActionsMenu.vue';
+import WorkspaceSessionRow from './WorkspaceSessionRow.vue';
 
 const props = defineProps<{
   readonly sessionGroup?: import('@myagentroam/protocol').SessionGroup | undefined;
@@ -200,8 +201,6 @@ const sessionReorderSnapshot = computed(() => ({
 }));
 const dragOverPinnedSessionId = ref<string>();
 const dragOverPinnedPosition = ref<'before' | 'after'>('before');
-const hoveredSessionId = ref<string>();
-const focusedSessionId = ref<string>();
 const openSessionActionsId = ref<string>();
 const searchInput = ref(props.searchQuery);
 const hasSearchTerm = computed(() => searchInput.value.trim() !== '');
@@ -341,25 +340,12 @@ function openSessionMenu(session: Session, event: MouseEvent | KeyboardEvent): v
   void contextMenus.openAt(session.id, source);
 }
 
-function sessionActionsVisible(sessionId: string): boolean {
+function keepSessionActions(sessionId: string): boolean {
   return (
     persistentRowActions.value ||
     contextMenus.isPending(sessionId) ||
-    hoveredSessionId.value === sessionId ||
-    focusedSessionId.value === sessionId ||
     openSessionActionsId.value === sessionId
   );
-}
-
-function clearFocus(event: FocusEvent, clear: () => void): void {
-  const target = event.currentTarget;
-  if (
-    target instanceof HTMLElement &&
-    event.relatedTarget instanceof Node &&
-    target.contains(event.relatedTarget)
-  )
-    return;
-  clear();
 }
 
 function openSession(sessionId: string): void {
@@ -517,10 +503,11 @@ function submitSessionSearch(): void {
       ref="sessionListElement"
       class="session-list"
     >
-      <li
+      <WorkspaceSessionRow
         v-for="session in sessions"
         :key="session.id"
-        class="mar-session-reorder-item"
+        v-slot="{ showActions }"
+        :keep-actions="keepSessionActions(session.id)"
         :class="{
           'dragging-pinned': draggingPinnedSessionId === session.id,
           'drag-over-pinned': dragOverPinnedSessionId === session.id,
@@ -533,10 +520,6 @@ function submitSessionSearch(): void {
         @dragover="dragOverPinned($event, session)"
         @drop.prevent="dropPinned($event, session)"
         @dragstart="startPinnedDrag($event, session)"
-        @mouseenter="hoveredSessionId = session.id"
-        @mouseleave="hoveredSessionId = undefined"
-        @focusin="focusedSessionId = session.id"
-        @focusout="clearFocus($event, () => (focusedSessionId = undefined))"
       >
         <div
           :data-session-id="session.id"
@@ -609,7 +592,7 @@ function submitSessionSearch(): void {
             </span>
           </button>
           <MarDropdown
-            v-if="sessionActionsVisible(session.id)"
+            v-if="showActions"
             :ref="contextMenus.bind(session.id)"
             :disabled="loading || active === false"
             class="session-row-actions"
@@ -658,7 +641,7 @@ function submitSessionSearch(): void {
             </template>
           </MarDropdown>
         </div>
-      </li>
+      </WorkspaceSessionRow>
       <li
         v-if="canLoadMore || loadMoreError !== undefined"
         ref="appendMarker"

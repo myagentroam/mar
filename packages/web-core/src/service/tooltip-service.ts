@@ -221,8 +221,14 @@ export class TooltipService {
   private observeTargets(): void {
     this.observer?.disconnect();
     // At most two ancestor chains are observed during a handoff, never the document subtree.
-    this.observer = new MutationObserver(() => {
-      if (this.pending && !this.available(this.pending)) {
+    this.observer = new MutationObserver((records) => {
+      // Hover can mount a sibling action. Don't force layout just to validate
+      // a pending hint: show() checks its final geometry before displaying it.
+      if (
+        this.pending &&
+        (!this.pending.isConnected ||
+          (records.some((record) => record.type === 'attributes') && !this.available(this.pending)))
+      ) {
         this.close();
         return;
       }

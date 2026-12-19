@@ -90,6 +90,9 @@ export interface WebPerformanceInteractionDetail {
   readonly startTimeMs: number;
   readonly name: string;
   readonly durationMs: number;
+  readonly inputDelayMs?: number;
+  readonly processingDurationMs?: number;
+  readonly presentationDelayMs?: number;
   readonly processingStartMs?: number;
   readonly processingEndMs?: number;
   readonly interactionId?: number;
@@ -134,6 +137,7 @@ export interface WebPerformanceLongAnimationFrameDetail {
     readonly sourceURL: string;
     readonly sourceCharPosition: number;
     readonly durationMs: number;
+    readonly forcedStyleAndLayoutDurationMs?: number;
     readonly invoker: string;
   }[];
 }
@@ -147,6 +151,8 @@ export interface WebPerformanceDiagnosticDetail {
   readonly longTasks: readonly WebPerformanceLongTaskDetail[];
   readonly retainedLongTasks: readonly WebPerformanceLongTaskDetail[];
   readonly longAnimationFrames: readonly WebPerformanceLongAnimationFrameDetail[];
+  /** Current page only. Absent when the browser cannot collect frame timing. */
+  readonly recentLongAnimationFrames?: readonly WebPerformanceLongAnimationFrameDetail[];
   readonly interactions: readonly WebPerformanceInteractionDetail[];
   readonly frames: readonly WebPerformanceFrameDetail[];
   readonly browserSamples: readonly WebPerformanceBrowserSampleDetail[];
@@ -195,6 +201,18 @@ const emptySnapshot = (): WebPerformanceSnapshot => ({
   messageCards: 0
 });
 
+function diagnosticScriptURL(source: unknown, base?: string): string {
+  if (typeof source !== 'string' || !source.trim()) return '';
+  try {
+    const url = new URL(source, base);
+    return url.protocol === 'https:' || url.protocol === 'http:'
+      ? `${url.origin}${url.pathname}`
+      : '';
+  } catch {
+    return '';
+  }
+}
+
 /** Owns page-local diagnostic sampling, aggregation, and bounded diagnostic history. */
 export function createWebPerformanceDiagnostics(
   options: {
@@ -213,6 +231,7 @@ export function createWebPerformanceDiagnostics(
   const retained = loadRetained();
   const retainedLongTasks = retained.longTasks;
   const retainedAnimationFrames = retained.longAnimationFrames;
+  const recentAnimationFrames: WebPerformanceLongAnimationFrameDetail[] = [];
   let browserMetrics: BrowserMetricUpdate = {
     domNodes: 0,
     messageCards: 0,
@@ -281,7 +300,19 @@ export function createWebPerformanceDiagnostics(
         }),
         longAnimationFrames: valid<WebPerformanceLongAnimationFrameDetail>(
           value.longAnimationFrames
-        )
+        ).map(({ capturedAt, value }) => ({
+          capturedAt,
+          value: {
+            ...value,
+            // Stored sources are already absolute. Never resolve legacy opaque paths against this page.
+            scripts: Array.isArray(value.scripts)
+              ? value.scripts.map((script) => ({
+                  ...script,
+                  sourceURL: diagnosticScriptURL(script?.sourceURL)
+                }))
+              : []
+          }
+        }))
       };
     } catch {
       return empty;
@@ -555,11 +586,24 @@ export function createWebPerformanceDiagnostics(
     };
   }
 
-  function longTaskDetail(task: LongTaskSample): WebPerformanceLongTaskDetail {
-    const interactions = interactionSamples.map(({ at: startTimeMs, ...sample }) => ({
+  function interactionDetail({
+    at: startTimeMs,
+    ...sample
+  }: InteractionSample): WebPerformanceInteractionDetail {
+    const { processingStartMs, processingEndMs } = sample;
+    if (processingStartMs === undefined || processingEndMs === undefined)
+      return { startTimeMs, ...sample };
+    return {
       startTimeMs,
-      ...sample
-    }));
+      ...sample,
+      inputDelayMs: Math.max(0, processingStartMs - startTimeMs),
+      processingDurationMs: Math.max(0, processingEndMs - processingStartMs),
+      // Event durations are rounded, so the residual can be slightly negative.
+      presentationDelayMs: Math.max(0, startTimeMs + sample.durationMs - processingEndMs)
+    };
+  }
+
+  function longTaskDetail(task: LongTaskSample): WebPerformanceLongTaskDetail {
     return {
       name: task.name,
       startTimeMs: task.at,
@@ -568,11 +612,13 @@ export function createWebPerformanceDiagnostics(
       durationMs: task.durationMs,
       context: task.context,
       attribution: task.attribution,
-      relatedInteractions: interactions.filter(
-        (interaction) =>
-          interaction.startTimeMs <= task.at + task.durationMs + 250 &&
-          interaction.startTimeMs + interaction.durationMs >= task.at - 250
-      ),
+      relatedInteractions: interactionSamples
+        .filter(
+          (interaction) =>
+            interaction.at <= task.at + task.durationMs + 250 &&
+            interaction.at + interaction.durationMs >= task.at - 250
+        )
+        .map(interactionDetail),
       relatedFrames: frames
         .filter(
           (frame) =>
@@ -586,31 +632,33 @@ export function createWebPerformanceDiagnostics(
   function animationFrameScripts(
     entry: PerformanceEntry
   ): WebPerformanceLongAnimationFrameDetail['scripts'] {
-    const scripts = (entry as PerformanceEntry & { readonly scripts?: readonly unknown[] }).scripts;
+    const scripts = (entry as PerformanceEntry & { readonly scripts?: readonly PerformanceEntry[] })
+      .scripts;
     if (!Array.isArray(scripts)) return [];
-    return scripts.slice(0, 8).map((script) => {
+    // Keep attribution bounded without dropping a slow callback late in the frame.
+    const selected =
+      scripts.length <= 8
+        ? scripts
+        : [...scripts].sort((a, b) => b.duration - a.duration).slice(0, 8);
+    return selected.map((script) => {
       const record = (typeof script === 'object' && script !== null ? script : {}) as Record<
         string,
         unknown
       >;
       const text = (key: string): string =>
         typeof record[key] === 'string' ? (record[key] as string).slice(0, 256) : '';
-      let sourceURL = '';
-      try {
-        const url = new URL(
-          text('sourceURL'),
-          typeof location === 'undefined' ? undefined : location.href
-        );
-        sourceURL = `${url.origin}${url.pathname}`;
-      } catch {
-        // Ignore malformed or unavailable script URLs.
-      }
       return {
         functionName: text('sourceFunctionName'),
-        sourceURL,
+        sourceURL: diagnosticScriptURL(
+          text('sourceURL'),
+          typeof location === 'undefined' ? undefined : location.href
+        ),
         sourceCharPosition:
           typeof record.sourceCharPosition === 'number' ? record.sourceCharPosition : 0,
         durationMs: typeof record.duration === 'number' ? record.duration : 0,
+        ...(typeof record.forcedStyleAndLayoutDuration === 'number'
+          ? { forcedStyleAndLayoutDurationMs: record.forcedStyleAndLayoutDuration }
+          : {}),
         invoker: text('invoker')
       };
     });
@@ -619,10 +667,6 @@ export function createWebPerformanceDiagnostics(
   function detail(): WebPerformanceDiagnosticDetail {
     const at = now();
     prune(at);
-    const interactionDetails = interactionSamples.map(({ at: startTimeMs, ...sample }) => ({
-      startTimeMs,
-      ...sample
-    }));
     const longTasks = longTaskSamples.map(longTaskDetail);
     return {
       schemaVersion: 4,
@@ -633,7 +677,14 @@ export function createWebPerformanceDiagnostics(
       longTasks,
       retainedLongTasks: retainedValues(retainedLongTasks),
       longAnimationFrames: retainedValues(retainedAnimationFrames),
-      interactions: interactionDetails,
+      ...(longAnimationFrameObserver
+        ? {
+            recentLongAnimationFrames: recentAnimationFrames.filter(
+              (frame) => frame.startTimeMs >= at - FRAME_WINDOW_MS
+            )
+          }
+        : {}),
+      interactions: interactionSamples.map(interactionDetail),
       frames: frames.map((frame) => ({ ...frame })),
       browserSamples: browserSamples.map(({ at: sampledAtMs, ...sample }) => ({
         sampledAtMs,
@@ -722,9 +773,10 @@ export function createWebPerformanceDiagnostics(
         if (PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')) {
           longAnimationFrameObserver = new PerformanceObserver((list) => {
             for (const entry of list.getEntries()) {
-              if (entry.duration < SEVERE_TASK_MS) continue;
+              const runtime = entry.startTime >= startupGraceUntil;
+              if (!runtime && entry.duration < SEVERE_TASK_MS) continue;
               const frame = entry as PerformanceEntry & { readonly blockingDuration?: number };
-              retain(retainedAnimationFrames, {
+              const sample = {
                 startTimeMs: entry.startTime,
                 endTimeMs: entry.startTime + entry.duration,
                 occurredAt: new Date(performance.timeOrigin + entry.startTime).toISOString(),
@@ -732,7 +784,13 @@ export function createWebPerformanceDiagnostics(
                 blockingDurationMs: frame.blockingDuration ?? 0,
                 context: context(),
                 scripts: animationFrameScripts(entry)
-              });
+              };
+              if (runtime) {
+                recentAnimationFrames.push(sample);
+                if (recentAnimationFrames.length > RETAINED_TASK_LIMIT)
+                  recentAnimationFrames.shift();
+              }
+              if (entry.duration >= SEVERE_TASK_MS) retain(retainedAnimationFrames, sample);
             }
           });
           longAnimationFrameObserver.observe({ type: 'long-animation-frame' });
@@ -752,6 +810,7 @@ export function createWebPerformanceDiagnostics(
     longTasksAvailable = false;
     longAnimationFrameObserver?.disconnect();
     longAnimationFrameObserver = undefined;
+    recentAnimationFrames.length = 0;
     interactionObserver?.disconnect();
     interactionObserver = undefined;
     frames.length = 0;

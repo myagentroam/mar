@@ -418,6 +418,38 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
   }
 });
 
+test('Moving through session rows leaves unrelated activity labels untouched', async ({ page }) => {
+  await page.goto(`${fixture.url}workbench-style.html?session-hover`);
+  const list = page.getByRole('region', { name: 'Session fixture' });
+  const rows = list.locator('.session-row');
+  await expect(rows).toHaveCount(100);
+  const first = rows.nth(0);
+  const second = rows.nth(1);
+  const more = list.locator('.session-more-button');
+  await first.hover();
+  await expect(first.locator('.session-more-button')).toBeVisible();
+  await page.evaluate(() => performance.clearMarks());
+  await second.hover();
+  await expect(second.locator('.session-more-button')).toBeVisible();
+  await expect(more).toHaveCount(1);
+  await first.locator('.session-link').focus();
+  await page.keyboard.press('Tab');
+  await expect(first.locator('.session-more-button')).toBeFocused();
+  await expect(more).toHaveCount(2);
+  const unrelated = await page.evaluate(
+    () =>
+      performance
+        .getEntriesByType('mark')
+        .filter(
+          ({ name }) =>
+            name.startsWith('activity:') &&
+            name !== 'activity:session-0' &&
+            name !== 'activity:session-1'
+        ).length
+  );
+  expect(unrelated).toBe(0);
+});
+
 test('Busy session list blocks its context menu through every trigger', async ({ page }) => {
   await page.goto(
     `${fixture.url}workbench-style.html?session-markers&list-state=busy&locale=en-US`

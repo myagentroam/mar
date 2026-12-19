@@ -139,7 +139,11 @@ class FakeDocument extends FakeEventTarget {
 }
 
 class FakeMutationObserver {
-  constructor(_callback: MutationCallback) {}
+  static notify: (type: MutationRecordType) => void;
+  constructor(callback: MutationCallback) {
+    FakeMutationObserver.notify = (type) =>
+      callback([{ type } as MutationRecord], this as unknown as MutationObserver);
+  }
 
   observe(_target: Element, _options?: MutationObserverInit): void {}
 
@@ -175,6 +179,38 @@ afterEach(() => {
 });
 
 describe('TooltipService', () => {
+  it('does not force pending hint layout on sibling insertion and checks visibility before showing', () => {
+    const { document, service } = createCoordinator();
+    const target = new FakeElement();
+    const measure = vi.spyOn(target, 'getClientRects');
+    service.update(target as unknown as Element, 'Title');
+    pointerOver(document, target);
+    measure.mockClear();
+    FakeMutationObserver.notify('childList');
+    expect(measure).not.toHaveBeenCalled();
+    measure.mockReturnValue([] as unknown as DOMRectList);
+    vi.advanceTimersByTime(tooltipDelays.show);
+    expect(service.active.value).toBeUndefined();
+  });
+
+  it('cancels pending hints on removal and dismisses visible hints on layout loss', () => {
+    const { document, service } = createCoordinator();
+    const target = new FakeElement();
+    service.update(target as unknown as Element, 'Title');
+    pointerOver(document, target);
+    target.isConnected = false;
+    FakeMutationObserver.notify('childList');
+    target.isConnected = true;
+    vi.advanceTimersByTime(tooltipDelays.show);
+    expect(service.active.value).toBeUndefined();
+    pointerOver(document, target);
+    vi.advanceTimersByTime(tooltipDelays.show);
+    expect(service.active.value?.target).toBe(target);
+    vi.spyOn(target, 'getClientRects').mockReturnValue([] as unknown as DOMRectList);
+    FakeMutationObserver.notify('childList');
+    expect(service.active.value).toBeUndefined();
+  });
+
   it('reads overflow only for the current target and does not repeat its accessible name', () => {
     const { document, service } = createCoordinator();
     const first = new FakeElement();

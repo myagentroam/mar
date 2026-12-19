@@ -154,6 +154,7 @@ const fileRootFixture = new URL(location.href).searchParams.has('file-root');
 const lateTreeFixture = new URL(location.href).searchParams.has('late-tree');
 const listStateFixture = new URL(location.href).searchParams.has('list-state');
 const reorderFixture = new URL(location.href).searchParams.has('session-reorder');
+const hoverFixture = new URL(location.href).searchParams.has('session-hover');
 const resourceDropFixture = new URL(location.href).searchParams.has('resource-drop');
 const draggingWorkspace = ref<{ nodeId: string; workspaceId: string }>();
 const sessionMarkersFixture = new URL(location.href).searchParams.has('session-markers');
@@ -320,9 +321,11 @@ const markerSessions: Session[] = [
   workspaceId: 'workspace'
 }));
 const sessions = ref(
-  (reorderFixture
-    ? ['pinned-one', 'pinned-two', 'pinned-three', 'active', 'idle']
-    : ['active', 'idle', 'other']
+  (hoverFixture
+    ? Array.from({ length: 100 }, (_, index) => `session-${index}`)
+    : reorderFixture
+      ? ['pinned-one', 'pinned-two', 'pinned-three', 'active', 'idle']
+      : ['active', 'idle', 'other']
   ).map(
     (id, index) =>
       ({
@@ -387,7 +390,10 @@ const sessionProps = {
   activityLabel: () => 'Working',
   activityDateTime: () => undefined,
   activityTitle: () => undefined,
-  relativeActivity: () => (sessionMarkersFixture ? '>1m' : ''),
+  relativeActivity: (session: Session) => {
+    if (hoverFixture) performance.mark(`activity:${session.id}`);
+    return sessionMarkersFixture ? '>1m' : '';
+  },
   nodeId: 'node',
   workspaceId: 'workspace',
   skillSupported: false,
@@ -638,7 +644,18 @@ if (composerFixture) {
       lastActiveAt: 1
     });
   })();
-  composerSurfacePage = panePage;
+  // This isolated surface has no live socket to finish the initial session watch.
+  composerSurfacePage = {
+    ...panePage,
+    application: {
+      ...panePage.application,
+      liveConnected: true,
+      workspaceWatchTopicStatus: {
+        ...panePage.application.workspaceWatchTopicStatus,
+        sessions: 'ready'
+      }
+    }
+  };
 }
 </script>
 

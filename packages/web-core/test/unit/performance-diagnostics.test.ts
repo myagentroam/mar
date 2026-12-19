@@ -169,6 +169,104 @@ describe('WebPerformanceDiagnosticService', () => {
       expired.dispose();
     });
 
+    it('keeps a bounded window of slow frames without persisting ordinary stalls', () => {
+      const observer = installPerformanceObserver({
+        supportedEntryTypes: ['long-animation-frame']
+      });
+      const diagnostics = createWebPerformanceDiagnostics({ now: () => Date.now() });
+      diagnostics.start();
+      vi.advanceTimersByTime(6_000);
+      observer.callbacks.get('long-animation-frame')?.(
+        Array.from(
+          { length: 20 },
+          (_, i) =>
+            ({
+              startTime: 6500 + i,
+              duration: 80,
+              scripts: [{ duration: 65, forcedStyleAndLayoutDuration: 34 }, { duration: 8 }]
+            }) as unknown as PerformanceEntry
+        )
+      );
+      const detail = diagnostics.detail();
+      expect(detail.longAnimationFrames).toHaveLength(0);
+      expect(detail.recentLongAnimationFrames).toHaveLength(16);
+      expect(detail.recentLongAnimationFrames?.[0]?.startTimeMs).toBe(6504);
+      expect(
+        detail.recentLongAnimationFrames?.[0]?.scripts[0]?.forcedStyleAndLayoutDurationMs
+      ).toBe(34);
+      expect(detail.recentLongAnimationFrames?.[0]?.scripts[1]).not.toHaveProperty(
+        'forcedStyleAndLayoutDurationMs'
+      );
+      vi.advanceTimersByTime(10_001);
+      expect(diagnostics.detail().recentLongAnimationFrames).toEqual([]);
+      diagnostics.dispose();
+      expect(diagnostics.detail().recentLongAnimationFrames).toBeUndefined();
+    });
+
+    it('does not substitute the page URL or include opaque script payloads in a frame', () => {
+      vi.stubGlobal('location', new URL('https://console.example/console'));
+      const observer = installPerformanceObserver({
+        supportedEntryTypes: ['long-animation-frame']
+      });
+      const diagnostics = createWebPerformanceDiagnostics({ now: () => Date.now() });
+      diagnostics.start();
+      vi.advanceTimersByTime(6_000);
+      observer.callbacks.get('long-animation-frame')?.([
+        {
+          startTime: 6500,
+          duration: 90,
+          scripts: [
+            {},
+            { sourceURL: 'data:text/javascript,private' },
+            { sourceURL: '/app.js?private' }
+          ]
+        } as unknown as PerformanceEntry
+      ]);
+      expect(
+        diagnostics.detail().recentLongAnimationFrames?.[0]?.scripts.map((s) => s.sourceURL)
+      ).toEqual(['', '', 'https://console.example/app.js']);
+      diagnostics.dispose();
+    });
+
+    it('keeps the most expensive script when a slow frame has more than eight callbacks', () => {
+      const observer = installPerformanceObserver({
+        supportedEntryTypes: ['long-animation-frame']
+      });
+      const diagnostics = createWebPerformanceDiagnostics({ now: () => Date.now() });
+      diagnostics.start();
+      vi.advanceTimersByTime(6_000);
+      observer.callbacks.get('long-animation-frame')?.([
+        {
+          startTime: 6500,
+          duration: 140,
+          scripts: [
+            ...Array.from({ length: 8 }, () => ({ duration: 6 })),
+            { duration: 82, forcedStyleAndLayoutDuration: 70 }
+          ]
+        } as unknown as PerformanceEntry
+      ]);
+      const scripts = diagnostics.detail().recentLongAnimationFrames?.[0]?.scripts;
+      expect(scripts).toHaveLength(8);
+      expect(scripts).toContainEqual(
+        expect.objectContaining({ forcedStyleAndLayoutDurationMs: 70 })
+      );
+      diagnostics.dispose();
+    });
+
+    it('keeps severe startup frames in history but outside the runtime window', () => {
+      const observer = installPerformanceObserver({
+        supportedEntryTypes: ['long-animation-frame']
+      });
+      const diagnostics = createWebPerformanceDiagnostics({ now: () => Date.now() });
+      diagnostics.start();
+      observer.callbacks.get('long-animation-frame')?.([
+        { startTime: 1100, duration: 700 } as PerformanceEntry
+      ]);
+      expect(diagnostics.detail().longAnimationFrames).toHaveLength(1);
+      expect(diagnostics.detail().recentLongAnimationFrames).toEqual([]);
+      diagnostics.dispose();
+    });
+
     it('retains severe animation frames with bounded script attribution and sanitized URLs', () => {
       const stored = new Map<string, string>();
       vi.stubGlobal('sessionStorage', {
@@ -219,6 +317,19 @@ describe('WebPerformanceDiagnosticService', () => {
       const restored = createWebPerformanceDiagnostics({ now: () => Date.now() });
       expect(restored.detail().longAnimationFrames).toEqual(frames);
       restored.dispose();
+
+      // Older collectors concatenated a non-HTTP URL's opaque origin and path.
+      const key = 'mar.web-performance.severe.v1';
+      const prior = JSON.parse(stored.get(key)!);
+      prior.longAnimationFrames[0].value.scripts[0].sourceURL = 'nulltext/javascript,private';
+      delete prior.longAnimationFrames[0].value.scripts[2].sourceURL;
+      stored.set(key, JSON.stringify(prior));
+      vi.stubGlobal('location', new URL('https://console.example/console'));
+      const reloaded = createWebPerformanceDiagnostics({ now: () => Date.now() });
+      expect(reloaded.detail().longAnimationFrames[0]?.scripts[0]?.sourceURL).toBe('');
+      expect(reloaded.detail().longAnimationFrames[0]?.scripts[1]).toEqual(frames[0]?.scripts[1]);
+      expect(reloaded.detail().longAnimationFrames[0]?.scripts[2]?.sourceURL).toBe('');
+      reloaded.dispose();
     });
 
     it('bounds retained history and tolerates malformed or unavailable storage', () => {
@@ -499,6 +610,9 @@ describe('WebPerformanceDiagnosticService', () => {
         startTimeMs: 7_010,
         name: 'click',
         durationMs: 72,
+        inputDelayMs: 2,
+        processingDurationMs: 68,
+        presentationDelayMs: 2,
         interactionId: 42
       })
     ]);
@@ -512,6 +626,7 @@ describe('WebPerformanceDiagnosticService', () => {
     ]);
     expect(detail.frames[0]).not.toHaveProperty('message');
     expect(detail.longTasks[0]?.relatedFrames).toEqual(detail.frames);
+    expect(detail.longTasks[0]?.relatedInteractions).toEqual(detail.interactions);
     expect(detail.browserSamples.at(-1)).toEqual(
       expect.objectContaining({ sampledAtMs: 7_200, domNodes: 2_500, eventLoopDelayMs: 18 })
     );
