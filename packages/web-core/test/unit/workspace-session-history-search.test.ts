@@ -292,6 +292,43 @@ describe('Workspace session history search service', () => {
     }
   );
 
+  it('does not let a late first batch settle a same-query retry after reconnect', async () => {
+    const ready = ref(true);
+    const original = Promise.withResolvers<SessionHistorySearchPage>();
+    const retry = Promise.withResolvers<SessionHistorySearchPage>();
+    const request = vi
+      .fn()
+      .mockReturnValueOnce(original.promise)
+      .mockResolvedValueOnce(page([]))
+      .mockReturnValueOnce(retry.promise);
+    const service = createWorkspaceSessionHistorySearchService({
+      http: { request } as unknown as ScopedHttpService,
+      workspace,
+      ready,
+      supported: ref(true)
+    });
+
+    const abandoned = service.search('needle');
+    ready.value = false;
+    ready.value = true;
+    expect(service.hasSearched.value).toBe(false);
+    expect(service.error.value).toMatchObject({ code: 'SESSION_HISTORY_SEARCH_INTERRUPTED' });
+
+    const current = service.search(service.searchQuery.value);
+    original.resolve({ ...page([hit('stale')]), scan: { offset: 1, done: true } });
+    await abandoned;
+    expect(service.loading.value).toBe(true);
+    expect(service.matches.value).toEqual([]);
+    expect(service.hasSearched.value).toBe(false);
+
+    retry.resolve({ ...page([]), scan: { offset: 0, done: true } });
+    await current;
+    expect(service.loading.value).toBe(false);
+    expect(service.error.value).toBeUndefined();
+    expect(service.hasSearched.value).toBe(true);
+    expect(service.matches.value).toEqual([]);
+  });
+
   it('keeps confirmed results offline without allowing searches or accepting a late refresh', async () => {
     const ready = ref(true);
     const supported = ref(true);
