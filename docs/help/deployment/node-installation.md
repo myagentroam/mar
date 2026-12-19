@@ -1,13 +1,15 @@
 ---
 title: 安装并注册节点
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-19
 ---
 
 <a id="安装与注册-node"></a>
 
 # 安装并注册节点
 
-按本页将 Windows、Linux 或 macOS 主机注册为节点，并确认它能连接 Server。节点只主动连接 Server，不提供浏览器 HTTP API，也无需开放公网入站端口。普通工作区的文件、Git 和终端可选用局域网 UDP 直连；若启用，只允许浏览器所在局域网访问配置的端口范围。注册后可在节点详情确认在线状态和已发现的 Agent。对话依赖 Bubblewrap 沙箱，仅支持 Linux 节点。
+按本页将 Windows、Linux 或 macOS 主机注册为节点，并确认它能连接 Server。节点只主动连接 Server，不提供浏览器 HTTP API，也无需开放公网入站端口。普通工作区的文件、Git 和终端可选用局域网 UDP 直连；若启用，只允许浏览器所在局域网访问配置的端口范围。注册后可在节点详情确认在线状态和已发现的 Agent。
+
+**托管对话仅支持 Linux。** 除 Bubblewrap 外，还需 cgroup v2 内存控制器和服务账号的用户级 systemd。请按[无人登录时的托管检查](node-linux.md#conversation-hosting)验证，不能只看节点是否在线。
 
 ## 前置条件
 

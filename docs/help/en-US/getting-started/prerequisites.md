@@ -1,6 +1,6 @@
 ---
 title: Before You Deploy
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-19
 ---
 
 # Before You Deploy
@@ -15,7 +15,8 @@ Formal deployments require a valid real host UUID in both Community and Enterpri
 
 - A Server host that can run Docker Compose, or an environment where you manage MySQL 8.4, Server, and Web yourself.
 - An HTTP or HTTPS address for browsers. HTTPS through a reverse proxy is recommended on untrusted networks.
-- Node.js `>=22.13` on every Windows, Linux, or macOS work host, plus a Workspace writable by the Node service account. Conversations require a Linux Node with Bubblewrap.
+- Node.js `>=22.13` on every Windows, Linux, or macOS work host, plus a Workspace writable by the Node service account.
+- Hosting conversations also requires Linux, Bubblewrap, the cgroup v2 memory controller, and a systemd user manager for the service account. [Check hosting prerequisites](../deployment/node-linux.md#conversation-hosting).
 - For built-in MAR Agent, no external Agent CLI is required. An administrator must [configure, enable, and authorize a model](../runners/mar-agent.md), and the user must be within its bound credential scope.
 - For Codex, Claude Code, or OpenCode, install only the required Agent CLI and complete authentication or provider configuration under the same Node service account.
 

@@ -15,7 +15,7 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 
 - Your account can manage templates. In the Enterprise state, enterprise administrator permission is required to manage template grants.
 - At least one online, enabled Linux Node supports conversation hosting, and the source Workspace is registered and readable. The Enterprise state requires an organization-owned Node and does not allow personal Nodes to host shared templates. The Community state uses a personal Node owned by Admin.
-- The Node needs the cgroup v2 memory controller. Its service account must be able to set memory limits with `systemd-run --user --scope`. If the sandbox is unavailable, ask the administrator to check the user service manager and memory controller.
+- The Node needs the cgroup v2 memory controller. Its service account must be able to set memory limits with `systemd-run --user --scope`. If the sandbox is unavailable, ask the administrator to [check the Linux user manager and memory limit](../deployment/node-linux.md#conversation-hosting).
 - The source Workspace root cannot already contain `files/` or `scratch/`. Those names are reserved for each conversation's writable directories.
 
 ## Create, validate, and publish

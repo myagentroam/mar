@@ -1,6 +1,6 @@
 ---
 title: 部署前准备
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-19
 ---
 
 # 部署前准备
@@ -15,7 +15,8 @@ lastUpdated: 2026-12-16
 
 - 一台可运行 Docker Compose 的 Server 主机，或能自行提供 MySQL 8.4、Server 和 Web 的运行环境。
 - 一个供浏览器访问的 HTTP 或 HTTPS 地址；推荐在不可信网络使用 HTTPS，并由反向代理终止 TLS。
-- 每台 Windows、Linux 或 macOS 工作主机安装 Node.js `>=22.13`，并为节点运行账号准备可读写的工作区；对话仅部署在具备 Bubblewrap 的 Linux 节点。
+- 每台 Windows、Linux 或 macOS 工作主机安装 Node.js `>=22.13`，并为节点运行账号准备可读写的工作区。
+- 托管对话还需要 Linux、Bubblewrap、cgroup v2 内存控制器和服务账号的用户级 systemd。请先[检查托管条件](../deployment/node-linux.md#conversation-hosting)。
 - 使用内置 MAR Agent：不需要外部 Agent CLI，管理员须先[配置、启用并授权模型](../runners/mar-agent.md)，且当前用户处于所绑定凭据的作用域内。
 - 使用 Codex、Claude Code 或 OpenCode：仅安装需要的 Agent CLI，并在同一节点服务账号下完成登录或模型服务配置。
 
