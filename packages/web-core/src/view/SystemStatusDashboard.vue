@@ -571,6 +571,7 @@ onBeforeUnmount(() => {
               </MarButton>
               <div
                 class="system-status__days"
+                :class="{ 'system-status__days--dense': days === 90 }"
                 role="toolbar"
                 :data-status-row="key"
                 :aria-label="msg('historyFor', { row: rowLabel(key) })"
@@ -953,7 +954,11 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 24px;
 }
+.system-status__days--dense {
+  gap: 2px;
+}
 .system-status__day {
+  position: relative;
   min-width: 0;
   min-height: 24px;
   padding: 0;
@@ -963,7 +968,9 @@ onBeforeUnmount(() => {
 }
 .system-status__day::before {
   content: '';
-  display: block;
+  position: absolute;
+  inset: 5px 0 auto;
+  box-sizing: border-box;
   height: 14px;
   border-radius: 2px;
   background: var(--mar-bg-subtle);
@@ -985,11 +992,17 @@ onBeforeUnmount(() => {
 .system-status__day--disabled::before {
   background: var(--mar-border-default);
 }
-.system-status__day:hover,
-.system-status__day[aria-pressed='true'],
+.system-status__day:hover::before {
+  height: 17px;
+  top: 3px;
+}
+/* Adjacent dates can be only a few pixels wide in the 90-day window. */
+.system-status__day[aria-pressed='true'] {
+  border-bottom: 3px solid var(--mar-text-primary);
+}
 .system-status__day:focus-visible {
   outline: 2px solid var(--mar-control-focus);
-  outline-offset: 2px;
+  outline-offset: 0;
 }
 .system-status__metrics {
   display: flex;
@@ -1117,7 +1130,8 @@ onBeforeUnmount(() => {
 .system-status__row--nodes {
   grid-template-columns: minmax(14rem, 19%) 1fr;
 }
-@container (max-width:800px) {
+/* Reserve 25rem for labels and metrics, two 16px gaps and 90 dates at 5px each. */
+@container (max-width: calc(25rem + 482px)) {
   .system-status__row,
   .system-status__axis {
     grid-template-columns: 1fr;
@@ -1167,6 +1181,32 @@ onBeforeUnmount(() => {
   }
   .system-status__detail {
     margin-inline-start: 4px;
+  }
+}
+@media (forced-colors: active) {
+  .system-status__day::before {
+    border: 1px solid ButtonText;
+    border-radius: 0;
+  }
+  .system-status__day--unknown::before,
+  .system-status__day--disabled::before {
+    border-style: dotted;
+    border-color: GrayText;
+  }
+  .system-status__day--limited::before {
+    border-style: dashed;
+  }
+  .system-status__day--degraded::before,
+  .system-status__day--partial::before {
+    border-block: 4px solid ButtonText;
+    border-inline: none;
+  }
+  .system-status__day--failed::before {
+    border-block: 7px solid ButtonText;
+    border-inline: none;
+  }
+  .system-status__windows :deep([aria-pressed='true']) {
+    text-decoration: underline;
   }
 }
 </style>

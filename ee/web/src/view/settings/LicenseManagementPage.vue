@@ -218,9 +218,12 @@ void load();
 }
 .license-ledger {
   border-top: 1px solid var(--mar-border-default);
+  overflow-wrap: anywhere;
 }
 .license-ledger > div {
   min-height: 34px;
+  padding-block: 6px;
+  column-gap: 8px;
   display: grid;
   grid-template-columns: 116px minmax(0, 1fr);
   align-items: center;
@@ -232,6 +235,7 @@ void load();
 }
 .license-version {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -243,9 +247,6 @@ void load();
 .license-ledger code {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .license-ledger .empty-value {
   color: var(--mar-text-secondary);

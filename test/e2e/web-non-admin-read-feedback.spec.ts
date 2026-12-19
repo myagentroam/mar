@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -396,7 +397,7 @@ for (const width of [1280, 390]) {
       });
     });
     await page.goto(`${consoleUrl}console?view=settings&settings=account`);
-    if (width < 768) await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    if (width < 768) await selectMobileMode(page, 'Settings');
     await page.getByRole('button', { name: 'Usage statistics', exact: true }).click();
     const panel = page.getByTestId('usage-statistics');
     const button = panel.getByRole('button', { name: 'Refresh', exact: true });
@@ -497,7 +498,7 @@ for (const width of [1280, 390]) {
         return json(route, target.result);
       });
       await page.goto(`${consoleUrl}console?view=settings&settings=account`);
-      if (width < 768) await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      if (width < 768) await selectMobileMode(page, 'Settings');
       await page.getByRole('button', { name: target.label, exact: true }).click();
       const panel = page.locator(target.selector);
       await expect(panel.locator('.mar-ui-loading')).toBeVisible();

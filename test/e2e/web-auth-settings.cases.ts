@@ -289,6 +289,8 @@ test('Linux Quick Start shows Community status without requesting or displaying 
 test('Importing a License refreshes product capabilities and enterprise menus', async ({
   page
 }) => {
+  const enterpriseName = `Composition Enterprise ${'NorthwindEngineering'.repeat(4)}`;
+  const licenseId = 'composition-license-'.repeat(4);
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   let imported = false;
   let capabilityReads = 0;
@@ -296,8 +298,8 @@ test('Importing a License refreshes product capabilities and enterprise menus', 
     edition: imported ? 'ENTERPRISE' : 'COMMUNITY',
     state: imported ? 'ENTERPRISE_VALID' : 'COMMUNITY',
     reason: null,
-    licenseId: imported ? 'composition-license' : null,
-    enterpriseName: imported ? 'Composition Enterprise' : null,
+    licenseId: imported ? licenseId : null,
+    enterpriseName: imported ? enterpriseName : null,
     expiresAt: null,
     managementWritable: true
   });
@@ -335,8 +337,16 @@ test('Importing a License refreshes product capabilities and enterprise menus', 
   await page.locator('#license-document').fill('composition-license-fixture');
   await page.getByRole('button', { name: '导入 License', exact: true }).click();
   await expect(menu.getByRole('button', { name: '用户管理', exact: true })).toBeVisible();
-  await expect(page.locator('.license-management')).toContainText('Composition Enterprise');
+  await expect(page.locator('.license-management')).toContainText(enterpriseName);
   expect(capabilityReads).toBeGreaterThan(beforeImportReads);
+  await page.setViewportSize({ width: 320, height: 640 });
+  const ledger = page.locator('.license-ledger');
+  for (const value of [enterpriseName, licenseId]) {
+    const field = ledger.getByText(value, { exact: true });
+    await expect(field).toBeVisible();
+    expect(await field.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+  expect(await ledger.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
 test('System Information keeps License import reachable in a short mobile viewport', async ({
@@ -1082,7 +1092,6 @@ test('English mobile navigation stays on one line without hiding notifications',
   await brand.click();
   await expect(page.getByRole('menuitemradio')).toHaveText([
     'Work',
-    'Chat',
     'Automations',
     'Admin',
     'Settings'
@@ -1662,6 +1671,38 @@ test('System status reads a window once and loads daily evidence only on activat
   expect(calls).toHaveLength(2);
   await bars.first().press('Enter');
   await expect(page.getByText(/服务器错误响应/).first()).toBeVisible();
+  await bars.first().press('ArrowRight');
+  await expect(bars.nth(1)).toBeFocused();
+  await expect(bars.first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(bars.nth(1)).toHaveAttribute('aria-pressed', 'false');
+  const days = page.locator('.system-status__days').first();
+  const dashboard = page.locator('.system-status');
+  await dashboard.evaluate((el) => (el.style.maxWidth = '801px'));
+  expect(
+    await bars.evaluateAll((items) =>
+      Math.min(...items.map((item) => item.getBoundingClientRect().width))
+    )
+  ).toBeGreaterThanOrEqual(3);
+  await dashboard.evaluate((el) => el.style.removeProperty('max-width'));
+  await days.screenshot({ path: test.info().outputPath('selected-and-focused.png') });
+  await expect(bars.nth(1)).toHaveCSS('outline-style', 'solid');
+  await expect(bars.first()).toHaveCSS('outline-style', 'none');
+  await expect(bars.first()).toHaveCSS('border-bottom-style', 'solid');
+  await expect(bars.nth(1)).toHaveCSS('border-bottom-style', 'none');
+  await page.emulateMedia({ forcedColors: 'active' });
+  if (await page.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
+    await expect(page.locator('.system-status__windows [aria-pressed="true"]')).toHaveCSS(
+      'text-decoration-line',
+      'underline'
+    );
+    await days.screenshot({ path: test.info().outputPath('forced-days.png') });
+    const shapes = await bars.evaluateAll((items) =>
+      items.slice(0, 2).map((el) => getComputedStyle(el, '::before').borderStyle)
+    );
+    expect(shapes[0]).not.toBe(shapes[1]);
+    expect(shapes).not.toContain('none');
+  }
+  await page.emulateMedia({ forcedColors: 'none' });
   await bars.last().click();
   await expect(page.getByText(/所选日期.*16/)).toBeVisible();
   await expect(page.locator('.system-status__detail .system-status__incidents')).toContainText(

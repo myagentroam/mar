@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { selectMobileMode } from './support/mobile-mode.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 test('Skill settings show the available internal catalog and remove Skill Center from management', async ({
@@ -121,7 +122,8 @@ test('Skill settings show the available internal catalog and remove Skill Center
   const navigationItems = primaryNavigation
     .getByRole('button')
     .or(primaryNavigation.getByRole('link'));
-  const names = ['会话与通知', '工作', '对话', '自动化', '便签', '管理', '设置', '帮助'];
+  const names = ['会话与通知', '工作', '自动化', '便签', '管理', '设置', '帮助'];
+  await expect(page.getByRole('radio', { name: '对话', exact: true })).toBeVisible();
   await expect(navigationItems).toHaveCount(names.length);
   for (const [index, name] of names.entries()) {
     await expect(navigationItems.nth(index)).toHaveAccessibleName(name);
@@ -248,7 +250,7 @@ test('Mobile skill settings use page-level vertical scrolling', async ({ page })
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '管理', exact: true }).click();
+  await selectMobileMode(page, '管理');
   await page
     .getByRole('navigation', { name: '管理菜单' })
     .getByRole('button', { name: '技能配置' })

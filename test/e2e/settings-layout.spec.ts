@@ -202,6 +202,7 @@ const sections = [
   { id: 'account', selector: '.full', title: 'h2' },
   { id: 'api-keys', selector: '.user-api-keys', title: 'h2' },
   { id: 'usage', selector: '.usage-content', title: 'h2' },
+  { id: 'memory', selector: '.memory-settings', title: 'h1' },
   { id: 'custom-themes', selector: '.theme-settings', title: 'h2' },
   { id: 'notifications', selector: '.notification-settings', title: 'h1' },
   { id: 'quick-prompts', selector: '.quick-prompts-content', title: 'h2' },
@@ -266,6 +267,13 @@ for (const theme of ['daylight', 'dark']) {
               };
             })
             .toEqual({ left: 0, right: 0, textInset: inset, overflow: false });
+
+          if (section.id === 'memory') {
+            await expect(panel.getByRole('textbox')).toBeVisible();
+            const summary = panel.locator('.memory-body');
+            await expect(summary).toContainText('LongProjectName');
+            expect(await summary.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+          }
 
           if (section.id === 'notifications') {
             await expect(

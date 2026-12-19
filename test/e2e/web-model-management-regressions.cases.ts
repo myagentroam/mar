@@ -759,7 +759,8 @@ for (const english of [false, true]) {
         baseUrl: 'https://chatgpt.com/backend-api/codex',
         credentialType: 'CREDENTIAL_REF',
         credentialConfigured: true,
-        fastMode: true
+        // The database migration projects the legacy Fast switch as priority.
+        serviceTier: 'priority'
       }),
       model('chatgpt-speed-model', 'ChatGPT speed model', {
         baseUrl: 'https://api.openai.com/v1',
@@ -817,7 +818,9 @@ for (const english of [false, true]) {
     }
 
     async function assertSpeedOptions(dialog: Locator): Promise<void> {
-      const speedField = dialog.locator('.mar-ui-form-item').filter({ hasText: strings.speed });
+      const speedField = dialog
+        .locator('.mar-ui-form-item')
+        .filter({ has: page.getByText(strings.speed, { exact: true }) });
       await expect(speedField).toBeVisible();
       await speedField.getByRole('combobox').click();
       for (const label of [strings.speedDefault, strings.speedFast, strings.speedUltrafast])
@@ -827,7 +830,9 @@ for (const english of [false, true]) {
 
     async function saveSpeed(name: string, value: string, label: string): Promise<void> {
       const dialog = await editModel(name);
-      const speedField = dialog.locator('.mar-ui-form-item').filter({ hasText: strings.speed });
+      const speedField = dialog
+        .locator('.mar-ui-form-item')
+        .filter({ has: page.getByText(strings.speed, { exact: true }) });
       await expect(speedField).toBeVisible();
       await speedField.getByRole('combobox').click();
       await page.getByRole('option', { name: label, exact: true }).click();
@@ -838,7 +843,7 @@ for (const english of [false, true]) {
       await row.locator('td').first().click();
       const details = page.getByRole('dialog', { name: strings.details, exact: true });
       const speedDetail = details
-        .getByRole('row')
+        .locator('.mar-ui-descriptions__item')
         .filter({ has: page.getByText(strings.speed, { exact: true }) });
       await expect(speedDetail).toContainText(label);
       await details.getByRole('button', { name: strings.close, exact: true }).click();
@@ -855,7 +860,7 @@ for (const english of [false, true]) {
     await conversationCheckbox.uncheck();
     const legacySpeedField = legacyDialog
       .locator('.mar-ui-form-item')
-      .filter({ hasText: strings.speed });
+      .filter({ has: page.getByText(strings.speed, { exact: true }) });
     await expect(legacySpeedField).toBeVisible();
     await expect(legacySpeedField.getByRole('combobox')).toContainText(strings.speedFast);
     await assertSpeedOptions(legacyDialog);
@@ -869,10 +874,12 @@ for (const english of [false, true]) {
     const legacyDetails = page.getByRole('dialog', { name: strings.details, exact: true });
     await expect(legacyDetails.getByText(/高密度压缩|High-density compaction/u)).toHaveCount(0);
     await expect(
-      legacyDetails.getByRole('row').filter({ has: page.getByText(strings.speed, { exact: true }) })
+      legacyDetails
+        .locator('.mar-ui-descriptions__item')
+        .filter({ has: page.getByText(strings.speed, { exact: true }) })
     ).toContainText(strings.speedFast);
     const conversationDetail = legacyDetails
-      .getByRole('row')
+      .locator('.mar-ui-descriptions__item')
       .filter({ has: page.getByText(conversationLabel, { exact: true }) });
     await expect(conversationDetail).toContainText(english ? 'No' : '否');
     await legacyDetails.getByRole('button', { name: strings.close, exact: true }).click();
@@ -894,7 +901,9 @@ for (const english of [false, true]) {
     for (const name of ['Inline Responses model', 'Anthropic model']) {
       const dialog = await editModel(name);
       await expect(
-        dialog.locator('.mar-ui-form-item').filter({ hasText: strings.speed })
+        dialog
+          .locator('.mar-ui-form-item')
+          .filter({ has: page.getByText(strings.speed, { exact: true }) })
       ).toHaveCount(0);
       await dialog.getByRole('button', { name: strings.cancel, exact: true }).click();
     }

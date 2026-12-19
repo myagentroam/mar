@@ -25,12 +25,12 @@ async function close(page: Page) {
 
 for (const [width, font, size] of [
   [1280, '12px', '26px'],
-  [390, '11px', '24px']
+  [390, '13px', '32px']
 ] as const) {
   test(`Node details secret buttons keep the standard action size at ${width}px`, async ({
     page
   }, testInfo) => {
-    const fixture = await startCustomThemeFixture();
+    const fixture = await startCustomThemeFixture('test/e2e/support/resource-details.html');
     try {
       await page.setViewportSize({ width, height: 850 });
       await page.goto(`${fixture.url}resource-details.html?kind=NODE&writable=1`);
@@ -40,8 +40,8 @@ for (const [width, font, size] of [
       await open(page, 'Node a');
       const dialog = page.getByRole('dialog');
       const toolbar = dialog.locator('.secret-toolbar');
-      const footer = dialog.getByRole('button', { name: 'Close', exact: true });
-      await expect(footer).toHaveCSS('height', size);
+      const footer = dialog.locator('footer').getByRole('button', { name: 'Close', exact: true });
+      await expect(footer).toHaveCSS('height', '32px');
       for (const name of ['Refresh', 'Add Environment Secret']) {
         const button = toolbar.getByRole('button', { name, exact: true });
         await expect(button).toHaveCSS('height', size);

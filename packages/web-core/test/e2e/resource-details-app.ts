@@ -60,6 +60,8 @@ async function request<T>(path: string): Promise<T> {
       hasMore: false
     } as T;
   if (path === '/api/nodes') return { nodes } as T;
+  if (/^\/api\/connectors\/nodes\/([ab])(?:\/workspaces\/work-\1)?\/overrides$/u.test(path))
+    return { overrides: [] } as T;
   if (path.startsWith('/api/environment-secrets?'))
     return {
       secrets: params.has('writable')

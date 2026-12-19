@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import { expect, test } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 import { mockPersonalResources } from './support/web-auth-settings-fixture.js';
@@ -71,7 +72,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       });
       const selectManagement = async (label: string) => {
         const button = page.getByRole('button', { name: label, exact: true });
-        if (width === 390 || !(await button.isVisible()))
+        if (width === 390) await selectMobileMode(page, text.management);
+        else if (!(await button.isVisible()))
           await page.getByRole('button', { name: text.management, exact: true }).click();
         await expect(page.locator('.settings-nav')).toBeVisible();
         await button.click();
@@ -93,7 +95,12 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       await page.getByRole('button', { name: text.register, exact: true }).click();
       const form = page.getByRole('dialog', { name: text.register, exact: true });
       await expect(form).toBeVisible();
-      await expect(form.getByRole('combobox')).toHaveCount(0);
+      const owner = form.getByRole('combobox');
+      const personal = locale === 'zh-CN' ? '个人' : 'Personal';
+      await expect(owner).toHaveValue(personal);
+      await owner.click();
+      await expect(page.locator('.mar-ui-cascader__option')).toHaveText([personal]);
+      await page.keyboard.press('Escape');
       await form.getByLabel(text.name).fill('My personal Node');
       await form.getByRole('button', { name: text.create, exact: true }).click();
       const receipt = page.getByRole('dialog', { name: text.receipt, exact: true });

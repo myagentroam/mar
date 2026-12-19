@@ -561,7 +561,7 @@ onUnmounted(() => {
       <MarTableColumn
         :label="translate('generated.organizationUserManagementPage.actions2')"
         :width="usersPage.mobileViewport.value ? undefined : 320"
-        :min-width="usersPage.mobileViewport.value ? 264 : undefined"
+        :min-width="usersPage.mobileViewport.value ? 272 : undefined"
         ><template #default="{ row }"
           ><div class="mar-row-actions mar-row-actions--wrap" @click.stop>
             <MarButton

@@ -2313,7 +2313,8 @@ test('Resource filters align left on desktop and keep actions accessible after m
   await expect(filters.locator(':scope > .mar-filter-field')).toHaveCount(3);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(header).toHaveCSS('min-block-size', '42px');
-  await expect(header).toHaveCSS('padding-inline-start', '14px');
+  await expect(header).toHaveCSS('padding-inline-start', '0px');
+  await expect(header.getByRole('button').first()).toBeInViewport({ ratio: 1 });
   await expect(header).toHaveCSS('padding-inline-end', '14px');
   await expect(breadcrumb).toHaveCSS('align-items', 'baseline');
   const layout = await filters.evaluate((element) => {

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { selectMobileMode } from './support/mobile-mode.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 // @test-covers packages/web-core/src/view/workbench/WorkbenchNavigation.vue
@@ -34,11 +35,13 @@ const menus = [
     current: '账户安全',
     items: [
       ['账户安全', 'user'],
+      ['API Key 管理', 'key'],
+      ['记忆', 'document'],
       ['用量统计', 'bar-chart'],
       ['外观', 'sun'],
       ['主题', 'palette'],
       ['通知偏好', 'notification'],
-      ['快捷提示词', 'quote'],
+      ['快捷提示词', 'quick-prompt'],
       ['个性化提示词', 'document'],
       ['Git 配置', 'branch'],
       ['浏览器设置', 'web'],
@@ -119,18 +122,19 @@ for (const theme of ['dark', 'daylight']) {
         const rail = page.getByRole('navigation', { name: '主导航' });
         for (const { id, entry, label, current, items } of menus) {
           const trigger = rail.getByRole('button', { name: entry, exact: true });
-          await trigger.click();
+          if (mobile) {
+            await selectMobileMode(page, entry);
+            // Automation opens its content first, unlike Management and Settings.
+            if (id === 'automations') await page.getByRole('button', { name: '展开侧栏' }).tap();
+          } else await trigger.click();
           const menu = page.getByRole('navigation', { name: label, exact: true });
-          if (mobile && (await trigger.getAttribute('aria-expanded')) === 'false') {
-            await trigger.tap();
-          }
           await expect(menu).toBeInViewport();
           const rows = menu.getByRole('button');
           await expect(rows).toHaveCount(items.length);
           const currentRow = menu.getByRole('button', { name: current, exact: true });
           if ((await currentRow.getAttribute('aria-current')) !== 'page') {
             await currentRow.click();
-            if (mobile) await trigger.tap();
+            if (mobile) await page.getByRole('button', { name: '展开侧栏' }).tap();
           }
           await expect(menu).toBeInViewport();
           await expect(currentRow).toHaveAttribute('aria-current', 'page');

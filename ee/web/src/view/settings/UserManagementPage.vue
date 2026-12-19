@@ -238,7 +238,7 @@ onUnmounted(() => {
       ><MarTableColumn
         :label="translate('generated.userManagementPage.actions')"
         :width="usersPage.mobileViewport.value ? undefined : 224"
-        :min-width="usersPage.mobileViewport.value ? 208 : undefined"
+        :min-width="usersPage.mobileViewport.value ? 216 : undefined"
         ><template #default="{ row }"
           ><div class="mar-row-actions mar-row-actions--wrap" @click.stop>
             <MarButton v-if="!row.isAdmin" link :icon="marIcon('key')" @click="confirmReset(row)">{{
