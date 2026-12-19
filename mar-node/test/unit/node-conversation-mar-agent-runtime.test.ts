@@ -1409,6 +1409,7 @@ describe('MAR Agent hosted conversation runtime', () => {
     const executionGate = new Promise<void>((resolve) => {
       continueExecution = resolve;
     });
+    const timestamp = '2026-08-31T23:59:55.987Z';
     const streamed = execution(
       [
         {
@@ -1466,11 +1467,14 @@ describe('MAR Agent hosted conversation runtime', () => {
     );
     const runtime = new MarAgentConversationRuntime({
       createAgent: vi.fn(async () =>
-        agent({ openSession: async () => session('session-1', streamed) })
+        agent({
+          openSession: async () =>
+            session('session-1', { ...streamed, initialInputTimestamp: timestamp })
+        })
       ) as never,
       createHost: (input) => host(input),
       openCatalog: vi.fn(async () => ({
-        history: async () => ({ entries: [historyEntries(1)[0]] }),
+        history: async () => ({ entries: [{ ...historyEntries(1)[0], timestamp }] }),
         list: vi.fn(async () => ({
           sessions: [
             {
@@ -1519,7 +1523,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       id: 'turn-1',
       runId: run.run.id,
       status: 'RUNNING',
-      items: [{ runId: run.run.id }]
+      items: [{ runId: run.run.id, startedAt: Date.parse(timestamp) }]
     });
 
     const user = projected.find(
@@ -1542,6 +1546,7 @@ describe('MAR Agent hosted conversation runtime', () => {
         }
       | undefined;
     expect(user?.item).toEqual({
+      startedAt: Date.parse(timestamp),
       itemId: 'turn-1:user',
       kind: 'user_message',
       status: 'COMPLETED',
@@ -2193,7 +2198,10 @@ function agent(overrides: {
   };
 }
 
-function session(id: string, handle: ReturnType<typeof execution>): AgentSession {
+function session(
+  id: string,
+  handle: ReturnType<typeof execution> & { initialInputTimestamp?: string }
+): AgentSession {
   return {
     id,
     subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),

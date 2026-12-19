@@ -31,7 +31,7 @@ export async function receiveInitialUserInput(input: {
   request: RunInput;
   source?: ExtensionInputSource | undefined;
   signal: AbortSignal;
-  recordCommit(state: boolean | undefined): void;
+  recordCommit(state: boolean | undefined, timestamp?: string): void;
 }): Promise<SessionRecord> {
   const { store, sessionId, executionId, turnId, request, signal, recordCommit } = input;
   signal.throwIfAborted();
@@ -55,14 +55,14 @@ export async function receiveInitialUserInput(input: {
         executionId,
         turnId
       },
-      { signal, onWritten: () => recordCommit(true) }
+      { signal, onWritten: (timestamp) => recordCommit(true, timestamp) }
     )
     .catch((error: unknown) => {
       if (signal.aborted && error === signal.reason) recordCommit(false);
       throw error;
     });
   // Stores without an early write signal acknowledge after append completes.
-  recordCommit(true);
+  recordCommit(true, record.timestamp);
   return record;
 }
 

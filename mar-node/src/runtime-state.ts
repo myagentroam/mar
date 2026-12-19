@@ -1308,7 +1308,7 @@ export class NodeRuntimeState {
     };
   }
 
-  confirmInitialInput(runId: string, rewindBefore?: string): boolean {
+  confirmInitialInput(runId: string, rewindBefore?: string, receivedAt?: number): boolean {
     const turn = this.currentTurnForRun(runId);
     if (!turn) return false;
     // Queued turns are already visible and have no pending HTTP receipt. Publish their
@@ -1329,6 +1329,9 @@ export class NodeRuntimeState {
                 ? {
                     ...item,
                     revision: item.revision + 1,
+                    ...(receivedAt === undefined
+                      ? {}
+                      : { startedAt: receivedAt, completedAt: receivedAt }),
                     payload: { ...item.payload, rewindBefore }
                   }
                 : item

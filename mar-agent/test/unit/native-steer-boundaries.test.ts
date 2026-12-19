@@ -159,7 +159,12 @@ describe('initial input commit evidence on cancellation', () => {
     await expect(handle.initialInputCommit()).resolves.toBe(true);
     await expect(handle.result()).resolves.toMatchObject({ status: 'completed' });
     expect(userContents(f.requests[0]!)).toEqual(['Model text with attachment location']);
-    expect(await userHistory(f)).toMatchObject([{ text: 'User text' }]);
+    const history = await userHistory(f);
+    expect(history).toMatchObject([{ text: 'User text' }]);
+    expect(handle.initialInputTimestamp).toBe(history[0]!.timestamp);
+    const stamp = f.requests[0]!.messages.find((m) => m.metadata?.source === 'user')!.metadata!
+      .receivedAt!;
+    expect(Date.parse(stamp)).toBe(Math.floor(Date.parse(history[0]!.timestamp) / 1000) * 1000);
     await f.agent.dispose();
     const reopened = await f.create();
     cleanups.push(() => reopened.dispose());
@@ -254,6 +259,8 @@ describe('initial input commit evidence on cancellation', () => {
     try {
       await waitForGate(handle, syncing.promise, 'input sync');
       expect(receipt).toHaveBeenCalledExactlyOnceWith(true);
+      const timestamp = handle.initialInputTimestamp;
+      expect(timestamp).toBeDefined();
       handle.cancel();
       allowSync.resolve();
       await expect(handle.result()).resolves.toMatchObject({
@@ -261,7 +268,7 @@ describe('initial input commit evidence on cancellation', () => {
         initialInputCommitted: true
       });
       expect(await userHistory(f)).toMatchObject([
-        { text: prompt, clientMessageId: 'complete-write' }
+        { text: prompt, clientMessageId: 'complete-write', timestamp }
       ]);
       expect(f.requests).toEqual([]);
     } finally {

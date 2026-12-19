@@ -1,7 +1,7 @@
 import { markupText } from '../../prompts/markup.js';
 import type { SessionModelMessage } from '../../session/model-request.js';
 import type { CompactDialogueRow, SessionRecord } from '../../session/record-contract.js';
-import { isReceiptMinute } from '../../session/record-projection.js';
+import { isReceiptTime } from '../../session/record-projection.js';
 import { modelTokenBudgetBytes } from '../token-budget.js';
 
 export interface RecentDialogueLimits {
@@ -52,10 +52,7 @@ export function checkpointDialogue(record?: SessionRecord): CompactDialogueRow[]
         (row?.role === 'user' || row?.role === 'assistant') && typeof row.content === 'string'
     )
     ? rows.map((row: CompactDialogueRow) => {
-        if (
-          row.receivedAt === undefined ||
-          (row.role === 'user' && isReceiptMinute(row.receivedAt))
-        )
+        if (row.receivedAt === undefined || (row.role === 'user' && isReceiptTime(row.receivedAt)))
           return row;
         const { receivedAt: _invalid, ...original } = row;
         return original;

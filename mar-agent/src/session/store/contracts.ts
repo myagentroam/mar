@@ -113,7 +113,7 @@ export interface SessionAppendOptions {
    * publication. A synchronous exception must not affect the append. Stores without this hook
    * acknowledge on append return.
    */
-  readonly onWritten?: () => void;
+  readonly onWritten?: (timestamp?: string) => void;
 }
 
 /**

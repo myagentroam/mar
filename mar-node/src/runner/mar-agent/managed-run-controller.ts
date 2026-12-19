@@ -47,6 +47,7 @@ import {
 } from '../contracts.js';
 import { LocalMcpClient, MarAgentMcpClientCache } from '@myagentroam/agent/host/mcp';
 import {
+  marInputTime,
   MarAgentConversationNormalizer,
   normalizeMarAgentUsage,
   type MarAgentGeneratedImageArtifact
@@ -125,12 +126,14 @@ interface MarAgentRunHost {
   settleSdkInitialInput?(
     executionId: string,
     outcome: 'committed' | 'handled' | 'unconfirmed',
-    rewindBefore?: string
+    rewindBefore?: string,
+    receivedAt?: number
   ): void;
   emitItem(
     runId: string,
     item: {
       itemId: string;
+      startedAt?: number;
       sourceExecutionId?: string;
       kind:
         | 'user_message'
@@ -824,7 +827,8 @@ export class MarAgentManagedRunController {
           this.host.settleSdkInitialInput?.(
             input.runId,
             'committed',
-            handle.turnId ? MarAgentRunner.beforeTurnPrefix + handle.turnId : undefined
+            handle.turnId ? MarAgentRunner.beforeTurnPrefix + handle.turnId : undefined,
+            marInputTime(handle.initialInputTimestamp)
           );
         }
         return committed;
@@ -1320,6 +1324,7 @@ export class MarAgentManagedRunController {
               []);
         this.host.emitItem(runId, {
           itemId: item.itemId,
+          ...(item.startedAt === undefined ? {} : { startedAt: item.startedAt }),
           ...(item.sourceExecutionId !== undefined && item.sourceExecutionId !== runId
             ? { sourceExecutionId: item.sourceExecutionId }
             : {}),

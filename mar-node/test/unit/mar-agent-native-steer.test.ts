@@ -231,6 +231,9 @@ describe('MAR native steer integration', () => {
       });
     const turn = runtime.conversationTurnForRun(accepted.run!.id)!;
     expect(turn.items.filter((item) => item.id === live.itemId)).toHaveLength(1);
+    expect(turn.items.find((item) => item.id === live.itemId)?.startedAt).toBe(
+      Date.parse(entry.timestamp)
+    );
     expect(turn.items.find((item) => item.kind === 'assistant_message')).toMatchObject({
       status: 'IN_PROGRESS',
       payload: { text: 'half-' }

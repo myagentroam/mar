@@ -220,7 +220,14 @@ describe('Node Workbench external session observation', () => {
           JSON.stringify(sent.mock.calls.filter(([type]) => type === 'watch.event'));
         expect(watchEvents()).not.toContain('"kind":"user_message"');
 
-        coordinator.settleSdkInitialInput(execution.id, outcome, 'before:native-turn');
+        const receivedAt = Date.parse('2026-12-19T14:09:08.987Z');
+        coordinator.settleSdkInitialInput(execution.id, outcome, 'before:native-turn', receivedAt);
+        if (outcome === 'committed')
+          expect(
+            runtime
+              .conversationTurnForRun(run.id)
+              ?.items.find((item) => item.kind === 'user_message')?.startedAt
+          ).toBe(receivedAt);
         await expect(receipt).resolves.toBe(
           outcome === 'unconfirmed' ? 'MESSAGE_INPUT_NOT_CONFIRMED' : undefined
         );

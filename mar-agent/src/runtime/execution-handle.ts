@@ -6,6 +6,8 @@ export interface ExecutionHandle extends AsyncIterable<AgentEvent> {
   readonly executionId: string;
   /** Identity of the admitted Turn when the operation creates one. */
   readonly turnId?: string;
+  /** Timestamp of the original turn.user write, when supplied by the store. */
+  readonly initialInputTimestamp?: string | undefined;
   /** True after the complete input write; false if not written; undefined if unknown or inapplicable. */
   initialInputCommit(): Promise<boolean | undefined>;
   result(): Promise<ExecutionResult>;

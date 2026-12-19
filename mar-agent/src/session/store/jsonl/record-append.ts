@@ -8,12 +8,12 @@ import {
 import { appendRecordBytes, MAX_SEGMENT_BYTES } from './records.js';
 import { completeResources } from './resources.js';
 import { normalizeJsonlRecord } from './jsonl-codec.js';
-import type { SessionRecordInput } from '../contracts.js';
+import type { SessionRecordInput, SessionAppendOptions } from '../contracts.js';
 import type { SessionRecord } from '../types.js';
 
 interface AppendRecordContext {
   readonly sequence: number;
-  readonly onWritten?: (() => void) | undefined;
+  readonly onWritten?: SessionAppendOptions['onWritten'];
   directory(): string;
   readRecordAtSequence(sequence: number): Promise<SessionRecord | undefined>;
   currentSegment(): Promise<number>;
@@ -60,7 +60,13 @@ export async function appendSessionRecord(
     path = context.segmentPath(segment);
   }
   try {
-    await appendRecordBytes(path, serialized, context.markWriteFailure, context.onWritten);
+    const { onWritten } = context;
+    await appendRecordBytes(
+      path,
+      serialized,
+      context.markWriteFailure,
+      onWritten && (() => onWritten(record.timestamp))
+    );
   } catch (error) {
     context.invalidateAfterWriteFailure();
     throw error;

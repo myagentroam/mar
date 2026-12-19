@@ -414,7 +414,8 @@ export function createSessionExecutionFactory(ports: {
                 request: input,
                 source: internal.extensionSource,
                 signal: controller.signal,
-                recordCommit: (state) => executionOwner.recordInitialInputCommit(state)
+                recordCommit: (state, timestamp) =>
+                  executionOwner.recordInitialInputCommit(state, timestamp)
               })
             : undefined;
         controller.signal.throwIfAborted();

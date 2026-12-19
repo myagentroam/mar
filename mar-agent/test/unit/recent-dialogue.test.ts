@@ -48,8 +48,8 @@ describe('Compact recent dialogue', () => {
     const { messages } = await restoreMessages({} as never, 's', records, { includeImages: false });
     const stamps = messages.map((m) => m.metadata?.receivedAt);
     expect(stamps.slice(0, 2).map((t) => new Date(t!).toISOString())).toEqual([
-      '2026-12-19T10:00:00.000Z',
-      '2026-12-19T10:01:00.000Z'
+      '2026-12-19T10:00:42.000Z',
+      '2026-12-19T10:01:42.000Z'
     ]);
     expect(stamps[2]).toBeUndefined();
     const expected = ['first', 'steer', 'legacy'].map((text, i) => ({
@@ -98,7 +98,7 @@ describe('Compact recent dialogue', () => {
       });
       const stamp = messages.at(-1)?.metadata?.receivedAt;
       if (timestamp === base.timestamp)
-        expect(new Date(stamp!).toISOString()).toBe('2026-12-18T23:59:00.000Z');
+        expect(new Date(stamp!).toISOString()).toBe('2026-12-18T23:59:05.000Z');
       else expect(stamp).toBeUndefined();
     }
   });

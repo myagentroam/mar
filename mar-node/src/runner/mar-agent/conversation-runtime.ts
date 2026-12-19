@@ -54,6 +54,7 @@ import type {
   ConversationRuntimeSessionInput
 } from '../../hosting/runtime-contracts.js';
 import {
+  marInputTime,
   MarAgentConversationNormalizer,
   type MarAgentGeneratedImageArtifact,
   type MarAgentNormalizedItem
@@ -518,7 +519,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
             event,
             {
               clientMessageId: input.clientMessageId,
-              prompt: input.userPrompt
+              prompt: input.userPrompt,
+              timestamp: execution.initialInputTimestamp
             },
             (sessionId, images) => this.#registerGeneratedImages(input, sessionId, images)
           ))
@@ -1090,6 +1092,7 @@ function projectHostedEvent(
   userMessage: {
     readonly clientMessageId: string;
     readonly prompt: string;
+    readonly timestamp: string | undefined;
   },
   registerGeneratedImages?: (
     sessionId: string,
@@ -1105,6 +1108,7 @@ function projectHostedEvent(
   };
   if (event.type === 'execution.started') {
     projection.start(base);
+    const startedAt = marInputTime(userMessage.timestamp);
     return [
       { ...base, kind: 'RUN', payload: { status: 'RUNNING' } },
       ...(event.turnId === undefined
@@ -1115,6 +1119,7 @@ function projectHostedEvent(
               kind: 'ITEM' as const,
               payload: {
                 item: {
+                  ...(startedAt === undefined ? {} : { startedAt }),
                   itemId: `${event.turnId}:user`,
                   kind: 'user_message',
                   status: 'COMPLETED',

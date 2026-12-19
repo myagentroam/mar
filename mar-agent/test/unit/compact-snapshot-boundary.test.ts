@@ -307,7 +307,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           .map((m) => m.metadata?.receivedAt);
         expect(stamps).toHaveLength(4);
         for (const stamp of stamps)
-          expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d$/);
+          expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/);
         const seed = (index: number) => `<user received_at="${stamps[index]}">seed-${index}</user>`;
         const handle =
           trigger === 'manual' ? session.compact() : session.run({ prompt: 'Next phase' });

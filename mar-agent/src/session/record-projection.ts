@@ -99,7 +99,7 @@ export function parseModelInputMetadata(value: unknown): ModelInputMetadata | un
     return undefined;
   return {
     source: metadata.source,
-    ...(metadata.source === 'user' && isReceiptMinute(metadata.receivedAt)
+    ...(metadata.source === 'user' && isReceiptTime(metadata.receivedAt)
       ? { receivedAt: metadata.receivedAt }
       : {}),
     ...(typeof metadata.recordId === 'string' && metadata.recordId.length <= 128
@@ -118,18 +118,22 @@ export function parseModelInputMetadata(value: unknown): ModelInputMetadata | un
 // Date.parse normalizes invalid calendar dates. Validate before projecting or replaying a clock.
 const minuteSchema = z.iso.datetime({ offset: true, precision: -1 });
 const timestampSchema = z.iso.datetime({ offset: true }).or(minuteSchema);
+const receiptSchema = z.iso.datetime({ offset: true, precision: 0 }).or(minuteSchema);
 
-export function isReceiptMinute(value: unknown): value is string {
-  return typeof value === 'string' && value.length === 22 && minuteSchema.safeParse(value).success;
+// Older checkpoints recorded minutes only. Keep their original precision on replay.
+export function isReceiptTime(value: unknown): value is string {
+  return (
+    typeof value === 'string' && !value.endsWith('Z') && receiptSchema.safeParse(value).success
+  );
 }
 
 /** Only a receipt supplies the clock. A reconstructed application has its own, later timestamp. */
-function receiptMinute(timestamp?: string): string | undefined {
+function receiptTime(timestamp?: string): string | undefined {
   if (!timestamp || !timestampSchema.safeParse(timestamp).success) return undefined;
   const date = new Date(timestamp);
   if (!Number.isFinite(date.getTime())) return undefined;
   const offset = -date.getTimezoneOffset();
-  const local = new Date(date.getTime() + offset * 60000).toISOString().slice(0, 16);
+  const local = new Date(date.getTime() + offset * 60000).toISOString().slice(0, 19);
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${local}${offset < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
 }
@@ -141,9 +145,7 @@ export function inputMetadataFromRecord(
   const payload = record.payload as Record<string, unknown>;
   const source = payload.source as Record<string, unknown> | undefined;
   const receivedAt =
-    record.type === 'turn.user' && !payload.inputSource
-      ? receiptMinute(receiptTimestamp)
-      : undefined;
+    record.type === 'turn.user' && !payload.inputSource ? receiptTime(receiptTimestamp) : undefined;
   return {
     ...(receivedAt ? { receivedAt } : {}),
     source:

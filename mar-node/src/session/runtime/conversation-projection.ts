@@ -187,8 +187,10 @@ export function projectConversationEvent(
         ...(projected.permissionStop === undefined
           ? {}
           : { permissionStop: projected.permissionStop }),
-        startedAt: existing?.startedAt ?? event.createdAt,
-        completedAt: completedConversationItem(status) ? event.createdAt : null
+        startedAt: projected.startedAt ?? existing?.startedAt ?? event.createdAt,
+        completedAt: completedConversationItem(status)
+          ? (projected.startedAt ?? event.createdAt)
+          : null
       };
       return {
         ...turn,
@@ -237,6 +239,7 @@ function readableText(value: unknown): string {
 }
 
 type ProjectedConversationItem = {
+  readonly startedAt?: number;
   readonly sourceItemId?: string;
   readonly parentItemId?: string;
   readonly permissionStop?: PermissionStop;
@@ -316,6 +319,12 @@ export function conversationItemFromEvent(
     status,
     payload,
     ...(sourceItemId === undefined ? {} : { sourceItemId }),
+    ...(kind === 'user_message' &&
+    typeof event.payload.startedAt === 'number' &&
+    Number.isSafeInteger(event.payload.startedAt) &&
+    event.payload.startedAt > 0
+      ? { startedAt: event.payload.startedAt }
+      : {}),
     ...(typeof event.payload.parentItemId === 'string' &&
     event.payload.parentItemId.length > 0 &&
     event.payload.parentItemId.length <= 88

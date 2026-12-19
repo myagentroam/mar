@@ -92,7 +92,10 @@ export class SessionExecution {
   private initialInputCommitted: boolean | undefined = false;
   private readonly initialInputReceipt = Promise.withResolvers<boolean | undefined>();
 
-  recordInitialInputCommit(state: boolean | undefined): void {
+  private initialInputTimestamp?: string;
+
+  recordInitialInputCommit(state: boolean | undefined, timestamp?: string): void {
+    if (state && timestamp) this.initialInputTimestamp ??= timestamp;
     this.initialInputCommitted = state;
     // The append is authoritative even if a later event or model step stalls or fails.
     if (state === true) this.initialInputReceipt.resolve(true);
@@ -626,10 +629,13 @@ export class SessionExecution {
   }
 
   handle(): InternalExecutionHandle {
-    const persistedEvents = () => this.persistedTerminal;
+    const owner = this;
     return {
       get persistedEvents() {
-        return persistedEvents();
+        return owner.persistedTerminal;
+      },
+      get initialInputTimestamp() {
+        return owner.initialInputTimestamp;
       },
       executionId: this.executionId,
       turnId: this.turnId,

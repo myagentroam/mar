@@ -4,7 +4,7 @@ import type { ModelRequest } from '../../../src/model/contracts.js';
 export function receivedUserText(text: string): RegExp {
   const literal = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(
-    String.raw`^<mar_message_context received_at="\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d" />\n${literal}$`
+    String.raw`^<mar_message_context received_at="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d" />\n${literal}$`
   );
 }
 

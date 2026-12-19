@@ -29,7 +29,15 @@ import {
 import { NODE_NOTIFICATION_TOOL_NAME } from '../../mcp/naming.js';
 import { whiteboardOperationPresentation } from '../../orchestration/whiteboard/whiteboard-presentation.js';
 
+/** A live user item uses the same receipt as Catalog history, not event delivery time. */
+export function marInputTime(timestamp?: string): number | undefined {
+  if (!timestamp) return undefined;
+  const time = Date.parse(timestamp);
+  return Number.isFinite(time) && time > 0 ? time : undefined;
+}
+
 export interface MarAgentNormalizedItem {
+  readonly startedAt?: number;
   readonly itemId: string;
   /** A later cell wait may complete an item already present in an earlier Catalog turn. */
   readonly sourceTurnId?: string;
@@ -198,7 +206,9 @@ export class MarAgentConversationNormalizer {
   constructor(private readonly files: MarAgentFileProjection = {}) {}
 
   input(entry: Extract<import('@myagentroam/agent').AgentSessionHistoryEntry, { kind: 'user' }>) {
+    const startedAt = marInputTime(entry.timestamp);
     return {
+      ...(startedAt === undefined ? {} : { startedAt }),
       itemId: boundedConversationItemId(
         'mar-agent-input',
         entry.recordId ?? String(entry.sequence)
