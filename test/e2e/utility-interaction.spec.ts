@@ -245,6 +245,89 @@ test('Direct upload progress leaves room for the file name and removal action', 
   }
 });
 
+for (const [upload, width, scale, status] of [
+  ['direct', 480, 150, 'Uploading 50%'],
+  ['direct', 550, 200, 'Uploading 50%'],
+  ['direct', 320, 200, 'Uploading 50%'],
+  ['failed', 320, 200, 'UPLOAD_REJECTED_'],
+  ['completed', 320, 200, 'Uploaded']
+] as const) {
+  test(`Attachment names remain readable (${upload}) at ${scale}% in a ${width}px Composer`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(
+      `${fixture.url}visual-alignment.html?utility-interaction&composer-layout&upload=${upload}&theme=dark`
+    );
+    const list = page.locator('.composer-attachments');
+    await expect(list).toContainText(status);
+    if (upload === 'completed') await expect(list).toContainText('1023.99 KB');
+    await page.evaluate((value) => {
+      document.documentElement.style.fontSize = `${value}%`;
+    }, scale);
+    const name = list.locator('.attachment-name');
+    const remove = list.locator('.composer-attachment-remove');
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    expect((await name.boundingBox())!.width).toBeGreaterThan(72);
+    expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    const size = list.locator('.attachment-size');
+    const feedback = list.getByText(status, { exact: upload === 'completed' });
+    const bounds = (await size.boundingBox())!;
+    expect((await feedback.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+    if (upload !== 'failed') await expect(feedback).toBeInViewport({ ratio: 1 });
+    else {
+      await list.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      await expect(feedback).toBeInViewport();
+      expect(
+        await feedback.evaluate(
+          (el) =>
+            el.getBoundingClientRect().bottom -
+            el.closest('.composer-attachments')!.getBoundingClientRect().bottom
+        )
+      ).toBeLessThanOrEqual(1);
+    }
+  });
+}
+
+test('Zoomed queue keeps its text and last action reachable without scrolling the page', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(
+    `${fixture.url}visual-alignment.html?utility-interaction&composer-layout&upload=completed`
+  );
+  const list = page.locator('.composer-work-list');
+  const row = list.locator('.queue-item');
+  const content = row.locator('.queue-item-content');
+  const remove = row.getByRole('button', { name: 'Remove', exact: true });
+  await expect(remove).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  expect((await content.boundingBox())!.width).toBeGreaterThan(48);
+  await expect(list).toHaveCSS('overflow-x', 'auto');
+  await row.getByRole('button', { name: 'Edit', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(remove).toBeFocused();
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  const editor = row.getByRole('textbox');
+  await expect(editor).toBeInViewport({ ratio: 1 });
+  await editor.fill('Revised');
+  await page.keyboard.press('Tab');
+  const save = row.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeFocused();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Enter');
+  await expect(content).toHaveText('Revised');
+});
+
 test('Attachment names reveal full text only while clipped', async ({ page }) => {
   await page.clock.install();
   await page.setViewportSize({ width: 320, height: 844 });
@@ -310,7 +393,7 @@ async function palette(page: Page) {
       inputBorderFocus: resolve('--mar-input-border-focus'),
       focus: resolve('--mar-control-focus'),
       actionHover: resolve('--mar-action-hover-overlay'),
-      hover: resolve('--mar-fill-row-hover'),
+      overlayHover: resolve('--mar-ui-overlay-row-hover'),
       selected: resolve('--mar-fill-selection')
     };
     probe.remove();
@@ -1392,7 +1475,7 @@ for (const theme of ['daylight', 'dark']) {
         await page.mouse.move(0, 0);
         await expect(options.first()).toHaveCSS('background-color', colors.selected);
         await options.nth(1).hover();
-        await expect(options.nth(1)).toHaveCSS('background-color', colors.hover);
+        await expect(options.nth(1)).toHaveCSS('background-color', colors.overlayHover);
         await expect(options.first()).toHaveCSS('background-color', colors.selected);
         await options.first().hover();
         await expect(options.first()).toHaveCSS('background-color', colors.selected);
@@ -1431,7 +1514,10 @@ for (const theme of ['daylight', 'dark']) {
           await expect(selectedName).toHaveCSS('font-weight', '400');
           await expect(inactiveName).toHaveCSS('font-weight', '400');
           await expect(selectedName).toHaveCSS('color', colors.primary);
-          await expect(inactiveName).toHaveCSS('color', colors.secondary);
+          await expect(inactiveName).toHaveCSS('color', colors.primary);
+          await expect(
+            options.nth(1).locator(kind === 'commands' ? '.candidate-description' : 'code')
+          ).toHaveCSS('color', colors.secondary);
           const layout = await options.first().evaluate((option) => {
             const name = option.querySelector('.candidate-name')!.getBoundingClientRect();
             const row = option.getBoundingClientRect();
@@ -1463,9 +1549,9 @@ for (const theme of ['daylight', 'dark']) {
             expect(second.width).toBeGreaterThan(width < 500 ? 140 : 300);
           }
           await options.nth(1).hover();
-          await expect(inactiveName).toHaveCSS('color', colors.secondary);
+          await expect(inactiveName).toHaveCSS('color', colors.primary);
           await expect(options.first()).toHaveAttribute('aria-selected', 'true');
-          await expect(options.nth(1)).toHaveCSS('background-color', colors.hover);
+          await expect(options.nth(1)).toHaveCSS('background-color', colors.overlayHover);
           if (kind === 'commands' && candidates === 'long-commands' && width === 1280) {
             await expect(page.getByRole('tooltip')).toContainText(`/${'long-command-'.repeat(8)}`);
           }

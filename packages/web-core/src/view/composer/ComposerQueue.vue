@@ -27,7 +27,7 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { MOBILE_WORKBENCH_VIEWPORT_QUERY } from '../../util/mobile-workbench.js';
 import { queueKeys } from '../../service/console-shortcut-keys.js';
@@ -109,6 +109,21 @@ function componentRoot(value: unknown): HTMLElement | undefined {
 }
 function setQueueEditor(value: unknown): void {
   queueEditor = componentRoot(value);
+}
+// Keep zoomed controls visible without scrolling the surrounding conversation.
+function revealQueueControl(control: EventTarget | null | undefined): void {
+  const list = workList.value;
+  if (!(control instanceof Element) || !list || list.scrollWidth <= list.clientWidth) return;
+  const bounds = control.getBoundingClientRect();
+  const left = list.getBoundingClientRect().left;
+  const right = left + list.clientWidth;
+  if (bounds.left < left) list.scrollLeft -= Math.ceil(left - bounds.left);
+  else if (bounds.right > right) list.scrollLeft += Math.ceil(bounds.right - right);
+}
+async function editQueueItem(item: T): Promise<void> {
+  emit('edit', item);
+  await nextTick();
+  if (props.editingQueueItemId === item.queueItemId) revealQueueControl(queueEditor);
 }
 function setEditingQueueItem(value: unknown): void {
   editingQueueItem = value instanceof HTMLElement ? value : undefined;
@@ -441,7 +456,13 @@ onMounted(() => {
       }}</span>
     </div>
     <!-- Keep an open sort menu with its row, not over a different part of the queue. -->
-    <div v-if="items.length" ref="workList" class="composer-work-list" @scroll.self="closeSortMenu">
+    <div
+      v-if="items.length"
+      ref="workList"
+      class="composer-work-list"
+      @focusin="revealQueueControl($event.target)"
+      @scroll.self="closeSortMenu"
+    >
       <ol>
         <li
           v-for="(item, index) in items"
@@ -564,7 +585,7 @@ onMounted(() => {
               type="button"
               :aria-label="translate('generated.composerQueue.edit')"
               :disabled="loading"
-              @click="emit('edit', item)"
+              @click="editQueueItem(item)"
             >
               <span class="work-item-action-label">{{
                 translate('generated.composerQueue.edit')
@@ -640,8 +661,7 @@ onMounted(() => {
   flex: 1 1 auto;
   min-height: 0;
   max-height: var(--composer-work-max-height);
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: auto;
 }
 
 .work-item-actions button {
@@ -790,6 +810,7 @@ onMounted(() => {
 
 .composer-queue ol {
   display: grid;
+  grid-template-columns: minmax(min-content, 1fr);
   grid-auto-rows: max-content;
   gap: 0;
   min-height: 0;
@@ -1040,7 +1061,7 @@ onMounted(() => {
   }
 
   .queue-item {
-    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    grid-template-columns: max-content minmax(4rem, 1fr) max-content;
     gap: 0 6px;
   }
 

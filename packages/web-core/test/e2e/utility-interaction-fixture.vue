@@ -40,7 +40,11 @@ const attachmentFile = uploading
   ? new File(['Image contents'], 'project-report-very-long-file-name.svg', {
       type: 'image/svg+xml'
     })
-  : new File(['Report contents'], 'report.txt', { type: 'text/plain' });
+  : new File(
+      [upload === 'completed' ? new Uint8Array(1024 ** 2 - 10) : 'Report contents'],
+      'report.txt',
+      { type: 'text/plain' }
+    );
 const attachments: ComposerAttachment[] = [
   {
     id: 'report',

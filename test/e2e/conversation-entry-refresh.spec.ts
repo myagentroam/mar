@@ -758,11 +758,28 @@ test.describe('Mobile hosted draft', () => {
     expect(statusBox.width).toBeGreaterThanOrEqual(
       (await status.evaluate((el) => el.scrollWidth)) - 1
     );
-    expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(removeBox.x);
+    // In a narrow draft, progress occupies its own row below the file controls.
+    const nameBox = (await row.locator('.attachment-name').boundingBox())!;
+    const sizeBox = (await row.getByText('16 B').boundingBox())!;
+    expect(nameBox.width).toBeGreaterThan(0);
+    expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(removeBox.x);
+    for (const box of [nameBox, sizeBox, removeBox]) {
+      expect(box.y + box.height).toBeLessThanOrEqual(statusBox.y);
+    }
+    expect(statusBox.x).toBe(nameBox.x);
+    expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(removeBox.x + removeBox.width);
+    await page.screenshot({
+      path: testInfo.outputPath('mobile-hosted-attachments.png'),
+      animations: 'disabled'
+    });
     expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     const rows = draft.locator('.conversation-attachments li');
     const nextBox = (await rows.nth(1).boundingBox())!;
     expect(statusBox.y + statusBox.height).toBeLessThanOrEqual(nextBox.y);
+    const lastRemove = rows.last().getByRole('button');
+    await lastRemove.scrollIntoViewIfNeeded();
+    await expect(lastRemove).toBeInViewport({ ratio: 1 });
+    await expect(rows.last().getByRole('status')).toBeInViewport({ ratio: 1 });
     const scrollArea = page.locator('.conversation-draft');
     await expect(scrollArea).toHaveCSS('overflow-y', 'auto');
     await scrollArea.evaluate((element) => element.scrollTo(0, element.scrollHeight));

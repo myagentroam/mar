@@ -422,6 +422,46 @@ for (const width of [1280, 390]) {
 }
 
 for (const width of [320, 1280]) {
+  test(`Upload units change without moving status, progress or cancellation at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto(
+      `${fixture.url}workbench-mobile-drawer.html?locale=en-US&read=1&uploads=1&large-upload`
+    );
+    await page.locator('.activity-center-trigger').click();
+    await page.getByRole('tab', { name: 'Notifications', exact: true }).click();
+    const task = page.locator('.workbench-notification-upload').last();
+    const status = task.getByText('Uploading', { exact: true });
+    const cancel = task.getByRole('button', { name: 'Cancel' });
+    const progress = task.getByRole('progressbar');
+    await expect(status).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const layout = () =>
+      Promise.all(
+        [task, status, progress, cancel].map((item) =>
+          item.evaluate((el: HTMLElement) => [el.offsetLeft, el.offsetTop, el.offsetHeight])
+        )
+      );
+    const initial = await layout();
+    for (const [bytes, label] of [
+      [1048566, '1023.99 KB'],
+      [1048576, '1 MB'],
+      [1073731584, '1023.99 MB']
+    ] as const) {
+      await page.getByLabel('Received bytes').evaluate((input: HTMLInputElement, value) => {
+        input.value = String(value);
+        input.dispatchEvent(new Event('input'));
+      }, bytes);
+      await expect(progress).toHaveAttribute('aria-valuetext', `${label} / 1023.99 MB`);
+      await expect(task.locator('.workbench-upload-size')).toHaveText(`${label} / 1023.99 MB`);
+      expect(await layout()).toEqual(initial);
+      expect(await task.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await cancel.click();
+    await expect(page.getByLabel('Opened target')).toHaveText('cancel:UPLOADING');
+  });
+
   test(`Aggregated notifications preserve upload recovery, removal and cancellation intents at ${width}px`, async ({
     page
   }) => {

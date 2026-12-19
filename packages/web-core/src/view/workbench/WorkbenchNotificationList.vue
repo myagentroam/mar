@@ -480,7 +480,8 @@ async function retrySnapshot(): Promise<void> {
   white-space: pre-wrap;
 }
 .workbench-upload-size {
-  min-width: min(17ch, 100%);
+  /* Reserve both formatted sizes and the separator across unit changes. */
+  flex: 0 0 min(23ch, 100%);
   font-variant-numeric: tabular-nums;
 }
 .workbench-notification-list > li > button:first-child {

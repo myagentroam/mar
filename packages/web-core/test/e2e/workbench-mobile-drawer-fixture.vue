@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { MarDialog, dismissMarDialogs } from '@myagentroam/mar-ui/dialog';
-import { nextTick, onBeforeUnmount, provide, ref } from 'vue';
+import { nextTick, onBeforeUnmount, provide, reactive, ref } from 'vue';
 import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
@@ -181,22 +181,25 @@ const service = createWorkbenchNotificationService(ref('fixture-user'), {
 void service.load();
 const diagnostics = createWebPerformanceDiagnostics();
 const opened = ref('');
-const uploads: WorkspaceUploadTask[] = params.has('uploads')
-  ? (['FAILED', 'UPLOADING'] as const).map((status) => ({
-      id: status,
-      nodeId: 'node',
-      workspaceId: 'workspace',
-      directory: '.',
-      overwrite: false,
-      file: new File(['fixture'], 'report.txt'),
-      name: 'report.txt',
-      size: 7,
-      receivedBytes: status === 'UPLOADING' ? 3 : 0,
-      ...(status === 'FAILED' ? { error: 'UPLOAD_INTERRUPTED' } : {}),
-      status,
-      cancelled: false
-    }))
-  : [];
+const uploads = reactive<WorkspaceUploadTask[]>(
+  params.has('uploads')
+    ? (['FAILED', 'UPLOADING'] as const).map((status) => ({
+        id: status,
+        nodeId: 'node',
+        workspaceId: 'workspace',
+        directory: '.',
+        overwrite: false,
+        file: new File(['fixture'], 'report.txt'),
+        name: 'report.txt',
+        size: params.has('large-upload') ? 1024 ** 3 - 10240 : 7,
+        receivedBytes: status === 'UPLOADING' ? 3 : 0,
+        ...(status === 'FAILED' ? { error: 'UPLOAD_INTERRUPTED' } : {}),
+        status,
+        cancelled: false
+      }))
+    : []
+);
+const activeUpload = uploads.find((task) => task.status === 'UPLOADING');
 const quickOpen = ref(false);
 let quickOpenOrigin: HTMLElement | undefined;
 function showQuickOpen(): void {
@@ -338,6 +341,13 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="console-shell">
+    <input
+      v-if="activeUpload"
+      v-model.number="activeUpload.receivedBytes"
+      type="number"
+      hidden
+      aria-label="Received bytes"
+    />
     <WorkbenchNavigation
       web-version="0.10.1"
       :view="navigation.view.value"

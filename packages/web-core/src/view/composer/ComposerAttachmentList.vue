@@ -54,7 +54,7 @@ const emit = defineEmits<{
         class="attachment-name"
         >{{ displayName(attachment) }}</span
       >
-      <small>{{ fileSizeLabel(attachment.file.size) }}</small>
+      <small class="attachment-size">{{ fileSizeLabel(attachment.file.size) }}</small>
       <slot :attachment="attachment" />
       <button
         v-tooltip="
@@ -86,7 +86,7 @@ const emit = defineEmits<{
   grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: max-content;
   gap: 0;
-  max-height: 116px;
+  max-height: max(116px, 7.25rem);
   margin: 0;
   overflow: auto;
   border-bottom: 1px solid var(--mar-border-subtle);
@@ -139,14 +139,30 @@ const emit = defineEmits<{
 
 .attachment-list :slotted(.attachment-error) {
   grid-column: 2 / 5;
-  grid-row: 2;
+  grid-row: var(--attachment-status-row, 2);
   color: var(--mar-color-danger-text);
 }
 
-@container (max-width: 440px) {
+@container (max-width: max(440px, 27.5rem)) {
   .attachment-list :slotted(.attachment-progress) {
-    grid-column: 2 / 4;
+    grid-column: 2 / 5;
+    grid-row: var(--attachment-status-row, 2);
+  }
+}
+
+@container (max-width: 16rem) {
+  .attachment-list li {
+    --attachment-status-row: 3;
+  }
+
+  .attachment-list .attachment-size {
+    grid-column: 2 / 5;
     grid-row: 2;
+  }
+
+  .attachment-list :slotted(small) {
+    grid-column: 2 / 5;
+    grid-row: var(--attachment-status-row);
   }
 }
 
