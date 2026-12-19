@@ -127,6 +127,8 @@ export class SandboxSession implements LocalProcessExecutor {
     worker.stderr.resume();
     worker.stdin.on('error', () => void this.dispose());
     worker.once('error', () => void this.dispose());
+    // Stop admission at exit, but keep draining the final command frames until close.
+    worker.once('exit', () => this.#stopAdmission());
     worker.once('close', () => {
       this.#closing = true;
       this.#ready.reject(unavailable());
@@ -195,9 +197,15 @@ export class SandboxSession implements LocalProcessExecutor {
     send('start', { command, cwd, env });
     return child;
   }
+  #stopAdmission() {
+    if (this.#closing) return;
+    this.#closing = true;
+    // A pooled worker may outlive the launcher until its pipes close.
+    for (const child of this.#children.values()) child.stdin.end();
+  }
   dispose() {
     if (!this.#closing) {
-      this.#closing = true;
+      this.#stopAdmission();
       terminateSandboxChild(this.worker, true);
     }
     return this.#closed.promise;

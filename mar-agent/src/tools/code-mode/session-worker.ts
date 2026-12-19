@@ -67,7 +67,7 @@ export class SessionWorker {
       this.initialState = { state, stateRecency: order, reload: true };
     SessionWorker.#warm.delete(child);
 
-    child.once('exit', this.#exit).once('error', this.#error);
+    child.once('exit', this.#exit).once('error', this.#error).once('close', this.#close);
     child.stdout.on('data', this.#data);
     child.stderr.on('data', this.#diagnostic);
     child.stdin.on('error', this.#fatal);
@@ -145,13 +145,26 @@ export class SessionWorker {
     void this.#writes.catch(this.#fatal);
     return this.#writes;
   }
+  // A failed spawn can emit error and close without ever emitting exit.
+  #closed = false;
+  #close = () => {
+    this.#closed = true;
+  };
   waitForExit() {
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return Promise.resolve();
-    return new Promise<void>((resolve) => this.child.once('exit', () => resolve()));
+    const child = this.child;
+    if (this.#closed || child.exitCode !== null || child.signalCode !== null)
+      return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        child.off('exit', done).off('close', done);
+        resolve();
+      };
+      child.once('exit', done).once('close', done);
+    });
   }
   detach() {
     const c = this.child;
-    c.off('exit', this.#exit).off('error', this.#error);
+    c.off('exit', this.#exit).off('error', this.#error).off('close', this.#close);
 
     c.stdout.off('data', this.#data);
     c.stderr.off('data', this.#diagnostic);

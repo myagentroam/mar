@@ -9,6 +9,16 @@ function reference(child: Child, method: 'ref' | 'unref') {
   for (const pipe of child.stdio) if (pipe instanceof Socket) pipe[method]();
 }
 
+function usable(child: Child) {
+  return (
+    child.exitCode === null &&
+    child.signalCode === null &&
+    !child.killed &&
+    child.stdin.writable &&
+    child.stdout.readable
+  );
+}
+
 interface Idle {
   request: Request;
   child: Child;
@@ -47,21 +57,17 @@ export class WorkerPool {
   take(request: Request) {
     for (const idle of this.#idle) {
       if (idle.request.owner?.sessionId !== request.owner?.sessionId) continue;
+      if (!usable(idle.child)) {
+        this.#retire(idle);
+        continue;
+      }
       idle.remove();
-      const { child } = idle;
-      if (child.exitCode === null && child.signalCode === null && !child.killed) return child;
+      return idle.child;
     }
   }
 
   release(request: Request, child: Child) {
-    if (
-      child.exitCode !== null ||
-      child.signalCode !== null ||
-      child.killed ||
-      !child.stdin.writable ||
-      !child.stdout.readable
-    )
-      return false;
+    if (!usable(child)) return false;
     const { signal: _signal, ...launch } = request;
     const remove = () => {
       if (!this.#idle.delete(entry)) return;
