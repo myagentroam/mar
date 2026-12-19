@@ -9,7 +9,10 @@ import { NodeStreamMux } from '@myagentroam/protocol/node-stream-mux';
 import { createActiveNodeTransportService } from '../../src/service/active-node-transport-service.js';
 import { openBrowserDirectFile } from '../../src/service/browser-direct-file-stream.js';
 import type { WorkbenchHttpService } from '../../src/service/workbench-http-service.js';
-import { createWorkbenchNodeConnectionService } from '../../src/service/workbench-node-connection-service.js';
+import {
+  createWorkbenchNodeConnectionService,
+  openBrowserNodeRelay
+} from '../../src/service/workbench-node-connection-service.js';
 import { ApiError } from '../../src/util/api-error.js';
 
 afterEach(() => {
@@ -71,6 +74,28 @@ function fixture(options?: Partial<Parameters<typeof createWorkbenchNodeConnecti
 
   return { sockets, service, open };
 }
+
+it('does not send RESET when a WebSocket rejects OPEN before enqueue and the caller cancels', async () => {
+  const { sockets, service } = fixture();
+  const controller = new AbortController();
+  const ready = openBrowserNodeRelay(new URL('https://localhost/relay'), controller.signal);
+  const socket = sockets[0]!;
+  socket.inbound(encodeNodeRelayHandshake({ type: 'RELAY_READY' }));
+  const path = await ready;
+  try {
+    const send = vi.spyOn(socket, 'send').mockImplementationOnce(() => {
+      throw new Error('not enqueued');
+    });
+    const opening = path.openStream({ kind: 'file', grant: 'test' }, controller.signal);
+    controller.abort();
+    await expect(opening).rejects.toThrow('NODE_STREAM_DISCONNECTED');
+    expect(send.mock.calls.map(([bytes]) => decodeNodeStreamFrame(bytes).type)).toEqual(['OPEN']);
+    expect(path.closed).toBe(true);
+  } finally {
+    path.close();
+    service.reset();
+  }
+});
 
 it('reclaims a Relay-only connection after it goes idle, not while a stream is active', async () => {
   vi.useFakeTimers();

@@ -277,9 +277,11 @@ export async function openBrowserNodeRelay(url: URL, signal: AbortSignal) {
   let closeCode: number | undefined;
   return openNodeRelayPath({
     carrier: {
-      async send(bytes) {
+      // Relay treats a normal return as enqueue. Keep WebSocket failures synchronous.
+      send(bytes) {
         if (socket.readyState !== WebSocket.OPEN) throw new Error('NODE_RELAY_UNAVAILABLE');
         socket.send(bytes);
+        return Promise.resolve();
       },
       close: () => socket.close(),
       onMessage: (receive) => socket.addEventListener('message', (event) => receive(event.data)),
