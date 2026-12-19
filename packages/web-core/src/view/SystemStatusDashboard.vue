@@ -727,7 +727,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .system-status {
   container-type: inline-size;
-  max-width: 960px;
+  max-width: 780px;
   margin-inline: auto;
   --status-columns: minmax(0, 1fr) auto;
   font-variant-numeric: tabular-nums;
@@ -987,7 +987,7 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(14rem, 19%) 1fr;
 }
 
-@container (max-width: calc(25rem + 482px)) {
+@container (max-width: 38rem) {
   .system-status__row {
     grid-template-columns: 1fr;
     gap: 6px;
@@ -1005,9 +1005,30 @@ onBeforeUnmount(() => {
   }
 }
 @container (max-width: 520px) {
+  .system-status__header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .system-status__header [role='status'] {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1/-1;
+    grid-row: 1;
+  }
   .system-status__header h2 {
     font-size: var(--mar-font-size-title);
     text-wrap: balance;
+    min-height: var(--mar-utility-control-size);
+  }
+  .system-status__header p {
+    grid-column: 1/-1;
+    text-wrap: balance;
+  }
+  .system-status__header :deep(button) {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
   }
 }
 @media (max-width: 767px) {

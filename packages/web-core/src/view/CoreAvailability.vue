@@ -241,12 +241,11 @@ onBeforeUnmount(() => {
       <p v-if="!summary.coreEvents?.length">{{ msg('noIncidents') }}</p>
       <ol v-else>
         <li v-for="e in summary.coreEvents" :key="e.key + ':' + e.start" :data-peak="e.peak">
-          <div>
-            <strong>{{ name(e.key) }}</strong> ·
-            {{ e.peak === 'failed' ? msg('unavailable') : healthLabel(e.peak) }}
-            <time :datetime="new Date(e.start).toISOString()">{{ formatTime(e.start) }}</time>
-          </div>
-          <div class="outcome">
+          <div class="event-title">
+            <strong
+              >{{ name(e.key) }} ·
+              {{ e.peak === 'failed' ? msg('unavailable') : healthLabel(e.peak) }}</strong
+            >
             <MarTag
               :type="e.interrupted ? 'info' : e.end ? 'success' : healthTag(e.peak)"
               effect="light"
@@ -254,7 +253,12 @@ onBeforeUnmount(() => {
                 e.interrupted ? msg('interrupted') : e.end ? msg('restored') : msg('ongoing')
               }}</MarTag
             >
-            <span>{{ elapsed((e.end ?? e.last) - e.start) }}</span>
+          </div>
+          <div class="event-meta">
+            <time :datetime="new Date(e.start).toISOString()">{{ formatTime(e.start) }}</time>
+            <span
+              >· {{ msg('incidentDuration', { time: elapsed((e.end ?? e.last) - e.start) }) }}</span
+            >
           </div>
         </li>
       </ol>
@@ -263,7 +267,7 @@ onBeforeUnmount(() => {
 </template>
 <style scoped>
 .availability {
-  --columns: 16% 12% minmax(0, 1fr) 18%;
+  --columns: minmax(9rem, 20%) 12% minmax(0, 1fr) 17%;
   font-size: var(--mar-font-size-body);
 }
 .service small {
@@ -281,8 +285,7 @@ onBeforeUnmount(() => {
 }
 .titles,
 .axis,
-.events time,
-.outcome > span:last-child,
+.event-meta,
 .availability p,
 .observed {
   color: var(--mar-text-secondary);
@@ -341,10 +344,6 @@ onBeforeUnmount(() => {
 }
 .events li {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   padding: 12px 0 12px 22px;
   line-height: 1.5;
 }
@@ -369,18 +368,16 @@ onBeforeUnmount(() => {
   bottom: -14px;
   border-left: 1px solid var(--mar-border-default);
 }
-.events time {
-  display: block;
-  margin-top: 3px;
-}
-.outcome {
+.event-title,
+.event-meta {
   display: flex;
   align-items: center;
-  gap: 16px;
-  text-align: end;
+  flex-wrap: wrap;
+  gap: 4px 8px;
 }
-.outcome > span:last-child {
-  min-width: 6em;
+.event-meta {
+  margin-top: 3px;
+  column-gap: 5px;
 }
 .system-status__mobile-pages {
   display: flex;
@@ -399,6 +396,12 @@ onBeforeUnmount(() => {
 }
 .system-status__days--dense {
   gap: 2px;
+}
+.service .system-status__days--dense {
+  gap: 1px;
+}
+.service .system-status__days--dense .system-status__day::before {
+  border-radius: 1px;
 }
 .system-status__day {
   position: relative;
@@ -452,7 +455,7 @@ onBeforeUnmount(() => {
   height: 22px;
   top: 1px;
 }
-@container (max-width:850px) {
+@container (max-width:720px) {
   .titles {
     display: none;
   }
@@ -477,11 +480,6 @@ onBeforeUnmount(() => {
   }
   .system-status__days {
     gap: 1px;
-  }
-  .outcome {
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 3px;
   }
   .rate {
     font-size: var(--mar-font-size-page-title);

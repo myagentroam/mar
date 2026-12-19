@@ -9,7 +9,7 @@ The fixed administrator and Enterprise ADMIN can review current health checks an
 
 ## Check current health
 
-Select **Refresh** for a new snapshot. **System healthy · 100% of core checks passed** means all enabled checks for the admin API, database, conversation hosting, memory maintenance, and automation scheduler passed, with no current service issues detected. Disabled checks do not count. If a check is unverified, refresh later. This percentage is not historical uptime and does not guarantee model responses or notification delivery.
+Select **Refresh** for a new snapshot. **System healthy** means all enabled checks for the admin API, database, conversation hosting, memory maintenance, and automation scheduler passed, with no current service issues detected. Disabled checks do not count. If a check is unverified, refresh later. The number of checks passed does not measure historical uptime and does not guarantee model responses or notification delivery.
 
 An offline work Node is not a system outage. One host accepting new conversations is enough for service availability, but conversations tied to an offline Node may still be affected. If all hosts are offline or unavailable, check their connections and hosting status. If only new conversations are blocked, check storage capacity.
 

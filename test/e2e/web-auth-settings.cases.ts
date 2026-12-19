@@ -1675,12 +1675,13 @@ test('System status reads a window once and loads daily evidence only on activat
   const tab = page.getByRole('tab', { name: '运行状态' });
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   const heading = page.locator('.system-status__conclusion');
-  await expect(heading).toContainText('系统正常 · 核心检查 100% 通过');
+  await expect(heading).toHaveText('系统正常');
+  await expect(page.locator('.system-status__header')).toContainText('5/5 项核心检查通过');
   await expect(page.locator('.system-status__days')).toHaveCount(6);
   await expect(page.locator('.system-status__header')).toContainText('已连续健康运行 2 天 0 小时');
   await expect(page.locator('.availability .rate')).toContainText('80.00%');
   await expect(page.locator('.events')).toContainText('已恢复');
-  await expect(page.locator('.events')).toContainText('3 分钟');
+  await expect(page.locator('.events')).toContainText('持续 3 分钟');
   const refreshHealth = page.getByRole('button', { name: '刷新', exact: true });
   scenario = 'offline';
   await refreshHealth.click();
