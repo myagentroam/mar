@@ -22,13 +22,14 @@ async function currentCsrf(page: Page, origin: string): Promise<string> {
   return (await response.json()).csrfToken as string;
 }
 
-async function expectConnectedEditor(surface: Locator) {
+async function expectNotesLayout(surface: Locator) {
   const tab = surface.getByRole('tab', { selected: true });
   const text = surface.getByRole('textbox', { name: 'Note text' });
   const [tabBounds, textBounds] = await Promise.all([tab.boundingBox(), text.boundingBox()]);
-  const overlap = tabBounds!.y + tabBounds!.height - textBounds!.y;
-  expect(overlap).toBeGreaterThanOrEqual(0.5);
-  expect(overlap).toBeLessThanOrEqual(1.5);
+  const gap = textBounds!.y - (tabBounds!.y + tabBounds!.height);
+  expect(gap).toBeGreaterThanOrEqual(7);
+  expect(gap).toBeLessThanOrEqual(9);
+  await expect(tab.locator('..')).not.toHaveCSS('border-bottom-left-radius', '0px');
   const selectedColor = await tab.evaluate((element) => {
     const probe = document.createElement('span');
     probe.style.backgroundColor = 'var(--mar-ui-fill-selection)';
@@ -39,8 +40,8 @@ async function expectConnectedEditor(surface: Locator) {
   });
   await expect(tab.locator('..')).toHaveCSS('background-color', selectedColor);
   const frame = surface.locator('.notes-text');
-  await expect(frame).toHaveCSS('border-top-width', '0px');
-  await expect(frame).toHaveCSS('border-bottom-width', '1px');
+  await expect(frame).not.toHaveCSS('border-top-left-radius', '0px');
+  await expect(frame).toHaveCSS('box-shadow', /inset/);
   return {
     input: await frame.evaluate((element) => getComputedStyle(element).backgroundColor),
     surface: await frame.evaluate(
@@ -80,7 +81,11 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     });
     expect(reset.ok()).toBe(true);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+    const setupNotesPage = () => {
+      localStorage.setItem('mar.locale.v2', 'en-US');
+      localStorage.setItem('mar.theme', 'daylight');
+    };
+    await page.addInitScript(setupNotesPage);
     await page.goto('/console');
     const desktopEntry = page.getByRole('button', { name: 'Notes', exact: true });
     const desktop = page.getByRole('region', { name: 'Notes', exact: true });
@@ -118,7 +123,7 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     await expect(desktop).toBeHidden();
     await desktopEntry.click();
     await expect(text).toHaveValue(scratchpad);
-    const desktopColors = await expectConnectedEditor(desktop);
+    const desktopColors = await expectNotesLayout(desktop);
     await expect(desktop.getByText('Synced', { exact: true })).toHaveCount(0);
     await scratchpadTab.click({ button: 'right' });
     await expect(page.getByRole('menu')).toHaveCount(0);
@@ -226,7 +231,7 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     const mobile = await phone.newPage();
     expect((await mobile.request.get('/api/workbench/notes')).status()).toBe(401);
     await login(mobile, password);
-    await mobile.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+    await mobile.addInitScript(setupNotesPage);
     await mobile.goto('/console');
     const entry = mobile.getByRole('button', { name: 'Notes', exact: true });
     const entryBounds = (await entry.boundingBox())!;
@@ -270,7 +275,7 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     await expect(mobileText).not.toBeFocused();
     await expect(mobileText).toHaveCSS('font-size', '14px');
     await expect(dialog.getByRole('tab')).toHaveText(['Scratchpad', 'Before release', 'To verify']);
-    const mobileColors = await expectConnectedEditor(dialog);
+    const mobileColors = await expectNotesLayout(dialog);
     expect(mobileColors.input).toBe(desktopColors.input);
     const opaque = resolvedColorToHex(mobileColors.surface);
     expect(opaque).toHaveLength(7);
@@ -476,12 +481,19 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
       data: { ...data, scratchpad: remoteText }
     });
     expect(write.ok()).toBe(true);
+    const originalHeight = (await desktop.boundingBox())!.height;
     await text.fill('Keep my draft as well.');
     await expect(
       desktop.getByText('This note changed on another device.', { exact: false })
     ).toBeVisible();
     await desktop.getByText('Version from another device').click();
     await expect(desktop.getByText(remoteText, { exact: true })).toBeVisible();
+    await expect(desktop.getByRole('button', { name: 'Save as new note' })).toBeInViewport({
+      ratio: 1
+    });
+    await expect(desktop.getByRole('button', { name: 'Use other version' })).toBeInViewport({
+      ratio: 1
+    });
     await expect(text).toHaveValue('Keep my draft as well.');
     await page.screenshot({
       path: testInfo.outputPath('notes-conflict.png'),
@@ -490,6 +502,7 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     await desktop.getByRole('button', { name: 'Save as new note' }).click();
     await expect(untitled).toHaveAttribute('aria-selected', 'true');
     await expect(text).toHaveValue('Keep my draft as well.');
+    await expect.poll(async () => (await desktop.boundingBox())!.height).toBe(originalHeight);
 
     await beforeRelease.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Delete note' }).click();
@@ -611,6 +624,10 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
       expect(row!.height).toBeGreaterThanOrEqual(button!.height);
       await version.click({ position: { x: row!.width - 4, y: row!.height / 2 } });
       await expect(dialog.getByText('Notes from the other device.', { exact: true })).toBeVisible();
+      await expect(useOtherVersion).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByRole('button', { name: 'Save as new note' })).toBeInViewport({
+        ratio: 1
+      });
       await expect(dialog.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
       await expect(mobileText).toHaveValue('Changes on this device.');
       await mobile.screenshot({
@@ -620,6 +637,7 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
       await useOtherVersion.click();
       await expect(mobileText).toHaveValue('Notes from the other device.');
       await expect(message).toHaveCount(0);
+      expect((await mobileText.boundingBox())!.height).toBeGreaterThan(290);
     });
 
     await test.step('Deleting the selected note opens its neighbor', async () => {
@@ -681,6 +699,7 @@ test('Desktop Notes resize from the upper right and restore the preferred size a
     await page.mouse.move(x + dx, y + dy, { steps: 5 });
     await page.mouse.up();
   }
+  await page.addInitScript(() => localStorage.setItem('mar.theme', 'dark'));
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await open();
@@ -748,13 +767,19 @@ test('Desktop Notes resize from the upper right and restore the preferred size a
   await grip.press('ArrowUp');
   await expect.poll(async () => (await bounds()).height).toBeGreaterThan(small.height);
   await drag(900, -530);
-  const max = await bounds();
-  expect(max.width).toBe(960);
-  expect(max.height).toBe(720);
+  await expect(panel).toHaveCSS('width', '960px');
+  await expect(panel).toHaveCSS('height', '720px');
   await page.setViewportSize({ width: 390, height: 844 });
   await entry.click();
-  await expect(page.getByRole('dialog', { name: '便签' })).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: '便签' });
+  await expect(dialog).toBeVisible();
   await expect(page.getByRole('button', { name: '调整便签大小' })).toHaveCount(0);
+  await dialog.getByRole('tab', { name: '会议记录' }).click();
+  await expect(dialog.getByRole('textbox')).toHaveValue('周三例会');
+  await dialog.locator('[data-mar-dialog-panel]').screenshot({
+    path: testInfo.outputPath('notes-mobile-dark.png'),
+    animations: 'disabled'
+  });
 });
 
 for (const [outcome, changeNote] of [

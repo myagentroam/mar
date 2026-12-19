@@ -419,20 +419,20 @@ async function saveCopy(): Promise<void> {
   flex-direction: column;
   gap: 0.5rem;
   min-width: 0;
+  min-height: 0;
 }
 .notes-editor:not(.notes-editor--mobile) {
-  min-height: 0;
   overflow-y: auto;
 }
 .notes-editor:not(.notes-editor--mobile) .notes-sheet {
   /* The textarea's intrinsic row count must not force a second scrollbar. */
   flex: 1 0 0;
-  min-height: calc(6rem + 32px);
+  min-height: calc(6rem + 36px);
 }
 .notes-editor:not(.notes-editor--mobile) .notes-toolbar {
   padding-inline-end: 8px;
 }
-.notes-editor:not(.notes-editor--mobile) [role='tabpanel']:not([hidden]) {
+.notes-sheet [role='tabpanel']:not([hidden]) {
   display: flex;
   flex: 1;
   min-height: 6rem;
@@ -443,28 +443,23 @@ async function saveCopy(): Promise<void> {
   min-width: 0;
 }
 .notes-toolbar {
-  position: relative;
-  z-index: 1;
   min-width: 0;
-  /* Align the strip's divider with the editor, but keep it independent of input focus. */
-  margin-block-end: -1px;
+  margin-block-end: 8px;
 }
-.notes-toolbar::after {
-  position: absolute;
-  inset: auto 0 0;
-  border-block-end: 1px solid var(--mar-ui-border-subtle);
-  pointer-events: none;
-  content: '';
+.notes-editor--mobile .notes-toolbar {
+  --mar-tab-strip-item-height: 32px;
 }
 .notes-toolbar :deep(.mar-tab-strip) {
-  padding-inline-start: 0;
+  padding: 0 4px 0 0;
+  gap: 3px;
+}
+.notes-toolbar :deep(.mar-tab-strip-action) {
+  padding-block-start: 0;
 }
 .notes-toolbar :deep(.mar-tab-strip-item) {
   position: relative;
   max-width: min(9rem, 100%);
-}
-.notes-toolbar :deep(.mar-tab-strip-item.is-active) {
-  z-index: 1;
+  border-radius: var(--mar-ui-radius-selection);
 }
 .notes-toolbar :deep(.notes-tab) {
   padding-inline: 0;
@@ -495,19 +490,24 @@ async function saveCopy(): Promise<void> {
 .notes-editor--mobile :deep(.mar-tab-scroll) {
   display: none;
 }
-.notes-text {
-  border: 1px solid var(--mar-ui-field-frame-edge);
-  border-block-start: 0;
-  box-shadow: none;
-  border-start-start-radius: 0;
-  border-start-end-radius: 0;
-}
 .notes-text :deep(textarea) {
   min-height: 6rem;
   height: 100%;
+  padding: 12px;
+  line-height: 1.6;
+}
+.notes-text :deep(textarea::placeholder) {
+  color: var(--mar-text-muted);
+}
+/* Yield writing space to feedback before the dialog body needs to scroll. */
+.notes-editor--mobile .notes-sheet {
+  min-height: calc(5rem + 40px);
+}
+.notes-editor--mobile [role='tabpanel']:not([hidden]) {
+  flex: 0 1 clamp(5rem, calc(var(--notes-viewport-height, 100dvh) * 0.37), 20rem);
+  min-height: 5rem;
 }
 .notes-editor--mobile .notes-text :deep(textarea) {
-  height: clamp(5rem, calc(var(--notes-viewport-height, 100dvh) * 0.37), 20rem);
   min-height: 5rem;
 }
 .notes-feedback {

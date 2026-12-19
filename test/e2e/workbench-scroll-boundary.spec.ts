@@ -841,8 +841,14 @@ test('Desktop Notes resize across the rounded corner and its adjoining borders',
     await page.mouse.move(x + dx, y + dy, { steps: 4 });
     await page.mouse.up();
   }
-  await drag(10, 10, 600, -500);
-  await expect.poll(bounds).toMatchObject({ width: 960, height: 720 });
+  const initial = await bounds();
+  // Stay inside the viewport and wait for the popover to re-anchor after each resize.
+  await drag(10, 10, 600, -450);
+  await expect(panel).toHaveCSS('width', '960px');
+  await expect(panel).toHaveCSS('height', '720px');
+  await expect
+    .poll(async () => (await bounds()).y)
+    .toBeCloseTo(initial.y + initial.height - 720, 0);
   for (const [right, top] of [
     [1, 1],
     [12, -2],
@@ -854,7 +860,7 @@ test('Desktop Notes resize across the rounded corner and its adjoining borders',
     await expect.poll(async () => (await bounds()).y).toBeCloseTo(box.y + 30, 0);
     const resized = await bounds();
     expect(resized.x).toBe(box.x);
-    expect(resized.height).toBe(box.height - 30);
+    await expect(panel).toHaveCSS('height', Math.round(box.height - 30) + 'px');
   }
   await panel.getByRole('tab', { name: 'Scratchpad' }).click();
   await panel.getByRole('textbox').click();

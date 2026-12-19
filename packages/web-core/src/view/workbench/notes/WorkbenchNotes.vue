@@ -293,6 +293,7 @@ watch(
 
 <style scoped>
 .notes-desktop {
+  --notes-max-height: min(calc(100dvh - 20px), max(180px, calc(100dvh - 176px)));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
@@ -300,7 +301,11 @@ watch(
   width: 29rem;
   height: calc(clamp(6rem, 31dvh, 13rem) + 56px);
   max-width: calc(100vw - 80px);
-  max-height: min(calc(100dvh - 20px), max(180px, calc(100dvh - 176px)));
+  max-height: var(--notes-max-height);
+}
+/* Reserve comparison space without changing the account's saved panel size. */
+.notes-desktop:has(.notes-conflict) {
+  min-height: min(23rem, var(--notes-max-height));
 }
 .notes-resize {
   /* Anchor to the positioned popover, outside its rounded content clip.
@@ -327,6 +332,10 @@ watch(
 .notes-entry > :deep(.mar-ui-popover__reference) {
   display: flex;
   width: 100%;
+}
+:global(.notes-mobile-dialog > .mar-ui-dialog__body) {
+  display: flex;
+  flex-direction: column;
 }
 :global(.mar-ui-dialog.notes-mobile-dialog) {
   --mar-ui-dialog-surface: var(--mar-ui-overlay-surface);
