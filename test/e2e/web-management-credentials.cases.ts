@@ -489,8 +489,11 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       return json(route, {});
     });
 
+    await page.route('**/api/connectors/nodes/node-1/workspaces/*/overrides', (route) =>
+      json(route, { overrides: [] })
+    );
     await page.goto('/console?view=management&management=resource-workspaces');
-    await page.getByRole('cell', { name: 'Project A', exact: true }).click();
+    await page.getByRole('button', { name: 'Project A', exact: true }).click();
     const details = page.getByRole('dialog', { name: text.details, exact: true });
     await expect(details.getByRole('button', { name: text.add, exact: true })).toBeVisible();
     await expect.poll(() => queries).toContain('?nodeId=node-1&workspaceId=workspace-a');
@@ -538,7 +541,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await expect(row).toHaveCount(0);
     expect(writes[2]?.method).toBe('DELETE');
     await details.getByRole('button', { name: text.close, exact: true }).click();
-    await page.getByRole('cell', { name: 'Project B', exact: true }).click();
+    await page.getByRole('button', { name: 'Project B', exact: true }).click();
     await expect(details.getByRole('button', { name: 'PROJECT_TOKEN', exact: true })).toBeVisible();
     await expect(details).not.toContainText('workspace-b-fixture');
     await expect(details).not.toContainText('workspace-a-replacement-fixture');
@@ -551,7 +554,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     ).toBe(false);
     writable = false;
     await page.reload();
-    await page.getByRole('cell', { name: 'Project B', exact: true }).click();
+    await page.getByRole('button', { name: 'Project B', exact: true }).click();
     await expect(details.getByRole('button', { name: 'PROJECT_TOKEN', exact: true })).toBeVisible();
     await expect(details).not.toContainText('workspace-b-fixture');
     await expect(details.getByRole('button', { name: text.add, exact: true })).toHaveCount(0);
