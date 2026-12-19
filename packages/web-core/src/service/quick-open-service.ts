@@ -79,14 +79,22 @@ function directoryHitScore(title: string, query: string): number {
   return text.startsWith(phrase) ? QUICK_OPEN_SCORE.prefix : QUICK_OPEN_SCORE.substring;
 }
 
-function candidateScore(
-  candidate: QuickOpenCandidate,
-  score: ReturnType<typeof quickOpenScorer>
-): number | undefined {
-  if (candidate.kind === 'WORKSPACE') return score([candidate.workspaceLabel]);
-  if (candidate.kind === 'CONVERSATION' || candidate.kind === 'SESSION')
-    return candidate.score ?? score([candidate.title]);
-  return candidate.score ?? score([candidate.name, candidate.path]);
+function candidateRanker(query: string) {
+  const phrase = query.trim().toLowerCase();
+  const score = quickOpenScorer(query);
+  return (candidate: QuickOpenCandidate) => {
+    const names =
+      candidate.kind === 'WORKSPACE'
+        ? [candidate.workspaceLabel]
+        : candidate.kind === 'FILE'
+          ? [candidate.name, candidate.path]
+          : [candidate.title];
+    const points = ('score' in candidate ? candidate.score : undefined) ?? score(names);
+    if (points === undefined) return [];
+    // A sum of term scores can exceed a full phrase score from another source.
+    const exact = phrase !== '' && names.some((name) => name.toLowerCase() === phrase);
+    return [{ candidate, score: points, exact }];
+  };
 }
 
 function typeRank(candidate: QuickOpenCandidate, conversationFirst: boolean): number {
@@ -102,19 +110,17 @@ export function sortQuickOpenCandidates(
   fileQuery = query,
   conversationFirst = false
 ): QuickOpenCandidate[] {
-  const match = quickOpenScorer(query);
-  const matchFile = fileQuery === query ? match : quickOpenScorer(fileQuery);
+  const rank = candidateRanker(query);
+  // Line and column suffixes are location syntax only for files.
+  const rankFile = fileQuery === query ? rank : candidateRanker(fileQuery);
   return candidates
-    .flatMap((candidate) => {
-      // A file location's line and column are not search syntax for other sources.
-      const score = candidateScore(candidate, candidate.kind === 'FILE' ? matchFile : match);
-      return score === undefined ? [] : [{ candidate, score }];
-    })
+    .flatMap((candidate) => (candidate.kind === 'FILE' ? rankFile(candidate) : rank(candidate)))
     .sort((left, right) => {
+      if (left.exact !== right.exact) return left.exact ? -1 : 1;
       if (left.score !== right.score) return right.score - left.score;
-      const rank =
+      const typeOrder =
         typeRank(left.candidate, conversationFirst) - typeRank(right.candidate, conversationFirst);
-      if (rank !== 0) return rank;
+      if (typeOrder !== 0) return typeOrder;
       if (left.candidate.kind === 'WORKSPACE' && right.candidate.kind === 'WORKSPACE') {
         const openRank =
           (left.candidate.openTabIndex ?? Number.MAX_SAFE_INTEGER) -

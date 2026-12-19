@@ -224,6 +224,33 @@ describe('Quick Open candidate ranking', () => {
   it('prioritizes conversations only on ties in conversation mode', () => {
     expect(sortQuickOpenCandidates(candidates, '', '', true)[0]?.key).toBe('conversation');
   });
+  it.each([true, false])(
+    'ranks a full title above higher multi-term scores (conversation mode: %s)',
+    (chat) => {
+      const hits: QuickOpenCandidate[] = [
+        { ...candidates.find((c) => c.kind === 'WORKSPACE')!, workspaceLabel: 'MAR Agent Tools' },
+        { ...candidates.find((c) => c.kind === 'SESSION')!, title: 'MAR Agent Guide', score: 1200 },
+        { ...candidates.find((c) => c.kind === 'CONVERSATION')!, title: 'MAR Agent', score: 1000 }
+      ];
+      expect(
+        sortQuickOpenCandidates(hits, '  mar AGENT  ', undefined, chat).map((c) => c.key)
+      ).toEqual(['conversation', 'closed-workspace', 'session']);
+    }
+  );
+
+  it.each(['agent.ts', 'src/agent.ts'])(
+    'uses the full file name or path without line coordinates: %s',
+    (query) => {
+      const file = candidates.find((c) => c.kind === 'FILE')!;
+      const session = {
+        ...candidates.find((c) => c.kind === 'SESSION')!,
+        title: query,
+        score: 1200
+      };
+      expect(sortQuickOpenCandidates([session, file], query + ':12:3', query)[0]).toBe(file);
+    }
+  );
+
   it('uses relevance before result type priority', () => {
     expect(sortQuickOpenCandidates(candidates, 'agent.ts').map((entry) => entry.key)).toEqual([
       'file'
