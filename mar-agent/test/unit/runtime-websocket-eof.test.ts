@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { receivedUserText } from './support/model-context.js';
 import { LocalAgentHost } from '../../src/host.js';
 import { SecretValue, type AgentModelConfiguration } from '../../src/index.js';
 import { createAgentWithAdapter as createMarAgent } from '../../src/sdk/agent.js';
@@ -355,11 +356,11 @@ describe('MAR Agent WebSocket EOF recovery', () => {
         input: expect.arrayContaining([
           expect.objectContaining({
             role: 'user',
-            content: 'Establish the connection'
+            content: expect.stringMatching(receivedUserText('Establish the connection'))
           }),
           expect.objectContaining({
             role: 'user',
-            content: 'Recover after the connection limit'
+            content: expect.stringMatching(receivedUserText('Recover after the connection limit'))
           })
         ])
       });

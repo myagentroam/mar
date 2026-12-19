@@ -3,6 +3,7 @@ import type { SessionModelMessage as ModelMessage } from '../../session/model-re
 import type { CompactHistoryMessage, SessionRecord } from '../../session/record-contract.js';
 import type { PreparedCompact } from '../../session/prepared-compact.js';
 import { countModelTokens, truncateModelText } from '../token-budget.js';
+import { withReceiptTime } from '../../model/text-blocks.js';
 import { compactionPrompt } from '../../prompts/compact.js';
 import { checkpointDialogue, renderRecentDialogue } from './recent-dialogue.js';
 
@@ -58,7 +59,7 @@ export function buildCompactionInput(
     .map((message, index) => ({
       index,
       user: message.role === 'user' && message.contextKind === undefined,
-      text: renderMessage(message)
+      text: renderMessage(withReceiptTime(message))
     }));
   const header = `Compaction focus: ${focus}\n\nConversation evidence (chronological):\n`;
   const available = Math.max(100, budget - countModelTokens(header));

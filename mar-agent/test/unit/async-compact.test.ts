@@ -262,7 +262,7 @@ describe('asynchronous Compact', () => {
         expect(summaries[0]!.content.endsWith('\n\nFIXED_HANDOFF')).toBe(true);
         const [dialogue, summary] = summaries[0]!.content.split('## History summary');
         expect(summary).not.toContain('New work');
-        expect(dialogue!.includes('<user>New work</user>')).toBe(!backfill);
+        expect(/<user received_at="[^"\n]+">New work<\/user>/.test(dialogue!)).toBe(!backfill);
         expect(dialogue!.includes('<assistant>' + snapshotText)).toBe(!backfill);
         expect(messages.filter(({ content }) => content === snapshotText)).toHaveLength(
           backfill ? 1 : 0

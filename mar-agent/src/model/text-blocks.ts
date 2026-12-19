@@ -1,5 +1,25 @@
 import { AgentError } from '../error.js';
-import type { ModelTextBlock } from './contracts.js';
+import { markupText } from '../prompts/markup.js';
+import type { ModelMessage, ModelTextBlock } from './contracts.js';
+
+/** Render only on the wire; session text and compact excerpts stay free of transport markup. */
+export function withReceiptTime<T extends ModelMessage>(message: T): T {
+  if (
+    message.role !== 'user' ||
+    message.contextKind ||
+    message.contextualBlock ||
+    message.metadata?.source !== 'user' ||
+    !message.metadata.receivedAt
+  )
+    return message;
+  const prefix =
+    markupText('mar_message_context', '', { received_at: message.metadata.receivedAt }) + '\n';
+  return {
+    ...message,
+    content: prefix + message.content,
+    ...(message.textBlocks ? { textBlocks: [{ text: prefix }, ...message.textBlocks] } : {})
+  };
+}
 
 /** Preserve explicit blocks only while their complete texts still match the actual prefix. */
 export function resolveModelTextBlocks(

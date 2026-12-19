@@ -91,7 +91,10 @@ export async function restoreMessages(
   let rolloutBaseline = 0;
   const pendingInputs = pendingDeferredInputs(records);
   const unresolved = unresolvedEarlyDispatches(records);
+  // An input can be received before Compact and applied after it. Never use the checkpoint clock.
+  const userReceipts = new Map<string, string>();
   for (const record of records) {
+    if (record.type === 'turn.user') userReceipts.set(record.recordId, record.timestamp);
     const messageStart = messages.length;
     const applied = appliedInputRecord(record);
     const inputRecord = applied ?? record;
@@ -123,7 +126,7 @@ export async function restoreMessages(
       typeof payload.prompt === 'string'
     ) {
       const content = typeof payload.modelText === 'string' ? payload.modelText : payload.prompt;
-      const metadata = inputMetadataFromRecord(inputRecord);
+      const metadata = inputMetadataFromRecord(inputRecord, userReceipts.get(inputRecord.recordId));
       let images = [] as Awaited<ReturnType<RestoreStore['readInputImages']>>;
       if (options.includeImages)
         try {
@@ -174,6 +177,9 @@ export async function restoreMessages(
         ...(payload.phase === 'commentary' ? { commentary: true } : {})
       });
     } else if (compactSummary !== undefined) {
+      // pendingDeferredInputs has already validated the checkpoint receipts.
+      if (Array.isArray(payload.pendingInputs))
+        for (const item of payload.pendingInputs) userReceipts.set(item.recordId, item.timestamp);
       lastReprojectedContextRecordId = undefined;
       environmentState = restoreEnvironmentState({ version: 1, state: payload.environment });
       if (environmentState) messages.push(environmentContextUpdate(environmentState)!);

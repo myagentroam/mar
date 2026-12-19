@@ -189,6 +189,7 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
           expect(await handle.result()).toMatchObject({ status: 'completed' });
           const users = f.requests[0]!.messages.filter((m) => m.role === 'user' && !m.contextKind);
           expect(users.map((m) => m.content)).toEqual(['First input', 'Correction']);
+          for (const message of users) expect(message.metadata?.receivedAt).toBeDefined();
           expect(users[0]!.images).toMatchObject([{ url }]);
           expect(users[1]!.images).toBeUndefined();
           const history = await f.catalog.history(f.session.id, { limit: 100 });

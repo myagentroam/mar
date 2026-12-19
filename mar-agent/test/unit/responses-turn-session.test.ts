@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { receivedUserText } from './support/model-context.js';
 import { LocalAgentHost, type HostSessionResourceSnapshot } from '../../src/host.js';
 import {
   SecretValue,
@@ -209,7 +210,7 @@ describe('OpenAI Responses turn sessions', () => {
       expect(server.requests[1]).not.toHaveProperty('previous_response_id');
       expect(server.requests[1]!.input).toContainEqual({
         role: 'user',
-        content: 'Follow the plan'
+        content: expect.stringMatching(receivedUserText('Follow the plan'))
       });
     } finally {
       await agent.dispose();
@@ -264,13 +265,13 @@ describe('OpenAI Responses turn sessions', () => {
       expect(server.requests[1]).not.toHaveProperty('previous_response_id');
       expect(server.requests[1]!.input).toEqual(
         expect.arrayContaining([
-          { role: 'user', content: 'First prompt' },
-          { role: 'user', content: 'Second prompt' }
+          { role: 'user', content: expect.stringMatching(receivedUserText('First prompt')) },
+          { role: 'user', content: expect.stringMatching(receivedUserText('Second prompt')) }
         ])
       );
       expect(server.requests[2]).toMatchObject({
         previous_response_id: 'response-2',
-        input: [{ role: 'user', content: 'Third prompt' }]
+        input: [{ role: 'user', content: expect.stringMatching(receivedUserText('Third prompt')) }]
       });
     } finally {
       await agent.dispose();
@@ -776,7 +777,7 @@ describe('OpenAI Responses turn sessions', () => {
       expect(JSON.stringify(server.requests[1]?.input)).toContain('Prompt 2');
       expect(server.requests[2]).toMatchObject({
         previous_response_id: 'response-2',
-        input: [{ role: 'user', content: 'Prompt 3' }]
+        input: [{ role: 'user', content: expect.stringMatching(receivedUserText('Prompt 3')) }]
       });
       expect(server.requests[3]).toMatchObject({ previous_response_id: 'response-3' });
       expect(JSON.stringify(server.requests[3]?.input)).not.toContain(
@@ -841,7 +842,12 @@ describe('OpenAI Responses turn sessions', () => {
         }
         expect(request).toMatchObject({
           previous_response_id: `response-${index}`,
-          input: [{ role: 'user', content: `Prompt ${index + 1}` }]
+          input: [
+            {
+              role: 'user',
+              content: expect.stringMatching(receivedUserText(`Prompt ${index + 1}`))
+            }
+          ]
         });
       }
       run.close();
@@ -908,7 +914,7 @@ describe('OpenAI Responses turn sessions', () => {
       expect(server.connections()).toBe(1);
       expect(server.requests[1]).toMatchObject({
         previous_response_id: 'response-1',
-        input: [{ role: 'user', content: 'Second' }]
+        input: [{ role: 'user', content: expect.stringMatching(receivedUserText('Second')) }]
       });
       expect(firstProvider.acquire).toHaveBeenCalled();
       expect(secondProvider.acquire).toHaveBeenCalled();

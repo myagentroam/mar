@@ -514,7 +514,7 @@ describe('AGENTS model context', () => {
       expect.objectContaining({
         role: 'user',
         content: 'CURRENT_REQUEST',
-        metadata: { source: 'user', recordId: expect.any(String) }
+        metadata: { source: 'user', receivedAt: expect.any(String), recordId: expect.any(String) }
       })
     ]);
     const store = await JsonlSessionStore.open(home);
@@ -559,7 +559,7 @@ describe('AGENTS model context', () => {
         expect.objectContaining({
           role: 'user',
           content: 'second',
-          metadata: { source: 'user', recordId: expect.any(String) }
+          metadata: { source: 'user', receivedAt: expect.any(String), recordId: expect.any(String) }
         })
       ])
     );
@@ -855,7 +855,7 @@ describe('AGENTS model context', () => {
         expect(userIndex).toBe(-1);
         const summary = resumed.messages[summaryIndex]?.content;
         expect(summary?.endsWith('\n\ndurable ordered summary')).toBe(true);
-        expect(summary).toContain('<user>REAL_ORDER_INPUT</user>');
+        expect(summary).toMatch(/<user received_at="[^"\n]+">REAL_ORDER_INPUT<\/user>/);
         expect(summary?.split('## History summary')[1]).not.toContain('REAL_ORDER_INPUT');
       } else expect(resumed.messages[userIndex]?.content).toBe('LATEST_ORDER_INPUT');
       const reopenedAgent = await createMarAgent(
@@ -916,7 +916,7 @@ describe('AGENTS model context', () => {
         {
           role: 'user',
           content: 'MODEL_INPUT',
-          metadata: { source: 'user', recordId: user.recordId }
+          metadata: { source: 'user', receivedAt: expect.any(String), recordId: user.recordId }
         },
         {
           role: 'user',

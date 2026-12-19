@@ -20,6 +20,7 @@ export interface ExtensionCompactMessage {
   readonly role: 'user' | 'assistant' | 'tool' | 'tool_call';
   readonly content: string;
   readonly contextKind?: 'summary' | 'historical_summary';
+  readonly metadata?: { readonly source: 'user'; readonly receivedAt: string };
   readonly callId?: string;
   readonly name?: string;
   readonly arguments?: unknown;
@@ -84,6 +85,13 @@ export function compactExtensionMessages(
       .map((message) => ({
         role: message.role as ExtensionCompactMessage['role'],
         content: message.content,
+        // Dedicated compaction gets time evidence but never local record or client identifiers.
+        ...(message.role === 'user' &&
+        !message.contextKind &&
+        message.metadata?.source === 'user' &&
+        message.metadata.receivedAt
+          ? { metadata: { source: 'user' as const, receivedAt: message.metadata.receivedAt } }
+          : {}),
         // Preserve summary provenance so bounded evidence does not treat it as a user input.
         ...(message.contextKind === 'summary' || message.contextKind === 'historical_summary'
           ? { contextKind: message.contextKind }

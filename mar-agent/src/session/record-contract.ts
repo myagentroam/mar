@@ -12,6 +12,7 @@ export interface SessionRecord {
 }
 
 export interface CompactDialogueRow {
+  receivedAt?: string;
   executionId?: string;
   role: 'user' | 'assistant';
   content: string;

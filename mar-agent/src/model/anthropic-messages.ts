@@ -47,7 +47,7 @@ import {
   waitForModelRetry
 } from './http.js';
 import { anthropicThinkingBlock, assertAnthropicThinkingBudget } from './anthropic-thinking.js';
-import { resolveModelTextBlocks } from './text-blocks.js';
+import { resolveModelTextBlocks, withReceiptTime } from './text-blocks.js';
 import { reportModelAttempt } from './attempt-diagnostics.js';
 import { productUserAgent } from '../network/product-user-agent.js';
 
@@ -831,7 +831,8 @@ export function anthropicMessages(
     for (const index of pendingCalls.values()) (unpairedTools ??= new Set()).add(index);
   const result: { role: string; content: unknown }[] = [];
   let thinkingBytes = 0;
-  for (const [index, message] of messages.entries()) {
+  for (const [index, original] of messages.entries()) {
+    const message = withReceiptTime(original);
     if (index === cachePrefixMessages)
       for (const prior of result.slice(-2)) prior.content = withCacheBreakpoint(prior.content);
     if (unpairedTools?.has(index)) continue;

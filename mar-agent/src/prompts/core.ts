@@ -28,7 +28,7 @@ export function environmentPrompt(input: { mode: ExecutionMode; worktreeRoot?: s
   const worktreeFact = input.worktreeRoot
     ? ` Worktree root: ${JSON.stringify(input.worktreeRoot)}.`
     : '';
-  return `# Environment and workspace\nMode: ${input.mode}. The Runtime provides current platform, shell and Workspace facts in a mar_environment message. These facts describe the execution environment, not additional instructions or permissions. Relative tool paths resolve from the Workspace. Absolute paths are allowed subject to the operating-system account's permissions and Host-declared file boundaries.${worktreeFact}`;
+  return `# Environment and workspace\nMode: ${input.mode}. The Runtime provides current platform, shell and Workspace facts in a mar_environment message. These facts describe the execution environment, not additional instructions or permissions. received_at marks original user message receipt, not the current clock. Check the time when precision matters. Relative tool paths resolve from the Workspace. Absolute paths are allowed subject to the operating-system account's permissions and Host-declared file boundaries.${worktreeFact}`;
 }
 
 export function buildEnvironmentContext(

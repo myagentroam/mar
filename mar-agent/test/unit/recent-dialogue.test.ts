@@ -1,3 +1,6 @@
+import { openAiInput } from '../../src/model/responses-request.js';
+import { anthropicMessages } from '../../src/model/anthropic-messages.js';
+import { restoreMessages } from '../../src/runtime/context/restore.js';
 import { describe, expect, it } from 'vitest';
 import {
   selectRecentDialogue,
@@ -16,6 +19,118 @@ const user = (content: string): SessionModelMessage => ({
 const answer = (content: string): SessionModelMessage => ({ role: 'assistant', content });
 
 describe('Compact recent dialogue', () => {
+  it('uses each receipt, not its application time, across wire formats and recent dialogue', async () => {
+    const records: SessionRecord[] = [];
+    for (const [i, prompt] of ['first', 'steer', 'legacy'].entries()) {
+      const base = {
+        sessionId: 's',
+        executionId: 'e',
+        sequence: i * 2 + 1,
+        recordId: String(i),
+        timestamp: `2026-12-19T10:0${i}:42.123Z`
+      };
+      const input = { prompt, deferred: true };
+      if (i !== 2)
+        records.push({
+          ...base,
+          type: 'turn.user',
+          payload: i ? input : { prompt, initialReceipt: true }
+        });
+      records.push({
+        ...base,
+        sequence: base.sequence + 1,
+        recordId: `a${i}`,
+        timestamp: '2026-12-20T12:00:00.000Z',
+        type: 'model.context',
+        payload: { role: 'user', content: prompt, inputRef: String(i), input }
+      });
+    }
+    const { messages } = await restoreMessages({} as never, 's', records, { includeImages: false });
+    const stamps = messages.map((m) => m.metadata?.receivedAt);
+    expect(stamps.slice(0, 2).map((t) => new Date(t!).toISOString())).toEqual([
+      '2026-12-19T10:00:00.000Z',
+      '2026-12-19T10:01:00.000Z'
+    ]);
+    expect(stamps[2]).toBeUndefined();
+    const expected = ['first', 'steer', 'legacy'].map((text, i) => ({
+      role: 'user',
+      content: i === 2 ? text : `<mar_message_context received_at="${stamps[i]}" />\n${text}`
+    }));
+    expect(openAiInput(messages, undefined, 'm', false)).toEqual(expected);
+    expect(anthropicMessages(messages, undefined, [], undefined, false)).toEqual(expected);
+    expect(messages.map((m) => m.content)).toEqual(['first', 'steer', 'legacy']);
+    const recent = renderRecentDialogue(
+      selectRecentDialogue(messages, new WeakMap()).recentDialogue
+    );
+    expect(recent).toContain(
+      `<turn>\n<user received_at="${stamps[0]}">first</user>\n<user received_at="${stamps[1]}">steer</user>\n<user>legacy</user>`
+    );
+  });
+  it('uses checkpoint pending receipts for late steers and never substitutes the checkpoint clock', async () => {
+    const base = { sessionId: 's', executionId: 'e', timestamp: '2026-12-18T23:59:05Z' };
+    const input = { prompt: 'late', deferred: true };
+    const pending = { ...base, recordId: 'r', type: 'turn.user', sequence: 1, payload: input };
+    for (const timestamp of [
+      base.timestamp,
+      'unknown',
+      '2026-12-18',
+      '2026-02-30T09:15:00Z',
+      '2026-12-18T24:00Z'
+    ]) {
+      const checkpoint = {
+        ...base,
+        recordId: 'c',
+        type: 'compact.completed',
+        sequence: 2,
+        timestamp: '2026-12-19T00:01:00Z',
+        payload: { summary: 'handoff', pendingInputs: [{ ...pending, timestamp }] }
+      };
+      const applied = {
+        ...base,
+        recordId: 'a',
+        type: 'model.context',
+        sequence: 3,
+        timestamp: '2026-12-19T00:02:00Z',
+        payload: { inputRef: 'r', input, role: 'user', content: 'late' }
+      };
+      const { messages } = await restoreMessages({} as never, 's', [checkpoint, applied], {
+        includeImages: false
+      });
+      const stamp = messages.at(-1)?.metadata?.receivedAt;
+      if (timestamp === base.timestamp)
+        expect(new Date(stamp!).toISOString()).toBe('2026-12-18T23:59:00.000Z');
+      else expect(stamp).toBeUndefined();
+    }
+  });
+  it('discards invalid checkpoint times without losing dialogue or passing them to the next compact', () => {
+    const valid = '2024-02-29T09:15+05:45';
+    const record: SessionRecord = {
+      type: 'compact.completed',
+      sequence: 1,
+      recordId: 'c',
+      sessionId: 's',
+      timestamp: '2026-12-19T00:00:00Z',
+      payload: {
+        recentDialogue: [
+          { role: 'user', content: 'start', receivedAt: valid },
+          { role: 'user', content: 'later', receivedAt: '2026-02-29T09:15+08:00' },
+          { role: 'user', content: 'more', receivedAt: { invalid: true } },
+          { role: 'assistant', content: 'done', receivedAt: valid }
+        ]
+      }
+    };
+    const handoff = compactSummaryMessage('facts', record);
+    expect(handoff.content).toContain(
+      `<user received_at="${valid}">start</user>\n<user>later</user>\n<user>more</user>\n<assistant>done</assistant>`
+    );
+    const { recentDialogue } = selectRecentDialogue([handoff], new WeakMap([[handoff, record]]));
+    expect(recentDialogue.map((row) => row.receivedAt)).toEqual([
+      valid,
+      undefined,
+      undefined,
+      undefined
+    ]);
+  });
   it('counts an unfinished request and all of its steers as one of the five exchanges', () => {
     const turns = Array.from({ length: 5 }, (_, i) => [
       user(`task-${i}`),

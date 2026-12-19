@@ -12,8 +12,9 @@ export function markupAttributes(values: object): string {
     .join('');
 }
 
-export function markupText(name: string, value: string): string {
-  return value === '' ? `<${name} />` : `<${name}>${escapeMarkupText(value)}</${name}>`;
+export function markupText(name: string, value: string, attributes?: object): string {
+  const tag = attributes ? name + markupAttributes(attributes) : name;
+  return value === '' ? `<${tag} />` : `<${tag}>${escapeMarkupText(value)}</${name}>`;
 }
 
 export function decodeMarkupText(value: string): string {

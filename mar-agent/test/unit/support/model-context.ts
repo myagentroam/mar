@@ -1,5 +1,13 @@
 import type { ModelRequest } from '../../../src/model/contracts.js';
 
+/** Match a full wire input without relying on the machine's time zone or wall clock. */
+export function receivedUserText(text: string): RegExp {
+  const literal = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(
+    String.raw`^<mar_message_context received_at="\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d" />\n${literal}$`
+  );
+}
+
 export function latestUserText(request: ModelRequest): string | undefined {
   const latest = request.messages.findLast(
     (message) => message.contextualBlock?.authority !== 'instruction'

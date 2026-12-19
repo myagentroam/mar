@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { ModelInputMetadata } from '../model/contracts.js';
 import type { AgentEvent } from '../runtime/events.js';
 import type { CompactHistoryMessage, SessionRecord } from './record-contract.js';
@@ -98,6 +99,9 @@ export function parseModelInputMetadata(value: unknown): ModelInputMetadata | un
     return undefined;
   return {
     source: metadata.source,
+    ...(metadata.source === 'user' && isReceiptMinute(metadata.receivedAt)
+      ? { receivedAt: metadata.receivedAt }
+      : {}),
     ...(typeof metadata.recordId === 'string' && metadata.recordId.length <= 128
       ? { recordId: metadata.recordId }
       : {}),
@@ -111,10 +115,37 @@ export function parseModelInputMetadata(value: unknown): ModelInputMetadata | un
   };
 }
 
-export function inputMetadataFromRecord(record: SessionRecord): ModelInputMetadata {
+// Date.parse normalizes invalid calendar dates. Validate before projecting or replaying a clock.
+const minuteSchema = z.iso.datetime({ offset: true, precision: -1 });
+const timestampSchema = z.iso.datetime({ offset: true }).or(minuteSchema);
+
+export function isReceiptMinute(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 22 && minuteSchema.safeParse(value).success;
+}
+
+/** Only a receipt supplies the clock. A reconstructed application has its own, later timestamp. */
+function receiptMinute(timestamp?: string): string | undefined {
+  if (!timestamp || !timestampSchema.safeParse(timestamp).success) return undefined;
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return undefined;
+  const offset = -date.getTimezoneOffset();
+  const local = new Date(date.getTime() + offset * 60000).toISOString().slice(0, 16);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${local}${offset < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+}
+
+export function inputMetadataFromRecord(
+  record: SessionRecord,
+  receiptTimestamp?: string
+): ModelInputMetadata {
   const payload = record.payload as Record<string, unknown>;
   const source = payload.source as Record<string, unknown> | undefined;
+  const receivedAt =
+    record.type === 'turn.user' && !payload.inputSource
+      ? receiptMinute(receiptTimestamp)
+      : undefined;
   return {
+    ...(receivedAt ? { receivedAt } : {}),
     source:
       record.type === 'extension.input' || payload.inputSource === 'extension'
         ? 'extension'

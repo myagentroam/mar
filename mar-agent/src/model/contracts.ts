@@ -26,6 +26,7 @@ export interface ModelTextBlock {
 
 export interface ModelInputMetadata {
   source: 'user' | 'parent_agent' | 'extension';
+  receivedAt?: string;
   recordId?: string;
   clientMessageId?: string;
   extensionId?: string;
@@ -53,7 +54,7 @@ export interface ModelMessage {
   contextKind?:
     'environment' | 'private' | 'contextual' | 'summary' | 'historical_summary' | 'compact_control';
   contextualBlock?: ModelContextualBlock;
-  /** Input provenance and local truncation state; never serialized to a Provider. */
+  /** Local provenance and truncation state. Only receipt time is rendered, never the metadata object. */
   metadata?: ModelInputMetadata;
   callId?: string;
   name?: string;

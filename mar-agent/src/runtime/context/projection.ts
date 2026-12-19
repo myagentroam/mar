@@ -2,7 +2,10 @@ import type { SessionModelMessage as ModelMessage } from '../../session/model-re
 import { retainedGcMessages } from '../../session/context-gc-tail.js';
 import { restoreNativeModelContext } from '../../model/native-context.js';
 import { appliedInputRecord } from '../../session/deferred-input.js';
-import { inputMetadataFromRecord } from '../../session/record-projection.js';
+import {
+  inputMetadataFromRecord,
+  parseModelInputMetadata
+} from '../../session/record-projection.js';
 
 import { parseModelImages } from '../../model/image.js';
 import {
@@ -235,10 +238,13 @@ export function restoreModelContext(
 ): ModelMessage | undefined {
   if (payload.inputRef !== undefined) {
     const input = appliedInputRecord({ type: 'model.context', payload } as SessionRecord)!;
+    const metadata = inputMetadataFromRecord(input);
+    const receivedAt = parseModelInputMetadata(payload.metadata)?.receivedAt;
+    if (metadata.source === 'user' && receivedAt) metadata.receivedAt = receivedAt;
     return {
       role: 'user',
       content: payload.content as string,
-      metadata: inputMetadataFromRecord(input)
+      metadata
     };
   }
   const nativeItem =

@@ -18,7 +18,7 @@ import { modelImageUrl } from './image.js';
 import { isRealUserMessage, userInputImages } from './input-images.js';
 import { responseItem } from './responses-event-projection.js';
 import { record, text } from './sse.js';
-import { resolveModelTextBlocks } from './text-blocks.js';
+import { resolveModelTextBlocks, withReceiptTime } from './text-blocks.js';
 import { stableToolSchema } from './tool-schema.js';
 import { jsonToolInput } from './tool-input.js';
 
@@ -508,7 +508,7 @@ export function openAiInput(
         );
     }
     const item = openAiInputItem(
-      message,
+      withReceiptTime(message),
       message === lastUser ? images : undefined,
       resultType,
       nativeTools,

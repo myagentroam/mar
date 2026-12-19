@@ -199,7 +199,8 @@ export function createExecutionInput(input: {
       const inputRef = received?.recordId ?? record.recordId;
       commitEvidence(inputRef);
       const inputMetadata = inputMetadataFromRecord(
-        received === undefined ? record : { ...received, payload }
+        received === undefined ? record : { ...received, payload },
+        (received ?? record).timestamp
       );
       projectCommitted(actualContent, inputRef, inputMetadata);
       const projected = messages.findLast((message) => message.metadata?.recordId === inputRef);
@@ -273,7 +274,7 @@ export function createExecutionInput(input: {
             };
             recordSessionInputCommit(entry, outcome);
             pendingInputs.delete(received.recordId);
-            const metadata = inputMetadataFromRecord(received);
+            const metadata = inputMetadataFromRecord(received, received.timestamp);
             const message: ModelMessage = {
               role: 'user',
               content,

@@ -2,6 +2,7 @@ import type { ClientToolDefinition } from '../../tools/contracts.js';
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
 
 import { AGENT_EXECUTION_POLICY } from '../execution-policy.js';
+import { withReceiptTime } from '../../model/text-blocks.js';
 import { countModelTokens } from '../token-budget.js';
 import { observationModelText } from '../../session/code-observation-projection.js';
 import type { ModelImage } from '../../model/image.js';
@@ -38,7 +39,7 @@ export function estimatedRequestTokens(
       contextKind: _contextKind,
       contextualBlock: _contextualBlock,
       ...textMessage
-    } = message;
+    } = withReceiptTime(message);
     const content = message.role === 'tool' ? observationModelText(message) : undefined;
     if (content !== undefined) textMessage.content = content;
     return textMessage;

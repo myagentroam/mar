@@ -169,6 +169,22 @@ describe('compaction task retention', () => {
     );
   });
 
+  it('includes time evidence without exposing record identifiers or modifying compact originals', () => {
+    const metadata = {
+      source: 'user' as const,
+      receivedAt: '2026-12-19T08:10+08:00',
+      recordId: 'local-id'
+    };
+    const history = [{ role: 'user' as const, content: 'Tomorrow', metadata }];
+    const projected = compactExtensionMessages(history);
+    expect(projected[0]?.content).toBe('Tomorrow');
+    expect(JSON.stringify(projected)).not.toContain('local-id');
+    for (const input of [history, projected])
+      expect(buildCompactionInput(input, { maxTokens: 500 })).toContain(
+        '<mar_message_context received_at="2026-12-19T08:10+08:00" />\nTomorrow'
+      );
+  });
+
   it('keeps summary evidence distinct from real user input through external compaction', () => {
     const messages = [
       compactSummaryMessage('Established handoff facts.'),

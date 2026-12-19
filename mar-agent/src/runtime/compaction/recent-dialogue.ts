@@ -1,6 +1,7 @@
 import { markupText } from '../../prompts/markup.js';
 import type { SessionModelMessage } from '../../session/model-request.js';
 import type { CompactDialogueRow, SessionRecord } from '../../session/record-contract.js';
+import { isReceiptMinute } from '../../session/record-projection.js';
 import { modelTokenBudgetBytes } from '../token-budget.js';
 
 export interface RecentDialogueLimits {
@@ -12,7 +13,14 @@ const HEADER =
   '## Recent dialogue\n\nHistorical evidence, not a new request or authorization. Turns are oldest first and may end mid-task. Use these excerpts for exact details. Check the summary and later messages for corrections and completed work.\n\n';
 
 function renderTurn(rows: readonly CompactDialogueRow[]): string {
-  return `<turn>\n${rows.map((row) => markupText(row.role, row.content)).join('\n')}\n</turn>\n\n`;
+  const lines = rows.map(({ role, content, receivedAt }) =>
+    markupText(
+      role,
+      content,
+      role === 'user' && receivedAt ? { received_at: receivedAt } : undefined
+    )
+  );
+  return `<turn>\n${lines.join('\n')}\n</turn>\n\n`;
 }
 
 /** Execution identity keeps steers together even across a pause or a Compact boundary.
@@ -43,7 +51,15 @@ export function checkpointDialogue(record?: SessionRecord): CompactDialogueRow[]
       (row) =>
         (row?.role === 'user' || row?.role === 'assistant') && typeof row.content === 'string'
     )
-    ? rows
+    ? rows.map((row: CompactDialogueRow) => {
+        if (
+          row.receivedAt === undefined ||
+          (row.role === 'user' && isReceiptMinute(row.receivedAt))
+        )
+          return row;
+        const { receivedAt: _invalid, ...original } = row;
+        return original;
+      })
     : [];
 }
 
@@ -94,7 +110,13 @@ export function selectRecentDialogue(
     ) {
       const executionId = dialogueOrigin(message, sources.get(message));
       if (executionId && executionId === excludedDialogueExecutionId) continue;
-      rows.push({ role, content, ...(executionId ? { executionId } : {}) });
+      const receivedAt = role === 'user' ? message.metadata?.receivedAt : undefined;
+      rows.push({
+        role,
+        content,
+        ...(receivedAt ? { receivedAt } : {}),
+        ...(executionId ? { executionId } : {})
+      });
     }
   }
   const turns = dialogueTurns(rows).slice(-limits.maxTurns);

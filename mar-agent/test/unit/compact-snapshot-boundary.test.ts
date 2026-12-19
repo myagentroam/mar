@@ -182,7 +182,12 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           const handoff = restored.messages.find(
             (message) => message.contextKind === 'summary'
           )!.content;
-          expect(handoff).toContain('<turn>\n<user />\n<assistant>done</assistant>\n</turn>');
+          const stamp = ordinary.messages.findLast((m) => m.metadata?.source === 'user')!.metadata!
+            .receivedAt;
+          expect(stamp).toBeDefined();
+          expect(handoff).toContain(
+            `<turn>\n<user received_at="${stamp}" />\n<assistant>done</assistant>\n</turn>`
+          );
           expect(handoff).not.toContain(observed.dataBase64);
         }
         expect(await store.readResource(session.id, observed.resourceId!)).toEqual({
@@ -296,6 +301,14 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           expect((await session.run({ prompt: `seed-${index}` }).result()).status).toBe(
             'completed'
           );
+        const stamps = requests
+          .at(-1)!
+          .messages.filter((m) => m.metadata?.source === 'user')
+          .map((m) => m.metadata?.receivedAt);
+        expect(stamps).toHaveLength(4);
+        for (const stamp of stamps)
+          expect(stamp).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d$/);
+        const seed = (index: number) => `<user received_at="${stamps[index]}">seed-${index}</user>`;
         const handle =
           trigger === 'manual' ? session.compact() : session.run({ prompt: 'Next phase' });
         const events = await Array.fromAsync(handle);
@@ -342,7 +355,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           expect(dialogue).toMatch(/^## Recent dialogue/);
           expect(handoff).not.toContain('seed-');
           expect(dialogue!.match(/seed-0/g)).toHaveLength(1);
-          expect(dialogue).toContain('<user>seed-0</user>\n<assistant>answer-1</assistant>');
+          expect(dialogue).toContain(`${seed(0)}\n<assistant>answer-1</assistant>`);
           expect(dialogue).not.toContain('progress-only');
           expect(dialogue!.match(/seed-/g)).toHaveLength(trigger === 'automatic' ? 1 : 4);
           expect(checkpoint.payload).toMatchObject({
@@ -385,7 +398,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
             .at(-1)!
             .messages.find((message) => message.contextKind === 'summary')!.content;
           expect(next.match(/<turn>/g)).toHaveLength(6);
-          expect(next).toContain('<user>seed-0</user>');
+          expect(next).toContain(seed(0));
         } else {
           // Roll the native suffix into the next checkpoint, including a retained commentary row.
           expect((await reopened.compact().result()).status).toBe('completed');
@@ -401,7 +414,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           expect(next).not.toContain('HANDOFF-1');
           for (const index of [1, 2, 3]) {
             expect(next).toContain(
-              `<turn>\n<user>seed-${index}</user>\n<assistant>answer-${index + 1}</assistant>\n</turn>`
+              `<turn>\n${seed(index)}\n<assistant>answer-${index + 1}</assistant>\n</turn>`
             );
           }
         }

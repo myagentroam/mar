@@ -1677,7 +1677,7 @@ describe('agent runtime', () => {
       expect(request.messages).toContainEqual({
         role: 'user',
         content: prompt,
-        metadata: { source: 'user', recordId: expect.any(String) }
+        metadata: { source: 'user', receivedAt: expect.any(String), recordId: expect.any(String) }
       });
     const store = await JsonlSessionStore.open(home);
     expect(
@@ -2610,13 +2610,13 @@ describe('agent runtime', () => {
         {
           role: 'user',
           content: 'workflow',
-          metadata: { source: 'user', recordId: expect.any(String) }
+          metadata: { source: 'user', receivedAt: expect.any(String), recordId: expect.any(String) }
         },
         { role: 'assistant', content: 'selected' },
         {
           role: 'user',
           content: 'continue',
-          metadata: { source: 'user', recordId: expect.any(String) }
+          metadata: { source: 'user', receivedAt: expect.any(String), recordId: expect.any(String) }
         }
       ])
     );
@@ -2657,13 +2657,18 @@ describe('agent runtime', () => {
       {
         role: 'user',
         content: 'first',
-        metadata: { source: 'user', recordId: expect.any(String), clientMessageId: 'client-first' }
+        metadata: {
+          source: 'user',
+          receivedAt: expect.any(String),
+          recordId: expect.any(String),
+          clientMessageId: 'client-first'
+        }
       },
       { role: 'assistant', content: 'answer-1' },
       {
         role: 'user',
         content: 'second',
-        metadata: { source: 'user', recordId: expect.any(String) }
+        metadata: { source: 'user', receivedAt: expect.any(String), recordId: expect.any(String) }
       }
     ]);
     expect(adapter.requests.slice(0, 2).map((request) => request.promptCacheKey)).toEqual([
@@ -2777,7 +2782,7 @@ describe('agent runtime', () => {
       ({ contextKind }) => contextKind === 'summary'
     )?.content;
     expect(latestSummary?.endsWith('\n\nanswer-5')).toBe(true);
-    expect(latestSummary).toContain('<user>after compact</user>');
+    expect(latestSummary).toMatch(/<user received_at="[^"\n]+">after compact<\/user>/);
     expect(latestSummary?.split('## History summary')[1]).not.toContain('after compact');
     expect(lastRequest.messages.map((message) => message.content).join('\n')).not.toContain(
       'Keep task facts'
@@ -2845,7 +2850,7 @@ describe('agent runtime', () => {
         {
           role: 'user',
           content: 'continue',
-          metadata: { source: 'user', recordId: expect.any(String) }
+          metadata: { source: 'user', receivedAt: expect.any(String), recordId: expect.any(String) }
         }
       ]);
       await agent.dispose();
@@ -4131,7 +4136,9 @@ describe('agent runtime', () => {
       true
     );
     const [dialogue, summary] = continuedRequest.messages[3]!.content.split('## History summary');
-    expect(dialogue).toContain('<user>inspect the large file only as far as useful</user>');
+    expect(dialogue).toMatch(
+      /<user received_at="[^"\n]+">inspect the large file only as far as useful<\/user>/
+    );
     expect(summary).not.toContain('inspect the large file');
     const compactRequest = adapter.requests.find((request) => request.toolChoice === 'none')!;
     expect(JSON.stringify(compactRequest.messages)).toContain('inspect the large file');
