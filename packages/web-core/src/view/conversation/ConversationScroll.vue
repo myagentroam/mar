@@ -19,6 +19,7 @@ const dragging = ref(false);
 const scrollbarGutter = ref(0);
 
 const props = defineProps<{
+  readonly fadeEdges?: boolean;
   readonly contextKey?: string | undefined;
   readonly hasOlder: boolean;
   readonly pagingBlocked?: boolean;
@@ -57,6 +58,7 @@ const content = ref<HTMLElement>();
 const historyMarker = ref<HTMLElement>();
 const newerMarker = ref<HTMLElement>();
 const showFocusOutline = ref(false);
+const canScrollUp = ref(false);
 const canScrollDown = ref(false);
 // Being temporarily unable to page does not mean the history boundary was reached.
 const canPageOlder = computed(() => props.hasOlder && !props.pagingBlocked);
@@ -114,6 +116,7 @@ function canScroll(current = element.value): boolean {
 function updateScrollRange(): void {
   const current = element.value;
   // Layout can reach the end without a downward scroll gesture.
+  canScrollUp.value = !!current && current.scrollTop > 1 && canScroll(current);
   canScrollDown.value =
     current !== undefined &&
     current.clientHeight > 0 &&
@@ -458,7 +461,11 @@ onBeforeUnmount(() => {
   <div
     ref="region"
     class="conversation-scroll-region"
+    :style="{ '--conversation-scrollbar': `${scrollbarGutter}px` }"
     :class="{
+      'under-header': fadeEdges && hasTurns,
+      'fade-top': fadeEdges && hasTurns && canScrollUp,
+      'fade-bottom': fadeEdges && hasTurns && canScrollDown,
       'is-empty': showEmptyPrompt,
       'is-workspace-welcome': showEmptyPrompt && emptyPrompt === 'workspace'
     }"
@@ -466,7 +473,6 @@ onBeforeUnmount(() => {
     <div
       ref="element"
       class="conversation-scroll"
-      :style="{ '--conversation-scrollbar': `${scrollbarGutter}px` }"
       :class="{ 'shows-focus-outline': showFocusOutline }"
       tabindex="0"
       @focus="onScrollFocus"
@@ -688,6 +694,51 @@ onBeforeUnmount(() => {
   padding-block-start: 0.5rem;
 }
 
+/* Extend the native viewport behind the title without moving the first row. */
+@media (forced-colors: none) {
+  :where(.conversation-header) + .under-header {
+    --title-overlap: 36px;
+    --title-fade-height: calc(var(--title-overlap) + 12px);
+    margin-block-start: calc(-1 * var(--title-overlap));
+  }
+  /* The working badge stays in flow, but the text can pass behind its row. */
+  .under-header:has(+ .composer-host .composer-working) {
+    --working-overlap: 1.6rem;
+    margin-block-end: calc(-1 * var(--working-overlap));
+  }
+  .under-header .conversation-scroll-content {
+    margin-block-start: var(--title-overlap, 0px);
+    margin-block-end: var(--working-overlap, 0px);
+  }
+  .under-header .conversation-scroll {
+    scroll-padding-block: var(--title-fade-height, 0px) var(--working-overlap, min(28px, 12%));
+  }
+  .fade-top::before,
+  .fade-bottom::after {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    inset-inline: 0 var(--conversation-scrollbar);
+    pointer-events: none;
+  }
+  .fade-top::before {
+    top: 0;
+    height: var(--title-fade-height, 0px);
+    background: linear-gradient(to bottom, var(--mar-conversation-canvas) 18px, transparent);
+  }
+  .fade-bottom::after {
+    background: linear-gradient(to top, var(--mar-conversation-canvas), transparent);
+    bottom: 0;
+    height: var(--working-overlap, min(28px, 12%));
+  }
+  .conversation-scroll-region:has(.shows-focus-outline:focus)::before {
+    clip-path: inset(2px 2px 0);
+  }
+  .conversation-scroll-region:has(.shows-focus-outline:focus)::after {
+    clip-path: inset(0 2px 2px);
+  }
+}
+
 .conversation-scroll:focus-visible:not(.shows-focus-outline) {
   outline: none;
 }
@@ -824,7 +875,7 @@ onBeforeUnmount(() => {
   --mar-ui-button-active-border: var(--mar-border-medium);
   position: absolute;
   right: 1rem;
-  bottom: 0.75rem;
+  bottom: calc(0.75rem + var(--working-overlap, 0px));
   z-index: 2;
   min-height: 28px;
   margin: 0;
@@ -858,12 +909,12 @@ onBeforeUnmount(() => {
 .conversation-status {
   position: absolute;
   right: 1rem;
-  bottom: 0.25rem;
+  bottom: calc(0.25rem + var(--working-overlap, 0px));
   z-index: 2;
 }
 
 .conversation-status.has-latest {
-  bottom: calc(0.75rem + var(--mar-utility-control-size) + 0.5rem);
+  bottom: calc(0.75rem + var(--mar-utility-control-size) + 0.5rem + var(--working-overlap, 0px));
 }
 
 @media (max-width: 767px) {

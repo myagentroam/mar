@@ -7,11 +7,14 @@ const query = new URLSearchParams(location.search);
 const kind = query.get('kind');
 const state = query.get('state');
 const input = ref('');
+const mobileViewport = window.matchMedia('(max-width: 767px)').matches;
 </script>
 
 <template>
   <main class="fixture-conversation">
+    <header v-if="state === 'nonempty'" class="conversation-header">Conversation</header>
     <ConversationScroll
+      fade-edges
       :has-older="false"
       :loading-initial="state === 'loading'"
       :initial-load-failed="state === 'failed'"
@@ -24,11 +27,11 @@ const input = ref('');
     <ConversationComposer
       v-model:input="input"
       placeholder="Message"
-      :working="false"
+      :working="query.has('working')"
       working-label="Working"
       :readonly="false"
       :drop-target="false"
-      :mobile-viewport="false"
+      :mobile-viewport="mobileViewport"
       :command-states="[]"
       :loading="false"
       :skill-tokens="[]"
@@ -37,6 +40,9 @@ const input = ref('');
 </template>
 
 <style scoped>
+.conversation-header {
+  flex: 0 0 44px;
+}
 .fixture-conversation {
   display: flex;
   flex-direction: column;

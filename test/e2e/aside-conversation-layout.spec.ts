@@ -161,6 +161,15 @@ for (const { name, width, paragraphs } of scenarios) {
       await scroll.hover();
       await page.mouse.wheel(0, -320);
       await expect.poll(scrollTop).toBeLessThan(initialTop);
+      const header = (await pane.locator('.conversation-header').boundingBox())!;
+      const viewport = (await scroll.boundingBox())!;
+      expect(viewport.y).toBeLessThan(header.y + header.height / 2);
+      expect(viewport.y).toBeGreaterThanOrEqual(header.y - 1);
+      await scroll.evaluate((el) => (el.scrollTop = 0));
+      await expect.poll(scrollTop).toBe(0);
+      expect(
+        (await scroll.locator('.conversation-scroll-content').boundingBox())!.y
+      ).toBeGreaterThanOrEqual(header.y + header.height - 1);
       const scrolledComposer = (await composer.boundingBox())!;
       expect(
         Math.abs(

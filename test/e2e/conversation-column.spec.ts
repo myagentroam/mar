@@ -13,6 +13,54 @@ test.afterAll(async () => {
   await fixture.close();
 });
 
+for (const width of [1280, 390]) {
+  test(`Timeline fades only edges with hidden messages at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(
+      `${fixture.url}conversation-style.html?empty-layout&kind=workspace&state=nonempty&working`
+    );
+    const scroll = page.locator('.conversation-scroll');
+    const content = scroll.locator('.conversation-scroll-content');
+    const edges = () =>
+      scroll.evaluate((el) =>
+        ['::before', '::after'].map((pseudo) => {
+          const style = getComputedStyle(el.parentElement!, pseudo);
+          return (
+            style.content !== 'none' &&
+            parseFloat(style.height) > 0 &&
+            style.backdropFilter === 'none' &&
+            style.backgroundImage.includes('linear-gradient') &&
+            style.pointerEvents === 'none'
+          );
+        })
+      );
+    await expect.poll(edges).toEqual([false, false]);
+    await content.evaluate((el) => (el.style.minHeight = '2000px'));
+    const badge = (await page.locator('.composer-working').boundingBox())!;
+    const viewport = (await scroll.boundingBox())!;
+    expect(viewport.y + viewport.height).toBeGreaterThan(badge.y + badge.height / 2);
+    expect(viewport.y + viewport.height).toBeLessThanOrEqual(badge.y + badge.height + 1);
+    await expect.poll(edges).toEqual([false, true]);
+    const hit = await scroll.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return document.elementFromPoint(box.right - 2, box.bottom - 4) === el;
+    });
+    expect(hit).toBe(true);
+    await page.keyboard.press('Tab');
+    await expect(scroll).toBeFocused();
+    expect(await edges()).toEqual([false, true]);
+    await scroll.evaluate((el) => (el.scrollTop = 400));
+    await expect.poll(edges).toEqual([true, true]);
+    await expect(page.locator('.conversation-latest')).toBeVisible();
+    await scroll.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect.poll(edges).toEqual([true, false]);
+    await page.getByRole('textbox').click();
+    await expect(page.getByRole('textbox')).toBeFocused();
+    await content.evaluate((el) => el.style.removeProperty('min-height'));
+    await expect.poll(edges).toEqual([false, false]);
+  });
+}
+
 test('Desktop Composer follows the reading column as the pane narrows', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));

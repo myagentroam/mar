@@ -8,6 +8,19 @@
   background: var(--mar-conversation-canvas);
 }
 
+/* Keep the native scrollbar reachable through the title backdrop. */
+@media (forced-colors: none) {
+  .conversation-header:has(+ .under-header) {
+    position: relative;
+    z-index: 2;
+    background: transparent;
+    pointer-events: none;
+  }
+  .conversation-header:has(+ .under-header) > * {
+    pointer-events: auto;
+  }
+}
+
 .conversation-header-title {
   min-width: 0;
   max-inline-size: min(70%, 32rem);

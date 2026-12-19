@@ -427,6 +427,19 @@ const emit = defineEmits<{
   padding: var(--composer-padding-block-start) var(--composer-padding-inline) 0.75rem;
 }
 
+@media (forced-colors: none) {
+  /* Let the native scrollbar handle drags beside the overlapping status badge. */
+  :global(.under-header + .composer-host:has(> .composer > .composer-working)) {
+    pointer-events: none;
+  }
+  :global(.under-header + .composer-host > .composer:has(> .composer-working)) {
+    background: transparent;
+  }
+  .composer-shell.has-working {
+    pointer-events: auto;
+  }
+}
+
 .composer:has(> .composer-drop-target) {
   --composer-active-boundary: var(--mar-text-muted);
 }
