@@ -410,7 +410,7 @@ test('Offline Workspace retains the open session and draft until the Node return
   await editor.fill('尚未保存的编辑');
   const aside = page.locator('.workspace-aside');
   const mainBounds = () =>
-    main.evaluate(({ offsetLeft, offsetWidth }) => [offsetLeft, offsetWidth]);
+    main.evaluate(({ offsetLeft, offsetWidth }: HTMLElement) => [offsetLeft, offsetWidth] as const);
   await expect(aside).toBeVisible();
   const expanded = await mainBounds();
   await connect(false);

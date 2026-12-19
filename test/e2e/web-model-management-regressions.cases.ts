@@ -728,9 +728,10 @@ for (const english of [false, true]) {
     expect(updates.at(-1)?.subagentModel).toBe(false);
     await row.locator('td').first().click();
     const details = page.getByRole('dialog', { name: strings.details, exact: true });
-    await expect(
-      details.getByRole('row').filter({ has: page.getByText(label, { exact: true }) })
-    ).toContainText(english ? 'Yes' : '是');
+    const compactDetail = details
+      .locator('.mar-ui-descriptions__item')
+      .filter({ has: page.getByText(label, { exact: true }) });
+    await expect(compactDetail.getByRole('definition')).toHaveText(english ? 'Yes' : '是');
     await details.getByRole('button', { name: strings.close, exact: true }).click();
 
     const reopened = await edit();

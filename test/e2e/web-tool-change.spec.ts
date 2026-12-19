@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
+import { themeColor } from './support/conversation-visual.js';
 import { fulfillMockSessionWatch, json, mockConsoleApi } from './support/web-console-api.js';
 
 test('immutable tool changes show colored statistics, isolated tabs and retry without Git fallback', async ({
@@ -101,27 +103,20 @@ test('immutable tool changes show colored statistics, isolated tabs and retry wi
   let gitReads = 0;
   const currentFileRequests: string[] = [];
   page.on('request', (request) => {
-    if (/\/files\/(?:read|content)(?:\?|$)/u.test(request.url()))
+    if (/\/files\/(?:read|content|direct-metadata)(?:\?|$)/u.test(request.url()))
       currentFileRequests.push(request.url());
   });
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) => {
-    const path = new URL(route.request().url()).searchParams.get('path') ?? '';
-    if (path === 'deleted.txt')
-      return json(
-        route,
-        { error: { code: 'FILE_NOT_FOUND', message: 'Source file no longer exists' } },
-        404
-      );
-    return json(route, {
-      file: {
-        path,
-        encoding: 'utf-8',
-        content: `Current source of ${path}\n`,
-        size: Buffer.byteLength(`Current source of ${path}\n`),
-        truncated: false,
-        nextOffset: null
-      }
-    });
+  const relay = await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) =>
+    Buffer.from(`Current source of ${path}\n`)
+  );
+  await page.route('**/api/workspaces/workspace-1/files/direct-metadata?**', (route) => {
+    if (new URL(route.request().url()).searchParams.get('path') !== 'deleted.txt')
+      return route.fallback();
+    return json(
+      route,
+      { error: { code: 'FILE_NOT_FOUND', message: 'Source file no longer exists' } },
+      404
+    );
   });
   await page.route('**/api/agent-sessions/session-1/tool-resources/*', (route) => {
     resourceReads++;
@@ -157,20 +152,18 @@ test('immutable tool changes show colored statistics, isolated tabs and retry wi
   await expect(entries.nth(0).locator('.change-deletions')).toHaveText('-0');
   await expect(entries.nth(1).locator('.change-additions')).toHaveText('+0');
   await expect(entries.nth(1).locator('.change-deletions')).toHaveText('-1');
-  await expect(entries.nth(0).locator('.change-additions')).toHaveCSS(
-    'color',
-    /^rgb\((23, 128, 61|34, 197, 94)\)$/
-  );
-  await expect(entries.nth(0).locator('.change-deletions')).toHaveCSS(
-    'color',
-    /^rgb\((200, 59, 59|248, 81, 73)\)$/
-  );
+  const addedColor = await themeColor(page, '--mar-color-success-text');
+  const deletedColor = await themeColor(page, '--mar-color-danger-text');
+  expect(addedColor).not.toBe(deletedColor);
+  await expect(entries.nth(0).locator('.change-additions')).toHaveCSS('color', addedColor);
+  await expect(entries.nth(0).locator('.change-deletions')).toHaveCSS('color', deletedColor);
   await entries.nth(0).getByRole('button').click();
   const added = page.getByRole('dialog', { name: 'added.txt 本次修改' });
   await expect(added).toBeVisible();
-  const readError = page.getByRole('alert').filter({ hasText: 'TOOL_RESOURCE_UNAVAILABLE' });
-  await expect(readError).toBeVisible();
-  await readError.getByRole('button', { name: '关闭', exact: true }).click();
+  const readError = added.locator('.file-preview-state');
+  await expect(readError.getByRole('status')).toHaveText('无法读取此文件，请重试。');
+  await expect(readError).not.toContainText('TOOL_RESOURCE_UNAVAILABLE');
+  expect(resourceReads).toBe(1);
   failRead = false;
   await expect(added.getByRole('button', { name: '打开源文件', exact: true })).toBeEnabled();
   await added.getByRole('button', { name: /重试/ }).click();
@@ -220,6 +213,7 @@ test('immutable tool changes show colored statistics, isolated tabs and retry wi
 
   await expect(added.getByRole('button', { name: '打开当前文件', exact: true })).toHaveCount(0);
   expect(currentFileRequests).toEqual([]);
+  expect(relay().descriptors).toEqual([]);
   await added.getByRole('button', { name: '打开源文件', exact: true }).click();
   await expect(page.locator('.cm-content:visible')).toHaveText('Current source of added.txt');
   expect(currentFileRequests.map((url) => new URL(url).searchParams.get('path'))).toEqual([
@@ -234,7 +228,8 @@ test('immutable tool changes show colored statistics, isolated tabs and retry wi
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   const desktopSize = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
-  await added.getByRole('button', { name: '打开源文件', exact: true }).click();
+  await added.getByRole('button', { name: '更多文件操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '打开源文件', exact: true }).click();
   await expect(page.locator('.cm-content:visible')).toHaveText('Current source of added.txt');
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await page.setViewportSize(desktopSize);
@@ -248,7 +243,9 @@ test('immutable tool changes show colored statistics, isolated tabs and retry wi
   );
   const deleted = page.getByRole('dialog', { name: 'deleted.txt 本次修改' });
   await deleted.getByRole('button', { name: '打开源文件', exact: true }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'FILE_NOT_FOUND' })).toBeVisible();
+  await expect(page.locator('.file-preview-state:visible').getByRole('status')).toHaveText(
+    '文件不存在。'
+  );
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await expect(deleted).toBeVisible();
   await expect(deleted).toContainText('-removed');

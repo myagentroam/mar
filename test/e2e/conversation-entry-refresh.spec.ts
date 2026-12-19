@@ -3234,7 +3234,7 @@ for (const [width, theme, cached, failure] of [
     const scroll = page.locator('.conversation-main .conversation-scroll');
     const aside = page.locator('#conversation-aside');
     const asideBounds = () =>
-      aside.evaluate(({ offsetLeft, offsetWidth }) => [offsetLeft, offsetWidth]);
+      aside.evaluate(({ offsetLeft, offsetWidth }: HTMLElement) => [offsetLeft, offsetWidth]);
     let initialBounds: number[] | undefined;
     try {
       await page.goto(
