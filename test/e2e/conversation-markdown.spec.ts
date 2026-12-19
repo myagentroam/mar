@@ -130,7 +130,9 @@ test('Reduced motion, short deltas, bulk text and code render directly', async (
 });
 
 // @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
-test('Mermaid, math and React previews fade in and honor reduced motion', async ({ page }) => {
+test('History restores React immediately while static fences respect reduced motion', async ({
+  page
+}) => {
   for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.emulateMedia({ reducedMotion });
     await page.goto(`${fixture.url}conversation-style.html?standalone-fences&theme=dark`);
@@ -141,7 +143,9 @@ test('Mermaid, math and React previews fade in and honor reduced motion', async 
     await expect(diagram.locator('svg')).toBeVisible();
     await expect(formula.locator('math')).toBeVisible();
     await expect(react.locator('output')).toBeVisible({ timeout: 15_000 });
-    for (const preview of [diagram, formula, react]) {
+    await expect(react).toHaveCSS('animation-name', 'none');
+    await expect(react).toHaveCSS('opacity', '1');
+    for (const preview of [diagram, formula]) {
       await expect(preview).toHaveCSS(
         'animation-duration',
         reducedMotion === 'reduce' ? '0s' : '0.2s'

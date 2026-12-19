@@ -1,4 +1,5 @@
 import styles from './preview.css';
+import { observeStreamingReveal } from './streaming-reveal.js';
 import { createSession } from '@myagentroam/streaming-ui';
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
@@ -54,7 +55,7 @@ export function mountPreview(holder: HTMLElement, reveal: () => void, fallback: 
     { capture: true }
   );
 
-  let committed = false;
+  let additions: ReturnType<typeof observeStreamingReveal> | undefined;
   let finished = false;
   let finalRequested = false;
   let ready = false;
@@ -62,31 +63,40 @@ export function mountPreview(holder: HTMLElement, reveal: () => void, fallback: 
 
   let deadline: ReturnType<typeof setTimeout> | undefined;
 
-  // An empty wrapper can have padding, and deferred content can replace whitespace
-  // without resizing. After the first real layout, native flow handles all resizing.
+  // The first frame and final frame must independently produce content. A
+  // deferred render can replace whitespace without changing the surface size.
+  function hasContent() {
+    // Avoid materializing every descendant rectangle in a large dashboard.
+    const first = surface.firstElementChild?.getBoundingClientRect();
+    if (first && first.width > 0 && first.height > 0) return true;
+    const range = document.createRange();
+    range.selectNodeContents(surface);
+    for (const rect of range.getClientRects()) if (rect.width > 0 && rect.height > 0) return true;
+    return false;
+  }
   function checkContent() {
-    if (disposed || !committed) return;
+    if (disposed) return;
+    if (!hasContent()) {
+      size.observe(surface);
+      mutations.observe(surface, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true
+      });
+      return;
+    }
+    size.disconnect();
+    mutations.disconnect();
     if (!ready) {
-      const range = document.createRange();
-      range.selectNodeContents(surface);
-      if (!Array.from(range.getClientRects()).some(({ width, height }) => width > 0 && height > 0))
-        return;
       ready = true;
-      size.disconnect();
-      mutations.disconnect();
       reveal();
+      if (!finalRequested) additions = observeStreamingReveal(surface, holder);
     }
     if (finished) clearTimeout(deadline);
   }
   const size = new ResizeObserver(checkContent);
   const mutations = new MutationObserver(checkContent);
-  size.observe(surface);
-  mutations.observe(surface, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-    attributes: true
-  });
 
   function dispose() {
     if (disposed) return;
@@ -95,6 +105,7 @@ export function mountPreview(holder: HTMLElement, reveal: () => void, fallback: 
     clearTimeout(deadline);
     size.disconnect();
     mutations.disconnect();
+    additions?.dispose();
     session.dispose();
   }
   function reject() {
@@ -106,9 +117,9 @@ export function mountPreview(holder: HTMLElement, reveal: () => void, fallback: 
     resolve: loadModule,
     maxLength: 48_000,
     onCommit(final) {
-      committed = true;
+      additions?.commit(final);
       finished = final;
-      checkContent();
+      if (!ready || final) checkContent();
     },
     onFailure: reject
   });

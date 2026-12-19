@@ -558,6 +558,18 @@ watch(
         view = mount(
           holder,
           () => {
+            // Arm only the first visible frame. Later preference changes must
+            // not restart it on an already interactive dashboard.
+            if (streaming && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+              holder.dataset.streamingReveal = '';
+              const finish = () => {
+                delete holder.dataset.streamingReveal;
+                holder.removeEventListener('animationend', finish);
+                holder.removeEventListener('animationcancel', finish);
+              };
+              holder.addEventListener('animationend', finish);
+              holder.addEventListener('animationcancel', finish);
+            }
             block.dataset.fenceReady = '';
             block.querySelector('pre')?.setAttribute('hidden', '');
           },
@@ -1118,7 +1130,7 @@ function onLinkClick(event: MouseEvent): void {
 
 @keyframes agent-markdown-fence-reveal {
   from {
-    opacity: 0;
+    opacity: var(--fence-start-opacity, 0);
   }
 
   to {
@@ -1128,8 +1140,12 @@ function onLinkClick(event: MouseEvent): void {
 
 @media (prefers-reduced-motion: no-preference) {
   /* The view survives streamed edits and theme redraws; its children may not. */
-  .agent-markdown :deep([data-fence-ready] > [data-fence-view]) {
+  .agent-markdown :deep([data-fence-ready] > [data-fence-view]:not(.markdown-interactive)) {
     animation: agent-markdown-fence-reveal var(--mar-motion-duration-fast, 180ms) ease-out both;
+  }
+  .agent-markdown :deep([data-fence-ready] > [data-streaming-reveal]) {
+    --fence-start-opacity: 0.45;
+    animation: agent-markdown-fence-reveal 120ms ease-out both;
   }
 }
 

@@ -904,4 +904,331 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await expect(raw).toBeVisible();
     expect(await raw.textContent()).toBe(source + '\n~~');
   });
+  // @test-covers packages/markdown-preview/src/interactive/streaming-reveal.ts
+  test('React reveals only new streaming groups in a live dashboard', async ({ page }, info) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 390, height: 820 });
+    const { view, update } = await livePreview(page);
+    const start = `import {Field} from '$ui4a/ui';import {ChartContainer, BarChart,Bar,XAxis} from '$ui4a/ui/charts';
+    export default function App(){const [open,set]=React.useState(false);return <main style={{minHeight:680}}><h2>Weekly activity</h2><Field label="Filter"/><button onClick={()=>set(!open)}>Details</button>{open&&<p>Expanded</p>}`;
+    await update(start);
+    const holder = page.locator('#rich .markdown-interactive');
+    await expect(view.getByRole('button')).toBeVisible();
+    await holder.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    await expect(holder).toHaveCSS('opacity', '1');
+    const events = await view.evaluateHandle((root) => {
+      const calls: { tag: string; id: string; duration: number; from: string }[] = [];
+      const original = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const animation = original.apply(this, args);
+        const effect = animation.effect as KeyframeEffect;
+        if (root.contains(this))
+          calls.push({
+            tag: this.localName,
+            id: this.id,
+            duration: Number(effect.getTiming().duration),
+            from: String(effect.getKeyframes()[0]?.opacity)
+          });
+        return animation;
+      };
+      return calls;
+    });
+    const read = () => events.jsonValue();
+    await view.getByRole('button').click();
+    await expect(view.getByText('Expanded')).toBeVisible();
+    const field = view.getByLabel('Filter');
+    await field.fill('active');
+    await view.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await expect(view).toBeInViewport({ ratio: 0.9 });
+    const cards =
+      start +
+      `<section id="metrics"><strong>Active</strong><p>126</p></section><p id="note">Trend</p><aside style={{opacity:0.6}}>Draft</aside>`;
+    await update(cards);
+    await expect(view.locator('#note')).toBeVisible();
+    await expect(view.locator('#note')).toBeInViewport();
+    await expect.poll(read).toEqual(
+      ['metrics', 'note'].map((id, i) => ({
+        tag: i ? 'p' : 'section',
+        id,
+        duration: 120,
+        from: '0.45'
+      }))
+    );
+    const chart =
+      cards +
+      `<ChartContainer id="chart" height={132}><BarChart data={[{name:'Mon',n:4},{name:'Tue',n:8}]}><XAxis dataKey="name"/><Bar dataKey="n" isAnimationActive={false}/></BarChart></ChartContainer><table id="summary"><tbody><tr><td>First</td></tr>`;
+    await update(chart);
+    await expect(view.locator('.recharts-bar-rectangle')).toHaveCount(2);
+    await expect(view.locator('#summary')).toBeVisible();
+    expect((await read()).map((e) => e.id)).toEqual(['metrics', 'note', 'chart', 'summary']);
+    await expect(view.locator('#summary')).toHaveCSS('opacity', '1');
+    const rows = chart + `{Array.from({length:300},(_,i)=><tr key={i}><td>Row {i}</td></tr>)}`;
+    await update(rows);
+    await expect(view.getByRole('row')).toHaveCount(301);
+    const added = (await read()).slice(4);
+    expect(added.length).toBeGreaterThan(0);
+    expect(added.length).toBeLessThanOrEqual(12);
+    expect(added.every((x) => x.tag === 'tr')).toBe(true);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('active');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect
+      .poll(() =>
+        view.evaluate(
+          (root) =>
+            root.getAnimations({ subtree: true }).filter((a) => a.id === 'mar-stream-reveal').length
+        )
+      )
+      .toBe(0);
+    await update(rows + '</tbody></table><footer>Finished</footer></main>}', true);
+    await expect(view.getByText('Finished')).toBeAttached();
+    expect(await read()).toHaveLength(4 + added.length);
+    await holder.screenshot({
+      path: info.outputPath('stream-dashboard.png'),
+      animations: 'disabled'
+    });
+  });
+
+  for (const late of [false, true]) {
+    test(`React rechecks a visible stream when its final view is ${late ? 'deferred' : 'empty'}`, async ({
+      page
+    }) => {
+      await page.clock.install();
+      const { view, update } = await livePreview(page);
+      const head = `function End(){const [ready,set]=React.useState(false);React.useEffect(()=>{const show=()=>set(true);document.addEventListener('finish-late',show);return ()=>document.removeEventListener('finish-late',show)},[]);return ready?<button onClick={()=>set(false)}>Loaded</button>:null}render(<p>Draft</p>);`;
+      await update(head);
+      await expect(view.getByText('Draft')).toBeVisible();
+      const source = head + 'render(<End/>);';
+      await update(source, true);
+      await expect(view).toBeEmpty();
+      await page.clock.fastForward(5000);
+      await expect(page.locator('#rich pre')).toBeHidden();
+      if (late) {
+        await page.evaluate(() => document.dispatchEvent(new Event('finish-late')));
+        await expect(view.getByRole('button')).toBeVisible();
+        await view.getByRole('button').click();
+        await expect(view).toBeEmpty();
+      }
+      await page.clock.fastForward(8000);
+      if (late) {
+        await expect(view).toHaveCount(1);
+        await expect(page.locator('#rich pre')).toBeHidden();
+      } else {
+        await expect(page.locator('#rich pre')).toBeVisible();
+        await expect(view).toHaveCount(0);
+        expect(await page.locator('#rich pre code').textContent()).toBe(source + '\n');
+      }
+    });
+  }
+  test('React streaming fades a fresh final group without replaying prior nodes or author effects', async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const { view, update } = await livePreview(page);
+    const start = `export default function App(){return <main><h2>Report</h2><input/>`;
+    await update(start);
+    await expect(view.locator('h2')).toBeVisible();
+    await expect(page.locator('#rich .markdown-interactive')).toHaveCSS('opacity', '1');
+    await view.scrollIntoViewIfNeeded();
+    await expect(view).toBeInViewport();
+    const sample = await view.evaluateHandle((root) => ({
+      result: new Promise((resolve) => {
+        const observer = new MutationObserver(() => {
+          const section = root.querySelector('section');
+          if (!section) return;
+          observer.disconnect();
+          const fades = root
+            .getAnimations({ subtree: true })
+            .filter((a) => a.id === 'mar-stream-reveal');
+          const anim = fades[0];
+          if (!anim) {
+            resolve([]);
+            return;
+          }
+          anim.pause();
+          const positions = [0, 60, 120].map((time) => {
+            anim.currentTime = time;
+            return Number(getComputedStyle(section).opacity);
+          });
+          resolve([fades.length, ...positions]);
+          anim.finish();
+        });
+        observer.observe(root, { subtree: true, childList: true });
+      })
+    }));
+    await update(
+      start +
+        `<style>{'@keyframes pulse {to{color:red}}'}</style><p style={{animation:'pulse 3s infinite'}}>Live</p><section><strong>Added</strong><p>Detail</p></section></main>}`,
+      true
+    );
+    await expect(view.getByText('Added')).toBeVisible();
+    const values = (await sample.evaluate((s) => s.result)) as number[];
+    expect(values[0]).toBe(1);
+    expect(values[1]).toBeCloseTo(0.45);
+    expect(values[2]).toBeGreaterThan(0.75);
+    expect(values[2]).toBeLessThan(1);
+    expect(values[3]).toBe(1);
+    await expect(view.getByText('Live')).toHaveCSS('animation-name', 'pulse');
+  });
+  for (const initial of ['reduce', 'no-preference'] as const) {
+    test(`React never replays the first frame after changing motion preferences from ${initial}`, async ({
+      page
+    }) => {
+      await page.emulateMedia({ reducedMotion: initial });
+      const { view, update } = await livePreview(page);
+      const starts = await page.evaluateHandle(() => {
+        const events: number[] = [];
+        document.addEventListener('animationstart', (e) => {
+          if (e.target instanceof HTMLElement && e.target.matches('.markdown-interactive'))
+            events.push(
+              e.target.getAnimations()[0]?.effect?.getComputedTiming().duration as number
+            );
+        });
+        return events;
+      });
+      await update('export default function App(){return <main><input/>');
+      const field = view.getByRole('textbox');
+      await field.fill('draft');
+      const holder = page.locator('#rich .markdown-interactive');
+      await holder.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+      const expected = initial === 'reduce' ? [] : [120];
+      expect(await starts.jsonValue()).toEqual(expected);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await expect(holder).toHaveCSS('animation-name', 'none');
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      );
+      expect(await starts.jsonValue()).toEqual(expected);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('draft');
+    });
+  }
+
+  test('React groups rapid insertions into the ongoing first reveal', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const { view, update } = await livePreview(page);
+    await page.addStyleTag({
+      content: '.markdown-interactive {animation-play-state:paused !important}'
+    });
+    const prefix = 'export default function App(){return <main><h2>Header</h2>';
+    await update(prefix);
+    await view.scrollIntoViewIfNeeded();
+    const holder = page.locator('#rich .markdown-interactive');
+    await expect(holder).toHaveCSS('opacity', '0.45');
+    const count = await view.evaluateHandle((root) => {
+      const calls: string[] = [];
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        if (root.contains(this)) calls.push(this.localName);
+        return animate.apply(this, args);
+      };
+      return calls;
+    });
+    await view.evaluate(
+      (el) =>
+        new Promise<void>((resolve) => {
+          const io = new IntersectionObserver((entries) => {
+            if (entries.some((e) => e.isIntersecting)) {
+              io.disconnect();
+              resolve();
+            }
+          });
+          io.observe(el);
+        })
+    );
+    await update(prefix + '<section>First wave</section>');
+    await expect(view.locator('section')).toBeAttached();
+    expect(await count.jsonValue()).toEqual([]);
+    await holder.evaluate((el) => el.getAnimations()[0]!.finish());
+    await expect(holder).toHaveCSS('opacity', '1');
+    await update(prefix + '<section>First wave</section><p>Next wave</p></main>}', true);
+    await expect(view.locator('p')).toBeVisible();
+    await expect.poll(() => count.jsonValue()).toEqual(['p']);
+  });
+  test('React cancels the initial reveal without replaying it or disabling future additions', async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const { view, update } = await livePreview(page);
+    await page.addStyleTag({
+      content: '.markdown-interactive { animation-play-state:paused !important }'
+    });
+    const start = 'export default function App(){return <section><button>Start</button>';
+    await update(start);
+    await view.getByRole('button').click();
+    const holder = page.locator('#rich .markdown-interactive');
+    await expect(holder).toHaveCSS('opacity', '0.45');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(holder).toHaveCSS('opacity', '1');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(holder).toHaveCSS('animation-name', 'none');
+    const effects = await view.evaluateHandle((root) => {
+      const seen: string[] = [];
+      const observer = new MutationObserver(() => {
+        for (const animation of root.getAnimations({ subtree: true }))
+          if (animation.id === 'mar-stream-reveal') {
+            seen.push(animation.id);
+            animation.pause();
+          }
+      });
+      observer.observe(root, { childList: true, subtree: true });
+      return seen;
+    });
+    await update(start + '<p>Continue</p></section>}', true);
+    await expect.poll(() => effects.jsonValue()).toEqual(['mar-stream-reveal']);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(view.locator('p')).toHaveCSS('opacity', '1');
+    await expect(view.getByRole('button')).toBeFocused();
+  });
+
+  test('React falls back if the final content stays hidden after a visible draft', async ({
+    page
+  }) => {
+    await page.clock.install();
+    const { view, update } = await livePreview(page);
+    const head = 'render(<p>Draft</p>);';
+    await update(head);
+    await expect(view.getByText('Draft')).toBeVisible();
+    const source = head + 'render(<section hidden><button>Unavailable</button></section>);';
+    await update(source, true);
+    await expect(view.locator('button')).toBeAttached();
+    await expect(view.locator('button')).toBeHidden();
+    await page.clock.fastForward(12001);
+    await expect(page.locator('#rich pre')).toBeVisible();
+    expect(await page.locator('#rich pre code').textContent()).toBe(source + '\n');
+  });
+  test('React streaming skips clipped additions inside a visible scrolling preview', async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const { view, update } = await livePreview(page);
+    const head =
+      'export default function App(){return <main style={{paddingBottom:180}}><input/><div style={{height:1500}}>Long report</div>';
+    await update(head);
+    const input = view.getByRole('textbox');
+    await input.fill('keep');
+    await expect(page.locator('#rich .markdown-interactive')).toHaveCSS('opacity', '1');
+    await expect(input).toBeInViewport();
+    const effects = await view.evaluateHandle((root) => {
+      const ids: string[] = [];
+      const observer = new MutationObserver(() => {
+        for (const a of root.getAnimations({ subtree: true }))
+          if (a.id === 'mar-stream-reveal')
+            ids.push(((a.effect as KeyframeEffect).target as HTMLElement).id);
+      });
+      observer.observe(root, { childList: true, subtree: true });
+      return ids;
+    });
+    const next = head + '<section id="below">Below</section>';
+    await update(next);
+    await expect(view.locator('#below')).toBeAttached();
+    await expect(view.locator('#below')).not.toBeInViewport();
+    await view.locator('#below').scrollIntoViewIfNeeded();
+    await expect(view.locator('#below')).toBeInViewport();
+    await update(next + '<p id="shown">Shown</p></main>}', true);
+    await expect(view.locator('#shown')).toBeInViewport();
+    await expect.poll(() => effects.jsonValue()).toEqual(['shown']);
+    await expect(input).toHaveValue('keep');
+  });
 }
