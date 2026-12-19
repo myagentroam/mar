@@ -2729,7 +2729,11 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                   @click="refreshFiles"
                 />
               </div>
-              <div v-mar-loading:region="uploadingDroppedFiles" class="files-list">
+              <div
+                v-mar-loading:region="uploadingDroppedFiles"
+                class="files-list"
+                :inert="!interactionReady"
+              >
                 <MarRegionStatus
                   v-if="!fileTree.length && (fileReadPending || rootFilePage?.error)"
                   placement="center"

@@ -47,6 +47,7 @@ const props = defineProps<{
   localFileManagerEnabled?: boolean | undefined;
   mobileViewport: boolean;
   visible: boolean;
+  disabled?: boolean;
   watchStatus?: WorkspaceWatchTopicStatus;
 }>();
 const emit = defineEmits<{
@@ -279,6 +280,7 @@ async function prepareUploads(
   if (
     transaction === undefined ||
     !props.visible ||
+    props.disabled ||
     !filesController.isCurrentPreflight(transaction)
   )
     return;
@@ -334,7 +336,7 @@ function confirmUploads(): void {
 }
 
 watch(
-  () => props.visible,
+  () => props.visible && !props.disabled,
   (visible, wasVisible) => {
     if (wasVisible && !visible) {
       uploadDialogOpen.value = false;
@@ -436,8 +438,8 @@ defineExpose({
       :filter="fileDisplayFilter"
       :view-mode="viewMode"
       :selected-path="fileTree.selectedPath.value"
-      :disabled="false"
-      :mutations-enabled="true"
+      :disabled="!!disabled"
+      :mutations-enabled="!disabled"
       :local-file-manager-enabled="localFileManagerEnabled"
       :mobile-viewport="mobileViewport"
       @toggle="fileTree.toggle"

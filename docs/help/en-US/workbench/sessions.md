@@ -49,7 +49,7 @@ When there is no session to restore, the main work area shows a new session draf
 
 The session list initially loads up to 30 sessions. Scrolling near the bottom automatically loads up to 30 more; search results continue in the same way. New sessions remain visible in the current list. A small ring marks the pending page. A failure preserves the loaded sessions and pauses automatic loading; select **Failed to load. Retry** at the bottom to continue. Retrying shows only the ring.
 
-If **Node offline** appears above the message box in an open Main session, you can still read loaded messages. Your draft is preserved. Wait for the Node to reconnect before editing or sending. If no session has loaded, the Workspace shows a disconnection notice in the center.
+When a Node goes offline on desktop, the current Workspace’s Session list and loaded side panel content, such as the file tree, stay visible but are disabled. You can still read messages already loaded in the main Session. Your draft is preserved. Wait for the Node to reconnect before editing or sending. If no session has loaded, the Workspace shows a disconnection notice in the center.
 
 If the initial conversation or earlier history fails to load, already displayed messages remain. Select **Failed to load. Retry** to try again. The page does not repeatedly retry or show duplicate popups for the same failure. Reconnecting the page or its live updates restores reading only; it does not rerun an Agent task.
 

@@ -11,7 +11,8 @@ async function prepareFiles(
   page: Page,
   extraFiles: string[] = [],
   contentFor = (path: string) =>
-    path.endsWith('.md') ? '# Preview\n' : `export const value = '${path}';\n`
+    path.endsWith('.md') ? '# Preview\n' : `export const value = '${path}';\n`,
+  browserAvailable = false
 ) {
   await mockConsoleApi(
     page,
@@ -25,6 +26,22 @@ async function prepareFiles(
     '0.9.95',
     true
   );
+  if (browserAvailable) {
+    await page.route('**/api/nodes/node-1/workbench-capabilities', (route) =>
+      json(route, {
+        manifest: {
+          manifestVersion: 1,
+          observedAt: 1_900_000_000_000,
+          conversation: { available: true, reasonCode: null },
+          files: { available: true, reasonCode: null },
+          git: { available: false, reasonCode: null },
+          terminal: { available: false, reasonCode: null },
+          browser: { apiVersion: 1, nodeGeneration: 'mock-node-generation', ice: false },
+          browserVnc: true
+        }
+      })
+    );
+  }
   const files = ['first.ts', 'second.ts', 'README.md', ...extraFiles];
   const reads = await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', (path) =>
     Buffer.from(contentFor(path))
@@ -78,21 +95,19 @@ test('Workspace HTML conversation links and Files preview use the single Aside b
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   page.on('pageerror', (error) => console.error('Browser error:', error.message));
-  await prepareFiles(page, ['index.html', 'second.htm']);
+  await prepareFiles(page, ['index.html', 'second.htm'], undefined, true);
   const grants: string[] = [];
   await page.context().route('**/api/html-preview/grants', async (route) => {
     const path = route.request().postDataJSON().path as string;
     grants.push(path);
-    const url = new URL(`/html-preview-test/${path}`, page.url());
-    url.searchParams.set('version', String(grants.length));
+    const url = new URL(`/html-preview-external-${grants.length}`, page.url());
+    await page
+      .context()
+      .route(url.href, (preview) =>
+        preview.fulfill({ contentType: 'text/html', body: `<h1>External preview: ${path}</h1>` })
+      );
     await json(route, { url: url.href });
   });
-  await page.context().route('**/html-preview-test/**', (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: `<h1>${new URL(route.request().url()).pathname}</h1>`
-    })
-  );
   await page.locator('.session-list button').first().click();
   await emitMockSessionEvent(page, 'conversation', {
     sessionId: 'session-1',
@@ -114,45 +129,53 @@ test('Workspace HTML conversation links and Files preview use the single Aside b
   const browserTab = page
     .locator('.workbench-aside')
     .getByRole('tab', { name: '浏览器', exact: true });
+  const aside = page.locator('.workspace-aside');
+  const browser = aside.locator('.node-browser');
+  const second = page.locator('.agent-markdown').getByRole('link', { name: 'Second HTML' });
+  async function expectSharedBrowser() {
+    await expect(browserTab).toHaveAttribute('aria-selected', 'true');
+    await expect(browser).toBeVisible();
+    await expect(aside.locator('iframe')).toHaveCount(0);
+  }
   await expect(browserTab).toHaveCount(0);
   await first.click();
-  await expect(page.locator('.workbench-aside').getByRole('tab').last()).toHaveText('浏览器');
-  await expect(
-    page.frameLocator('iframe[title="index.html"]').getByText('/html-preview-test/index.html')
-  ).toBeVisible();
+  await expectSharedBrowser();
+  await expect(aside.getByRole('tab').last()).toHaveText('浏览器');
   await page.screenshot({
     path: testInfo.outputPath('html-aside-desktop.png'),
     animations: 'disabled'
   });
   await first.click();
-  await expect(
-    page.frameLocator('iframe[src$="version=2"]').getByText('/html-preview-test/index.html')
-  ).toBeVisible();
-  await expect(page.locator('iframe[title="index.html"]')).toHaveCount(1);
-  await page.locator('.agent-markdown').getByRole('link', { name: 'Second HTML' }).click();
-  await expect(
-    page.frameLocator('iframe[title="second.htm"]').getByText('/html-preview-test/second.htm')
-  ).toBeVisible();
-  await expect(page.locator('iframe[title="index.html"]')).toHaveCount(0);
-  const popupPromise = page.waitForEvent('popup');
-  await first.click({ modifiers: ['Control'] });
-  const popup = await popupPromise;
-  await expect(
-    popup.frameLocator('iframe[title]').getByText('/html-preview-test/index.html')
-  ).toBeVisible();
-  await expect(
-    page.frameLocator('iframe[title="second.htm"]').getByText('/html-preview-test/second.htm')
-  ).toBeVisible();
-  expect(grants).toEqual(['index.html', 'index.html', 'second.htm', 'index.html']);
-  await popup.close();
+  await expectSharedBrowser();
+  await second.click();
+  await expectSharedBrowser();
+  expect(grants).toEqual([]);
+  // External previews still need a fresh, path-specific grant for each open.
+  for (const [link, path] of [
+    [first, 'index.html'],
+    [first, 'index.html'],
+    [second, 'second.htm']
+  ] as const) {
+    const [popup] = await Promise.all([
+      page.waitForEvent('popup'),
+      link.click({ modifiers: ['Control'] })
+    ]);
+    await expect(
+      popup
+        .frameLocator('.html-preview-frame')
+        .frameLocator('iframe[title]')
+        .getByText(`External preview: ${path}`)
+    ).toBeVisible();
+    await popup.close();
+    await expectSharedBrowser();
+  }
+  expect(grants).toEqual(['index.html', 'index.html', 'second.htm']);
   await page.getByRole('tab', { name: '文件', exact: true }).click();
   const row = page.locator('.file-tree-row[data-file-path="index.html"]');
   await row.hover();
   await row.locator('..').locator('.file-tree-more').click();
   await page.getByRole('menuitem', { name: '预览', exact: true }).click();
-  await expect(
-    page.frameLocator('iframe[title="index.html"]').getByText('/html-preview-test/index.html')
-  ).toBeVisible();
+  await expectSharedBrowser();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
   await page.evaluate(() => {
     const mock = (
@@ -164,9 +187,11 @@ test('Workspace HTML conversation links and Files preview use the single Aside b
     ).__consoleMockWorkbenchWebSocket;
     mock.emitNodeConnection('node-1', false);
   });
-  await expect(page.locator('.workspace-offline-placeholder')).toBeVisible();
-  await expect(page.locator('.workspace-grid')).toBeHidden();
-  await expect(page.locator('iframe[title="index.html"]')).toHaveCount(0);
+  await expect(first).toBeVisible();
+  await expect(aside).toHaveAttribute('inert', '');
+  await expect(aside.getByText('浏览器连接已中断。')).toBeVisible();
+  await expect(browser).toHaveCount(0);
+  await expect(aside.locator('iframe')).toHaveCount(0);
   await page.evaluate(() => {
     const mock = (
       window as unknown as {
@@ -177,18 +202,9 @@ test('Workspace HTML conversation links and Files preview use the single Aside b
     ).__consoleMockWorkbenchWebSocket;
     mock.emitNodeConnection('node-1', true);
   });
-  await expect(page.locator('.workspace-offline-placeholder')).toHaveCount(0);
-  await expect(
-    page.frameLocator('iframe[title="index.html"]').getByText('/html-preview-test/index.html')
-  ).toBeVisible();
-  expect(grants).toEqual([
-    'index.html',
-    'index.html',
-    'second.htm',
-    'index.html',
-    'index.html',
-    'index.html'
-  ]);
+  await expect(aside).not.toHaveAttribute('inert');
+  await expectSharedBrowser();
+  expect(grants).toEqual(['index.html', 'index.html', 'second.htm']);
   await page
     .locator('.workbench-aside')
     .getByRole('button', { name: '关闭 浏览器', exact: true })
@@ -196,9 +212,7 @@ test('Workspace HTML conversation links and Files preview use the single Aside b
   await expect(browserTab).toHaveCount(0);
   await expect(page.locator('iframe')).toHaveCount(0);
   await first.click();
-  await expect(
-    page.frameLocator('iframe[title="index.html"]').getByText('/html-preview-test/index.html')
-  ).toBeVisible();
+  await expectSharedBrowser();
 });
 
 test('Workspace HTML conversation preview opens on mobile', async ({ page }, testInfo) => {

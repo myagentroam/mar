@@ -921,6 +921,12 @@ test('Hosted process activity stops on disconnect and resumes after synchronizat
   await page
     .locator('html')
     .evaluate((root) => root.style.removeProperty('--mar-conversation-activity-fg'));
+  const historyEntry = page
+    .locator('.conversation-history .history-open')
+    .filter({ hasText: conversation.title });
+  const file = page.locator('.conversation-files .file-open[aria-label="result.txt"]');
+  await expect(historyEntry).toBeVisible();
+  await expect(file).toBeVisible();
   const failWatch = (code: string) =>
     page.evaluate((code) => {
       const socket = (
@@ -944,6 +950,9 @@ test('Hosted process activity stops on disconnect and resumes after synchronizat
   for (const code of ['NODE_OFFLINE', 'CONVERSATION_WATCH_FAILED'] as const) {
     await failWatch(code);
     if (code === 'NODE_OFFLINE') {
+      await expect(historyEntry).toBeEnabled();
+      await expect(file).toBeVisible();
+      await expect(page.locator('.conversation-files .files-list')).toHaveAttribute('inert', '');
       await expect(composerStatus.getByRole('status')).toHaveText('节点离线');
       const expected = await composerStatus.evaluate((element, variable) => {
         const probe = document.createElement('span');

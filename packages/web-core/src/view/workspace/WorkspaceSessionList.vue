@@ -330,7 +330,7 @@ const persistentRowActions = usePersistentRowActions();
 const contextMenus = useRowContextMenu();
 
 function openSessionMenu(session: Session, event: MouseEvent | KeyboardEvent): void {
-  if (props.loading) return;
+  if (props.loading || props.active === false) return;
   const source = readContextMenuTrigger(event);
   if (!source) return;
   if (event instanceof KeyboardEvent) event.preventDefault();
@@ -380,7 +380,7 @@ function submitSessionSearch(): void {
 <template>
   <aside
     tabindex="-1"
-    :inert="mobileViewport && !active"
+    :inert="active === false || (mobileViewport && !active)"
     class="conversation-sidebar mar-session-directory"
     :aria-label="translate('generated.workspaceSessionList.workspaceSessions')"
   >
@@ -402,7 +402,7 @@ function submitSessionSearch(): void {
           <span class="workspace-branch-name">{{ workspaceBranch }}</span>
         </span>
       </div>
-      <MarDropdown trigger="click" popper-class="workspace-tool-menu">
+      <MarDropdown trigger="click" popper-class="workspace-tool-menu" :disabled="active === false">
         <button
           class="workspace-more-button mar-icon-action mar-workbench-action"
           v-tooltip="translate('generated.workspaceSessionList.moreWorkspaceActions')"
@@ -611,7 +611,7 @@ function submitSessionSearch(): void {
           <MarDropdown
             v-if="sessionActionsVisible(session.id)"
             :ref="contextMenus.bind(session.id)"
-            :disabled="loading"
+            :disabled="loading || active === false"
             class="session-row-actions"
             placement="bottom-end"
             popper-class="session-action-menu"

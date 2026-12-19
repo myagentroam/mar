@@ -268,7 +268,6 @@ const managementPage = computed(() =>
 );
 const cleanupDialogOpen = ref(false);
 const workspaceGrid = ref<HTMLElement>();
-const offlineGrid = ref<HTMLElement>();
 const terminalMount = ref<HTMLElement>();
 const workspaceTerminalTabs = computed(() =>
   props.page.selection.workspaceTabs.filter(props.page.aside.terminalTabOpen)
@@ -277,14 +276,11 @@ const asideSurfaceId = `workspace-aside-${useId()}`;
 const asideAvailableWidth = ref(0);
 const mainMinWidth = 360;
 watch(
-  // The retained grid has no dimensions while the offline placeholder replaces it.
-  () => workspaceGrid.value && (offlineGrid.value ?? workspaceGrid.value),
+  () => (props.page.resources.selectedWorkspace ? workspaceGrid.value : undefined),
   (element, _previous, onCleanup) => {
     // A detached grid has no new measurement. Seed its next render with the last layout.
     if (element == null) return;
-    const sidebar = element.querySelector<HTMLElement>(
-      '.conversation-sidebar, .offline-list-track'
-    );
+    const sidebar = element.querySelector<HTMLElement>('.conversation-sidebar');
     const measure = () => {
       if (!element.clientWidth) return;
       const listWidth = props.page.layout.mobileViewport
@@ -318,7 +314,7 @@ const workspaceOffline = computed(
     props.page.application.networkUnavailable ||
     props.page.resources.workspaceHost?.connected === false
 );
-// Only the retained Main session remains readable. Keep the other panes mounted for recovery.
+// A retained Main can replace the offline notice only for its confirmed session.
 const offlineSession = computed(() => {
   const { page } = props;
   return (
@@ -402,25 +398,26 @@ const automationEnabled = computed(
     props.page.resources.nodeManifest?.automationExecution?.apiVersion ===
     automationExecutionApiVersion
 );
-// Reserve desktop space independently of whether remote tools can be shown.
-const asideExpanded = computed(
+// Keep the selected desktop panes mounted and readable, but suspend their live consumers.
+const asideDisplayed = computed(
   () =>
     props.page.application.view === 'nodes' &&
-    props.page.selection.workspaceTarget !== undefined &&
+    props.page.resources.selectedWorkspace !== undefined &&
     props.page.aside.asideState !== undefined &&
     asideWidth.value !== undefined &&
     asideWidth.value > 0 &&
     (props.page.layout.mobileViewport
-      ? props.page.layout.mobileWorkspaceSurface === 'inspector' ||
-        props.page.layout.mobileWorkspaceSurface === 'terminal'
+      ? !workspaceOffline.value &&
+        (props.page.layout.mobileWorkspaceSurface === 'inspector' ||
+          props.page.layout.mobileWorkspaceSurface === 'terminal')
       : !props.page.aside.asideState.collapsed)
 );
-const asideVisible = computed(() => !workspaceOffline.value && asideExpanded.value);
+const asideInteractive = computed(() => !workspaceOffline.value && asideDisplayed.value);
 const workspaceGridStyle = computed(() => ({
   '--main-min-width': `${mainMinWidth}px`,
-  '--aside-width': `${asideExpanded.value ? (asideWidth.value ?? 0) : 0}px`
+  '--aside-width': `${asideDisplayed.value ? (asideWidth.value ?? 0) : 0}px`
 }));
-watch(asideVisible, (visible) => props.page.aside.setAsideSurfaceVisible(visible), {
+watch(asideInteractive, (visible) => props.page.aside.setAsideSurfaceVisible(visible), {
   immediate: true
 });
 onBeforeUnmount(() => {
@@ -429,7 +426,7 @@ onBeforeUnmount(() => {
 });
 const terminalVisible = computed(
   () =>
-    asideVisible.value &&
+    asideDisplayed.value &&
     props.page.aside.asideState?.active?.kind === 'tool' &&
     props.page.aside.asideState.active.id === 'terminal'
 );
@@ -438,7 +435,7 @@ function openPaneSurface(surface: 'sessions' | 'inspector' | 'terminal'): void {
   else if (props.page.layout.mobileViewport) props.page.layout.openMobileWorkspaceSurface(surface);
   else if (surface === 'inspector') {
     const target = props.page.selection.workspaceTarget;
-    if (target) props.page.aside.setAsideCollapsed(target, asideVisible.value);
+    if (target) props.page.aside.setAsideCollapsed(target, asideDisplayed.value);
   }
 }
 const asideTools = computed(() => [
@@ -486,18 +483,23 @@ const asideSessions = computed(() =>
 );
 function activeTool(tool: AsideTool | undefined): AsideTool | null {
   const active = props.page.aside.asideState?.active;
-  return !asideVisible.value || active?.kind !== 'tool' || active.id !== tool || tool === 'terminal'
+  return !asideDisplayed.value ||
+    active?.kind !== 'tool' ||
+    active.id !== tool ||
+    tool === 'terminal'
     ? null
     : tool;
 }
 const filesVisible = computed(
-  () => asideVisible.value && props.page.files.filesReady && activeTool('files') === 'files'
+  () => (workspaceOffline.value || props.page.files.filesReady) && activeTool('files') === 'files'
 );
 const searchVisible = computed(() => {
   const active = props.page.aside.asideState?.active;
   return (
-    asideVisible.value &&
-    (props.page.files.contentSearchReady || props.page.search.sessionHistorySearchReady) &&
+    asideDisplayed.value &&
+    (workspaceOffline.value ||
+      props.page.files.contentSearchReady ||
+      props.page.search.sessionHistorySearchReady) &&
     active?.kind === 'tool' &&
     active.id === 'search'
   );
@@ -816,30 +818,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           <span>{{ page.resources.selectedNodeStatus }}</span>
         </section>
         <section
-          v-if="workspaceOffline && !offlineSession"
-          ref="offlineGrid"
-          class="workspace-offline-placeholder"
-          :class="{
-            'workspace-columns offline-columns': page.resources.selectedWorkspace !== undefined
-          }"
-          :style="workspaceGridStyle"
-          role="status"
-        >
-          <span class="offline-list-track" aria-hidden="true" />
-          <div class="workspace-offline-message">
-            <MarIcon name="connection-off" class="workspace-offline-icon" aria-hidden="true" />
-            <p>
-              {{
-                translate(
-                  page.application.networkUnavailable
-                    ? 'generated.workbenchSurface.connectionOffline'
-                    : 'generated.workbenchSurface.offlineWorkspace'
-                )
-              }}
-            </p>
-          </div>
-        </section>
-        <section
           v-if="
             !workspaceOffline &&
             page.selection.workspaceTarget !== undefined &&
@@ -883,17 +861,17 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         </section>
         <div
           ref="workspaceGrid"
-          v-else-if="page.resources.selectedWorkspace !== undefined"
-          v-show="!workspaceOffline || offlineSession"
+          v-else-if="page.resources.selectedWorkspace !== undefined || workspaceOffline"
           :class="[
-            'workspace-grid workspace-columns',
-            { 'offline-columns': offlineSession },
+            'workspace-grid',
+            { 'workspace-columns': page.resources.selectedWorkspace !== undefined },
             `mobile-surface-${page.layout.mobileWorkspaceSurface}`
           ]"
           :style="workspaceGridStyle"
         >
           <WorkspaceSessionList
-            v-show="!offlineSession || !page.layout.mobileViewport"
+            v-if="page.resources.selectedWorkspace !== undefined"
+            v-show="!workspaceOffline || !page.layout.mobileViewport"
             :aside-supported="page.aside.asideSupported"
             :automation-enabled="automationEnabled"
             :has-automation="page.sessionList.hasAutomation"
@@ -990,7 +968,27 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :request="page.identity.request"
             @close="sessionDialog = undefined"
           />
+          <section
+            v-if="workspaceOffline && !offlineSession"
+            class="workspace-offline-placeholder"
+            role="status"
+          >
+            <div class="workspace-offline-message">
+              <MarIcon name="connection-off" class="workspace-offline-icon" aria-hidden="true" />
+              <p>
+                {{
+                  translate(
+                    page.application.networkUnavailable
+                      ? 'generated.workbenchSurface.connectionOffline'
+                      : 'generated.workbenchSurface.offlineWorkspace'
+                  )
+                }}
+              </p>
+            </div>
+          </section>
           <WorkspaceSessionPane
+            v-if="page.resources.selectedWorkspace !== undefined"
+            v-show="!workspaceOffline || offlineSession"
             pane="main"
             :node-offline="offlineSession"
             :controller="page.mainPaneController"
@@ -998,7 +996,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :open-browser-link="routeBrowserLink"
             :aside-ready="page.aside.asideState?.active !== undefined"
             :aside-controls="asideSurfaceId"
-            :aside-expanded="asideVisible"
+            :aside-expanded="asideDisplayed"
             :aside-disabled="!page.layout.mobileViewport && asideWidth === undefined"
             :current-history-search-ready="page.search.currentSessionFindAvailable"
             :collaboration-enabled="collaborationEnabled"
@@ -1016,6 +1014,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             </template>
           </WorkspaceSessionPane>
           <WorkspaceFileWorkbench
+            v-if="page.resources.selectedWorkspace !== undefined"
             :quote-target-for="page.files.quoteTargetFor"
             :key="`${page.selection.workspaceTarget?.nodeId}:${page.selection.workspaceTarget?.workspaceId}`"
             :ref="(instance) => (page.files.workspaceFileWorkbench = instance as never)"
@@ -1042,15 +1041,16 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             "
           >
             <div
-              v-if="page.aside.asideState"
-              v-show="asideVisible"
+              v-if="page.resources.selectedWorkspace !== undefined && page.aside.asideState"
+              v-show="asideDisplayed"
+              :inert="!asideInteractive"
               :id="asideSurfaceId"
               class="workspace-aside"
               tabindex="-1"
-              :aria-hidden="!asideVisible"
+              :aria-hidden="!asideDisplayed"
             >
               <WorkbenchAside
-                :inert="!asideVisible"
+                :inert="!asideInteractive"
                 :session-location="page.aside.asideSessionLocation"
                 :workspace="page.selection.workspaceTarget!"
                 :state="page.aside.asideState"
@@ -1084,11 +1084,17 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                 @close-surface="page.layout.closeMobileWorkspaceSurface"
               >
                 <template #tool="{ tool, visible }">
+                  <p
+                    v-if="tool === 'node-browser' && visible && workspaceOffline"
+                    class="workspace-tool-unavailable"
+                  >
+                    {{ translate('browser.disconnected') }}
+                  </p>
                   <WorkspaceNodeBrowser
                     v-if="
                       tool === 'node-browser' &&
                       visible &&
-                      asideVisible &&
+                      asideInteractive &&
                       browserCapability &&
                       page.selection.workspaceTarget
                     "
@@ -1130,6 +1136,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :ref="(instance) => page.files.setWorkspaceFilesPanel(instance as never)"
                     :service="page.files.workspaceFiles"
                     :visible="filesVisible"
+                    :disabled="workspaceOffline"
                     :watch-status="page.application.workspaceWatchTopicStatus.files"
                     :workspace-path="page.resources.selectedWorkspace?.path"
                     :local-file-manager-enabled="page.resources.workspaceLocalFileManagerAvailable"
@@ -1177,6 +1184,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                   />
                   <p
                     v-if="
+                      !workspaceOffline &&
                       ((activeTool(tool) === 'files' && !page.files.filesReady) ||
                         (activeTool(tool) === 'search' &&
                           page.search.activeSegment === 'files' &&
@@ -1208,6 +1216,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                   >
                     <p
                       v-if="
+                        !workspaceOffline &&
                         !page.files.filesReady &&
                         (workspaceCapabilitiesLoading || workspaceFilesRestriction !== undefined)
                       "
@@ -1224,7 +1233,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                           : workspaceFilesRestriction
                       }}
                     </p>
-                    <template v-else-if="page.files.filesReady">
+                    <template v-else-if="workspaceOffline || page.files.filesReady">
                       <WorkspaceGitChanges
                         v-if="activeTool(tool) === 'changes'"
                         :service="page.files.workspaceGit"
@@ -1246,6 +1255,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                 <template #session>
                   <WorkspaceSessionPane
                     pane="aside"
+                    :node-offline="workspaceOffline"
                     :controller="page.aside.asidePaneController"
                     :navigate-session="navigateSession"
                     :open-browser-link="routeBrowserLink"
@@ -1277,10 +1287,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           v-show="
             terminalVisible &&
             tab.id === page.selection.activeWorkspaceTabId &&
-            page.terminal.terminalReady
+            (workspaceOffline || page.terminal.terminalReady)
           "
           tabindex="-1"
-          :inert="!terminalVisible"
+          :inert="workspaceOffline || !terminalVisible"
           class="terminal-dock"
         >
           <TerminalDock
@@ -1578,6 +1588,8 @@ onBeforeUnmount(mobileToolsFocus.dispose);
 
 .workspace-offline-placeholder {
   display: grid;
+  min-width: 0;
+  background: var(--mar-conversation-canvas);
   min-height: 0;
   flex: 1 1 auto;
   place-items: center;
@@ -1617,42 +1629,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
 
 .workspace-columns {
   grid-template-columns: var(--mar-session-sidebar-width) minmax(0, 1fr) var(--aside-width, 0px);
-}
-
-.offline-list-track {
-  display: none;
-}
-
-@media (min-width: 768px) {
-  .offline-columns > .offline-list-track {
-    display: block;
-  }
-  .offline-columns {
-    background: var(--mar-bg-chrome);
-  }
-  .offline-columns > .conversation-sidebar {
-    /* Keep the list measurable for Aside sizing while its contents are unavailable. */
-    visibility: hidden;
-  }
-  .workspace-offline-placeholder.offline-columns {
-    padding: 0;
-    place-items: stretch;
-  }
-  .offline-columns > .workspace-offline-message {
-    max-width: none;
-    place-content: center;
-    padding: 2rem 1.5rem;
-    background: var(--mar-conversation-canvas);
-  }
-  .offline-columns > .conversation-panel,
-  .offline-columns > .workspace-offline-message {
-    box-shadow: 0 0 0 1px var(--mar-workbench-divider);
-  }
-  .offline-columns::after {
-    content: '';
-    grid-area: 1 / 3;
-    background: var(--mar-bg-panel);
-  }
 }
 
 .workspace-grid {
