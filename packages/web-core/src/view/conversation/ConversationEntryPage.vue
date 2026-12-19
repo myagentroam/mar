@@ -174,6 +174,10 @@ onBeforeUnmount(() => {
     gap: 0;
   }
 
+  .conversation-create-heading {
+    padding-inline: 4px;
+  }
+
   .conversation-create-heading p {
     line-height: 1.35;
   }

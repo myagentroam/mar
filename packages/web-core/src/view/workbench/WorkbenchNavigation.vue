@@ -820,17 +820,6 @@ function runBlankMenuCommand(command: string): void {
 }
 
 @media (min-width: 768px) {
-  .activity-rail nav {
-    align-self: flex-start;
-    width: calc(100% + 20px);
-    padding-right: 20px;
-    pointer-events: none;
-  }
-
-  .activity-rail nav > * {
-    pointer-events: auto;
-  }
-
   .activity-rail nav > .activity-rail-divider {
     inline-size: 1.75rem;
     margin-block-end: 3px;

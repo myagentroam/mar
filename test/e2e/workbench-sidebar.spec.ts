@@ -353,7 +353,7 @@ for (const layout of ['desktop', 'mobile']) {
 }
 
 for (const theme of ['daylight', 'dark']) {
-  test(`Desktop diagnostics shares the rail button geometry and hover in ${theme}`, async ({
+  test(`Desktop diagnostics shares rail geometry and uses action hover in ${theme}`, async ({
     page
   }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -398,7 +398,9 @@ for (const theme of ['daylight', 'dark']) {
         'position: absolute; background: var(--mar-fill-row-hover); color: var(--mar-text-primary)';
       element.append(probe);
       const style = getComputedStyle(probe);
-      const colors = { background: style.backgroundColor, color: style.color };
+      const colors = { background: style.backgroundColor, color: style.color, action: '' };
+      probe.style.backgroundColor = 'var(--mar-ui-action-hover-overlay)';
+      colors.action = style.backgroundColor;
       probe.remove();
       return colors;
     });
@@ -406,7 +408,7 @@ for (const theme of ['daylight', 'dark']) {
     await expect(settings).toHaveCSS('background-color', hover.background);
     await expect(settings).toHaveCSS('color', hover.color);
     await diagnostics.hover();
-    await expect(diagnostics).toHaveCSS('background-color', hover.background);
+    await expect(diagnostics).toHaveCSS('background-color', hover.action);
     await expect(diagnostics).toHaveCSS('color', hover.color);
     await diagnostics.click();
     await expect(page.locator('.web-performance-panel')).toBeVisible();
@@ -992,7 +994,13 @@ for (const theme of ['daylight', 'dark']) {
     const inset = async (label: ReturnType<typeof page.locator>) =>
       (await label.boundingBox())!.x - (await files.locator('.file-row').first().boundingBox())!.x;
     expect(await inset(longName)).toBeLessThanOrEqual(58);
-    expect(await longName.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const nameBox = await longName.evaluate((el) => ({
+      text: el.scrollWidth,
+      available: el.clientWidth,
+      row: el.closest('.file-row')!.clientWidth,
+      font: getComputedStyle(el).fontSize
+    }));
+    expect(nameBox.text, JSON.stringify(nameBox)).toBeLessThanOrEqual(nameBox.available);
     await files.screenshot({
       path: testInfo.outputPath('related-files-' + theme + '.png'),
       animations: 'disabled'

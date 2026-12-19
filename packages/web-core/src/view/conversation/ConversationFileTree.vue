@@ -127,6 +127,7 @@ function deleteLabel(node: ConversationFileTreeNode): string {
   color: var(--mar-text-primary);
   padding: 2px 4px;
   text-align: left;
+  font-size: var(--mar-font-size-body);
   font-weight: 400;
   cursor: pointer;
 }
@@ -177,7 +178,7 @@ function deleteLabel(node: ConversationFileTreeNode): string {
   box-sizing: border-box;
   grid-template-columns: minmax(0, 1fr) 30px;
   align-items: center;
-  border-radius: 6px;
+  border-radius: var(--mar-radius-selection);
 }
 
 .file-row:has(.file-open):hover {

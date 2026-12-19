@@ -2127,7 +2127,15 @@ for (const prune of [false, true]) {
     const latest = page.locator('.conversation-timeline-scroll .conversation-latest');
     await expect(region.getByText('Reading line 109.', { exact: true })).toBeInViewport();
     await region.hover();
+    // Capture the reading anchor after the wheel gesture, not mid-scroll on WebKit.
+    const wheel = await region.evaluateHandle((el) => ({
+      finished: new Promise<void>((resolve) =>
+        el.addEventListener('scrollend', () => resolve(), { once: true })
+      )
+    }));
     await page.mouse.wheel(0, -1000);
+    await wheel.evaluate((state) => state.finished);
+    await wheel.dispose();
     await expect(latest).toBeVisible();
     // The pruning notice adds height above the viewport. Track the text being read.
     await expect
