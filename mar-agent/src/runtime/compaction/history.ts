@@ -4,6 +4,7 @@ import type { CompactHistoryMessage, SessionRecord } from '../../session/record-
 import type { PreparedCompact } from '../../session/prepared-compact.js';
 import { countModelTokens, truncateModelText } from '../token-budget.js';
 import { compactionPrompt } from '../../prompts/compact.js';
+import { checkpointDialogue, renderRecentDialogue } from './recent-dialogue.js';
 
 export const DEFAULT_COMPACTION_FOCUS =
   'Keep what is needed to continue reasoning without the full conversation.';
@@ -118,8 +119,12 @@ export function buildCompactionInput(
     .content;
 }
 
-export function compactSummaryMessage(summary: string): ModelMessage {
-  return { role: 'user', content: continuationMessage(summary), contextKind: 'summary' };
+export function compactSummaryMessage(summary: string, record?: SessionRecord): ModelMessage {
+  return {
+    role: 'user',
+    content: renderRecentDialogue(checkpointDialogue(record)) + continuationMessage(summary),
+    contextKind: 'summary'
+  };
 }
 
 /** Keep a stage note distinct from the primary handoff even in flattened text evidence. */

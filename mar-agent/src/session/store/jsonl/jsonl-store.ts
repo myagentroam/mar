@@ -2394,6 +2394,7 @@ export class JsonlSessionStore implements SessionStore {
           type: 'compact.completed',
           payload: {
             summary: input.summary,
+            ...(input.recentDialogue?.length ? { recentDialogue: input.recentDialogue } : {}),
             ...(input.compactionId === undefined ? {} : { compactionId: input.compactionId }),
             ...(input.preparedCompactId === undefined
               ? {}

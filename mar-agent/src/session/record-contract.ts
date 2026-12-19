@@ -11,6 +11,12 @@ export interface SessionRecord {
   payload: unknown;
 }
 
+export interface CompactDialogueRow {
+  executionId?: string;
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface CompactUserInput {
   content: string;
   metadata?: ModelInputMetadata;

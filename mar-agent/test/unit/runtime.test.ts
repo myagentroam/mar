@@ -2010,10 +2010,12 @@ describe('agent runtime', () => {
     const firstToolStarted = events.find(
       (event) => event.type === 'tool.started' && event.toolName === 'read'
     );
-    expect(measurements).toHaveLength(2);
+    expect(measurements).toHaveLength(3);
     expect(measurements[0]).not.toHaveProperty('tokensPerSecond');
     expect(measurements[0]?.sequence).toBeLessThan(firstToolStarted?.sequence ?? Infinity);
     expect(measurements[1]).not.toHaveProperty('tokensPerSecond');
+    expect(measurements[2]).toMatchObject({ outputTokens: 8, tokensPerSecond: 8 });
+    expect(measurements[2]).not.toHaveProperty('outputDurationMs');
     expect(persisted).not.toContain('"type":"message.delta"');
     await agent.dispose();
   });
@@ -2145,7 +2147,7 @@ describe('agent runtime', () => {
         latencyMs: 120,
         outputTokens: 12,
         outputDurationMs: 1_300,
-        tokensPerSecond: 9.23
+        tokensPerSecond: 8
       });
     } finally {
       nowSpy.mockRestore();
@@ -2192,7 +2194,11 @@ describe('agent runtime', () => {
           code: 'MAR_AGENT_MODEL_OUTPUT_INCOMPLETE'
         })
       );
-      expect(events.some((event) => event.type === 'model.performance')).toBe(false);
+      const metrics = events.filter((event) => event.type === 'model.performance');
+      expect(metrics).toHaveLength(1);
+      expect(metrics[0]).toMatchObject({ outputTokens: 0, tokensPerSecond: 0 });
+      expect(metrics[0]).not.toHaveProperty('latencyMs');
+      expect(metrics[0]).not.toHaveProperty('outputDurationMs');
     } finally {
       await agent.dispose();
     }
@@ -2253,7 +2259,7 @@ describe('agent runtime', () => {
         latencyMs: 100,
         outputTokens: 30,
         outputDurationMs: 1_350,
-        tokensPerSecond: 22.22
+        tokensPerSecond: 20.69
       });
       expect(measurements[1]?.sequence).toBeGreaterThan(deltas[2]?.sequence ?? 0);
     } finally {
@@ -2771,7 +2777,8 @@ describe('agent runtime', () => {
       ({ contextKind }) => contextKind === 'summary'
     )?.content;
     expect(latestSummary?.endsWith('\n\nanswer-5')).toBe(true);
-    expect(latestSummary).not.toContain('after compact');
+    expect(latestSummary).toContain('<user>after compact</user>');
+    expect(latestSummary?.split('## History summary')[1]).not.toContain('after compact');
     expect(lastRequest.messages.map((message) => message.content).join('\n')).not.toContain(
       'Keep task facts'
     );
@@ -2921,7 +2928,7 @@ describe('agent runtime', () => {
             status: 'completed'
           })
         }),
-        { role: 'assistant', content: 'Preparing the document structure.' }
+        { role: 'assistant', content: 'Preparing the document structure.', commentary: true }
       ])
     );
     expect(adapter.requests[1]?.messages.some((message) => message.role === 'tool_call')).toBe(
@@ -4123,7 +4130,9 @@ describe('agent runtime', () => {
     expect(continuedRequest.messages[3]?.content.endsWith('\n\nbounded exploration summary')).toBe(
       true
     );
-    expect(continuedRequest.messages[3]?.content).not.toContain('inspect the large file');
+    const [dialogue, summary] = continuedRequest.messages[3]!.content.split('## History summary');
+    expect(dialogue).toContain('<user>inspect the large file only as far as useful</user>');
+    expect(summary).not.toContain('inspect the large file');
     const compactRequest = adapter.requests.find((request) => request.toolChoice === 'none')!;
     expect(JSON.stringify(compactRequest.messages)).toContain('inspect the large file');
     expect(JSON.stringify(compactRequest.messages)).not.toContain('<mar_environment>');

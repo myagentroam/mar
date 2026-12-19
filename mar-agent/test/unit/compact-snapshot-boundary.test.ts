@@ -37,6 +37,7 @@ function nativeItem(protocol: AgentModelConfiguration['protocol'], index: number
 const archiveCases = [
   ['tool', 'standalone'],
   ['input', 'standalone'],
+  ['image-only', 'standalone'],
   ['tool', 'native']
 ] as const;
 
@@ -127,12 +128,12 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
       let agent = await create();
       const session = await agent.createSession({ workspace, title: 'Retained media' });
       expect((await session.run({ prompt: 'View the image.' }).result()).status).toBe('completed');
-      if (source === 'input')
+      if (source !== 'tool')
         expect(
           (
             await session
               .run({
-                prompt: 'Retained image input.',
+                prompt: source === 'image-only' ? '' : 'Retained image input.',
                 images: [
                   {
                     name: 'fixture.png',
@@ -171,6 +172,16 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
             .retainedModelContext ?? [];
         expect(retained.flatMap((message) => message.images ?? [])).toEqual([]);
         expect(JSON.stringify(checkpoint.payload)).not.toContain('dataBase64');
+        if (source === 'image-only') {
+          const restored = await restoreMessages(store, session.id, state.contextRecords, {
+            includeImages: false
+          });
+          const handoff = restored.messages.find(
+            (message) => message.contextKind === 'summary'
+          )!.content;
+          expect(handoff).toContain('<turn>\n<user />\n<assistant>done</assistant>\n</turn>');
+          expect(handoff).not.toContain(observed.dataBase64);
+        }
         expect(await store.readResource(session.id, observed.resourceId!)).toEqual({
           mimeType: 'image/png',
           dataBase64: observed.dataBase64
@@ -241,6 +252,13 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
               configuration,
               async *start(request): AsyncGenerator<ModelEvent> {
                 const index = requests.push({ ...request, messages: [...request.messages] });
+                if (index === 1 || index === 3)
+                  yield {
+                    type: 'text.completed',
+                    phase: 'commentary',
+                    itemId: `progress-${index}`,
+                    text: 'progress-only'
+                  };
                 if (index <= 4) {
                   yield {
                     type: 'response.item',
@@ -276,7 +294,11 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           );
         const handle =
           trigger === 'manual' ? session.compact() : session.run({ prompt: 'Next phase' });
+        const events = await Array.fromAsync(handle);
         expect((await handle.result()).status).toBe('completed');
+        expect(events.find((event) => event.type === 'context.compacted')).toMatchObject({
+          retainedContext: true
+        });
         expect(generatedInputs).toHaveLength(1);
         expect(generatedInputs[0]).toEqual(expect.arrayContaining(['seed-0', 'seed-3']));
 
@@ -287,6 +309,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           expect((await session.compact().result()).status).toBe('completed');
           expect(generatedInputs).toHaveLength(2);
         }
+        let installedHandoff: string;
         const store = await JsonlSessionStore.open(home);
         try {
           const state = await store.readExecutionState(session.id);
@@ -310,7 +333,17 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           const summary = restored.messages.filter(({ contextKind }) => contextKind === 'summary');
           expect(summary).toHaveLength(1);
           expect(summary[0]!.content.endsWith(`\n\nHANDOFF-${generatedInputs.length}`)).toBe(true);
-          expect(summary[0]!.content).not.toContain('seed-');
+          installedHandoff = summary[0]!.content;
+          const [dialogue, handoff] = installedHandoff.split('## History summary');
+          expect(dialogue).toMatch(/^## Recent dialogue/);
+          expect(handoff).not.toContain('seed-');
+          expect(dialogue!.match(/seed-0/g)).toHaveLength(1);
+          expect(dialogue).toContain('<user>seed-0</user>\n<assistant>answer-1</assistant>');
+          expect(dialogue).not.toContain('progress-only');
+          expect(dialogue!.match(/seed-/g)).toHaveLength(trigger === 'automatic' ? 1 : 4);
+          expect(checkpoint.payload).toMatchObject({
+            summary: `HANDOFF-${generatedInputs.length}`
+          });
           expect(restored.messages.some((message) => message.content === 'seed-0')).toBe(false);
           for (const content of ['seed-2', 'seed-3'])
             expect(restored.messages.filter((message) => message.content === content)).toHaveLength(
@@ -329,9 +362,34 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
         expect(
           requests
             .at(-1)!
+            .messages.filter((message) => message.contextKind === 'summary')
+            .map((message) => message.content)
+        ).toEqual([installedHandoff]);
+        expect(
+          requests
+            .at(-1)!
             .messages.filter((message) => message.role === 'provider')
             .map((message) => message.item)
         ).toEqual(keptNative);
+        if (trigger === 'automatic') {
+          // Roll the native suffix into the next checkpoint, including a retained commentary row.
+          expect((await reopened.compact().result()).status).toBe('completed');
+          expect((await reopened.run({ prompt: 'Check handoff' }).result()).status).toBe(
+            'completed'
+          );
+          const next = requests
+            .at(-1)!
+            .messages.find((message) => message.contextKind === 'summary')!.content;
+          expect(next.match(/<turn>/g)).toHaveLength(5);
+          expect(next).not.toContain('seed-0');
+          expect(next).not.toContain('progress-only');
+          expect(next).not.toContain('HANDOFF-1');
+          for (const index of [1, 2, 3]) {
+            expect(next).toContain(
+              `<turn>\n<user>seed-${index}</user>\n<assistant>answer-${index + 1}</assistant>\n</turn>`
+            );
+          }
+        }
       }
     );
   }

@@ -1,3 +1,4 @@
+import { dialogueOrigin } from '../runtime/compaction/recent-dialogue.js';
 import { AgentError } from '../error.js';
 import type { SessionModelMessage } from '../session/model-request.js';
 import type { SessionRecord } from '../session/record-contract.js';
@@ -57,8 +58,12 @@ export async function commitExecutionCompaction(input: {
     }
     const translateTailAnchor = (index: number) =>
       tailAnchors[Math.max(0, Math.min(index - retainedStart, tailAnchors.length - 1))]!;
-    const retainedModelContext = retained.map((message) => {
+    const retainedModelContext = retained.map((message, index) => {
       const source = input.messageSources.get(message);
+      // Rebinding the tail to the new checkpoint must not merge unrelated exchanges.
+      const dialogueExecutionId = dialogueOrigin(message, source);
+      if (dialogueExecutionId && !message.dialogueExecutionId)
+        retained[index] = { ...message, dialogueExecutionId };
       const inputRef = message.metadata?.recordId;
       // An applied input and its contextual rows share a record, but only the input owns its receipt.
       const saved =
@@ -75,10 +80,12 @@ export async function commitExecutionCompaction(input: {
       return saved
         ? {
             ...(saved as { role: 'user'; content: string }),
+            ...(dialogueExecutionId ? { dialogueExecutionId } : {}),
             ...(message.metadata ? { metadata: message.metadata } : {})
           }
         : {
             ...message,
+            ...(dialogueExecutionId ? { dialogueExecutionId } : {}),
             ...(message.mcpDiscovery
               ? { mcpDiscoveryPendingNames: input.pendingDiscoveryNames(message) }
               : {}),

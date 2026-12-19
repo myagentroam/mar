@@ -229,12 +229,16 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       }
     },
     // Must run inside the existing writer/projection commit window.
-    replaceCompactMessages(summary: string, retainedModelContext: readonly ModelMessage[]) {
+    replaceCompactMessages(
+      summary: string,
+      record: SessionRecord,
+      retainedModelContext: readonly ModelMessage[]
+    ) {
       messages.splice(
         0,
         messages.length,
         environmentContextUpdate(ports.environment())!,
-        compactSummaryMessage(summary),
+        compactSummaryMessage(summary, record),
         ...retainedModelContext
       );
       ports.clearAppendedMessages();

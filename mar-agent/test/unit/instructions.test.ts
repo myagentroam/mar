@@ -623,7 +623,7 @@ describe('AGENTS model context', () => {
         sessionId = session.id;
         expect((await session.run({ prompt: 'first' }).result()).status).toBe('completed');
         if (inputMode === 'fallback') {
-          vi.spyOn(adapter, 'start').mockImplementationOnce(async function* (request) {
+          vi.spyOn(adapter, 'start').mockImplementationOnce((request) => {
             adapter.requests.push(request);
             throw new AgentError('context_length_exceeded', 'Fixture context overflow.');
           });
@@ -855,7 +855,8 @@ describe('AGENTS model context', () => {
         expect(userIndex).toBe(-1);
         const summary = resumed.messages[summaryIndex]?.content;
         expect(summary?.endsWith('\n\ndurable ordered summary')).toBe(true);
-        expect(summary).not.toContain('REAL_ORDER_INPUT');
+        expect(summary).toContain('<user>REAL_ORDER_INPUT</user>');
+        expect(summary?.split('## History summary')[1]).not.toContain('REAL_ORDER_INPUT');
       } else expect(resumed.messages[userIndex]?.content).toBe('LATEST_ORDER_INPUT');
       const reopenedAgent = await createMarAgent(
         { ...options, host: new LocalAgentHost({ homeDirectory: home, workspace }) },

@@ -31,8 +31,12 @@ export function restoreCompactTail(value: unknown): ModelMessage | undefined {
   )
     return undefined;
   if ((input.role === 'assistant' || input.role === 'user') && typeof input.content === 'string') {
-    if (input.inputRef !== undefined) return restoreModelContext(input);
+    const origin =
+      typeof input.dialogueExecutionId === 'string'
+        ? { dialogueExecutionId: input.dialogueExecutionId }
+        : {};
     const projected = restoreModelContext(input);
+    if (input.inputRef !== undefined) return projected && { ...projected, ...origin };
     const metadata = parseModelInputMetadata(input.metadata);
     const images = parseModelImages(input.images);
     const contextKind = ['environment', 'contextual', 'summary', 'historical_summary'].includes(
@@ -43,6 +47,8 @@ export function restoreCompactTail(value: unknown): ModelMessage | undefined {
     return {
       role: input.role,
       content: input.content,
+      ...origin,
+      ...(input.role === 'assistant' && input.commentary === true ? { commentary: true } : {}),
       ...(contextKind
         ? { contextKind }
         : input.role === 'user' && !metadata

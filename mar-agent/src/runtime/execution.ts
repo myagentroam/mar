@@ -293,7 +293,11 @@ export class ExecutionLoop<TScope = unknown> {
             const phase = event.phase ?? 'final_answer';
             if (phase === 'final_answer') this.finalAnswer = event.text;
             this.planOutputPrefixes.delete(event.itemId);
-            const message: ModelMessage = { role: 'assistant', content: event.text };
+            const message: ModelMessage = {
+              role: 'assistant',
+              content: event.text,
+              ...(phase === 'commentary' ? { commentary: true } : {})
+            };
             messages.push(message);
             recordedModelOutput ||= event.text.trim().length > 0;
             if (mode !== 'compact') {

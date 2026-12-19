@@ -168,14 +168,18 @@ export async function restoreMessages(
     ) {
       // A live plan answer is one assistant message; its persisted display is split.
       if (record.type === 'plan.completed') lastReprojectedContextRecordId = record.recordId;
-      messages.push({ role: 'assistant', content: payload.text });
+      messages.push({
+        role: 'assistant',
+        content: payload.text,
+        ...(payload.phase === 'commentary' ? { commentary: true } : {})
+      });
     } else if (compactSummary !== undefined) {
       lastReprojectedContextRecordId = undefined;
       environmentState = restoreEnvironmentState({ version: 1, state: payload.environment });
       if (environmentState) messages.push(environmentContextUpdate(environmentState)!);
       const history = replacementHistoryFromCheckpoint(record);
       if (history) messages.push(...compactedHistoryMessages(history));
-      else messages.push(compactSummaryMessage(compactSummary));
+      else messages.push(compactSummaryMessage(compactSummary, record));
       const retained = Array.isArray(payload.retainedModelContext)
         ? payload.retainedModelContext
         : [];

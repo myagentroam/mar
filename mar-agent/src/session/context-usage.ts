@@ -259,7 +259,7 @@ function estimateCompactInput(record: SessionRecord, summary: string): number {
   const replacement = replacementHistoryFromCheckpoint(record);
   let tokens = replacement
     ? replacement.reduce((total, message) => total + countModelTokens(message.content), 0)
-    : countModelTokens(compactSummaryMessage(summary).content);
+    : countModelTokens(compactSummaryMessage(summary, record).content);
   const environment = restoreEnvironmentState({ version: 1, state: payload.environment });
   if (environment) tokens += countModelTokens(environmentContextUpdate(environment)?.content ?? '');
   if (!Array.isArray(payload.retainedModelContext)) return tokens;

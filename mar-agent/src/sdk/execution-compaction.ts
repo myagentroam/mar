@@ -1,5 +1,6 @@
 import { splitContextualPrompt } from '../runtime/context/contextual-blocks.js';
 import { AgentError } from '../error.js';
+import { selectRecentDialogue } from '../runtime/compaction/recent-dialogue.js';
 import { compactSnapshotAnchor } from '../runtime/compaction/retained-context.js';
 import { DEFAULT_COMPACTION_FOCUS } from '../runtime/compaction/history.js';
 import type { SessionModelMessage, SessionModelRequest } from '../session/model-request.js';
@@ -281,6 +282,7 @@ export function createExecutionCompaction(ports: {
     const resources = await ports.retainedResources();
     let committed = false;
     let retained: SessionModelMessage[];
+    let retainedDialogue = false;
     let retainedWorld: ContextualWorldState['entries'] = [];
     let retainedRolloutBoundaries: number[] = [];
     let installedAnchor = anchor;
@@ -316,7 +318,7 @@ export function createExecutionCompaction(ports: {
           ports.recordCommit(recordId);
         },
         replace: (value, record) => {
-          modelContext.replaceCompactMessages(candidate.summary, value);
+          modelContext.replaceCompactMessages(candidate.summary, record, value);
           // The next cut must use the same durable source as a cold restore.
           for (const message of messages) ports.messageSources.set(message, record);
           const retainedStart = messages.length - value.length;
@@ -342,8 +344,14 @@ export function createExecutionCompaction(ports: {
           );
           if (worldTail.entries.length) await ports.ensureCompactTailSource();
           retainedWorld = projectCompactWorldTail(world, worldTail);
+          // A provider overflow retry must free space even if only the handoff remains.
+          const recentDialogue = input.overflowRecovery
+            ? []
+            : selectRecentDialogue(replacedPrefix, ports.messageSources);
+          retainedDialogue = recentDialogue.length > 0;
           return {
             summary: candidate.summary,
+            recentDialogue,
             // Installation and generation can belong to different operations; persist both before emitting progress.
             compactionId,
             ...(saved === undefined ? {} : { preparedCompactId: saved.id }),
@@ -374,7 +382,7 @@ export function createExecutionCompaction(ports: {
       type: 'context.compacted',
       compactionId,
       async: input.async === true || (!manual && saved !== undefined),
-      retainedContext: retained.length > 0 || retainedWorld.length > 0,
+      retainedContext: retainedDialogue || retained.length > 0 || retainedWorld.length > 0,
       ...installedAnchor
     });
     return true;

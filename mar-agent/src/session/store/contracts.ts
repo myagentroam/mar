@@ -77,6 +77,7 @@ export interface SessionRecordInput {
 
 export interface SessionStoreCompactInput {
   summary: string;
+  recentDialogue?: readonly import('../record-contract.js').CompactDialogueRow[];
   compactionId?: string;
   preparedCompactId?: string;
   replacementHistory?: readonly CompactHistoryMessage[];
