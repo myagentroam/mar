@@ -183,13 +183,14 @@ for (const language of [
     const zh = language.locale === 'zh-CN';
     await expect(sync).toHaveCSS('cursor', 'pointer');
     await page.mouse.move(0, 0);
-    await expect(sync).not.toHaveCSS(
+    const syncTag = sync.locator('.mar-ui-tag');
+    await expect(syncTag).not.toHaveCSS(
       'border-color',
-      await sync.evaluate((el) => getComputedStyle(el).color)
+      await syncTag.evaluate((el) => getComputedStyle(el).color)
     );
-    const bg = await sync.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const bg = await syncTag.evaluate((el) => getComputedStyle(el).backgroundColor);
     await sync.hover();
-    await expect(sync).not.toHaveCSS('background-color', bg);
+    await expect(syncTag).not.toHaveCSS('background-color', bg);
     await sync.click();
     const box = page.locator('.mar-message-box:visible');
     await expect(box).toContainText('origin/feature/long-branch-name');
@@ -198,14 +199,14 @@ for (const language of [
     expect(calls).toEqual([]);
     await sync.focus();
     await sync.press('Enter');
-    await expect(
-      box.getByRole('button', { name: zh ? '取消' : 'Cancel', exact: true })
-    ).toBeFocused();
+    await expect(box).toBeFocused();
+    await box.getByRole('button', { name: zh ? '取消' : 'Cancel', exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect(box).toHaveCount(0);
     expect(calls).toHaveLength(0);
     await sync.press('Enter');
-    await box.getByRole('button', { name: zh ? '同步' : 'Sync', exact: true }).click();
+    await expect(box).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(sync).toBeDisabled();
     await expect(sync).toHaveAttribute('aria-busy', 'true');
     await expect.poll(() => calls.length).toBe(1);

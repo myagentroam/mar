@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSSRApp, h, nextTick, ref, shallowReactive, toRaw } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
+import { MarMessageBox } from '../../src/service/message-box-service.js';
 import WorkspaceGitChanges from '../../src/view/workspace/WorkspaceGitChanges.vue?unit-render';
 import { renderComponent, textContent, trigger } from './support/component-renderer.js';
 import type { WorkspaceWatchTopicStatus } from '../../src/service/workspace-watch-service.js';
@@ -51,6 +52,41 @@ function gitServiceFixture() {
     retryChanges: vi.fn()
   };
 }
+
+it.each([
+  [2, 0],
+  [0, 1],
+  [2, 1]
+])('uses a normal sync confirmation for ↑ %i ↓ %i', async (ahead, behind) => {
+  const service = gitServiceFixture();
+  Object.assign(service.repositories.value[0]!, {
+    head: 'a'.repeat(40),
+    tracking: { upstream: 'origin/main', upstreamHead: 'b'.repeat(40), ahead, behind }
+  });
+  const confirm = vi.spyOn(MarMessageBox, 'confirm').mockRejectedValue('cancel');
+  const syncRepository = vi.fn();
+  const view = renderComponent(WorkspaceGitChanges, {
+    service: {
+      ...service,
+      syncSupported: ref(true),
+      syncingRepository: ref(undefined),
+      syncRepository
+    },
+    target: { nodeId: 'node', workspaceId: 'workspace' }
+  });
+  try {
+    const sync = view.findAll('button').find((node) => node.props.class === 'repository-sync-tag');
+    await trigger(sync!, 'onClick');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(syncRepository).not.toHaveBeenCalled();
+    const options = confirm.mock.calls[0]![2];
+    expect(options?.confirmButtonType ?? 'primary').toBe('primary');
+    expect(options?.type).toBeUndefined();
+  } finally {
+    confirm.mockRestore();
+    view.unmount();
+  }
+});
 
 it('keeps the global refresh in the root repository title row', async () => {
   const service = gitServiceFixture();

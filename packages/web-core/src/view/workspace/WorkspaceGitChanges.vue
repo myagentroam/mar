@@ -280,8 +280,6 @@ async function sync(repository: ChangeRepository): Promise<void> {
       ]),
       translate('gitSync.title'),
       {
-        type: 'warning',
-        confirmButtonType: 'danger',
         confirmButtonText: translate('gitSync.action'),
         cancelButtonText: translate('generated.workspaceInspector.cancel3')
       }
