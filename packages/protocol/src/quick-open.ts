@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { sessionGroupSchema } from './session-group.js';
 
+export const QUICK_OPEN_SCORE = {
+  exact: 1000,
+  prefix: 700,
+  substring: 500,
+  subsequence: 100
+} as const;
 export const QUICK_OPEN_SESSION_LIMIT = 100;
 export const QUICK_OPEN_SESSION_QUERY_LIMIT = 160;
 
@@ -62,10 +68,10 @@ function subsequence(value: string, term: string): boolean {
 }
 
 function termScore(value: string, term: string): number | undefined {
-  if (value === term) return 1_000;
-  if (value.startsWith(term)) return 700;
-  if (value.includes(term)) return 500;
-  return subsequence(value, term) ? 100 : undefined;
+  if (value === term) return QUICK_OPEN_SCORE.exact;
+  if (value.startsWith(term)) return QUICK_OPEN_SCORE.prefix;
+  if (value.includes(term)) return QUICK_OPEN_SCORE.substring;
+  return subsequence(value, term) ? QUICK_OPEN_SCORE.subsequence : undefined;
 }
 
 /** Node ranks before truncating; Web must use the same weights for the combined list. */

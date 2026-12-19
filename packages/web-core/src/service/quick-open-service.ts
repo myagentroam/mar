@@ -1,6 +1,7 @@
 import { reactive, ref, shallowRef } from 'vue';
 import {
   QUICK_OPEN_SESSION_QUERY_LIMIT,
+  QUICK_OPEN_SCORE,
   quickOpenScorer,
   quickOpenSessionResultSchema,
   type ConversationSummary,
@@ -43,6 +44,7 @@ export interface QuickOpenConversationCandidate extends Pick<
   'id' | 'nodeId' | 'title' | 'titleSource'
 > {
   readonly kind: 'CONVERSATION';
+  readonly score?: number;
   readonly key: string;
   readonly project: string | undefined;
   readonly stableIndex: number;
@@ -68,13 +70,22 @@ export function quickOpenScore(values: readonly string[], query: string): number
   return quickOpenScorer(query)(values);
 }
 
+// The directory already confirmed the hit. Only literal phrase matches earn a bonus.
+function directoryHitScore(title: string, query: string): number {
+  if (!query) return 0;
+  const phrase = query.toLowerCase();
+  const text = title.toLowerCase();
+  if (text === phrase) return QUICK_OPEN_SCORE.exact;
+  return text.startsWith(phrase) ? QUICK_OPEN_SCORE.prefix : QUICK_OPEN_SCORE.substring;
+}
+
 function candidateScore(
   candidate: QuickOpenCandidate,
   score: ReturnType<typeof quickOpenScorer>
 ): number | undefined {
   if (candidate.kind === 'WORKSPACE') return score([candidate.workspaceLabel]);
-  if (candidate.kind === 'CONVERSATION') return score([candidate.title]);
-  if (candidate.kind === 'SESSION') return candidate.score ?? score([candidate.title]);
+  if (candidate.kind === 'CONVERSATION' || candidate.kind === 'SESSION')
+    return candidate.score ?? score([candidate.title]);
   return candidate.score ?? score([candidate.name, candidate.path]);
 }
 
@@ -344,8 +355,8 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
   // A bounded directory read never changes sidebar filters, expansion or paging.
   async function searchConversations(value: QueryScope): Promise<void> {
     const params = new URLSearchParams({ limit: '20' });
+    params.set('scope', value.query ? 'quick-open' : 'recent');
     if (value.query) params.set('query', value.query);
-    else params.set('scope', 'recent');
     try {
       const result = await options.http.request<unknown>(`/api/conversations?${params}`, {
         signal: value.controller.signal
@@ -360,13 +371,14 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       const { items, projects, nextCursor } = parsed.data;
       const labels = new Map(projects?.map((project) => [project.id, project.name]));
       conversations.value = items.map(
-        ({ id, nodeId, title, titleSource, projectId }, stableIndex) => ({
+        ({ id, nodeId, title, titleSource, projectId, score }, stableIndex) => ({
           kind: 'CONVERSATION',
           key: `conversation\0${nodeId}\0${id}`,
           id,
           nodeId,
           title,
           titleSource,
+          score: score ?? directoryHitScore(title, value.query),
           project: projectId === null ? undefined : labels.get(projectId),
           stableIndex
         })

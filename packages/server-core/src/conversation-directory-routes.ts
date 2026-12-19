@@ -53,7 +53,11 @@ const query = paging
     scope: z.enum(conversationDirectoryScopes).optional(),
     projectId: id.optional()
   })
-  .refine((q) => q.query === undefined || q.scope === undefined)
+  .refine((q) =>
+    q.scope === 'quick-open'
+      ? q.query !== undefined
+      : q.query === undefined || q.scope === undefined
+  )
   .refine((q) => (q.scope === 'project') === (q.projectId !== undefined));
 const identity = z.object({ nodeId: id, conversationId: id }).strict();
 

@@ -165,12 +165,18 @@ test.describe('Conversation project directory', () => {
   }) => {
     await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
     const first = conversationSummary('one', 'First notes', null, 10);
-    const second = conversationSummary('two', 'Second notes', null, 9);
+    const second = conversationSummary('two', 'Second notes: Café', null, 9);
     await page.route('**/api/conversation-projects?*', (route) =>
       json(route, makeConversationProjectPage([]))
     );
     await page.route('**/api/conversations?*', (route) => {
       const params = new URL(route.request().url()).searchParams;
+      if (params.get('scope') === 'quick-open' && params.get('query') === 'cafe') {
+        return json(route, {
+          ...makeConversationDirectoryPage([]),
+          items: [{ ...second, score: 500 }]
+        });
+      }
       return json(
         route,
         makeConversationDirectoryPage(
@@ -205,8 +211,9 @@ test.describe('Conversation project directory', () => {
     await page.keyboard.press('Control+Shift+O');
     const dialog = page.getByRole('dialog', { name: '快速打开' });
     await dialog.getByRole('button', { name: '对话', exact: true }).click();
-    await dialog.getByRole('textbox').fill('Second');
+    await dialog.getByRole('textbox').fill('cafe');
     await expect(dialog.getByRole('option')).toHaveCount(1);
+    await expect(dialog.getByRole('option')).toContainText(second.title);
     await dialog.getByRole('textbox').press('Enter');
     await expect(dialog).toBeHidden();
     await expect(row).toHaveAttribute('aria-current', 'page');

@@ -7,6 +7,7 @@ import type {
   ConversationDirectoryChange,
   Conversation,
   ConversationDirectoryPage,
+  ConversationDirectoryItem,
   ConversationLocation,
   ConversationProject,
   ConversationProjectPage
@@ -34,7 +35,13 @@ export type {
   ConversationProjectPatch
 } from './conversation-directory-store-common.js';
 
-export const conversationDirectoryScopes = ['project', 'ungrouped', 'latest', 'recent'] as const;
+export const conversationDirectoryScopes = [
+  'project',
+  'ungrouped',
+  'latest',
+  'recent',
+  'quick-open'
+] as const;
 export type ConversationDirectoryScope = (typeof conversationDirectoryScopes)[number];
 
 export interface ConversationDirectoryInput {
@@ -215,6 +222,7 @@ export class ConversationDirectoryService {
   ): Promise<ConversationDirectoryPage> {
     this.validateLimit(input.limit);
     if (
+      (input.scope === 'quick-open' && !input.query) ||
       (input.scope === 'latest' && (input.limit !== 1 || input.cursor !== undefined)) ||
       (input.scope === 'project' && input.projectId === undefined) ||
       (input.scope !== 'project' && input.projectId !== undefined)
@@ -234,7 +242,7 @@ export class ConversationDirectoryService {
       input.scope === 'latest' || input.scope === 'recent' ? 'activity' : input.scope;
     let scanAfter = state?.after;
     let lastReturned: ConversationDirectoryCursorKey | undefined;
-    const items: Conversation[] = [];
+    const items: ConversationDirectoryItem[] = [];
     const authorization = new Map<string, Promise<boolean>>();
     let hasMore = false;
     let exhausted = false;
@@ -584,12 +592,16 @@ function projectCursorKey(project: ConversationProject): ConversationProjectCurs
 }
 
 function directoryCursorKey(
-  item: Conversation,
+  item: ConversationDirectoryItem,
   byActivity: boolean
 ): ConversationDirectoryCursorKey {
   return {
     pinned: item.pinnedAt !== null,
-    sortAt: byActivity ? item.lastActivityAt : (item.pinnedAt ?? item.lastActivityAt),
+    score: item.score,
+    sortAt:
+      byActivity || item.score !== undefined
+        ? item.lastActivityAt
+        : (item.pinnedAt ?? item.lastActivityAt),
     nodeId: item.nodeId,
     conversationId: item.id
   };

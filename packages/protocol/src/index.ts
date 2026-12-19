@@ -55,6 +55,7 @@ export * from './web-push.js';
 export * from './workbench-notification.js';
 export * from './workbench-notes.js';
 export * from './session-group.js';
+import { QUICK_OPEN_SCORE } from './quick-open.js';
 export * from './quick-open.js';
 export * from './model-usage.js';
 export * from './prepared-execution.js';
@@ -3598,9 +3599,20 @@ export const conversationProjectPageSchema = z
   .object({ items: z.array(conversationProjectSchema).max(100), nextCursor })
   .strict();
 export type ConversationProjectPage = z.infer<typeof conversationProjectPageSchema>;
+// Relevance belongs to a directory hit, never to a stored conversation or a Watch update.
+const conversationDirectoryItemSchema = conversationSchema.extend({
+  score: z
+    .union([
+      z.literal(QUICK_OPEN_SCORE.exact),
+      z.literal(QUICK_OPEN_SCORE.prefix),
+      z.literal(QUICK_OPEN_SCORE.substring)
+    ])
+    .optional()
+});
+export type ConversationDirectoryItem = z.infer<typeof conversationDirectoryItemSchema>;
 export const conversationDirectoryPageSchema = z
   .object({
-    items: z.array(conversationSchema).max(100),
+    items: z.array(conversationDirectoryItemSchema).max(100),
     nextCursor,
     projects: z.array(conversationProjectSchema).max(100).optional()
   })

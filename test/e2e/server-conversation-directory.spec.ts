@@ -690,6 +690,80 @@ test('Fork titles are numbered once across retries, nested copies and automatic 
   });
 });
 
+test('Quick Open ranks authorized title hits before paging without changing history order', async () => {
+  await withIsolatedDatabase(async (pool) => {
+    const db = await pool.getConnection();
+    try {
+      await CORE_MYSQL_MIGRATIONS.find((m) => m.version === 56)!.up(db);
+    } finally {
+      db.release();
+    }
+    const directory = new ConversationDirectoryService(
+      pool,
+      async (_user, _node, template) => template !== 'hidden',
+      () => {}
+    );
+    const actor = { userId: 71 };
+    // The exact match predates an entire page of newer hits. Denied hits span an internal scan batch.
+    const rows = [
+      ['literal', '100%!_done', 1, null, 'ok'],
+      ['exact', 'CAFE', 1, null, 'ok'],
+      ['prefix', 'Cafe project', 2, null, 'ok'],
+      ['accent', 'Café', 50, null, 'ok'],
+      ...Array.from({ length: 30 }, (_, i) => [
+        'part-' + i,
+        'my cafe ' + i,
+        10 + i,
+        i === 0 ? 100 : null,
+        'ok'
+      ]),
+      ...Array.from({ length: 101 }, (_, i) => ['hidden-' + i, 'cafe', 60 + i, null, 'hidden'])
+    ];
+    await pool.query(
+      'INSERT INTO conversation_directory (user_id,node_id,conversation_id,title,last_activity_at,pinned_at,template_id,template_name,title_source,created_at,updated_at,source_version,directory_version) VALUES ?',
+      [rows.map((row) => [71, 'node', ...row, 'Assistant', 'CUSTOM', 1, 1, 1, 1])]
+    );
+    const request = { query: 'cafe', limit: 20 };
+    const history = await directory.list(actor, request);
+    expect(history.items[0]?.id).toBe('part-0');
+    expect(history.items[0]).not.toHaveProperty('score');
+    const quick = { ...request, scope: 'quick-open' as const };
+    for (const query of ['%', '_', '!', '%!_']) {
+      const literal = await directory.list(actor, { ...quick, query });
+      expect(literal.items.map((item) => item.id)).toEqual(['literal']);
+    }
+    const upper = await directory.list(actor, { ...quick, query: 'CAFE', limit: 1 });
+    expect(upper.items[0]).toMatchObject({ id: 'exact', score: 1000 });
+    const next = await directory.list(actor, {
+      ...quick,
+      query: 'CAFE',
+      limit: 1,
+      cursor: upper.nextCursor!
+    });
+    expect(next.items[0]).toMatchObject({ id: 'prefix', score: 700 });
+    const first = await directory.list(actor, quick);
+    expect(first.items.slice(0, 4).map((item) => [item.id, item.score])).toEqual([
+      ['exact', 1000],
+      ['prefix', 700],
+      ['accent', 500],
+      ['part-29', 500]
+    ]);
+    expect(first.items).toHaveLength(20);
+    expect(first.nextCursor).not.toBeNull();
+    await expect(directory.list(actor, { ...request, cursor: first.nextCursor! })).rejects.toThrow(
+      'CONVERSATION_INPUT_INVALID'
+    );
+    const rest = await directory.list(actor, { ...quick, cursor: first.nextCursor! });
+    expect(rest.nextCursor).toBeNull();
+    expect([...first.items, ...rest.items].map((item) => item.id)).toEqual([
+      'exact',
+      'prefix',
+      'accent',
+      ...Array.from({ length: 30 }, (_, i) => 'part-' + (29 - i))
+    ]);
+  });
+});
+
 test('Pin moves persist across pages, respect scope and access, and break timestamp ties', async () => {
   await withIsolatedDatabase(async (pool) => {
     const db = await pool.getConnection();

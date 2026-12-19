@@ -18,11 +18,12 @@ export type ConversationDirectoryPatch = Omit<ConversationMetadataUpdateInput, '
 
 export interface ConversationDirectoryFilter {
   readonly query?: string | undefined;
-  readonly scope?: 'project' | 'ungrouped' | 'activity' | undefined;
+  readonly scope?: 'project' | 'ungrouped' | 'activity' | 'quick-open' | undefined;
   readonly projectId?: string | undefined;
 }
 
 export interface ConversationDirectoryCursorKey {
+  readonly score?: number | undefined;
   readonly pinned: boolean;
   readonly sortAt: number;
   readonly nodeId: string;

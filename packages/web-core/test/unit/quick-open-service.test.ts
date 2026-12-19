@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createQuickOpenQueryService,
+  sortQuickOpenCandidates,
   type QuickOpenTab
 } from '../../src/service/quick-open-service.js';
 import type { ScopedHttpService } from '../../src/service/scoped-http-service.js';
@@ -189,6 +190,82 @@ describe('Quick Open progressive queries', () => {
     expect(request.mock.calls[0]![0]).toContain('/files/search');
     expect(service.sessionStatus).toMatchObject({ phase: 'READY', truncated: true });
     expect(service.fileStatus.phase).toBe('READY');
+  });
+
+  it.each([{ score: 500 }, {}])(
+    'retains accent-equivalent directory hits with score metadata %j',
+    async (metadata) => {
+      const { service, request, setQuery } = fixture('ALL', 30000, false);
+      request.mockResolvedValueOnce({ ...page, items: [{ ...chat, title: 'Café', ...metadata }] });
+      setQuery('cafe');
+      await vi.advanceTimersByTimeAsync(120);
+      expect(service.conversations.value[0]?.score).toBe(500);
+      expect(
+        sortQuickOpenCandidates(
+          [
+            ...service.conversations.value,
+            {
+              kind: 'SESSION',
+              key: 'prefix',
+              title: 'cafe project',
+              runner: 'codex',
+              sessionId: 's',
+              stableIndex: 0
+            },
+            {
+              kind: 'SESSION',
+              key: 'fuzzy',
+              title: 'ca fe',
+              runner: 'codex',
+              sessionId: 'f',
+              stableIndex: 1
+            }
+          ],
+          'cafe'
+        ).map((c) => c.kind)
+      ).toEqual(['SESSION', 'CONVERSATION', 'SESSION']);
+      expect(request.mock.calls[0]?.[0]).toContain('scope=quick-open');
+    }
+  );
+
+  it.each([
+    ['cafe', 'Café notes', 500],
+    ['cafe project', 'my cafe project', 500],
+    ['cafe project', 'Cafe project notes', 700],
+    ['cafe project', 'Cafe project', 1000],
+    ['', 'Recent', 0]
+  ] as const)(
+    'scores unscored directory hits for %s against %s as one phrase',
+    async (query, title, expected) => {
+      const { service, request, setQuery } = fixture('CONVERSATION');
+      request.mockResolvedValueOnce({ ...page, items: [{ ...chat, title }] });
+      setQuery(query);
+      await vi.advanceTimersByTimeAsync(120);
+      expect(service.conversations.value[0]?.score).toBe(expected);
+    }
+  );
+
+  it('uses the supplied score for a whole phrase instead of summing its terms', async () => {
+    const { service, request, setQuery } = fixture('CONVERSATION');
+    request.mockResolvedValueOnce({
+      ...page,
+      items: [{ ...chat, title: 'my cafe project', score: 500 }]
+    });
+    setQuery('cafe project');
+    await vi.advanceTimersByTimeAsync(120);
+    const file = {
+      kind: 'FILE',
+      key: 'file',
+      nodeId: 'node',
+      workspaceId: 'workspace',
+      path: 'cafe project.txt',
+      name: 'cafe project.txt',
+      stableIndex: 0,
+      score: 700
+    } as const;
+    expect(sortQuickOpenCandidates([...service.conversations.value, file], 'cafe project')[0]).toBe(
+      file
+    );
   });
 
   it('loads recent authorized conversations without a workspace and replaces them with title hits', async () => {

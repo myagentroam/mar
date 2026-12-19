@@ -1,3 +1,4 @@
+import { QUICK_OPEN_SCORE, type ConversationDirectoryItem } from '@myagentroam/protocol';
 import type { Pool, PoolConnection } from 'mysql2/promise';
 import { withMysqlTransaction } from './mysql-reference-store.js';
 import {
@@ -38,12 +39,47 @@ export class ConversationEntryStore {
     private readonly cleanup?: SourceCleanup
   ) {}
 
+  // MySQL decides membership using the directory collation. Only literal case-insensitive
+  // matches earn the exact/prefix bonus; accent-equivalent hits keep substring relevance.
+  private async rankedTitleBatch(
+    userId: number,
+    query: string,
+    after: ConversationDirectoryCursorKey | undefined,
+    limit: number
+  ): Promise<ConversationDirectoryItem[]> {
+    // INSTR can miss accent-equivalent substrings even under utf8mb4_0900_ai_ci.
+    const pattern = '%' + query.replace(/[!%_]/gu, '!$&') + '%';
+    const [rows] = await this.pool.execute<
+      (DirectoryRow & { score: NonNullable<ConversationDirectoryItem['score']> })[]
+    >(
+      `SELECT ${DIRECTORY_COLUMNS}, CASE
+          WHEN CAST(LOWER(title) AS BINARY) = CAST(LOWER(?) AS BINARY) THEN ${QUICK_OPEN_SCORE.exact}
+          WHEN INSTR(CAST(LOWER(title) AS BINARY), LOWER(?)) = 1 THEN ${QUICK_OPEN_SCORE.prefix}
+          ELSE ${QUICK_OPEN_SCORE.substring} END AS score
+       FROM conversation_directory WHERE user_id=? AND title LIKE ? ESCAPE '!'
+       ${after ? 'HAVING (score,last_activity_at,node_id,conversation_id) < (?,?,?,?)' : ''}
+       ORDER BY score DESC,last_activity_at DESC,node_id DESC,conversation_id DESC LIMIT ?`,
+      [
+        query,
+        query,
+        userId,
+        pattern,
+        // Directory cursors are bound to the same ranked scope and query.
+        ...(after ? [after.score!, after.sortAt, after.nodeId, after.conversationId] : []),
+        String(limit)
+      ]
+    );
+    return rows.map((row) => ({ ...toDirectoryItem(row), score: row.score }));
+  }
+
   async listDirectoryBatch(
     userId: number,
     filter: ConversationDirectoryFilter,
     after: ConversationDirectoryCursorKey | undefined,
     limit: number
-  ): Promise<Conversation[]> {
+  ): Promise<ConversationDirectoryItem[]> {
+    if (filter.scope === 'quick-open')
+      return this.rankedTitleBatch(userId, filter.query!, after, limit);
     const conditions = ['user_id=?'];
     const values: (number | string)[] = [userId];
     if (filter.query !== undefined) {
