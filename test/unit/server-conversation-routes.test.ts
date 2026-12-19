@@ -1148,6 +1148,50 @@ describe('Server conversation routes', () => {
     });
   });
 
+  it.each([
+    ['messages', { clientMessageId: 'message-1', prompt: 'Continue.', attachmentIds: [] }],
+    ['template', { expectedTemplateId: 'template-1', templateId: 'template-2' }]
+  ] as const)(
+    'does not dispatch %s when the owner directory entry is already missing',
+    async (path, payload) => {
+      const fixture = routeFixture();
+      fixture.templates.requireForCreate.mockResolvedValue({
+        template: { ...template, id: 'template-2' },
+        nodeId: 'node-1',
+        workspaceId: 'workspace-target'
+      });
+      const app = Fastify();
+      const directoryBaseline = vi.fn(async () => undefined);
+      registerConversationRoutes({
+        ...fixture,
+        app,
+        directory: { ...directoryFixture(), readItem: async () => null },
+        directoryBaseline,
+        publicOrigin: undefined
+      });
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/nodes/node-1/conversations/conversation-1/' + path,
+        headers,
+        payload
+      });
+      expect(directoryBaseline).toHaveBeenCalledExactlyOnceWith(7, {
+        nodeId: 'node-1',
+        conversationId: 'conversation-1'
+      });
+      const operations = fixture.nodeControl.requestConversationNode.mock.calls.map(
+        (call) => call[1]
+      );
+      expect(operations).toEqual(
+        path === 'messages'
+          ? ['conversation.runtime.get']
+          : ['conversation.runtime.get', 'conversation.runtime.get']
+      );
+      expect(response.statusCode).toBe(404);
+      expect(response.json().error.code).toBe('CONVERSATION_DIRECTORY_NOT_FOUND');
+    }
+  );
+
   it('authorizes the owner snapshot and prepares only the Session-bound Run model catalog for a message', async () => {
     const fixture = routeFixture();
     const prepare = vi.fn(async () => ({ runtimeScopeId: 'run-scope', models: [model] }));

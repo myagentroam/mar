@@ -203,6 +203,17 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
   );
   registerConversationDirectoryRoutes(input);
   const readItem = directory.readItem.bind(directory);
+  // Both HTTP mutations need the directory item to present their result. Don't start
+  // work that would already fail presentation; a stale template is still recoverable.
+  const directoryBaseline: NonNullable<ConversationProcessResources['directoryBaseline']> = async (
+    userId,
+    target
+  ) => {
+    if (!input.directoryBaseline) return undefined;
+    const baseline = await input.directoryBaseline(userId, target);
+    if (!baseline) throw new Error('CONVERSATION_DIRECTORY_NOT_FOUND');
+    return baseline;
+  };
   const prepareTemplateRuntime = async (
     actor: CurrentUserSession,
     nodeId: string,
@@ -426,7 +437,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
       const authorized = await authorizeExistingConversation(input, actor, request.params);
       const [{ template, runtime }, baseline] = await Promise.all([
         prepareTemplateRuntime(actor, request.params.nodeId, data.templateId),
-        input.directoryBaseline?.(actor.userId, request.params)
+        directoryBaseline(actor.userId, request.params)
       ]);
       const preparedExecution = prepareConversationRuntimeResources(runtime, baseline);
       const parsed = conversationRuntimeTemplateSwitchResultSchema.safeParse(
@@ -493,7 +504,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         conversationId: request.params.conversationId
       });
       const context = await prepareConversationMessageContext(
-        input,
+        { ...input, directoryBaseline },
         actor,
         request.params,
         data.modelId
