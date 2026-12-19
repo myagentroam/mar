@@ -10,7 +10,7 @@ const highWater = 512 * 1024;
 
 export type NodeStreamCarrier = {
   readonly adaptive?: boolean;
-  send(bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal): Promise<void>;
+  send(bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal, submitted?: () => void): Promise<void>;
   close(): void;
   onMessage(receive: (bytes: unknown) => void): void;
   onClose(disconnect: () => void): void;
@@ -39,11 +39,15 @@ export function rtcNodeStreamCarrier(channel: RTCDataChannel): NodeStreamCarrier
   channel.addEventListener('error', close, { once: true });
   return {
     adaptive: channel.protocol === NODE_STREAM_RTC_PROTOCOL,
-    async send(bytes, signal) {
+    async send(bytes, signal, submitted) {
       signal?.throwIfAborted();
       if (closed) throw new Error('NODE_STREAM_DISCONNECTED');
       const fits = () => channel.bufferedAmount + bytes.length <= highWater;
-      if (!waiting.size && fits()) return channel.send(bytes);
+      const submit = () => {
+        channel.send(bytes);
+        submitted?.();
+      };
+      if (!waiting.size && fits()) return submit();
       return new Promise<void>((resolve, reject) => {
         const resume = () => {
           if (!closed && !signal?.aborted && !fits()) return false;
@@ -52,7 +56,7 @@ export function rtcNodeStreamCarrier(channel: RTCDataChannel): NodeStreamCarrier
           try {
             signal?.throwIfAborted();
             if (closed) throw new Error('NODE_STREAM_DISCONNECTED');
-            channel.send(bytes);
+            submit();
             resolve();
           } catch (error) {
             reject(error);
@@ -79,9 +83,9 @@ export function bindNodeStreamPath(input: {
   const mux = new NodeStreamMux({
     maxStreams: input.maxStreams,
     adaptive: carrier.adaptive === true,
-    send: async (bytes, signal) => {
+    send: async (bytes, signal, submitted) => {
       try {
-        await carrier.send(bytes, signal);
+        await carrier.send(bytes, signal, submitted);
       } catch (error) {
         if (!signal?.aborted) close();
         throw error;

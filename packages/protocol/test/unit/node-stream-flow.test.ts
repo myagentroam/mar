@@ -146,10 +146,13 @@ describe('Stream consumption feedback', () => {
       other.enable(budget, 'send');
       for (let i = 0; i < 16 && other.available < base + 2 * 1024 * 1024; i++) {
         const flight = other.available;
-        expect(other.charge(flight)).toBe(true);
+        other.reserve(flight);
+        other.submit();
         expect(other.refund(flight)).toBe(true);
       }
-      expect(other.charge(base + 2 * 1024 * 1024)).toBe(true);
+      expect(other.available).toBeGreaterThanOrEqual(base + 2 * 1024 * 1024);
+      other.reserve(base + 2 * 1024 * 1024);
+      other.submit();
     }
     const write = stream.write(new Uint8Array(base + 1));
     await vi.waitFor(() => expect(sent).toBe(base * 2));
@@ -263,6 +266,84 @@ describe('RTC send pressure', () => {
     await expect(opening).rejects.toThrow('NODE_STREAM_CANCELLED');
     await vi.waitFor(() => expect(frames.map((f) => f.type)).toEqual(['OPEN', 'RESET']));
     path.close();
+  });
+
+  it('allows acknowledgements of earlier DATA but not of a still blocked frame', async () => {
+    const { channel, path, attach, frames } = connection();
+    const stream = await attach(1);
+    await stream.write(Uint8Array.of(1));
+    channel.bufferedAmount = 1024 * 1024;
+    const writing = stream.write(Uint8Array.of(2));
+    const ack = () =>
+      channel.dispatchEvent(
+        new MessageEvent('message', {
+          data: encodeNodeStreamFrame({ type: 'WINDOW', streamId: 1, bytes: 1024 })
+        })
+      );
+    ack();
+    expect(stream.failed).toBe(false);
+    ack();
+    channel.bufferedAmount = 0;
+    channel.dispatchEvent(new Event('bufferedamountlow'));
+    await expect(writing).rejects.toThrow('NODE_STREAM_FLOW_INVALID');
+    expect(frames.map((f) => f.type)).toEqual(['OPEN', 'DATA', 'RESET']);
+    expect(path.closed).toBe(false);
+    path.close();
+  });
+
+  it('coalesces slow consumption behind a blocked timer without losing the tail', async () => {
+    vi.useFakeTimers();
+    try {
+      const { channel, frames, path, attach } = connection();
+      const stream = await attach(1);
+      const reader = stream[Symbol.asyncIterator]();
+      channel.bufferedAmount = 1024 * 1024;
+      for (let i = 0; i < 7; i++) {
+        channel.dispatchEvent(
+          new MessageEvent('message', {
+            data: encodeNodeStreamFrame({ type: 'DATA', streamId: 1, bytes: Uint8Array.of(i) })
+          })
+        );
+        await reader.next();
+        await vi.advanceTimersByTimeAsync(12);
+      }
+      channel.bufferedAmount = 0;
+      channel.dispatchEvent(new Event('bufferedamountlow'));
+      await vi.advanceTimersByTimeAsync(12);
+      expect(frames.filter((f) => f.type === 'WINDOW').map((f) => f.bytes)).toEqual([
+        1024,
+        5 * 1024
+      ]);
+      path.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not grant new receive credit until a blocked WINDOW is submitted', async () => {
+    vi.useFakeTimers();
+    try {
+      const { channel, path, attach } = connection();
+      const stream = await attach(1);
+      const reader = stream[Symbol.asyncIterator]();
+      channel.bufferedAmount = 1024 * 1024;
+      const push = () =>
+        channel.dispatchEvent(
+          new MessageEvent('message', {
+            data: encodeNodeStreamFrame({ type: 'DATA', streamId: 1, bytes: new Uint8Array(32768) })
+          })
+        );
+      for (let i = 0; i < 8; i++) push();
+      await reader.next();
+      await reader.next();
+      await vi.advanceTimersByTimeAsync(12);
+      push();
+      expect(stream.failed).toBe(true);
+      expect(path.closed).toBe(false);
+      path.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('finishes reading without sending a blocked WINDOW after peer FIN', async () => {

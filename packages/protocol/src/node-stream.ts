@@ -22,6 +22,7 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
   readonly #sendCredit = new StreamCredit();
   readonly #receiveCredit = new StreamCredit();
   #pending = 0;
+  #flushing: Promise<void> | undefined;
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
   #receivedFin = false;
   #fin?: Promise<void> | 'sent';
@@ -34,7 +35,11 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
 
   constructor(
     readonly id: number,
-    private readonly send: (frame: StreamData, signal?: AbortSignal) => Promise<void>,
+    private readonly send: (
+      frame: StreamData,
+      signal?: AbortSignal,
+      submitted?: () => void
+    ) => Promise<void>,
     private readonly release: (error?: Error) => void
   ) {}
 
@@ -73,7 +78,7 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
           this.#sendCredit.available,
           NODE_STREAM_CHUNK_BYTES
         );
-        this.#sendCredit.charge(nodeStreamCreditCost(size));
+        this.#sendCredit.reserve(nodeStreamCreditCost(size));
         await this.#send({
           type: 'DATA',
           streamId: this.id,
@@ -181,7 +186,8 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
           if (!this.#receivedFin && this.#failure === undefined) {
             this.#pending += nodeStreamCreditCost(chunk.length);
             if (this.#pending >= NODE_STREAM_WINDOW_BYTES / 2) await this.#flush();
-            else this.#flushTimer ??= setTimeout(() => void this.#flush().catch(() => {}), 8);
+            else if (!this.#flushing)
+              this.#flushTimer ??= setTimeout(() => void this.#flush().catch(() => {}), 8);
           }
         } else if (this.#receivedFin) {
           complete = true;
@@ -200,15 +206,36 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
   #flush() {
     clearTimeout(this.#flushTimer);
     this.#flushTimer = undefined;
-    const bytes = this.#pending;
-    this.#pending = 0;
-    this.#receiveCredit.refund(bytes);
-    return this.#send({ type: 'WINDOW', streamId: this.id, bytes });
+    return (this.#flushing ??= this.#drainFeedback());
+  }
+
+  // A timed flush can overlap reads. Keep one WINDOW in the carrier and fold later
+  // consumption into the next one; a queued frame grants no credit to the peer.
+  async #drainFeedback() {
+    try {
+      while (this.#pending && !this.#feedback.signal.aborted) {
+        const bytes = this.#pending;
+        this.#pending = 0;
+        await this.#send({ type: 'WINDOW', streamId: this.id, bytes });
+      }
+    } finally {
+      this.#flushing = undefined;
+    }
   }
 
   async #send(frame: StreamData): Promise<void> {
+    // RTC and in-process carriers can submit before the send promise settles.
+    // Other carriers confirm via the promise. Account exactly once in either case.
+    let submitted = false;
+    const commit = () => {
+      if (submitted || this.#failure) return;
+      submitted = true;
+      if (frame.type === 'DATA') this.#sendCredit.submit();
+      if (frame.type === 'WINDOW' && !this.#receivedFin) this.#receiveCredit.refund(frame.bytes);
+    };
     try {
-      await this.send(frame, frame.type === 'WINDOW' ? this.#feedback.signal : undefined);
+      await this.send(frame, frame.type === 'WINDOW' ? this.#feedback.signal : undefined, commit);
+      commit();
     } catch (error) {
       if (frame.type === 'WINDOW' && this.#receivedFin && error === this.#feedback.signal.reason)
         return;

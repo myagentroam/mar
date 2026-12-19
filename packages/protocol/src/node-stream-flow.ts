@@ -33,6 +33,7 @@ export class StreamBudget {
 /** Tracks charged (not raw) bytes until the peer consumes them. Only excess uses the shared pool. */
 export class StreamCredit {
   #used = 0;
+  #reserved = 0;
   #budget?: StreamBudget;
   #adaptive?: AdaptiveWindow;
 
@@ -59,21 +60,33 @@ export class StreamCredit {
     if (direction === 'send') this.#adaptive = new AdaptiveWindow();
   }
 
+  // A single writer reserves shared capacity before awaiting the carrier. Only
+  // submitted bytes may be acknowledged or start a feedback timing sample.
+  reserve(bytes: number) {
+    this.#reserved = bytes;
+    this.#set(this.#used + bytes);
+  }
+
+  submit() {
+    this.#reserved = 0;
+    this.#adaptive?.sent(this.#used);
+  }
+
   charge(bytes: number) {
     if (bytes > this.available) return false;
     this.#set(this.#used + bytes);
-    this.#adaptive?.sent(this.#used);
     return true;
   }
 
   refund(bytes: number) {
-    if (bytes > this.#used) return false;
+    if (bytes > this.#used - this.#reserved) return false;
     this.#set(this.#used - bytes);
-    this.#adaptive?.consumed(bytes, this.#used);
+    this.#adaptive?.consumed(bytes, this.#used - this.#reserved);
     return true;
   }
 
   release() {
+    this.#reserved = 0;
     this.#set(0);
   }
 

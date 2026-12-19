@@ -13,7 +13,8 @@ function pair(
   const fullWindow = Promise.withResolvers<void>();
   const client = new NodeStreamMux({
     maxStreams: 4,
-    async send(bytes) {
+    async send(bytes, _signal, submitted) {
+      submitted?.();
       node.receive(bytes);
       const frame = decodeNodeStreamFrame(bytes);
       if (frame.type === 'DATA' && frame.streamId === 1) {
@@ -25,7 +26,8 @@ function pair(
   const node = new NodeStreamMux({
     maxStreams: 4,
     accept,
-    async send(bytes) {
+    async send(bytes, _signal, submitted) {
+      submitted?.();
       client.receive(bytes);
     }
   });

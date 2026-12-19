@@ -180,15 +180,17 @@ function terminalStreamFixture(
   const service = new TerminalStreamService(manager);
   const client = new NodeStreamMux({
     maxStreams: 4,
-    async send(bytes) {
+    async send(bytes, _signal, submitted) {
+      submitted?.();
       node.receive(bytes);
     }
   });
   const node = new NodeStreamMux({
     maxStreams: 4,
     accept: async ({ grant }) => service.consume(grant),
-    async send(bytes) {
+    async send(bytes, _signal, submitted) {
       await beforeSend?.(bytes);
+      submitted?.();
       client.receive(bytes);
     }
   });

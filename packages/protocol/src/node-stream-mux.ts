@@ -17,7 +17,8 @@ type Entry = {
 };
 
 type Options = {
-  send(bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal): Promise<void>;
+  /** Carriers with synchronous peer delivery must signal submission before reentrant receive. */
+  send(bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal, submitted?: () => void): Promise<void>;
   maxStreams: number;
   adaptive?: boolean;
   /** Authorize only. The returned handler starts after the stream is accepted. */
@@ -115,8 +116,8 @@ export class NodeStreamMux {
       scope,
       stream: new NodeStream(
         id,
-        (frame, signal = scope.signal) => {
-          if (frame.type !== 'RESET') return this.#send(frame, signal);
+        (frame, signal = scope.signal, submitted) => {
+          if (frame.type !== 'RESET') return this.#send(frame, signal, submitted);
           // An aborted OPEN still waiting for RTC capacity never reached the peer.
           // Only reset a submitted stream, or the peer would see an unknown ID.
           return entry.opening ? entry.opening.then(() => this.#send(frame)) : this.#send(frame);
@@ -134,9 +135,9 @@ export class NodeStreamMux {
     return entry;
   }
 
-  async #send(frame: NodeStreamFrame, signal?: AbortSignal): Promise<void> {
+  async #send(frame: NodeStreamFrame, signal?: AbortSignal, submitted?: () => void): Promise<void> {
     if (this.#failure !== undefined) throw this.#failure;
-    await this.options.send(encodeNodeStreamFrame(frame), signal);
+    await this.options.send(encodeNodeStreamFrame(frame), signal, submitted);
   }
 
   async #accept(
