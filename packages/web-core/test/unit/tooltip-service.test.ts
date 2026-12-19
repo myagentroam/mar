@@ -696,6 +696,20 @@ describe('TooltipService', () => {
     expect(service.active.value).toBeUndefined();
   });
 
+  it('shows click-enabled hints immediately but leaves dismissal to hover exit', () => {
+    const { document, service } = createCoordinator();
+    const target = new FakeElement();
+    service.update(target as unknown as Element, { content: 'Details', showOnClick: true });
+    pointerOver(document, target);
+    document.dispatch('pointerdown', { target, pointerType: 'mouse' });
+    document.dispatch('click', { target, detail: 1 });
+    expect(service.active.value?.content).toBe('Details');
+    document.dispatch('pointerout', { target, relatedTarget: null });
+    vi.advanceTimersByTime(tooltipDelays.hide + tooltipDelays.show);
+    expect(service.active.value).toBeUndefined();
+    expect(target.hasAttribute('aria-describedby')).toBe(false);
+  });
+
   it('opens opted-in details on a completed touch tap without requiring focus', () => {
     const { document, service } = createCoordinator();
     const target = new FakeElement();

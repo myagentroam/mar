@@ -193,7 +193,7 @@ function copyUrl(channel: AutomationWebhookChannel) {
             />
           </label>
           <button
-            v-tooltip="{ content: msg('webhookContextHint'), touch: true }"
+            v-tooltip="{ content: msg('webhookContextHint'), touch: true, showOnClick: true }"
             class="mar-icon-button mar-icon-action mar-icon-action--inline"
             type="button"
             :aria-label="msg('webhookContextExample')"

@@ -229,6 +229,15 @@ test('hosted automations keep the conversation fixed while configuring Webhook w
   await dialog.getByRole('tab', { name: 'Webhook' }).click();
   await expect(dialog.getByText('Copy GitHub URL')).toBeVisible();
   await dialog.getByRole('switch', { name: 'Enable Webhook' }).click();
+  const example = dialog.getByRole('button', { name: 'Event context example' });
+  const hint = page.getByRole('tooltip').filter({ hasText: 'pull_request.synchronize' });
+  await example.hover();
+  await expect(hint).toBeVisible();
+  await example.click();
+  await expect(hint).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(hint).toBeHidden();
+  await expect(dialog.getByRole('switch', { name: 'Attach event context' })).not.toBeChecked();
   await dialog.getByRole('switch', { name: 'Attach event context' }).click();
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect

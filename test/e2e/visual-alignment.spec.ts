@@ -1451,6 +1451,33 @@ for (const [placement, width] of [
     }
   });
 
+  test(`Workspace tab selection stays distinct from keyboard focus: ${placement}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ forcedColors: 'active' });
+    await page.goto(`${fixture.url}workspace-tabs.html?layout=boundary&placement=${placement}`);
+    const list = page.getByRole('tablist');
+    const first = list.getByRole('tab', { name: 'Workspace one', exact: true });
+    const second = list.getByRole('tab', { name: 'Workspace two', exact: true });
+    await second.focus();
+    await expect(first).toHaveAttribute('aria-selected', 'true');
+    await expect(second).toHaveAttribute('aria-selected', 'false');
+    await expect(second).toBeFocused();
+    await expect(second).not.toHaveCSS('outline-style', 'none');
+    const active = list.locator('.workspace-tab.active');
+    const forced = await page.evaluate(() => matchMedia('(forced-colors: active)').matches);
+    if (forced) await expect(active).toHaveCSS('outline-style', 'solid');
+    await list.screenshot({ path: test.info().outputPath('focused-neighbor.png') });
+    await second.press('Enter');
+    await expect(second).toHaveAttribute('aria-selected', 'true');
+    await expect(first).toHaveAttribute('aria-selected', 'false');
+    await first.focus();
+    await expect(active).toContainText('Workspace two');
+    if (forced) await expect(active).toHaveCSS('outline-style', 'solid');
+    await list.screenshot({ path: test.info().outputPath('committed-tab.png') });
+  });
+
   test(`Workspace tabs fade only at scrollable edges: ${placement}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`${fixture.url}workspace-tabs.html?layout=boundary&placement=${placement}`);
@@ -1998,7 +2025,24 @@ for (const theme of ['daylight', 'dark']) {
         expect(hintBox.y).toBeGreaterThanOrEqual(0);
         expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(700);
         await page.screenshot({ path: testInfo.outputPath('session-performance-hint.png') });
+        if (width >= 768) {
+          const hint = page.locator('.mar-tooltip:visible');
+          await info.hover();
+          await page.mouse.down();
+          expect(await hint.isVisible()).toBe(true);
+          await page.mouse.up();
+          await info.click();
+          await expect(hint).toContainText('420 ms');
+          await page.mouse.move(0, 0);
+          await expect(hint).toBeHidden();
+          await info.click();
+          await expect(hint).toContainText('42.0');
+          await page.keyboard.press('Escape');
+          await expect(hint).toBeHidden();
+        }
         await page.getByTestId('leave-latest').click();
+        // Pausing follow alone doesn't create any distance from the end.
+        await page.locator('.conversation-scroll').evaluate((element) => (element.scrollTop = 0));
         const latest = page.locator('.conversation-latest');
         await expect(latest).toBeVisible();
         const latestBox = (await latest.boundingBox())!;

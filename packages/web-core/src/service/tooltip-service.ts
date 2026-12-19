@@ -13,6 +13,7 @@ export interface TooltipOptions {
   readonly placement?: TooltipPlacement;
   readonly popperClass?: string;
   readonly touch?: boolean;
+  readonly showOnClick?: boolean;
   readonly overflowOnly?: boolean;
 }
 
@@ -198,19 +199,23 @@ export class TooltipService {
     this.observeTargets();
     this.showTimer = setTimeout(
       () => {
-        const options = this.getOptions(target);
-        if (this.pending !== target || !options || !this.available(target)) {
-          this.close();
-          return;
-        }
-        this.pending = undefined;
-        this.clearActive();
-        this.active.value = { ...options, target };
-        this.describe(target);
-        this.observeTargets();
+        if (this.pending === target) this.show(target);
       },
       this.active.value ? targetSwitchDelay : tooltipDelays.show
     );
+  }
+
+  private show(target: Element): void {
+    const options = this.getOptions(target);
+    if (!options || !this.available(target)) {
+      this.close();
+      return;
+    }
+    this.pending = undefined;
+    this.clearActive();
+    this.active.value = { ...options, target };
+    this.describe(target);
+    this.observeTargets();
   }
 
   private observeTargets(): void {
@@ -275,16 +280,31 @@ export class TooltipService {
   private onPointerDown = (event: PointerEvent): void => {
     this.input = event.pointerType === 'touch' ? 'touch' : 'pointer';
     this.keyboardFocus = false;
+    // An information button has no competing command. Keep its hover hint through the press.
+    if (this.input === 'pointer' && event.button === 0) {
+      const target = this.find(event.target);
+      if (target && this.active.value?.target === target && this.active.value.showOnClick) {
+        this.request(target, 'pointer');
+        return;
+      }
+    }
     this.close();
   };
 
   private onClick = (event: MouseEvent): void => {
     // A touch pointerdown can produce a compatibility click marked as mouse.
-    if (this.input !== 'touch' || event.detail === 0) return;
+    if (event.detail === 0) return;
     const target = this.find(event.target);
     // Only explicit detail entries opt in. Never consume the underlying action or long press.
     const options = target && this.targets.get(target);
-    if (target && typeof options !== 'function' && options?.touch) this.request(target, 'touch');
+    if (!target || !options || typeof options === 'function') return;
+    if (this.input === 'touch') {
+      if (options.touch) this.request(target, 'touch');
+    } else if (options.showOnClick && this.active.value?.target !== target) {
+      this.close();
+      this.pointerWithin = true;
+      this.show(target);
+    }
   };
 
   private onFocusIn = (event: FocusEvent): void => {

@@ -1011,4 +1011,10 @@ function activate(tab: WorkbenchTab): void {
     min-width: 0;
   }
 }
+@media (forced-colors: active) {
+  .workspace-tab.active {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+}
 </style>

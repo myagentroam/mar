@@ -266,7 +266,7 @@ const emptyConversationFixture = {
         h(
           ConversationScroll,
           {
-            emptyPrompt: mode === 'workspace' ? 'workspace' : 'hosted',
+            emptyPrompt: mode === 'workspace' ? 'workspace' : 'conversation',
             hasOlder: false,
             loadingInitial: false,
             initialLoadFailed: false,

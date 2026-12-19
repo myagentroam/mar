@@ -27,7 +27,7 @@ const details = computed(() => {
 
 <template>
   <button
-    v-tooltip="{ content: details, placement: 'top', touch: true }"
+    v-tooltip="{ content: details, placement: 'top', touch: true, showOnClick: true }"
     v-if="details"
     class="session-performance-info mar-icon-button mar-icon-action mar-icon-action--inline"
     type="button"

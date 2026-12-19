@@ -178,7 +178,7 @@ async function openSessionPerformancePage(
   );
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
 
-  const sessions = sessionIds.map((id, index) => ({
+  const sessions = sessionIds.map((id) => ({
     id,
     workspaceId: 'workspace-1',
     runner: 'codex',
@@ -344,8 +344,10 @@ for (const theme of ['dark', 'daylight'] as const) {
     await heading.click();
     await expect(heading).toHaveAttribute('aria-expanded', 'false');
     await info.click();
+    await expect(tooltip).toBeVisible();
     await expect(heading).toHaveAttribute('aria-expanded', 'false');
     await page.mouse.move(5, 5);
+    await expect(tooltip).toBeHidden();
     await info.hover();
     await expect(tooltip).toBeVisible();
     await expect(tooltip).toHaveText(
