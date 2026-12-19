@@ -42,6 +42,7 @@ test('production composition registers management and Node registration routes w
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       enabled: true,
       historyAvailable: true,
+      checks: { server: 'normal', storage: 'normal', hosting: 'disabled' },
       days: 90,
       online: 0,
       nodes: 0
@@ -291,13 +292,18 @@ test('System status restores absolute counts and excludes a restart across midni
     await prepareMysqlDatabase(pool);
     await new MysqlServerDatabase(pool).initialize();
     await pool.query(`INSERT INTO nodes(id,owner_type,owner_user_id,registered_by_user_id,display_name,registered_address,metadata,created_at,updated_at)
- VALUES ('node-status','PERSONAL',1,1,'Builder','127.0.0.1',JSON_OBJECT(),1,1)`);
+ VALUES ('node-status','PERSONAL',1,1,'Builder','127.0.0.1',JSON_OBJECT('conversationHosting',JSON_OBJECT('state','AVAILABLE')),1,1)`);
     const first = status();
     await first.start();
     try {
+      expect((await first.summary(7)).checks?.hosting).toBe('failed');
       first.connected('node-status', true);
+      first.hosting('node-status', { state: 'AVAILABLE', acceptsNewConversations: true });
+      await first.summary(7);
+      clock += minute;
+      expect((await first.summary(7)).availability?.hosting.healthyMs).toBe(minute);
       for (let i = 0; i < 5; i++) first.record('login', 'failure', 'http5xx', 5);
-      clock += 5 * minute;
+      clock += 4 * minute;
       expect((await first.summary(7)).rows.find((row) => row.key === 'login')).toMatchObject({
         failure: 5,
         state: 'failed'
@@ -312,6 +318,20 @@ test('System status restores absolute counts and excludes a restart across midni
     try {
       second.record('login', 'success', undefined, 17);
       const summary = await second.summary(7);
+      expect(summary.availability?.hosting.days.at(-2)).toMatchObject({
+        observedMs: minute,
+        healthyMs: minute,
+        gap: true
+      });
+      expect(summary.availability?.hosting.healthySince).toBeUndefined();
+      expect(summary.coreEvents).toContainEqual(
+        expect.objectContaining({
+          key: 'hosting',
+          peak: 'failed',
+          last: midnight - 10 * minute,
+          interrupted: true
+        })
+      );
       expect(summary.rows.find((row) => row.key === 'login')).toMatchObject({
         success: 1,
         failure: 5,

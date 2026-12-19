@@ -102,7 +102,9 @@ export class AutomationScheduler {
     this.#active = startup;
     try {
       await startup;
+      if (this.#stopSignal.signal.aborted) return;
       this.#ready = true;
+      this.#gauge({ running: 1 });
     } catch (error) {
       this.#startedAt = undefined;
       throw error;
@@ -132,7 +134,7 @@ export class AutomationScheduler {
     this.#timer = undefined;
     this.#wakeAt = 0;
     this.#fullSince = 0;
-    this.#gauge({ wakeAt: 0, scanStartedAt: 0, fullSince: 0, inFlight: 0 });
+    this.#gauge({ running: 0, wakeAt: 0, scanStartedAt: 0, fullSince: 0, inFlight: 0 });
   }
 
   async drain(): Promise<void> {
@@ -221,6 +223,7 @@ export class AutomationScheduler {
     this.options.onError();
     // Store errors and lane saturation are not additional dispatch outcomes.
     this.#gauge({ storeFailures: ++this.#storeFailures });
+    this.#gauge({ retrying: 1 });
   }
 
   async #runDue(): Promise<number | null> {
@@ -289,6 +292,10 @@ export class AutomationScheduler {
     if (signal.aborted || this.#timed.size === MAX_TIMED_NODES) return null;
     if (boundary !== undefined) return this.#now();
     let next = await store.nextWake([...busy]);
+    if (this.#storeRetryAt && now >= this.#storeRetryAt) {
+      this.#storeRetryAt = 0;
+      this.#gauge({ retrying: 0 });
+    }
     for (const { task, claim } of pending) {
       if (busy.has(task.nodeId)) continue;
       const retryAt = this.#deferred.get(claim.id)?.until;

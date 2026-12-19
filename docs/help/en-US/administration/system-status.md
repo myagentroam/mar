@@ -1,17 +1,23 @@
 ---
 title: View System Status
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-19
 ---
 
 # View System Status
 
-The fixed administrator and Enterprise ADMIN can review recent service outcomes under **Admin → System Information → Runtime Status**. Enterprise ORG_ADMIN users can see only the existing basic runtime and Node counts, not deployment-wide history or details. Version and License actions are in the **Version and License** section on the same page.
+The fixed administrator and Enterprise ADMIN can review current health checks and past activity under **Admin → System Information → Runtime Status**. Enterprise ORG_ADMIN users can see only the existing basic runtime and Node counts, not deployment-wide history or details. Version and License actions are in the **Version and License** section on the same page.
+
+## Check current health
+
+Select **Refresh** for a new snapshot. **System healthy · 100% of core checks passed** means all enabled checks for the admin API, database, conversation hosting, memory maintenance, and automation scheduler passed, with no current service issues detected. Disabled checks do not count. If a check is unverified, refresh later. This percentage is not historical uptime and does not guarantee model responses or notification delivery.
+
+An offline work Node is not a system outage. One host accepting new conversations is enough for service availability, but conversations tied to an offline Node may still be affected. If all hosts are offline or unavailable, check their connections and hosting status. If only new conversations are blocked, check storage capacity.
 
 ## Review recent status
 
-1. Open **Admin → System Information → Runtime Status**. The default window is 30 days; you can switch to 7 or 90 days.
-2. Review daily status by service group. All times use the server time zone shown in the heading. Days begin at local midnight, and today includes only elapsed time. A daylight saving transition can make a day 23 or 25 hours long. **Unknown** and observation gaps mean there is not enough recorded data to judge health; they do not mean the service is healthy.
-3. Longer groups keep current issues visible. Select **Show more** to see the other components. Select a row to view result counts, failures, and average duration. Select a day to review that day's outcomes, classified reasons, and available timing data. Recent incidents show when they started, their latest observation, and whether they are ongoing.
+1. The default window is 30 days. You can switch to 7 or 90 days. The first timeline covers the core system, followed by one for each of the five core services. Select a day to see its worst status, observed time, and availability. On small screens, browse 30 days at a time.
+2. **Healthy for** measures the uninterrupted healthy period, even if it began before the selected window. A fault, a monitoring interruption, or a server restart resets it. **Availability** counts only time with a known status. The system must have all enabled core services healthy at once. Request counts and the number of green days do not determine this percentage. The server cannot verify its own downtime or external reachability. Missing time counts as neither healthy nor failed. **Observation interrupted** does not mean resolved.
+3. Check **Recent core service incidents** for start times and durations. Dates follow the displayed server time zone. Today includes only elapsed time. Expand **Activity statistics** and select a row for counts, failures, timing, and classifications. Use **Previous day** or **Next day** to change dates. Select **Show more** in longer groups. Current issues remain visible when collapsed.
 4. Expand the Node row to view paginated Nodes and their daily online history. Each page contains at most 20 Nodes; online time is measured only within the portion of the day that could be observed.
 
 If the server changes time zones, daily totals from the previous zone are not converted to the new one. Check the displayed time zone before comparing events with logs.

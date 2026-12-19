@@ -62,7 +62,36 @@ export interface StatusRow extends StatusTotals {
   gaps: boolean[];
   issue?: string;
 }
+export const statusChecks = ['server', 'storage', 'hosting', 'memory', 'automation'] as const;
+export type StatusCheck = (typeof statusChecks)[number];
+export type AvailabilityKey = StatusCheck | 'overall';
+export interface AvailabilityDay {
+  state: Health;
+  healthyMs: number;
+  observedMs: number;
+  gap: boolean;
+}
+export interface AvailabilitySeries {
+  healthySince?: number;
+  healthyMs: number;
+  observedMs: number;
+  days: AvailabilityDay[];
+}
+export interface AvailabilityEvent {
+  key: StatusCheck;
+  start: number;
+  last: number;
+  peak: Health;
+  end?: number;
+  interrupted?: boolean;
+}
+export type AvailabilityReport = Record<AvailabilityKey, AvailabilitySeries>;
 export interface StatusSummary {
+  /** Direct evidence at asOf, independent of traffic and the selected history range. */
+  checks?: Record<StatusCheck, Health>;
+  availability?: AvailabilityReport;
+  coreEvents?: AvailabilityEvent[];
+  hosting?: { total: number; online: number; available: number; accepting: number };
   asOf: number;
   startDay: string;
   timeZone: string;

@@ -1542,6 +1542,7 @@ test('System status reads a window once and loads daily evidence only on activat
   const calls: string[] = [];
   let loginAttempts = 0;
   let holdSummary = false;
+  let scenario = 'quiet';
   const refreshGate = Promise.withResolvers<void>();
   const { statusKeys } = await import('../../packages/protocol/src/system-status.js');
   await page.route('**/api/admin/system-status**', async (route) => {
@@ -1620,11 +1621,51 @@ test('System status reads a window once and loads daily evidence only on activat
       reporting: 1,
       enabled: true,
       historyAvailable: true,
+      availability: Object.fromEntries(
+        ['overall', 'server', 'storage', 'hosting', 'memory', 'automation'].map((key) => [
+          key,
+          {
+            healthySince: asOf - 2 * 86400000,
+            observedMs: 300000,
+            healthyMs: 240000,
+            days: dates.map((_, i) => ({
+              state: i === 0 ? 'degraded' : 'normal',
+              observedMs: 300000,
+              healthyMs: i === 0 ? 240000 : 300000,
+              gap: true
+            }))
+          }
+        ])
+      ),
+      coreEvents: [{ key: 'hosting', peak: 'failed', start: asOf - 180000, end: asOf, last: asOf }],
+      checks:
+        scenario === 'missing'
+          ? undefined
+          : {
+              server: 'normal',
+              storage: 'normal',
+              hosting: scenario === 'offline' ? 'failed' : 'normal',
+              memory: 'normal',
+              automation: 'normal'
+            },
+      hosting: {
+        total: 1,
+        online: scenario === 'offline' ? 0 : 1,
+        available: scenario === 'offline' ? 0 : 1,
+        accepting: scenario === 'offline' ? 0 : 1
+      },
       incidents: [],
       rows: statusKeys.map((key, i) => ({
         ...totals,
         key,
-        state: i === 0 ? 'degraded' : key === 'memoryCommit' ? 'failed' : 'normal',
+        state:
+          scenario !== 'issues'
+            ? 'unknown'
+            : i === 0
+              ? 'degraded'
+              : key === 'memoryCommit'
+                ? 'failed'
+                : 'normal',
         states: dates.map((_, j) => (j === i ? 'degraded' : 'normal')),
         gaps: dates.map((day) => day === dates.at(-1))
       }))
@@ -1633,9 +1674,34 @@ test('System status reads a window once and loads daily evidence only on activat
   await page.goto('/console?view=management&management=system');
   const tab = page.getByRole('tab', { name: '运行状态' });
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+  const heading = page.locator('.system-status__conclusion');
+  await expect(heading).toContainText('系统正常 · 核心检查 100% 通过');
+  await expect(page.locator('.system-status__days')).toHaveCount(6);
+  await expect(page.locator('.system-status__header')).toContainText('已连续健康运行 2 天 0 小时');
+  await expect(page.locator('.availability .rate')).toContainText('80.00%');
+  await expect(page.locator('.events')).toContainText('已恢复');
+  await expect(page.locator('.events')).toContainText('3 分钟');
+  const refreshHealth = page.getByRole('button', { name: '刷新', exact: true });
+  scenario = 'offline';
+  await refreshHealth.click();
+  await expect(page.getByText('对话不可用：所有对话节点均已离线。')).toBeVisible();
+  await expect(heading).toHaveText('系统存在异常');
+  scenario = 'missing';
+  await refreshHealth.click();
+  await expect(heading).toHaveText('系统状态待确认');
+  await expect(page.locator('.system-status__header')).not.toContainText('已连续健康运行');
+  scenario = 'issues';
+  await refreshHealth.click();
+  await expect(heading).toHaveText('系统存在异常');
+  await expect(page.locator('.system-status__header')).toContainText(
+    '核心系统已连续健康运行 2 天 0 小时'
+  );
+  expect(calls).toHaveLength(4);
+  await page.getByRole('button', { name: '业务统计' }).click();
+  await expect(page.locator('.system-status__group .system-status__days')).toHaveCount(0);
   const bars = page.locator('.system-status__days').first().getByRole('button');
   await expect(bars).toHaveCount(30);
-  await expect(page.locator('.system-status__header')).toContainText(
+  await expect(page.locator('.system-status__history')).toContainText(
     '每日历史（30 天 · America/New_York）'
   );
   await expect(
@@ -1650,10 +1716,10 @@ test('System status reads a window once and loads daily evidence only on activat
   await expect(hiddenRow).toBeVisible();
   await memory.getByRole('button', { name: '收起', exact: true }).click();
   await expect(hiddenRow).toHaveCount(0);
-  expect(calls).toHaveLength(1);
+  expect(calls).toHaveLength(4);
   await page.getByRole('button', { name: '90 天', exact: true }).click();
   await expect(bars).toHaveCount(90);
-  await expect(page.locator('.system-status__header')).toContainText(
+  await expect(page.locator('.system-status__history')).toContainText(
     '每日历史（90 天 · America/New_York）'
   );
   await expect(page.locator('.system-status__header')).toContainText('23:30');
@@ -1668,8 +1734,15 @@ test('System status reads a window once and loads daily evidence only on activat
   await expect(bars.nth(1)).toBeFocused();
   await bars.nth(1).press('Home');
   await expect(bars.first()).toBeFocused();
-  expect(calls).toHaveLength(2);
+  expect(calls).toHaveLength(5);
   await bars.first().press('Enter');
+  await expect(page.locator('.availability [role=status]')).toContainText('观测缺口');
+  await page.locator('[data-status-row=hosting] button').first().click();
+  await expect(page.locator('.availability [role=status]')).toContainText('对话服务');
+  await bars.first().press('Enter');
+  expect(calls).toHaveLength(5);
+  const api = page.locator('[data-metric=api]');
+  await api.click();
   await expect(page.getByText(/服务器错误响应/).first()).toBeVisible();
   await bars.first().press('ArrowRight');
   await expect(bars.nth(1)).toBeFocused();
@@ -1717,16 +1790,16 @@ test('System status reads a window once and loads daily evidence only on activat
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(bars).toHaveCount(90);
   await expect(bars.nth(35)).toBeFocused();
-  expect(calls).toHaveLength(3);
-  const login = page.locator('.system-status__days').nth(1).getByRole('button').first();
+  expect(calls).toHaveLength(6);
+  const login = page.locator('[data-metric=login]');
   await login.hover();
-  expect(calls).toHaveLength(3);
+  expect(calls).toHaveLength(6);
   await login.click();
   await page.getByRole('button', { name: '重试' }).click();
   await expect(page.getByText(/服务器错误响应/).first()).toBeVisible();
-  await bars.last().click();
+  await api.click();
   await expect(page.getByText(/所选日期.*16/)).toBeVisible();
-  expect(calls).toHaveLength(5);
+  expect(calls).toHaveLength(8);
   await page.locator('.system-status__row--nodes button').click();
   const history = page.getByRole('table', { name: '在线历史' });
   await expect(history).toContainText('Builder');
@@ -1749,14 +1822,17 @@ test('System status reads a window once and loads daily evidence only on activat
   await expect(page.locator('.system-status__days').first().locator('[tabindex="0"]')).toHaveCount(
     1
   );
-  expect(calls).toHaveLength(7);
+  expect(calls).toHaveLength(10);
   await page.setViewportSize({ width: 360, height: 760 });
   await page.getByRole('button', { name: '90 天', exact: true }).click();
   await expect(bars).toHaveCount(30);
+  await bars.first().click();
+  await expect(page.locator('.availability [role=status]')).toBeVisible();
   await bars.first().press('ArrowLeft');
+  await expect(page.locator('.availability [role=status]')).toHaveCount(0);
   await expect(bars.last()).toBeFocused();
   await expect(bars.last()).toHaveAttribute('data-day-index', '59');
-  expect(calls).toHaveLength(8);
+  expect(calls).toHaveLength(11);
   await expect(page.locator('.system-status')).toBeInViewport();
   expect(
     await page.locator('.system-status').evaluate((el) => el.scrollWidth - el.clientWidth)
@@ -1777,15 +1853,15 @@ test('System status reads a window once and loads daily evidence only on activat
   }
   await expect(refresh).toBeEnabled();
   await expect(bars.first()).toHaveAttribute('data-day-index', '60');
-  expect(calls).toHaveLength(9);
-  await bars.last().click();
+  expect(calls).toHaveLength(12);
+  await api.click();
   await expect(page.getByText(/所选日期.*16/)).toBeVisible();
   await expect(page.locator('.system-status__detail .system-status__gauges')).toBeVisible();
   await expect(page.getByText(/所选日期.*降级.*观测缺口/)).toBeVisible();
-  await bars.first().click();
+  await page.getByRole('button', { name: '前一天', exact: true }).click();
   await expect(page.getByText(/所选日期.*降级/)).not.toContainText('观测缺口');
-  expect(calls).toHaveLength(10);
-  const handshake = page.locator('[data-status-row="workbench"] button').last();
+  expect(calls).toHaveLength(13);
+  const handshake = page.locator('[data-metric=workbench]');
   await expect(handshake).not.toHaveAccessibleName(/正常|降级|未知/);
   await handshake.click();
   const evidence = page.locator('.system-status__detail');

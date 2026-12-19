@@ -1,4 +1,8 @@
-import type { StatusKey, SystemStatusDelta } from '@myagentroam/protocol';
+import type {
+  ConversationHostingCapability,
+  StatusKey,
+  SystemStatusDelta
+} from '@myagentroam/protocol';
 export type SystemStatusOutcome = 'success' | 'failure' | 'skip' | 'unknown' | 'partial';
 /** Producers own outcome classification; no user data crosses this boundary. */
 export interface SystemStatusSink {
@@ -10,6 +14,10 @@ export interface SystemStatusSink {
 export interface SystemStatusNodeSink {
   readonly enabled: boolean;
   connected(nodeId: string, online: boolean): void;
+  hosting(
+    nodeId: string,
+    capability: Pick<ConversationHostingCapability, 'state' | 'acceptsNewConversations'> | undefined
+  ): void;
   support(nodeId: string, confirmed: boolean): void;
   delta(value: SystemStatusDelta): void;
 }

@@ -118,3 +118,20 @@ export function evaluateProgress(
     if (overdue('fullSince', 120000)) return { state: 'degraded', issue: 'saturated' };
   }
 }
+
+/** A quiet worker can be ready without producing any business outcomes. */
+export function workerHealth(
+  key: 'memory' | 'automation',
+  g: SystemStatusGauges,
+  now: number
+): Health {
+  const progress = evaluateProgress(key, g, now);
+  if (progress) return progress.state;
+  if (key === 'memory') {
+    if (g.scanFailures) return 'degraded';
+    return g.enabled === 1 && g.configured === 1 && g.tickAt && g.scanAt ? 'normal' : 'unknown';
+  }
+  if (g.running === 0) return 'failed';
+  if (g.retrying) return 'degraded';
+  return g.running === 1 ? 'normal' : 'unknown';
+}

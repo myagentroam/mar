@@ -46,7 +46,13 @@ function fixture(status?: ConstructorParameters<typeof NodeIdentityControl>[2]) 
 
 describe('public Node identity connection lifecycle', () => {
   it('accepts only bounded deltas from the reconciled connection and tracks sequence gaps', async () => {
-    const status = { enabled: true, connected: vi.fn(), support: vi.fn(), delta: vi.fn() };
+    const status = {
+      enabled: true,
+      hosting: vi.fn(),
+      connected: vi.fn(),
+      support: vi.fn(),
+      delta: vi.fn()
+    };
     const { control, attach, store } = fixture(status);
     const cap = {
       platform: 'linux',
@@ -55,6 +61,14 @@ describe('public Node identity connection lifecycle', () => {
       nodeAppVersion: '0.16.69',
       codex: { available: false },
       claudeCode: { available: false },
+      conversationHosting: {
+        state: 'UNAVAILABLE',
+        apiVersion: 1,
+        acceptsNewConversations: false,
+        supportsExistingConversations: false,
+        capacity: 'AVAILABLE',
+        reasonCode: 'NOT_READY'
+      },
       systemStatus: { apiVersion: 1 }
     };
     const metric = { success: 1, failure: 0, skip: 0 };
@@ -74,6 +88,7 @@ describe('public Node identity connection lifecycle', () => {
       expect(status.delta).not.toHaveBeenCalled();
       gate.resolve();
       await vi.waitFor(() => expect(status.support).toHaveBeenCalledWith('node-1', true));
+      expect(status.hosting).toHaveBeenCalledWith('node-1', cap.conversationHosting);
       expect(JSON.parse(socket.send.mock.calls.at(-1)![0])).toMatchObject({
         payload: { systemStatus: { apiVersion: 1 } }
       });
@@ -91,7 +106,13 @@ describe('public Node identity connection lifecycle', () => {
     }
   });
   it('does not restore stale reporting after overlapping refresh, failed coordination or a changed application version', async () => {
-    const status = { enabled: true, connected: vi.fn(), support: vi.fn(), delta: vi.fn() };
+    const status = {
+      enabled: true,
+      hosting: vi.fn(),
+      connected: vi.fn(),
+      support: vi.fn(),
+      delta: vi.fn()
+    };
     const { control, attach, store } = fixture(status);
     const cap = {
       platform: 'linux',

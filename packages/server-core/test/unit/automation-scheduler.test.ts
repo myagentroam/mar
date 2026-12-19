@@ -115,6 +115,10 @@ describe('Server automation scheduler', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(status.record).not.toHaveBeenCalled();
       expect(status.gauge).toHaveBeenCalledWith('automation', { storeFailures: 1 });
+      expect(status.gauge).toHaveBeenCalledWith('automation', { running: 1 });
+      expect(status.gauge).toHaveBeenCalledWith('automation', { retrying: 1 });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(status.gauge).toHaveBeenCalledWith('automation', { retrying: 0 });
       expect(status.gauge).not.toHaveBeenCalledWith(
         'automation',
         expect.objectContaining({ claimDelayMs: expect.any(Number) })

@@ -1,3 +1,6 @@
+import type { CoreDay } from './core-availability.js';
+import type { AvailabilityEvent, StatusCheck } from '@myagentroam/protocol';
+import type { SystemStatusNodeSink } from './system-status-sink.js';
 import {
   RETENTION_DAYS,
   retainedStartDay,
@@ -72,6 +75,7 @@ interface CheckpointRow extends RowDataPacket {
 interface NodeRow extends RowDataPacket {
   id: string;
   display_name: string | null;
+  hosting_state?: string;
 }
 
 const MAX_INCIDENTS = 500;
@@ -123,7 +127,8 @@ function decodeDay(row: DayRow): SystemStatusDaySnapshot {
   };
 }
 
-function decodeIncident(row: IncidentRow): StatusIncident {
+type StoredIncident = Omit<StatusIncident, 'key'> & { key: string };
+function decodeIncident(row: IncidentRow): StoredIncident {
   return {
     key: row.component as StatusKey,
     reason: row.reason,
@@ -136,7 +141,7 @@ function decodeIncident(row: IncidentRow): StatusIncident {
   };
 }
 
-function incidentId(incident: StatusIncident): string {
+function incidentId(incident: StoredIncident): string {
   return `${incident.key}:${incident.reason}:${incident.start}`.slice(0, 191);
 }
 
@@ -148,7 +153,7 @@ function serializeDay(day: SystemStatusDaySnapshot): string {
   return JSON.stringify(day);
 }
 
-function serializeIncident(incident: StatusIncident): string {
+function serializeIncident(incident: StoredIncident): string {
   return JSON.stringify(incident);
 }
 
@@ -189,6 +194,8 @@ export class SystemStatusStore {
   private readonly persistedDays = new Map<string, string>();
   private readonly daySnapshots = new Map<string, SystemStatusDaySnapshot>();
   private readonly persistedIncidents = new Map<string, string>();
+  // Persisted metadata identifies hosts, never their current readiness.
+  private readonly hosts = new Map<string, 'pending' | 'unavailable' | 'existing' | 'ready'>();
   private readonly presence = new Map<string, NodePresenceState>();
   private readonly nodeDays = new Map<string, NodePresenceTotals>();
   private readonly persistedNodeDays = new Map<string, string>();
@@ -207,6 +214,8 @@ export class SystemStatusStore {
   async recover(now: number): Promise<{
     days: SystemStatusDaySnapshot[];
     incidents: StatusIncident[];
+    coreDays: CoreDay[];
+    coreEvents: AvailabilityEvent[];
     checkpoint: number | null;
   }> {
     this.currentTime = now;
@@ -235,7 +244,7 @@ export class SystemStatusStore {
       'SELECT node_id,enabled,online,changed_at,observed_at FROM system_status_nodes'
     );
     const [enabledNodes] = await this.pool.query<NodeRow[]>(
-      'SELECT id FROM nodes WHERE disabled=0'
+      "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.conversationHosting.state')) AS hosting_state FROM nodes WHERE disabled=0"
     );
 
     this.daySnapshots.clear();
@@ -247,6 +256,7 @@ export class SystemStatusStore {
     this.disabledNodes.clear();
     this.deletedNodes.clear();
     for (const row of dayRows) {
+      if (row.component.startsWith('core:')) continue;
       if (row.node_id !== GLOBAL_NODE_ID) {
         const nodeDay: NodePresenceTotals = {
           nodeId: row.node_id,
@@ -266,11 +276,36 @@ export class SystemStatusStore {
       }
     }
     this.persistedIncidents.clear();
-    const incidents = incidentRows.map(decodeIncident);
-    for (const incident of incidents)
+    const incidents: StatusIncident[] = [];
+    const coreEvents: AvailabilityEvent[] = [];
+    for (const row of incidentRows) {
+      const incident = decodeIncident(row);
       this.persistedIncidents.set(incidentId(incident), serializeIncident(incident));
-
+      if (incident.key.startsWith('core:')) {
+        const { start, last, end, interrupted, peak } = incident;
+        coreEvents.push({
+          key: incident.key.slice(5) as StatusCheck,
+          start,
+          last,
+          peak,
+          ...(end !== undefined ? { end } : {}),
+          ...(interrupted ? { interrupted } : {})
+        });
+      } else incidents.push(incident as StatusIncident);
+    }
+    const [coreRows] = await this.pool.query<DayRow[]>(
+      "SELECT component,status_day,state,online_ms,observed_ms FROM system_status_days WHERE component LIKE 'core:%' AND time_zone=? AND status_day BETWEEN ? AND ?",
+      [this.timeZone, retainedStartDay(currentDay), currentDay]
+    );
+    const coreDays = coreRows.map((row) => ({
+      key: row.component.slice(5) as CoreDay['key'],
+      day: row.status_day,
+      state: row.state,
+      healthyMs: asNumber(row.online_ms),
+      observedMs: asNumber(row.observed_ms)
+    }));
     const enabledNodeIds = new Set(enabledNodes.map((node) => node.id));
+    this.hosts.clear();
     this.presence.clear();
     this.persistedPresence.clear();
     for (const row of presenceRows) {
@@ -288,6 +323,8 @@ export class SystemStatusStore {
     // The last successful checkpoint is the end of provable monitoring. Any
     // downtime after it is unknown; enabled nodes begin a new offline interval.
     for (const node of enabledNodes) {
+      if (node.hosting_state === 'AVAILABLE' || node.hosting_state === 'UNAVAILABLE')
+        this.hosts.set(node.id, 'pending');
       const existing = this.presence.get(node.id);
       if (existing && checkpoint !== null && checkpoint > existing.intervalAt)
         this.settle(existing, checkpoint);
@@ -306,6 +343,8 @@ export class SystemStatusStore {
     return {
       days: [...this.daySnapshots.values()],
       incidents,
+      coreDays,
+      coreEvents,
       checkpoint
     };
   }
@@ -314,7 +353,9 @@ export class SystemStatusStore {
   async flush(
     now: number,
     dayInput: SystemStatusDaySnapshot[],
-    incidentInput: StatusIncident[]
+    incidentInput: StatusIncident[],
+    coreDays: CoreDay[] = [],
+    coreEvents: AvailabilityEvent[] = []
   ): Promise<void> {
     this.currentTime = now;
     const today = dayOf(now);
@@ -365,8 +406,15 @@ export class SystemStatusStore {
         ? [day]
         : [];
     });
+    const allEvents: StoredIncident[] = [
+      ...incidentInput,
+      ...coreEvents.map((e) => ({ ...e, key: 'core:' + e.key, count: 1, reason: 'availability' }))
+    ];
+    // Keep ongoing faults even when other components fill the recent-event budget.
+    const open = (e: StoredIncident) => Number(e.end === undefined && !e.interrupted);
+    allEvents.sort((a, b) => open(b) - open(a) || b.start - a.start);
     const incidentMap = new Map(
-      incidentInput.slice(0, MAX_INCIDENTS).map((incident) => [incidentId(incident), incident])
+      allEvents.slice(0, MAX_INCIDENTS).map((incident) => [incidentId(incident), incident])
     );
     const incidentsChanged =
       incidentMap.size !== this.persistedIncidents.size ||
@@ -412,6 +460,22 @@ export class SystemStatusStore {
            unknown=VALUES(unknown),partial=VALUES(partial),timed=VALUES(timed),total_ms=VALUES(total_ms),
            max_ms=VALUES(max_ms),state=VALUES(state),gap=VALUES(gap),reasons=VALUES(reasons),
            last_success=VALUES(last_success),last_failure=VALUES(last_failure)`,
+          values
+        );
+      }
+      for (const batch of batches(coreDays.filter((d) => inWindow(d.day)))) {
+        const values = batch.flatMap((d) => [
+          'core:' + d.key,
+          this.timeZone,
+          d.day,
+          d.state,
+          d.healthyMs,
+          d.observedMs
+        ]);
+        await connection.execute(
+          `INSERT INTO system_status_days(component,time_zone,status_day,state,online_ms,observed_ms,reasons)
+        VALUES ${batch.map(() => '(?,?,?,?,?,?,JSON_OBJECT())').join(',')}
+        ON DUPLICATE KEY UPDATE state=VALUES(state),online_ms=VALUES(online_ms),observed_ms=VALUES(observed_ms)`,
           values
         );
       }
@@ -576,7 +640,7 @@ export class SystemStatusStore {
     const minDay = this.currentTime === null ? startDay : retainedStartDay(dayOf(this.currentTime));
     const boundedStart = startDay < minDay ? minDay : startDay;
     const [rows] = await this.pool.query<DayRow[]>(
-      `SELECT * FROM system_status_days WHERE node_id='' AND time_zone=? AND status_day>=?${key === undefined ? '' : ' AND component=?'} ORDER BY status_day,component LIMIT ?`,
+      `SELECT * FROM system_status_days WHERE node_id='' AND component NOT LIKE 'core:%' AND time_zone=? AND status_day>=?${key === undefined ? '' : ' AND component=?'} ORDER BY status_day,component LIMIT ?`,
       key === undefined
         ? [this.timeZone, boundedStart, 32 * RETENTION_DAYS]
         : [this.timeZone, boundedStart, key, RETENTION_DAYS]
@@ -602,6 +666,7 @@ export class SystemStatusStore {
 
   transition(nodeId: string, online: boolean, atMs: number): void {
     this.currentTime = atMs;
+    if (this.hosts.has(nodeId)) this.hosts.set(nodeId, 'pending');
     const existing = this.presence.get(nodeId);
     if (!existing && !online) return;
     const state = existing ?? {
@@ -708,7 +773,49 @@ export class SystemStatusStore {
     return { online, nodes };
   }
 
+  hosting(nodeId: string, capability: Parameters<SystemStatusNodeSink['hosting']>[1]) {
+    if (!this.presence.get(nodeId)?.online) return;
+    if (!capability) {
+      if (this.hosts.has(nodeId)) this.hosts.set(nodeId, 'pending');
+      return;
+    }
+    if (capability.state === 'DISABLED') this.hosts.delete(nodeId);
+    else
+      this.hosts.set(
+        nodeId,
+        capability.state === 'UNAVAILABLE'
+          ? 'unavailable'
+          : capability.acceptsNewConversations
+            ? 'ready'
+            : 'existing'
+      );
+  }
+  conversationHealth() {
+    let online = 0,
+      available = 0,
+      accepting = 0,
+      pending = 0;
+    for (const [id, mode] of this.hosts) {
+      if (!this.presence.get(id)?.online) continue;
+      online++;
+      if (mode === 'pending') pending++;
+      if (mode === 'ready' || mode === 'existing') available++;
+      if (mode === 'ready') accepting++;
+    }
+    const total = this.hosts.size;
+    const state: Health = !total
+      ? 'disabled'
+      : accepting
+        ? 'normal'
+        : available
+          ? 'partial'
+          : pending
+            ? 'unknown'
+            : 'failed';
+    return { state, counts: { total, online, available, accepting } };
+  }
   remove(nodeId: string): void {
+    this.hosts.delete(nodeId);
     this.presence.delete(nodeId);
     this.dirtyPresence.delete(nodeId);
     this.disabledNodes.delete(nodeId);
@@ -742,6 +849,7 @@ export class SystemStatusStore {
     } else {
       this.presence.delete(nodeId);
       this.dirtyPresence.delete(nodeId);
+      this.hosts.delete(nodeId);
       this.disabledNodes.add(nodeId);
     }
   }

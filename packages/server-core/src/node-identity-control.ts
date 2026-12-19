@@ -279,6 +279,7 @@ export class NodeIdentityControl {
           if (capabilities !== undefined) {
             this.capabilities.set(currentNodeId, capabilities);
             this.freshCapabilities.add(socket);
+            this.status?.hosting(currentNodeId, capabilities.conversationHosting);
             const firstReconciled = !this.reconciledCapabilities.has(socket);
             await this.identityStore.updateNodeHeartbeat(
               currentNodeId,
@@ -360,6 +361,7 @@ export class NodeIdentityControl {
 
     this.send(socket, 'registered', { ...result, ...this.connectionFeatures() }, envelope.id);
     this.status?.connected(result.nodeId, true);
+    this.status?.hosting(result.nodeId, capabilities.conversationHosting);
     this.onNodeConnected(result.nodeId, false);
     return result.nodeId;
   }

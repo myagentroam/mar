@@ -331,6 +331,7 @@ it('keeps the summary usable but does not cache an unavailable detail as empty h
     query.mockRejectedValueOnce(outage).mockRejectedValueOnce(outage);
     const summary = await status.summary(7);
     expect(summary.historyAvailable).toBe(false);
+    expect(summary.checks?.storage).toBe('failed');
     expect(summary.rows.find((row) => row.key === 'api')?.success).toBe(1);
     await expect(status.detail(7, 'api')).rejects.toBe(outage);
     expect((await status.detail(7, 'api')).days.at(-1)?.success).toBe(1);
@@ -488,4 +489,170 @@ it('reads current names in one query limited to the selected node page', async (
   query.mockClear();
   expect((await store.page(1, 3, now)).items).toEqual([]);
   expect(query).not.toHaveBeenCalled();
+});
+
+it('checks live services without traffic and distinguishes idle, missing and stalled workers', async () => {
+  const { pool } = fixture();
+  let now = Date.now();
+  const status = new SystemStatus(pool, () => now);
+  await status.start();
+  try {
+    expect((await status.summary(7)).checks).toMatchObject({
+      hosting: 'disabled',
+      memory: 'unknown',
+      automation: 'unknown'
+    });
+    status.connected('node-1', true);
+    expect((await status.summary(7)).checks?.hosting).toBe('disabled');
+    status.hosting('node-1', { state: 'AVAILABLE', acceptsNewConversations: true });
+    status.gauge('memory', { enabled: 1, configured: 1, tickAt: now, scanAt: now });
+    status.gauge('automation', { running: 1, wakeAt: 0, scanStartedAt: 0 });
+    const snapshot = await status.summary(30);
+    expect(snapshot.checks).toEqual({
+      server: 'normal',
+      storage: 'normal',
+      hosting: 'normal',
+      memory: 'normal',
+      automation: 'normal'
+    });
+    expect(snapshot.rows.every((row) => row.state === 'unknown')).toBe(true);
+    status.gauge('automation', { wakeAt: now });
+    now += 120000;
+    expect((await status.summary(90)).checks).toMatchObject({
+      memory: 'degraded',
+      automation: 'degraded'
+    });
+    status.gauge('memory', { enabled: 0 });
+    status.gauge('automation', { running: 0, wakeAt: 0 });
+    expect((await status.summary(7)).checks).toMatchObject({
+      memory: 'disabled',
+      automation: 'failed'
+    });
+  } finally {
+    await status.close();
+  }
+});
+
+it('counts only conversation hosts and never trusts a previous connection for availability', async () => {
+  const { pool } = fixture();
+  const status = new SystemStatus(pool);
+  await status.start();
+  try {
+    status.connected('personal', true);
+    status.connected('node-1', true);
+    status.hosting('node-1', { state: 'AVAILABLE', acceptsNewConversations: true });
+    status.connected('personal', false);
+    expect((await status.summary(7)).checks?.hosting).toBe('normal');
+    status.connected('personal', true);
+    status.connected('node-1', false);
+    expect(await status.summary(7)).toMatchObject({
+      checks: { hosting: 'failed' },
+      hosting: { total: 1, online: 0, available: 0, accepting: 0 }
+    });
+    status.connected('node-1', true);
+    expect((await status.summary(7)).checks?.hosting).toBe('unknown');
+    status.hosting('node-1', undefined);
+    expect((await status.summary(7)).checks?.hosting).toBe('unknown');
+    status.hosting('node-1', { state: 'UNAVAILABLE', acceptsNewConversations: false });
+    expect((await status.summary(7)).checks?.hosting).toBe('failed');
+    status.hosting('node-1', { state: 'AVAILABLE', acceptsNewConversations: false });
+    expect((await status.summary(7)).checks?.hosting).toBe('partial');
+    status.hosting('node-1', { state: 'DISABLED', acceptsNewConversations: false });
+    expect((await status.summary(7)).checks?.hosting).toBe('disabled');
+  } finally {
+    await status.close();
+  }
+});
+
+it('breaks database continuity on a failed read and observes short host outages between ticks', async () => {
+  const { pool, query } = fixture();
+  let now = Date.now();
+  const status = new SystemStatus(pool, () => now);
+  await status.start();
+  try {
+    status.connected('node-1', true);
+    status.hosting('node-1', { state: 'AVAILABLE', acceptsNewConversations: true });
+    await status.summary(7);
+    now += 10000;
+    status.connected('node-1', false);
+    now += 5000;
+    status.connected('node-1', true);
+    status.hosting('node-1', { state: 'AVAILABLE', acceptsNewConversations: true });
+    query.mockRejectedValueOnce(new Error('read failed'));
+    const failed = await status.summary(7);
+    expect(failed.availability?.storage.healthySince).toBeUndefined();
+    expect(failed.availability?.storage.days.at(-1)?.state).toBe('failed');
+    expect(failed.availability?.overall.days.at(-1)?.state).toBe('failed');
+    now += 10000;
+    const restored = await status.summary(7);
+    expect(restored.availability?.storage.healthySince).toBe(now);
+    expect(restored.availability?.hosting).toMatchObject({ healthyMs: 20000, observedMs: 25000 });
+    expect(restored.coreEvents).toContainEqual(
+      expect.objectContaining({
+        key: 'hosting',
+        start: now - 15000,
+        last: now - 10000,
+        interrupted: true
+      })
+    );
+  } finally {
+    await status.close();
+  }
+});
+
+it('excludes capability negotiation from hosting uptime and outage duration', async () => {
+  const { pool } = fixture();
+  let now = new Date(2026, 11, 19, 12).getTime();
+  const status = new SystemStatus(pool, () => now);
+  await status.start();
+  try {
+    status.connected('node-1', true);
+    status.hosting('node-1', { state: 'AVAILABLE', acceptsNewConversations: true });
+    now += 10000;
+    status.connected('node-1', false);
+    now += 5000;
+    status.connected('node-1', true);
+    now += 30000;
+    status.hosting('node-1', { state: 'AVAILABLE', acceptsNewConversations: true });
+    const summary = await status.summary(7);
+    expect(summary.availability?.hosting).toMatchObject({
+      observedMs: 15000,
+      healthyMs: 10000,
+      healthySince: now
+    });
+    expect(summary.coreEvents?.[0]).toMatchObject({
+      key: 'hosting',
+      interrupted: true,
+      last: now - 30000
+    });
+  } finally {
+    await status.close();
+  }
+});
+
+it('records a short scheduler retry between periodic samples without business traffic', async () => {
+  const { pool } = fixture();
+  let now = new Date(2026, 11, 19, 12).getTime();
+  const status = new SystemStatus(pool, () => now);
+  await status.start();
+  try {
+    status.gauge('automation', { running: 1 });
+    await status.summary(7);
+    now += 10000;
+    status.gauge('automation', { retrying: 1 });
+    now += 5000;
+    status.gauge('automation', { retrying: 0 });
+    now += 2000;
+    const summary = await status.summary(7);
+    expect(summary.availability?.automation).toMatchObject({
+      healthySince: now - 2000,
+      observedMs: 17000,
+      healthyMs: 12000
+    });
+    expect(summary.coreEvents).toContainEqual(
+      expect.objectContaining({ key: 'automation', start: now - 7000, end: now - 2000 })
+    );
+  } finally {
+    await status.close();
+  }
 });
