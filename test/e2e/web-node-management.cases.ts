@@ -95,7 +95,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await row.getByRole('button', { name: text.edit, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: text.dialog });
     await expect(dialog.getByLabel(text.username, { exact: true })).toBeDisabled();
-    await expect(dialog.getByLabel(text.role, { exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('combobox', { name: text.role, exact: true })).toBeDisabled();
     await expect(dialog.getByLabel(text.organization, { exact: true })).toBeDisabled();
     await dialog.getByLabel(text.email, { exact: true }).fill('invalid-email');
     await dialog.getByRole('button', { name: text.save, exact: true }).click();

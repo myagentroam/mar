@@ -258,7 +258,14 @@ for (const [width, theme, locale] of [
     const automationEntry = page.getByRole(width < 768 ? 'menuitemradio' : 'button', {
       name: /^(自动化|Automations)$/u
     });
-    await expect(automationEntry.locator('svg')).toHaveAttribute('data-mar-icon', 'automation');
+    if (width < 768) {
+      await expect(automationEntry).toHaveAttribute('aria-checked', 'false');
+      const check = automationEntry.locator('svg[data-mar-icon="check"]');
+      await expect(check).toHaveCSS('visibility', 'hidden');
+    }
+    const actionIcon = automationEntry.locator('svg:not([data-mar-icon="check"])');
+    await expect(actionIcon).toBeVisible();
+    await expect(actionIcon).toHaveAttribute('data-mar-icon', 'automation');
     await automationEntry.click();
     await expect(page.getByText(/^(等待 Webhook|Waiting for Webhook)$/u)).toBeVisible();
     await page.getByRole('button', { name: card.name, exact: true }).click();
@@ -471,7 +478,8 @@ test('Scheduled execution records open the matching details by row click or keyb
 
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
-    await page.getByRole('button', { name: '工作', exact: true }).click();
+    if (width < 768) await selectMobileMode(page, '工作');
+    else await page.getByRole('button', { name: '工作', exact: true }).click();
     await expect(page).not.toHaveURL(/\bview=automations\b/);
     await page.getByRole('button', { name: '会话与通知', exact: true }).click();
     const activity = page.locator('.workbench-activity-panel:visible');
@@ -510,26 +518,22 @@ test('Mobile scheduled task navigation switches pages before opening their menus
   const work = '工作';
   const chat = '对话';
   const schedules = '自动化';
-  const toggle = page.locator('.workbench-header .workbench-tree-toggle');
+  const toggle = page.getByRole('button', { name: /^(展开|收起)侧栏$/u });
   const scheduleMenu = page.getByRole('navigation', { name: '自动化', exact: true });
   const schedulePage = page.getByRole('region', { name: '我的自动化', exact: true });
   const currentView = () => new URL(page.url()).searchParams.get('view');
 
-  async function switchTo(destination: string): Promise<void> {
+  const history = page.locator('#conversation-pane-history');
+  async function switchTo(destination: typeof work | typeof schedules): Promise<void> {
     await selectMobileMode(page, destination);
     await expect(brand).toHaveText(destination);
-    await expect(
-      page.locator('.conversation-history.mobile-open, .workspace-tree.mobile-open')
-    ).toHaveCount(0);
-    if (destination === schedules) await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(history).toBeHidden();
+    await expect(page.locator('.workspace-tree')).toBeHidden();
     await expect(scheduleMenu).toBeHidden();
     if (destination === schedules) await expect(schedulePage).toBeInViewport();
     else await expect(schedulePage).toBeHidden();
-    await expect
-      .poll(currentView)
-      .toBe(
-        destination === schedules ? 'automations' : destination === chat ? 'conversations' : null
-      );
+    await expect.poll(currentView).toBe(destination === schedules ? 'automations' : null);
   }
 
   await expect(brand).toHaveText(work);
@@ -553,7 +557,14 @@ test('Mobile scheduled task navigation switches pages before opening their menus
   await expect(scheduleMenu).toBeHidden();
   await selectMobileMode(page, schedules);
   await expect(scheduleMenu.getByRole('button')).toHaveText(['我的自动化', '执行记录']);
-  await switchTo(chat);
+  await switchTo(work);
+  await toggle.click();
+  await page.locator('.work-directory-switch').getByRole('radio', { name: chat }).check();
+  await expect(history).toBeVisible();
+  await expect.poll(currentView).toBeNull();
+  await history.getByRole('button', { name: '新建对话', exact: true }).click();
+  await expect.poll(currentView).toBe('conversations');
+  await expect(history).toBeHidden();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.screenshot({
     path: test.info().outputPath('mobile-chat-header.png'),
@@ -562,10 +573,17 @@ test('Mobile scheduled task navigation switches pages before opening their menus
   });
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('.conversation-history.mobile-open')).toBeVisible();
+  await expect(history).toBeVisible();
 
   await switchTo(schedules); // Leaving Chat also dismisses its open history.
-  await switchTo(chat);
+  await switchTo(work);
+  const draft = page.getByRole('tab', { name: '新建对话', exact: true });
+  await draft.click();
+  await expect(draft).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(currentView).toBe('conversations');
+  await expect(history).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await switchTo(schedules);
   await switchTo(work);
+  await expect(draft).toBeVisible();
 });
