@@ -146,6 +146,7 @@ for (const theme of ['dark', 'daylight']) {
     await expect(page.locator('[data-session-id="session-1"] .mar-session-activity')).toBeVisible();
     await expect(page.locator('[data-session-id="session-3"] .session-unread-label')).toBeVisible();
     await expect(page.locator('[data-tab-id="docs"] .workspace-tab-unread')).toBeVisible();
+    await expect(inactive.locator('.workspace-tab-unread')).toHaveCount(0);
     const urgent = page.locator('[data-tab-id="docs"] .workspace-tab-unread');
     const request = page.locator('[data-session-id="session-3"] .session-unread-label');
     const plain = page.locator('[data-session-id="session-4"] .session-unread-label');

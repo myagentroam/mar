@@ -32,8 +32,8 @@
   text-overflow: ellipsis;
 }
 
-.directory-search .mar-ui-input__body {
-  padding-inline-end: 0;
+.directory-search .mar-quick-filter .mar-ui-input__body {
+  padding-inline-end: 1px;
 }
 .directory-search-divider {
   width: 1px;

@@ -829,4 +829,10 @@ defineExpose({ closeAll, release, toggle: toggleTerminal });
     min-height: 2rem;
   }
 }
+@media (forced-colors: active) {
+  .terminal-tab.active {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+}
 </style>

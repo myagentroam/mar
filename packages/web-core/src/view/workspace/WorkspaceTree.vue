@@ -1529,6 +1529,13 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
     display: none;
   }
 }
+@media (forced-colors: active) {
+  .workspace-branches > li.selected,
+  .tree-node-row.selected {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+}
 </style>
 
 <style scoped>

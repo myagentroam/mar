@@ -40,6 +40,24 @@ test('Personal instruction saves retain other scope drafts through success, fail
     const codex = panel.getByRole('tab', { name: 'Codex', exact: true });
     const save = panel.getByRole('button', { name: 'Save', exact: true });
     await expect(editor).toHaveValue(initial.common);
+    await page.emulateMedia({ forcedColors: 'active' });
+    await common.press('ArrowRight');
+    await expect(mar).toBeFocused();
+    await expect(mar).toHaveAttribute('aria-selected', 'true');
+    await expect(mar).not.toHaveAttribute('aria-pressed');
+    await expect(editor).toHaveValue(initial.marAgent);
+    await editor.focus();
+    await expect(mar).toHaveCSS('border-top-style', 'solid');
+    if (await page.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
+      await expect(common).toHaveCSS('border-top-style', 'none');
+    }
+    await panel
+      .getByRole('tablist')
+      .screenshot({ path: test.info().outputPath('selected-scope.png') });
+    await page.emulateMedia({ forcedColors: 'none' });
+    await mar.press('Home');
+    await expect(common).toBeFocused();
+    await expect(editor).toHaveValue(initial.common);
     const { primary, secondary } = await panel.evaluate((element) => {
       const probe = document.createElement('span');
       element.append(probe);

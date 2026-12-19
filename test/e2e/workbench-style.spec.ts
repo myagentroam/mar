@@ -933,7 +933,8 @@ for (const { theme, width } of [
       [scheduled, false],
       [pinned, true]
     ] as const) {
-      if (width >= 768) await session.hover();
+      // This fixture uses a mouse even at narrow viewport widths.
+      await session.hover();
       await session.locator('..').locator('.session-more-button').click();
       const unpin = page.locator('.session-action-menu:visible').getByRole('menuitem', {
         name: 'Unpin',
@@ -1280,13 +1281,18 @@ for (const theme of ['daylight', 'dark']) {
         await input.scrollIntoViewIfNeeded();
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await page.mouse.move(0, 0);
-        expect(await appearance(input)).toEqual(normal);
+        // A trailing inline command replaces the normal text inset.
+        const expected = (base: typeof normal) =>
+          name === 'resources' || name === 'sessions'
+            ? { ...base, padding: '0px 1px 0px 7px' }
+            : base;
+        expect(await appearance(input)).toEqual(expected(normal));
         await input.hover();
-        expect(await appearance(input)).toEqual(hover);
+        expect(await appearance(input)).toEqual(expected(hover));
         const textbox = input.locator('input');
         await textbox.focus();
         await expect(textbox).toBeFocused();
-        await expect.poll(() => appearance(input)).toEqual(focused);
+        await expect.poll(() => appearance(input)).toEqual(expected(focused));
         await textbox.press('Tab');
         await page.keyboard.press('Shift+Tab');
         await expect(textbox).toBeFocused();

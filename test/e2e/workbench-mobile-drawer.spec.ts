@@ -211,7 +211,13 @@ test('Desktop activity panels cover resize handles without disabling uncovered d
   await expect(panel).toHaveCSS('transform', 'none');
   const handleBounds = (await handle.boundingBox())!;
   const panelBounds = (await panel.boundingBox())!;
-  const x = handleBounds.x + handleBounds.width / 2;
+  // Hit the overlapping area rather than the shared edge of the two surfaces.
+  const x =
+    (Math.max(handleBounds.x, panelBounds.x) +
+      Math.min(handleBounds.x + handleBounds.width, panelBounds.x + panelBounds.width)) /
+    2;
+  expect(x).toBeGreaterThan(handleBounds.x);
+  expect(x).toBeLessThan(handleBounds.x + handleBounds.width);
   const y = panelBounds.y + 20;
   expect(x).toBeGreaterThan(panelBounds.x);
   expect(x).toBeLessThan(panelBounds.x + panelBounds.width);
@@ -994,7 +1000,7 @@ test.describe('Touch resource tree', () => {
       await page.setViewportSize({ width: 1280, height: 700 });
       await page.getByRole('button', { name: 'Toggle resource sidebar', exact: true }).click();
       await expect(label).toHaveCSS('white-space', 'nowrap');
-      expect((await group.boundingBox())!.height).toBeCloseTo(28, 0);
+      expect((await group.boundingBox())!.height).toBeCloseTo(30, 0);
     });
   }
 });

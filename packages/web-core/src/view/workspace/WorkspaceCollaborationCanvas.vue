@@ -1040,4 +1040,9 @@ function showFocusedEdge(event: FocusEvent) {
   border-top-color: var(--network-sharing-stroke);
   border-top-style: dashed;
 }
+@media (forced-colors: active) {
+  .network-node.is-selected .network-node-title {
+    text-decoration: underline;
+  }
+}
 </style>

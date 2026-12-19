@@ -40,6 +40,13 @@
   background: var(--mar-fill-selection);
 }
 
+@media (forced-colors: active) {
+  .mar-composer-candidate-picker [role='option'][aria-selected='true']:not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
 .mar-composer-candidate-picker [role='option']:focus-visible {
   outline-offset: -2px;
 }

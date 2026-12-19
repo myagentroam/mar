@@ -28,6 +28,36 @@ function pickerResponse(operation: BrowserPickOperation): BrowserPickResult {
   return { status: 'preview', candidateId: pickerCandidate, rect: pickRect };
 }
 
+test('Forced colors distinguish active browser modes without pointer or focus', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+    protocolSource: true
+  });
+  try {
+    await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+    await page.exposeFunction('fixturePick', pickerResponse);
+    await page.exposeFunction('fixtureInput', () => {});
+    await page.goto(`${fixture.url}browser-input.html?pick`);
+    for (const name of ['Reference element', 'Page keyboard mode']) {
+      const button = page.getByRole('button', { name, exact: true });
+      await expect(button).toHaveAttribute('aria-pressed', 'false');
+      await page.mouse.move(0, 0);
+      const inactive = await button.screenshot();
+      await button.click();
+      await page.mouse.move(0, 0);
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      await button.evaluate((element) => element.blur());
+      await expect(button).not.toBeFocused();
+      expect.soft(await button.screenshot(), name).not.toEqual(inactive);
+      await button.click();
+      await expect(button).toHaveAttribute('aria-pressed', 'false');
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Browser element picking toggles from the toolbar and clicks only into the bound draft', async ({
   page
 }) => {

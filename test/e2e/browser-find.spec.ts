@@ -34,6 +34,14 @@ test('Find coalesces typing while an earlier request still awaits the Node', asy
     await expect(finder.getByRole('status')).toHaveAttribute('aria-busy', 'true');
     older.resolve();
     await expect(finder.getByRole('status')).toHaveText('1/2');
+    await expect(finder.getByRole('status')).toHaveCSS('font-variant-numeric', 'tabular-nums');
+    const actions = finder.getByRole('button');
+    await expect(actions).toHaveCount(3);
+    const gaps = await actions.evaluateAll((buttons) => {
+      const boxes = buttons.map((button) => button.getBoundingClientRect());
+      return boxes.slice(1).map((box, index) => box.left - boxes[index]!.right);
+    });
+    expect(gaps).toEqual([4, 4]);
     expect(calls).toEqual(['first', 'latest']);
     await query.fill('closing');
     await page.clock.runFor(200);

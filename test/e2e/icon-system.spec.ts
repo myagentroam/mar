@@ -956,15 +956,24 @@ for (const theme of ['dark', 'light']) {
         await expect(runner).toBeVisible();
         await expect(send).toBeDisabled();
         let rightEdge = 0;
-        for (const control of [attachment, runner, model, access, send]) {
+        let rowBottom = 0;
+        for (const control of [attachment, runner, model, access]) {
           const box = (await control.boundingBox())!;
           expect(box.width).toBeGreaterThan(0);
           expect(box.x).toBeGreaterThanOrEqual(rightEdge);
           expect(box.y).toBeGreaterThanOrEqual(0);
           expect(box.y + box.height).toBeLessThanOrEqual(360);
           rightEdge = box.x + box.width;
+          rowBottom = Math.max(rowBottom, box.y + box.height);
         }
         expect(rightEdge).toBeLessThanOrEqual(width);
+        const action = (await send.boundingBox())!;
+        expect(action.y).toBeGreaterThanOrEqual(rowBottom);
+        expect(action.y + action.height).toBeLessThanOrEqual(360);
+        expect(action.x).toBeGreaterThanOrEqual(0);
+        expect(action.x + action.width).toBeLessThanOrEqual(width);
+        expect(action.width).toBeGreaterThanOrEqual(36);
+        expect(action.height).toBeGreaterThanOrEqual(36);
         const [fileChooser] = await Promise.all([
           page.waitForEvent('filechooser'),
           attachment.tap()
@@ -1581,6 +1590,25 @@ test('Narrow desktop sidebar width includes the activity rail', async ({ page })
   expect(widths.total).toBe(widths.rail + widths.sidebar);
   expect(widths.rail).toBe(52);
   expect(widths.contentWidth).toBeLessThanOrEqual(widths.width);
+});
+
+test('Current navigation marker survives the keyboard focus ring in forced colors', async ({
+  page
+}) => {
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  await page.goto(`${fixture.url}icon-system.html?navigation=full&theme=dark`);
+  const work = page.getByRole('button', { name: 'Work', exact: true });
+  await expect(work).toHaveAttribute('aria-current', 'page');
+  await work.focus();
+  await work.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(work).toBeFocused();
+  await expect(work).toHaveCSS('outline-style', 'solid');
+  const marker = () => work.evaluate((el) => getComputedStyle(el, '::after').borderTopStyle);
+  expect(await marker()).toBe('dashed');
+  await work.press('Tab');
+  await expect(work).not.toBeFocused();
+  expect(await marker()).toBe('dashed');
 });
 
 test('Desktop badge overflow does not intercept adjacent content and navigation can scroll', async ({

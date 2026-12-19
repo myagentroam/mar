@@ -1360,7 +1360,11 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         <span :id="downloadStatusId" class="node-browser-download-status">{{
           activeDownloads ? t('browser.downloadActive', { count: activeDownloads }) : ''
         }}</span>
-        <span v-if="activeDownloads" class="node-browser-download-badge" aria-hidden="true">
+        <span
+          v-if="activeDownloads"
+          class="node-browser-download-badge mar-count-badge"
+          aria-hidden="true"
+        >
           {{ activeDownloads > 99 ? '99+' : activeDownloads }}
         </span>
       </div>
@@ -1822,6 +1826,19 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   --mar-ui-button-hover-bg: var(--mar-ui-fill-selection);
   --mar-ui-button-active-bg: var(--mar-ui-fill-selection);
 }
+@media (forced-colors: active) {
+  .node-browser .mar-ui-button[aria-pressed='true'] {
+    position: relative;
+  }
+  .node-browser .mar-ui-button[aria-pressed='true']::after {
+    content: '';
+    position: absolute;
+    inset-inline: 30%;
+    inset-block-end: 2px;
+    border-block-end: 2px solid ButtonText;
+    pointer-events: none;
+  }
+}
 @media (any-hover: none) {
   .node-browser-pick-toggle {
     display: none;
@@ -1897,17 +1914,9 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   z-index: 1;
   inset-block-start: -4px;
   inset-inline-end: -4px;
-  min-inline-size: 0.875rem;
-  padding-inline: 0.15em;
-  box-sizing: border-box;
-  border: 1px solid var(--mar-ui-bg-panel);
-  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--mar-ui-bg-panel);
   background: var(--mar-ui-primary-button-bg);
   color: var(--mar-ui-primary-button-fg);
-  font-size: var(--mar-ui-font-size-meta);
-  font-weight: 600;
-  line-height: 1.05;
-  text-align: center;
   pointer-events: none;
 }
 .node-browser-nav {

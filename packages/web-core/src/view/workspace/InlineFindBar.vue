@@ -71,7 +71,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="inline-find-row">
-    <div class="inline-find-bar" role="search" :aria-label="translate('inlineFind.label')">
+    <div
+      class="inline-find-bar mar-find-bar"
+      role="search"
+      :aria-label="translate('inlineFind.label')"
+    >
       <MarInput
         ref="input"
         :model-value="modelValue"
@@ -82,35 +86,39 @@ onBeforeUnmount(() => {
       >
         <template #prefix><MarIcon name="search" /></template>
       </MarInput>
-      <span class="inline-find-count" aria-live="polite"
-        >{{ current }} / {{ total }}{{ truncated ? '+' : '' }}</span
-      >
-      <MarButton
-        class="mar-icon-action"
-        v-tooltip="translate('inlineFind.previous')"
-        text
-        :disabled="total === 0"
-        :aria-label="translate('inlineFind.previous')"
-        @click="emit('previous')"
-        ><MarIcon name="chevron-up"
-      /></MarButton>
-      <MarButton
-        class="mar-icon-action"
-        v-tooltip="translate('inlineFind.next')"
-        text
-        :disabled="total === 0"
-        :aria-label="translate('inlineFind.next')"
-        @click="emit('next')"
-        ><MarIcon name="chevron-down"
-      /></MarButton>
-      <MarButton
-        class="mar-icon-action"
-        v-tooltip="translate('inlineFind.close')"
-        text
-        :aria-label="translate('inlineFind.close')"
-        @click="emit('close')"
-        ><MarIcon name="close"
-      /></MarButton>
+      <div class="mar-find-tools">
+        <span class="inline-find-count mar-find-count" aria-live="polite"
+          >{{ current }} / {{ total }}{{ truncated ? '+' : '' }}</span
+        >
+        <div class="mar-find-actions">
+          <MarButton
+            class="mar-icon-action"
+            v-tooltip="translate('inlineFind.previous')"
+            text
+            :disabled="total === 0"
+            :aria-label="translate('inlineFind.previous')"
+            @click="emit('previous')"
+            ><MarIcon name="chevron-up"
+          /></MarButton>
+          <MarButton
+            class="mar-icon-action"
+            v-tooltip="translate('inlineFind.next')"
+            text
+            :disabled="total === 0"
+            :aria-label="translate('inlineFind.next')"
+            @click="emit('next')"
+            ><MarIcon name="chevron-down"
+          /></MarButton>
+          <MarButton
+            class="mar-icon-action"
+            v-tooltip="translate('inlineFind.close')"
+            text
+            :aria-label="translate('inlineFind.close')"
+            @click="emit('close')"
+            ><MarIcon name="close"
+          /></MarButton>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -124,23 +132,10 @@ onBeforeUnmount(() => {
   padding: 0.3rem 0.75rem;
 }
 .inline-find-bar {
-  display: flex;
   width: min(25rem, 100%);
-  align-items: center;
-  gap: 0.15rem;
-}
-.inline-find-bar :deep(.mar-ui-input) {
-  flex: 1;
-}
-.inline-find-bar :deep(.mar-ui-button) {
-  flex: none;
-  margin-left: 0;
 }
 .inline-find-count {
-  min-width: 3.4rem;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  text-align: center;
-  white-space: nowrap;
+  min-inline-size: 3.4em;
+  max-inline-size: 7em;
 }
 </style>

@@ -301,8 +301,8 @@ test('proxy transport tests require a compatible Node and use standard Select st
       hover
     };
   });
-  expect(leftGap).toBeCloseTo(0, 0);
-  expect(rightGap).toBeCloseTo(0, 0);
+  expect(leftGap).toBeCloseTo(5, 0);
+  expect(rightGap).toBeCloseTo(5, 0);
   expect(fill).toBe(hover);
   await page.screenshot({ path: testInfo.outputPath('model-test-node-hover.png') });
   await select.pressSequentially('fixture');

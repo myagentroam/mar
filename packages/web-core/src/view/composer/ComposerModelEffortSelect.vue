@@ -158,7 +158,7 @@ defineExpose({ openModelMenu });
 </template>
 <style scoped>
 .model-section {
-  padding: 6px 12px;
+  padding: 6px var(--mar-ui-menu-row-padding);
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-detail);
 }
@@ -176,10 +176,19 @@ defineExpose({ openModelMenu });
 }
 
 :global(.composer-model-effort-popper) {
-  --composer-model-list-height: max(0px, calc(var(--mar-ui-popup-max-height, 100dvh) - 2rem - 2px));
+  --composer-model-list-height: max(
+    0px,
+    calc(var(--mar-ui-popup-max-height, 100dvh) - 2rem - 2px - var(--mar-ui-menu-inset))
+  );
   --mar-ui-popup-content-overflow: clip;
   --mar-ui-popup-padding: 0;
   --mar-ui-popup-width-cap: 500px;
+}
+@media (forced-colors: active) {
+  .composer-model-menu-columns
+    :deep(.composer-model-effort-option-selected .mar-ui-option__content) {
+    text-decoration: underline;
+  }
 }
 
 .composer-model-menu-columns {
@@ -190,16 +199,22 @@ defineExpose({ openModelMenu });
 .composer-model-menu-columns :deep(.mar-ui-option-group) {
   min-width: 0;
   min-height: 0;
+  padding-block-end: var(--mar-ui-menu-inset);
+}
+
+/* Inset each list independently, leaving the divider and scrollbar at the column edge. */
+.composer-model-menu-columns :deep(.mar-ui-scrollbar) {
+  padding-inline: var(--mar-ui-menu-inset);
 }
 
 .composer-model-menu-columns :deep(.mar-ui-option-group__label) {
   box-sizing: border-box;
   display: block;
   height: 2rem;
-  padding: 0.25rem 0.75rem;
+  padding: 0 calc(var(--mar-ui-menu-inset) + var(--mar-ui-menu-row-padding));
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
-  line-height: var(--mar-compact-control-size);
+  line-height: 2rem;
 }
 
 .composer-model-menu-columns :deep(.mar-ui-option-group + .mar-ui-option-group) {

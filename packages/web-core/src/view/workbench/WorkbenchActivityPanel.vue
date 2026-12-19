@@ -77,7 +77,7 @@ function runTime(run: RecentRun): string {
         <span class="mar-tab-label">{{ tab.label }}</span>
         <span
           v-if="tab.name === 'notifications' && service.unreadCount.value > 0"
-          class="activity-unread-count mar-activity-count-badge"
+          class="activity-unread-count mar-count-badge mar-activity-count-badge"
           aria-hidden="true"
           >{{ service.unreadCount.value > 99 ? '99+' : service.unreadCount.value }}</span
         >

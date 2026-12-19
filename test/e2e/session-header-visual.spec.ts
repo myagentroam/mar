@@ -91,9 +91,10 @@ for (const width of [390, 1280]) {
     const rendered = await button.screenshot({
       path: testInfo.outputPath('conversation-title.png')
     });
-    // Widen only the vertical clipping area without moving the centered text.
+    // Remove clipping without resizing the button or shifting fractional text baselines.
     await title.evaluate((el) => {
       el.style.paddingBlock = `calc(${getComputedStyle(el).paddingBlockStart} + 4px)`;
+      el.style.marginBlock = '-4px';
     });
     const unclipped = await button.screenshot({ path: testInfo.outputPath('unclipped-title.png') });
     expect(rendered.equals(unclipped), 'the clipping box must not cut off glyphs').toBe(true);

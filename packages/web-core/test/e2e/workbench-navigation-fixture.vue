@@ -90,7 +90,9 @@ const response = wideContent
       :direct-available="() => false"
       :direct-description="() => undefined"
       :run-activity="(_nodeId, id) => (id === 'workbench' ? 'running' : undefined)"
-      :unread-kind="(_nodeId, id) => (id === 'docs' ? 'urgent' : undefined)"
+      :unread-kind="
+        (nodeId, id) => (nodeId === 'other-node' && id === 'protocol' ? 'urgent' : undefined)
+      "
       @activate="activeTab = $event.id"
       @close="tabs = tabs.filter((tab) => tab.id !== $event.id)"
     />

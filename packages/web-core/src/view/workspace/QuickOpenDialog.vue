@@ -722,4 +722,10 @@ function onKeydown(event: KeyboardEvent): void {
   text-decoration: underline;
   text-underline-offset: 0.14em;
 }
+@media (forced-colors: active) {
+  .quick-open-results li[aria-selected='true'] button:not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
+  }
+}
 </style>

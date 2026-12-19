@@ -11,6 +11,73 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Editor distinguishes the active completion without committing it', async ({ page }) => {
+  await page.clock.install();
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  await page.goto(`${fixture.url}file-editor-layout.html?text=code&draft&shortcuts`);
+  await page.getByRole('button', { name: 'Edit file', exact: true }).click();
+  const editor = page.locator('.cm-content');
+  await editor.press('ControlOrMeta+a');
+  await page.keyboard.insertText('alphaOne alphaTwo alphaThree al');
+  await editor.press('Control+Space');
+  const list = page.locator('.cm-tooltip-autocomplete > ul');
+  const active = list.locator('[aria-selected="true"]');
+  await expect(active).toBeVisible();
+  await page.mouse.move(0, 0);
+  const first = await active.innerText();
+  const forced = await page.evaluate(() => matchMedia('(forced-colors: active)').matches);
+  if (forced) await expect(active).toHaveCSS('outline-style', 'solid');
+  const firstRow = list.locator('li').first();
+  const inset = await firstRow.evaluate((el) => {
+    const row = el.getBoundingClientRect();
+    const parent = el.parentElement!;
+    const left = parent.getBoundingClientRect().left;
+    return [row.left - left, left + parent.clientWidth - row.right];
+  });
+  for (const side of inset) expect(Math.abs(side - 5)).toBeLessThan(1);
+  // Advance past CodeMirror's guard against keys typed while the list is opening.
+  await page.clock.fastForward(100);
+  await editor.press('ArrowDown');
+  await expect(active).not.toHaveText(first);
+  if (forced) await expect(active).toHaveCSS('outline-style', 'solid');
+  else {
+    const background = await firstRow.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await expect(active).not.toHaveCSS('background-color', background);
+  }
+  await expect(firstRow).toHaveCSS('outline-style', 'none');
+  await editor.press('Escape');
+  await expect(list).toBeHidden();
+  await expect(editor).toHaveText('alphaOne alphaTwo alphaThree al');
+});
+
+test('Find keeps the query and match controls separate under text enlargement', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 500 });
+  await page.goto(`${fixture.url}file-editor-layout.html?text=markdown&shortcuts`);
+  await page.getByRole('button', { name: 'Find in file', exact: true }).click();
+  const query = page.getByPlaceholder('Find', { exact: true });
+  await query.fill('test');
+  const bar = page.getByRole('search', { name: 'Find in file' });
+  for (const scale of [100, 200]) {
+    await page.evaluate((size) => (document.documentElement.style.fontSize = `${size}%`), scale);
+    const field = (await query.boundingBox())!;
+    const count = (await bar.getByText('0 / 0').boundingBox())!;
+    expect(field.width).toBeGreaterThan(45);
+    if (scale === 200) expect(field.y + field.height).toBeLessThanOrEqual(count.y);
+    else expect(field.x + field.width).toBeLessThan(count.x);
+    const controls = await bar
+      .locator('.mar-icon-action')
+      .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect()));
+    expect(controls).toHaveLength(3);
+    for (const [i, button] of controls.entries()) {
+      expect(button.y).toBe(controls[0]!.y);
+      expect(button.right).toBeLessThanOrEqual(320);
+      if (i) expect(button.left - controls[i - 1]!.right).toBeCloseTo(4, 1);
+    }
+  }
+});
+
 for (const diff of [true, false]) {
   test(`Mobile code text keeps its own scale in ${diff ? 'Git Diff' : 'the file editor'}`, async ({
     page
@@ -146,6 +213,10 @@ test('Markdown switches between rendered drafts and source without saving or los
   await expect(query).toBeVisible();
   await query.fill('draft heading');
   await expect(page.locator('.inline-find-count')).toHaveText('1 / 1');
+  await expect(page.locator('.inline-find-count')).toHaveCSS(
+    'font-variant-numeric',
+    'tabular-nums'
+  );
   await expect
     .poll(() =>
       page.evaluate(() =>

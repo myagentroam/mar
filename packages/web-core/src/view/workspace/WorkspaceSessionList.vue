@@ -1036,6 +1036,10 @@ function submitSessionSearch(): void {
       padding-block: 2px;
     }
 
+    .session-title-row:has(.session-unread-label) {
+      gap: 2px;
+    }
+
     .session-meta:has(.session-unread-label) {
       display: grid;
       flex: none;

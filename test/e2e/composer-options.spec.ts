@@ -252,8 +252,14 @@ for (const width of [1280, 390]) {
         const button = toolbar.locator(selector);
         await expect(button).toBeEnabled();
         const bounds = (await button.boundingBox())!;
-        expect(bounds.width).toBe(width >= 768 ? 24 : 28);
-        expect(bounds.height).toBe(width >= 768 ? 24 : 28);
+        expect(bounds.width).toBe(width >= 768 ? 24 : 36);
+        expect(bounds.height).toBe(width >= 768 ? 24 : 36);
+        if (width < 768) {
+          await expect(button).toHaveCSS('background-clip', 'padding-box');
+          await expect(button).toHaveCSS('border-width', '4px');
+          await expect(button).toHaveCSS('border-color', 'rgba(0, 0, 0, 0)');
+          expect(bounds.width - 2 * 4).toBe(28);
+        }
         if (width >= 768) {
           expect(bounds.y - toolbarBounds.y).toBeGreaterThanOrEqual(4);
           expect(
@@ -311,6 +317,19 @@ for (const theme of ['daylight', 'dark']) {
             return gradient.match(/^conic-gradient\((rgb\([^)]+\)) 42%,/u)?.[1];
           })
           .then((fill) => (fill ? resolvedColorToHex(fill) : undefined));
+      const expectEdge = async (button: Locator, expected: string) => {
+        if (width >= 768) await expect.poll(() => color(button, 'borderTopColor')).toBe(expected);
+        else
+          await expect
+            .poll(() =>
+              button
+                .evaluate(
+                  (element) => getComputedStyle(element).boxShadow.match(/rgba?\([^)]+\)/u)?.[0]
+                )
+                .then((value) => value && resolvedColorToHex(value))
+            )
+            .toBe(expected);
+      };
       const expectSendColors = async (fill: string, foreground: string) => {
         const expectedFill = await send.evaluate((element, cssColor) => {
           const probe = document.createElement('span');
@@ -323,9 +342,7 @@ for (const theme of ['daylight', 'dark']) {
         await expect
           .poll(() => color(send, 'backgroundColor'))
           .toBe(resolvedColorToHex(expectedFill));
-        await expect
-          .poll(() => color(send, 'borderTopColor'))
-          .toBe(resolvedColorToHex(expectedFill));
+        await expectEdge(send, resolvedColorToHex(expectedFill));
         await expect.poll(() => color(send, 'color')).toBe(foreground);
       };
       const builtinFill = theme === 'daylight' ? '#005fd6' : '#2472d4';
@@ -337,7 +354,7 @@ for (const theme of ['daylight', 'dark']) {
       await expectSendColors(builtinFill, '#ffffff');
       await expect.poll(usageFill).toBe('#ff00ff');
       await expect.poll(() => color(stop, 'color')).toBe(tokens['control-color-danger']);
-      await expect.poll(() => color(stop, 'borderTopColor')).toBe(tokens['control-color-danger']);
+      await expectEdge(stop, tokens['control-color-danger']!);
       await expect.poll(() => color(stop, 'backgroundColor')).toBe(tokens['bg-panel']);
       const legacy = theme === 'dark';
       const fill = legacy ? '#8ac7ff' : '#1565c0';
@@ -485,7 +502,7 @@ for (const [width, height, theme, top] of [
   [390, 844, 'dark', false],
   [320, 360, 'daylight', true]
 ] as const) {
-  test(`Composer menus fill their columns and keep local scrolling (${width}x${height}, ${theme})`, async ({
+  test(`Composer menus inset each column and keep local scrolling (${width}x${height}, ${theme})`, async ({
     page
   }, info) => {
     await page.setViewportSize({ width, height });
@@ -528,8 +545,14 @@ for (const [width, height, theme, top] of [
                 listRect.left + list.clientWidth - row.right
               ] as const;
             });
-          expect(insets[0]).toBeCloseTo(0, 0);
-          expect(Math.abs(insets[1])).toBeLessThan(1); // clientWidth is rounded to whole pixels.
+          expect(insets[0]).toBeCloseTo(5, 0);
+          expect(Math.abs(insets[1] - 5)).toBeLessThan(1); // clientWidth is rounded to whole pixels.
+          const heading = group.locator('.mar-ui-option-group__label');
+          const label = group.getByRole('option').first().locator('.mar-ui-option__content');
+          const headingStart = await heading.evaluate(
+            (el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft)
+          );
+          expect((await label.boundingBox())!.x).toBeCloseTo(headingStart, 0);
         }
         expect(
           await scroll.evaluate((element) => element.scrollHeight > element.clientHeight)
@@ -590,8 +613,11 @@ for (const [width, height, theme, top] of [
         );
       } else {
         const option = (await menu.getByRole('option').first().boundingBox())!;
-        expect(option.x - menuBounds.x).toBeCloseTo(edges[0], 0);
-        expect(menuBounds.x + menuBounds.width - option.x - option.width).toBeCloseTo(edges[1], 0);
+        expect(option.x - menuBounds.x).toBeCloseTo(edges[0] + 5, 0);
+        expect(menuBounds.x + menuBounds.width - option.x - option.width).toBeCloseTo(
+          edges[1] + 5,
+          0
+        );
         if (kind === 'access') {
           const field = page.locator('.composer-access-select .mar-ui-select__field');
           expect(menuBounds.width).toBeGreaterThan((await field.boundingBox())!.width);
@@ -653,7 +679,7 @@ for (const [width, theme] of [
     });
     expect(sizes.widestLabel).toBeGreaterThan(0);
     expect(sizes.column).toBeGreaterThan(sizes.widestLabel);
-    expect(sizes.column).toBeLessThanOrEqual(sizes.widestOption + 1);
+    expect(sizes.column).toBeCloseTo(sizes.widestOption + 2 * 5, 0);
     await page.screenshot({
       path: info.outputPath('compact-model-menu.png'),
       animations: 'disabled'
@@ -728,7 +754,8 @@ test('Touch selection keeps the other column value and short menus stay compact'
     await trigger.tap();
     const menu = page.locator('[role="listbox"].composer-model-effort-popper:visible');
     await expectMenuInsideViewport(menu);
-    expect((await menu.boundingBox())!.height).toBeLessThan(250);
+    // One header, six touch rows, the bottom inset and both outer edges.
+    expect((await menu.boundingBox())!.height).toBeCloseTo(32 + 6 * 38 + 5 + 2, 0);
     const columns = menu.getByRole('group').locator('.mar-ui-scrollbar');
     for (const column of await columns.all())
       expect(await column.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(

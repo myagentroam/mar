@@ -49,6 +49,12 @@
   color: inherit;
 }
 
+/* The entire trigger is actionable. Its chevron needs no separate clear-button slot. */
+.mar-composer-toolbar .mar-composer-dropdown-trigger .mar-ui-select__suffix {
+  min-inline-size: var(--composer-dropdown-trigger-icon-size);
+  margin-inline-end: 0;
+}
+
 .mar-composer-toolbar
   :is(button.mar-composer-dropdown-trigger, .mar-composer-dropdown-trigger > .mar-ui-select__field)
   :is([data-mar-icon='chevron-down'], [data-mar-icon='loading-action'], .mar-ui-select__loading) {

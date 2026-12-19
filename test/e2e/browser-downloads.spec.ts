@@ -97,6 +97,8 @@ test('Browser signals download activity at the toolbar without interrupting page
     await update(page, { revision: 6, activeCount: 2, startedCount: 5 });
     await expect(started).toHaveCount(1);
     await expect(badge).toHaveText('2');
+    await expect(badge).toHaveCSS('font-variant-numeric', 'tabular-nums');
+    await expect(badge).toHaveCSS('padding-inline-start', '3px');
     await expect(badge).toHaveCSS('background-color', 'rgb(0, 117, 209)');
     await expect(badge).toHaveCSS('color', 'rgb(255, 255, 255)');
     await expect(button).toHaveAccessibleDescription('2 active downloads');

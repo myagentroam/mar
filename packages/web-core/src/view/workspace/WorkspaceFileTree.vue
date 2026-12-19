@@ -1160,4 +1160,11 @@ defineExpose({ reveal });
 .file-tree-load-more > button {
   cursor: pointer;
 }
+@media (forced-colors: active) {
+  .file-tree-row-shell.selected .file-tree-row:not(:focus-visible),
+  .tree-segment.is-selected:not(.drop-target, .is-upload-drop-target) {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+}
 </style>

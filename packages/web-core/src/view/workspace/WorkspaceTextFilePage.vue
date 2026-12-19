@@ -2049,4 +2049,10 @@ defineExpose({
     --file-preview-action-clearance: 0px;
   }
 }
+@media (forced-colors: active) {
+  .file-symbol-list button.is-selected:not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
+  }
+}
 </style>

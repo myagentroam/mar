@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '@myagentroam/mar-ui/code-syntax.css';
+import '@myagentroam/mar-ui/surface-chrome.css';
 import { basicSetup } from 'codemirror';
 import { isolateHistory, selectAll as selectEditorDocument } from '@codemirror/commands';
 import {
@@ -561,7 +562,7 @@ onMounted(() => {
         navigationTarget.of([]),
         navigationDestination.of([]),
         searchPhrases.of(editorSearchPhrases(props.locale)),
-        autocompletion(),
+        autocompletion({ tooltipClass: () => 'mar-option-list' }),
         EditorState.languageData.of(() => [{ autocomplete: documentCompletions }]),
         keymap.of([
           {
@@ -789,20 +790,30 @@ onBeforeUnmount(() => {
   color: var(--mar-editor-foreground);
   background: var(--mar-editor-background);
   border: 1px solid var(--mar-editor-border);
-  border-radius: 3px;
+  border-radius: var(--mar-ui-radius-surface);
   box-shadow: var(--mar-control-shadow-light);
 }
 
 .code-file-editor :deep(.cm-tooltip-autocomplete > ul) {
+  box-sizing: border-box;
+  padding: var(--mar-ui-menu-inset);
   font-family: var(--mar-font-mono);
 }
 
 .code-file-editor :deep(.cm-tooltip-autocomplete > ul > li) {
-  padding: 0.2rem 0.45rem;
+  padding: 0.2rem var(--mar-ui-menu-row-padding);
+  border-radius: var(--mar-ui-menu-row-radius);
 }
 
 .code-file-editor :deep(.cm-tooltip-autocomplete > ul > li[aria-selected]) {
   color: var(--mar-editor-foreground);
   background: var(--mar-editor-selection);
+}
+
+@media (forced-colors: active) {
+  .code-file-editor :deep(.cm-tooltip-autocomplete > ul > li[aria-selected]) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 </style>

@@ -858,7 +858,9 @@ test('React chart defaults follow the theme without overriding authored styles',
     ['daylight', 'rgb(0, 87, 219)'],
     ['dark', 'rgb(0, 117, 209)']
   ] as const) {
-    await page.setViewportSize({ width: theme === 'dark' ? 390 : 820, height: 820 });
+    const width = theme === 'dark' ? 390 : 820;
+    const surfaceRadius = width < 768 ? '16px' : '12px';
+    await page.setViewportSize({ width, height: 820 });
     await page.goto(`${fixture.url}${entry}?react-chart&chart-style&theme=${theme}`);
     const frame = page.locator('#rich .markdown-interactive #preview');
     const view = frame;
@@ -870,12 +872,15 @@ test('React chart defaults follow the theme without overriding authored styles',
     await expect(authored).toHaveCSS('fill', 'rgb(160, 96, 71)');
     expect(await authored.getAttribute('d')).not.toMatch(/A\s*4[,\s]+4/);
     await expect(reset).toHaveCSS('background-color', primary);
-    await expect(reset).toHaveCSS('border-top-left-radius', '6px');
+    await expect(reset).toHaveCSS('border-top-left-radius', width < 768 ? '8px' : '6px');
     await expect(view.getByText('Estimate', { exact: true })).toHaveCSS(
       'border-top-left-radius',
       '4px'
     );
-    await expect(view.getByLabel('Chart options')).toHaveCSS('border-top-left-radius', '12px');
+    await expect(view.getByLabel('Chart options')).toHaveCSS(
+      'border-top-left-radius',
+      surfaceRadius
+    );
     const badge = view.getByText('Estimate', { exact: true });
     expect(await badge.evaluate((node) => getComputedStyle(node).backgroundColor)).not.toBe(
       await view
@@ -893,7 +898,7 @@ test('React chart defaults follow the theme without overriding authored styles',
       'fill',
       theme === 'dark' ? 'rgb(160, 160, 160)' : 'rgb(82, 100, 124)'
     );
-    await expect(tooltip).toHaveCSS('border-top-left-radius', '12px');
+    await expect(tooltip).toHaveCSS('border-top-left-radius', surfaceRadius);
     await expect(tooltip).toHaveCSS(
       'background-color',
       theme === 'dark' ? 'rgb(43, 43, 43)' : 'rgb(255, 255, 255)'

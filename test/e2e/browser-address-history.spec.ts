@@ -107,9 +107,16 @@ test('Address history selects with keys or touch and keeps unselected Enter as d
     await expect(list.getByRole('option')).toHaveCount(2);
     await expect(address).toBeFocused();
     await expect(address).toHaveAttribute('aria-expanded', 'true');
+    await page.emulateMedia({ forcedColors: 'active' });
     await address.press('ArrowUp');
     const second = list.getByRole('option', { name: /Page 2/u, selected: true });
     await expect(second).toBeVisible();
+    await expect(second).toHaveCSS('outline-style', 'solid');
+    await expect(list.getByRole('option').first()).toHaveCSS('outline-style', 'none');
+    await expect(address).toBeFocused();
+    await expect(navigation).toBeEmpty();
+    await list.screenshot({ path: test.info().outputPath('history-candidate.png') });
+    await page.emulateMedia({ forcedColors: 'none' });
     await expect(address).toHaveAttribute(
       'aria-activedescendant',
       (await second.getAttribute('id'))!

@@ -198,7 +198,7 @@ onBeforeUnmount(() => {
         <MarIcon name="activity-inbox" aria-hidden="true" />
         <span
           v-if="service.unreadCount.value > 0"
-          class="activity-entry-count mar-activity-count-badge"
+          class="activity-entry-count mar-count-badge mar-activity-count-badge"
           aria-hidden="true"
           >{{ service.unreadCount.value > 99 ? '99+' : service.unreadCount.value }}</span
         >

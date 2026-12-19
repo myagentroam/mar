@@ -95,9 +95,9 @@ for (const { width, theme } of [
       const notes = rail.getByRole('button', { name: '便签', exact: true });
       await expect(notes).toBeInViewport({ ratio: 1 });
       const notesBox = (await notes.boundingBox())!;
-      expect(inboxBox.x).toBeGreaterThan(workBox.x + workBox.width);
-      expect(notesBox.x).toBeGreaterThan(inboxBox.x + inboxBox.width);
-      expect(notesBox.x - inboxBox.x - inboxBox.width).toBeLessThanOrEqual(10);
+      expect(notesBox.x).toBeGreaterThan(workBox.x + workBox.width);
+      expect(inboxBox.x).toBeGreaterThan(notesBox.x + notesBox.width);
+      expect(inboxBox.x - notesBox.x - notesBox.width).toBeLessThanOrEqual(10);
       await page.screenshot({
         path: testInfo.outputPath('idle-' + theme + '.png'),
         animations: 'disabled',
@@ -481,6 +481,7 @@ test('Workbench mobile navigation reaches Settings without horizontal scrolling'
   await expect(work).toHaveText('工作');
   await expect(inbox).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.activity-rail-notes button')).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(280);
   await work.click();
   const settings = page.getByRole('menuitemradio', { name: '设置' });
   await expect(settings).toBeInViewport({ ratio: 1 });
@@ -488,6 +489,7 @@ test('Workbench mobile navigation reaches Settings without horizontal scrolling'
   await expect(work).toHaveText('设置');
   await expect(page.locator('.workbench-header .breadcrumb')).toHaveCSS('font-size', '14px');
   await expect(page.getByRole('heading', { name: '账户安全', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(280);
 });
 
 for (const width of [1440, 390]) {

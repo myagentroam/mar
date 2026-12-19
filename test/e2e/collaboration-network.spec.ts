@@ -365,6 +365,19 @@ test('defaults to Running only on every open of a small network, even when nothi
   await expect(sleeping).toHaveCount(0);
 });
 
+test('Forced colors distinguish the selected node from the current session', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  const { port, current } = await openFullNetwork(page, 'dark', 'long');
+  const child = port.getByRole('button', { name: /^回归测试：核对[^·]+$/ });
+  await child.click();
+  await page.mouse.move(0, 0);
+  await child.blur();
+  await expect(child).toHaveAttribute('aria-pressed', 'true');
+  await expect(child.locator('.network-node-title')).toHaveCSS('text-decoration-line', 'underline');
+  await expect(current).toHaveAttribute('aria-pressed', 'false');
+  await expect(current.locator('.network-node-title')).toHaveCSS('text-decoration-line', 'none');
+});
+
 test('shows clipped titles on demand and distinguishes shared boards from the selected session’s board', async ({
   page
 }, info) => {

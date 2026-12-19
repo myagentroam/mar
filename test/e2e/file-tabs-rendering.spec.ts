@@ -41,7 +41,7 @@ for (const theme of ['daylight', 'dark']) {
             return getComputedStyle(probe).color;
           };
           const result = {
-            divider: resolve('--mar-border-subtle'),
+            divider: resolve('--mar-workbench-divider'),
             selected: resolve('--mar-fill-selection'),
             inactive: 'rgba(0, 0, 0, 0)',
             hover: resolve('--mar-fill-row-hover'),
@@ -71,7 +71,10 @@ for (const theme of ['daylight', 'dark']) {
           await expect(selected).toHaveCSS(`border-${edge}-color`, colors.inactive);
         await expect(selected).toHaveCSS('border-bottom-width', '0px');
         for (const edge of ['left', 'right']) {
-          await expect(selected).toHaveCSS(`border-top-${edge}-radius`, '6px');
+          await expect(selected).toHaveCSS(
+            `border-top-${edge}-radius`,
+            width < 768 ? '10px' : '8px'
+          );
           await expect(selected).toHaveCSS(`border-bottom-${edge}-radius`, '0px');
         }
         const inset = await selected.evaluate((element) => {
@@ -1034,6 +1037,7 @@ for (const source of ['workspace', 'parent'] as const) {
           fileRequests.push(new URL(route.request().url()));
           return path.endsWith('.png')
             ? route.fulfill({
+                headers: { 'x-mar-image-resized': '0' },
                 contentType: 'image/svg+xml',
                 body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>'
               })
@@ -1463,6 +1467,7 @@ for (const kind of ['worktree', 'history']) {
     try {
       await page.context().route('**/api/workspaces/workspace/**/content?*', (route) =>
         route.fulfill({
+          headers: { 'x-mar-image-resized': '0' },
           contentType: 'image/svg+xml',
           body: '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="2000"><rect width="1200" height="2000" fill="navy"/></svg>'
         })

@@ -1,3 +1,67 @@
+/* The host owns the anchor and colors, not the geometry of the count. */
+.mar-count-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 14px;
+  min-block-size: max(14px, 1.25em);
+  box-sizing: border-box;
+  padding: 0 3px;
+  border-radius: var(--mar-radius-marker);
+  font-size: var(--mar-font-size-nano);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.mar-find-bar,
+.mar-find-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.mar-find-bar > .mar-ui-input {
+  flex: 1 1 7rem;
+  min-inline-size: min(7rem, 100%);
+}
+.mar-find-tools {
+  max-inline-size: 100%;
+}
+.mar-find-tools > .mar-find-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.mar-find-bar .mar-find-actions > button.mar-ui-button + button.mar-ui-button {
+  margin-inline-start: 0;
+}
+.mar-find-count {
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+  /* Keep the current page distinct from the solid keyboard focus ring. */
+  button[aria-current='page']:not(.mar-ui-button) {
+    position: relative;
+  }
+  button[aria-current='page']:not(.mar-ui-button)::after {
+    content: '';
+    position: absolute;
+    inset: 3px;
+    border: 1px dashed CanvasText;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+}
+
 /* Persistent field guidance is separate from labels, validation and risk messages. */
 .mar-form-hint,
 .mar-form-error,
