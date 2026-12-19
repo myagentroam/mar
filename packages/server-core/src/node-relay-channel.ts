@@ -5,13 +5,18 @@ import {
   encodeNodeRelayHandshake,
   encodeNodeStreamFrame,
   NODE_RELAY_OFFLINE_CLOSE_CODE,
+  NODE_RELAY_WINDOW_PROTOCOL,
   type NodeRelayHandshake,
   type NodeStreamFrame
 } from '@myagentroam/protocol/node-stream-wire';
 import { NodeStreamRelay, type NodeStreamAuthorizer } from './node-stream-relay.js';
 
 type NodeAuth = Extract<NodeRelayHandshake, { type: 'RELAY_AUTH' }>;
-type NodeEntry = { socket: WebSocket; relay: NodeStreamRelay; clients: Set<WebSocket> };
+type NodeEntry = {
+  socket: WebSocket;
+  relay: NodeStreamRelay;
+  clients: Set<WebSocket>;
+};
 
 type Options = {
   /** Authenticate, then return a synchronous check of the captured control connection. */
@@ -72,12 +77,19 @@ export class NodeRelayChannel {
               return;
             }
             this.#disconnectCarrier(auth.nodeId);
+            // Eight extra 768 KiB grants leave headroom below the mux's 8 MiB pool.
+            const relay: NodeStreamRelay = new NodeStreamRelay(
+              this.#sender(
+                socket,
+                (active) => relay.setNodePressure(active),
+                () => relay.flightBytes
+              ),
+              this.options.maxStreams,
+              socket.protocol === NODE_RELAY_WINDOW_PROTOCOL ? 8 : 0
+            );
             const entry = {
               socket,
-              relay: new NodeStreamRelay(
-                (frame) => this.#send(socket, frame),
-                this.options.maxStreams
-              ),
+              relay,
               clients: new Set<WebSocket>()
             };
             bound = { id: auth.nodeId, entry };
@@ -136,7 +148,15 @@ export class NodeRelayChannel {
   }
 
   #attachReadyClient(socket: WebSocket, node: NodeEntry, authorize: NodeStreamAuthorizer): void {
-    const port = node.relay.attachClient((frame) => this.#send(socket, frame), authorize);
+    const port = node.relay.attachClient(
+      this.#sender(socket, (active) => port.setPressure(active)),
+      authorize,
+      socket.protocol === NODE_RELAY_WINDOW_PROTOCOL,
+      (paused) => {
+        if (paused) socket.pause();
+        else socket.resume();
+      }
+    );
     node.clients.add(socket);
     socket.on('message', (raw, binary) => {
       try {
@@ -186,7 +206,13 @@ export class NodeRelayChannel {
     this.#sockets.add(socket);
     let alive = true;
     const heartbeat = setInterval(() => {
-      if (!alive || socket.readyState !== socket.OPEN) return socket.terminate();
+      if (socket.readyState !== socket.OPEN) return socket.terminate();
+      // Pausing reads also delays PONG. Probe afresh once the upload resumes.
+      if (socket.isPaused) {
+        alive = true;
+        return;
+      }
+      if (!alive) return socket.terminate();
       alive = false;
       socket.ping();
     }, 20_000);
@@ -206,12 +232,44 @@ export class NodeRelayChannel {
     this.#sendBytes(socket, encodeNodeRelayHandshake({ type: 'RELAY_READY' }), false);
   }
 
-  #send(socket: WebSocket, frame: NodeStreamFrame): void {
-    const bytes = encodeNodeStreamFrame(frame);
-    this.#sendBytes(socket, bytes, frame.type === 'DATA' && bytes.length > 1024);
+  #sender(socket: WebSocket, pressure: (active: boolean) => void, flightBytes?: () => number) {
+    let paused = false;
+    const high = this.options.maxBufferedBytes / 4;
+    // Pausing reads cannot stop frames already in the inflaters. Keep the shared
+    // writer out of their compression queue if a full flight could exhaust headroom.
+    const headroom = this.options.maxBufferedBytes - high;
+    const drained = (error?: Error | null) => {
+      if (
+        !error &&
+        paused &&
+        socket.readyState === socket.OPEN &&
+        socket.bufferedAmount <= high / 2
+      ) {
+        paused = false;
+        pressure(false);
+      }
+    };
+    return (frame: NodeStreamFrame) => {
+      const bytes = encodeNodeStreamFrame(frame);
+      if (!paused && socket.bufferedAmount + bytes.length >= high) {
+        paused = true;
+        pressure(true);
+      }
+      this.#sendBytes(
+        socket,
+        bytes,
+        frame.type === 'DATA' && bytes.length > 1024 && (!flightBytes || flightBytes() < headroom),
+        paused ? drained : undefined
+      );
+    };
   }
 
-  #sendBytes(socket: WebSocket, bytes: Uint8Array, compress: boolean): void {
+  #sendBytes(
+    socket: WebSocket,
+    bytes: Uint8Array,
+    compress: boolean,
+    drained?: (error?: Error | null) => void
+  ): void {
     if (socket.readyState !== socket.OPEN) return;
     const buffered = socket.bufferedAmount + bytes.length;
     if (buffered > this.options.maxBufferedBytes) {
@@ -219,7 +277,7 @@ export class NodeRelayChannel {
       socket.terminate();
       return;
     }
-    socket.send(bytes, { compress });
+    socket.send(bytes, { compress }, drained);
     this.options.traffic?.record('out', bytes.length);
   }
 }

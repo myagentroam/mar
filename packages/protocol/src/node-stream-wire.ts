@@ -4,6 +4,9 @@ import { ByteFrameCodec } from './byte-frame.js';
 export const NODE_STREAM_CHUNK_BYTES = 32 * 1024;
 export const NODE_STREAM_GRANT_MAX = 2048;
 export const NODE_STREAM_WINDOW_BYTES = 256 * 1024;
+// WS selection advertises support only. A relay must grant and confirm it per stream.
+export const NODE_RELAY_WINDOW_PROTOCOL = 'mar-relay-window-v1';
+export const NODE_RELAY_WINDOW_BYTES = 1024 * 1024;
 export const NODE_STREAM_WINDOW_UNIT = 1024;
 export const MAX_NODE_STREAM_FRAME_BYTES = NODE_STREAM_CHUNK_BYTES + 4096 + 3;
 /** Relay WebSocket admission ended for the whole Node, not for a caller's resource scope. */
@@ -41,6 +44,7 @@ const header = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('OPEN'),
+      relayWindow: z.literal(NODE_RELAY_WINDOW_BYTES).optional(),
       streamId,
       kind: z
         .string()
@@ -49,7 +53,14 @@ const header = z.discriminatedUnion('type', [
       grant: z.string().min(1).max(NODE_STREAM_GRANT_MAX)
     })
     .strict(),
-  z.object({ type: z.literal('OPENED'), streamId, adaptive: z.literal(true).optional() }).strict(),
+  z
+    .object({
+      type: z.literal('OPENED'),
+      streamId,
+      relayWindow: z.literal(NODE_RELAY_WINDOW_BYTES).optional(),
+      adaptive: z.literal(true).optional()
+    })
+    .strict(),
   z.object({ type: z.literal('DATA'), streamId }).strict(),
   z
     .object({

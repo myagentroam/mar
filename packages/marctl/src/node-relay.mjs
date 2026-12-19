@@ -1,6 +1,9 @@
 import WebSocket from 'ws';
 import { openNodeRelayPath } from '@myagentroam/protocol/node-relay-path';
-import { MAX_NODE_STREAM_FRAME_BYTES } from '@myagentroam/protocol/node-stream-wire';
+import {
+  NODE_RELAY_WINDOW_PROTOCOL,
+  MAX_NODE_STREAM_FRAME_BYTES
+} from '@myagentroam/protocol/node-stream-wire';
 
 /** Adapts an authenticated CLI WebSocket to the shared Relay stream path. */
 export function connectCliNodeRelay(
@@ -11,7 +14,7 @@ export function connectCliNodeRelay(
   signal.throwIfAborted();
   const url = new URL(`/api/relay/${encodeURIComponent(nodeId)}`, serverUrl);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(url, {
+  const socket = new WebSocket(url, NODE_RELAY_WINDOW_PROTOCOL, {
     headers: {
       Authorization: terminalTicket ? `PersonalTerminal ${terminalTicket}` : `Bearer ${key}`
     },

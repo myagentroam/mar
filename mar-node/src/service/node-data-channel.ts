@@ -2,6 +2,7 @@ import WebSocket from 'ws';
 import { openNodeRelayPath } from '@myagentroam/protocol/node-relay-path';
 import type { NodeStreamHandler, NodeStreamOpen } from '@myagentroam/protocol/node-stream-mux';
 import {
+  NODE_RELAY_WINDOW_PROTOCOL,
   encodeNodeRelayHandshake,
   MAX_NODE_STREAM_FRAME_BYTES
 } from '@myagentroam/protocol/node-stream-wire';
@@ -42,7 +43,9 @@ export class NodeDataChannel {
 
     const url = new URL(nodeConnectEndpoint(config.serverUrl));
     url.pathname = url.pathname.replace(/\/connect$/u, '/relay');
-    const socket = new WebSocket(url, { maxPayload: MAX_NODE_STREAM_FRAME_BYTES });
+    const socket = new WebSocket(url, NODE_RELAY_WINDOW_PROTOCOL, {
+      maxPayload: MAX_NODE_STREAM_FRAME_BYTES
+    });
     this.socket = socket;
     let deadline: NodeJS.Timeout;
     const renew = (delay: number) => {

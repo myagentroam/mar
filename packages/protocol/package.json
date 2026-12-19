@@ -62,6 +62,11 @@
       "types": "./dist/node-relay-path.d.ts",
       "import": "./dist/node-relay-path.js"
     },
+    "./node-stream-flow": {
+      "development": "./src/node-stream-flow.ts",
+      "types": "./dist/node-stream-flow.d.ts",
+      "import": "./dist/node-stream-flow.js"
+    },
     "./node-stream-mux": {
       "development": "./src/node-stream-mux.ts",
       "types": "./dist/node-stream-mux.d.ts",

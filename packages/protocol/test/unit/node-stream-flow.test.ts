@@ -8,11 +8,12 @@ import {
   decodeNodeStreamFrame,
   encodeNodeRelayHandshake,
   encodeNodeStreamFrame,
+  NODE_RELAY_WINDOW_BYTES,
   NODE_STREAM_WINDOW_BYTES as base,
   type NodeStreamFrame
 } from '../../src/node-stream-wire.js';
 
-async function open(offer = true, confirm = true) {
+async function open(offer: boolean | 'relay' = true, confirm: boolean | 'relay' = true) {
   const frames: NodeStreamFrame[] = [];
   const mux = new NodeStreamMux({
     maxStreams: 4,
@@ -23,7 +24,15 @@ async function open(offer = true, confirm = true) {
   });
   const receive = (frame: NodeStreamFrame) => mux.receive(encodeNodeStreamFrame(frame));
   const pending = mux.openStream({ kind: 'file', grant: 'ticket' });
-  receive({ type: 'OPENED', streamId: 1, ...(confirm ? { adaptive: true as const } : {}) });
+  receive({
+    type: 'OPENED',
+    streamId: 1,
+    ...(confirm === 'relay'
+      ? { relayWindow: NODE_RELAY_WINDOW_BYTES }
+      : confirm
+        ? { adaptive: true as const }
+        : {})
+  });
   return { frames, receive, stream: (await pending)! };
 }
 
@@ -54,27 +63,35 @@ describe('Stream consumption feedback', () => {
     }
   });
 
-  it.each([false, true])('only grows when the RTC offer was confirmed: %s', async (confirm) => {
-    vi.useFakeTimers();
-    try {
-      const { stream, frames, receive } = await open(true, confirm);
-      const sending = stream.write(new Uint8Array(base * 5));
-      const sent = () =>
-        frames.filter((f) => f.type === 'DATA').reduce((n, f) => n + f.bytes.length, 0);
-      await vi.advanceTimersByTimeAsync(10);
-      expect(sent()).toBe(base);
-      for (let i = 0; i < 2; i++) {
-        receive({ type: 'WINDOW', streamId: 1, bytes: base });
+  it.each([
+    [true, false],
+    [true, true],
+    ['relay', false],
+    ['relay', 'relay']
+  ] as const)(
+    'only grows after a matching offer %s and confirmation %s',
+    async (offer, confirm) => {
+      vi.useFakeTimers();
+      try {
+        const { stream, frames, receive } = await open(offer, confirm);
+        const sending = stream.write(new Uint8Array(base * 5));
+        const sent = () =>
+          frames.filter((f) => f.type === 'DATA').reduce((n, f) => n + f.bytes.length, 0);
         await vi.advanceTimersByTimeAsync(10);
+        expect(sent()).toBe(base);
+        for (let i = 0; i < 2; i++) {
+          receive({ type: 'WINDOW', streamId: 1, bytes: base });
+          await vi.advanceTimersByTimeAsync(10);
+        }
+        if (confirm) expect(sent()).toBeGreaterThan(base * 3);
+        else expect(sent()).toBe(base * 3);
+        stream.close();
+        await expect(sending).rejects.toThrow('NODE_STREAM_CANCELLED');
+      } finally {
+        vi.useRealTimers();
       }
-      if (confirm) expect(sent()).toBeGreaterThan(base * 3);
-      else expect(sent()).toBe(base * 3);
-      stream.close();
-      await expect(sending).rejects.toThrow('NODE_STREAM_CANCELLED');
-    } finally {
-      vi.useRealTimers();
     }
-  });
+  );
 
   it('does not inflate the flight indefinitely at a constant consumption rate', async () => {
     vi.useFakeTimers();
@@ -99,6 +116,8 @@ describe('Stream consumption feedback', () => {
 
   it('rejects unoffered or malformed adaptive confirmations', async () => {
     await expect(open(false, true)).rejects.toThrow('NODE_STREAM_STATE_INVALID');
+    await expect(open('relay', true)).rejects.toThrow('NODE_STREAM_STATE_INVALID');
+    await expect(open(true, 'relay')).rejects.toThrow('NODE_STREAM_STATE_INVALID');
     const bad = { type: 'OPENED', streamId: 1, adaptive: 1 };
     expect(() => encodeNodeStreamFrame(bad as unknown as NodeStreamFrame)).toThrow();
   });

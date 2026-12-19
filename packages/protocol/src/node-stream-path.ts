@@ -9,7 +9,7 @@ export const NODE_STREAM_RTC_PROTOCOL = 'mar-window-v1';
 const highWater = 512 * 1024;
 
 export type NodeStreamCarrier = {
-  readonly adaptive?: boolean;
+  readonly adaptive?: boolean | 'relay';
   send(bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal, submitted?: () => void): Promise<void>;
   close(): void;
   onMessage(receive: (bytes: unknown) => void): void;
@@ -82,7 +82,7 @@ export function bindNodeStreamPath(input: {
   const { carrier, accept } = input;
   const mux = new NodeStreamMux({
     maxStreams: input.maxStreams,
-    adaptive: carrier.adaptive === true,
+    adaptive: carrier.adaptive ?? false,
     send: async (bytes, signal, submitted) => {
       try {
         await carrier.send(bytes, signal, submitted);

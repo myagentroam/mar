@@ -43,9 +43,9 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
     private readonly release: (error?: Error) => void
   ) {}
 
-  enableAdaptiveWindow(outgoing: StreamBudget, incoming: StreamBudget) {
-    this.#sendCredit.enable(outgoing, 'send');
-    this.#receiveCredit.enable(incoming, 'receive');
+  enableAdaptiveWindow(outgoing: StreamBudget, incoming: StreamBudget, maximum?: number) {
+    this.#sendCredit.enable(outgoing, 'send', maximum);
+    this.#receiveCredit.enable(incoming, 'receive', maximum);
   }
 
   /** Settles when both directions end or the stream is reset, independently of the carrier. */

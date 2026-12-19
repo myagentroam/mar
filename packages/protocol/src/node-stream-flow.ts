@@ -3,7 +3,7 @@ import {
   NODE_STREAM_WINDOW_BYTES as initial
 } from './node-stream-wire.js';
 
-const maximum = 4 * 1024 * 1024;
+const directMaximum = 4 * 1024 * 1024;
 const extraBudget = 8 * 1024 * 1024;
 
 /** One direction of a mux. Each stream keeps its initial allowance even under contention. */
@@ -35,10 +35,15 @@ export class StreamCredit {
   #used = 0;
   #reserved = 0;
   #budget?: StreamBudget;
+  #maximum = initial;
   #adaptive?: AdaptiveWindow;
 
+  get outstanding() {
+    return this.#used - this.#reserved;
+  }
+
   get available() {
-    const limit = this.#adaptive?.limit ?? (this.#budget ? maximum : initial);
+    const limit = this.#adaptive?.limit ?? this.#maximum;
     return Math.max(
       0,
       Math.min(
@@ -55,9 +60,10 @@ export class StreamCredit {
     return undefined;
   }
 
-  enable(budget: StreamBudget, direction: 'send' | 'receive') {
+  enable(budget: StreamBudget, direction: 'send' | 'receive', maximum = directMaximum) {
     this.#budget = budget;
-    if (direction === 'send') this.#adaptive = new AdaptiveWindow();
+    this.#maximum = maximum;
+    if (direction === 'send') this.#adaptive = new AdaptiveWindow(maximum);
   }
 
   // A single writer reserves shared capacity before awaiting the carrier. Only
@@ -79,9 +85,9 @@ export class StreamCredit {
   }
 
   refund(bytes: number) {
-    if (bytes > this.#used - this.#reserved) return false;
+    if (bytes > this.outstanding) return false;
     this.#set(this.#used - bytes);
-    this.#adaptive?.consumed(bytes, this.#used - this.#reserved);
+    this.#adaptive?.consumed(bytes, this.outstanding);
     return true;
   }
 
@@ -96,8 +102,9 @@ export class StreamCredit {
   }
 }
 
-/** Sample one cumulative consumption round at a time. SCTP alone controls network congestion. */
+/** Sample one cumulative consumption round at a time. The transport owns network congestion. */
 class AdaptiveWindow {
+  constructor(private readonly maximum: number) {}
   limit = initial;
   #baseline = Infinity;
   #sample: { start: number; remaining: number; returned: number; limited: boolean } | undefined;
@@ -128,6 +135,6 @@ class AdaptiveWindow {
     this.#baseline = Math.min(this.#baseline, elapsed);
     const target = ((1.25 * sample.returned) / elapsed) * this.#baseline;
     const next = target >= this.limit ? target : (3 * this.limit + target) / 4;
-    this.limit = Math.max(initial, Math.min(maximum, Math.ceil(next / chunk) * chunk));
+    this.limit = Math.max(initial, Math.min(this.maximum, Math.ceil(next / chunk) * chunk));
   }
 }

@@ -17,6 +17,7 @@ export async function openNodeRelayPath(input: {
   const endpoint = bindNodeStreamPath({
     ...input,
     carrier: {
+      adaptive: 'relay',
       close: () => carrier.close(),
       send(bytes, signal, submitted) {
         const written = carrier.send(bytes, signal);

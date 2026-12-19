@@ -1,7 +1,10 @@
 import { NodeConnection, type NodeConnectionPath } from '@myagentroam/protocol/node-connection';
 import { openNodeRelayPath } from '@myagentroam/protocol/node-relay-path';
 import type { NodeStream } from '@myagentroam/protocol/node-stream';
-import { NODE_RELAY_OFFLINE_CLOSE_CODE } from '@myagentroam/protocol/node-stream-wire';
+import {
+  NODE_RELAY_WINDOW_PROTOCOL,
+  NODE_RELAY_OFFLINE_CLOSE_CODE
+} from '@myagentroam/protocol/node-stream-wire';
 import type { WorkbenchStreamTransport } from '../model/workbench.js';
 import { WORKBENCH_NODE_RETENTION_MS } from './active-node-transport-service.js';
 import type { ScopedHttpService } from './scoped-http-service.js';
@@ -272,7 +275,7 @@ export function nodeRelayHandshakeSignal(lifetime: AbortSignal): AbortSignal {
 export async function openBrowserNodeRelay(url: URL, signal: AbortSignal) {
   signal.throwIfAborted();
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(url);
+  const socket = new WebSocket(url, NODE_RELAY_WINDOW_PROTOCOL);
   socket.binaryType = 'arraybuffer';
   let closeCode: number | undefined;
   return openNodeRelayPath({

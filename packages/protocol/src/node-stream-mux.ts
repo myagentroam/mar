@@ -20,7 +20,7 @@ type Options = {
   /** Carriers with synchronous peer delivery must signal submission before reentrant receive. */
   send(bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal, submitted?: () => void): Promise<void>;
   maxStreams: number;
-  adaptive?: boolean;
+  adaptive?: boolean | 'relay';
   /** Authorize only. The returned handler starts after the stream is accepted. */
   accept?(request: NodeStreamOpen, signal: AbortSignal): Promise<NodeStreamHandler | undefined>;
 };
@@ -99,9 +99,13 @@ export class NodeStreamMux {
     const entry = this.#entries.get(frame.streamId);
     if (entry === undefined) return; // A reset can cross frames already in flight.
     if (frame.type === 'OPENED' && entry.pending !== undefined) {
-      if (frame.adaptive) {
-        if (!this.options.adaptive) return entry.stream.reset('NODE_STREAM_STATE_INVALID');
-        entry.stream.enableAdaptiveWindow(this.#outgoing, this.#incoming);
+      if (frame.adaptive || frame.relayWindow) {
+        if (
+          (frame.adaptive && this.options.adaptive !== true) ||
+          (frame.relayWindow && this.options.adaptive !== 'relay')
+        )
+          return entry.stream.reset('NODE_STREAM_STATE_INVALID');
+        entry.stream.enableAdaptiveWindow(this.#outgoing, this.#incoming, frame.relayWindow);
       }
       entry.pending.resolve(entry.stream);
       delete entry.pending;
@@ -155,6 +159,8 @@ export class NodeStreamMux {
     signal: AbortSignal,
     accept: NonNullable<Options['accept']>
   ) {
+    if (frame.relayWindow && this.options.adaptive !== 'relay')
+      return entry.stream.reset('NODE_STREAM_STATE_INVALID');
     entry.accepting = true;
     try {
       const handler = await accept({ kind: frame.kind, grant: frame.grant }, signal);
@@ -164,12 +170,15 @@ export class NodeStreamMux {
         return;
       }
       entry.accepting = false;
-      if (this.options.adaptive) entry.stream.enableAdaptiveWindow(this.#outgoing, this.#incoming);
+      const direct = this.options.adaptive === true;
+      if (direct || frame.relayWindow)
+        entry.stream.enableAdaptiveWindow(this.#outgoing, this.#incoming, frame.relayWindow);
       await this.#send(
         {
           type: 'OPENED',
           streamId: frame.streamId,
-          ...(this.options.adaptive ? { adaptive: true as const } : {})
+          ...(direct ? { adaptive: true as const } : {}),
+          ...(frame.relayWindow ? { relayWindow: frame.relayWindow } : {})
         },
         signal
       );
