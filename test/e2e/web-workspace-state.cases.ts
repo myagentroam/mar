@@ -408,13 +408,20 @@ test('Offline Workspace retains the open session and draft until the Node return
   await queue.getByRole('button', { name: '编辑', exact: true }).click();
   const editor = queue.locator('textarea');
   await editor.fill('尚未保存的编辑');
+  const aside = page.locator('.workspace-aside');
+  const mainBounds = () =>
+    main.evaluate(({ offsetLeft, offsetWidth }) => [offsetLeft, offsetWidth]);
+  await expect(aside).toBeVisible();
+  const expanded = await mainBounds();
   await connect(false);
   await expect(editor).not.toBeEditable();
   await expect(queue.locator('.queue-item-actions button:enabled')).toHaveCount(0);
   await expect(status).toHaveText('节点离线');
   await expect(status.locator('[data-mar-icon="connection-off"]')).toBeVisible();
   await expect(page.locator('.workspace-offline-placeholder, .readonly-banner')).toHaveCount(0);
-  await expect(page.locator('.workspace-aside')).toBeHidden();
+  await expect(aside).toBeHidden();
+  await expect(page.locator('.workspace-grid > .conversation-sidebar')).toBeHidden();
+  expect(await mainBounds()).toEqual(expanded);
   await expect(input).not.toBeEditable();
   await expect(main.locator('.conversation-header-tools')).toHaveCount(0);
   await expect(main.locator('.conversation-title-text')).toHaveText('树会话 1');
@@ -456,6 +463,24 @@ test('Offline Workspace retains the open session and draft until the Node return
   await expect(input).toBeEditable();
   await expect(input).toHaveValue(draft);
   await expect(main.locator('.command-picker')).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await expect(aside).toBeVisible();
+  const expandResources = page.getByRole('button', { name: '展开侧栏', exact: true });
+  if (await expandResources.isVisible()) await expandResources.click();
+  await expect.poll(mainBounds).toEqual(expanded);
+  await main.getByRole('button', { name: '收起辅助工作面' }).click();
+  await expect(aside).toBeHidden();
+  await page.locator('.workspace-grid').evaluate(async (grid) => {
+    await Promise.all(grid.getAnimations().map((animation) => animation.finished));
+  });
+  const collapsed = await mainBounds();
+  expect(collapsed[1]).toBeGreaterThan(expanded[1]);
+  await connect(false);
+  await expect(status).toHaveText('节点离线');
+  expect(await mainBounds()).toEqual(collapsed);
+  await connect(true);
+  await expect(input).toBeEditable();
+  await expect(aside).toBeHidden();
 });
 
 test('Nodes without collaboration retain Aside actions without a fallback viewer', async ({
@@ -4080,6 +4105,11 @@ test('Node reconnection and page realtime recovery resynchronize Node facts and 
   await page.locator('.workspace-aside').getByRole('button', { name: '添加辅助面标签页' }).click();
   await page.getByRole('menuitem', { name: '终端', exact: true }).click();
   await expect(terminalDock).toBeVisible();
+  const grid = page.locator('.workspace-grid');
+  await grid.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map((animation) => animation.finished));
+  });
+  const mainBounds = await grid.locator('> .conversation-panel').boundingBox();
 
   await page.evaluate(() => {
     const mock = (
@@ -4093,12 +4123,23 @@ test('Node reconnection and page realtime recovery resynchronize Node facts and 
   });
   const placeholder = page.locator('.workspace-offline-placeholder');
   await expect(placeholder).toBeVisible();
+  const offlineMainBounds = await placeholder.locator('.workspace-offline-message').boundingBox();
+  expect(offlineMainBounds?.x).toEqual(mainBounds!.x);
+  expect(offlineMainBounds?.width).toEqual(mainBounds!.width);
   await expect(placeholder).toHaveText('节点离线，等待重新连接。');
   await expect(page.locator('.readonly-banner')).toHaveCount(0);
   await expect(page.locator('.workspace-grid')).toHaveCount(1);
   await expect(page.locator('.workspace-grid')).toBeHidden();
   await expect(terminalDock).toHaveCount(1);
   await expect(terminalDock).toBeHidden();
+
+  // A wide Terminal must yield space when the offline desktop is narrowed.
+  await page.setViewportSize({ width: 1000, height: 900 });
+  const offlineMain = placeholder.locator('.workspace-offline-message');
+  await expect.poll(() => offlineMain.evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(360);
+  await expect(offlineMain).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(() => offlineMain.evaluate((el) => el.clientWidth)).toBe(mainBounds!.width);
 
   await page.evaluate(() => {
     const mock = (

@@ -3232,6 +3232,10 @@ for (const [width, theme, cached, failure] of [
       return route.fulfill({ json: {} });
     });
     const scroll = page.locator('.conversation-main .conversation-scroll');
+    const aside = page.locator('#conversation-aside');
+    const asideBounds = () =>
+      aside.evaluate(({ offsetLeft, offsetWidth }) => [offsetLeft, offsetWidth]);
+    let initialBounds: number[] | undefined;
     try {
       await page.goto(
         `${fixture.url}conversation-entry.html?existing=1&workspace-page=1&watch-pending=1&theme=${theme}${cached ? '' : '&initial-empty=1'}`
@@ -3257,11 +3261,16 @@ for (const [width, theme, cached, failure] of [
           Math.abs(spinner.y + spinner.height / 2 - viewport.y - viewport.height / 2)
         ).toBeLessThan(1);
       }
+      if (width >= 768) {
+        await expect(aside).toBeVisible();
+        initialBounds = await asideBounds();
+      }
     } finally {
       releaseInitial();
     }
     const retry = page.locator('.conversation-reload');
     await expect(retry).toHaveText('Failed to load. Retry');
+    if (initialBounds) expect(await asideBounds()).toEqual(initialBounds);
     await expect(retry).toHaveAttribute('aria-description', /hosted-watch-request/);
     await expect(page.locator('.readonly-alert')).toHaveCount(0);
     const status = page.locator('.composer-working');
@@ -3320,6 +3329,7 @@ for (const [width, theme, cached, failure] of [
       releaseRetry();
     }
     await expect(retry).toHaveCount(0);
+    if (initialBounds) expect(await asideBounds()).toEqual(initialBounds);
     await expect(status).toHaveCount(0);
     if (width < 768) await page.locator('[aria-controls="conversation-aside"]').click();
     await expect(page.locator('.files-drop-target')).toBeEnabled();

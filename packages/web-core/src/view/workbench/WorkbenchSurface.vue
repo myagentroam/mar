@@ -268,6 +268,7 @@ const managementPage = computed(() =>
 );
 const cleanupDialogOpen = ref(false);
 const workspaceGrid = ref<HTMLElement>();
+const offlineGrid = ref<HTMLElement>();
 const terminalMount = ref<HTMLElement>();
 const workspaceTerminalTabs = computed(() =>
   props.page.selection.workspaceTabs.filter(props.page.aside.terminalTabOpen)
@@ -276,23 +277,23 @@ const asideSurfaceId = `workspace-aside-${useId()}`;
 const asideAvailableWidth = ref(0);
 const mainMinWidth = 360;
 watch(
-  workspaceGrid,
+  // The retained grid has no dimensions while the offline placeholder replaces it.
+  () => workspaceGrid.value && (offlineGrid.value ?? workspaceGrid.value),
   (element, _previous, onCleanup) => {
     // A detached grid has no new measurement. Seed its next render with the last layout.
     if (element == null) return;
+    const sidebar = element.querySelector<HTMLElement>(
+      '.conversation-sidebar, .offline-list-track'
+    );
     const measure = () => {
       if (!element.clientWidth) return;
-      const sidebar =
-        element.querySelector<HTMLElement>('.conversation-sidebar')?.getBoundingClientRect()
-          .width ?? 0;
-      asideAvailableWidth.value = Math.max(
-        0,
-        element.clientWidth - (props.page.layout.mobileViewport ? 0 : sidebar)
-      );
+      const listWidth = props.page.layout.mobileViewport
+        ? 0
+        : (sidebar?.getBoundingClientRect().width ?? 0);
+      asideAvailableWidth.value = Math.max(0, element.clientWidth - listWidth);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    const sidebar = element.querySelector<HTMLElement>('.conversation-sidebar');
     if (sidebar) observer.observe(sidebar);
     measure();
     onCleanup(() => observer.disconnect());
@@ -401,9 +402,9 @@ const automationEnabled = computed(
     props.page.resources.nodeManifest?.automationExecution?.apiVersion ===
     automationExecutionApiVersion
 );
-const asideVisible = computed(
+// Reserve desktop space independently of whether remote tools can be shown.
+const asideExpanded = computed(
   () =>
-    !offlineSession.value &&
     props.page.application.view === 'nodes' &&
     props.page.selection.workspaceTarget !== undefined &&
     props.page.aside.asideState !== undefined &&
@@ -414,6 +415,11 @@ const asideVisible = computed(
         props.page.layout.mobileWorkspaceSurface === 'terminal'
       : !props.page.aside.asideState.collapsed)
 );
+const asideVisible = computed(() => !workspaceOffline.value && asideExpanded.value);
+const workspaceGridStyle = computed(() => ({
+  '--main-min-width': `${mainMinWidth}px`,
+  '--aside-width': `${asideExpanded.value ? (asideWidth.value ?? 0) : 0}px`
+}));
 watch(asideVisible, (visible) => props.page.aside.setAsideSurfaceVisible(visible), {
   immediate: true
 });
@@ -811,9 +817,15 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         </section>
         <section
           v-if="workspaceOffline && !offlineSession"
+          ref="offlineGrid"
           class="workspace-offline-placeholder"
+          :class="{
+            'workspace-columns offline-columns': page.resources.selectedWorkspace !== undefined
+          }"
+          :style="workspaceGridStyle"
           role="status"
         >
+          <span class="offline-list-track" aria-hidden="true" />
           <div class="workspace-offline-message">
             <MarIcon name="connection-off" class="workspace-offline-icon" aria-hidden="true" />
             <p>
@@ -874,17 +886,14 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           v-else-if="page.resources.selectedWorkspace !== undefined"
           v-show="!workspaceOffline || offlineSession"
           :class="[
-            'workspace-grid',
-            { 'offline-session': offlineSession },
+            'workspace-grid workspace-columns',
+            { 'offline-columns': offlineSession },
             `mobile-surface-${page.layout.mobileWorkspaceSurface}`
           ]"
-          :style="{
-            '--main-min-width': `${mainMinWidth}px`,
-            '--aside-width': `${asideVisible ? (asideWidth ?? 0) : 0}px`
-          }"
+          :style="workspaceGridStyle"
         >
           <WorkspaceSessionList
-            v-show="!offlineSession"
+            v-show="!offlineSession || !page.layout.mobileViewport"
             :aside-supported="page.aside.asideSupported"
             :automation-enabled="automationEnabled"
             :has-automation="page.sessionList.hasAutomation"
@@ -1606,14 +1615,49 @@ onBeforeUnmount(mobileToolsFocus.dispose);
   }
 }
 
-.workspace-grid.offline-session {
-  grid-template-columns: minmax(0, 1fr);
+.workspace-columns {
+  grid-template-columns: var(--mar-session-sidebar-width) minmax(0, 1fr) var(--aside-width, 0px);
+}
+
+.offline-list-track {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .offline-columns > .offline-list-track {
+    display: block;
+  }
+  .offline-columns {
+    background: var(--mar-bg-chrome);
+  }
+  .offline-columns > .conversation-sidebar {
+    /* Keep the list measurable for Aside sizing while its contents are unavailable. */
+    visibility: hidden;
+  }
+  .workspace-offline-placeholder.offline-columns {
+    padding: 0;
+    place-items: stretch;
+  }
+  .offline-columns > .workspace-offline-message {
+    max-width: none;
+    place-content: center;
+    padding: 2rem 1.5rem;
+    background: var(--mar-conversation-canvas);
+  }
+  .offline-columns > .conversation-panel,
+  .offline-columns > .workspace-offline-message {
+    box-shadow: 0 0 0 1px var(--mar-workbench-divider);
+  }
+  .offline-columns::after {
+    content: '';
+    grid-area: 1 / 3;
+    background: var(--mar-bg-panel);
+  }
 }
 
 .workspace-grid {
   display: grid;
   height: 0;
-  grid-template-columns: var(--mar-session-sidebar-width) minmax(0, 1fr) var(--aside-width, 0px);
   width: 100%;
   max-width: 100%;
   min-height: 0;
@@ -1669,7 +1713,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
     display: none;
   }
 
-  .workspace-grid {
+  .workspace-columns {
     /* Budget from the grid before Aside is fitted, so opening it cannot resize the list. */
     grid-template-columns:
       min(var(--mar-session-sidebar-width), clamp(184px, 100% - var(--main-min-width), 242px))
@@ -1687,13 +1731,15 @@ onBeforeUnmount(mobileToolsFocus.dispose);
 }
 
 @media (max-width: 767px) {
+  .workspace-columns {
+    grid-template-columns: 1fr;
+  }
   .workspace-grid {
     position: relative;
     height: 0;
     min-height: 0;
     border-bottom: 0;
     grid-template-rows: minmax(0, 1fr);
-    grid-template-columns: 1fr;
     flex: 1 1 auto;
     overflow: hidden;
   }
