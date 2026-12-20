@@ -432,16 +432,11 @@ export const modelManagementEnUS = {
     imagegen: { name: 'Image generation' },
     mediaTools: { name: 'Media Tools' },
     fields: {
-      asrModelId: 'Transcription model',
-      asrApiKey: 'Transcription API key',
-      ttsModelId: 'Synthesis model',
-      ttsApiKey: 'Synthesis API key',
       provider: 'Provider',
       authType: 'Authentication',
       credentialId: 'Codex OAuth credential',
       codexCredential: 'Codex OAuth credential',
       model: 'Model ID',
-      voice: 'Default voice',
       apiKey: 'API key',
       socks5Url: 'SOCKS5 proxy'
     },

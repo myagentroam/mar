@@ -1,41 +1,9 @@
 import { ConnectorUploadService } from '../../src/connector-upload-service.js';
 import { describe, it, expect, vi } from 'vitest';
-import { crc32, deflateRawSync } from 'node:zlib';
+import { zip } from '../support/connector-zip.js';
 import { userApiKeyCreateSchema } from '@myagentroam/protocol';
 import { prepareUpload } from '../../src/connector-upload.js';
 
-function zip(files: [string, string][]) {
-  const parts: Buffer[] = [],
-    index: Buffer[] = [];
-  let offset = 0;
-  for (const [name, text] of files) {
-    const data = Buffer.from(text),
-      compressed = deflateRawSync(data),
-      path = Buffer.from(name);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(8, 8);
-    local.writeUInt32LE(crc32(data), 14);
-    local.writeUInt32LE(compressed.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(path.length, 26);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50);
-    local.copy(central, 6, 4);
-    central.writeUInt32LE(offset, 42);
-    parts.push(local, path, compressed);
-    index.push(central, path);
-    offset += local.length + path.length + compressed.length;
-  }
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50);
-  end.writeUInt16LE(files.length, 8);
-  end.writeUInt16LE(files.length, 10);
-  end.writeUInt32LE(Buffer.concat(index).length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...parts, ...index, end]);
-}
 const manifest = {
   id: 'demo',
   name: 'Demo',
@@ -123,6 +91,41 @@ describe('custom connector boundary', () => {
       content: Buffer.from(file[1]).toString('base64')
     });
   });
+  it('accepts distinct schema branches and validates every option and secret in each', () => {
+    const branch = (choice: string) => ({
+      required: ['engine', 'mode'],
+      properties: {
+        engine: { type: 'string', const: choice, 'x-labelKey': 'Engine' },
+        mode: { type: 'string', enum: [choice], default: choice, 'x-labelKey': 'Mode' },
+        secret: { type: 'string', writeOnly: true, 'x-labelKey': 'Key' }
+      }
+    });
+    const parse = (second: object) =>
+      prepareUpload(
+        bundle({
+          id: 'speech-tools',
+          credentials: { token: { type: 'API_KEY', field: 'secret' } },
+          configSchema: {
+            type: 'object',
+            additionalProperties: false,
+            oneOf: [branch('a'), second]
+          }
+        }),
+        'custom-example'
+      );
+    expect(parse(branch('b')).manifest.sourceId).toBe('speech-tools');
+    expect(() => parse(branch('a'))).toThrow('CONNECTOR_UPLOAD_INVALID');
+    const b = branch('b');
+    for (const properties of [
+      { ...b.properties, secret: { ...b.properties.secret, enum: ['unsafe'] } },
+      { ...b.properties, secret: { ...b.properties.secret, default: 'unsafe' } },
+      { ...b.properties, secret: { ...b.properties.secret, writeOnly: false } },
+      { ...b.properties, mode: { ...b.properties.mode, default: 'a' } },
+      { ...b.properties, engine: { ...b.properties.engine, writeOnly: true } },
+      { ...b.properties, mode: { ...b.properties.mode, format: 'codex-credential' } }
+    ])
+      expect(() => parse({ ...b, properties })).toThrow('CONNECTOR_UPLOAD_INVALID');
+  });
   it.each([{ scenes: undefined }, { scenes: ['PLAN'] }, { scenes: ['RUN', 'HOSTED'] }])(
     'accepts script configuration independently of legacy scenes: %j',
     ({ scenes }) => {
@@ -192,7 +195,6 @@ describe('custom connector boundary', () => {
     { sourceId: 'spoofed' },
     { scenes: ['RUN', 'RUN'] },
     { id: 'imagegen' },
-    { id: 'speech-tools' },
     { id: 'media-tools' },
     { scripts: [{ name: 'git', file: 'scripts/missing' }] },
     {

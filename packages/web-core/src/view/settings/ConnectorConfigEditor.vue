@@ -54,9 +54,15 @@ const branchOptions = computed(() =>
         ? `OPENAI_${authType}`
         : (provider ?? discriminators[0]?.[1].const ?? String(index));
     const value = String(index);
-    return { index, value, label };
+    return { index, value, label, field: discriminators[0]?.[1] };
   })
 );
+const branchLabel = computed(() => {
+  const field = branchOptions.value[0]?.field;
+  return props.custom && field
+    ? fieldLabel(field)
+    : translate('marAgentModels.connectorConfigurationType');
+});
 const selectedBranch = computed(() => String(branchIndex.value));
 
 function initialValues(schema: Pick<ConnectorConfigSchema, 'properties' | 'required'>) {
@@ -120,7 +126,7 @@ function fieldPlaceholder(key: string, field: ConnectorField): string {
 
 <template>
   <template v-if="branches.length > 1">
-    <MarFormItem :label="translate('marAgentModels.connectorConfigurationType')">
+    <MarFormItem :label="branchLabel">
       <MarSelect
         :model-value="selectedBranch"
         :disabled="disabled"
@@ -131,7 +137,7 @@ function fieldPlaceholder(key: string, field: ConnectorField): string {
         <MarOption
           v-for="option in branchOptions"
           :key="option.index"
-          :label="optionLabel(option.label)"
+          :label="custom ? option.label : optionLabel(option.label)"
           :value="String(option.index)"
         />
       </MarSelect>

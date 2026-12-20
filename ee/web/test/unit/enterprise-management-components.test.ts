@@ -734,7 +734,8 @@ describe('Enterprise management components', () => {
   });
 
   it.each([
-    ['media-tools', 'connectors.mediaTools.name', 'SCRIPT'],
+    ['media-tools', 'connectors.mediaTools.name', 'SKILL'],
+    ['custom-example', 'Example', 'SCRIPT'],
     ['imagegen', 'connectors.imagegen.name', 'TOOL']
   ])(
     'explains shared script credentials only when granting script access: %s',
@@ -750,7 +751,7 @@ describe('Enterprise management components', () => {
                 version: '1.0.0',
                 configVersion: 1,
                 scenes: ['RUN'],
-                capabilities: ['SKILL', capability]
+                capabilities: capability === 'SKILL' ? ['SKILL'] : ['SKILL', capability]
               }
             ]
           };

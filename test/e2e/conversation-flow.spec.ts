@@ -1,3 +1,4 @@
+import { speechFixture } from './support/speech-connector.js';
 import { createHmac, randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createSocket } from 'node:dgram';
@@ -902,24 +903,48 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     await writeFile(join(knowledge, 'guide.md'), 'template version two\n');
     await writeFile(join(workspace, 'AGENTS.template.md'), 'Use template version two.\n');
     // A shared script connector needs its own grant in addition to template access.
+    const { upload } = await expectJson<{ upload: { instanceId: string } }>(
+      await admin.context.post('/api/connectors/uploads?organizationId=' + rootOrganizationId, {
+        headers: { 'x-csrf-token': admin.csrfToken, 'content-type': 'application/zip' },
+        data: speechFixture()
+      }),
+      201
+    );
     const { instance: speech } = await writeJson<{ instance: { id: string } }>(
       admin,
-      'POST',
-      '/api/connectors/instances',
+      'PATCH',
+      '/api/connectors/instances/' + upload.instanceId,
       {
-        packageId: 'media-tools',
+        expectedRevision: 1,
+        expectedVersion: '1.0.0',
         configVersion: 1,
         enabled: true,
         defaultEnabled: true,
-        ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: rootOrganizationId },
-        config: { asrApiKey: 'hosted-asr-fixture', ttsApiKey: 'hosted-tts-fixture', voice: 'cedar' }
-      },
-      201
+        config: {
+          engine: 'Fixture',
+          asrApiKey: 'hosted-asr-fixture',
+          ttsApiKey: 'hosted-tts-fixture',
+          voice: 'cedar'
+        }
+      }
     );
     await resources.createGrant(adminUserId, 'CONNECTOR', speech.id, null, {
       targetType: 'USER',
       targetUserId: adminUserId
     });
+    // A new upload is distributed on the next Node sync, unlike an already installed built-in.
+    node.child.send('sync-connectors');
+    await expect
+      .poll(
+        async () => {
+          const { overrides } = await readJson<{
+            overrides: { instanceId: string; syncStatus: string }[];
+          }>(adminContext, `/api/connectors/nodes/${nodeId}/workspaces/${workspaceId}/overrides`);
+          return overrides.find((row) => row.instanceId === speech.id)?.syncStatus;
+        },
+        { timeout: 15000 }
+      )
+      .toBe('READY');
     const updatedTemplate = await writeJson<{ draft: { revision: number } }>(
       admin,
       'PUT',
@@ -965,7 +990,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect(upgradedSnapshot.conversation.status).toBe('ACTIVE');
     const upgradedRequests = JSON.stringify(modelRequests.slice(requestsAfterImageCopy));
     expect(upgradedRequests).toMatch(/mar.node.conversation.preferences.{0,180}\(none\)/);
-    expect(upgradedRequests).toContain('cr-media-tools-tts');
+    expect(upgradedRequests).toContain('cr-speech-tools-tts');
     expect(upgradedRequests).not.toMatch(/hosted-(asr|tts)-fixture/u);
     const resumedWorkCommand = upgradedSnapshot.turns
       .flatMap((turn) => turn.items)
@@ -1118,7 +1143,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     // Template membership does not grant either the shared script or the personal connector.
     expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
-      'cr-media-tools-tts'
+      'cr-speech-tools-tts'
     );
     expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).not.toContain(
       'contact the Node administrator'
@@ -1627,6 +1652,7 @@ function startNodeConnector(
       conversationHostingProbe: async () => ({ available: true, version: '0.11.1' }),
       reconnect: false
     });
+    process.on('message',message=>{if(message==='sync-connectors')void connector.connectorSync.syncNow();});
     await connector.start();
     if (conversationImageSeed !== undefined) {
       const [image] = connector.runAttachmentService.registerNativeImages(
@@ -1665,7 +1691,7 @@ function startNodeConnector(
     {
       cwd: process.cwd(),
       env: isolatedRunnerEnvironment(join(dirname(configPath), 'runner-home'), process.env),
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     }
   );
   let output = '';

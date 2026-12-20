@@ -106,7 +106,7 @@ export async function startResponsesServer(
         `test -z "$HOSTED_PERSONAL" && ` +
         `test "$(cat /tmp/progress.txt)" = 'tmp-state' && ` +
         `test "$(cat /workspace/scratch/progress.txt)" = 'first-run-progress' && ` +
-        `node /connectors/media-tools/skills/tts/scripts/mar-voice-tts.mjs --list-voices | grep -q '"defaultVoice":"cedar"' && ` +
+        `node /connectors/custom-*/skills/tts/scripts/mar-voice-tts.mjs --list-voices | grep -q '"defaultVoice":"cedar"' && ` +
         `node --input-type=module -e ${checkBinding} && ` +
         `printf 'HOSTED_OUTPUT_WORK_RESUME=ok\\n'`;
       const generatedImageCopyCommand =

@@ -13,7 +13,7 @@ Inspect the input first. Read the input section on stderr for approximate durati
 ffmpeg -nostdin -hide_banner -i "./input.mp4" -map 0:a -t 0 -f null -
 ```
 
-For transcription, check the ASR Skill’s 25 MiB limit per file. Split larger recordings into segments within the limit and record each segment’s start time in the original recording.
+If a separate transcription Skill is available, check its file size, duration and format limits. Split larger recordings into segments within the limit and record each segment’s start time in the original recording.
 
 Use `-c:a copy` for compatible track extraction without quality loss. Re-encode for precise cuts, resampling or filters. Keep the original sample rate and channels unless the task calls for a change. Use WAV or FLAC for further editing and a supported compressed format such as AAC in M4A for sharing.
 

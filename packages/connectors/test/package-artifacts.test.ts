@@ -38,29 +38,16 @@ describe('built-in connector artifacts', () => {
     expect(
       connectorManifestSchema.safeParse({
         ...media,
-        scripts: [{ ...media.scripts![0], exposeCommand: true }]
+        scripts: [{ name: 'demo', file: 'scripts/demo.mjs', credentials: [], exposeCommand: true }]
       }).success
     ).toBe(false);
     expect(media.skills?.map(({ name }) => name).sort()).toEqual([
-      'asr',
       'audio-processing',
-      'tts',
       'video-processing'
     ]);
-    expect(
-      media.scripts?.map(({ name, file, credentials }) => ({ name, file, credentials }))
-    ).toEqual([
-      {
-        name: 'mar-voice-asr',
-        file: 'skills/asr/scripts/mar-voice-asr.mjs',
-        credentials: ['asrApiKey', 'proxy']
-      },
-      {
-        name: 'mar-voice-tts',
-        file: 'skills/tts/scripts/mar-voice-tts.mjs',
-        credentials: ['ttsApiKey', 'proxy']
-      }
-    ]);
+    expect(media.scripts ?? []).toEqual([]);
+    expect(media.credentials ?? {}).toEqual({});
+    expect(media.configSchema).toBeUndefined();
   });
 
   it('serves canonical, exact-version archives whose digest and package descriptor agree', async () => {
@@ -83,7 +70,7 @@ describe('built-in connector artifacts', () => {
             .filter(({ path }) => path.endsWith('.mjs'))
             .map(({ path }) => path)
             .sort()
-        ).toEqual(result!.manifest.scripts!.map(({ file }) => file).sort());
+        ).toEqual([]);
       }
       const guide = archive.files.find((f) => f.path === 'SKILL.md')!;
       const readme = Buffer.from(guide.content, 'base64').toString('utf8');
@@ -96,19 +83,15 @@ describe('built-in connector artifacts', () => {
           expect(requiredTools).toEqual(['run_command']);
           const body = Buffer.from(skill.content, 'base64').toString('utf8');
           expect(body.split(/\r?\n/u)).toContain(`name: ${name}`);
-          if (name === 'audio-processing' || name === 'video-processing') {
-            expect(body + readme).not.toMatch(/\bffprobe\b/iu);
-            expect(body).toContain('login: false');
-            expect(readme).toContain('ffmpeg -version');
-            expect([result!.manifest.description, readme, body].join('\n')).not.toMatch(
-              /bundled [`]?ffmpeg|does not advertise [`]?ffmpeg|not listed in the execution/iu
-            );
-            expect(body).toContain('/workspace/files/');
-            expect(body).toContain('-f null -');
-            expect(body).toContain('ffmpeg -nostdin -n ');
-          } else {
-            expect(body).toContain(`node "<baseDirectory>/scripts/mar-voice-${name}.mjs"`);
-          }
+          expect(body + readme).not.toMatch(/\bffprobe\b/iu);
+          expect(body).toContain('login: false');
+          expect(readme).toContain('ffmpeg -version');
+          expect([result!.manifest.description, readme, body].join('\n')).not.toMatch(
+            /bundled [`]?ffmpeg|does not advertise [`]?ffmpeg|not listed in the execution/iu
+          );
+          expect(body).toContain('/workspace/files/');
+          expect(body).toContain('-f null -');
+          expect(body).toContain('ffmpeg -nostdin -n ');
         }
       }
       expect(archive.files[0]?.path).toBe('connector.json');

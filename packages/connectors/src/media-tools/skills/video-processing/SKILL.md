@@ -15,7 +15,7 @@ ffmpeg -nostdin -hide_banner -i "./input.mp4" -map 0:V:0 -t 0 -f null -
 
 ## Video analysis
 
-Embedded subtitles, scene changes, and silence intervals can reveal content that sparse frame sampling misses. For audio-only output, use the audio-processing Skill. If speech matters, the ASR Skill can transcribe the extracted track.
+Embedded subtitles, scene changes, and silence intervals can reveal content that sparse frame sampling misses. For audio-only output, use the audio-processing Skill. If speech matters, check whether a separate transcription Skill is available before offering to transcribe the extracted track.
 
 ## Editing
 

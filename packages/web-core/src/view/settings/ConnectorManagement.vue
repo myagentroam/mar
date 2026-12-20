@@ -156,7 +156,10 @@ const activeFields = computed(() =>
 // can retain a missing value; a binding may share its name with an unrelated public option.
 function savedFields(instance: ConnectorInstance, template: ConnectorTemplate | undefined) {
   if (template?.custom) {
-    const fields = template.configSchema?.properties ?? {};
+    const fields =
+      matchingBranch(template.configSchema, instance.config)?.properties ??
+      template.configSchema?.properties ??
+      {};
     return Object.fromEntries(
       Object.entries(instance.configured).filter(([key]) => fields[key]?.writeOnly)
     );
@@ -431,7 +434,8 @@ async function save(): Promise<void> {
       else if (field.format === 'socks5-url') {
         const entered = draft.config[key];
         const proxy = typeof entered === 'string' ? entered.trim() : '';
-        if (proxy !== (savedProxies[key] ?? '')) config[key] = proxy || null;
+        if (proxy !== (configuredFields.value[key] ? savedProxies[key] : ''))
+          config[key] = proxy || null;
       } else if (field.writeOnly) {
         const entered = draft.config[key];
         if (typeof entered === 'string' && entered.length > 0) config[key] = entered;

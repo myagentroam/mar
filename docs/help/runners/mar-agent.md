@@ -226,16 +226,15 @@ await tools.agent_list({ scope: 'active', query: 'review', limit: 20 });
 
 **管理 → MAR Agent 模型 → 连接器管理** 只列出你有权管理的已有实例。选择 **新建**，选择内置连接器类型和归属，填写配置后点击 **创建**。每个个人或组织对 ImageGen 和音视频工具（Media Tools）各最多创建一个实例。组织实例由有权管理员管理，并通过连接器授权授予使用权。脚本连接器获授权后，凭据句柄并非安全沙箱：同一执行中的其他命令也可能读取该脚本可用的原始 API Key 或代理凭据。请使用专用、限额并可轮换的凭据。连接器配置与 MAR Agent 文本模型、OAuth 凭据目录、Compact、Skill 安装及 MCP 配置相互独立。
 
-**音视频工具**可在工作区的运行和计划模式以及对话中使用。若升级 Server 后连接器仍只在运行模式可用，请让管理员[升级节点](../deployment/upgrade.md)。升级 Server 后，原语音工具（Speech Tools）实例会自动改名，保留配置、授权、开关和模板关联。四个 Skill 一起授权、启停。
+**音视频工具**在本地处理文件，不上传，也不需要 API Key。可在运行、计划模式和对话中让 Agent 给旁白混入音乐、拼接视频、抽帧，或添加可开关的字幕轨或永久烧录的字幕。处理失败时，请让 Agent 在同一会话检查 `ffmpeg -version` 和可用的编解码器。节点内置版和系统版均可；命令无法启动时，请管理员检查安装和执行权限。
 
-- **本地音视频处理**：两个 API Key 都可留空。可以让 Agent 给旁白混入背景音乐、拼接视频、截取画面或添加字幕。FFmpeg 在本地处理文件，不上传。添加字幕时请说明需要可开关的字幕轨，还是永久烧录到画面中。
-- **语音识别与合成**：只需填写所用服务对应的 OpenAI API Key。识别会上传所选音频，合成会发送所选文本。可选择默认音色（初始为 `alloy`），也可填写共用的 SOCKS5 代理。要移除密钥，点击 **清除已保存的秘密** 并保存。对应服务需重新配置密钥才能使用，本地处理不受影响。
+**语音工具（Speech Tools）**是独立的自定义连接器。升级不会从音视频工具转移语音密钥、授权或模板关联。识别会将所选音频上传给服务商，合成会发送所选文本，都可能产生费用。结果不明时，先核对用量再决定是否重试。
 
-在对话中，请让管理员在[对话模板](../administration/conversation-templates.md)中关联该实例并发布。识别、合成和查询音色需要模板允许联网。
+1. 选择 **新建 → 自定义连接器**，选择归属并上传可信的 `speech-tools.zip`。核对配置后再启用。
+2. 在 **Provider** 中选择 OpenAI 或 QianwenAI Token Plan，再选识别模型、合成模型和默认音色。按需填写识别、合成各自的 API Key，可选填 SOCKS5 代理。切换服务商并保存后，旧密钥和代理不会保留。启用实例，检查目标开关并等待同步。
+3. 让 Agent 列出服务商、模型或音色。查询只读取本地设置，不生成音频。可为单次任务指定模型或音色。需要时间戳时，说明要按词或按段输出 JSON；使用 OpenAI 时为本次识别选择 `whisper-1`。若无法获取时间戳，请换用支持的模型或改为纯文本。
 
-可以问 Agent：「默认用什么音色？还支持哪些？」查询列表不会生成音频。说「这次用 `marin` 朗读这段文字」只影响本次合成，下次未指定时仍用默认音色。若音色不可用，请从列表中另选。
-
-节点内置版和系统版 `ffmpeg` 都可以使用，具体操作取决于可用的编解码器和滤镜。若处理失败，请让 Agent 在同一会话中运行 `ffmpeg -version`。若命令无法启动，请让管理员检查安装和执行权限。识别与合成不依赖 FFmpeg。如果之前分别配置了识别和合成，请新建音视频工具实例并检查授权和目标开关，原有独立实例不会自动合并。
+在对话中使用时，请管理员在[对话模板](../administration/conversation-templates.md)中分别关联需要的实例并发布。语音工具查询列表也需要模板允许联网。若旧节点仅支持运行模式，请管理员[升级节点](../deployment/upgrade.md)。
 
 编辑时，已保存的 API Key 不会回显，留空即可保留。只有能管理该实例的用户才能编辑已保存的 SOCKS5 代理。代理输入框始终隐藏地址，不修改即可保留；如需更换，请全选后输入完整地址。清空可选代理并保存后将改为直连。列表和详情不显示密钥或代理地址。
 
@@ -345,7 +344,9 @@ curl --fail -H "Authorization: Bearer $MAR_USER_KEY" "$base"
 
 使用同一 Key 请求 `GET /api/connectors/instances` 获取修订号，`PATCH /api/connectors/instances/:id` 可提交 `{"expectedRevision":1,"expectedVersion":"1.0.0","configVersion":1,"config":{},"enabled":true}`（替换为当前值）。示例只启用实例。要同时默认启用，在请求中加入 `"defaultEnabled":true`；省略此字段会保留原设置。省略已有凭据字段表示保留。使用用户 API Key 不能读回凭据或代理。`DELETE /api/connectors/instances/:id` 提交 `{"expectedRevision":1}` 删除该实例及其自定义包、授权和覆盖。
 
-ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单放在根目录，可保留 README、LICENSE、参考文档和脚本等配套资源。上传时至少要有根 `SKILL.md` 或一个业务 Skill；这是兼容旧包的最低要求。禁止宿主入口、Tool、Codex 或打包秘密。可声明 `credentials` 与扁平 `configSchema`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。
+ZIP 和解压后文件总量各不超过 10 MiB，最多 1024 个文件。清单放在根目录，可保留 README、LICENSE、参考文档和脚本等配套资源。上传时至少要有根 `SKILL.md` 或一个业务 Skill；这是兼容旧包的最低要求。禁止宿主入口、Tool、Codex 或打包秘密。可声明 `credentials`，静态密钥字段须只写，脚本列出所需名称。代理字段使用 `format: "socks5-url"`、`writeOnly: true` 和 `SOCKS5_URL` 绑定，不设默认值。凭据别名不能与其他只写字段重名。
+
+`configSchema` 可直接声明扁平 `properties`，或用 `oneOf` 为每个选项声明一份完整表单，不要混用。各分支须用同名必填的公开字符串字段区分，`const` 非空且各不相同，`x-labelKey` 作为选择器标题。模型、音色等列表用 `enum` 声明，`default` 从列表中选。每个分支都要声明绑定的秘密字段。切换分支会重置已保存的设置，请同时提交新凭据。
 
 问候脚本只输出 `hello`，不需要句柄。若后续添加了运行配置，在清单中声明 `"scripts": [{"name":"hello-greet","file":"skills/greet/scripts/hello.sh"}]`。节点按绑定名提供 `NODE_CONNECTOR_HELLO_GREET_HANDLE`。只启用可信代码，同一次执行中的其他进程也能利用句柄读取凭据原文。只把句柄作为 Bearer 令牌发送给 `NODE_CONNECTOR_ENDPOINT`：`GET /config` 返回非秘密配置，`GET /credentials/<name>` 返回一项已声明且已绑定的凭据。不要打印句柄或密钥、跟随重定向或将秘密写入包内。
 

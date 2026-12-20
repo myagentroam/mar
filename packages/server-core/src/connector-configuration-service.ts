@@ -543,7 +543,13 @@ export class ConnectorConfigurationService {
     for (const item of winners) {
       const packageId = item.packageId;
       const manifest = this.#requiredManifest(item);
-      if (!hasUsableRuntimeConfiguration(manifest, item.config)) continue;
+      // A built-in that retired its entire form has no runtime parameters or bindings.
+      // Ignore previously saved values without copying secrets to another package.
+      if (
+        (manifest.configSchema || item.upload) &&
+        !hasUsableRuntimeConfiguration(manifest, item.config)
+      )
+        continue;
       const codexCredentialId = this.#codexCredentialId(manifest, item.config);
       if (
         codexCredentialId !== undefined &&

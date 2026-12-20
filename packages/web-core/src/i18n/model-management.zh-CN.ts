@@ -400,16 +400,11 @@ export const modelManagementZhCN = {
     imagegen: { name: '图片生成' },
     mediaTools: { name: '音视频工具' },
     fields: {
-      asrModelId: '语音识别模型',
-      asrApiKey: '语音识别 API Key',
-      ttsModelId: '语音合成模型',
-      ttsApiKey: '语音合成 API Key',
       provider: '服务提供方',
       authType: '认证方式',
       credentialId: 'Codex OAuth 凭据',
       codexCredential: 'Codex OAuth 凭据',
       model: '模型 ID',
-      voice: '默认音色',
       apiKey: 'API Key',
       socks5Url: 'SOCKS5 代理'
     },

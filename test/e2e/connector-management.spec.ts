@@ -768,3 +768,75 @@ test('ZIP upload refreshes the list; updates immediately retain the configuratio
   await expect(button('New')).toBeEnabled();
   await expect(button('Edit')).toBeVisible();
 });
+
+test('an uploaded schema selects dependent options without carrying secrets between branches', async ({
+  page
+}) => {
+  const proxy = 'socks5://outbound.example:1080';
+  const instance = {
+    id: 'custom-instance',
+    packageId: 'custom-demo',
+    ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+    revision: 2,
+    configVersion: 1,
+    enabled: true,
+    defaultEnabled: false,
+    config: { engine: 'Alpha', preset: 'A' },
+    configured: { key: true, route: true }
+  };
+  const custom = {
+    custom: { sourceId: 'demo', instanceId: instance.id },
+    id: instance.packageId,
+    name: 'Example',
+    version: '1.0.0',
+    configVersion: 1,
+    capabilities: ['SCRIPT'],
+    configSchema: {
+      type: 'object',
+      additionalProperties: false,
+      oneOf: ['Alpha', 'Beta'].map((engine) => ({
+        required: ['engine', 'preset'],
+        properties: {
+          engine: { type: 'string', const: engine, 'x-labelKey': 'Engine' },
+          preset: {
+            type: 'string',
+            enum: [engine[0], engine + ' custom'],
+            default: engine[0],
+            'x-labelKey': 'Preset'
+          },
+          key: { type: 'string', writeOnly: true, 'x-labelKey': 'Access key' },
+          route: { type: 'string', writeOnly: true, format: 'socks5-url', 'x-labelKey': 'Route' }
+        }
+      }))
+    }
+  };
+  await page.route('**/api/connectors/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/catalog')) return route.fulfill({ json: { catalog: [custom] } });
+    if (path.endsWith('/instances')) return route.fulfill({ json: { instances: [instance] } });
+    if (path.endsWith('/connection'))
+      return route.fulfill({ json: { revision: 2, proxies: { route: proxy } } });
+    if (route.request().method() === 'PATCH') return route.fulfill({ json: { instance } });
+    return route.abort();
+  });
+  await page.goto(`${fixture.url}connector-management.html?locale=en-US`);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const form = page.getByRole('dialog');
+  await expect(form.getByLabel('Route', { exact: true })).toHaveValue(proxy);
+  await form.getByLabel('Access key', { exact: true }).fill('discard');
+  await form.getByRole('combobox', { name: 'Engine' }).click();
+  await page.getByRole('option', { name: 'Beta' }).click();
+  await expect(form.getByLabel('Route', { exact: true })).toHaveValue('');
+  await expect(form.getByLabel('Access key', { exact: true })).toHaveValue('');
+  await form.getByRole('combobox', { name: 'Preset' }).click();
+  await expect(page.getByRole('option', { name: 'Alpha custom', exact: true })).toHaveCount(0);
+  await page.getByRole('option', { name: 'Beta custom' }).click();
+  await form.getByLabel('Route', { exact: true }).fill(proxy);
+  const save = page.waitForRequest((request) => request.method() === 'PATCH');
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  expect((await save).postDataJSON().config).toEqual({
+    engine: 'Beta',
+    preset: 'Beta custom',
+    route: proxy
+  });
+});

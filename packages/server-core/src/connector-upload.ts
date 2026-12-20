@@ -105,6 +105,70 @@ function filesFromZip(zip: Buffer) {
   return files;
 }
 
+// An upload may select one flat form via a public discriminator. Every branch must
+// independently satisfy the same credential contract, including inactive branches.
+function validateSettings({ configSchema: schema, credentials: bindings = {} }: ConnectorManifest) {
+  if (schema?.oneOf && (schema.properties || schema.required)) invalid();
+  let discriminator: string | undefined;
+  const choices = new Set<string>();
+  for (const branch of schema?.oneOf ?? [
+    { properties: schema?.properties ?? {}, required: schema?.required ?? [] }
+  ]) {
+    const fields = branch.properties ?? {};
+    if (schema?.oneOf) {
+      const constants = Object.entries(fields).filter(([, field]) => field.const !== undefined);
+      const [key, field] = constants[0] ?? [];
+      if (
+        constants.length !== 1 ||
+        !key ||
+        field?.type !== 'string' ||
+        !field.const?.trim() ||
+        field.writeOnly ||
+        field.format ||
+        field.enum ||
+        field.default !== undefined ||
+        !branch.required?.includes(key) ||
+        (discriminator && discriminator !== key) ||
+        choices.has(field.const)
+      )
+        invalid();
+      discriminator = key;
+      choices.add(field.const);
+    }
+    const reserved = (key: string) => Object.hasOwn(Object.prototype, key) || key === 'prototype';
+    if (branch.required?.some((k) => !Object.hasOwn(fields, k))) invalid();
+    for (const [key, field] of Object.entries(fields)) {
+      if (
+        reserved(key) ||
+        (key !== discriminator && field.const !== undefined) ||
+        (field.enum &&
+          (field.writeOnly ||
+            field.type !== 'string' ||
+            !field.enum.length ||
+            (field.default !== undefined && !field.enum.includes(String(field.default))))) ||
+        field.format === 'codex-credential' ||
+        (field.format === 'socks5-url' && !field.writeOnly) ||
+        (field.default !== undefined && typeof field.default !== field.type) ||
+        (field.writeOnly &&
+          (field.default !== undefined || !Object.values(bindings).some((c) => c.field === key)))
+      )
+        invalid();
+    }
+    for (const [key, b] of Object.entries(bindings)) {
+      const f = fields[b.field];
+      if (
+        reserved(key) ||
+        (key !== b.field && fields[key]?.writeOnly) ||
+        b.type === 'CODEX_OAUTH' ||
+        !f?.writeOnly ||
+        f.type !== 'string' ||
+        (b.type === 'SOCKS5_URL') !== (f.format === 'socks5-url')
+      )
+        invalid();
+    }
+  }
+}
+
 /** User packages can supply scripts and instructions, never host modules or OAuth lookups. */
 function validateUpload(m: ConnectorManifest, files: Map<string, Buffer>) {
   if (
@@ -113,40 +177,13 @@ function validateUpload(m: ConnectorManifest, files: Map<string, Buffer>) {
     m.runtimeApiVersion !== 1 ||
     m.sourceId !== undefined ||
     new Set(m.scenes).size !== m.scenes.length ||
-    ['imagegen', 'media-tools', 'speech-tools', 'voice-tts', 'voice-asr'].includes(m.id) ||
+    ['imagegen', 'media-tools', 'voice-tts', 'voice-asr'].includes(m.id) ||
     !/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/u.test(m.version) ||
-    m.configSchema?.oneOf ||
     (!m.skills?.length && !m.setup)
   )
     invalid();
-  const fields = m.configSchema?.properties ?? {},
-    bindings = m.credentials ?? {};
-  const reserved = (key: string) => Object.hasOwn(Object.prototype, key) || key === 'prototype';
-  if (m.configSchema?.required?.some((k) => !Object.hasOwn(fields, k))) invalid();
-  for (const [key, field] of Object.entries(fields)) {
-    if (
-      reserved(key) ||
-      field.const !== undefined ||
-      field.format === 'codex-credential' ||
-      (field.format === 'socks5-url' && !field.writeOnly) ||
-      (field.default !== undefined && typeof field.default !== field.type) ||
-      (field.writeOnly &&
-        (field.default !== undefined || !Object.values(bindings).some((c) => c.field === key)))
-    )
-      invalid();
-  }
-  for (const [key, b] of Object.entries(bindings)) {
-    const f = fields[b.field];
-    if (
-      reserved(key) ||
-      (key !== b.field && fields[key]?.writeOnly) ||
-      b.type === 'CODEX_OAUTH' ||
-      !f?.writeOnly ||
-      f.type !== 'string' ||
-      (b.type === 'SOCKS5_URL') !== (f.format === 'socks5-url')
-    )
-      invalid();
-  }
+  validateSettings(m);
+  const bindings = m.credentials ?? {};
   // Script names share the same environment key after case and hyphen normalization.
   const scriptNames = new Set<string>();
   for (const script of m.scripts ?? []) {

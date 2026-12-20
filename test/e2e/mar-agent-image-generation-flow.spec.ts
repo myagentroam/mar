@@ -5,7 +5,7 @@ import {
   createPlaywrightTestLicenseDocument,
   getPlaywrightTestLicensePublicKey
 } from './support/playwright-test-license.js';
-import { startVoiceUpstream } from '../../packages/connectors/test/support/voice-upstream.js';
+import { speechFixture } from './support/speech-connector.js';
 import { ResourceGrantService } from '../../ee/server/src/rbac/resource-grant-service.js';
 import { ConnectorUploadService } from '../../packages/server-core/src/connector-upload-service.js';
 import { UserApiKeyService } from '../../packages/server-core/src/user-api-key-service.js';
@@ -191,7 +191,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
     await createPlaywrightTestDatabase(testDatabase);
     let serverApp: Awaited<ReturnType<typeof createServerApp>>['app'] | undefined;
     const originalFetch = globalThis.fetch;
-    let voice: Awaited<ReturnType<typeof startVoiceUpstream>> | undefined;
+
     const imageRequests: CapturedImageRequest[] = [];
     let connector: NodeConnector | undefined;
 
@@ -458,8 +458,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
       expect(modelServer.toolResult()).toBe('details delivered');
       expect(imageRequests).toHaveLength(2);
       if (process.platform === 'linux') {
-        voice = await startVoiceUpstream(workspacePath);
-        const created = await app.inject({
+        const media = await app.inject({
           method: 'POST',
           url: '/api/connectors/instances',
           headers: admin.headers,
@@ -468,13 +467,37 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
             configVersion: 1,
             enabled: true,
             defaultEnabled: true,
-            config:
-              provider === 'CODEX_OAUTH'
-                ? {}
-                : { asrApiKey: 'test-asr', ttsApiKey: 'test-tts', socks5Url: voice.proxy.url }
+            config: {}
           }
         });
-        expect(created.statusCode, created.body).toBe(201);
+        expect(media.statusCode, media.body).toBe(201);
+        const upload = await app.inject({
+          method: 'POST',
+          url: '/api/connectors/uploads',
+          headers: { ...admin.headers, 'content-type': 'application/zip' },
+          payload: speechFixture()
+        });
+        expect(upload.statusCode, upload.body).toBe(201);
+        const proxy = 'socks5://localhost:1080';
+        const created = await app.inject({
+          method: 'PATCH',
+          url: '/api/connectors/instances/' + upload.json().upload.instanceId,
+          headers: admin.headers,
+          payload: {
+            expectedRevision: 1,
+            expectedVersion: '1.0.0',
+            configVersion: 1,
+            enabled: true,
+            defaultEnabled: true,
+            config: {
+              engine: 'Fixture',
+              ...(provider === 'CODEX_OAUTH'
+                ? {}
+                : { asrApiKey: 'test-asr', ttsApiKey: 'test-tts', socks5Url: proxy })
+            }
+          }
+        });
+        expect(created.statusCode, created.body).toBe(200);
         expect(created.body).not.toMatch(/test-asr|test-tts|socks5:/u);
         const item = created.json().instance;
         const connection = await app.inject({
@@ -485,9 +508,30 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         expect(connection.headers['cache-control']).toContain('no-store');
         expect(connection.json()).toEqual({
           revision: item.revision,
-          proxies: provider === 'CODEX_OAUTH' ? {} : { socks5Url: voice.proxy.url }
+          proxies: provider === 'CODEX_OAUTH' ? {} : { socks5Url: proxy }
         });
-        const runVoice = async (phase: 'synthesize' | 'list' | 'disabled') => {
+        const sync = (
+          connector as unknown as {
+            connectorSync: import('../../mar-node/src/connectors/sync.js').ConnectorSyncService;
+          }
+        ).connectorSync;
+        await sync.syncNow();
+        await expect
+          .poll(
+            async () => {
+              const list = await app.inject({
+                url: workspaceTarget + '/overrides',
+                headers: admin.headers
+              });
+              return list
+                .json()
+                .overrides.find((row: { instanceId: string }) => row.instanceId === item.id)
+                ?.syncStatus;
+            },
+            { timeout: 15000 }
+          )
+          .toBe('READY');
+        const runVoice = async (phase: 'bindings' | 'list' | 'disabled') => {
           modelServer.voicePhase = phase;
           const message = await app.inject({
             method: 'POST',
@@ -499,8 +543,8 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
               clientMessageId: 'voice-' + phase,
               modelId,
               content:
-                phase === 'synthesize'
-                  ? 'Load all four Media Tools skills. Transcribe source.wav and synthesize the transcript.'
+                phase === 'bindings'
+                  ? 'Load both Media Tools and Speech Tools skills. Check the uploaded script bindings.'
                   : phase === 'list'
                     ? 'List the available speech voices without generating audio.'
                     : 'Check that the voice connector is disabled.'
@@ -517,33 +561,25 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         if (provider === 'CODEX_OAUTH') {
           // This session started with /plan. Listing voices reads settings without writing files.
           await runVoice('list');
-          expect(voice.calls).toEqual([]);
+
           return;
         }
-        await writeFile(join(workspacePath, 'source.wav'), 'audio-fixture');
-        await runVoice('synthesize');
-        expect(voice.calls).toEqual(['asr', 'tts:marin', 'tts:alloy']);
-        expect(voice.proxy.destinations).toEqual([
-          { host: 'api.openai.com', port: 443 },
-          { host: 'api.openai.com', port: 443 },
-          { host: 'api.openai.com', port: 443 }
-        ]);
-        expect(await readFile(join(workspacePath, 'transcript.txt'), 'utf8')).toBe('Hello fixture');
-        const wav = await readFile(join(workspacePath, 'out.wav'));
-        expect(wav.toString('ascii', 0, 4)).toBe('RIFF');
-        expect(wav.subarray(44)).toEqual(Buffer.from([1, 2, 3, 4]));
+        await runVoice('bindings');
         const changed = await app.inject({
           method: 'PATCH',
           url: `/api/connectors/instances/${item.id}`,
           headers: admin.headers,
-          payload: { expectedRevision: item.revision, configVersion: 1, enabled: false }
+          payload: {
+            expectedRevision: item.revision,
+            expectedVersion: '1.0.0',
+            configVersion: 1,
+            enabled: false
+          }
         });
         expect(changed.statusCode, changed.body).toBe(200);
         await runVoice('disabled');
-        expect(voice.calls).toEqual(['asr', 'tts:marin', 'tts:alloy']);
       }
     } finally {
-      await voice?.close();
       globalThis.fetch = originalFetch;
       await connector?.stop();
       for (const [key, value] of inherited) {
@@ -580,7 +616,7 @@ class ImageToolAnthropicServer {
   #sawImageSkillGuidance = false;
   #toolResult = '';
   #sequence = 0;
-  voicePhase?: 'synthesize' | 'list' | 'disabled';
+  voicePhase?: 'bindings' | 'list' | 'disabled';
   constructor(private readonly prefix: string) {}
 
   async listen(): Promise<string> {
@@ -625,7 +661,7 @@ class ImageToolAnthropicServer {
         if (phase !== 'disabled' && toolResult(body.messages, 'load-asr') === undefined) {
           const catalog = JSON.stringify(body.messages);
           if (
-            !catalog.includes('Skill cr-media-tools-asr:') ||
+            !catalog.includes('Skill cr-speech-tools-asr:') ||
             /mar-voice-(asr|tts)/u.test(catalog)
           ) {
             this.#toolResult = 'Missing speech Skill or command exposed before Skill load';
@@ -641,7 +677,10 @@ class ImageToolAnthropicServer {
                 {
                   id,
                   name: 'skill_load',
-                  input: { name: 'cr-media-tools-' + kind }
+                  input: {
+                    name:
+                      (kind.endsWith('-processing') ? 'cr-media-tools-' : 'cr-speech-tools-') + kind
+                  }
                 }
               ]);
             if (result !== '{"success":true}') {
@@ -657,16 +696,10 @@ class ImageToolAnthropicServer {
           const lookup = 'command -v mar-voice-asr || :; command -v mar-voice-tts || :';
           const inherited = (await executeFile('sh', ['-c', lookup])).stdout.trimEnd();
           const checks = [`test "$(${lookup})" = ${shellQuote(inherited)}`];
-          if (phase === 'synthesize') {
+          if (phase === 'bindings') {
             const asr = voiceScript(body.messages, 'asr');
             const tts = voiceScript(body.messages, 'tts');
-            checks.push(
-              'export NODE_EXTRA_CA_CERTS="$PWD/voice.crt" NODE_OPTIONS="--require=./loopback.cjs"',
-              `${asr} --input source.wav --output transcript.txt`,
-              `${tts} --input transcript.txt --output custom.wav --voice marin`,
-              `${tts} --input transcript.txt --output out.wav`,
-              `${tts} --list-voices`
-            );
+            checks.push(asr, tts, `${tts} --list-voices`);
           } else if (phase === 'list') {
             checks.push(`${voiceScript(body.messages, 'tts')} --list-voices`);
           } else {
@@ -841,7 +874,7 @@ function shellQuote(value: string): string {
 }
 
 function voiceScript(messages: unknown, kind: 'asr' | 'tts'): string {
-  const skill = `cr-media-tools-${kind}`;
+  const skill = `cr-speech-tools-${kind}`;
   for (const message of Array.isArray(messages) ? messages : []) {
     if (!isRecord(message)) continue;
     const content = message['content'];
@@ -1205,11 +1238,11 @@ test('user API key connector CRUD preserves configuration and distributes compat
         enabled: false,
         defaultEnabled: false,
         configVersion: 1,
-        config: { asrApiKey: credential, ttsApiKey: credential }
+        config: {}
       }
     });
     expect(built.statusCode).toBe(201);
-    expect(built.body.includes(credential)).toBe(false);
+    expect(built.json().instance.configured).toEqual({});
     await mkdir(join(directory, 'scripts'));
     await mkdir(join(directory, 'skills/pdf/scripts'), { recursive: true });
     await writeFile(join(directory, 'SKILL.md'), 'Check environment');

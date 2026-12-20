@@ -1092,6 +1092,93 @@ describe('ConnectorConfigurationService', () => {
     expect((initial as Record<string, unknown>)['binding_revision']).toBe(2);
   });
 
+  it('retains local Skills but never projects old settings after a built-in retires its form', async () => {
+    const fixture = setup({
+      instances: [storedRow('saved', { apiKey: 'obsolete', voice: 'old' }, { package_id: 'local' })]
+    });
+    const service = new ConnectorConfigurationService(
+      { raw: fixture.raw },
+      {
+        catalog: [
+          {
+            id: 'local',
+            name: 'Local',
+            version: '2.0.0',
+            configVersion: 1,
+            manifestVersion: 1,
+            runtimeApiVersion: 1,
+            scenes: ['RUN'],
+            skills: [{ name: 'edit', requiredTools: ['run_command'] }]
+          }
+        ],
+        access: fixture.access
+      }
+    );
+    expect(await service.getInstance(7, 'saved')).toMatchObject({ config: {}, configured: {} });
+    const selected = await service.selectForExecution(scope);
+    expect(
+      selected.map(({ instanceId, config, bindings }) => ({ instanceId, config, bindings }))
+    ).toEqual([{ instanceId: 'saved', config: {}, bindings: [] }]);
+    await expect(
+      service.update(7, 'saved', {
+        configVersion: 1,
+        expectedRevision: 1,
+        config: { apiKey: 'new' }
+      })
+    ).rejects.toThrow('CONNECTOR_CONFIG_INVALID');
+  });
+
+  it('clears shared field names and applies new defaults on an uploaded discriminator change', async () => {
+    const descriptor = {
+      id: 'custom-test',
+      version: '1.0.0',
+      configVersion: 1,
+      runtimeApiVersion: 1
+    };
+    const upload = {
+      ...descriptor,
+      name: 'Example',
+      manifestVersion: 1,
+      credentials: {
+        auth: { type: 'API_KEY', field: 'key' },
+        proxy: { type: 'SOCKS5_URL', field: 'route' }
+      },
+      configSchema: {
+        type: 'object',
+        additionalProperties: false,
+        oneOf: ['a', 'b'].map((engine) => ({
+          required: ['engine', 'mode'],
+          properties: {
+            engine: { type: 'string', const: engine, 'x-labelKey': 'Engine' },
+            mode: { type: 'string', enum: [engine], default: engine, 'x-labelKey': 'Mode' },
+            key: { type: 'string', writeOnly: true, 'x-labelKey': 'Key' },
+            route: { type: 'string', writeOnly: true, format: 'socks5-url', 'x-labelKey': 'Proxy' }
+          }
+        }))
+      }
+    };
+    const row = storedRow(
+      'demo',
+      { engine: 'a', mode: 'a', key: 'old', route: 'socks5://example.test:1080' },
+      {
+        package_id: descriptor.id,
+        source_id: 'test',
+        manifest: upload,
+        revision: 2,
+        descriptor: { ...descriptor, size: 5, contentHash: 'a'.repeat(64) }
+      }
+    );
+    const { service } = setup({ instances: [row] });
+    const patch = { expectedVersion: '1.0.0', configVersion: 1, expectedRevision: 2 };
+    await expect(
+      service.update(7, 'demo', { ...patch, config: { engine: 'b', mode: 'a' } })
+    ).rejects.toThrow('CONNECTOR_CONFIG_INVALID');
+    const changed = await service.update(7, 'demo', { ...patch, config: { engine: 'b' } });
+    expect(changed.config).toEqual({ engine: 'b', mode: 'b' });
+    expect(changed.configured).toMatchObject({ auth: false, proxy: false });
+    expect(JSON.parse(String(row.config))).toEqual(changed.config);
+  });
+
   it('does not carry API keys across a branch change', async () => {
     const initial = storedRow('i1', {
       provider: 'OPENAI',
