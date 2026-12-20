@@ -737,6 +737,9 @@ test('ZIP upload refreshes the list; updates immediately retain the configuratio
   await defaultSwitch.uncheck();
   await expect(page.getByRole('textbox', { name: 'Access key' })).toHaveValue('');
   await expect(dialog.getByRole('button', { name: 'Clear saved secret' })).toHaveCount(0);
+  const savedKey = page.getByRole('textbox', { name: 'Access key' });
+  await savedKey.fill('discarded-replacement');
+  await savedKey.clear();
   const profile = dialog.getByRole('textbox', { name: 'Profile' });
   await profile.fill('');
   await button('Save').click();
@@ -821,6 +824,13 @@ test('an uploaded schema selects dependent options without carrying secrets betw
   });
   await page.goto(`${fixture.url}connector-management.html?locale=en-US`);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const key = page.getByLabel('Access key', { exact: true });
+  await expect(page.getByRole('button', { name: 'Clear saved secret' })).toHaveCount(0);
+  await expect(key).toHaveAttribute(
+    'placeholder',
+    'Leave blank while editing to keep the current key.'
+  );
+  await expect(key).toHaveAttribute('type', 'password');
   const form = page.getByRole('dialog');
   await expect(form.getByLabel('Route', { exact: true })).toHaveValue(proxy);
   await form.getByLabel('Access key', { exact: true }).fill('discard');
@@ -829,6 +839,7 @@ test('an uploaded schema selects dependent options without carrying secrets betw
   await expect(form.getByLabel('Route', { exact: true })).toHaveValue('');
   await expect(form.getByLabel('Access key', { exact: true })).toHaveValue('');
   await form.getByRole('combobox', { name: 'Preset' }).click();
+  await expect(key).not.toHaveAttribute('placeholder', /Leave blank/);
   await expect(page.getByRole('option', { name: 'Alpha custom', exact: true })).toHaveCount(0);
   await page.getByRole('option', { name: 'Beta custom' }).click();
   await form.getByLabel('Route', { exact: true }).fill(proxy);

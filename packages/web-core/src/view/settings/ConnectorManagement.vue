@@ -440,7 +440,6 @@ async function save(): Promise<void> {
         const entered = draft.config[key];
         if (typeof entered === 'string' && entered.length > 0) config[key] = entered;
         else if (instance === undefined && requiredFields.value.has(key)) config[key] = null;
-        else if (entered === null) config[key] = null;
       } else if (draft.config[key] !== undefined) config[key] = draft.config[key]!;
     }
     if (instance === undefined) {

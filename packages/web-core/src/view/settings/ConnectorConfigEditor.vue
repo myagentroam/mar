@@ -4,7 +4,6 @@ import { MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
-import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import type { ConnectorConfigSchema, ConnectorField } from '@myagentroam/protocol';
 
@@ -87,7 +86,7 @@ watch(
   { immediate: true }
 );
 
-function update(key: string, value: string | boolean | null): void {
+function update(key: string, value: string | boolean): void {
   emit('update:modelValue', { ...props.modelValue, [key]: value });
 }
 
@@ -109,15 +108,8 @@ function optionLabel(value: string): string {
   return label === key ? value : label;
 }
 
-function isConfigured(key: string): boolean {
-  return props.modelValue[key] !== null && props.configured?.[key] === true;
-}
-
 function fieldPlaceholder(key: string, field: ConnectorField): string {
-  if (field.writeOnly && isConfigured(key))
-    return translate(
-      props.custom ? 'marAgentModels.connectorKeepSecret' : 'marAgentModels.keyHint'
-    );
+  if (field.writeOnly && props.configured?.[key]) return translate('marAgentModels.keyHint');
   if (field.format === 'codex-credential')
     return translate('marAgentModels.connectorCredentialSelect');
   return '';
@@ -209,17 +201,5 @@ function fieldPlaceholder(key: string, field: ConnectorField): string {
         ><MarIcon :name="visible ? 'view' : 'view-off'"
       /></template>
     </MarInput>
-    <MarButton
-      v-if="
-        field.format !== 'socks5-url' &&
-        field.writeOnly &&
-        isConfigured(key) &&
-        !requiredFields?.includes(key)
-      "
-      link
-      :disabled="disabled"
-      @click="update(key, null)"
-      >{{ translate('marAgentModels.connectorClearSecret') }}</MarButton
-    >
   </MarFormItem>
 </template>

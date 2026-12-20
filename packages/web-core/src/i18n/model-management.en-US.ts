@@ -110,7 +110,6 @@ export const modelManagementEnUS = {
     connectorRefreshRequired:
       'The connector configuration changed. Refresh the list and edit it again.',
     connectorDetails: 'Connector details',
-    connectorKeepSecret: 'Leave blank to keep the saved value',
     connectorCredentialSelect: 'Select a registered Codex OAuth credential',
     connectorConfigurationType: 'Configuration type',
     connectorRequired: 'This field is required.',
@@ -118,7 +117,6 @@ export const modelManagementEnUS = {
     connectorValueTooLong: 'The value exceeds the maximum length.',
     connectorValueInvalid: 'Enter a value in the required format.',
     connectorSecretConfigured: 'Configured',
-    connectorClearSecret: 'Clear saved secret',
     connectorSaved: 'Connector configuration saved.',
     connectorRemoveTitle: 'Remove connector',
     connectorRemoveConfirm:
