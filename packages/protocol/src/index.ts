@@ -402,7 +402,7 @@ export const nodeUpgradeStatusSchema = z.object({
   updatedAt: z.number().int().nonnegative()
 });
 export type NodeUpgradeStatus = z.infer<typeof nodeUpgradeStatusSchema>;
-const legacyNodeUpgradeResultSchema = z.discriminatedUnion('state', [
+const nodeUpgradeResultSchema = z.discriminatedUnion('state', [
   z.object({ attemptId: z.string().uuid(), state: z.literal('SUCCEEDED') }),
   z.object({
     attemptId: z.string().uuid(),
@@ -413,7 +413,8 @@ const legacyNodeUpgradeResultSchema = z.discriminatedUnion('state', [
       .max(80)
   })
 ]);
-export type LegacyNodeUpgradeResult = z.infer<typeof legacyNodeUpgradeResultSchema>;
+export type NodeUpgradeResult = z.infer<typeof nodeUpgradeResultSchema>;
+export type LegacyNodeUpgradeResult = NodeUpgradeResult;
 
 /** Shared wire identity for the restricted idle-only upgrade request. */
 export const NODE_IDLE_UPGRADE_REQUESTER = {
@@ -448,7 +449,10 @@ export const nodeMetadataSchema = z
       .optional(),
     /** Node-owned idle admission, independent of live Supervisor progress. */
     idleOnlyUpgrade: z.literal(true).optional(),
-    legacyUpgradeResult: legacyNodeUpgradeResultSchema.optional(),
+    supervisorVersion: z.string().trim().min(1).max(128).optional(),
+    // A completed local installation, replayable over the authenticated control connection.
+    upgradeRecovery: nodeUpgradeResultSchema.optional(),
+    legacyUpgradeResult: nodeUpgradeResultSchema.optional(),
     legacyUpgradeStartup: z
       .object({
         processId: z.string().uuid(),

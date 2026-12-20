@@ -15,6 +15,27 @@ const capabilities = {
 };
 
 describe('idle-only upgrade negotiation', () => {
+  it('strips unknown restart facts but rejects invalid attempt identities', () => {
+    const recovery = {
+      attemptId: '00000000-0000-4000-8000-000000000001',
+      state: 'FAILED',
+      errorCode: 'NODE_UPGRADE_INSTALL_TIMEOUT'
+    };
+    const metadata = {
+      supervisorVersion: '0.17.12',
+      upgradeRecovery: { ...recovery, ignored: true }
+    };
+    expect(nodeCapabilitiesSchema.parse({ ...capabilities, metadata }).metadata).toEqual({
+      supervisorVersion: '0.17.12',
+      upgradeRecovery: recovery
+    });
+    expect(
+      nodeCapabilitiesSchema.safeParse({
+        ...capabilities,
+        metadata: { upgradeRecovery: { ...recovery, attemptId: 'bad' } }
+      }).success
+    ).toBe(false);
+  });
   it('accepts the explicit metadata capability on the same connection', () => {
     const parsed = nodeCapabilitiesSchema.parse({
       ...capabilities,

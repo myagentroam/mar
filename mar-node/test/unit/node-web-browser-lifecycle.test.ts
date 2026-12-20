@@ -101,16 +101,9 @@ describe('Node browser preparation lifecycle', () => {
       await mkdir(dirname(requestPath), { recursive: true });
       await writeFile(requestPath, JSON.stringify({ schemaVersion: 1, targetVersion: '1.2.3' }));
       mocks.load.mockResolvedValue({ dataDirectory: directory });
-      const next = join(
-        directory,
-        'node-versions',
-        '1.2.3',
-        'node_modules',
-        '@myagentroam',
-        'node',
-        'dist',
-        'main.js'
-      );
+      let next = '';
+      const candidate = (prefix: string) =>
+        join(prefix, 'node_modules', '@myagentroam', 'node', 'dist', 'main.js');
       const codes = [75, 0, 0, browserCode, 0];
       mocks.spawn.mockImplementation((_command: string, args: string[]) => {
         const child = new EventEmitter();
@@ -119,8 +112,13 @@ describe('Node browser preparation lifecycle', () => {
         void (async () => {
           await Promise.resolve();
           if (args[0] === 'install') {
+            next = candidate(args[2]!);
             await mkdir(dirname(next), { recursive: true });
             await writeFile(next, 'fixture');
+            await writeFile(
+              join(dirname(next), 'supervisor.js'),
+              `export const supervisorVersion='1.2.3';export {runSupervisor} from '${new URL('../../src/supervisor.ts', import.meta.url).href}';`
+            );
           }
           child.emit('exit', code);
           child.emit('close', code);

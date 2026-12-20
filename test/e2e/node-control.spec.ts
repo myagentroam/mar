@@ -534,7 +534,13 @@ test('Admin creates a one-use token and Node registers, sends heartbeats, and ca
   }
 });
 
-test('Node management sends the latest npm stable version not exceeding Server to Supervisor-capable Nodes', async () => {
+test('Node management sends the latest npm stable version not exceeding Server to Supervisor-capable Nodes', async () =>
+  exerciseUpgrade(false));
+
+test('Node management settles a failed live install on source restart and accepts a retry', async () =>
+  exerciseUpgrade(true));
+
+async function exerciseUpgrade(managed: boolean) {
   const directory = await mkdtemp(join(tmpdir(), 'my-agent-roam-upgrade-e2e-'));
   const nodeUpgrades = new NodeUpgradeService('0.17.41', async (specifier) =>
     specifier === '@myagentroam/node' ? ['0.17.42', '0.17.40', '0.17.39'] : undefined
@@ -542,9 +548,17 @@ test('Node management sends the latest npm stable version not exceeding Server t
   const app = createServerApp({
     databasePath: join(directory, 'server.sqlite'),
     secureCookies: false,
+    liveUpgrades: managed,
     nodeUpgrades
   });
   let nodeProcess: ChildProcess | undefined;
+  async function stopNode() {
+    const child = nodeProcess;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    child.kill('SIGTERM');
+    await exited;
+  }
   let nodeStderr = '';
   try {
     const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
@@ -585,9 +599,10 @@ test('Node management sends the latest npm stable version not exceeding Server t
       import { NodeConnector } from './mar-node/src/connector.ts';
       const configPath = process.argv[1];
       const connector = new NodeConnector({
+        ...(${managed}?{supervisorUpgradeHandoff:{handoff:async()=>{process.send('accepted');}}}:{}),
         configPath,
         capabilities: {
-          platform: 'linux', architecture: 'x64', nodeAppVersion: '0.16.39',
+          platform: 'linux', architecture: 'x64', nodeAppVersion: '${managed ? '0.17.8' : '0.16.39'}',
           nodeVersion: process.version, codex: { available: false },
           claudeCode: { available: false }, openCode: { available: false }
         },
@@ -595,17 +610,23 @@ test('Node management sends the latest npm stable version not exceeding Server t
         upgradeReady: () => undefined
       });
       await connector.start();
-      for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => connector.stop());
+      for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {await connector.stop();process.exit(0);});
     `;
-    nodeProcess = spawn(
-      process.execPath,
-      ['--import', 'tsx', '--input-type=module', '--eval', nodeScript, configPath],
-      {
-        cwd: process.cwd(),
-        stdio: ['ignore', 'ignore', 'pipe'],
-        env: { ...process.env, MAR_NODE_SUPERVISED: '1' }
-      }
-    );
+    const startNode = () =>
+      spawn(
+        process.execPath,
+        ['--import', 'tsx', '--input-type=module', '--eval', nodeScript, configPath],
+        {
+          cwd: process.cwd(),
+          stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+          env: { ...process.env, MAR_NODE_SUPERVISED: '1' }
+        }
+      );
+    nodeProcess = startNode();
+    let accepted = false;
+    nodeProcess.on('message', (message) => {
+      if (message === 'accepted') accepted = true;
+    });
     nodeProcess.stderr?.on('data', (chunk: Buffer) => {
       nodeStderr = (nodeStderr + chunk.toString()).slice(-8_192);
     });
@@ -629,23 +650,48 @@ test('Node management sends the latest npm stable version not exceeding Server t
     }>().nodes[0]!;
     const nodeId = node.id;
     expect(node.upgradeAvailability).toEqual({ state: 'AVAILABLE', targetVersion: '0.17.40' });
-    const response = await app.inject({
-      method: 'POST',
-      url: `/api/nodes/${nodeId}/upgrade`,
-      payload: { targetVersion: node.upgradeAvailability.targetVersion },
-      headers: { cookie, 'x-csrf-token': csrf }
-    });
+    const push = () =>
+      app.inject({
+        method: 'POST',
+        url: managed ? `/api/management/nodes/${nodeId}/upgrade` : `/api/nodes/${nodeId}/upgrade`,
+        payload: { targetVersion: node.upgradeAvailability.targetVersion },
+        headers: { cookie, 'x-csrf-token': csrf }
+      });
+    const response = await push();
     expect(response.statusCode).toBe(202);
     expect(response.json()).toMatchObject({ status: 'ACCEPTED', targetVersion: '0.17.40' });
     await expect
       .poll(() => readFile(join(directory, 'upgrade-request.json'), 'utf8').catch(() => ''))
       .toContain('"targetVersion":"0.17.40"');
+    if (managed) {
+      await expect.poll(() => accepted).toBe(true);
+      const { attemptId } = JSON.parse(
+        await readFile(join(directory, 'upgrade-request.json'), 'utf8')
+      );
+      await stopNode();
+      await writeFile(
+        join(directory, 'upgrade-result.json'),
+        JSON.stringify({ attemptId, state: 'FAILED', errorCode: 'NODE_UPGRADE_INSTALL_TIMEOUT' })
+      );
+      nodeProcess = startNode();
+      await expect
+        .poll(async () => {
+          const res = await app.inject({
+            method: 'GET',
+            url: '/api/management/nodes',
+            headers: { cookie }
+          });
+          return res.json().nodes[0].upgradeProgress;
+        })
+        .toMatchObject({ attemptId, state: 'FAILED', operationEnded: true });
+      expect((await push()).json()).toMatchObject({ status: 'ACCEPTED' });
+    }
   } finally {
-    if (nodeProcess?.exitCode === null) nodeProcess.kill('SIGTERM');
+    await stopNode();
     await app.shutdown();
     await rm(directory, { recursive: true, force: true });
   }
-});
+}
 
 test('NodeConnector reconnects with credentials and restores online status', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'my-agent-roam-node-connector-e2e-'));

@@ -22,7 +22,8 @@ export function runSupervisedNodeChild(
   accept: (handoff: SupervisorHandoff) => Promise<boolean>,
   accepted: (handoff: SupervisorHandoff) => void,
   upgradeAttemptId?: string,
-  stopSignal?: AbortSignal
+  stopSignal?: AbortSignal,
+  supervisorVersion?: string
 ): Promise<SupervisedChildResult> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [entrypoint, 'run', '--config', configPath], {
@@ -30,8 +31,9 @@ export function runSupervisedNodeChild(
       stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
       env: {
         ...process.env,
+        MAR_NODE_SUPERVISOR_VERSION: supervisorVersion,
         MAR_NODE_SUPERVISED: process.env['MAR_QUICK_START_OWNER'] === '1' ? '0' : '1',
-        ...(upgradeAttemptId === undefined ? {} : { MAR_NODE_UPGRADE_ATTEMPT_ID: upgradeAttemptId })
+        MAR_NODE_UPGRADE_ATTEMPT_ID: upgradeAttemptId
       },
       detached: process.platform !== 'win32'
     });

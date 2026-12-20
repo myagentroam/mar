@@ -8,7 +8,11 @@ import { personalWorkspacePolicy } from '../../packages/server-core/test/support
 import type { ServerApplication, ServerAppOptions } from '../../ee/server/src/app.ts';
 import { createServerHttp } from '../../ee/server/src/composition/server-http.ts';
 import { openServerDatabase } from '../../ee/server/src/database.ts';
-import { createTestNodeControl } from './create-test-node-control.ts';
+import {
+  NodeUpgradeProgress,
+  type StoredNodeUpgrade
+} from '../../packages/server-core/dist/node-upgrade-progress.js';
+import { createTestNodeControl, testNodeConsumers } from './create-test-node-control.ts';
 import { EnvironmentSecretService } from '../../ee/server/src/service/environment-secret-service.ts';
 import { databaseError, type LoginRateRecord } from '../../ee/server/src/util/http-request.ts';
 import { registerAuthRoutes } from '../../ee/server/src/route/auth-routes.ts';
@@ -23,7 +27,7 @@ import { registerWebSearchRoutes } from '../../ee/server/src/route/web-search-ro
 
 /** SQLite-backed fixture for Server boundary tests; not a product composition. */
 export function createTestServerApp(
-  input: ServerAppOptions & { readonly databasePath: string }
+  input: ServerAppOptions & { readonly databasePath: string; liveUpgrades?: boolean }
 ): ServerApplication {
   const { databasePath, ...options } = input;
   const now = options.now ?? Date.now;
@@ -43,6 +47,29 @@ export function createTestServerApp(
     (event, fields) => app.log.info({ event, ...fields }),
     traffic
   );
+  // Opt in to the real attempt owner; the SQLite fixture has no upgrade storage.
+  const records = new Map<string, StoredNodeUpgrade>();
+  const upgradeOptions = input.liveUpgrades
+    ? {
+        nodeUpgradeProgress: new NodeUpgradeProgress(
+          {
+            async updateNodeUpgrade(id, update) {
+              const change = update(records.get(id) ?? null);
+              if (change.next) records.set(id, change.next);
+              else records.delete(id);
+              return change.result;
+            },
+            async listNodeUpgradeAttempts() {
+              return { attempts: [], total: 0 };
+            }
+          },
+          now,
+          async (id, user) => database.userOwnsNode(user, id)
+        )
+      }
+    : {};
+  if (upgradeOptions.nodeUpgradeProgress)
+    testNodeConsumers(nodeControl).nodeUpgradeProgress = upgradeOptions.nodeUpgradeProgress;
   const secrets = new EnvironmentSecretService(database);
   const nodeUpgrades = options.nodeUpgrades ?? new NodeUpgradeService(serverPackage.version);
   registerAuthRoutes({
@@ -56,6 +83,7 @@ export function createTestServerApp(
     loginRate: new Map<string, LoginRateRecord>()
   });
   registerManagementRoutes({
+    ...upgradeOptions,
     app,
     database,
     nodeControl,
@@ -104,6 +132,7 @@ export function createTestServerApp(
     onError: databaseError
   });
   registerNodeRoutes({
+    ...upgradeOptions,
     app,
     database,
     nodeControl,

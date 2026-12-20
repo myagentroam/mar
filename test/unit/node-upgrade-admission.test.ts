@@ -495,7 +495,7 @@ describe('Node connection capability and upgrade admission', () => {
         issueReportCredential: vi.fn(),
         authorizeLegacyHandoff: vi.fn(),
         confirmLegacyResult: vi.fn(),
-        confirmConnection: vi.fn(),
+        reconcileInstallation: vi.fn(),
         failBeforeHandoff,
         markAccepted: vi.fn(),
         cancel: vi.fn(),

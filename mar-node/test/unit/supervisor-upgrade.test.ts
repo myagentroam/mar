@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  loadVersion: vi.fn(),
   spawn: vi.fn(),
   terminate: vi.fn(),
   child: vi.fn(),
@@ -15,6 +16,11 @@ const mocks = vi.hoisted(() => ({
   finish: vi.fn(),
   update: vi.fn(),
   stop: vi.fn()
+}));
+vi.mock('../../src/rotating-log.js', () => ({ configureNodeLog: vi.fn() }));
+vi.mock('../../src/service/supervisor-version.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/service/supervisor-version.js')>()),
+  loadSupervisorVersion: mocks.loadVersion
 }));
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn }));
 vi.mock('../../src/process-tree.js', () => ({ terminateProcessTree: mocks.terminate }));
@@ -47,12 +53,13 @@ vi.mock('../../src/operational.js', () => ({
   nodeLog: mocks.log,
   platformCliInvocation: (_command: string, args: string[]) => ({ command: 'npm', args })
 }));
-import { superviseNode } from '../../src/supervisor.js';
+import { superviseNode, runSupervisor } from '../../src/supervisor.js';
 
 describe('Supervisor upgrade recovery', () => {
   afterEach(() => vi.useRealTimers());
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.loadVersion.mockResolvedValue(runSupervisor);
     mocks.readFile.mockImplementation(async (path: string) => {
       if (path.endsWith('upgrade-request.json'))
         return JSON.stringify({ schemaVersion: 1, targetVersion: '1.2.3' });
@@ -165,12 +172,12 @@ describe('Supervisor upgrade recovery', () => {
       if (outcome === 'resolve') resolveReap();
       else if (outcome === 'reject') rejectReap(new Error('reclaim failed'));
       else await vi.advanceTimersByTimeAsync(10_000);
-      // A successfully reclaimed timed-out installer follows the existing failure recovery;
-      // failed/unconfirmed reclamation must not start a replacement child.
+      // The isolated installer cannot switch the active entry. Only the source may run.
       if (outcome === 'resolve') await vi.advanceTimersByTimeAsync(1_000);
       await running;
       expect(mocks.spawn).toHaveBeenCalledOnce();
-      expect(mocks.child).toHaveBeenCalledTimes(outcome === 'resolve' ? 2 : 1);
+      expect(mocks.child).toHaveBeenCalledTimes(2);
+      expect(mocks.child.mock.calls[1]?.[0]).toBe('/old/main.js');
     }
   );
 
@@ -183,8 +190,10 @@ describe('Supervisor upgrade recovery', () => {
         });
       await superviseNode('/test/config.json', '/old/main.js');
       expect(mocks.spawn).toHaveBeenCalledTimes(3);
-      expect(mocks.child.mock.calls[1]?.[0]).toBe(
-        '/test/node-versions/1.2.3/node_modules/@myagentroam/node/dist/main.js'
+      expect(mocks.child.mock.calls[1]?.[0]).toEqual(
+        expect.stringMatching(
+          /^\/test\/node-versions\/1\.2\.3\/local-[0-9a-f-]+\/node_modules\/@myagentroam\/node\/dist\/main.js$/u
+        )
       );
       expect(mocks.log).toHaveBeenCalledWith(
         'node.supervisor.upgrade-request-cleanup-failed',
@@ -261,6 +270,132 @@ describe('Supervisor upgrade recovery', () => {
     }
   );
 
+  it('does not resume the source after the service stops during installation', async () => {
+    const child = Object.assign(new EventEmitter(), { kill: vi.fn() });
+    mocks.spawn.mockImplementation(() => {
+      process.nextTick(() => {
+        process.emit('SIGTERM');
+        child.emit('exit', null);
+      });
+      return child;
+    });
+    await superviseNode('/test/config.json', '/old/main.js');
+    expect(mocks.terminate).toHaveBeenCalledOnce();
+    expect(mocks.spawn).toHaveBeenCalledOnce();
+    expect(mocks.child).toHaveBeenCalledOnce();
+    expect(mocks.loadVersion).not.toHaveBeenCalled();
+  });
+
+  it('does not rebuild when the installer exits after the wall-clock deadline', async () => {
+    vi.useFakeTimers();
+    mocks.spawn.mockImplementation(() => {
+      const child = new EventEmitter();
+      process.nextTick(() => {
+        vi.setSystemTime(Date.now() + 4 * 60 * 60_000);
+        child.emit('exit', 0);
+      });
+      return child;
+    });
+    await superviseNode('/test/config.json', '/old/main.js');
+    expect(mocks.spawn).toHaveBeenCalledOnce();
+    expect(mocks.child.mock.calls[1]?.[0]).toBe('/old/main.js');
+    expect(JSON.parse(mocks.writeFile.mock.calls.at(-1)![1])).toMatchObject({
+      errorCode: 'NODE_UPGRADE_INSTALL_TIMEOUT'
+    });
+  });
+
+  it('recovers the source while a timed-out installer is still alive, without declaring completion', async () => {
+    vi.useFakeTimers();
+    const handoff = {
+      targetVersion: '1.2.3',
+      attemptId: '11111111-1111-4111-8111-111111111111',
+      credential: 'x'.repeat(43)
+    };
+    mocks.readFile.mockImplementation(async (p: string) =>
+      p.endsWith('upgrade-request.json')
+        ? JSON.stringify({ schemaVersion: 1, ...handoff })
+        : '/old/main.js'
+    );
+    mocks.child
+      .mockReset()
+      .mockImplementationOnce(async (_entry, _config, accept, accepted) => {
+        expect(await accept(handoff)).toBe(true);
+        accepted(handoff);
+        return { code: 75, signalled: false, handoff };
+      })
+      .mockResolvedValueOnce({ code: 0, signalled: false });
+    const child = Object.assign(new EventEmitter(), { pid: 12345, unref: vi.fn() });
+    mocks.spawn.mockReturnValue(child);
+    mocks.terminate.mockRejectedValue(new Error('reclaim failed'));
+    const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+    try {
+      const running = superviseNode('/test/config.json', '/old/main.js');
+      await vi.advanceTimersByTimeAsync(20 * 60000);
+      await running;
+      expect(mocks.spawn).toHaveBeenCalledOnce();
+      expect(mocks.child.mock.calls[1]?.[0]).toBe('/old/main.js');
+      expect(mocks.finish.mock.calls[0]?.[0]).not.toHaveProperty('operationEnded');
+      const result = JSON.parse(mocks.writeFile.mock.calls.at(-1)![1]);
+      expect(result).toMatchObject({
+        attemptId: handoff.attemptId,
+        state: 'FAILED',
+        pid: 12345,
+        errorCode: 'NODE_UPGRADE_INSTALL_RECLAIM_FAILED'
+      });
+      expect(result).not.toHaveProperty('credential');
+      child.emit('exit', 0);
+      expect(mocks.loadVersion).not.toHaveBeenCalled();
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  it('records the live installer even when the requesting Server does not track attempts', async () => {
+    const installer = Object.assign(new EventEmitter(), { pid: 4444 });
+    mocks.spawn.mockImplementation(() => {
+      process.nextTick(() => installer.emit('exit', 1));
+      return installer;
+    });
+    await superviseNode('/test/config.json', '/old/main.js');
+    const record = JSON.parse(mocks.writeFile.mock.calls[0]![1]);
+    expect(record).toMatchObject({ state: 'INSTALLING', targetVersion: '1.2.3', pid: 4444 });
+    expect(record).not.toHaveProperty('attemptId');
+  });
+  it('does not execute a leftover tracked request through the legacy exit code', async () => {
+    mocks.readFile.mockImplementation(async (path: string) =>
+      path.endsWith('upgrade-request.json')
+        ? JSON.stringify({
+            schemaVersion: 1,
+            targetVersion: '1.2.3',
+            attemptId: '11111111-1111-4111-8111-111111111111'
+          })
+        : '/old/main.js'
+    );
+    await superviseNode('/test/config.json', '/old/main.js');
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.child.mock.calls[1]?.[0]).toBe('/old/main.js');
+  });
+  it('does not commit an unloadable Supervisor or launch its Node', async () => {
+    mocks.loadVersion.mockRejectedValueOnce(new Error('invalid candidate'));
+    await superviseNode('/test/config.json', '/old/main.js');
+    expect(mocks.child.mock.calls[1]?.[0]).toBe('/old/main.js');
+    expect(mocks.rename).not.toHaveBeenCalledWith(
+      expect.anything(),
+      '/test/node-active-entrypoint'
+    );
+  });
+  it('hands off once to the selected Supervisor and uses it again on service restart', async () => {
+    const runtime = vi.fn().mockResolvedValue(undefined);
+    mocks.loadVersion.mockResolvedValue(runtime);
+    await superviseNode('/test/config.json', '/old/main.js');
+    expect(mocks.child).toHaveBeenCalledTimes(1);
+    expect(runtime).toHaveBeenCalledOnce();
+    const active = mocks.loadVersion.mock.calls[0]![0];
+    mocks.readFile.mockResolvedValue(active);
+    await superviseNode('/test/config.json', '/old/main.js');
+    expect(runtime).toHaveBeenCalledTimes(2);
+    expect(mocks.child).toHaveBeenCalledTimes(1);
+  });
   it('records a successful forced old-node reclamation', async () => {
     mocks.child.mockReset();
     mocks.child

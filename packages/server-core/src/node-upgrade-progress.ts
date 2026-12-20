@@ -6,6 +6,8 @@ import {
   type NodeCapabilities
 } from '@myagentroam/protocol';
 
+import { compareStableVersions } from './node-version.js';
+
 const LEGACY_HANDOFF_INTERRUPTED = 'NODE_UPGRADE_LEGACY_HANDOFF_INTERRUPTED';
 const LEGACY_RESTARTED = 'NODE_UPGRADE_LEGACY_RESTARTED';
 type LegacyStartup = NonNullable<NonNullable<NodeCapabilities['metadata']>['legacyUpgradeStartup']>;
@@ -46,6 +48,8 @@ export interface StoredNodeUpgrade extends NodeUpgradeSnapshot {
   readonly legacy?: true;
   readonly legacyAuthorized?: true;
   readonly legacyProcessId?: string;
+  /** Local Node time of this handoff, never compared with the Server clock. */
+  readonly handoffNodeTime?: number;
   readonly reportCredentialHash?: string;
   readonly reportCredentialExpiresAt?: number;
   readonly requesterUserId: number;
@@ -209,7 +213,11 @@ export class NodeUpgradeProgress {
     return result;
   }
 
-  async issueReportCredential(nodeId: string, attemptId: string): Promise<string> {
+  async issueReportCredential(
+    nodeId: string,
+    attemptId: string,
+    status?: NonNullable<NodeCapabilities['metadata']>['upgrade']
+  ): Promise<string> {
     const requester = await this.store.updateNodeUpgrade(nodeId, (current) => ({
       next: current,
       result:
@@ -241,6 +249,9 @@ export class NodeUpgradeProgress {
       return {
         next: {
           ...current,
+          ...(status?.attemptId === attemptId && status.state === 'READY_TO_RESTART'
+            ? { handoffNodeTime: status.updatedAt }
+            : {}),
           reportCredentialHash: tokenDigest(token),
           reportCredentialExpiresAt: this.now() + 30 * 60_000
         },
@@ -349,6 +360,108 @@ export class NodeUpgradeProgress {
     this.lastReport.set(nodeId, { attemptId: report.attemptId, receivedAt: this.now() });
     this.onChange(nodeId, { ...result, lastReportReceivedAt: this.now() });
     return result;
+  }
+
+  /** Consume local terminal facts under the same attempt fence as live HTTP reports. */
+  async reconcileInstallation(
+    nodeId: string,
+    version: string,
+    metadata: NonNullable<NodeCapabilities['metadata']>,
+    firstReconciliation: boolean
+  ): Promise<void> {
+    const recovery = metadata.upgradeRecovery;
+    if (!recovery && metadata.upgradeAttemptId)
+      return this.confirmConnection(nodeId, metadata.upgradeAttemptId, version);
+    if (!metadata.supervisedUpgrade) return;
+    const unboundCode = metadata.upgrade?.errorCode;
+    if (
+      !recovery &&
+      (!firstReconciliation ||
+        metadata.supervisorVersion ||
+        metadata.legacyUpgradeResult ||
+        metadata.upgrade?.state !== 'FAILED' ||
+        metadata.upgrade.attemptId ||
+        unboundCode !== 'NODE_UPGRADE_INSTALL_RECLAIM_FAILED')
+    )
+      return;
+    const changed = await this.store.updateNodeUpgrade(nodeId, (current) => {
+      const unchanged = { next: current, result: false };
+      if (
+        !current ||
+        current.state === 'SUCCEEDED' ||
+        current.legacy ||
+        (recovery && recovery.attemptId !== current.attemptId)
+      )
+        return unchanged;
+      const { attemptId } = current;
+      const now = this.now();
+      // The Node stages the request before asking for a credential. Only that exact
+      // interrupted request on a fresh source connection can fence a late authorization.
+      const interrupted =
+        recovery?.state === 'FAILED' && recovery.errorCode === 'NODE_UPGRADE_INSTALL_INTERRUPTED';
+      if (
+        !current.reportCredentialHash &&
+        !(interrupted && firstReconciliation && current.state === 'WAITING_FOR_RUNS')
+      )
+        return unchanged;
+      let merged: NodeUpgradeSnapshot;
+      if (recovery?.state === 'SUCCEEDED') {
+        if (current.targetVersion !== version) return unchanged;
+        const installed = mergeUpgradeReport(
+          current,
+          { attemptId, step: 'WAITING_FOR_ONLINE', result: 'INSTALLED' },
+          now
+        );
+        merged = confirmUpgradeConnection(installed, attemptId, version, now);
+      } else {
+        if (current.installed || current.targetOnline || current.operationEnded) return unchanged;
+        // Historical management pushes omitted sourceVersion. Only an attempt-bound
+        // failure on a strictly older release can settle one; never guess the source.
+        if (current.sourceVersion === undefined) {
+          if (
+            !recovery ||
+            current.origin === 'AUTO' ||
+            (compareStableVersions(version, current.targetVersion) ?? 0) >= 0
+          )
+            return unchanged;
+        } else if (current.sourceVersion !== version) return unchanged;
+        // Pre-recovery Supervisors only restart the source after leaving the install loop.
+        // Never attach an unbound result to a waiting, closing or newer in-process attempt.
+        if (
+          !recovery &&
+          (current.step !== 'INSTALLING' ||
+            (current.handoffNodeTime !== undefined &&
+              metadata.upgrade!.updatedAt <= current.handoffNodeTime))
+        )
+          return unchanged;
+        // A crash can leave only the PID journal after the detailed HTTP failure arrived.
+        const code =
+          interrupted && current.failure
+            ? current.failure.code
+            : (recovery?.errorCode ?? unboundCode!);
+        const step = interrupted && current.step !== 'INSTALLING' ? 'CLOSING_NODE' : 'INSTALLING';
+        merged = mergeUpgradeReport(
+          current,
+          {
+            attemptId,
+            step,
+            result: 'FAILED',
+            operationEnded: true,
+            failure: {
+              code,
+              kind: 'INSTALL',
+              step,
+              message: 'The Node resumed on the previous version after the upgrade was interrupted.'
+            }
+          },
+          now
+        );
+      }
+      if (merged === current) return unchanged;
+      const next = { ...current, ...merged, requestAccepted: true };
+      return { next, result: true, history: attemptRecord(nodeId, next) };
+    });
+    if (changed) this.onChange(nodeId, await this.snapshot(nodeId));
   }
 
   async confirmConnection(nodeId: string, attemptId: string, version: string): Promise<void> {
@@ -613,6 +726,7 @@ function equalDigest(left: string, right: string): boolean {
 
 function publicUpgradeSnapshot(record: StoredNodeUpgrade): NodeUpgradeSnapshot {
   const {
+    handoffNodeTime: _handoffNodeTime,
     reportCredentialHash: _hash,
     reportCredentialExpiresAt: _expires,
     requesterUserId: _userId,

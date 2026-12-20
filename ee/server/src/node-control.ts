@@ -137,7 +137,7 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
         NodeUpgradeProgress,
         | 'issueReportCredential'
         | 'authorizeLegacyHandoff'
-        | 'confirmConnection'
+        | 'reconcileInstallation'
         | 'confirmLegacyResult'
         | 'failBeforeHandoff'
         | 'markAccepted'
@@ -514,11 +514,12 @@ export class NodeControl extends NodeIdentityControl {
         capabilities.nodeAppVersion,
         metadata.legacyUpgradeResult
       );
-    if (liveProgress && metadata.upgradeAttemptId && capabilities.nodeAppVersion)
-      await progress.confirmConnection(
+    if (liveProgress && capabilities.nodeAppVersion)
+      await progress.reconcileInstallation(
         nodeId,
-        metadata.upgradeAttemptId,
-        capabilities.nodeAppVersion
+        capabilities.nodeAppVersion,
+        metadata,
+        firstReconciliation
       );
     if (
       metadata.upgrade?.attemptId &&
@@ -1146,7 +1147,8 @@ export class NodeControl extends NodeIdentityControl {
             response = {
               token: await this.consumers.nodeUpgradeProgress.issueReportCredential(
                 nodeId,
-                payload.attemptId
+                payload.attemptId,
+                metadata?.upgrade
               )
             };
           }

@@ -1,18 +1,24 @@
-import { spawn } from 'node:child_process';
-import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import nodePackage from '../package.json' with { type: 'json' };
+import { installNodeVersion } from './service/supervisor-installation.js';
+import {
+  loadSupervisorVersion,
+  STABLE_VERSION,
+  type Activation
+} from './service/supervisor-version.js';
+import { access, readFile } from 'node:fs/promises';
+import { dirname, relative, resolve, sep } from 'node:path';
 import { loadNodeConfig, nodeDatabasePath } from './config.js';
-import { nodeLog, platformCliInvocation } from './operational.js';
+import { nodeLog } from './operational.js';
 import { nodeUpgradeRequestPath } from './service/node-upgrade-coordinator.js';
-import { safeErrorCode } from './util/safe-error.js';
 import { NODE_OWNER_CONFLICT_EXIT_CODE } from './node-process-lock.js';
 import { runSupervisedNodeChild } from './service/supervised-node-child.js';
 import { NodeUpgradeReporter } from './service/node-upgrade-reporter.js';
-import { terminateProcessTree } from './process-tree.js';
+import { configureNodeLog } from './rotating-log.js';
 
 const UPGRADE_EXIT_CODE = 75;
-const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+export const supervisorVersion = nodePackage.version;
 
+/** Stable command boundary. Only one version owns the child loop at a time. */
 export async function superviseNode(
   configPath: string,
   bootstrapEntrypoint: string
@@ -36,7 +42,35 @@ export async function superviseNode(
   };
   if (process.env['MAR_QUICK_START_OWNER'] === '1') process.once('disconnect', onOwnerDisconnect);
   try {
-    await superviseNodeUntilStopped(configPath, bootstrapEntrypoint, stop.signal);
+    const directory = dirname(nodeDatabasePath(await loadNodeConfig(configPath), configPath));
+    const entrypoint =
+      process.env['MAR_QUICK_START_OWNER'] === '1'
+        ? bootstrapEntrypoint
+        : await readActiveEntrypoint(
+            resolve(directory, 'node-active-entrypoint'),
+            bootstrapEntrypoint
+          );
+    let active: Activation | void = { run: runSupervisor, entrypoint };
+    // Older active versions have no attempt directory or loadable Supervisor contract.
+    const [version, installation] = relative(resolve(directory, 'node-versions'), entrypoint).split(
+      sep
+    );
+    if (
+      entrypoint !== bootstrapEntrypoint &&
+      version &&
+      STABLE_VERSION.test(version) &&
+      installation &&
+      /^(?:local-)?[0-9a-f-]{36}$/u.test(installation)
+    ) {
+      active = {
+        run: await loadSupervisorVersion(entrypoint, version),
+        entrypoint,
+        ...(installation.startsWith('local-') ? {} : { attemptId: installation })
+      };
+    }
+    while (active && !stop.signal.aborted)
+      active = await active.run(configPath, active, stop.signal);
+    active?.reporter?.stop();
   } finally {
     if (ownerDisconnected) process.exitCode = 1;
     process.off('message', onMessage);
@@ -44,20 +78,18 @@ export async function superviseNode(
   }
 }
 
-async function superviseNodeUntilStopped(
+/** Version-owned supervision. A successful switch transfers the live reporter to the next loop. */
+export async function runSupervisor(
   configPath: string,
-  bootstrapEntrypoint: string,
+  active: Activation,
   stopSignal: AbortSignal
-): Promise<void> {
+): Promise<Activation | void> {
   const config = await loadNodeConfig(configPath);
   const dataDirectory = dirname(nodeDatabasePath(config, configPath));
-  const activePath = resolve(dataDirectory, 'node-active-entrypoint');
-  let entrypoint =
-    process.env['MAR_QUICK_START_OWNER'] === '1'
-      ? bootstrapEntrypoint
-      : await readActiveEntrypoint(activePath, bootstrapEntrypoint);
-  let reporter: NodeUpgradeReporter | undefined;
-  let awaitingOnline: string | undefined;
+  const { entrypoint } = active;
+  configureNodeLog(dataDirectory);
+  let reporter = active.reporter;
+  let awaitingOnline = active.attemptId;
   for (;;) {
     if (stopSignal.aborted) return;
     const requestPath = nodeUpgradeRequestPath(nodeDatabasePath(config, configPath));
@@ -96,7 +128,8 @@ async function superviseNodeUntilStopped(
         next.update({ attemptId: handoff.attemptId, step: 'CLOSING_NODE' });
       },
       awaitingOnline,
-      stopSignal
+      stopSignal,
+      supervisorVersion
     );
     if (childResult.signalled) {
       reporter?.stop();
@@ -162,283 +195,21 @@ async function superviseNodeUntilStopped(
       await delay(1_000);
       continue;
     }
-    let stopping = false;
-    let switched = false;
-    let installReclaimFailed = false;
-    let failureStage = 'VALIDATE_REQUEST';
-    let failureExitCode: number | null | undefined;
-    try {
-      const request = JSON.parse(await readFile(requestPath, 'utf8')) as Record<string, unknown>;
-      const targetVersion = request['targetVersion'];
-      if (
-        request['schemaVersion'] !== 1 ||
-        typeof targetVersion !== 'string' ||
-        !STABLE_VERSION.test(targetVersion)
-      )
-        throw new Error('NODE_UPGRADE_REQUEST_INVALID');
-      const prefix = resolve(dataDirectory, 'node-versions', targetVersion);
-      const installDeadline = Date.now() + 20 * 60_000;
-      if (childResult.handoff !== undefined)
-        reporter?.update({ attemptId: childResult.handoff.attemptId, step: 'INSTALLING' });
-      failureStage = 'PREPARE_INSTALL_DIRECTORY';
-      await rm(prefix, { recursive: true, force: true });
-      await mkdir(prefix, { recursive: true, mode: 0o700 });
-      const invocation = platformCliInvocation('npm', [
-        'install',
-        '--prefix',
-        prefix,
-        '--ignore-scripts',
-        '--no-audit',
-        '--no-fund',
-        `@myagentroam/node@${targetVersion}`
-      ]);
-      failureStage = 'NPM_INSTALL';
-      const installResult = await runProcess(
-        invocation.command,
-        invocation.args,
-        false,
-        installDeadline,
-        stopSignal
-      );
-      failureExitCode = installResult.code;
-      if (installResult.reclaimFailed) {
-        installReclaimFailed = true;
-        stopping = true;
-        throw new Error('NODE_UPGRADE_INSTALL_RECLAIM_FAILED');
-      }
-      if (installResult.signalled) {
-        stopping = true;
-        throw new Error('NODE_UPGRADE_INSTALL_INTERRUPTED');
-      }
-      if (installResult.timedOut) throw new Error('NODE_UPGRADE_INSTALL_TIMEOUT');
-      if (installResult.code !== 0) throw new Error('NODE_UPGRADE_INSTALL_FAILED');
-      const rebuild = platformCliInvocation('npm', ['rebuild', '--prefix', prefix, 'node-pty']);
-      failureStage = 'NATIVE_REBUILD';
-      failureExitCode = undefined;
-      const rebuildResult = await runProcess(
-        rebuild.command,
-        rebuild.args,
-        false,
-        installDeadline,
-        stopSignal
-      );
-      failureExitCode = rebuildResult.code;
-      if (rebuildResult.reclaimFailed) {
-        installReclaimFailed = true;
-        stopping = true;
-        throw new Error('NODE_UPGRADE_INSTALL_RECLAIM_FAILED');
-      }
-      if (rebuildResult.signalled) {
-        stopping = true;
-        throw new Error('NODE_UPGRADE_INSTALL_INTERRUPTED');
-      }
-      if (rebuildResult.timedOut) throw new Error('NODE_UPGRADE_INSTALL_TIMEOUT');
-      if (rebuildResult.code !== 0) throw new Error('NODE_UPGRADE_NATIVE_REBUILD_FAILED');
-      failureStage = 'BROWSER_INSTALL';
-      failureExitCode = undefined;
-      const browserInstall = await runProcess(
-        process.execPath,
-        [
-          resolve(
-            prefix,
-            'node_modules',
-            '@myagentroam',
-            'node',
-            'scripts',
-            'install-web-browser.mjs'
-          )
-        ],
-        true,
-        installDeadline,
-        stopSignal
-      );
-      failureExitCode = browserInstall.code;
-      if (browserInstall.reclaimFailed) {
-        installReclaimFailed = true;
-        stopping = true;
-        throw new Error('NODE_UPGRADE_INSTALL_RECLAIM_FAILED');
-      }
-      if (browserInstall.signalled) {
-        stopping = true;
-        throw new Error('NODE_UPGRADE_INSTALL_INTERRUPTED');
-      }
-      if (browserInstall.timedOut) throw new Error('NODE_UPGRADE_INSTALL_TIMEOUT');
-      if (browserInstall.code !== 0) throw new Error('NODE_UPGRADE_BROWSER_INSTALL_FAILED');
-      failureStage = 'ENTRYPOINT_SWITCH';
-      failureExitCode = undefined;
-      const nextEntrypoint = resolve(
-        prefix,
-        'node_modules',
-        '@myagentroam',
-        'node',
-        'dist',
-        'main.js'
-      );
-      await access(nextEntrypoint);
-      await writeAtomic(activePath, `${nextEntrypoint}\n`);
-      entrypoint = nextEntrypoint;
-      switched = true;
-      if (childResult.handoff !== undefined) {
-        awaitingOnline = childResult.handoff.attemptId;
-        reporter?.update({
-          attemptId: childResult.handoff.attemptId,
-          step: 'WAITING_FOR_ONLINE',
-          result: 'INSTALLED'
-        });
-      }
-      await writeResult(dataDirectory, {
-        state: 'SUCCEEDED',
-        targetVersion,
-        updatedAt: Date.now()
-      });
-    } catch (error) {
-      if (switched) {
-        nodeLog('node.supervisor.upgrade-result-write-failed', {
-          code: 'NODE_UPGRADE_RESULT_WRITE_FAILED'
-        });
-      } else {
-        if (childResult.handoff !== undefined)
-          await reporter?.finish({
-            attemptId: childResult.handoff.attemptId,
-            step: 'INSTALLING',
-            result: 'FAILED',
-            ...(installReclaimFailed ? {} : { operationEnded: true }),
-            failure: {
-              code: safeErrorCode(error, 'NODE_UPGRADE_INSTALL_FAILED'),
-              message: 'The Node upgrade could not be installed.',
-              step: 'INSTALLING',
-              kind: 'INSTALL',
-              details: `Stage: ${failureStage}${failureExitCode == null ? '' : `; exit code: ${failureExitCode}`}`
-            }
-          });
-        reporter = undefined;
-        try {
-          await writeResult(dataDirectory, {
-            state: 'FAILED',
-            errorCode: safeErrorCode(error, 'NODE_UPGRADE_INSTALL_FAILED'),
-            updatedAt: Date.now()
-          });
-        } catch {
-          nodeLog('node.supervisor.upgrade-result-write-failed', {
-            code: 'NODE_UPGRADE_RESULT_WRITE_FAILED'
-          });
-        }
-      }
-    }
-    try {
-      await rm(requestPath, { force: true });
-    } catch {
-      nodeLog('node.supervisor.upgrade-request-cleanup-failed', {
-        code: 'NODE_UPGRADE_REQUEST_CLEANUP_FAILED'
-      });
-    }
-    if (stopping) {
+    const next = await installNodeVersion(
+      dataDirectory,
+      requestPath,
+      childResult.handoff,
+      reporter,
+      stopSignal
+    );
+    if (next === 'stop') {
       if (stopSignal.aborted) process.exitCode = 1;
       return;
     }
+    if (next !== 'resume') return next;
+    reporter = undefined;
+    awaitingOnline = undefined;
   }
-}
-
-async function runProcess(
-  command: string,
-  args: readonly string[],
-  inherit: boolean,
-  deadlineAt: number,
-  stopSignal: AbortSignal
-): Promise<{
-  readonly code: number | null;
-  readonly signalled: boolean;
-  readonly timedOut: boolean;
-  readonly reclaimFailed: boolean;
-}> {
-  if (stopSignal.aborted)
-    return { code: null, signalled: true, timedOut: false, reclaimFailed: false };
-  return new Promise((resolveProcess) => {
-    const child = spawn(command, args, {
-      windowsHide: true,
-      stdio: inherit ? 'inherit' : 'ignore',
-      env: process.env,
-      detached: process.platform !== 'win32'
-    });
-    let settled = false;
-    let signalled = false;
-    let timedOut = false;
-    let reclaimed = false;
-    let exited: { code: number | null } | undefined;
-    let reapDeadline: NodeJS.Timeout | undefined;
-    const deadline = setTimeout(
-      () => {
-        timedOut = true;
-        reapDeadline = setTimeout(() => finish(null, true), 10_000);
-        void terminateProcessTree(child)
-          .then(() => {
-            reclaimed = true;
-            if (exited !== undefined) finish(exited.code);
-          })
-          .catch(() => finish(null, true));
-        if (process.platform !== 'win32' && child.pid !== undefined) {
-          try {
-            process.kill(-child.pid, 'SIGKILL');
-          } catch {
-            try {
-              child.kill('SIGKILL');
-            } catch {
-              /* Wait for exit or timeout. */
-            }
-          }
-        }
-      },
-      Math.max(0, deadlineAt - Date.now())
-    );
-    const forward = (signal: NodeJS.Signals): void => {
-      if (signalled) return;
-      signalled = true;
-      child.kill(signal);
-    };
-    const onSigint = (): void => forward('SIGINT');
-    const onSigterm = (): void => forward('SIGTERM');
-    const onQuickStop = (): void => {
-      if (signalled || settled) return;
-      signalled = true;
-      timedOut = true;
-      reapDeadline = setTimeout(() => finish(null, true), 10_000);
-      void terminateProcessTree(child)
-        .then(() => {
-          reclaimed = true;
-          if (exited !== undefined) finish(exited.code);
-        })
-        .catch(() => finish(null, true));
-      if (process.platform !== 'win32' && child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, 'SIGKILL');
-        } catch {
-          child.kill('SIGKILL');
-        }
-      }
-    };
-    const finish = (code: number | null, reclaimFailed = false): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(deadline);
-      if (reapDeadline !== undefined) clearTimeout(reapDeadline);
-      process.off('SIGINT', onSigint);
-      process.off('SIGTERM', onSigterm);
-      stopSignal.removeEventListener('abort', onQuickStop);
-      if (reclaimFailed) child.unref();
-      resolveProcess({ code, signalled, timedOut, reclaimFailed });
-    };
-    process.on('SIGINT', onSigint);
-    process.on('SIGTERM', onSigterm);
-    stopSignal.addEventListener('abort', onQuickStop, { once: true });
-    if (stopSignal.aborted) onQuickStop();
-    child.on('error', () => {
-      if (child.pid === undefined) finish(null);
-    });
-    child.once('exit', (code) => {
-      exited = { code };
-      if (!timedOut || reclaimed) finish(code);
-    });
-  });
 }
 
 async function readActiveEntrypoint(path: string, fallback: string): Promise<string> {
@@ -449,17 +220,6 @@ async function readActiveEntrypoint(path: string, fallback: string): Promise<str
   } catch {
     return fallback;
   }
-}
-
-async function writeResult(directory: string, result: Record<string, unknown>): Promise<void> {
-  await writeAtomic(resolve(directory, 'upgrade-result.json'), `${JSON.stringify(result)}\n`);
-}
-
-async function writeAtomic(path: string, contents: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, contents, { mode: 0o600 });
-  await rename(temporary, path);
 }
 
 function delay(milliseconds: number): Promise<void> {

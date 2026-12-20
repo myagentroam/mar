@@ -12,6 +12,7 @@ const attemptId = '00000000-0000-4000-8000-000000000001';
 
 async function coordinator(options: {
   readonly idle: () => boolean;
+  readonly noHandshake?: boolean;
   readonly activeRunCount?: () => number;
 }) {
   const directory = await mkdtemp(join(tmpdir(), 'mar-idle-upgrade-'));
@@ -22,7 +23,7 @@ async function coordinator(options: {
     vi.fn(),
     onReady,
     Date.now,
-    async () => undefined,
+    options.noHandshake ? undefined : async () => undefined,
     options.idle
   );
   onTestFinished(async () => {
@@ -38,6 +39,201 @@ async function coordinator(options: {
 }
 
 describe('idle auto-upgrade ordering', () => {
+  it('does not wait on its own recycled PID after a host restart', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mar-pid-reuse-'));
+    const upgrade = await coordinator({ idle: () => true });
+    const path = join(dir, 'upgrade-result.json');
+    try {
+      await writeFile(path, JSON.stringify({ state: 'INSTALLING', attemptId, pid: process.pid }));
+      await upgrade.loadResult(path);
+      expect(upgrade.installationResult()).toMatchObject({ state: 'FAILED', attemptId });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([true, false])(
+    'recovers a missing result only from the selected version directory (versioned=%s)',
+    async (versioned) => {
+      const dir = await mkdtemp(join(tmpdir(), 'mar-active-install-'));
+      const upgrade = await coordinator({ idle: () => true });
+      vi.stubEnv('MAR_NODE_SUPERVISED', '1');
+      vi.stubEnv('MAR_NODE_SUPERVISOR_VERSION', versioned ? '1.2.3' : undefined);
+      vi.stubEnv('MAR_NODE_UPGRADE_ATTEMPT_ID', attemptId);
+      try {
+        await upgrade.loadResult(join(dir, 'upgrade-result.json'));
+        expect(upgrade.installationResult()).toEqual(
+          versioned ? { attemptId, state: 'SUCCEEDED' } : undefined
+        );
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it('does not assert installer exit from a damaged journal or an invalid PID', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mar-corrupt-'));
+    const path = join(dir, 'upgrade-request.json');
+    const upgrade = new NodeUpgradeCoordinator(
+      () => path,
+      () => 0,
+      vi.fn(),
+      vi.fn(),
+      Date.now,
+      async () => {}
+    );
+    try {
+      await writeFile(
+        path,
+        JSON.stringify({ schemaVersion: 1, targetVersion: '1.2.3', attemptId })
+      );
+      for (const data of ['{', JSON.stringify({ attemptId, state: 'INSTALLING', pid: -2 })]) {
+        await writeFile(join(dir, 'upgrade-result.json'), data);
+        await upgrade.loadResult();
+        expect(upgrade.installationResult()).toBeUndefined();
+      }
+    } finally {
+      upgrade.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it('retires the previous PID journal before staging the next live attempt', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mar-retry-'));
+    const path = join(dir, 'upgrade-request.json');
+    const ready = vi.fn();
+    const upgrade = new NodeUpgradeCoordinator(
+      () => path,
+      () => 0,
+      vi.fn(),
+      ready,
+      Date.now,
+      async () => {}
+    );
+    try {
+      const journal = join(dir, 'upgrade-result.json');
+      await writeFile(
+        journal,
+        JSON.stringify({
+          state: 'FAILED',
+          attemptId: '00000000-0000-4000-8000-000000000002',
+          pid: 123
+        })
+      );
+      upgrade.request({ targetVersion: '1.2.3', attemptId });
+      await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce());
+      await expect(readFile(journal)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ attemptId });
+    } finally {
+      upgrade.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it('reconciles a staged handoff if the service stops before spawning npm', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mar-crash-'));
+    const path = join(dir, 'upgrade-request.json');
+    const upgrade = new NodeUpgradeCoordinator(
+      () => path,
+      () => 0,
+      vi.fn(),
+      vi.fn(),
+      Date.now,
+      async () => {}
+    );
+    try {
+      await writeFile(
+        path,
+        JSON.stringify({ schemaVersion: 1, targetVersion: '1.2.3', attemptId })
+      );
+      await writeFile(
+        join(dir, 'upgrade-result.json'),
+        JSON.stringify({ state: 'SUCCEEDED', attemptId: '00000000-0000-4000-8000-000000000002' })
+      );
+      await upgrade.loadResult();
+      expect(upgrade.installationResult()).toMatchObject({
+        state: 'FAILED',
+        attemptId,
+        errorCode: 'NODE_UPGRADE_INSTALL_INTERRUPTED'
+      });
+    } finally {
+      upgrade.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it.each([
+    [true, true],
+    [false, true],
+    [true, false]
+  ])(
+    'serves work but holds upgrades until the isolated installer exits (tracked=%s, live=%s)',
+    async (tracked, live) => {
+      const dir = await mkdtemp(join(tmpdir(), 'mar-restore-install-'));
+      const path = join(dir, 'upgrade-result.json');
+      const upgrade = await coordinator({ idle: () => true, noHandshake: !live });
+      const errorCode = 'NODE_UPGRADE_INSTALL_RECLAIM_FAILED';
+      await writeFile(
+        path,
+        JSON.stringify({
+          state: 'FAILED',
+          attemptId: tracked ? attemptId : undefined,
+          pid: 12345,
+          errorCode
+        })
+      );
+      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+      vi.useFakeTimers();
+      try {
+        await upgrade.loadResult(path);
+        expect(upgrade.blocks('session.start')).toBe(false);
+        expect(upgrade.installationResult()).toBeUndefined();
+        expect(() => upgrade.request({ targetVersion: '1.2.3' })).toThrow('NODE_UPGRADE_BUSY');
+        expect(kill).toHaveBeenCalledWith(12345, 0);
+        kill.mockImplementation(() => {
+          throw Object.assign(new Error('gone'), { code: 'ESRCH' });
+        });
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(
+          upgradeMetadata(
+            {},
+            upgrade.snapshot(),
+            live,
+            live,
+            undefined,
+            undefined,
+            upgrade.installationResult()
+          ).upgradeRecovery
+        ).toEqual(tracked && live ? { attemptId, state: 'FAILED', errorCode } : undefined);
+        expect(upgrade.request({ targetVersion: '1.2.3' }).status).toBe('ACCEPTED');
+        expect(upgrade.installationResult()).toBeUndefined();
+      } finally {
+        kill.mockRestore();
+        vi.useRealTimers();
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it.each([true, false])(
+    'uses the active attempt after a crash between switch and result write (switched=%s)',
+    async (switched) => {
+      const dir = await mkdtemp(join(tmpdir(), 'mar-switch-'));
+      const upgrade = await coordinator({ idle: () => true });
+      const path = join(dir, 'upgrade-result.json');
+      vi.stubEnv('MAR_NODE_UPGRADE_ATTEMPT_ID', switched ? attemptId : undefined);
+      try {
+        await writeFile(path, JSON.stringify({ state: 'INSTALLING', attemptId }));
+        await upgrade.loadResult(path);
+        expect(upgrade.installationResult()).toMatchObject({
+          state: switched ? 'SUCCEEDED' : 'FAILED',
+          attemptId
+        });
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
   it('advertises idle-only without progress and uses the unchanged legacy install request', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mar-idle-legacy-'));
     onTestFinished(() => rm(directory, { recursive: true, force: true }));

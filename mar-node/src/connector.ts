@@ -722,7 +722,8 @@ export class NodeConnector {
         hasLiveUpgradeProgress,
         hasLiveUpgradeProgress || hasLegacyUpgrade,
         this.upgradeCoordinator.legacyResult(),
-        hasLegacyUpgrade ? this.upgradeCoordinator.legacyStartupEvidence() : undefined
+        hasLegacyUpgrade ? this.upgradeCoordinator.legacyStartupEvidence() : undefined,
+        this.upgradeCoordinator.installationResult()
       );
     this.upgradeCoordinator = new NodeUpgradeCoordinator(
       () => {

@@ -106,7 +106,6 @@ if (command === 'run') {
   }
 } else if (command === 'supervise') {
   if (process.argv[1] === undefined) throw new Error('NODE_ENTRYPOINT_UNAVAILABLE');
-  configureNodeLog(nodeDataDirectory(await loadNodeConfig(config), config));
   await superviseNode(config, process.argv[1]);
 } else if (command === 'install') {
   await writeCurrentServiceDefinition(output, config);

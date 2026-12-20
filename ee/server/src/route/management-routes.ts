@@ -356,10 +356,15 @@ export function registerManagementRoutes(input: {
         const supportsProgress =
           nodeControl.nodeCapabilities(node.id)?.metadata?.upgradeProgress?.apiVersion === 1;
         const attempt = supportsProgress
-          ? await input.nodeUpgradeProgress?.begin(node.id, availability.targetVersion, {
-              userId: admin.userId,
-              sessionHash: admin.sessionHash
-            })
+          ? await input.nodeUpgradeProgress?.begin(
+              node.id,
+              availability.targetVersion,
+              {
+                userId: admin.userId,
+                sessionHash: admin.sessionHash
+              },
+              { origin: 'MANUAL', sourceVersion: projection.nodeAppVersion }
+            )
           : undefined;
         if (attempt?.existing)
           return reply.code(202).send({
