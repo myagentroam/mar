@@ -7,8 +7,6 @@ import {
   codexModelImportRequestSchema,
   codexModelImportResultSchema,
   XAI_SUBSCRIPTION_BASE_URL,
-  imageGenerationCatalogSchema,
-  marAgentModelConnectionDetailsSchema,
   marAgentModelTransportTestResultSchema,
   type CodexCredentialDetails,
   type CodexCredentialOwnership,
@@ -20,8 +18,7 @@ import {
   type CodexModelImportResult,
   type MarAgentModelSummary,
   type MarAgentResponsesTransport,
-  type MarAgentModelTransportTestResult,
-  type ImageGenerationModel
+  type MarAgentModelTransportTestResult
 } from '@myagentroam/protocol';
 import type { NodeSummary } from '../model/workbench.js';
 
@@ -149,36 +146,6 @@ export function createCodexCredentialManagementService(request: Request) {
         { method: 'POST', body: JSON.stringify({ nodeId }) }
       );
       return marAgentModelTransportTestResultSchema.parse(raw);
-    },
-    async imageGenerationConfiguration(): Promise<ImageGenerationModel[]> {
-      const raw = await request<unknown>('/api/admin/mar-agent/image-generation');
-      return parseEnvelope(raw, 'configuration', (value) =>
-        imageGenerationCatalogSchema.parse(value)
-      );
-    },
-    async imageGenerationConnectionDetails(
-      modelId: string,
-      signal: AbortSignal
-    ): Promise<{ socks5Url: string | null }> {
-      const raw = await request<unknown>(
-        `/api/admin/mar-agent/image-generation/${encodeURIComponent(modelId)}/connection`,
-        { cache: 'no-store', signal }
-      );
-      return parseEnvelope(raw, 'details', (value) =>
-        marAgentModelConnectionDetailsSchema.parse(value)
-      );
-    },
-    async updateImageGenerationConfiguration(
-      input: ImageGenerationModel[]
-    ): Promise<ImageGenerationModel[]> {
-      const body = imageGenerationCatalogSchema.parse(input);
-      const raw = await request<unknown>('/api/admin/mar-agent/image-generation', {
-        method: 'PUT',
-        body: JSON.stringify(body)
-      });
-      return parseEnvelope(raw, 'configuration', (value) =>
-        imageGenerationCatalogSchema.parse(value)
-      );
     }
   };
 }

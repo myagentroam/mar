@@ -40,7 +40,7 @@ describe('single shared Web implementation', () => {
     expect(manifest.scripts['build:library']).toContain('vite build');
   });
 
-  it('shares complete model, credential and image flows with private ownership and grant extensions', () => {
+  it('shares complete model, credential and connector flows with private ownership and grant extensions', () => {
     const page = read(`${root}/src/view/settings/MarAgentModelManagementPage.vue`);
     expect(page).not.toMatch(
       /props\.edition|props\.role|\/api\/organizations|\/api\/resource-grants|ownerOrganizationId/u
@@ -59,7 +59,10 @@ describe('single shared Web implementation', () => {
     expect(adapter).toContain('ModelGrantExtension');
     expect(adapter).toContain('createModelCredentialOwnershipService');
     expect(adapter).not.toMatch(/CodexLoginAttemptPoller|\/api\/admin\/mar-agent/u);
-    expect(existsSync('ee/web/src/view/settings/ImageGenerationManagement.vue')).toBe(false);
+    expect(existsSync('ee/web/src/view/settings/ConnectorManagement.vue')).toBe(false);
+    expect(JSON.parse(read(`${root}/package.json`)).exports).not.toHaveProperty([
+      './ImageGenerationManagement.vue'
+    ]);
     expectSharedEntry(
       'ee/web/src/service/codex-credential-management-service.ts',
       'codex-credential-management'

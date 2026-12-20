@@ -3,14 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import ModelPage from '../../src/view/settings/MarAgentModelManagementPage.vue';
-import ImagePage from '../../src/view/settings/ImageGenerationManagement.vue';
+import ConnectorPage from '../../src/view/settings/ConnectorManagement.vue';
 import ChatGPTManageUsageButton from '../../src/view/settings/ChatGPTManageUsageButton.vue';
 import { i18n } from '../../src/service/locale-preference-service.js';
 import { commonMessages } from '../../src/i18n/messages.js';
 import { codexUsageTokenCountLabel } from '../../src/util/workbench-presentation.js';
 
 afterEach(() => vi.unstubAllGlobals());
-describe('Shared model, credential and image management', () => {
+describe('Shared model, credential and connector management', () => {
   it('provides a safe bilingual usage link in ChatGPT credential details independently of writes', async () => {
     for (const locale of ['zh-CN', 'en-US'] as const) {
       i18n.global.locale.value = locale;
@@ -75,7 +75,7 @@ describe('Shared model, credential and image management', () => {
       );
       expect(messages.codexDeviceLoginTitle).toContain('Codex');
       expect(messages.codexUsageTitle).toContain('Codex');
-      expect(messages.imageGenerationCredential).toContain('Codex');
+      expect(messages.connectorCredentialSelect).toContain('Codex');
     }
   });
   it('keeps Grok credentials, models and subscription usage provider-specific', () => {
@@ -126,16 +126,14 @@ describe('Shared model, credential and image management', () => {
     }
   });
 
-  it('keeps enterprise ownership and grants outside complete public pages', () => {
-    for (const name of ['MarAgentModelManagementPage', 'ImageGenerationManagement']) {
-      const source = readFileSync(
-        new URL(`../../src/view/settings/${name}.vue`, import.meta.url),
-        'utf8'
-      );
-      expect(source).not.toMatch(
-        /@\/|ORGANIZATION|ENTERPRISE|ownerOrganizationId|\/api\/organizations|\/api\/resource-grants|props\.role|props\.edition/u
-      );
-    }
+  it('keeps enterprise ownership and grants outside the public model page', () => {
+    const source = readFileSync(
+      new URL(`../../src/view/settings/MarAgentModelManagementPage.vue`, import.meta.url),
+      'utf8'
+    );
+    expect(source).not.toMatch(
+      /@\/|ORGANIZATION|ENTERPRISE|ownerOrganizationId|\/api\/organizations|\/api\/resource-grants|props\.role|props\.edition/u
+    );
   });
   it('omits retired high-density model option labels from locales', () => {
     expect(commonMessages['zh-CN'].marAgentModels).not.toHaveProperty('highDensityCompaction');
@@ -191,7 +189,7 @@ describe('Shared model, credential and image management', () => {
       i18n.global.locale.value = locale;
       for (const [name, component] of [
         ['MarAgentModelManagementPage', ModelPage],
-        ['ImageGenerationManagement', ImagePage]
+        ['ConnectorManagement', ConnectorPage]
       ] as const) {
         const source = readFileSync(
           new URL(`../../src/view/settings/${name}.vue`, import.meta.url),

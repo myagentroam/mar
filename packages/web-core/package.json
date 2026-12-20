@@ -230,7 +230,6 @@
     "./catalog-sources-messages": "./src/i18n/catalog-sources.ts",
     "./NetworkProxyManagementPage.vue": "./src/view/settings/NetworkProxyManagementPage.vue",
     "./MarAgentModelManagementPage.vue": "./src/view/settings/MarAgentModelManagementPage.vue",
-    "./ImageGenerationManagement.vue": "./src/view/settings/ImageGenerationManagement.vue",
     "./codex-credential-management": "./src/service/codex-credential-management-service.ts",
     "./management-order": "./src/service/management-order-state.ts",
     "./model-management-messages": "./src/i18n/model-management.ts",

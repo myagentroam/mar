@@ -145,9 +145,6 @@ async function mockMarAgentConsole(page: Page, english: boolean, identity: Ident
   await page.route('**/api/admin/mar-agent/prompt-completion', (route) =>
     json(route, { configuration: { enabled: true, modelId: null, reasoningEffort: null } })
   );
-  await page.route('**/api/admin/mar-agent/image-generation', (route) =>
-    json(route, { configuration: [] })
-  );
 }
 
 async function mockOrganizations(page: Page): Promise<void> {

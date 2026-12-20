@@ -101,27 +101,6 @@ const grokUsage = {
 } as const;
 
 describe('Web Codex credential management service', () => {
-  it('reads image model connection details without caching and rejects API Key readback', async () => {
-    const socks5Url = 'socks5://user:password@proxy.test:1080';
-    const request = vi
-      .fn()
-      .mockResolvedValueOnce({ details: { socks5Url } })
-      .mockResolvedValueOnce({ details: { socks5Url, apiKey: 'fixture-key' } });
-    const service = createCodexCredentialManagementService(request);
-    const { signal } = new AbortController();
-    await expect(service.imageGenerationConnectionDetails('image/one', signal)).resolves.toEqual({
-      socks5Url
-    });
-    expect(request).toHaveBeenCalledWith(
-      '/api/admin/mar-agent/image-generation/image%2Fone/connection',
-      {
-        cache: 'no-store',
-        signal
-      }
-    );
-    await expect(service.imageGenerationConnectionDetails('image/one', signal)).rejects.toThrow();
-  });
-
   it('distinguishes a deferred refresh, actual rotation, degradation and unchanged timestamps', () => {
     const chatgpt = {
       ...credential,
@@ -445,40 +424,6 @@ describe('Web Codex credential management service', () => {
       method: 'POST',
       body: JSON.stringify({ nodeId: 'node-1' })
     });
-  });
-
-  it('loads and saves the provider-based image generation configuration', async () => {
-    const requests: Array<{ path: string; init?: RequestInit }> = [];
-    const configuration = [
-      {
-        id: 'image-1',
-        name: 'Image',
-        enabled: true,
-        provider: 'OPENAI' as const,
-        config: {
-          authType: 'CODEX_OAUTH' as const,
-          credentialId: 'credential-1',
-          modelId: 'gpt-image-2'
-        }
-      }
-    ];
-    const service = createCodexCredentialManagementService(async (path, init) => {
-      requests.push(init === undefined ? { path } : { path, init });
-      return { configuration } as never;
-    });
-
-    await expect(service.imageGenerationConfiguration()).resolves.toEqual(configuration);
-    await expect(service.updateImageGenerationConfiguration(configuration)).resolves.toEqual(
-      configuration
-    );
-    expect(requests).toEqual([
-      { path: '/api/admin/mar-agent/image-generation' },
-      {
-        path: '/api/admin/mar-agent/image-generation',
-        init: { method: 'PUT', body: expect.any(String) }
-      }
-    ]);
-    expect(JSON.parse(String(requests[1]?.init?.body))).toEqual(configuration);
   });
 
   it('builds catalog imports with only missing context and no model transport settings', () => {
