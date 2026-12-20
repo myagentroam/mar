@@ -508,7 +508,12 @@ export class NodeControl extends NodeIdentityControl {
     const metadata = capabilities.metadata;
     const liveProgress = metadata?.upgradeProgress?.apiVersion === 1;
     if (!metadata || (!liveProgress && metadata.idleOnlyUpgrade !== true)) return;
-    if (firstReconciliation && metadata.legacyUpgradeResult)
+    // A local installer can outlive reconnection. Its bound failure may arrive later;
+    // process-restart inference below remains restricted to connection entry.
+    if (
+      metadata.legacyUpgradeResult &&
+      (firstReconciliation || metadata.legacyUpgradeResult.state === 'FAILED')
+    )
       await progress.confirmLegacyResult(
         nodeId,
         capabilities.nodeAppVersion,

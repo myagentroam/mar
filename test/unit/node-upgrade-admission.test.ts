@@ -27,6 +27,8 @@ import { createTestNodeControl, testNodeConsumers } from '../support/create-test
 describe('Node connection capability and upgrade admission', () => {
   const legacyHandoffOutcomes = [
     'installed',
+    'installer-draining',
+    'installer-interrupted',
     'interrupted',
     'before-authorization',
     'unknown-receipt',
@@ -211,12 +213,37 @@ describe('Node connection capability and upgrade admission', () => {
         if (outcome === 'different-intent')
           await writeFile(requestPath, JSON.stringify({ ...intent, createdAt: 101 }));
       }
+      const draining = outcome === 'installer-draining' || outcome === 'installer-interrupted';
+      let running = true;
+      if (draining) {
+        const kill = process.kill.bind(process);
+        const probe = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+          if (pid !== 123456 || signal !== 0) return kill(pid, signal);
+          if (running) return true;
+          throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+        });
+        onTestFinished(() => {
+          probe.mockRestore();
+        });
+        await rm(requestPath);
+        await writeFile(
+          resultPath,
+          JSON.stringify({
+            targetVersion,
+            pid: 123456,
+            ...(outcome === 'installer-draining'
+              ? { state: 'FAILED', errorCode: 'NODE_UPGRADE_INSTALL_RECLAIM_FAILED' }
+              : { state: 'INSTALLING' })
+          })
+        );
+      }
       const restarted = new NodeUpgradeCoordinator(
         () => requestPath,
         () => 0,
         vi.fn(),
         vi.fn()
       );
+      onTestFinished(() => restarted.stop());
       await restarted.loadResult(resultPath);
       const restartedWithStaleIntent =
         outcome === 'restarted-after-staging' || outcome === 'different-intent';
@@ -256,6 +283,38 @@ describe('Node connection capability and upgrade admission', () => {
       await vi.waitFor(() =>
         expect(frames(replacement).some((frame) => frame.type === 'ack')).toBe(true)
       );
+      if (draining) {
+        expect(await progress.snapshot(identity.nodeId)).toMatchObject({
+          state: 'WAITING_FOR_RUNS'
+        });
+        expect(() => restarted.request({ targetVersion })).toThrow('NODE_UPGRADE_BUSY');
+        running = false;
+        await vi.waitFor(() => expect(restarted.legacyResult()).toBeDefined(), { timeout: 3500 });
+        replacement.receive('capabilities', {
+          ...capabilities,
+          metadata: upgradeMetadata(
+            {},
+            restarted.snapshot(),
+            false,
+            true,
+            restarted.legacyResult(),
+            restarted.legacyStartupEvidence()
+          )
+        });
+        await vi.waitFor(async () =>
+          expect(await progress.snapshot(identity.nodeId)).toMatchObject({
+            state: 'FAILED',
+            operationEnded: true,
+            failure: {
+              code:
+                outcome === 'installer-draining'
+                  ? 'NODE_UPGRADE_INSTALL_RECLAIM_FAILED'
+                  : 'NODE_UPGRADE_INSTALL_INTERRUPTED'
+            }
+          })
+        );
+        return;
+      }
       if (restartedWithStaleIntent) {
         const failure = { code: 'NODE_UPGRADE_LEGACY_RESTARTED', step: 'CLOSING_NODE' };
         expect(await progress.snapshot(identity.nodeId)).toMatchObject({

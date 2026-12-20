@@ -49,6 +49,14 @@ export async function installNodeVersion(
       targetVersion,
       attemptId ?? `local-${randomUUID()}`
     );
+    const nextEntrypoint = resolve(
+      prefix,
+      'node_modules',
+      '@myagentroam',
+      'node',
+      'dist',
+      'main.js'
+    );
     const installDeadline = Date.now() + 20 * 60_000;
     if (attemptId) reporter?.update({ attemptId, step: 'INSTALLING' });
     failureStage = 'PREPARE_INSTALL_DIRECTORY';
@@ -71,7 +79,7 @@ export async function installNodeVersion(
         async (pid) => {
           await writeResult(dataDirectory, {
             state: 'INSTALLING',
-            attemptId,
+            ...(attemptId ? { attemptId } : { entrypoint: nextEntrypoint }),
             targetVersion,
             pid,
             updatedAt: Date.now()
@@ -128,14 +136,6 @@ export async function installNodeVersion(
     );
     failureStage = 'ENTRYPOINT_SWITCH';
     failureExitCode = undefined;
-    const nextEntrypoint = resolve(
-      prefix,
-      'node_modules',
-      '@myagentroam',
-      'node',
-      'dist',
-      'main.js'
-    );
     await access(nextEntrypoint);
     const run = await loadSupervisorVersion(nextEntrypoint, targetVersion);
     if (stopSignal.aborted) {

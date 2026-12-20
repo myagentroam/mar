@@ -72,6 +72,42 @@ describe('idle auto-upgrade ordering', () => {
     }
   );
 
+  it('matches a legacy candidate to the actual running entry after a lost terminal write', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mar-legacy-active-'));
+    const request = join(dir, 'upgrade-request.json');
+    const result = join(dir, 'upgrade-result.json');
+    const upgrade = new NodeUpgradeCoordinator(
+      () => request,
+      () => 0,
+      vi.fn(),
+      vi.fn()
+    );
+    const targetVersion = '1.2.3';
+    try {
+      await writeFile(
+        join(dir, 'upgrade-legacy-attempt.json'),
+        JSON.stringify({ attemptId, targetVersion })
+      );
+      const journal = { state: 'INSTALLING', targetVersion, pid: process.pid };
+      await writeFile(result, JSON.stringify({ ...journal, entrypoint: join(dir, 'other.js') }));
+      await upgrade.loadResult();
+      expect(upgrade.legacyResult()).toMatchObject({ state: 'FAILED', attemptId });
+      await writeFile(result, JSON.stringify({ ...journal, entrypoint: process.argv[1] }));
+      const active = new NodeUpgradeCoordinator(
+        () => request,
+        () => 0,
+        vi.fn(),
+        vi.fn()
+      );
+      await active.loadResult();
+      expect(active.legacyResult()).toEqual({ state: 'SUCCEEDED', attemptId });
+      expect(active.snapshot().state).toBe('IDLE');
+      expect(active.installationResult()).toBeUndefined();
+    } finally {
+      upgrade.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   it('does not assert installer exit from a damaged journal or an invalid PID', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'mar-corrupt-'));
     const path = join(dir, 'upgrade-request.json');

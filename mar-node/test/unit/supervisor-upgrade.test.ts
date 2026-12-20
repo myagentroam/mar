@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -360,6 +361,9 @@ describe('Supervisor upgrade recovery', () => {
     const record = JSON.parse(mocks.writeFile.mock.calls[0]![1]);
     expect(record).toMatchObject({ state: 'INSTALLING', targetVersion: '1.2.3', pid: 4444 });
     expect(record).not.toHaveProperty('attemptId');
+    expect(record.entrypoint).toBe(
+      resolve(mocks.spawn.mock.calls[0]![1][2], 'node_modules/@myagentroam/node/dist/main.js')
+    );
   });
   it('does not execute a leftover tracked request through the legacy exit code', async () => {
     mocks.readFile.mockImplementation(async (path: string) =>

@@ -46,8 +46,9 @@ export class NodeUpgradeCoordinator {
     return this.completedLegacyUpgrade;
   }
 
-  legacyStartupEvidence(): LegacyStartup {
-    return this.legacyStartup;
+  legacyStartupEvidence(): LegacyStartup | undefined {
+    // A restarted source is not proof that an isolated installer has exited.
+    return this.installerTimer ? undefined : this.legacyStartup;
   }
 
   async loadResult(resultPath = nodeUpgradeResultPath(this.requestPath())): Promise<void> {
@@ -114,6 +115,15 @@ export class NodeUpgradeCoordinator {
           return { state: 'SUCCEEDED', attemptId: active };
         return {};
       });
+    // A legacy install has no attempt in its journal. Only the exact isolated
+    // candidate can prove the switch if the process stopped before the final write.
+    if (
+      result.state === 'INSTALLING' &&
+      result.attemptId === undefined &&
+      typeof result.entrypoint === 'string' &&
+      result.entrypoint === process.argv[1]
+    )
+      return { state: 'SUCCEEDED', targetVersion: result.targetVersion };
     if (!this.prepareHandoff || !mayHaveRequest) return result;
     const request = await readFile(this.requestPath(), 'utf8')
       .then((text) => record(JSON.parse(text)))
@@ -189,6 +199,16 @@ export class NodeUpgradeCoordinator {
         return undefined;
       if (result.state === 'SUCCEEDED' && result.targetVersion === marker.targetVersion)
         return { attemptId: marker.attemptId, state: 'SUCCEEDED' };
+      if (
+        result.state === 'INSTALLING' &&
+        result.targetVersion === marker.targetVersion &&
+        result.pid !== undefined
+      )
+        return {
+          attemptId: marker.attemptId,
+          state: 'FAILED',
+          errorCode: 'NODE_UPGRADE_INSTALL_INTERRUPTED'
+        };
       if (result.state === 'FAILED')
         return {
           attemptId: marker.attemptId,
