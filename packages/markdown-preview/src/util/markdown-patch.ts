@@ -1,5 +1,4 @@
 import morphdom from 'morphdom';
-import { animateContent, contentRevealMode, revealBatchLimit } from '../content-reveal.js';
 
 // Match repeated references independently, without retaining URLs outside this patch.
 function indexImages(root: HTMLElement, keys: Map<Node, string>) {
@@ -16,7 +15,7 @@ function indexImages(root: HTMLElement, keys: Map<Node, string>) {
 }
 
 // Preserve live image nodes and runtime-owned fence views across sanitized HTML patches.
-function replaceMarkdown(element: HTMLElement, value: string): void {
+function patchMarkdown(element: HTMLElement, value: string): void {
   const images =
     value.includes('data-image-source=') && element.querySelector('img[data-image-source]');
   if (
@@ -63,38 +62,6 @@ function replaceMarkdown(element: HTMLElement, value: string): void {
       return !(node instanceof HTMLElement && node.hasAttribute('data-fence-view'));
     }
   });
-}
-
-// A thumbnail fades when its pixels are ready. Fading its table or row as
-// well would multiply opacity on cache hits and flash twice on slow loads.
-function revealBlock(block: HTMLElement) {
-  if (!block.querySelector('img[data-image-source]')) animateContent(block);
-}
-
-// A patch can replace every DOM node. Only new structural positions in a live
-// append own an entrance; normal prose never needs a structural DOM scan.
-function patchMarkdown(element: HTMLElement, value: string): void {
-  if (
-    (!value.includes('data-code-block') && !value.includes('<table')) ||
-    contentRevealMode(element) !== 'on' ||
-    document.hidden ||
-    matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
-    return replaceMarkdown(element, value);
-  // New tables enter as a unit. Only the last existing table can grow at
-  // the append boundary; never re-fade its heading or its previous rows.
-  const selector = '[data-code-block]:not([data-fence-key]), table';
-  const previous = element.querySelectorAll<HTMLElement>(selector);
-  const last = previous[previous.length - 1];
-  const rowCount = last instanceof HTMLTableElement ? last.rows.length : 0;
-  replaceMarkdown(element, value);
-  const blocks = element.querySelectorAll<HTMLElement>(selector);
-  const table = blocks[previous.length - 1];
-  const rows = rowCount && table instanceof HTMLTableElement ? table.rows : [];
-  const additions = blocks.length - previous.length + Math.max(0, rows.length - rowCount);
-  if (additions > revealBatchLimit) return;
-  for (let index = rowCount; index < rows.length; index++) revealBlock(rows[index]!);
-  for (let index = previous.length; index < blocks.length; index++) revealBlock(blocks[index]!);
 }
 
 export const vMarkdown = {

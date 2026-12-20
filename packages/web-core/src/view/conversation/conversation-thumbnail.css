@@ -18,7 +18,16 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* Lazy images may take a frame to report a cache hit. Only arm the fade
+     if the masked placeholder persists; never delay the loaded pixels. */
+  :is(.conversation-user-image, .agent-markdown img[data-image-source]):not([data-image-state]) {
+    transition: opacity 0s 50ms;
+    @starting-style {
+      opacity: 1;
+    }
+  }
+
   :is(.conversation-user-image, .agent-markdown img[data-image-source])[data-image-state='ready'] {
-    transition: opacity var(--mar-image-motion, var(--mar-content-motion));
+    transition: opacity var(--mar-content-motion);
   }
 }

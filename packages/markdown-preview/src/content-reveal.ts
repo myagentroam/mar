@@ -14,7 +14,7 @@ export function animateContent(node: HTMLElement, id = 'mar-content-reveal'): An
   return node.animate({ opacity: [opacity, 1] }, { id, duration, easing });
 }
 
-export function contentRevealMode(node: HTMLElement) {
+function contentRevealMode(node: HTMLElement) {
   return node.closest<HTMLElement>('[data-content-reveal]')?.dataset.contentReveal;
 }
 

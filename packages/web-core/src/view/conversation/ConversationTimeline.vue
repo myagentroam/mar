@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import '@myagentroam/mar-ui/disclosure.css';
-import { animateContent, revealBatchLimit } from '@myagentroam/markdown-preview/reveal';
 import { MarCheckbox, MarCheckboxGroup } from '@myagentroam/mar-ui/checkbox';
 import { MarRadio, MarRadioGroup } from '@myagentroam/mar-ui/radio';
 import { MarTag } from '@myagentroam/mar-ui/tag';
@@ -218,8 +217,7 @@ onBeforeUpdate(() => {
     // live append can share one patch without making recycled rows look new.
     const known = new Set(previousKeys);
     const start = keys.findLastIndex((key) => known.has(key)) + 1;
-    if ((start > 0 || known.size === 0) && keys.length - start <= revealBatchLimit)
-      enteringKeys = new Set(keys.slice(start));
+    if (start > 0 || known.size === 0) enteringKeys = new Set(keys.slice(start));
   }
   previousMotionSession = props.turns[0]?.sessionId;
   previousKeys = keys;
@@ -239,11 +237,9 @@ onUpdated(() => {
   if (enteringKeys && timelineElement.value) {
     for (const element of timelineElement.value.querySelectorAll<HTMLElement>('[data-entry-key]')) {
       if (!enteringKeys.has(element.dataset.entryKey!)) continue;
-      // Streamed prose and async media own their first frame. A complete
-      // reply delivered in one event still needs the ordinary row reveal.
+      // A complete reply can arrive without text deltas. Only its asynchronous
+      // previews may reveal; never fade the row or its structural content.
       element.dataset.contentReveal = 'on';
-      if (!element.querySelector('[data-content-reveal="on"], img, [data-fence-key]'))
-        animateContent(element);
     }
   }
   enteringKeys = undefined;
@@ -1927,15 +1923,6 @@ function stepDuration(item: ConversationItem): string | undefined {
 
 .task-list-content :deep(.agent-markdown > p) {
   margin: 0;
-}
-
-.conversation-timeline,
-.conversation-timeline :deep([data-content-reveal='off']) {
-  --mar-image-motion: 0s;
-}
-
-.conversation-timeline :deep([data-content-reveal='on']) {
-  --mar-image-motion: initial;
 }
 
 .conversation-timeline {

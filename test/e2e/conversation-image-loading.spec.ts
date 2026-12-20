@@ -229,7 +229,14 @@ test('a pending thumbnail survives streaming and fades only on its first load', 
     await expect.poll(() => requests).toBe(1);
     const pending = await image.evaluateHandle((el) => {
       const state = { element: el, fades: 0 };
-      el.addEventListener('transitionrun', () => state.fades++);
+      el.addEventListener('transitionend', (event) => {
+        if (
+          event instanceof TransitionEvent &&
+          event.propertyName === 'opacity' &&
+          event.elapsedTime > 0
+        )
+          state.fades++;
+      });
       return state;
     });
     await input.fill('![Waiting](pending.png) more text');
@@ -239,6 +246,7 @@ test('a pending thumbnail survives streaming and fades only on its first load', 
     await expect(image).toHaveCSS('opacity', '0.65');
     gate.resolve();
     await expect(image).toHaveCSS('opacity', '1');
+    await expect.poll(() => pending.evaluate(({ fades }) => fades)).toBe(1);
     await input.fill('![Waiting](pending.png) more text and another update');
     expect(await pending.evaluate(({ element, fades }) => [element.isConnected, fades])).toEqual([
       true,

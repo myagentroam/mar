@@ -72,13 +72,13 @@ function streamBatch(input: ReturnType<Page['getByTestId']>) {
     }, text);
 }
 
-test('Live mixed batches reveal a first block and only the following prose tail', async ({
+test('Live mixed batches show code immediately and reveal only the following prose tail', async ({
   page
 }) => {
   const append = streamBatch(await openTextStream(page));
   const starts = await trackContentReveals(page);
   await append('~~~ts\nconst n = 1;\n~~~\n\nFirst paragraph');
-  expect(await starts.jsonValue()).toEqual(['DIV']);
+  expect(await starts.jsonValue()).toEqual([]);
   const tail = () =>
     page.evaluate(
       () => CSS.highlights.get('mar-reply-tail')?.values().next().value?.toString() ?? ''
@@ -88,36 +88,73 @@ test('Live mixed batches reveal a first block and only the following prose tail'
   await append(' with trailing spaces  ');
   expect(await tail()).toBe('ith trailing spaces');
   await page.clock.runFor(256);
-  expect(await starts.jsonValue()).toEqual(['DIV']);
+  expect(await starts.jsonValue()).toEqual([]);
 });
 
-test('Live images that load after reply completion fade once but not on restore', async ({
-  page
-}) => {
-  const append = streamBatch(await openTextStream(page));
-  const gate = Promise.withResolvers<void>();
-  await page.route('**/delayed.svg', async (route) => {
-    await gate.promise;
-    await route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>'
+// The masked placeholder has a zero-duration transition with a delay. Count
+// only completed fades of the loaded image, not the placeholder's timer.
+function trackImageFades(page: Page) {
+  return page.evaluateHandle(() => {
+    const seen: string[] = [];
+    document.addEventListener('transitionend', (event) => {
+      if (
+        event.target instanceof HTMLImageElement &&
+        event.propertyName === 'opacity' &&
+        event.elapsedTime > 0
+      )
+        seen.push(event.target.alt);
     });
+    return seen;
   });
+}
+
+for (const phase of ['completion', 'history restore']) {
+  test(`Pending images fade once when loaded after ${phase}`, async ({ page }) => {
+    const append = streamBatch(await openTextStream(page));
+    const gate = Promise.withResolvers<void>();
+    const fades = await trackImageFades(page);
+    await page.route('**/delayed.svg', async (route) => {
+      await gate.promise;
+      await route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>'
+      });
+    });
+    const image = page.locator('[data-reply] img');
+    try {
+      await append('![Delayed](delayed.svg)');
+      await page.getByTestId('finish-text').click();
+      if (phase === 'history restore') {
+        const toggle = page.getByTestId('toggle-stream');
+        await toggle.click();
+        await expect(image).toHaveCount(0);
+        await toggle.click();
+      }
+      await expect(image).toHaveCSS('opacity', '0.65');
+    } finally {
+      gate.resolve();
+    }
+    await expect(image).toHaveAttribute('data-image-state', 'ready');
+    await expect(image).toHaveCSS('transition-duration', '0.1s');
+    await expect.poll(() => fades.jsonValue()).toEqual(['Delayed']);
+  });
+}
+
+test('Restoring a decoded thumbnail does not replay its loading transition', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
   const image = page.locator('[data-reply] img');
-  try {
-    await append('![Delayed](delayed.svg)');
-    await expect(image).toHaveCount(1);
-    await page.getByTestId('finish-text').click();
-  } finally {
-    gate.resolve();
-  }
+  await append(
+    '![Cached](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=)'
+  );
   await expect(image).toHaveAttribute('data-image-state', 'ready');
-  expect(await image.evaluate((el) => getComputedStyle(el).transitionDuration)).toBe('0.1s');
+  await page.getByTestId('finish-text').click();
   const toggle = page.getByTestId('toggle-stream');
   await toggle.click();
+  const fades = await trackImageFades(page);
   await toggle.click();
   await expect(image).toHaveAttribute('data-image-state', 'ready');
-  await expect(image).toHaveCSS('transition-duration', '0s');
+  await expect(image).toHaveCSS('opacity', '1');
+  expect(await fades.jsonValue()).toEqual([]);
 });
 
 test('Short callback intervals keep the next batch moving without a trailing jump', async ({
@@ -150,14 +187,14 @@ function trackContentReveals(page: Page) {
     const original = Element.prototype.animate;
     Element.prototype.animate = function (...args) {
       const animation = original.apply(this, args);
-      if (animation.id === 'mar-content-reveal') seen.push(this.tagName);
+      if (this.matches('[data-entry-key], [data-code-block], table, tr')) seen.push(this.tagName);
       return animation;
     };
     return seen;
   });
 }
 
-test('Live final replies after a process enter once without translating earlier content', async ({
+test('Live final replies after a process appear without animating the message row', async ({
   page
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -166,7 +203,7 @@ test('Live final replies after a process enter once without translating earlier 
   const starts = await trackContentReveals(page);
   await page.getByTestId('finish-reasoning-process').click();
   await expect(page.getByText('Finished reviewing files.', { exact: true })).toBeVisible();
-  expect(await starts.jsonValue()).toEqual(['ARTICLE']);
+  expect(await starts.jsonValue()).toEqual([]);
 });
 
 test('Live snapshot replacement never replays structural content on a reused reply', async ({
@@ -198,22 +235,24 @@ test('Live table thumbnails own their fade without a second table or row fade', 
   await expect(images.nth(1)).toHaveAttribute('data-image-state', 'ready');
   await expect(images.nth(1)).toHaveCSS('transition-duration', '0.1s');
   await append('\n|C|No image|');
-  expect(await starts.jsonValue()).toEqual(['TR']);
+  expect(await starts.jsonValue()).toEqual([]);
 });
 
-test('Dense live tables avoid animating every row in a bulk append', async ({ page }) => {
+test('Dense live tables render immediately on creation and bulk append', async ({ page }) => {
   const append = streamBatch(await openTextStream(page));
   await append('Report');
   const seen = await trackContentReveals(page);
   await append('\n\n|A|B|\n|---|---|\n' + '|1|2|\n'.repeat(80));
   await expect(page.locator('[data-reply] tr')).toHaveCount(81);
-  expect(await seen.jsonValue()).toEqual(['TABLE']);
+  expect(await seen.jsonValue()).toEqual([]);
   await append('|3|4|\n'.repeat(80));
   await expect(page.locator('[data-reply] tr')).toHaveCount(161);
-  expect(await seen.jsonValue()).toEqual(['TABLE']);
+  expect(await seen.jsonValue()).toEqual([]);
 });
 
-test('Live rich blocks fade in place only for newly added rows', async ({ page }) => {
+test('Live rich blocks and appended rows render immediately without replay on restore', async ({
+  page
+}) => {
   const input = await openTextStream(page);
   const reply = page.locator('[data-reply]');
   const starts = await trackContentReveals(page);
@@ -223,11 +262,11 @@ test('Live rich blocks fade in place only for newly added rows', async ({ page }
   await append('\nconst y = 2;\n~~~\n\n| A | B |\n|---|---|\n|1|2|');
   await append('\n|3|4|');
   await expect(reply.locator('tr')).toHaveCount(3);
-  expect(await starts.jsonValue()).toEqual(['DIV', 'TABLE', 'TR']);
+  expect(await starts.jsonValue()).toEqual([]);
   await page.getByTestId('toggle-stream').click();
   await page.getByTestId('toggle-stream').click();
   await expect(reply.locator('tr')).toHaveCount(3);
-  expect(await starts.jsonValue()).toEqual(['DIV', 'TABLE', 'TR']);
+  expect(await starts.jsonValue()).toEqual([]);
 });
 
 test('A delta continuing a grapheme displays in full without suppressing later batches', async ({
@@ -983,7 +1022,7 @@ test('copying a user message with an image only copies the message text', async 
     );
     await expect(image).toBeVisible();
     await expect(image).toHaveJSProperty('naturalWidth', 1);
-    await expect(image).toHaveCSS('transition-duration', '0s');
+    await expect(image).toHaveCSS('opacity', '1');
   }
   const copy = messages.first().locator('.conversation-message-action');
   await copy.click();
