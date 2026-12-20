@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { createSecureServer as createHttp2SecureServer } from 'node:http2';
 import { createServer as createHttpsServer } from 'node:https';
 import { join } from 'node:path';
-import { connect as connectTcp, createServer as createTcpServer, type Socket } from 'node:net';
+import { connect as connectTcp, createServer as createTcpServer } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { createServer as createHttpServer } from 'node:http';
 
 export interface CloseableServer {
@@ -24,7 +25,7 @@ export async function startHttp2ResponsesServer(events: readonly unknown[]) {
   const requests: unknown[] = [];
   const server = createHttp2SecureServer(await tlsFixture());
   server.on('session', (session) => {
-    protocols.push(session.socket.alpnProtocol ?? '');
+    protocols.push(session.alpnProtocol ?? '');
   });
   server.on('stream', (stream) => {
     let body = '';
@@ -310,7 +311,7 @@ export async function startSocks5Proxy(input: {
 }
 
 function readClientTextFrames(
-  socket: Socket,
+  socket: Duplex,
   onText: (text: string) => void,
   onFrame: (frame: { bytes: number; opcode: number; fin: boolean }) => boolean
 ): void {

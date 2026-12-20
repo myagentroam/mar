@@ -453,11 +453,11 @@ describe('Code Mode SDK and protocol integration', () => {
           'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
       };
       await writeFile(join(workspace, 'image.png'), Buffer.from(png.dataBase64, 'base64'));
-      const configuration = {
+      const configuration: AgentModelConfiguration = {
         ...model,
-        ...overrides,
+        protocol: overrides.protocol,
         responsesPreviousResponseId: overrides.protocol === 'OPENAI_RESPONSES',
-        inputCapabilities: ['TEXT', 'IMAGE'] as const
+        inputCapabilities: ['TEXT', 'IMAGE']
       };
       const requests: ModelRequest[] = [];
       const host = new LocalAgentHost({ homeDirectory: home, workspace });
@@ -533,18 +533,21 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(imageResult.contentParts?.some((part) => part.type === 'image')).toBe(true);
         const store = await JsonlSessionStore.open(home);
         try {
-          const record = (await store.read(session.id)).find(
-            (item) =>
-              item.type === 'model.context' &&
-              (item.payload as { callId?: string }).callId === 'view-pixels' &&
-              (item.payload as { role?: string }).role === 'tool'
-          );
-          expect(record?.payload.observations).toEqual([
+          expect(await store.read(session.id)).toContainEqual(
             expect.objectContaining({
-              type: 'tool_result',
-              source: expect.objectContaining({ toolName: 'view_image' })
+              type: 'model.context',
+              payload: expect.objectContaining({
+                callId: 'view-pixels',
+                role: 'tool',
+                observations: [
+                  expect.objectContaining({
+                    type: 'tool_result',
+                    source: expect.objectContaining({ toolName: 'view_image' })
+                  })
+                ]
+              })
             })
-          ]);
+          );
         } finally {
           await store.close();
         }
@@ -574,12 +577,12 @@ describe('Code Mode SDK and protocol integration', () => {
     async ({ protocol, caller }) => {
       const { home, workspace } = await fixture();
       await writeFile(join(workspace, 'unfinished.png'), Buffer.from('iVBORw0KGgo=', 'base64'));
-      const configuration = {
+      const configuration: AgentModelConfiguration = {
         ...model,
         protocol,
         responsesPreviousResponseId: protocol === 'OPENAI_RESPONSES',
         codeMode: caller !== 'direct',
-        inputCapabilities: ['TEXT', 'IMAGE'] as const
+        inputCapabilities: ['TEXT', 'IMAGE']
       };
       const requests: ModelRequest[] = [];
       const host = new LocalAgentHost({ homeDirectory: home, workspace });
@@ -1893,15 +1896,21 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(task).not.toHaveProperty('verification');
         expect(task.summary ?? task.latestMessage?.text).toBe('done');
         const store = await JsonlSessionStore.open(home);
-        const records = await store.read(task.agentId);
-        const read = records.find(
-          (record) => record.type === 'tool.completed' && record.payload.toolName === 'read'
-        );
-        expect(read?.payload).toMatchObject({
-          data: {
-            results: [expect.objectContaining({ path: expect.stringContaining('input.txt') })]
-          }
-        });
+        try {
+          expect(await store.read(task.agentId)).toContainEqual(
+            expect.objectContaining({
+              type: 'tool.completed',
+              payload: expect.objectContaining({
+                toolName: 'read',
+                data: expect.objectContaining({
+                  results: [expect.objectContaining({ path: expect.stringContaining('input.txt') })]
+                })
+              })
+            })
+          );
+        } finally {
+          await store.close();
+        }
       } finally {
         await agent.dispose();
       }

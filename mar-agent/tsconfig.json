@@ -2,6 +2,10 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
+    "paths": {
+      "@myagentroam/agent": ["./src/index.ts"],
+      "@myagentroam/agent/extensions": ["./src/extensions.ts"]
+    },
     "outDir": "dist",
     "sourceMap": false,
     "declaration": true,
