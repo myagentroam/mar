@@ -910,7 +910,7 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   await expect(page).toHaveTitle(consoleTitle);
   await expect(page.getByRole('heading', { name: '新建会话' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '新建会话' })).toHaveCSS('font-weight', '500');
-  await expect(page.getByRole('heading', { name: '会话', exact: true })).toHaveCSS(
+  await expect(page.getByRole('heading', { name: '工作区', exact: true })).toHaveCSS(
     'font-weight',
     '500'
   );
@@ -978,6 +978,7 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
     await page.locator('.workbench').evaluate((element) => element.getBoundingClientRect().top)
   ).toBe(9);
   await expect(filesTab).toBeVisible();
+  await filesTab.click();
   await expect(page.getByRole('button', { name: '返回上级', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '返回根目录' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '搜索文件' })).toHaveCount(0);
@@ -1570,7 +1571,7 @@ test('Explicit session searches query only the list without restarting Workspace
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
-  await expect(page.getByRole('heading', { name: '会话', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '工作区', exact: true })).toBeVisible();
   await expect.poll(() => workspaceWatchRequests.length).toBeGreaterThan(0);
   await expect.poll(() => sessionListRequests.length).toBeGreaterThan(0);
   const watchRequestsBeforeRefresh = workspaceWatchRequests.length;

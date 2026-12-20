@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, reactive } from 'vue';
+import { defineComponent, h, inject, reactive } from 'vue';
+import { workspaceMenuKey } from '../../src/view/workspace/workspace-menu.js';
 import Page from '../../src/view/workbench/WorkbenchPage.vue?unit-render';
 import { renderComponent, flushComponent, trigger } from './support/component-renderer.js';
 
@@ -7,24 +8,25 @@ afterEach(() => vi.unstubAllGlobals());
 
 vi.mock('../../src/view/workbench/WorkbenchNavigation.vue?unit-render', () => ({
   default: defineComponent({
-    emits: ['open-workspace-details'],
-    setup(_, { emit }) {
+    setup() {
+      const menu = inject(workspaceMenuKey)!;
+      const workspace = {
+        id: 'workspace',
+        path: '/workspace',
+        kind: 'DIRECTORY' as const,
+        displayName: 'Project',
+        manageable: true
+      };
       return () =>
-        h(
-          'button',
-          {
-            onClick: () =>
-              emit('open-workspace-details', 'node', {
-                id: 'workspace',
-                path: '/workspace',
-                displayName: 'Project',
-                manageable: true
-              })
-          },
-          'Open workspace'
-        );
+        h('nav', [
+          h('button', { onClick: () => menu.details('node', workspace) }, 'Open workspace'),
+          h('button', { onClick: () => menu.moveGroup('node', workspace) }, 'Move to group')
+        ]);
     }
   })
+}));
+vi.mock('../../src/view/workspace/WorkspaceGroupMoveDialog.vue?unit-render', () => ({
+  default: { render: () => h('group-dialog') }
 }));
 vi.mock('../../src/view/workbench/WorkbenchSurface.vue?unit-render', () => ({
   default: { render: () => null }
@@ -81,7 +83,7 @@ describe('Workbench default resource details wiring', () => {
       },
       application: { view: 'nodes' },
       layout: { panelWidths: {} },
-      tree: { orderedNodes: [], expandedNodeIds: [] },
+      tree: { orderedNodes: [], expandedNodeIds: [], orderedWorkspaces: () => [] },
       selection: { workspaceTabs: [], strip: { directory: 'nodes' } },
       sessionList: { sessions: [] },
       files: {},
@@ -99,7 +101,7 @@ describe('Workbench default resource details wiring', () => {
       }
     });
     const opened = vi.fn();
-    const view = renderComponent(Page, { page, onOpenWorkspaceDetails: opened });
+    const view = renderComponent(Page, { page, surface: page, onOpenWorkspaceDetails: opened });
     try {
       await flushComponent();
       const details = () => view.findAll('resource-details')[0]!;
@@ -121,6 +123,17 @@ describe('Workbench default resource details wiring', () => {
       await flushComponent();
       expect(details().props.node).toMatchObject({ label: 'New capability snapshot' });
       expect(details().props.nodeRefreshing).toBe(false);
+      await trigger(view.findAll('button')[1]!, 'onClick');
+      await flushComponent();
+      expect(view.findAll('group-dialog')).toHaveLength(1);
+      page.identity.adminLoaded = false;
+      await flushComponent();
+      expect(view.findAll('resource-details')).toHaveLength(0);
+      page.identity.adminLoaded = true;
+      await flushComponent();
+      expect(view.findAll('group-dialog')).toHaveLength(0);
+      expect(details().props.workspaceOpen).toBe(false);
+      expect(details().props.workspace).toBeUndefined();
     } finally {
       release();
       view.unmount();

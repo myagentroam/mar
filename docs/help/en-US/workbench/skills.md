@@ -1,6 +1,6 @@
 ---
 title: Find and Configure Skills and MCP
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-20
 ---
 
 <a id="favorite-and-install-skills"></a>
@@ -11,7 +11,7 @@ Skills give an Agent reusable instructions. MCP servers connect it to tools and 
 
 - **Admin → Skill Configuration**: install or update a Skill or MCP server on a Node or Workspace.
 - **Admin → Skill Sources**: manage sources and the available catalog.
-- **Sessions panel → … → Loaded skills** (upper right): check the Skills a Workspace can use without changing the installation.
+- **Workspace → … → Loaded skills** (above the session list): check the Skills a Workspace can use without changing the installation.
 
 Node-level configuration applies to its Workspaces, while a same-named Workspace configuration takes precedence. Choose the target Node and, when needed, its Workspace before installing; this target picker does not change the active Workspace in the workbench. Available operations depend on your catalog access, target permissions, and Node status. Personal sources are managed by their owner; organization and enterprise sources require the corresponding permissions.
 
@@ -41,6 +41,6 @@ HTTPS requests to official and custom MCP registries skip TLS certificate verifi
 
 In **MCP Sources**, search an enabled Registry, inspect the server and pinned version, and add it to the available catalog. In **Skill Configuration**, switch to the MCP tab, select the online Node or Workspace, and install the intended entry. Node installation uses the Node account's command environment: npm-based entries may download a pinned package via `npx`. MAR validates initialization and reads at least one tool before saving the configuration. Resolve network, authentication, package, or system dependency errors on that Node before retrying.
 
-Changes affect new or reopened Agent sessions, not an already running session. Removing the configuration does not clear npm caches. Environment variables and request headers refer to names in **Environment Secrets**, not secret values; add a missing referenced secret before using the MCP. Choose **… → Loaded MCP** in the upper-right corner of the **Sessions** panel to inspect the effective Workspace and Node configuration.
+Changes affect new or reopened Agent sessions, not an already running session. Removing the configuration does not clear npm caches. Environment variables and request headers refer to names in **Environment Secrets**, not secret values; add a missing referenced secret before using the MCP. Choose **… → Loaded MCP** next to **Workspace** above the session list to inspect the effective Workspace and Node configuration.
 
 For Playwright, add a pinned Registry version and install it on the intended target. Its default browser is headless, each Agent session has an isolated browser context, and browser state is not retained after the session. The Node must be able to run the package and access the target site. If tools are unavailable, verify the target and installation and start a new session.

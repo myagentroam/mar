@@ -3605,6 +3605,19 @@ test('Workspace group moves and drags use Workspace-registration permission', as
   const removeDialog = page.getByRole('dialog', { name: '移除工作区' });
   await removeDialog.getByRole('button', { name: '移除工作区', exact: true }).click();
   await expect.poll(() => removals).toEqual(['workspace-ungrouped-target']);
+
+  await tree.getByRole('button', { name: '未分组工作区', exact: true }).click();
+  await page.getByRole('button', { name: '更多工作区操作' }).click();
+  const menu = page.getByRole('menu', { name: '更多工作区操作' });
+  await expect(menu.getByRole('menuitem', { name: '重命名' })).toBeDisabled();
+  await expect(menu.getByRole('menuitem', { name: /上移|下移|移除工作区/ })).toHaveCount(0);
+  await menu.getByRole('menuitem', { name: '移动到分组' }).click();
+  await groupInput.hover();
+  await clearGroup.click();
+  await moveGroupDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await expect
+    .poll(() => updates.at(-1))
+    .toEqual({ workspaceId: 'workspace-ungrouped', groupName: null });
 });
 
 test('Work resource trees do not substitute Workspace-management permission for grouping permission', async ({
@@ -3629,6 +3642,12 @@ test('Work resource trees do not substitute Workspace-management permission for 
         }
       ]
     })
+  );
+  await page.route('**/api/connectors/nodes/node-1/workspaces/workspace-1/overrides', (route) =>
+    json(route, { overrides: [] })
+  );
+  await page.route('**/api/workspaces/workspace-1/git-policy?nodeId=node-1', (route) =>
+    json(route, { preserveGitConfig: false })
   );
   const changes: string[] = [];
   await page.route('**/api/workspaces/workspace-1?nodeId=node-1', (route) => {
@@ -3675,6 +3694,18 @@ test('Work resource trees do not substitute Workspace-management permission for 
   await workspaceRow.getByRole('button', { name: '工作区操作' }).click();
   await expect(page.getByRole('menuitem', { name: '移动到分组' })).toBeDisabled();
   await expect(page.getByRole('menuitem', { name: '移除工作区' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await workspaceRow.getByRole('button', { name: '受限工作区', exact: true }).click();
+  const more = page.getByRole('button', { name: '更多工作区操作' });
+  await more.click();
+  await expect(page.getByRole('menuitem', { name: '移动到分组' })).toBeDisabled();
+  await page.getByRole('menuitem', { name: '重命名' }).click();
+  const rename = page.getByRole('dialog', { name: '重命名工作区' });
+  await expect(rename.getByRole('textbox')).toHaveValue('受限工作区');
+  await rename.getByRole('button', { name: '取消' }).click();
+  await more.click();
+  await page.getByRole('menuitem', { name: '工作区详情' }).click();
+  await expect(page.getByRole('dialog', { name: '工作区详情' })).toContainText('/srv/restricted');
   expect(changes).toEqual([]);
 });
 

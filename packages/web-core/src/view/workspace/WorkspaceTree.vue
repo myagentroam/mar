@@ -1,19 +1,13 @@
 <script setup lang="ts">
 import { usePersistentRowActions, useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../session/session-markers.css';
-import { MarDialog } from '@myagentroam/mar-ui/dialog';
-import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
+import WorkspaceMenuItems from './WorkspaceMenuItems.vue';
 import DirectorySearch from '../workbench/DirectorySearch.vue';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
-import { MarButton } from '@myagentroam/mar-ui/button';
-import {
-  mountMobileDialogReturn,
-  unmountMobileDialogReturn
-} from '../../service/mobile-dialog-return-service.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { NodeSummary, Workspace, WorkspaceTarget } from '../../model/workbench.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { filterWorkspaceTree, groupWorkspaceTree } from '../../util/workspace-tree-filter.js';
@@ -116,12 +110,6 @@ watch(
     openWorkspaceActionsKey.value = undefined;
   }
 );
-const workspaceGroupMoveDialogVisible = ref(false);
-const workspaceGroupMoveTarget = ref<{ readonly nodeId: string; readonly workspace: Workspace }>();
-const groupHintId = useId();
-const groupErrorId = useId();
-const workspaceGroupMoveName = ref<string | undefined>('');
-
 function workspaceGroupKey(nodeId: string, groupName: string): string {
   return `${nodeId}:${groupName}`;
 }
@@ -275,38 +263,6 @@ watch(
   { immediate: true, flush: 'post' }
 );
 
-const workspaceGroupMoveOptions = computed(() => {
-  const target = workspaceGroupMoveTarget.value;
-  if (target === undefined) return [];
-  return groupWorkspaceTree(props.workspaces(target.nodeId))
-    .map((group) => group.groupName)
-    .filter((groupName): groupName is string => groupName !== null);
-});
-
-const workspaceGroupMoveNameTooLong = computed(
-  () => (workspaceGroupMoveName.value?.trim().length ?? 0) > 128
-);
-
-function openWorkspaceGroupMoveDialog(nodeId: string, workspace: Workspace): void {
-  workspaceGroupMoveTarget.value = { nodeId, workspace };
-  workspaceGroupMoveName.value = workspace.groupName?.trim() ?? '';
-  workspaceGroupMoveDialogVisible.value = true;
-}
-
-function closeWorkspaceGroupMoveDialog(): void {
-  workspaceGroupMoveDialogVisible.value = false;
-  workspaceGroupMoveTarget.value = undefined;
-  workspaceGroupMoveName.value = '';
-}
-
-function saveWorkspaceGroupMove(): void {
-  const target = workspaceGroupMoveTarget.value;
-  if (target === undefined || workspaceGroupMoveNameTooLong.value) return;
-  const groupName = workspaceGroupMoveName.value?.trim() || null;
-  emit('moveWorkspaceGroup', target.nodeId, target.workspace, groupName);
-  closeWorkspaceGroupMoveDialog();
-}
-
 const emit = defineEmits<{
   moveNode: [nodeId: string, targetIndex: number];
   moveWorkspace: [nodeId: string, workspaceId: string, direction: -1 | 1];
@@ -320,10 +276,7 @@ const emit = defineEmits<{
   endWorkspaceDrag: [];
   reorderWorkspace: [nodeId: string, workspace: Workspace, position: 'before' | 'after'];
   moveWorkspaceToGroup: [nodeId: string, groupName: string | null];
-  moveWorkspaceGroup: [nodeId: string, workspace: Workspace, groupName: string | null];
   removeWorkspace: [nodeId: string, workspace: Workspace];
-  openWorkspaceDetails: [nodeId: string, workspace: Workspace];
-  renameWorkspace: [nodeId: string, workspace: Workspace];
 }>();
 
 function nodeCommand(node: NodeSummary, command: string): void {
@@ -410,10 +363,7 @@ function dropNode(event: DragEvent, node: NodeSummary): void {
 }
 
 function workspaceCommand(node: NodeSummary, workspace: Workspace, command: string): void {
-  if (command === 'details') emit('openWorkspaceDetails', node.id, workspace);
-  else if (command === 'rename') emit('renameWorkspace', node.id, workspace);
-  else if (command === 'delete') emit('removeWorkspace', node.id, workspace);
-  else if (command === 'move-group') openWorkspaceGroupMoveDialog(node.id, workspace);
+  if (command === 'delete') emit('removeWorkspace', node.id, workspace);
   else if (!filterActive.value && (command === 'up' || command === 'down'))
     emit('moveWorkspace', node.id, workspace.id, command === 'up' ? -1 : 1);
 }
@@ -752,44 +702,16 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                     </button>
                     <template #dropdown>
                       <MarDropdownMenu>
-                        <MarDropdownItem command="details" :icon="marIcon('view')">{{
-                          translate('generated.workspaceTree.workspaceDetails')
-                        }}</MarDropdownItem>
-                        <MarDropdownItem
-                          command="up"
-                          divided
-                          :icon="marIcon('chevron-up')"
-                          :disabled="filterActive || workspaceIndex === 0"
-                          >{{ translate('generated.workspaceTree.moveUp') }}</MarDropdownItem
-                        >
-                        <MarDropdownItem
-                          command="down"
-                          :icon="marIcon('chevron-down')"
-                          :disabled="filterActive || workspaceIndex === group.workspaces.length - 1"
-                          >{{ translate('generated.workspaceTree.moveDown') }}</MarDropdownItem
-                        >
-                        <MarDropdownItem
-                          command="rename"
-                          :icon="marIcon('edit')"
-                          :disabled="workspace.manageable === false"
-                          >{{ translate('generated.workspaceTree.rename') }}</MarDropdownItem
-                        >
-                        <MarDropdownItem
-                          command="move-group"
-                          :icon="marIcon('folder-add')"
-                          :disabled="loading || !canOrganizeWorkspaceGroups(result.node)"
-                          >{{
-                            translate('generated.workspaceTree.moveWorkspaceToGroup')
-                          }}</MarDropdownItem
-                        >
-                        <MarDropdownItem
-                          command="delete"
-                          danger
-                          :icon="marIcon('delete')"
-                          :disabled="loading || workspace.manageable !== true"
-                          divided
-                          >{{ translate('generated.workspaceTree.delete') }}</MarDropdownItem
-                        >
+                        <WorkspaceMenuItems
+                          :workspace="workspace"
+                          :node="result.node"
+                          :loading="loading"
+                          :order="{
+                            index: workspaceIndex,
+                            count: group.workspaces.length,
+                            filtered: filterActive
+                          }"
+                        />
                       </MarDropdownMenu>
                     </template>
                   </MarDropdown>
@@ -950,46 +872,16 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                         </button>
                         <template #dropdown>
                           <MarDropdownMenu>
-                            <MarDropdownItem command="details" :icon="marIcon('view')">{{
-                              translate('generated.workspaceTree.workspaceDetails')
-                            }}</MarDropdownItem>
-                            <MarDropdownItem
-                              command="up"
-                              divided
-                              :icon="marIcon('chevron-up')"
-                              :disabled="filterActive || workspaceIndex === 0"
-                              >{{ translate('generated.workspaceTree.moveUp') }}</MarDropdownItem
-                            >
-                            <MarDropdownItem
-                              command="down"
-                              :icon="marIcon('chevron-down')"
-                              :disabled="
-                                filterActive || workspaceIndex === group.workspaces.length - 1
-                              "
-                              >{{ translate('generated.workspaceTree.moveDown') }}</MarDropdownItem
-                            >
-                            <MarDropdownItem
-                              command="rename"
-                              :icon="marIcon('edit')"
-                              :disabled="workspace.manageable === false"
-                              >{{ translate('generated.workspaceTree.rename') }}</MarDropdownItem
-                            >
-                            <MarDropdownItem
-                              command="move-group"
-                              :icon="marIcon('folder-add')"
-                              :disabled="loading || !canOrganizeWorkspaceGroups(result.node)"
-                              >{{
-                                translate('generated.workspaceTree.moveWorkspaceToGroup')
-                              }}</MarDropdownItem
-                            >
-                            <MarDropdownItem
-                              command="delete"
-                              danger
-                              :icon="marIcon('delete')"
-                              :disabled="loading || workspace.manageable !== true"
-                              divided
-                              >{{ translate('generated.workspaceTree.delete') }}</MarDropdownItem
-                            >
+                            <WorkspaceMenuItems
+                              :workspace="workspace"
+                              :node="result.node"
+                              :loading="loading"
+                              :order="{
+                                index: workspaceIndex,
+                                count: group.workspaces.length,
+                                filtered: filterActive
+                              }"
+                            />
                           </MarDropdownMenu>
                         </template>
                       </MarDropdown>
@@ -1015,55 +907,6 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
       {{ translate('generated.workspaceTree.selectAWorkspaceToContinueInThe') }}
     </p>
   </template>
-  <MarDialog
-    @vue:mounted="mountMobileDialogReturn"
-    @vue:before-unmount="unmountMobileDialogReturn"
-    v-if="workspaceGroupMoveDialogVisible"
-    v-model="workspaceGroupMoveDialogVisible"
-    :title="translate('generated.workspaceTree.moveWorkspaceToGroup')"
-    width="min(440px, calc(100vw - 32px))"
-    @closed="closeWorkspaceGroupMoveDialog"
-  >
-    <div class="workspace-group-move-control">
-      <MarSelect
-        v-model="workspaceGroupMoveName"
-        :aria-invalid="workspaceGroupMoveNameTooLong || undefined"
-        :aria-describedby="
-          workspaceGroupMoveNameTooLong ? `${groupHintId} ${groupErrorId}` : groupHintId
-        "
-        allow-create
-        clearable
-        default-first-option
-        filterable
-        :aria-label="translate('generated.workspaceTree.workspaceGroupName')"
-        :placeholder="translate('generated.workspaceTree.workspaceGroupMovePlaceholder')"
-      >
-        <MarOption
-          v-for="groupName in workspaceGroupMoveOptions"
-          :key="groupName"
-          :label="groupName"
-          :value="groupName"
-        />
-      </MarSelect>
-    </div>
-    <p :id="groupHintId" class="mar-form-hint">
-      {{ translate('generated.workspaceTree.emptyWorkspaceGroupLeavesUngrouped') }}
-    </p>
-    <p v-if="workspaceGroupMoveNameTooLong" :id="groupErrorId" class="mar-form-error" role="alert">
-      {{ translate('generated.workspaceTree.workspaceGroupNameTooLong') }}
-    </p>
-    <template #footer>
-      <MarButton @click="closeWorkspaceGroupMoveDialog">{{
-        translate('generated.workspaceTree.cancel')
-      }}</MarButton>
-      <MarButton
-        type="primary"
-        :disabled="workspaceGroupMoveNameTooLong"
-        @click="saveWorkspaceGroupMove"
-        >{{ translate('generated.workspaceTree.save') }}</MarButton
-      >
-    </template>
-  </MarDialog>
 </template>
 
 <style scoped>
@@ -1194,16 +1037,6 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 
 .workspace-branches.workspace-group-branches > li {
   padding-left: calc(var(--workspace-tree-leading) + var(--workspace-tree-indent) * 2);
-}
-
-.workspace-group-move-control {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.workspace-group-move-control :deep(.mar-ui-select) {
-  flex: 1 1 auto;
 }
 
 .workspace-tree-filter {

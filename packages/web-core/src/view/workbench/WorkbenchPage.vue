@@ -15,7 +15,9 @@ import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import WorkbenchSurface from './WorkbenchSurface.vue';
 import { useI18n } from 'vue-i18n';
 
-import { computed, ref, watchEffect } from 'vue';
+import WorkspaceGroupMoveDialog from '../workspace/WorkspaceGroupMoveDialog.vue';
+import { workspaceMenuKey } from '../workspace/workspace-menu.js';
+import { computed, provide, ref, watchEffect } from 'vue';
 import { observeWorkbenchViewport } from '../../service/workbench-viewport.js';
 import NodeDetailsDialogs from '../settings/NodeDetailsDialogs.vue';
 import type { NodeDetailsData, WorkspaceDetailsData } from '../../model/node-details.js';
@@ -60,6 +62,36 @@ function openWorkspaceDetails(nodeId: string, workspace: Workspace): void {
   workspaceDetails.value = { nodeId, workspace };
   workspaceDetailsOpen.value = true;
 }
+const groupTarget = ref<{ nodeId: string; workspace: Workspace }>();
+// The shell survives authentication changes, but dialog targets belong to the current user.
+watchEffect(() => {
+  if (!gated.value && !props.page.identity.authenticationUnknown) return;
+  workspaceDetailsOpen.value = false;
+  workspaceDetails.value = undefined;
+  groupTarget.value = undefined;
+});
+function requestWorkspaceGroupMove(nodeId: string, workspace: Workspace): void {
+  groupTarget.value = { nodeId, workspace };
+}
+function saveGroup(groupName: string | null): void {
+  const target = groupTarget.value;
+  if (!target) return;
+  groupTarget.value = undefined;
+  void props.page.tree.moveWorkspaceGroup(target.nodeId, target.workspace, groupName);
+}
+provide(workspaceMenuKey, {
+  get current() {
+    const { resources, selection, identity } = props.page;
+    const target = selection.workspaceTarget;
+    const workspace = resources.selectedWorkspace;
+    if (!target || !workspace || workspace.id !== target.workspaceId) return undefined;
+    const node = resources.nodes.find((candidate) => candidate.id === target.nodeId);
+    return node && { node, workspace, loading: identity.loading };
+  },
+  details: openWorkspaceDetails,
+  rename: (nodeId, workspace) => props.page.tree.renameWorkspace(nodeId, workspace),
+  moveGroup: requestWorkspaceGroupMove
+});
 function workspaceDetailsNode(): NodeSummary | undefined {
   return props.page.resources.nodes.find(
     (candidate) => candidate.id === workspaceDetails.value?.nodeId
@@ -200,10 +232,7 @@ function closeStandaloneFileWindow(): void {
         @end-workspace-drag="page.tree.endWorkspaceDrag"
         @reorder-workspace="page.tree.reorderWorkspace"
         @move-workspace-to-group="page.tree.moveWorkspaceToGroup"
-        @move-workspace-group="page.tree.moveWorkspaceGroup"
         @remove-workspace="page.tree.removeWorkspace"
-        @open-workspace-details="openWorkspaceDetails"
-        @rename-workspace="page.tree.renameWorkspace"
         @open-notification="page.application.openWorkbenchNotification"
         @open-recent-run="page.application.openRecentRun"
         @open-session-target="page.selection.openSessionGroupTarget"
@@ -255,6 +284,13 @@ function closeStandaloneFileWindow(): void {
         </template>
         <FilePreviewLoading v-else variant="page" />
       </div>
+      <WorkspaceGroupMoveDialog
+        v-if="groupTarget"
+        :workspace="groupTarget.workspace"
+        :workspaces="page.tree.orderedWorkspaces(groupTarget.nodeId)"
+        @save="saveGroup"
+        @close="groupTarget = undefined"
+      />
       <slot name="resource-details">
         <NodeDetailsDialogs
           v-model:node-open="page.resources.nodeDetailsDialogOpen"

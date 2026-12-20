@@ -206,10 +206,7 @@ const emit = defineEmits<{
   endWorkspaceDrag: [];
   reorderWorkspace: [nodeId: string, workspace: Workspace, position: 'before' | 'after'];
   moveWorkspaceToGroup: [nodeId: string, groupName: string | null];
-  moveWorkspaceGroup: [nodeId: string, workspace: Workspace, groupName: string | null];
   removeWorkspace: [nodeId: string, workspace: Workspace];
-  openWorkspaceDetails: [nodeId: string, workspace: Workspace];
-  renameWorkspace: [nodeId: string, workspace: Workspace];
   openNotification: [notification: WorkbenchNotification];
   openRecentRun: [run: RecentRun];
   retryUpload: [task: WorkspaceUploadTask];
@@ -265,17 +262,8 @@ const forwardWorkspaceTarget = (
 ) => emit('reorderWorkspace', nodeId, workspace, position);
 const forwardWorkspaceGroupTarget = (nodeId: string, groupName: string | null) =>
   emit('moveWorkspaceToGroup', nodeId, groupName);
-const forwardWorkspaceGroupMove = (
-  nodeId: string,
-  workspace: Workspace,
-  groupName: string | null
-) => emit('moveWorkspaceGroup', nodeId, workspace, groupName);
 const forwardWorkspaceRemoval = (nodeId: string, workspace: Workspace) =>
   emit('removeWorkspace', nodeId, workspace);
-const forwardWorkspaceDetails = (nodeId: string, workspace: Workspace) =>
-  emit('openWorkspaceDetails', nodeId, workspace);
-const forwardWorkspaceRename = (nodeId: string, workspace: Workspace) =>
-  emit('renameWorkspace', nodeId, workspace);
 const blankMenu = ref<MarDropdownInstance>();
 function openBlankMenu(event: MouseEvent): void {
   if (
@@ -546,10 +534,7 @@ function runBlankMenuCommand(command: string): void {
             @end-workspace-drag="emit('endWorkspaceDrag')"
             @reorder-workspace="forwardWorkspaceTarget"
             @move-workspace-to-group="forwardWorkspaceGroupTarget"
-            @move-workspace-group="forwardWorkspaceGroupMove"
             @remove-workspace="forwardWorkspaceRemoval"
-            @open-workspace-details="forwardWorkspaceDetails"
-            @rename-workspace="forwardWorkspaceRename"
           />
         </div>
       </div>

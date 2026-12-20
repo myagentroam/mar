@@ -95,4 +95,4 @@ In the Composer for the current MAR Agent Session, enter `/clear`, select the co
 
 ## Clean up Workspace sessions
 
-On supported Nodes, choose **Clean up sessions** from the **More** menu in the current Workspace's **Sessions** pane. This permanently deletes matching Sessions; review the confirmation before proceeding. The result is shown and the list refreshed. See [Clean up sessions](sessions.md#clean-up-sessions) for deletion scope, retained data, and recovery if cleanup does not finish.
+On supported Nodes, choose **Clean up sessions** from the **More** menu next to **Workspace** above the session list. This permanently deletes matching Sessions; review the confirmation before proceeding. The result is shown and the list refreshed. See [Clean up sessions](sessions.md#clean-up-sessions) for deletion scope, retained data, and recovery if cleanup does not finish.

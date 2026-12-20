@@ -27,7 +27,9 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import SessionGroupTabs from '../session/SessionGroupTabs.vue';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import WorkspaceMenuItems from './WorkspaceMenuItems.vue';
+import { workspaceMenuKey } from './workspace-menu.js';
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import type { Session, Workspace } from '../../model/workbench.js';
 import { createEffectiveWorkspaceSkillService } from '../../service/effective-workspace-skill-service.js';
 import { createMcpCenterService } from '../../service/mcp-center-service.js';
@@ -104,6 +106,8 @@ const emit = defineEmits<{
 }>();
 
 const draggingPinnedSessionId = ref<string>();
+const menu = inject(workspaceMenuKey, undefined);
+const workspaceMenu = computed(() => menu?.current);
 const asideActionTarget = ref<{ nodeId: string; workspaceId: string; sessionId: string }>();
 function updateSessionActions(visible: boolean, session: Session): void {
   if (!visible && openSessionActionsId.value !== session.id) return;
@@ -372,7 +376,7 @@ function submitSessionSearch(): void {
   >
     <div class="mar-sidebar-heading session-heading">
       <div class="session-heading-meta">
-        <h2>{{ translate('generated.workspaceSessionList.sessions') }}</h2>
+        <h2>{{ translate('common.workspace') }}</h2>
         <span
           v-if="workspaceKind === 'GIT_WORKSPACE' && workspaceBranch !== undefined"
           v-tooltip="{ content: workspaceBranch, touch: true }"
@@ -388,7 +392,12 @@ function submitSessionSearch(): void {
           <span class="workspace-branch-name">{{ workspaceBranch }}</span>
         </span>
       </div>
-      <MarDropdown trigger="click" popper-class="workspace-tool-menu" :disabled="active === false">
+      <MarDropdown
+        :key="JSON.stringify([nodeId, workspaceId])"
+        trigger="click"
+        popper-class="workspace-tool-menu"
+        :disabled="active === false"
+      >
         <button
           class="workspace-more-button mar-icon-action mar-workbench-action"
           v-tooltip="translate('generated.workspaceSessionList.moreWorkspaceActions')"
@@ -400,12 +409,17 @@ function submitSessionSearch(): void {
         </button>
         <template #dropdown>
           <MarDropdownMenu>
-            <MarDropdownItem v-if="skillSupported" @click="openSkills">
+            <WorkspaceMenuItems v-if="workspaceMenu" v-bind="workspaceMenu" />
+            <MarDropdownItem v-if="skillSupported" :divided="!!workspaceMenu" @click="openSkills">
               <MarIcon name="collection" /><span>{{
                 translate('generated.workspaceSessionList.loadedSkills')
               }}</span>
             </MarDropdownItem>
-            <MarDropdownItem v-if="mcpSupported" @click="openMcps">
+            <MarDropdownItem
+              v-if="mcpSupported"
+              :divided="!!workspaceMenu && !skillSupported"
+              @click="openMcps"
+            >
               <MarIcon name="connection" /><span>{{
                 translate('generated.workspaceSessionList.loadedMCP')
               }}</span>

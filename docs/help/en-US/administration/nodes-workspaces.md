@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes and Workspaces
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-20
 ---
 
 # Manage Nodes and Workspaces
@@ -23,6 +23,8 @@ Admin lists show 20 entries per page. Filtering and sorting cover all resources 
 If you manage an organization resource, select **Grant** beside its Node or Workspace to grant or revoke access. You can close the dialog while the list loads, but not while a grant or revocation is being submitted. Check the resource and recipient in the result message. If the list fails to load or the result is unclear, reopen the same resource’s grant list to verify access before trying again.
 
 ## Organize Workspaces
+
+For the open Workspace, select **More** next to **Workspace** above the session list. You can view **Workspace details**, **Rename** the Workspace, or **Move to Group**, subject to your permissions. To reorder or remove a Workspace, use **More** beside its name in the resource tree.
 
 - Choose **More → Move to Group** beside a Workspace. Choose or type a group name, or leave it blank to remove the grouping. On desktop, drag the Workspace to a group heading to join it or to its Node or an ungrouped Workspace to leave the group. You can't move it to another Node this way.
 - Use **Move up / Move down** or drag to reorder Nodes or Workspaces in the same group. Clear the filter first. Reordering requires no management permission and affects only this browser tab, including after a refresh.
@@ -57,7 +59,7 @@ Check **Effective** and **Node sync** after saving. If names match, hover over o
 
 **Removing a registration does not delete project files on the host.** It does remove access through that registration. Unregistering a Workspace deletes its Workspace secrets. Before deleting a Node registration, stop active Agents and close terminals. Deletion removes Server credentials and grants. Use a fresh registration key to reconnect it.
 
-If removing a Workspace from **More** is interrupted, check the Node and **Admin → Workspaces**. A timeout, an offline Node, a busy status, or a permission error doesn't prove removal. Restore connectivity and check your permissions. If the Node has already removed the Workspace but the Server still lists it, a current Workspace manager can retry unregistration. Don't delete the directory to fix the listing.
+If removing a Workspace from the resource tree’s **More** menu is interrupted, check the Node and **Admin → Workspaces**. A timeout, an offline Node, a busy status, or a permission error doesn't prove removal. Restore connectivity and check your permissions. If the Node has already removed the Workspace but the Server still lists it, a current Workspace manager can retry unregistration. Don't delete the directory to fix the listing.
 
 ## Desktop access
 
