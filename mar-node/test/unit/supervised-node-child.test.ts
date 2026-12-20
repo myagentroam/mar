@@ -36,6 +36,31 @@ function fixture() {
 }
 
 describe('Supervisor child exit deadline', () => {
+  it('accepts an online signal only from the negotiated channel of the running child', async () => {
+    const child = fixture();
+    const online = vi.fn();
+    const finished = runSupervisedNodeChild(
+      '/new/main.js',
+      '/config',
+      async () => true,
+      vi.fn(),
+      undefined,
+      undefined,
+      '1.2.3',
+      online
+    );
+    const signal = { type: 'node-upgrade-online', channelId: 'active' };
+    child.emit('message', signal);
+    child.emit('message', { type: 'node-upgrade-hello', channelId: 'active' });
+    child.emit('message', { ...signal, channelId: 'other' });
+    expect(online).not.toHaveBeenCalled();
+    child.emit('message', signal);
+    child.emit('message', signal);
+    child.emit('exit', 0);
+    await finished;
+    child.emit('message', signal);
+    expect(online).toHaveBeenCalledOnce();
+  });
   it.each(['resolve', 'reject', 'timeout'] as const)(
     'requires process-tree reclamation after root exit (%s)',
     async (outcome) => {

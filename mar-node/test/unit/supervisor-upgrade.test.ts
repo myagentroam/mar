@@ -336,6 +336,10 @@ describe('Supervisor upgrade recovery', () => {
       expect(mocks.spawn).toHaveBeenCalledOnce();
       expect(mocks.child.mock.calls[1]?.[0]).toBe('/old/main.js');
       expect(mocks.finish.mock.calls[0]?.[0]).not.toHaveProperty('operationEnded');
+      expect(mocks.rm).not.toHaveBeenCalledWith(
+        expect.stringContaining('node-versions'),
+        expect.anything()
+      );
       const result = JSON.parse(mocks.writeFile.mock.calls.at(-1)![1]);
       expect(result).toMatchObject({
         attemptId: handoff.attemptId,

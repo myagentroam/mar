@@ -42,6 +42,16 @@ export class SupervisorUpgradeHandoff {
     });
   }
 
+  /** Online is a best-effort lifecycle notification, not an installation request. */
+  online(): void {
+    if (!this.supported || !this.parent.connected) return;
+    try {
+      this.parent.send?.({ type: 'node-upgrade-online', channelId: this.channelId }, () => {});
+    } catch {
+      // Losing the parent during notification must not interrupt the control connection.
+    }
+  }
+
   async handoff(input: {
     attemptId: string;
     targetVersion: string;

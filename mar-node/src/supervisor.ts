@@ -1,7 +1,9 @@
 import nodePackage from '../package.json' with { type: 'json' };
+import { pruneNodeVersions } from './service/supervisor-version-retention.js';
 import { installNodeVersion } from './service/supervisor-installation.js';
 import {
   loadSupervisorVersion,
+  INSTALLATION_ID,
   STABLE_VERSION,
   type Activation
 } from './service/supervisor-version.js';
@@ -60,7 +62,7 @@ export async function superviseNode(
       version &&
       STABLE_VERSION.test(version) &&
       installation &&
-      /^(?:local-)?[0-9a-f-]{36}$/u.test(installation)
+      INSTALLATION_ID.test(installation)
     ) {
       active = {
         run: await loadSupervisorVersion(entrypoint, version),
@@ -90,6 +92,7 @@ export async function runSupervisor(
   configureNodeLog(dataDirectory);
   let reporter = active.reporter;
   let awaitingOnline = active.attemptId;
+  let previous = active.previousEntrypoint;
   for (;;) {
     if (stopSignal.aborted) return;
     const requestPath = nodeUpgradeRequestPath(nodeDatabasePath(config, configPath));
@@ -129,7 +132,13 @@ export async function runSupervisor(
       },
       awaitingOnline,
       stopSignal,
-      supervisorVersion
+      supervisorVersion,
+      () => {
+        if (!previous) return;
+        // The child supplies no paths. Only the first authenticated activation can prune.
+        void pruneNodeVersions(dataDirectory, entrypoint, previous, process.argv[1]);
+        previous = undefined;
+      }
     );
     if (childResult.signalled) {
       reporter?.stop();
@@ -206,7 +215,7 @@ export async function runSupervisor(
       if (stopSignal.aborted) process.exitCode = 1;
       return;
     }
-    if (next !== 'resume') return next;
+    if (next !== 'resume') return { ...next, previousEntrypoint: entrypoint };
     reporter = undefined;
     awaitingOnline = undefined;
   }

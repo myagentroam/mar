@@ -33,6 +33,11 @@ describe('Supervisor upgrade handoff', () => {
         accepted: true
       });
       await expect(accepted).resolves.toBeUndefined();
+      handoff.online();
+      expect(parent.send.mock.calls[2]?.[0]).toEqual({
+        type: 'node-upgrade-online',
+        channelId: hello.channelId
+      });
     } finally {
       handoff.close();
     }

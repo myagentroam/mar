@@ -599,7 +599,7 @@ async function exerciseUpgrade(managed: boolean) {
       import { NodeConnector } from './mar-node/src/connector.ts';
       const configPath = process.argv[1];
       const connector = new NodeConnector({
-        ...(${managed}?{supervisorUpgradeHandoff:{handoff:async()=>{process.send('accepted');}}}:{}),
+        ...(${managed}?{supervisorUpgradeHandoff:{online:()=>{},handoff:async()=>{process.send('accepted');}}}:{}),
         configPath,
         capabilities: {
           platform: 'linux', architecture: 'x64', nodeAppVersion: '${managed ? '0.17.8' : '0.16.39'}',

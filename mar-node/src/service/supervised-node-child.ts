@@ -23,7 +23,8 @@ export function runSupervisedNodeChild(
   accepted: (handoff: SupervisorHandoff) => void,
   upgradeAttemptId?: string,
   stopSignal?: AbortSignal,
-  supervisorVersion?: string
+  supervisorVersion?: string,
+  onOnline?: () => void
 ): Promise<SupervisedChildResult> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [entrypoint, 'run', '--config', configPath], {
@@ -135,6 +136,15 @@ export function runSupervisedNodeChild(
       ) {
         channelId = value['channelId'];
         send(child, { type: 'node-upgrade-ready', channelId });
+        return;
+      }
+      if (
+        value['type'] === 'node-upgrade-online' &&
+        channelId !== undefined &&
+        value['channelId'] === channelId
+      ) {
+        onOnline?.();
+        onOnline = undefined;
         return;
       }
       if (

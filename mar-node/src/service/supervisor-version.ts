@@ -4,6 +4,9 @@ import type { NodeUpgradeReporter } from './node-upgrade-reporter.js';
 
 export const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 
+export const INSTALLATION_ID =
+  /^(?:local-)?[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
 /** Structural handoff between separately installed copies of the same package. */
 export interface Activation {
   readonly run: (
@@ -12,6 +15,7 @@ export interface Activation {
     stopSignal: AbortSignal
   ) => Promise<Activation | void>;
   readonly entrypoint: string;
+  readonly previousEntrypoint?: string;
   readonly attemptId?: string;
   readonly reporter?: Pick<NodeUpgradeReporter, 'stop' | 'finish' | 'update'>;
 }

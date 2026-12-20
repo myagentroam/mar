@@ -1,3 +1,4 @@
+import { nodeLog } from '../operational.js';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -18,7 +19,7 @@ export class NodeUpgradeCoordinator {
   private timer: NodeJS.Timeout | undefined;
   private attemptId: string | undefined;
   private recovery: NodeUpgradeResult | undefined;
-  private installerTimer: NodeJS.Timeout | undefined;
+  private installer: NodeJS.Timeout | 'unknown' | undefined;
   private completedLegacyUpgrade: LegacyNodeUpgradeResult | undefined;
   private legacyStartup: LegacyStartup = { processId: randomUUID() };
 
@@ -46,14 +47,19 @@ export class NodeUpgradeCoordinator {
     return this.completedLegacyUpgrade;
   }
 
+  /** Only a known idle installer permits new installation or historical cleanup. */
+  installerIdle(): boolean {
+    return this.installer === undefined;
+  }
+
   legacyStartupEvidence(): LegacyStartup | undefined {
     // A restarted source is not proof that an isolated installer has exited.
-    return this.installerTimer ? undefined : this.legacyStartup;
+    return this.installerIdle() ? this.legacyStartup : undefined;
   }
 
   async loadResult(resultPath = nodeUpgradeResultPath(this.requestPath())): Promise<void> {
-    clearTimeout(this.installerTimer);
-    this.installerTimer = undefined;
+    if (this.installer !== 'unknown') clearTimeout(this.installer);
+    this.installer = 'unknown';
     const lastAttemptId = await legacyStartupAttempt(this.requestPath());
     this.legacyStartup = {
       processId: this.legacyStartup.processId,
@@ -64,10 +70,7 @@ export class NodeUpgradeCoordinator {
     try {
       const result = await this.readInstallation(resultPath, lastAttemptId === undefined);
       // IPC negotiation gates reporting, not local installer ownership.
-      const attemptId =
-        typeof result.attemptId === 'string' && ATTEMPT_ID.test(result.attemptId)
-          ? result.attemptId
-          : undefined;
+      const attemptId = typeof result.attemptId === 'string' ? result.attemptId : undefined;
       if (
         attemptId ||
         (result.pid !== undefined && (result.state === 'INSTALLING' || result.state === 'FAILED'))
@@ -75,10 +78,12 @@ export class NodeUpgradeCoordinator {
         // Even a push without live progress owns the installer until it exits.
         const legacy =
           result.attemptId === undefined ? await this.matchLegacyResult(result) : undefined;
+        this.installer = undefined;
         this.restoreInstallation(attemptId, result, legacy);
         return;
       }
       this.completedLegacyUpgrade = await this.matchLegacyResult(result);
+      this.installer = undefined;
       if (result['state'] === 'FAILED' && typeof result['errorCode'] === 'string') {
         this.update({
           state: 'FAILED',
@@ -88,7 +93,10 @@ export class NodeUpgradeCoordinator {
         return;
       }
     } catch {
-      // Missing or malformed historical result does not prevent Node startup.
+      // No observer is not proof of exit. Keep serving work, but do not overwrite
+      // unreadable installation evidence or infer a legacy restart from it.
+      this.installer = 'unknown';
+      nodeLog('node.upgrade.installation-unknown', { code: 'NODE_UPGRADE_RESULT_INVALID' });
     }
     this.onStatus(this.status);
   }
@@ -99,7 +107,7 @@ export class NodeUpgradeCoordinator {
     mayHaveRequest: boolean
   ): Promise<Record<string, unknown>> {
     const result = await readFile(path, 'utf8')
-      .then((text) => record(JSON.parse(text)))
+      .then(parseInstallationRecord)
       .catch((error): Record<string, unknown> => {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         // A versioned Supervisor derives this ID from the committed active entry,
@@ -135,7 +143,11 @@ export class NodeUpgradeCoordinator {
       request.attemptId !== result.attemptId &&
       result.pid === undefined
     ) {
-      return { state: 'INSTALLING', attemptId: request.attemptId };
+      return {
+        state: 'FAILED',
+        attemptId: request.attemptId,
+        errorCode: 'NODE_UPGRADE_INSTALL_INTERRUPTED'
+      };
     }
     return result;
   }
@@ -161,15 +173,13 @@ export class NodeUpgradeCoordinator {
     }
     const errorCode = upgradeErrorCode(result.errorCode, 'NODE_UPGRADE_INSTALL_INTERRUPTED');
     const pid = result.pid;
-    if (pid !== undefined && (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0))
-      throw new Error('NODE_UPGRADE_RESULT_INVALID');
     const publish = () => {
-      if (pid !== undefined && installerAlive(pid)) {
-        this.installerTimer = setTimeout(publish, 2000);
-        this.installerTimer.unref();
+      if (typeof pid === 'number' && installerAlive(pid)) {
+        this.installer = setTimeout(publish, 2000);
+        this.installer.unref();
         return;
       }
-      this.installerTimer = undefined;
+      this.installer = undefined;
       if (attemptId) this.recovery = { state: 'FAILED', attemptId, errorCode };
       else this.completedLegacyUpgrade = legacy;
       this.onStatus(this.status);
@@ -185,7 +195,7 @@ export class NodeUpgradeCoordinator {
           : this.now()
     };
     publish();
-    if (this.installerTimer) this.onStatus(this.status);
+    if (this.installer) this.onStatus(this.status);
   }
 
   private async matchLegacyResult(
@@ -227,7 +237,7 @@ export class NodeUpgradeCoordinator {
     activeRunCount: number;
   } {
     if (process.env['MAR_QUICK_START_OWNER'] === '1') throw new Error('NODE_UPGRADE_UNAVAILABLE');
-    if (this.installerTimer) throw new Error('NODE_UPGRADE_BUSY');
+    if (!this.installerIdle()) throw new Error('NODE_UPGRADE_BUSY');
     const input = record(data);
     const targetVersion = input.targetVersion;
     if (typeof targetVersion !== 'string' || !STABLE_VERSION.test(targetVersion))
@@ -308,8 +318,8 @@ export class NodeUpgradeCoordinator {
   }
 
   stop(): void {
-    clearTimeout(this.installerTimer);
-    this.installerTimer = undefined;
+    if (this.installer !== 'unknown') clearTimeout(this.installer);
+    this.installer = undefined;
     this.clearTimer();
   }
 
@@ -462,6 +472,28 @@ async function writeUpgradeFile(path: string, value: object): Promise<void> {
     await rm(temporary, { force: true });
     throw error;
   }
+}
+
+/** Validate persisted state at the read boundary, before inferring exit or a committed switch. */
+function parseInstallationRecord(text: string): Record<string, unknown> {
+  const journal = record(JSON.parse(text));
+  const { state, pid, attemptId } = journal;
+  if (attemptId !== undefined && (typeof attemptId !== 'string' || !ATTEMPT_ID.test(attemptId)))
+    throw new Error('NODE_UPGRADE_RESULT_INVALID');
+  if (state !== 'INSTALLING' && state !== 'FAILED' && state !== 'SUCCEEDED')
+    throw new Error('NODE_UPGRADE_RESULT_INVALID');
+  // A staged request alone has no journal. Only a running installer requires a PID.
+  if (state === 'INSTALLING' || pid !== undefined) {
+    if (
+      state === 'SUCCEEDED' ||
+      typeof pid !== 'number' ||
+      !Number.isInteger(pid) ||
+      pid <= 0 ||
+      pid > 0x7fffffff
+    )
+      throw new Error('NODE_UPGRADE_RESULT_INVALID');
+  }
+  return journal;
 }
 
 function installerAlive(pid: number): boolean {

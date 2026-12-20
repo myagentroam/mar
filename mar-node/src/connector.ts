@@ -2208,6 +2208,7 @@ export class NodeConnector {
         this.capabilities = this.projectRemoteDesktopCapability(this.capabilities);
       },
       onConnected: () => {
+        if (this.upgradeCoordinator.installerIdle()) options.supervisorUpgradeHandoff?.online();
         // The durable outbox checks channel readiness on both registration and reconnect.
         this.conversationHosting.controlConnected();
         this.connectorSync.connected();

@@ -21,6 +21,8 @@ Older combined Server databases cannot be upgraded directly. Rehearse the upgrad
 
 ## Routine upgrades
 
+Reserve space for the new version before upgrading. Do not store personal files in `node-versions` under the Node data directory. After the upgraded Node first authenticates, a Supervisor with automatic cleanup keeps the current and previous versions and tries to remove older managed installations. Cleanup cannot free space for the current installation or replace backups. If installer exit is uncertain, the Node can serve work but refuses new upgrades. If you see `NODE_UPGRADE_RESULT_INVALID` in the logs, check the installer and upgrade records before retrying. Do not delete the records to force a retry.
+
 1. Back up MySQL, each Node's private configuration and SQLite data, required Workspaces, and Agent-specific configuration/history. Use [Backup and restore](backup-restore.md) to confirm data paths and recovery readiness.
 2. Choose a maintenance window without critical runs or terminals.
 3. Upgrade Server and Web first; confirm migrations and `/health`. Refresh open browser tabs to load the matching Web version.

@@ -124,11 +124,45 @@ describe('idle auto-upgrade ordering', () => {
         path,
         JSON.stringify({ schemaVersion: 1, targetVersion: '1.2.3', attemptId })
       );
-      for (const data of ['{', JSON.stringify({ attemptId, state: 'INSTALLING', pid: -2 })]) {
+      for (const data of [
+        '{',
+        '{}',
+        JSON.stringify({ state: 'BROKEN', pid: 12345, attemptId }),
+        JSON.stringify({ state: 'FAILED', attemptId: 'damaged' }),
+        JSON.stringify({ state: 'SUCCEEDED', pid: 12345, attemptId }),
+        ...[-2, 0, 1.2, null, '42', 2 ** 32].map((pid) =>
+          JSON.stringify({ attemptId, state: 'INSTALLING', pid })
+        ),
+        JSON.stringify({ state: 'FAILED', pid: -1 }),
+        JSON.stringify({ state: 'INSTALLING', attemptId }),
+        JSON.stringify({ state: 'INSTALLING', targetVersion: '1.2.3' }),
+        JSON.stringify({
+          state: 'INSTALLING',
+          attemptId,
+          pid: 'corrupt',
+          entrypoint: process.argv[1]
+        })
+      ]) {
         await writeFile(join(dir, 'upgrade-result.json'), data);
         await upgrade.loadResult();
         expect(upgrade.installationResult()).toBeUndefined();
+        expect(upgrade.installerIdle()).toBe(false);
+        expect(upgrade.legacyStartupEvidence()).toBeUndefined();
+        expect(upgrade.blocks('session.start')).toBe(false);
+        for (const idleOnly of [false, true])
+          expect(() => upgrade.request({ targetVersion: '1.2.4', attemptId, idleOnly })).toThrow(
+            'NODE_UPGRADE_BUSY'
+          );
+        expect(await readFile(join(dir, 'upgrade-result.json'), 'utf8')).toBe(data);
       }
+      await writeFile(
+        join(dir, 'upgrade-result.json'),
+        JSON.stringify({ state: 'FAILED', attemptId, pid: process.pid })
+      );
+      await upgrade.loadResult();
+      expect(upgrade.installationResult()).toMatchObject({ state: 'FAILED', attemptId });
+      expect(upgrade.installerIdle()).toBe(true);
+      expect(upgrade.legacyStartupEvidence()).toBeDefined();
     } finally {
       upgrade.stop();
       await rm(dir, { recursive: true, force: true });
@@ -257,7 +291,7 @@ describe('idle auto-upgrade ordering', () => {
       const path = join(dir, 'upgrade-result.json');
       vi.stubEnv('MAR_NODE_UPGRADE_ATTEMPT_ID', switched ? attemptId : undefined);
       try {
-        await writeFile(path, JSON.stringify({ state: 'INSTALLING', attemptId }));
+        await writeFile(path, JSON.stringify({ state: 'INSTALLING', attemptId, pid: process.pid }));
         await upgrade.loadResult(path);
         expect(upgrade.installationResult()).toMatchObject({
           state: switched ? 'SUCCEEDED' : 'FAILED',

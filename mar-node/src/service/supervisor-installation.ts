@@ -16,6 +16,7 @@ export async function installNodeVersion(
   stopSignal: AbortSignal
 ): Promise<Activation | 'stop' | 'resume'> {
   let stopping = false;
+  let disposable: string | undefined;
   let switched: Activation | undefined;
   let pendingPid: number | undefined;
   const attemptId = handoff?.attemptId;
@@ -60,7 +61,10 @@ export async function installNodeVersion(
     const installDeadline = Date.now() + 20 * 60_000;
     if (attemptId) reporter?.update({ attemptId, step: 'INSTALLING' });
     failureStage = 'PREPARE_INSTALL_DIRECTORY';
-    await mkdir(prefix, { recursive: true, mode: 0o700 });
+    await mkdir(dirname(prefix), { recursive: true, mode: 0o700 });
+    // Exclusive creation makes this attempt the sole owner of failure cleanup.
+    await mkdir(prefix, { mode: 0o700 });
+    disposable = prefix;
     const install = async (
       stage: string,
       command: string,
@@ -89,6 +93,7 @@ export async function installNodeVersion(
       failureExitCode = result.code;
       stopping = result.signalled || stopSignal.aborted;
       if (result.reclaimFailed) {
+        disposable = undefined;
         pendingPid = result.pid;
         throw new Error('NODE_UPGRADE_INSTALL_RECLAIM_FAILED');
       }
@@ -167,6 +172,12 @@ export async function installNodeVersion(
     if (switched) {
       logWriteFailure();
     } else {
+      if (disposable) {
+        // Large removes must not delay resuming the source process.
+        void rm(disposable, { recursive: true, force: true }).catch(() =>
+          nodeLog('node.supervisor.version-cleanup-failed', {})
+        );
+      }
       const errorCode = safeErrorCode(error, 'NODE_UPGRADE_INSTALL_FAILED');
       if (attemptId)
         await reporter?.finish({

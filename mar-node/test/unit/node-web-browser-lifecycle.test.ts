@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -139,6 +139,9 @@ describe('Node browser preparation lifecycle', () => {
           next
         );
       } else {
+        await vi.waitFor(async () =>
+          expect(access(invocations[1]![1][2])).rejects.toMatchObject({ code: 'ENOENT' })
+        );
         expect(result).toMatchObject({
           state: 'FAILED',
           errorCode: 'NODE_UPGRADE_BROWSER_INSTALL_FAILED'
