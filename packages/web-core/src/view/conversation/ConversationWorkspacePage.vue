@@ -2350,10 +2350,6 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                             aria-hidden="true"
                             ><i
                           /></span>
-                          <NotificationUnreadBadge
-                            class="history-unread-label"
-                            :kind="conversationUnreadKind(conversation.nodeId, conversation.id)"
-                          />
                           <strong
                             v-tooltip="{
                               content: conversationTitle(conversation),
@@ -2361,6 +2357,10 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                             }"
                             >{{ conversationTitle(conversation) }}</strong
                           >
+                          <NotificationUnreadBadge
+                            class="history-unread-label"
+                            :kind="conversationUnreadKind(conversation.nodeId, conversation.id)"
+                          />
                         </span>
                         <time
                           v-tooltip="{

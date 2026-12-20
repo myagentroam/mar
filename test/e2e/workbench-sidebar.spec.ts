@@ -526,7 +526,12 @@ for (const theme of ['daylight', 'dark']) {
       directoryVersion: 1
     }));
     const project = { id: 'project-1', name: 'MyAgentRoam', pinnedAt: null, createdAt: 1 };
-    const projectChat = { ...chats[1]!, id: 'chat-project', title: 'MAR', projectId: project.id };
+    const projectChat = {
+      ...chats[1]!,
+      id: 'chat-project',
+      title: 'MAR project chat with a long title that needs truncation',
+      projectId: project.id
+    };
     const deleted: string[] = [];
     const deepPath = 'mar-main/.git/hooks/a/b/c/d/e/f/g';
     const filePaths = [
@@ -686,7 +691,7 @@ for (const theme of ['daylight', 'dark']) {
       return route.fulfill({ json: {} });
     });
     await page.goto(
-      `${fixture.url}conversation-entry.html?existing&workspace-page&watch-events&theme=${theme}`
+      `${fixture.url}conversation-entry.html?existing&workspace-page&watch-events&theme=${theme}&unread=${projectChat.id}`
     );
     const history = page.getByRole('region', { name: 'Chats', exact: true });
     await expect(history).toBeVisible();
@@ -757,12 +762,21 @@ for (const theme of ['daylight', 'dark']) {
     expect(await group.locator('strong').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true
     );
-    const child = history.getByText('MAR', { exact: true });
+    const child = history.getByText(projectChat.title, { exact: true });
     await group.click();
     await expect(child).toBeVisible();
     await expect(group.locator('[data-mar-icon=folder-open]')).toBeVisible();
     const row = history.locator('.conversation-project-group article');
     await row.hover();
+    const badge = row.locator('.history-unread-label');
+    await expect(badge).toBeVisible();
+    expect(await child.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    const titleBox = (await child.boundingBox())!;
+    const badgeBox = (await badge.boundingBox())!;
+    expect(badgeBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+    expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(
+      (await row.locator('time').boundingBox())!.x
+    );
     const normal = history.locator('.conversation-ungrouped-group article').first();
     const projectTitle = row.locator('.history-title-row');
     const normalTitle = normal.locator('.history-title-row');

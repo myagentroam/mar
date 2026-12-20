@@ -26,6 +26,7 @@ themePreferenceService().setTheme(
 // The page and domain services are real; Playwright supplies HTTP responses and Watch frames.
 const existing = new URL(location.href).searchParams.has('existing');
 const workspacePage = new URL(location.href).searchParams.has('workspace-page');
+const unreadId = new URL(location.href).searchParams.get('unread');
 const connected = ref(true);
 if (workspacePage) {
   window.addEventListener('offline', () => (connected.value = false));
@@ -186,7 +187,8 @@ createTooltipApp({
               asideWidth: () => 320,
               restoringRoute: false,
               routeTarget: undefined,
-              conversationUnreadKind: () => undefined,
+              conversationUnreadKind: (_nodeId: string, id: string) =>
+                id === unreadId ? 'unread' : undefined,
               selectConversation: async (conversation: ConversationSummary) => {
                 strip.draft = false;
                 workspace.selectConversation(conversation.nodeId, conversation.id);
