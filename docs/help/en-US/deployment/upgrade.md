@@ -1,6 +1,6 @@
 ---
 title: Upgrade MyAgentRoam
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-20
 ---
 
 # Upgrade MyAgentRoam
@@ -9,7 +9,7 @@ If you use npm Quick Start, follow [Update Server and its managed Node](../getti
 
 **Upgrade Server and Web first, then the Nodes.** Deploy matching Server and Web versions. A Node must not be newer than Server. [Back up your data and verify that you can restore it](backup-restore.md) before upgrading. Databases do not downgrade automatically.
 
-**Direct upgrades require Server and Nodes running `0.16.0` or later.** If you run `0.15.x` or earlier, first use a release that supports your existing databases to reach `0.16.0`. Verify that Server and each Node start successfully and that your data is intact before continuing. An online Node alone does not confirm compatibility.
+**Direct upgrades require Server and Nodes running `0.17.0` or later.** If you run `0.16.x` or earlier, first use a release that supports your existing databases to reach `0.17.0`. Verify that Server and each Node start successfully and that your data is intact before continuing. The upgrade consolidates database migration records. To roll back, restore the pre-upgrade backup. An online Node alone does not confirm compatibility.
 
 Community and Enterprise use the same installation. Activating Enterprise does not migrate the database. Migration from the retired personal edition is not supported.
 
@@ -24,7 +24,7 @@ Older combined Server databases cannot be upgraded directly. Rehearse the upgrad
 1. Back up MySQL, each Node's private configuration and SQLite data, required Workspaces, and Agent-specific configuration/history. Use [Backup and restore](backup-restore.md) to confirm data paths and recovery readiness.
 2. Choose a maintenance window without critical runs or terminals.
 3. Upgrade Server and Web first; confirm migrations and `/health`. Refresh open browser tabs to load the matching Web version.
-4. Server queries published `@myagentroam/node` versions using its service account's npm configuration. Choose the highest stable version that is at least `0.16.0` without exceeding the Server version. If the matching Server version is unpublished, a lower version is eligible only when it meets both conditions. Do not send a floating `latest` tag to Supervisor or upgrade Node beyond Server. Queries and installation use each service account's own npm configuration; no separate registry setting is required.
+4. Server queries published `@myagentroam/node` versions using its service account's npm configuration. Choose the highest stable version that is at least `0.17.0` without exceeding the Server version. If the matching Server version is unpublished, a lower version is eligible only when it meets both conditions. Do not send a floating `latest` tag to Supervisor or upgrade Node beyond Server. Queries and installation use each service account's own npm configuration; no separate registry setting is required.
 5. **Save your work first. Restarting the Node disconnects terminals.** In **Admin → Nodes**, select **Upgrade X.Y.Z** beside the current version or choose **Push upgrade** in Node details. Check the Node name and target version before confirming. While waiting for active runs to finish, the Node does not start new tasks, dispatch queued messages, or open new terminals. You can cancel during **Waiting for Runs**, but not once the status changes to **Ready to Restart**. On an older Node, first upgrade the npm package manually and configure `mar-node supervise` through [Linux systemd](node-linux.md), [Windows Task Scheduler](node-windows.md), or [macOS launchd](node-macos.md).
 6. Supervisor installs the exact package, rebuilds `node-pty` for the target platform, validates the entry point, and switches the child process. A failed installation retains the previous entry.
 7. After the Node reconnects, verify a new session, file read, and terminal. Restart the service or host and confirm that Node starts automatically.

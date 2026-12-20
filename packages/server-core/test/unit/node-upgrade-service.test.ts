@@ -5,8 +5,8 @@ import { compareStableVersions } from '../../src/node-version.js';
 describe('Node controlled upgrade version checks', () => {
   it('does not offer a published target below the supported installation baseline', async () => {
     const service = new NodeUpgradeService(
-      '0.16.0',
-      vi.fn().mockResolvedValue(['0.15.99', '0.11.36'])
+      '0.17.0',
+      vi.fn().mockResolvedValue(['0.16.99', '0.11.36'])
     );
     await expect(service.availability('0.11.35', true)).resolves.toEqual({
       state: 'PACKAGE_UNAVAILABLE',
@@ -15,10 +15,10 @@ describe('Node controlled upgrade version checks', () => {
   });
 
   it('accepts the installation baseline as a published target', async () => {
-    const service = new NodeUpgradeService('0.16.0', vi.fn().mockResolvedValue(['0.16.0']));
-    await expect(service.availability('0.16.0', true)).resolves.toEqual({
+    const service = new NodeUpgradeService('0.17.0', vi.fn().mockResolvedValue(['0.17.0']));
+    await expect(service.availability('0.17.0', true)).resolves.toEqual({
       state: 'CURRENT',
-      targetVersion: '0.16.0'
+      targetVersion: '0.17.0'
     });
   });
 
@@ -41,7 +41,7 @@ describe('Node controlled upgrade version checks', () => {
       state: 'CURRENT',
       targetVersion: '0.19.1'
     });
-    await expect(service.availability('0.16.0', false)).resolves.toEqual({
+    await expect(service.availability('0.17.0', false)).resolves.toEqual({
       state: 'NODE_UNSUPPORTED',
       targetVersion: '0.19.1'
     });
@@ -74,10 +74,10 @@ describe('Node controlled upgrade version checks', () => {
   });
 
   it('does not allow a push when the same application version was not started by Supervisor', async () => {
-    const service = new NodeUpgradeService('0.16.0', vi.fn().mockResolvedValue(['0.16.0']));
+    const service = new NodeUpgradeService('0.17.0', vi.fn().mockResolvedValue(['0.17.0']));
     await expect(service.availability('0.1.6')).resolves.toEqual({
       state: 'NODE_UNSUPPORTED',
-      targetVersion: '0.16.0'
+      targetVersion: '0.17.0'
     });
   });
 

@@ -5,6 +5,7 @@ export interface DatabaseIdentityReader {
 export interface DatabaseIdentityTarget {
   readonly edition: 'personal' | 'enterprise';
   readonly ledger: 'legacy' | 'namespaced';
+  readonly enterpriseTables?: readonly string[] | undefined;
   readonly recoverEmptyLedger?: boolean;
 }
 
@@ -51,6 +52,9 @@ export async function assertDatabaseIdentity(
   )
     invalidIdentity();
   const identity = namespaces.includes('enterprise') ? 'enterprise' : 'personal';
+  // Enterprise DDL starts only after its first ledger row has been recorded.
+  if (identity === 'personal' && target.enterpriseTables?.some((name) => tables.includes(name)))
+    invalidIdentity();
   if (identity === 'enterprise' && target.edition === 'personal')
     throw new Error('SERVER_DATABASE_EDITION_MISMATCH');
   if (target.ledger !== 'namespaced') throw new Error('SERVER_DATABASE_LEDGER_UNSUPPORTED');

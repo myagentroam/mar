@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   CORE_MYSQL_SCHEMA,
   validateCoreMysqlBaseline,
@@ -10,39 +9,21 @@ import {
   createMysqlBaselineMigration,
   validateMysqlSchema,
   validateMysqlReferences,
-  mysqlSchemaWithoutForeignKeys,
   assertMysqlNoForeignKeys,
   type MysqlSchema
 } from '@myagentroam/server-core/mysql-schema-support';
 import type { MysqlMigrationConnection } from '@myagentroam/server-core/mysql-migration-contracts';
 import { initializeRootIdentity } from './community-root.js';
-import schema from './enterprise-schema-v9.json' with { type: 'json' };
+import schema from './enterprise-schema-v10.json' with { type: 'json' };
 import organizationReferences from './core-organization-references.json' with { type: 'json' };
-import releasedHistory from './released-history-v9.json' with { type: 'json' };
-// Keep logical references in the frozen definition; the installed schema has no physical keys.
-export const ENTERPRISE_MYSQL_SCHEMA_V9 = mysqlSchemaWithoutForeignKeys(schema);
-const resourceGrantV10 = schema.resource_grants
-  .replace(
-    "enum('NODE','WORKSPACE','MODEL','IMAGE_MODEL','TEMPLATE')",
-    "enum('NODE','WORKSPACE','MODEL','CONNECTOR','TEMPLATE')"
-  )
-  .replaceAll('image_model_id', 'connector_id')
-  .replaceAll('image_model_idx', 'connector_idx')
-  .replaceAll('image_model_fk', 'connector_fk')
-  .replaceAll("'IMAGE_MODEL'", "'CONNECTOR'");
-
-export const ENTERPRISE_MYSQL_SCHEMA_V10: MysqlSchema = {
-  ...schema,
-  resource_grants: resourceGrantV10
-};
-export const ENTERPRISE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
-  ...ENTERPRISE_MYSQL_SCHEMA_V10
-});
-export const ENTERPRISE_MYSQL_BASELINE_VERSION = 9;
+import releasedHistory from './released-history-v10.json' with { type: 'json' };
+export const ENTERPRISE_MYSQL_SCHEMA_V10: MysqlSchema = schema;
+export const ENTERPRISE_MYSQL_SCHEMA = ENTERPRISE_MYSQL_SCHEMA_V10;
+export const ENTERPRISE_MYSQL_BASELINE_VERSION = 10;
 const enterpriseInstallation = createMysqlBaselineMigration(
-  'enterprise_schema_v9',
-  ENTERPRISE_MYSQL_SCHEMA_V9,
-  46,
+  'enterprise_schema_v10',
+  ENTERPRISE_MYSQL_SCHEMA_V10,
+  64,
   ENTERPRISE_MYSQL_BASELINE_VERSION
 );
 export const ENTERPRISE_MYSQL_MIGRATIONS = [
@@ -62,108 +43,17 @@ export const ENTERPRISE_MYSQL_MIGRATIONS = [
       }
     },
     releasedHistory
-  },
-  {
-    version: 10,
-    name: 'connector_resource_grants',
-    checksum: createHash('sha256').update(resourceGrantV10).digest('hex'),
-    minimumCoreVersion: 52,
-    up: migrateConnectorGrantSchema
   }
 ] as const;
 
-async function migrateConnectorGrantSchema(connection: MysqlMigrationConnection): Promise<void> {
-  const [columns] = (await connection.execute(
-    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants'`
-  )) as [readonly Record<string, unknown>[], unknown];
-  const present = new Set(columns.map((row) => String(row['COLUMN_NAME'])));
-  if (!present.has('id')) throw new Error('SERVER_DATABASE_SCHEMA_INVALID');
-  const [checks] = (await connection.execute(
-    `SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS
-     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants' AND CONSTRAINT_TYPE='CHECK'`
-  )) as [readonly Record<string, unknown>[], unknown];
-  if (checks.some((row) => String(row['CONSTRAINT_NAME']) === 'resource_grants_exact_resource'))
-    await connection.execute(
-      'ALTER TABLE resource_grants DROP CHECK resource_grants_exact_resource'
-    );
-
-  const [typeRows] = (await connection.execute(
-    `SELECT COLUMN_TYPE FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants' AND COLUMN_NAME='resource_type'`
-  )) as [readonly Record<string, unknown>[], unknown];
-  const columnType = String(typeRows[0]?.['COLUMN_TYPE'] ?? '');
-  if (columnType.includes("'IMAGE_MODEL'") && !columnType.includes("'CONNECTOR'"))
-    await connection.execute(
-      "ALTER TABLE resource_grants MODIFY resource_type enum('NODE','WORKSPACE','MODEL','IMAGE_MODEL','CONNECTOR','TEMPLATE') NOT NULL"
-    );
-
-  if (!present.has('connector_id'))
-    await connection.execute(
-      'ALTER TABLE resource_grants ADD COLUMN connector_id varchar(128) DEFAULT NULL AFTER model_id'
-    );
-  if (present.has('image_model_id'))
-    await connection.execute(
-      `UPDATE resource_grants SET connector_id=image_model_id,
-         resource_type='CONNECTOR',resource_key=CONCAT('CONNECTOR:',image_model_id)
-       WHERE resource_type='IMAGE_MODEL'`
-    );
-  const [indexes] = (await connection.execute(
-    `SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS
-     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants'`
-  )) as [readonly Record<string, unknown>[], unknown];
-  const indexNames = new Set(indexes.map((row) => String(row['INDEX_NAME'])));
-  if (indexNames.has('resource_grants_image_model_idx'))
-    await connection.execute(
-      'ALTER TABLE resource_grants DROP INDEX resource_grants_image_model_idx'
-    );
-  const [foreignKeys] = (await connection.execute(
-    `SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS
-     WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants'`
-  )) as [readonly Record<string, unknown>[], unknown];
-  for (const row of foreignKeys)
-    if (String(row['CONSTRAINT_NAME']) === 'resource_grants_image_model_fk')
-      await connection.execute(
-        'ALTER TABLE resource_grants DROP FOREIGN KEY resource_grants_image_model_fk'
-      );
-  if (present.has('image_model_id'))
-    await connection.execute('ALTER TABLE resource_grants DROP COLUMN image_model_id');
-  if (!indexNames.has('resource_grants_connector_idx'))
-    await connection.execute(
-      'ALTER TABLE resource_grants ADD KEY resource_grants_connector_idx (connector_id)'
-    );
-  await connection.execute(
-    "ALTER TABLE resource_grants MODIFY resource_type enum('NODE','WORKSPACE','MODEL','CONNECTOR','TEMPLATE') NOT NULL"
-  );
-  const exactResource = resourceGrantV10.match(
-    /CONSTRAINT `resource_grants_exact_resource` CHECK \([\s\S]*?\)(?=\n\))/u
-  )?.[0];
-  if (!exactResource) throw new Error('SERVER_DATABASE_SCHEMA_INVALID');
-  const [finalChecks] = (await connection.execute(
-    `SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS
-     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='resource_grants' AND CONSTRAINT_TYPE='CHECK'`
-  )) as [readonly Record<string, unknown>[], unknown];
-  if (
-    !finalChecks.some((row) => String(row['CONSTRAINT_NAME']) === 'resource_grants_exact_resource')
-  )
-    await connection.execute(`ALTER TABLE resource_grants ADD ${exactResource}`);
-  await validateMysqlSchema(
-    connection,
-    mysqlSchemaWithoutForeignKeys({ resource_grants: resourceGrantV10 })
-  );
-}
-
 export async function validateEnterpriseMysqlBaseline(
   connection: MysqlMigrationConnection,
-  coreVersion: number,
+  _coreVersion: number,
   enterpriseVersion?: number
 ): Promise<void> {
-  await validateCoreMysqlBaseline(connection, coreVersion);
+  await validateCoreMysqlBaseline(connection);
   if (enterpriseVersion !== undefined)
-    await validateMysqlSchema(
-      connection,
-      enterpriseVersion === 9 ? ENTERPRISE_MYSQL_SCHEMA_V9 : ENTERPRISE_MYSQL_SCHEMA
-    );
+    await validateMysqlSchema(connection, ENTERPRISE_MYSQL_SCHEMA_V10);
 }
 
 export async function validateEnterpriseMysqlDatabase(

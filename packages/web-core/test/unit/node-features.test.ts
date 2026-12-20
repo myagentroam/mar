@@ -4,9 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   FEATURE_DEMO,
-  QUICK_OPEN_SESSION_SEARCH,
-  SCOPED_SESSION_HISTORY_SEARCH,
-  SESSION_HISTORY_SEARCH,
   NODE_FEATURES,
   isNodeVersionInFeatureRange,
   supportsNodeFeature
@@ -33,31 +30,18 @@ describe('Public Node Feature Gating', () => {
     expect(supportsNodeFeature('0.9.119', 'unknown-feature')).toBe(false);
   });
 
-  it('only sends Quick Open session requests to Nodes supporting the compact view', () => {
-    expect(supportsNodeFeature('0.16.37', QUICK_OPEN_SESSION_SEARCH)).toBe(true);
-    for (const version of ['0.16.36', '0.16.37-beta', 'unknown', 'invalid'])
-      expect(supportsNodeFeature(version, QUICK_OPEN_SESSION_SEARCH)).toBe(false);
-  });
-
   it('keeps baseline capabilities out of the version catalog', () => {
     expect(NODE_FEATURES).not.toHaveProperty('sessionAside');
     expect(NODE_FEATURES).not.toHaveProperty('browserElementPick');
-    expect(supportsNodeFeature('0.16.0', SESSION_HISTORY_SEARCH)).toBe(false);
+    for (const key of [
+      'quickOpenSessionSearch',
+      'sessionHistorySearch',
+      'scopedSessionHistorySearch'
+    ]) {
+      expect(NODE_FEATURES).not.toHaveProperty(key);
+      expect(supportsNodeFeature('0.17.0', key)).toBe(false);
+    }
   });
-  it('gates Workspace session history search by the first Node package version that supports it', () => {
-    expect(NODE_FEATURES[SESSION_HISTORY_SEARCH]).toEqual({ introducedIn: '0.16.25' });
-    expect(supportsNodeFeature('0.16.24', SESSION_HISTORY_SEARCH)).toBe(false);
-    expect(supportsNodeFeature('0.16.25', SESSION_HISTORY_SEARCH)).toBe(true);
-    expect(supportsNodeFeature('unknown', SESSION_HISTORY_SEARCH)).toBe(false);
-    expect(supportsNodeFeature('0.16.25-beta.1', SESSION_HISTORY_SEARCH)).toBe(false);
-  });
-
-  it('keeps current-session search off on Nodes supporting only Workspace search', () => {
-    expect(supportsNodeFeature('0.16.27', SESSION_HISTORY_SEARCH)).toBe(true);
-    expect(supportsNodeFeature('0.16.27', SCOPED_SESSION_HISTORY_SEARCH)).toBe(false);
-    expect(supportsNodeFeature('0.16.28', SCOPED_SESSION_HISTORY_SEARCH)).toBe(true);
-  });
-
   it('Rejects unknown, invalid, prerelease, and out-of-range versions conservatively', () => {
     const range = { introducedIn: '0.9.119', removedIn: '0.9.122' };
     for (const version of ['', 'unknown', '01.9.119', '0.9.119-beta', '0.9', '0.9.122']) {

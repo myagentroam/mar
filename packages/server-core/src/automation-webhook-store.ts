@@ -10,20 +10,6 @@ export interface AutomationWebhookScope {
   generation: number;
 }
 
-export const AUTOMATION_WEBHOOK_SECRETS_SQL = `CREATE TABLE \`automation_webhook_secrets\` (
-  \`id\` char(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-  \`task_id\` char(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-  \`node_id\` varchar(128) NOT NULL,
-  \`workspace_id\` varchar(128) NOT NULL,
-  \`owner_user_id\` bigint unsigned NOT NULL,
-  \`generation\` bigint NOT NULL,
-  \`name\` varchar(160) DEFAULT NULL,
-  \`encrypted_secret\` varbinary(160) NOT NULL,
-  \`created_at\` bigint NOT NULL,
-  PRIMARY KEY (\`id\`),
-  KEY \`automation_webhook_secrets_scope\` (\`task_id\`,\`generation\`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`;
-
 interface SecretRow extends RowDataPacket {
   id: string;
   task_id: string;

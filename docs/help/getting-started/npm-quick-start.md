@@ -1,6 +1,6 @@
 ---
 title: npm 快速开始
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-20
 ---
 
 # npm 快速开始
@@ -55,6 +55,8 @@ run 默认监听 `127.0.0.1`。设置 `MAR_SERVER_HOST` 可调整监听地址，
 <a id="更新-server-与受管-node"></a>
 
 ## 更新 Server 与本机节点
+
+**直接更新要求当前版本不低于 `0.17.0`。** 更早的安装请先通过兼容的中间版本分步更新到 `0.17.0`，每一步都要启动并确认数据完整后再继续。每次更新前先[备份并验证可以恢复](../deployment/backup-restore.md)。数据库迁移后如需回退，请恢复配套的备份和程序版本。
 
 1. 正常停止 run，等待其管理的进程全部退出。
 2. 在原 npm 安装目录安装目标 Server 版本，例如 `npm install --save-exact @myagentroam/server@X.Y.Z`，将 `X.Y.Z` 替换为已发布且依赖齐全的目标版本。

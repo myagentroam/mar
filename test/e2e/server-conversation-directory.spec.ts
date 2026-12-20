@@ -3,8 +3,10 @@ import { expect, test } from '@playwright/test';
 import mysql, { type Pool } from 'mysql2/promise';
 import { ConversationActivityService } from '../../packages/server-core/src/conversation-activity-service.js';
 import { ConversationDirectoryService } from '../../packages/server-core/src/conversation-directory-service.js';
-import { AUTOMATION_SCHEMA } from '../../packages/server-core/src/automation-schema.js';
-import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
+import {
+  CORE_MYSQL_MIGRATIONS,
+  CORE_MYSQL_SCHEMA
+} from '../../packages/server-core/src/mysql-schema.js';
 import {
   createPlaywrightTestDatabase,
   dropPlaywrightTestDatabase,
@@ -28,6 +30,16 @@ async function withIsolatedDatabase(run: (pool: Pool) => Promise<void>): Promise
   }
 }
 
+async function installDirectory(db: mysql.PoolConnection) {
+  for (const table of [
+    'conversation_projects',
+    'conversation_directory',
+    'conversation_directory_tombstones',
+    'conversation_create_intents'
+  ])
+    await db.query(CORE_MYSQL_SCHEMA[table]!);
+}
+
 function created(
   conversationId: string,
   clientRequestId: string,
@@ -46,20 +58,16 @@ function created(
   };
 }
 
-test('Core v61 upgrades existing Personal Agent bindings with disabled defaults', async () => {
+test('Personal Agent bindings default to disabled and survive baseline retry', async () => {
   await withIsolatedDatabase(async (pool) => {
-    const bindingMigration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 59);
-    const preferenceMigration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 61);
-    expect(bindingMigration).toBeDefined();
-    expect(preferenceMigration).toBeDefined();
     const connection = await pool.getConnection();
     try {
-      await bindingMigration!.up(connection);
+      await CORE_MYSQL_MIGRATIONS[0].up(connection);
       await connection.execute(
         'INSERT INTO personal_agents(user_id,revision,node_id,conversation_id) VALUES (71,2,?,?)',
         ['Node-A', 'Conversation-A']
       );
-      await preferenceMigration!.up(connection);
+      await CORE_MYSQL_MIGRATIONS[0].up(connection);
       const [migrated] = await connection.execute(
         'SELECT revision,node_id,conversation_id,auto_handle,auto_revision FROM personal_agents WHERE user_id=71'
       );
@@ -74,7 +82,7 @@ test('Core v61 upgrades existing Personal Agent bindings with disabled defaults'
       await connection.execute(
         'UPDATE personal_agents SET auto_handle=1,auto_revision=7 WHERE user_id=71'
       );
-      await preferenceMigration!.up(connection);
+      await CORE_MYSQL_MIGRATIONS[0].up(connection);
       const [preserved] = await connection.execute(
         'SELECT auto_handle,auto_revision FROM personal_agents WHERE user_id=71'
       );
@@ -88,18 +96,12 @@ test('Core v61 upgrades existing Personal Agent bindings with disabled defaults'
   });
 });
 
-test('Core v56 persists scoped conversation projects and applies ordered directory changes', async () => {
+test('Core persists scoped conversation projects and applies ordered directory changes', async () => {
   await withIsolatedDatabase(async (pool) => {
-    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 56);
-    expect(migration).toBeDefined();
     const connection = await pool.getConnection();
     try {
       // Directory deletion also pauses tasks bound to the removed chat.
-      await connection.execute(AUTOMATION_SCHEMA.workspace_automations);
-      await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 59)!.up(connection);
-      await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 61)!.up(connection);
-      await migration!.up(connection);
-      await migration!.up(connection);
+      await CORE_MYSQL_MIGRATIONS[0].up(connection);
     } finally {
       connection.release();
     }
@@ -619,7 +621,7 @@ test('Fork titles are numbered once across retries, nested copies and automatic 
     try {
       await db.query('CREATE TABLE users (id BIGINT PRIMARY KEY)');
       await db.query('INSERT INTO users (id) VALUES (71)');
-      await CORE_MYSQL_MIGRATIONS.find((m) => m.version === 56)!.up(db);
+      await installDirectory(db);
     } finally {
       db.release();
     }
@@ -694,7 +696,7 @@ test('Quick Open ranks authorized title hits before paging without changing hist
   await withIsolatedDatabase(async (pool) => {
     const db = await pool.getConnection();
     try {
-      await CORE_MYSQL_MIGRATIONS.find((m) => m.version === 56)!.up(db);
+      await installDirectory(db);
     } finally {
       db.release();
     }
@@ -768,7 +770,7 @@ test('Pin moves persist across pages, respect scope and access, and break timest
   await withIsolatedDatabase(async (pool) => {
     const db = await pool.getConnection();
     try {
-      await CORE_MYSQL_MIGRATIONS.find((m) => m.version === 56)!.up(db);
+      await installDirectory(db);
     } finally {
       db.release();
     }

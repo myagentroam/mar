@@ -5,7 +5,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   CORE_MYSQL_MIGRATIONS,
   CORE_MYSQL_SCHEMA,
-  CORE_MYSQL_SCHEMA_V46,
   validateCoreMysqlDatabase
 } from '../../packages/server-core/src/mysql-schema.js';
 import { runServerMysqlMigrations } from '../../packages/server-core/src/mysql-migrations.js';
@@ -133,52 +132,43 @@ test('Migration locks exclude other sessions in the same database without blocki
   });
 });
 
-test('Core v64 preserves Speech Tools settings on retry and never merges conflicting owners', async () => {
+test('Core baseline preserves Media Tools settings and rejects conflicting owners', async () => {
   await withDatabase('media-tools', async (pool) => {
     const connection = await pool.getConnection();
     try {
-      await connection.query(CORE_MYSQL_SCHEMA.mar_agent_image_models!);
+      const step = CORE_MYSQL_MIGRATIONS[0];
+      await step.up(connection);
       await connection.execute(`INSERT INTO mar_agent_image_models
         (id,name,owner_type,owner_user_id,package_id,config_version,config,enabled,default_enabled,revision,binding_revision,created_by,created_at,updated_at)
-        VALUES ('old','connectors.speechTools.name','PERSONAL',7,'speech-tools',1,JSON_OBJECT('ttsApiKey','fixture','voice','cedar'),0,0,3,2,7,1,1),
-        ('conflict','other','PERSONAL',7,'media-tools',1,JSON_OBJECT(),1,1,1,1,7,1,1)`);
-      const step = CORE_MYSQL_MIGRATIONS.find((item) => item.version === 64)!;
-      await expect(step.up(connection)).rejects.toMatchObject({ code: 'ER_DUP_ENTRY' });
-      await connection.execute("DELETE FROM mar_agent_image_models WHERE id='conflict'");
+        VALUES ('saved','connectors.mediaTools.name','PERSONAL',7,'media-tools',1,JSON_OBJECT('voice','cedar'),0,0,3,2,7,1,1)`);
+      await expect(
+        connection.execute(`INSERT INTO mar_agent_image_models
+        (id,name,owner_type,owner_user_id,package_id,config_version,config,created_by,created_at,updated_at)
+        VALUES ('conflict','other','PERSONAL',7,'media-tools',1,JSON_OBJECT(),7,1,1)`)
+      ).rejects.toMatchObject({ code: 'ER_DUP_ENTRY' });
       await step.up(connection);
-      await step.up(connection);
-      const [rows] =
-        await connection.query(`SELECT id,name,owner_user_id,package_id,enabled,default_enabled,revision,binding_revision,
-        config->>'$.voice' AS voice,config->>'$.ttsApiKey' AS saved FROM mar_agent_image_models`);
-      expect(rows).toEqual([
-        {
-          id: 'old',
-          name: 'connectors.mediaTools.name',
-          owner_user_id: 7,
-          package_id: 'media-tools',
-          enabled: 0,
-          default_enabled: 0,
-          revision: 3,
-          binding_revision: 2,
-          voice: 'cedar',
-          saved: 'fixture'
-        }
-      ]);
+      expect(
+        (
+          await connection.query(
+            "SELECT id,revision,binding_revision,config->>'$.voice' AS voice FROM mar_agent_image_models"
+          )
+        )[0]
+      ).toEqual([{ id: 'saved', revision: 3, binding_revision: 2, voice: 'cedar' }]);
     } finally {
       connection.release();
     }
   });
 });
 
-test('Core v55 keeps existing personal instructions and retries after adding Conversation', async () => {
+test('Core baseline preserves work and conversation instructions on retry', async () => {
   await withDatabase('conversation-scope', async (pool) => {
     const connection = await pool.getConnection();
     try {
-      await connection.query(CORE_MYSQL_SCHEMA_V46.user_personal_instructions!);
+      await connection.query(CORE_MYSQL_SCHEMA.user_personal_instructions!);
       await connection.execute(
         "INSERT INTO user_personal_instructions VALUES (7,'COMMON','Work',1)"
       );
-      const step = CORE_MYSQL_MIGRATIONS.find((item) => item.version === 55)!;
+      const step = CORE_MYSQL_MIGRATIONS[0];
       await step.up(connection);
       await connection.execute(
         "INSERT INTO user_personal_instructions VALUES (7,'CONVERSATION','Chat',2)"
@@ -197,7 +187,7 @@ test('Core v55 keeps existing personal instructions and retries after adding Con
   });
 });
 
-test('Core v46 stores account notes and accepts only one concurrent writer', async () => {
+test('Core baseline stores account notes and accepts only one concurrent writer', async () => {
   await withDatabase('workbench-notes', async (pool) => {
     await runServerMysqlMigrations(pool, personalPlan);
     await pool.execute(`INSERT INTO users
@@ -490,77 +480,97 @@ test('A failed namespace migration resumes with the same checksum without writin
   });
 });
 
-// Recreate the released ledger while using the actual schema at each supported cut.
-for (const { version } of CORE_MYSQL_MIGRATIONS) {
-  test(`Released 0.16 Core v${version} upgrades and reopens without rewriting newer ledger rows`, async () => {
-    await withDatabase('baseline-' + version, async (pool) => {
-      await runServerMysqlMigrations(pool, {
-        edition: 'enterprise',
-        core: CORE_MYSQL_MIGRATIONS.filter((m) => m.version <= version),
-        enterprise: ENTERPRISE_MYSQL_MIGRATIONS.filter((m) => m.minimumCoreVersion! <= version),
-        validate: async () => {}
-      });
-      await pool.query(
-        "INSERT INTO system_settings VALUES ('baseline-marker',JSON_OBJECT('marker','preserved'),1)"
-      );
-      for (const [namespace, baseline] of [
-        ['core', CORE_MYSQL_MIGRATIONS[0]],
-        ['enterprise', ENTERPRISE_MYSQL_MIGRATIONS[0]]
-      ] as const) {
-        await pool.execute('DELETE FROM schema_migrations WHERE namespace=? AND version=?', [
-          namespace,
-          baseline.version
-        ]);
-        for (const row of baseline.releasedHistory)
-          await pool.execute(
-            "INSERT INTO schema_migrations(namespace,version,name,checksum,status,started_at,completed_at) VALUES (?,?,?,?,'COMPLETED',1,2)",
-            [namespace, row.version, row.name, row.checksum]
-          );
-      }
-      const ledger = async () =>
-        (
-          await pool.query<mysql.RowDataPacket[]>(
-            'SELECT * FROM schema_migrations ORDER BY namespace,version'
-          )
-        )[0];
-      const before = await ledger();
-      if (version === 46)
-        await pool.execute("UPDATE mail_templates SET revision=9 WHERE id='test-en-US'");
-      if (version === 46) {
-        await pool.query(
-          "UPDATE schema_migrations SET checksum=REPEAT('0',64) WHERE namespace='core' AND version=21"
-        );
-        await expect(prepareMysqlDatabase(pool)).rejects.toThrow(
-          'SERVER_DATABASE_MIGRATION_CHECKSUM_MISMATCH'
-        );
-        await pool.execute(
-          "UPDATE schema_migrations SET checksum=? WHERE namespace='core' AND version=21",
-          [before.find((r) => r.namespace === 'core' && r.version === 21)!.checksum]
-        );
-        await pool.query('ALTER TABLE users ADD COLUMN unexpected int');
-        await expect(prepareMysqlDatabase(pool)).rejects.toThrow('SERVER_DATABASE_SCHEMA_MISMATCH');
-        expect(await ledger()).toEqual(before);
-        await pool.query('ALTER TABLE users DROP COLUMN unexpected');
-      }
-      await prepareMysqlDatabase(pool);
-      const after = await ledger();
-      expect(after.map((row) => [row.namespace, row.version])).toEqual([
-        ...CORE_MYSQL_MIGRATIONS.map((m) => ['core', m.version]),
-        ...ENTERPRISE_MYSQL_MIGRATIONS.map((m) => ['enterprise', m.version])
+// The published and compact installations share the same physical tables.
+test('Released 0.17.0 ledgers compact atomically and reopen without rewriting business data', async () => {
+  await withDatabase('baseline-017', async (pool) => {
+    await prepareMysqlDatabase(pool);
+    await pool.query(
+      "INSERT INTO system_settings VALUES ('baseline-marker',JSON_OBJECT('marker','preserved'),1)"
+    );
+    for (const [namespace, baseline] of [
+      ['core', CORE_MYSQL_MIGRATIONS[0]],
+      ['enterprise', ENTERPRISE_MYSQL_MIGRATIONS[0]]
+    ] as const) {
+      await pool.execute('DELETE FROM schema_migrations WHERE namespace=? AND version=?', [
+        namespace,
+        baseline.version
       ]);
-      for (const row of before)
-        if (row.version > (row.namespace === 'core' ? 46 : 9)) expect(after).toContainEqual(row);
-      await prepareMysqlDatabase(pool);
-      expect(await ledger()).toEqual(after);
-      if (version === 46)
-        expect((await new MailTemplateService({ raw: pool }).get('test-en-US')).revision).toBe(9);
-      expect(
-        (
-          await pool.query(
-            "SELECT setting_value FROM system_settings WHERE setting_key='baseline-marker'"
-          )
-        )[0]
-      ).toEqual([{ setting_value: { marker: 'preserved' } }]);
-    });
+      for (const row of baseline.releasedHistory)
+        await pool.execute(
+          "INSERT INTO schema_migrations(namespace,version,name,checksum,status,started_at,completed_at) VALUES (?,?,?,?,'COMPLETED',?,?)",
+          [namespace, row.version, row.name, row.checksum, row.version * 2, row.version * 2 + 1]
+        );
+    }
+    const ledger = async () =>
+      (
+        await pool.query<mysql.RowDataPacket[]>(
+          'SELECT * FROM schema_migrations ORDER BY namespace,version'
+        )
+      )[0];
+    const before = await ledger();
+    await pool.execute("UPDATE mail_templates SET revision=9 WHERE id='test-en-US'");
+    await pool.query(
+      "UPDATE schema_migrations SET checksum=REPEAT('0',64) WHERE namespace='core' AND version=52"
+    );
+    await expect(prepareMysqlDatabase(pool)).rejects.toThrow(
+      'SERVER_DATABASE_MIGRATION_CHECKSUM_MISMATCH'
+    );
+    await pool.execute(
+      "UPDATE schema_migrations SET checksum=? WHERE namespace='core' AND version=52",
+      [before.find((r) => r.namespace === 'core' && r.version === 52)!.checksum]
+    );
+    await pool.query(
+      "UPDATE schema_migrations SET status='FAILED' WHERE namespace='enterprise' AND version=10"
+    );
+    await expect(prepareMysqlDatabase(pool)).rejects.toThrow(
+      'SERVER_DATABASE_MIGRATION_HISTORY_INVALID'
+    );
+    await pool.query(
+      "UPDATE schema_migrations SET status='COMPLETED' WHERE namespace='enterprise' AND version=10"
+    );
+    await pool.query('ALTER TABLE users ADD COLUMN unexpected int');
+    await expect(prepareMysqlDatabase(pool)).rejects.toThrow('SERVER_DATABASE_SCHEMA_MISMATCH');
+    expect(await ledger()).toEqual(before);
+    await pool.query('ALTER TABLE users DROP COLUMN unexpected');
+    await prepareMysqlDatabase(pool);
+    const after = await ledger();
+    expect(after.map((row) => [row.namespace, row.version])).toEqual([
+      ...CORE_MYSQL_MIGRATIONS.map((m) => ['core', m.version]),
+      ...ENTERPRISE_MYSQL_MIGRATIONS.map((m) => ['enterprise', m.version])
+    ]);
+    for (const row of after) {
+      const original = before.find(
+        (entry) => entry.namespace === row.namespace && entry.version === row.version
+      );
+      if (original)
+        expect(row).toMatchObject({
+          started_at: original.started_at,
+          completed_at: original.completed_at
+        });
+    }
+    await prepareMysqlDatabase(pool);
+    expect(await ledger()).toEqual(after);
+    expect((await new MailTemplateService({ raw: pool }).get('test-en-US')).revision).toBe(9);
+    expect(
+      (
+        await pool.query(
+          "SELECT setting_value FROM system_settings WHERE setting_key='baseline-marker'"
+        )
+      )[0]
+    ).toEqual([{ setting_value: { marker: 'preserved' } }]);
   });
-}
+});
+
+test('Missing Enterprise ledger cannot turn existing enterprise tables into a Core-only upgrade', async () => {
+  await withDatabase('missing-ee-history', async (pool) => {
+    await prepareMysqlDatabase(pool);
+    await pool.query("DELETE FROM schema_migrations WHERE namespace='enterprise'");
+    await pool.query('DELETE FROM organizations WHERE id=1');
+    const ledger = async () =>
+      (await pool.query('SELECT * FROM schema_migrations ORDER BY namespace,version'))[0];
+    const before = await ledger();
+    await expect(prepareMysqlDatabase(pool)).rejects.toThrow('SERVER_DATABASE_IDENTITY_INVALID');
+    expect(await ledger()).toEqual(before);
+    expect((await pool.query('SELECT id FROM organizations'))[0]).toEqual([]);
+  });
+});

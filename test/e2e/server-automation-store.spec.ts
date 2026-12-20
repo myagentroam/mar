@@ -4,20 +4,15 @@ import mysql, { type RowDataPacket } from 'mysql2/promise';
 import type { AutomationRunsBefore } from '../../packages/protocol/src/index.js';
 import type { AuditEvent } from '../../packages/server-core/src/audit.js';
 import { conversationAutomationScope } from '../../packages/protocol/src/index.js';
-import { CONVERSATION_DIRECTORY_SCHEMA } from '../../packages/server-core/src/conversation-directory-migration.js';
 import { ConversationDirectoryService } from '../../packages/server-core/src/conversation-directory-service.js';
 import { pauseConversationTasks } from '../../packages/server-core/src/conversation-automation-store.js';
 import { AutomationCommands } from '../../packages/server-core/src/automation-commands.js';
-import { AUTOMATION_SCHEMA_MIGRATION } from '../../packages/server-core/src/automation-schema.js';
 import {
   AutomationStore,
   removeResourceAutomations
 } from '../../packages/server-core/src/automation-store.js';
 import { AutomationWebhookStore } from '../../packages/server-core/src/automation-webhook-store.js';
-import {
-  CORE_MYSQL_MIGRATIONS,
-  CORE_MYSQL_SCHEMA_V46
-} from '../../packages/server-core/src/mysql-schema.js';
+import { CORE_MYSQL_SCHEMA } from '../../packages/server-core/src/mysql-schema.js';
 import { withMysqlTransaction } from '../../packages/server-core/src/mysql-reference-store.js';
 import {
   createPlaywrightTestDatabase,
@@ -45,13 +40,13 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       await connection.query(
         "INSERT INTO workspaces VALUES ('workspace','node'),('other-workspace','independent')"
       );
-      await connection.query(CORE_MYSQL_SCHEMA_V46.scheduled_task_index!);
-      await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 49)!.up(connection);
+      await connection.query(CORE_MYSQL_SCHEMA.scheduled_task_index!);
       await connection.query(`INSERT INTO scheduled_task_index
         (node_id,workspace_id,task_id,owner_user_id,name,runner,target_kind,enabled,next_run_at,synced_at)
         VALUES ('node','workspace','old-task',1,'Old task','mar-agent','newSession',1,2,1)`);
-      await AUTOMATION_SCHEMA_MIGRATION.up(connection);
-      await AUTOMATION_SCHEMA_MIGRATION.up(connection);
+      for (const [name, sql] of Object.entries(CORE_MYSQL_SCHEMA))
+        if (name.startsWith('workspace_automation') || name === 'automation_webhook_secrets')
+          await connection.query(sql);
     } finally {
       connection.release();
     }
@@ -64,7 +59,7 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     const page = { page: 3, limit: 1 };
     expect(await store.taskPage([scope], {}, page)).toMatchObject({ total: 0, page: 1 });
     await test.step('keep hosted scheduling, updates, retention and unbinding isolated by owner', async () => {
-      await pool.query(CONVERSATION_DIRECTORY_SCHEMA.conversation_directory);
+      await pool.query(CORE_MYSQL_SCHEMA.conversation_directory!);
       await pool.query(
         `INSERT INTO conversation_directory
          (user_id,node_id,conversation_id,template_id,template_name,title,title_source,
@@ -104,7 +99,7 @@ test('Server automation owns the cursor, revision and deletion without a Node co
         'CONVERSATION_TEMPLATE_CONFLICT'
       );
       expect(await store.nextWake()).toBeNull();
-      await pool.query(CONVERSATION_DIRECTORY_SCHEMA.conversation_directory_tombstones);
+      await pool.query(CORE_MYSQL_SCHEMA.conversation_directory_tombstones!);
       const directory = new ConversationDirectoryService(
         pool,
         async () => true,

@@ -37,7 +37,7 @@ describe('Controlled Node upgrade version detection', () => {
       state: 'CURRENT',
       targetVersion: '0.19.1'
     });
-    await expect(service.availability('0.16.0', false)).resolves.toEqual({
+    await expect(service.availability('0.17.0', false)).resolves.toEqual({
       state: 'NODE_UNSUPPORTED',
       targetVersion: '0.19.1'
     });
@@ -70,10 +70,10 @@ describe('Controlled Node upgrade version detection', () => {
   });
 
   it('Older Nodes without Supervisor support cannot receive upgrade requests', async () => {
-    const service = new NodeUpgradeService('0.16.0', vi.fn().mockResolvedValue(['0.16.0']));
+    const service = new NodeUpgradeService('0.17.0', vi.fn().mockResolvedValue(['0.17.0']));
     await expect(service.availability('0.1.6')).resolves.toEqual({
       state: 'NODE_UNSUPPORTED',
-      targetVersion: '0.16.0'
+      targetVersion: '0.17.0'
     });
   });
 

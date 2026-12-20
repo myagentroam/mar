@@ -33,7 +33,7 @@ export class NodeUpgradeService {
     if (!STABLE_VERSION.test(nodeVersion))
       return { state: 'VERSION_INVALID', targetVersion: nodeVersion };
     const targetVersion = await this.selectedPublishedVersion();
-    if (targetVersion === undefined || compareStableVersions(targetVersion, '0.16.0')! < 0)
+    if (targetVersion === undefined || compareStableVersions(targetVersion, '0.17.0')! < 0)
       return { state: 'PACKAGE_UNAVAILABLE', targetVersion: nodeVersion };
     const targetComparison = compareStableVersions(nodeVersion, targetVersion);
     if (targetComparison === undefined) return { state: 'VERSION_INVALID', targetVersion };

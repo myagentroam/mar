@@ -80,15 +80,7 @@ describe('Node SQLite session records', () => {
     const database = await createDatabase('node-a');
     expect(
       database.raw.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
-    ).toEqual([
-      { version: 26 },
-      { version: 27 },
-      { version: 28 },
-      { version: 29 },
-      { version: 30 },
-      { version: 31 },
-      { version: 32 }
-    ]);
+    ).toEqual([{ version: 32 }]);
     expect(foreignKeyList(database.raw)).toEqual([]);
     expect(database.raw.prepare('PRAGMA table_info(agent_sessions)').all()).toEqual(
       expect.arrayContaining(
@@ -180,12 +172,11 @@ describe('Node SQLite session records', () => {
     database.close();
   });
 
-  it('migrates existing conversations without importing them into directory sync state', () => {
+  it('preserves hosted conversations and pending inbox recovery across ledger compaction', () => {
     const database = new DatabaseSync(':memory:', { enableForeignKeyConstraints: true });
-    migrate(
-      database,
-      NODE_SCHEMA_MIGRATIONS.filter(({ version }) => version <= 28)
-    );
+    migrate(database);
+    for (let v = 26; v < 32; v++)
+      database.prepare('INSERT INTO node_schema_migrations VALUES (?,1)').run(v);
     const hash = '0'.repeat(64);
     database
       .prepare(
@@ -215,9 +206,9 @@ describe('Node SQLite session records', () => {
       .prepare(
         `INSERT INTO hosted_conversations
          (id,user_storage_key,conversation_storage_key,client_request_id,node_id,session_id,
-          template_id,template_name,active_version_id,title,status,model_id,template_deleted,
-          used_bytes,max_bytes,created_at,updated_at,last_activity_at,pinned_at,title_source)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+          template_id,template_name,active_version_id,status,model_id,template_deleted,
+          used_bytes,max_bytes,created_at,updated_at,last_activity_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
       .run(
         'conversation-1',
@@ -229,7 +220,6 @@ describe('Node SQLite session records', () => {
         'template-1',
         'Research',
         'version-1',
-        'Legacy title',
         'ACTIVE',
         'model-1',
         0,
@@ -237,9 +227,7 @@ describe('Node SQLite session records', () => {
         1024,
         1,
         1,
-        1,
-        1,
-        'CUSTOM'
+        1
       );
     database
       .prepare(
@@ -248,28 +236,9 @@ describe('Node SQLite session records', () => {
          VALUES (?,?,?,?,?,?)`
       )
       .run('conversation-1', 'message-1', 'run-1', 'SUCCEEDED', 1, 1);
-    database
-      .prepare(
-        `INSERT INTO conversation_files
-         (id,conversation_id,category,relative_path,display_name,mime_type,size,source,
-          turn_id,item_id,created_at,updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
-      )
-      .run(
-        'file-1',
-        'conversation-1',
-        'OUTPUT',
-        'result.txt',
-        'result.txt',
-        'text/plain',
-        1,
-        'AGENT',
-        null,
-        null,
-        1,
-        1
-      );
-
+    database.exec(
+      `INSERT INTO conversation_inbox_recovery VALUES ('conversation-1','[".saved.upload"]')`
+    );
     migrate(database, NODE_SCHEMA_MIGRATIONS);
 
     expect(database.prepare('SELECT id,session_id FROM hosted_conversations').get()).toEqual({
@@ -283,7 +252,7 @@ describe('Node SQLite session records', () => {
       database.prepare("SELECT name FROM sqlite_master WHERE name='conversation_files'").get()
     ).toBeUndefined();
     expect(database.prepare('SELECT * FROM conversation_inbox_recovery').all()).toEqual([
-      { conversation_id: 'conversation-1', protected_names: '[]' }
+      { conversation_id: 'conversation-1', protected_names: '[".saved.upload"]' }
     ]);
     expect(database.prepare('PRAGMA table_info(hosted_conversations)').all()).not.toEqual(
       expect.arrayContaining([
@@ -318,15 +287,7 @@ describe('Node SQLite session records', () => {
     const reopened = new NodeDatabase(path, 'node-a');
     expect(
       reopened.raw.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
-    ).toEqual([
-      { version: 26 },
-      { version: 27 },
-      { version: 28 },
-      { version: 29 },
-      { version: 30 },
-      { version: 31 },
-      { version: 32 }
-    ]);
+    ).toEqual([{ version: 32 }]);
     expect(foreignKeyList(reopened.raw)).toEqual([]);
     expect(reopened.getWorkspace(workspace.id)).toMatchObject({ path: '/reopen-workspace' });
     reopened.close();
@@ -338,7 +299,7 @@ describe('Node SQLite session records', () => {
       migrate(database.raw, [
         ...NODE_SCHEMA_MIGRATIONS,
         {
-          version: NODE_SCHEMA_MIGRATIONS.at(-1)!.version + 1,
+          version: 33,
           sql: 'CREATE TABLE future_key (id TEXT PRIMARY KEY,workspace_id TEXT REFERENCES workspaces(id)) STRICT',
           assert: () => undefined
         }
@@ -349,15 +310,7 @@ describe('Node SQLite session records', () => {
     ).toBeUndefined();
     expect(
       database.raw.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
-    ).toEqual([
-      { version: 26 },
-      { version: 27 },
-      { version: 28 },
-      { version: 29 },
-      { version: 30 },
-      { version: 31 },
-      { version: 32 }
-    ]);
+    ).toEqual([{ version: 32 }]);
     expect(foreignKeyList(database.raw)).toEqual([]);
     database.close();
   });
@@ -427,49 +380,41 @@ describe('Node SQLite session records', () => {
     expect(() => new NodeDatabase(path, 'node-a')).toThrow('NODE_DATABASE_VERSION_UNSUPPORTED');
   });
 
-  it.each([26, 27, 28, 29, 30, 31, 32])(
-    'compacts the released v13 through v%i ledger without losing newer state',
-    (version) => {
-      const db = new DatabaseSync(':memory:');
-      try {
-        migrate(
-          db,
-          NODE_SCHEMA_MIGRATIONS.filter((entry) => entry.version <= version)
-        );
-        for (let v = 13; v < 26; v++)
-          db.prepare('INSERT INTO node_schema_migrations VALUES (?,1)').run(v);
-        db.exec(`INSERT INTO workspaces(id,path,kind,created_at,updated_at) VALUES ('w','/w','DIRECTORY',1,1);
+  it('compacts the released v26 through v32 ledger without losing newer state', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      migrate(db);
+      for (let v = 26; v < 32; v++)
+        db.prepare('INSERT INTO node_schema_migrations VALUES (?,1)').run(v);
+      db.exec(`INSERT INTO workspaces(id,path,kind,created_at,updated_at) VALUES ('w','/w','DIRECTORY',1,1);
           INSERT INTO agent_sessions(id,workspace_id,runner,metadata) VALUES ('owner','w','mar-agent','{}');
           INSERT INTO whiteboards VALUES ('owner',7,9,'[]','[]')`);
-        const retained = db
-          .prepare('SELECT * FROM node_schema_migrations WHERE version>=26 ORDER BY version')
-          .all();
-        migrate(db);
-        migrate(db);
-        expect(
-          db
-            .prepare('SELECT * FROM node_schema_migrations ORDER BY version')
-            .all()
-            .slice(0, retained.length)
-        ).toEqual(retained);
-        expect(db.prepare('SELECT next_entry FROM whiteboards').get()).toEqual({ next_entry: 9 });
-      } finally {
-        db.close();
-      }
+      const retained = db
+        .prepare('SELECT * FROM node_schema_migrations WHERE version>=32 ORDER BY version')
+        .all();
+      migrate(db);
+      migrate(db);
+      expect(db.prepare('SELECT * FROM node_schema_migrations ORDER BY version').all()).toEqual(
+        retained
+      );
+      expect(db.prepare('SELECT next_entry FROM whiteboards').get()).toEqual({ next_entry: 9 });
+    } finally {
+      db.close();
     }
-  );
+  });
   it.each([
     "INSERT INTO whiteboards VALUES ('missing',7,9,'[]','[]')",
     'DELETE FROM node_settings',
     'DROP INDEX hosted_conversations_template',
     'CREATE TABLE extra(id INTEGER)',
     "INSERT INTO agent_sessions(id,workspace_id,runner,metadata) VALUES ('a','missing','codex','{}')",
-    'DELETE FROM node_schema_migrations WHERE version=23'
+    'DELETE FROM node_schema_migrations WHERE version=29',
+    'DELETE FROM node_schema_migrations WHERE version=32'
   ])('keeps invalid released ledgers untouched: %s', (damage) => {
     const db = new DatabaseSync(':memory:');
     try {
       migrate(db, []);
-      for (let v = 13; v < 26; v++)
+      for (let v = 26; v < 32; v++)
         db.prepare('INSERT INTO node_schema_migrations VALUES (?,1)').run(v);
       db.exec(damage);
       const ledger = db.prepare('SELECT * FROM node_schema_migrations ORDER BY version');
@@ -486,7 +431,7 @@ describe('Node SQLite session records', () => {
     legacy.exec(
       'CREATE TABLE node_schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL) STRICT;'
     );
-    legacy.prepare('INSERT INTO node_schema_migrations VALUES (26, 26)').run();
+    legacy.prepare('INSERT INTO node_schema_migrations VALUES (32, 32)').run();
     legacy.close();
     expect(() => new NodeDatabase(path, 'node-a')).toThrow(
       'NODE_DATABASE_SCHEMA_INVALID:agent_sessions'
@@ -825,7 +770,9 @@ describe('Node SQLite session records', () => {
   it('rejects unsupported migration histories without applying migrations', async () => {
     for (const versions of [
       [99],
-      [26, 28],
+      [26, 28, 32],
+      [31],
+      [27, 28, 29, 30, 31, 32],
       [13, 15],
       Array.from({ length: 13 }, (_, i) => 13 + i),
       Array.from({ length: 8 }, (_, index) => index + 4),
@@ -856,12 +803,12 @@ describe('Node SQLite session records', () => {
     );
   });
 
-  it('keeps the demo outside the production catalog and supports transactional v27 migration', () => {
+  it('keeps the demo outside the production catalog and supports transactional v33 migration', () => {
     expect(NODE_SCHEMA_MIGRATIONS).not.toContain(NODE_SCHEMA_MIGRATION_DEMO);
     const database = new DatabaseSync(':memory:');
     migrate(database, []);
-    const v27 = {
-      version: 27,
+    const v33 = {
+      version: 33,
       sql: 'CREATE TABLE future_example (id INTEGER PRIMARY KEY) STRICT;',
       assert: (raw: DatabaseSync) => {
         if (!raw.prepare("SELECT 1 FROM sqlite_master WHERE name='future_example'").get())
@@ -871,7 +818,7 @@ describe('Node SQLite session records', () => {
     expect(() =>
       migrate(database, [
         {
-          ...v27,
+          ...v33,
           assert: () => {
             throw new Error('synthetic failure');
           }
@@ -879,21 +826,21 @@ describe('Node SQLite session records', () => {
       ])
     ).toThrow('synthetic failure');
     expect(database.prepare('SELECT version FROM node_schema_migrations').all()).toEqual([
-      { version: 26 }
+      { version: 32 }
     ]);
     expect(
       database.prepare("SELECT 1 FROM sqlite_master WHERE name='future_example'").get()
     ).toBeUndefined();
-    migrate(database, [v27]);
-    migrate(database, [v27]);
+    migrate(database, [v33]);
+    migrate(database, [v33]);
     expect(
       database.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
-    ).toEqual([{ version: 26 }, { version: 27 }]);
-    expect(() => migrate(database, [{ ...v27, version: 28 }])).toThrow(
+    ).toEqual([{ version: 32 }, { version: 33 }]);
+    expect(() => migrate(database, [{ ...v33, version: 34 }])).toThrow(
       'NODE_DATABASE_MIGRATION_CATALOG_INVALID'
     );
-    database.prepare('UPDATE node_schema_migrations SET version=28 WHERE version=27').run();
-    expect(() => migrate(database, [v27, { ...v27, version: 28, sql: 'SELECT 1;' }])).toThrow(
+    database.prepare('UPDATE node_schema_migrations SET version=34 WHERE version=33').run();
+    expect(() => migrate(database, [v33, { ...v33, version: 34, sql: 'SELECT 1;' }])).toThrow(
       'NODE_DATABASE_MIGRATION_HISTORY_INVALID'
     );
     database.close();

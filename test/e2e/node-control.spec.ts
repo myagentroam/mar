@@ -537,8 +537,8 @@ test('Admin creates a one-use token and Node registers, sends heartbeats, and ca
 
 test('Node management sends the latest npm stable version not exceeding Server to Supervisor-capable Nodes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'my-agent-roam-upgrade-e2e-'));
-  const nodeUpgrades = new NodeUpgradeService('0.16.41', async (specifier) =>
-    specifier === '@myagentroam/node' ? ['0.16.42', '0.16.40', '0.16.39'] : undefined
+  const nodeUpgrades = new NodeUpgradeService('0.17.41', async (specifier) =>
+    specifier === '@myagentroam/node' ? ['0.17.42', '0.17.40', '0.17.39'] : undefined
   );
   const app = createServerApp({
     databasePath: join(directory, 'server.sqlite'),
@@ -629,7 +629,7 @@ test('Node management sends the latest npm stable version not exceeding Server t
       nodes: { id: string; upgradeAvailability: { state: string; targetVersion: string } }[];
     }>().nodes[0]!;
     const nodeId = node.id;
-    expect(node.upgradeAvailability).toEqual({ state: 'AVAILABLE', targetVersion: '0.16.40' });
+    expect(node.upgradeAvailability).toEqual({ state: 'AVAILABLE', targetVersion: '0.17.40' });
     const response = await app.inject({
       method: 'POST',
       url: `/api/nodes/${nodeId}/upgrade`,
@@ -637,10 +637,10 @@ test('Node management sends the latest npm stable version not exceeding Server t
       headers: { cookie, 'x-csrf-token': csrf }
     });
     expect(response.statusCode).toBe(202);
-    expect(response.json()).toMatchObject({ status: 'ACCEPTED', targetVersion: '0.16.40' });
+    expect(response.json()).toMatchObject({ status: 'ACCEPTED', targetVersion: '0.17.40' });
     await expect
       .poll(() => readFile(join(directory, 'upgrade-request.json'), 'utf8').catch(() => ''))
-      .toContain('"targetVersion":"0.16.40"');
+      .toContain('"targetVersion":"0.17.40"');
   } finally {
     if (nodeProcess?.exitCode === null) nodeProcess.kill('SIGTERM');
     await app.shutdown();

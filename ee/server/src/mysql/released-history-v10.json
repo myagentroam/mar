@@ -1,0 +1,12 @@
+[
+  {
+    "version": 9,
+    "name": "enterprise_schema_v9",
+    "checksum": "5bfaf6542c6d7fe32dbe330c29be579f9e939809ec66b1d40cd526d16a17ae41"
+  },
+  {
+    "version": 10,
+    "name": "connector_resource_grants",
+    "checksum": "53a22e0054e1b67891ce70edf43a5e7d1cb1143c9584040bf1453156f7b2501f"
+  }
+]

@@ -11,9 +11,6 @@ import { ConnectorUploadService } from '../../packages/server-core/src/connector
 import { UserApiKeyService } from '../../packages/server-core/src/user-api-key-service.js';
 import { connectorAccess } from '../../ee/server/src/rbac/connector-access.js';
 import { CodexCredentialService } from '../../ee/server/src/service/codex-credential-service.js';
-import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
-import { runServerMysqlMigrations } from '../../packages/server-core/src/mysql-migrations.js';
-import { ENTERPRISE_MYSQL_MIGRATIONS } from '../../ee/server/src/mysql/enterprise-migrations.js';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -200,10 +197,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
 
     try {
       if (provider === 'API_KEY')
-        await seedPreviousImageInstallation(
-          testDatabase.databaseUrl,
-          join(directory, 'server-data')
-        );
+        await seedImageInstallation(testDatabase.databaseUrl, join(directory, 'server-data'));
       const { app } = await createServerApp({
         databaseUrl: testDatabase.databaseUrl,
         dataDirectory: join(directory, 'server-data'),
@@ -254,7 +248,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY'] as const) {
         headers: admin.headers
       });
       const instance = readBack.json().instances[0];
-      if (provider === 'API_KEY') expect(instance.id).toBe('legacy-api');
+      if (provider === 'API_KEY') expect(instance.id).toBe('saved-api');
       expect(readBack.json().instances).toMatchObject([
         {
           id: instance.id,
@@ -1102,22 +1096,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-// Start on the immediately preceding product schema, then let the real app upgrade it.
-async function seedPreviousImageInstallation(url: string, dataDirectory: string) {
+async function seedImageInstallation(url: string, dataDirectory: string) {
   const pool = mysql.createPool(url);
   try {
-    await runServerMysqlMigrations(pool, {
-      edition: 'enterprise',
-      core: CORE_MYSQL_MIGRATIONS.filter((m) => m.version < 52),
-      enterprise: ENTERPRISE_MYSQL_MIGRATIONS.filter((m) => m.version < 10),
-      validate: async () => {}
-    });
+    await prepareMysqlDatabase(pool);
     await mkdir(dataDirectory, { recursive: true });
     await new MysqlServerDatabase(pool).initialize((password) =>
       deliverInitialAdminPassword(dataDirectory, password)
     );
     await pool.execute(
-      `INSERT INTO mar_agent_image_models (id,name,normalized_name,owner_type,owner_user_id,provider,config,sort_order,created_by,created_at,updated_at) VALUES ('legacy-api','Legacy','legacy','PERSONAL',1,'OPENAI',JSON_OBJECT('modelId','gpt-image-2','authType','API_KEY','apiKey','openai-test-key'),0,1,1,1)`
+      `INSERT INTO mar_agent_image_models (id,name,owner_type,owner_user_id,package_id,config_version,config,enabled,default_enabled,created_by,created_at,updated_at) VALUES ('saved-api','ImageGen','PERSONAL',1,'imagegen',1,JSON_OBJECT('provider','OPENAI','modelId','gpt-image-2','authType','API_KEY','apiKey','openai-test-key'),1,1,1,1,1)`
     );
   } finally {
     await pool.end();
@@ -1714,13 +1702,7 @@ test('user API key connector CRUD preserves configuration and distributes compat
     await grants.removeGrant(1, grant);
     expect(await resources.canUseConnector(2, teamId, owner)).toBe(false);
     await distributed(otherNode, team.packageId, '1.1.0', false);
-    const migration = CORE_MYSQL_MIGRATIONS.find((m) => m.version === 53)!;
-    const connection = await pool.getConnection();
-    try {
-      await migration.up(connection);
-    } finally {
-      connection.release();
-    }
+    await prepareMysqlDatabase(pool);
     const [rows] = await pool.execute<mysql.RowDataPacket[]>(
       'SELECT config FROM mar_agent_image_models WHERE id=?',
       [first.instanceId]

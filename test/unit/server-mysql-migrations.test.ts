@@ -5,7 +5,7 @@ import {
   CORE_MYSQL_BASELINE_VERSION,
   CORE_MYSQL_MIGRATIONS,
   CORE_MYSQL_SCHEMA,
-  CORE_MYSQL_SCHEMA_V46,
+  CORE_MYSQL_SCHEMA_V64,
   validateCoreMysqlDatabase
 } from '../../packages/server-core/src/mysql-schema.js';
 import { validateMysqlSchema } from '../../packages/server-core/src/mysql-schema-support.js';
@@ -13,7 +13,7 @@ import {
   ENTERPRISE_MYSQL_BASELINE_VERSION,
   ENTERPRISE_MYSQL_MIGRATIONS,
   ENTERPRISE_MYSQL_SCHEMA,
-  ENTERPRISE_MYSQL_SCHEMA_V9,
+  ENTERPRISE_MYSQL_SCHEMA_V10,
   validateEnterpriseMysqlDatabase
 } from '../../ee/server/src/mysql/enterprise-migrations.js';
 import { MYSQL_MIGRATION_DEMO } from '../../packages/server-core/src/mysql-migration-demo.js';
@@ -94,31 +94,18 @@ describe.each([
   });
 });
 describe('Server MySQL installation baselines', () => {
-  it('keeps the shared Core v46 baseline and complete migration sequence', async () => {
-    expect(CORE_MYSQL_BASELINE_VERSION).toBe(46);
-    expect(CORE_MYSQL_MIGRATIONS.map(({ version }) => version)).toEqual(
-      Array.from({ length: 19 }, (_, i) => i + 46)
+  it('freezes the Core v64 baseline and its released prefix', () => {
+    expect(CORE_MYSQL_BASELINE_VERSION).toBe(64);
+    const baseline = CORE_MYSQL_MIGRATIONS[0];
+    expect(baseline.version).toBe(64);
+    expect(baseline.releasedHistory.map((row) => row.version)).toEqual(
+      Array.from({ length: 19 }, (_, i) => 46 + i)
     );
-    expect(CORE_MYSQL_MIGRATIONS[0].checksum).toBe(
-      '9d893febaa604ecb14824770db07224d8083320c057fdf31fd85a115f577cdfc'
+    expect(baseline.checksum).toBe(
+      '51899ecebe6beb915adab0c9a1ab837365ec364e891ae1e378866c255a6e5e65'
     );
-    expect(CORE_MYSQL_MIGRATIONS[0].checksum).toBe(
-      createHash('sha256').update(JSON.stringify(CORE_MYSQL_SCHEMA_V46)).digest('hex')
-    );
-    expect(CORE_MYSQL_MIGRATIONS.find((step) => step.version === 52)?.name).toBe(
-      'connector_instances_overrides_v1'
-    );
-    expect(CORE_MYSQL_MIGRATIONS.find((step) => step.version === 53)?.name).toBe(
-      'user_api_keys_and_connector_uploads'
-    );
-    expect(CORE_MYSQL_MIGRATIONS.find((step) => step.version === 54)?.name).toBe(
-      'template_connector_associations'
-    );
-    expect(CORE_MYSQL_MIGRATIONS.find((step) => step.version === 55)?.name).toBe(
-      'conversation_personal_instructions'
-    );
-    expect(CORE_MYSQL_MIGRATIONS.find((step) => step.version === 56)?.name).toBe(
-      'conversation_directory'
+    expect(baseline.checksum).toBe(
+      createHash('sha256').update(JSON.stringify(CORE_MYSQL_SCHEMA_V64)).digest('hex')
     );
     expect(CORE_MYSQL_SCHEMA).toHaveProperty('user_api_keys');
     expect(CORE_MYSQL_SCHEMA).toHaveProperty('connector_uploads');
@@ -129,17 +116,18 @@ describe('Server MySQL installation baselines', () => {
     expect(CORE_MYSQL_SCHEMA).not.toHaveProperty('resource_grants');
   });
 
-  it('keeps Enterprise v9 immutable and appends the connector grant migration', () => {
-    expect(ENTERPRISE_MYSQL_BASELINE_VERSION).toBe(9);
-    expect(ENTERPRISE_MYSQL_MIGRATIONS.map(({ version }) => version)).toEqual([9, 10]);
-    expect(ENTERPRISE_MYSQL_MIGRATIONS[0].minimumCoreVersion).toBe(46);
-    expect(ENTERPRISE_MYSQL_MIGRATIONS[0].checksum).toBe(
-      '5bfaf6542c6d7fe32dbe330c29be579f9e939809ec66b1d40cd526d16a17ae41'
+  it('freezes Enterprise v10 with connector grants', () => {
+    expect(ENTERPRISE_MYSQL_BASELINE_VERSION).toBe(10);
+    const baseline = ENTERPRISE_MYSQL_MIGRATIONS[0];
+    expect(baseline.version).toBe(10);
+    expect(baseline.releasedHistory.map((row) => row.version)).toEqual([9, 10]);
+    expect(baseline.minimumCoreVersion).toBe(64);
+    expect(baseline.checksum).toBe(
+      '1d1f73f09a67b01973d4f2f2f1e8a7827d1ecab6984fa778f9bb0f0c1e723603'
     );
-    expect(ENTERPRISE_MYSQL_MIGRATIONS[0]?.checksum).toBe(
-      createHash('sha256').update(JSON.stringify(ENTERPRISE_MYSQL_SCHEMA_V9)).digest('hex')
+    expect(baseline.checksum).toBe(
+      createHash('sha256').update(JSON.stringify(ENTERPRISE_MYSQL_SCHEMA_V10)).digest('hex')
     );
-    expect(ENTERPRISE_MYSQL_MIGRATIONS.at(-1)?.minimumCoreVersion).toBe(52);
     for (const sql of Object.values(ENTERPRISE_MYSQL_SCHEMA))
       expect(sql).not.toContain('FOREIGN KEY');
     expect(ENTERPRISE_MYSQL_SCHEMA).toHaveProperty('organizations');
@@ -180,10 +168,10 @@ describe('Server MySQL installation baselines', () => {
     );
 
     expect([...database.definitions.keys()].sort()).toEqual(
-      Object.keys(ENTERPRISE_MYSQL_SCHEMA_V9).sort()
+      Object.keys(ENTERPRISE_MYSQL_SCHEMA_V10).sort()
     );
     expect(database.query.mock.calls.filter(([sql]) => sql.startsWith('CREATE TABLE')).length).toBe(
-      Object.keys(ENTERPRISE_MYSQL_SCHEMA_V9).length * 2
+      Object.keys(ENTERPRISE_MYSQL_SCHEMA_V10).length * 2
     );
   });
 

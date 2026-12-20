@@ -5,17 +5,15 @@ import {
   lockMysqlSkillSource,
   lockMysqlTemplateVersion
 } from '../../src/mysql-reference-store.js';
-import { CONVERSATION_DIRECTORY_SCHEMA } from '../../src/conversation-directory-migration.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   validateMysqlConnectorReferences,
   CORE_MYSQL_BASELINE_VERSION,
   CORE_MYSQL_MIGRATIONS,
   CORE_MYSQL_SCHEMA,
-  CORE_MYSQL_SCHEMA_V46
+  CORE_MYSQL_SCHEMA_V64
 } from '../../src/mysql-schema.js';
 import { MYSQL_MIGRATION_DEMO } from '../../src/mysql-migration-demo.js';
-import { personalAgentTable } from '../../src/personal-agent-migration.js';
 import {
   normalizeMysqlTableDefinition,
   assertMysqlNoForeignKeys,
@@ -38,90 +36,7 @@ function schemaConnection() {
 }
 
 describe('Core MySQL schema', () => {
-  it('adds Personal Agent auto preferences idempotently and rejects incompatible columns', async () => {
-    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 61);
-    expect(migration).toBeDefined();
-    expect(CORE_MYSQL_SCHEMA['personal_agents']).toBe(personalAgentTable);
-
-    let columns: Record<string, unknown>[] = [];
-    const execute = vi.fn(async (sql: string) => {
-      if (sql.includes('information_schema.COLUMNS')) return [columns, []];
-      if (sql.startsWith('ALTER TABLE personal_agents ')) {
-        columns = [
-          {
-            COLUMN_NAME: 'auto_handle',
-            COLUMN_TYPE: 'tinyint(1)',
-            IS_NULLABLE: 'NO',
-            COLUMN_DEFAULT: '0'
-          },
-          {
-            COLUMN_NAME: 'auto_revision',
-            COLUMN_TYPE: 'bigint unsigned',
-            IS_NULLABLE: 'NO',
-            COLUMN_DEFAULT: '0'
-          }
-        ];
-        return [[], []];
-      }
-      throw new Error(`Unexpected SQL: ${sql}`);
-    });
-    const query = vi.fn(async () => [[{ 'Create Table': personalAgentTable }], []]);
-
-    await migration!.up({ execute, query } as never);
-    await migration!.up({ execute, query } as never);
-    expect(execute.mock.calls.filter(([sql]) => sql.startsWith('ALTER TABLE'))).toHaveLength(1);
-    expect(execute).toHaveBeenCalledWith(
-      "ALTER TABLE personal_agents ADD COLUMN auto_handle tinyint(1) NOT NULL DEFAULT '0', ADD COLUMN auto_revision bigint unsigned NOT NULL DEFAULT '0'"
-    );
-
-    columns[0] = { ...columns[0]!, COLUMN_DEFAULT: '1' };
-    await expect(migration!.up({ execute, query } as never)).rejects.toThrow(
-      'SERVER_DATABASE_SCHEMA_INVALID'
-    );
-    expect(execute.mock.calls.filter(([sql]) => sql.startsWith('ALTER TABLE'))).toHaveLength(1);
-  });
-
-  it('registers the idempotent Conversation Directory v56 migration in the current schema', async () => {
-    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 56);
-    expect(migration).toBeDefined();
-    expect(CORE_MYSQL_SCHEMA).toMatchObject(CONVERSATION_DIRECTORY_SCHEMA);
-
-    const { definitions, query } = schemaConnection();
-    await migration!.up({ query } as never);
-    await migration!.up({ query } as never);
-    expect([...definitions.keys()].sort()).toEqual(
-      Object.keys(CONVERSATION_DIRECTORY_SCHEMA).sort()
-    );
-  });
-
-  it('refuses unexpected instruction scopes before changing account data in v55', async () => {
-    const step = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 55)!;
-    const execute = vi.fn(async () => [[{ COLUMN_TYPE: "enum('COMMON','UNKNOWN')" }], []]);
-    await expect(step.up({ execute } as never)).rejects.toThrow('SERVER_DATABASE_SCHEMA_INVALID');
-    expect(execute).toHaveBeenCalledTimes(1);
-  });
-
-  it('rejects an incompatible existing Conversation Directory table', async () => {
-    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 56)!;
-    const definitions = new Map([
-      ['conversation_projects', 'CREATE TABLE `conversation_projects` (`wrong` int)']
-    ]);
-    const query = vi.fn(async (sql: string) => {
-      const create = /^CREATE TABLE IF NOT EXISTS `([^`]+)`/u.exec(sql);
-      if (create) {
-        if (!definitions.has(create[1]!))
-          definitions.set(create[1]!, sql.replace(' IF NOT EXISTS', ''));
-        return [[], []];
-      }
-      const name = /^SHOW CREATE TABLE `([^`]+)`/u.exec(sql)?.[1];
-      return [[{ 'Create Table': definitions.get(name ?? '') }], []];
-    });
-    await expect(migration.up({ query } as never)).rejects.toThrow(
-      'SERVER_DATABASE_SCHEMA_MISMATCH'
-    );
-  });
-
-  it('creates and validates every Core v46 table idempotently', async () => {
+  it('creates and validates every Core v64 table idempotently', async () => {
     const database = schemaConnection();
     const baseline = CORE_MYSQL_MIGRATIONS[0]!;
 
@@ -130,12 +45,15 @@ describe('Core MySQL schema', () => {
     await baseline.up(connection);
     await baseline.up(connection);
     expect(execute).toHaveBeenCalledTimes(2);
+    expect(CORE_MYSQL_SCHEMA.personal_agents).toContain('auto_handle');
+    expect(CORE_MYSQL_SCHEMA.conversation_directory).toContain('conversation_id');
+    expect(CORE_MYSQL_SCHEMA.user_personal_instructions).toContain("'CONVERSATION'");
 
     expect([...database.definitions.keys()].sort()).toEqual(
-      Object.keys(CORE_MYSQL_SCHEMA_V46).sort()
+      Object.keys(CORE_MYSQL_SCHEMA_V64).sort()
     );
     expect(database.query.mock.calls.filter(([sql]) => sql.startsWith('CREATE TABLE')).length).toBe(
-      Object.keys(CORE_MYSQL_SCHEMA_V46).length * 2
+      Object.keys(CORE_MYSQL_SCHEMA_V64).length * 2
     );
   });
 
@@ -155,47 +73,6 @@ describe('Core MySQL schema', () => {
       '`revision` varchar(64) NOT NULL'
     );
     expect(CORE_MYSQL_SCHEMA).not.toHaveProperty('connector_credentials');
-  });
-
-  it('refuses ambiguous legacy connector rows before changing the image catalog', async () => {
-    const execute = vi.fn(async (sql: string) => {
-      if (sql.includes('information_schema.COLUMNS'))
-        return [[{ COLUMN_NAME: 'id' }, { COLUMN_NAME: 'package_id' }], []];
-      if (sql.includes('GROUP BY owner_type'))
-        return [[{ owner_type: 'PERSONAL', owner_user_id: 7, instance_count: 2 }], []];
-      return [[], []];
-    });
-    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 52)!;
-
-    await expect(migration.up({ execute } as never)).rejects.toThrow(
-      'CONNECTOR_MIGRATION_SELECTION_REQUIRED'
-    );
-    expect(execute).toHaveBeenCalledTimes(2);
-    expect(execute.mock.calls[1]?.[0]).toContain('WHERE package_id IS NULL');
-  });
-
-  it('does not treat already migrated connector packages as legacy ownership conflicts', async () => {
-    const execute = vi.fn(async (sql: string) => {
-      if (sql.includes('information_schema.COLUMNS'))
-        return [
-          [
-            { COLUMN_NAME: 'id' },
-            { COLUMN_NAME: 'package_id' },
-            { COLUMN_NAME: 'config_version' },
-            { COLUMN_NAME: 'default_enabled' },
-            { COLUMN_NAME: 'revision' },
-            { COLUMN_NAME: 'binding_revision' }
-          ],
-          []
-        ];
-      if (sql.includes('GROUP BY owner_type')) return [[], []];
-      if (sql.includes('WHERE package_id IS NULL')) return [[], []];
-      throw new Error('MIGRATION_CONTINUED');
-    });
-    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 52)!;
-
-    await expect(migration.up({ execute } as never)).rejects.toThrow('MIGRATION_CONTINUED');
-    expect(execute.mock.calls[1]?.[0]).toContain('WHERE package_id IS NULL');
   });
 
   it('keeps the early Demo Migration isolated from the executable catalog', async () => {
@@ -277,7 +154,7 @@ describe('Explicit MySQL references', () => {
   });
 
   it('keeps installation and current schemas free of physical foreign keys', () => {
-    for (const schema of [CORE_MYSQL_SCHEMA_V46, CORE_MYSQL_SCHEMA])
+    for (const schema of [CORE_MYSQL_SCHEMA_V64, CORE_MYSQL_SCHEMA])
       for (const ddl of Object.values(schema)) expect(ddl).not.toContain('FOREIGN KEY');
   });
   it('rejects physical keys and dangling references at startup', async () => {

@@ -55,6 +55,7 @@ export async function runServerMysqlMigrations(
     const identity = await assertDatabaseIdentity(connection, {
       edition: plan.edition,
       ledger: 'namespaced',
+      enterpriseTables: plan.enterprise?.[0]?.installationTables,
       recoverEmptyLedger: true
     });
     let history: HistoryRow[] = [];

@@ -1,11 +1,5 @@
 import type { NodeWorkspace, WorkspaceSettings } from './workspace/contracts.js';
 import type { NativeSessionMetadata } from './session/contracts.js';
-import { NODE_SCHEMA_MIGRATION_V27 } from './migrations/v027.js';
-import { NODE_SCHEMA_MIGRATION_V28 } from './migrations/v028.js';
-import { NODE_SCHEMA_MIGRATION_V32 } from './migrations/v032.js';
-import { NODE_SCHEMA_MIGRATION_V31 } from './migrations/v031.js';
-import { NODE_SCHEMA_MIGRATION_V30 } from './migrations/v030.js';
-import { NODE_SCHEMA_MIGRATION_V29 } from './migrations/v029.js';
 import { normalizeSessionPrompt } from './runner/personal-instructions.js';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, rmSync } from 'node:fs';
@@ -23,24 +17,17 @@ import {
   type McpCatalogEntry
 } from '@myagentroam/protocol';
 import {
-  assertNodeSchemaV26,
-  NODE_SCHEMA_V26,
-  NODE_SCHEMA_VERSION_V26
-} from './migrations/v026.js';
+  assertNodeSchemaV32,
+  NODE_SCHEMA_V32,
+  NODE_SCHEMA_VERSION_V32
+} from './migrations/v032.js';
 import type { NodeSchemaMigration } from './migrations/types.js';
 import { assertNodeNoForeignKeys, assertNodeRelations } from './database-relations.js';
 import type { NodeMcpInstallation } from './mcp/model.js';
 
 type SqlRow = Record<string, string | number | bigint | Uint8Array | null>;
-// Future released migrations must be contiguous, immutable and begin at v27; Demo is excluded.
-export const NODE_SCHEMA_MIGRATIONS: readonly NodeSchemaMigration[] = [
-  NODE_SCHEMA_MIGRATION_V27,
-  NODE_SCHEMA_MIGRATION_V28,
-  NODE_SCHEMA_MIGRATION_V29,
-  NODE_SCHEMA_MIGRATION_V30,
-  NODE_SCHEMA_MIGRATION_V31,
-  NODE_SCHEMA_MIGRATION_V32
-];
+// Future released migrations must be contiguous, immutable and begin at v33; Demo is excluded.
+export const NODE_SCHEMA_MIGRATIONS: readonly NodeSchemaMigration[] = [];
 export type { NodeWorkspace, WorkspaceSettings } from './workspace/contracts.js';
 export type {
   NativeSessionControl,
@@ -729,10 +716,9 @@ export function migrate(
   database: DatabaseSync,
   catalog: readonly NodeSchemaMigration[] = NODE_SCHEMA_MIGRATIONS
 ): void {
-  if (catalog.some((entry, index) => entry.version !== NODE_SCHEMA_VERSION_V26 + index + 1))
+  if (catalog.some((entry, index) => entry.version !== NODE_SCHEMA_VERSION_V32 + index + 1))
     throw new Error('NODE_DATABASE_MIGRATION_CATALOG_INVALID');
-  const latest = NODE_SCHEMA_VERSION_V26 + catalog.length;
-  const legacyScheduling = latest < NODE_SCHEMA_MIGRATION_V28.version;
+  const latest = NODE_SCHEMA_VERSION_V32 + catalog.length;
   const existingMigrationTable = database
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'node_schema_migrations'")
     .get();
@@ -746,11 +732,11 @@ export function migrate(
       throw new Error('NODE_DATABASE_VERSION_UNSUPPORTED');
     database.exec('BEGIN IMMEDIATE');
     try {
-      database.exec(NODE_SCHEMA_V26);
+      database.exec(NODE_SCHEMA_V32);
       database
         .prepare('INSERT INTO node_schema_migrations (version, applied_at) VALUES (?, ?)')
-        .run(NODE_SCHEMA_VERSION_V26, Date.now());
-      assertNodeSchemaV26(database);
+        .run(NODE_SCHEMA_VERSION_V32, Date.now());
+      assertNodeSchemaV32(database);
       database.exec('COMMIT');
     } catch (error) {
       database.exec('ROLLBACK');
@@ -766,28 +752,28 @@ export function migrate(
   const first = versions[0];
   if (
     current === undefined ||
-    current < NODE_SCHEMA_VERSION_V26 ||
+    current < NODE_SCHEMA_VERSION_V32 ||
     current > latest ||
-    (first !== 13 && first !== NODE_SCHEMA_VERSION_V26)
+    (first !== 26 && first !== NODE_SCHEMA_VERSION_V32)
   )
     throw new Error('NODE_DATABASE_VERSION_UNSUPPORTED');
   if (versions.some((version, index) => version !== first + index))
     throw new Error('NODE_DATABASE_MIGRATION_HISTORY_INVALID');
   const validateCurrent =
-    current === NODE_SCHEMA_VERSION_V26
-      ? assertNodeSchemaV26
-      : catalog[current - NODE_SCHEMA_VERSION_V26 - 1]!.assert;
-  if (first === 13) {
-    // An existing 0.16 installation can already have later migrations. Check its own
-    // schema and retain v26 and every newer timestamp, including on retry.
+    current === NODE_SCHEMA_VERSION_V32
+      ? assertNodeSchemaV32
+      : catalog[current - NODE_SCHEMA_VERSION_V32 - 1]!.assert;
+  if (first === 26) {
+    // An existing 0.17 installation can already have later migrations. Check its own
+    // schema and retain v32 and every newer timestamp, including on retry.
     database.exec('BEGIN IMMEDIATE');
     try {
       validateCurrent(database);
       assertNodeNoForeignKeys(database);
-      assertNodeRelations(database, legacyScheduling);
+      assertNodeRelations(database);
       database
         .prepare('DELETE FROM node_schema_migrations WHERE version < ?')
-        .run(NODE_SCHEMA_VERSION_V26);
+        .run(NODE_SCHEMA_VERSION_V32);
       database.exec('COMMIT');
     } catch (error) {
       database.exec('ROLLBACK');
@@ -805,7 +791,7 @@ export function migrate(
       entry.afterSql?.(database, latest);
       entry.assert(database);
       assertNodeNoForeignKeys(database);
-      assertNodeRelations(database, legacyScheduling);
+      assertNodeRelations(database);
 
       database
         .prepare('INSERT INTO node_schema_migrations (version, applied_at) VALUES (?, ?)')
@@ -820,7 +806,7 @@ export function migrate(
   }
   if (catalog.length > 0) catalog[catalog.length - 1]!.assert(database);
   assertNodeNoForeignKeys(database);
-  assertNodeRelations(database, legacyScheduling);
+  assertNodeRelations(database);
 }
 
 function mcpInstallation(row: SqlRow): NodeMcpInstallation {

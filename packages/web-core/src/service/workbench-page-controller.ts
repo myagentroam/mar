@@ -125,12 +125,6 @@ import {
   sessionNavigationQuery
 } from './session-navigation-projection.js';
 import { readCollaborationMessagePreview } from './collaboration-message-preview.js';
-import {
-  QUICK_OPEN_SESSION_SEARCH,
-  SESSION_HISTORY_SEARCH,
-  SCOPED_SESSION_HISTORY_SEARCH,
-  supportsNodeFeature
-} from '../util/node-features.js';
 import { createWorkbenchSessionIdentity } from './workbench-session-identity.js';
 import { createWorkbenchSubmissionOwner } from './workbench-submission-service.js';
 import { WORKBENCH_HTTP_KEY } from './workbench-http-service.js';
@@ -319,9 +313,7 @@ export function createWorkbenchPageController<
       target !== undefined &&
       workspace?.id === target.workspaceId &&
       host?.id === target.nodeId &&
-      host.disabled === false &&
-      host.nodeAppVersion !== undefined &&
-      supportsNodeFeature(host.nodeAppVersion, SESSION_HISTORY_SEARCH)
+      host.disabled === false
     );
   });
   const sessionHistorySearchReady = computed(
@@ -1070,15 +1062,9 @@ export function createWorkbenchPageController<
       ? session.id
       : undefined;
   });
-  const currentHistorySupported = computed(() => {
-    const version = workspaceHost.value?.nodeAppVersion;
-    return (
-      sessionHistorySupported.value &&
-      currentHistorySessionId.value !== undefined &&
-      version !== undefined &&
-      supportsNodeFeature(version, SCOPED_SESSION_HISTORY_SEARCH)
-    );
-  });
+  const currentHistorySupported = computed(
+    () => sessionHistorySupported.value && currentHistorySessionId.value !== undefined
+  );
   const currentHistorySearchReady = computed(
     () => currentHistorySupported.value && workspaceHost.value?.connected === true
   );
@@ -2563,11 +2549,7 @@ export function createWorkbenchPageController<
       selectConversation
     }),
     sessionList: proxyRefs({
-      quickOpenSessionSearchReady: computed(
-        () =>
-          nodeReady.value &&
-          supportsNodeFeature(workspaceHost.value?.nodeAppVersion ?? '', QUICK_OPEN_SESSION_SEARCH)
-      ),
+      quickOpenSessionSearchReady: nodeReady,
       mutationLoading: computed(
         () => workbenchEntityActions.loading.value || workspaceTreeLoading.value
       ),

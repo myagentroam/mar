@@ -1,6 +1,6 @@
 ---
 title: npm Quick Start
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-20
 ---
 
 # npm Quick Start
@@ -53,6 +53,8 @@ Before enabling external access, sign in locally and [change the initial passwor
 Run defaults to `127.0.0.1`. Set `MAR_SERVER_HOST` to change the listener and `MAR_PUBLIC_ORIGIN` to the browser-facing HTTP or HTTPS origin (including a non-default port, without a path); Cookie policy follows that scheme. For example in Bash: `MAR_SERVER_HOST=0.0.0.0 MAR_PUBLIC_ORIGIN=http://192.168.1.10:5190 npx --no-install mar-server run`, replacing the port with `serverPort` from `server.json`. On Windows, set the same environment variables in your terminal. Proxy or tunnel forwarding must match the configured origin; do not disable Origin checks to bypass configuration errors. Managed MySQL, search, and local Node internal connections are not all exposed by this setting. See [Network, TLS, and WebSocket](../deployment/network.md) for network and browser capability boundaries.
 
 ## Update Server and its managed Node
+
+**Direct updates require `0.17.0` or later.** For an earlier installation, use compatible intermediate releases to reach `0.17.0` first. Start each version and verify your data before continuing. Before each update, [back up your data and verify recovery](../deployment/backup-restore.md). To roll back after migration, restore the matching backup and program version.
 
 1. Stop run normally and wait for all its managed processes to exit.
 2. In the original npm installation directory, install the target Server version, for example `npm install --save-exact @myagentroam/server@X.Y.Z`. Replace `X.Y.Z` with a published target version whose dependencies are available.

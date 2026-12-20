@@ -14,7 +14,7 @@ import {
 } from '../../packages/server-core/src/model-usage-store.js';
 import { ModelUsageQueryService } from '../../packages/server-core/src/model-usage-query.js';
 import { registerModelUsageRoutes } from '../../packages/server-core/src/model-usage-routes.js';
-import { CORE_MYSQL_SCHEMA_V46 } from '../../packages/server-core/src/mysql-schema.js';
+import { CORE_MYSQL_SCHEMA } from '../../packages/server-core/src/mysql-schema.js';
 import { SESSION_COOKIE_NAME } from '../../packages/server-core/src/auth.js';
 import {
   MODEL_USAGE_RETENTION_MS,
@@ -44,7 +44,7 @@ test('Personal usage retention removes a multi-batch backlog without deleting re
   try {
     const connection = await pool.getConnection();
     try {
-      await connection.query(CORE_MYSQL_SCHEMA_V46.model_usage_records!);
+      await connection.query(CORE_MYSQL_SCHEMA.model_usage_records!);
     } finally {
       connection.release();
     }
@@ -201,7 +201,7 @@ test('Personal usage baseline preserves boundary totals and covers metadata and 
   try {
     const connection = await pool.getConnection();
     try {
-      await connection.query(CORE_MYSQL_SCHEMA_V46.model_usage_records!);
+      await connection.query(CORE_MYSQL_SCHEMA.model_usage_records!);
     } finally {
       connection.release();
     }
@@ -376,7 +376,7 @@ test('Personal usage separates model configurations while preserving native Runn
     try {
       await connection.query('CREATE TABLE users (id bigint unsigned PRIMARY KEY)');
       await connection.query('INSERT INTO users VALUES (1),(2)');
-      await connection.query(CORE_MYSQL_SCHEMA_V46.model_usage_records!);
+      await connection.query(CORE_MYSQL_SCHEMA.model_usage_records!);
     } finally {
       connection.release();
     }
@@ -590,7 +590,7 @@ test('Personal usage carries SDK facts through durable delivery, MySQL revisions
     try {
       await connection.query('CREATE TABLE users (id bigint unsigned PRIMARY KEY)');
       await connection.query('INSERT INTO users VALUES (1),(2)');
-      await connection.query(CORE_MYSQL_SCHEMA_V46.model_usage_records!);
+      await connection.query(CORE_MYSQL_SCHEMA.model_usage_records!);
     } finally {
       connection.release();
     }

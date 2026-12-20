@@ -1,11 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import { it, vi, expect } from 'vitest';
-import { NODE_SCHEMA_MIGRATION_V32 } from '../../src/migrations/v032.js';
+import { NODE_SCHEMA_V32 } from '../../src/migrations/v032.js';
 import { WorkSignals } from '../../src/service/work-signals.js';
 
 it('isolates sessions, persists early settlement and retries only the opaque ID on reconnect', async () => {
   const db = new DatabaseSync(':memory:');
-  db.exec(NODE_SCHEMA_MIGRATION_V32.sql);
+  db.exec(NODE_SCHEMA_V32);
   const send = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(true);
   const signals = new WorkSignals(() => db, send);
   const target = { workspaceId: 'w', sessionId: 's', clientMessageId: 'm' };
@@ -26,7 +26,7 @@ it('isolates sessions, persists early settlement and retries only the opaque ID 
 
 it('keeps unrelated results deliverable after a failed approval registration and rejects edited intent', async () => {
   const db = new DatabaseSync(':memory:');
-  db.exec(NODE_SCHEMA_MIGRATION_V32.sql);
+  db.exec(NODE_SCHEMA_V32);
   const send = vi
     .fn()
     .mockRejectedValueOnce(new Error('unavailable'))
@@ -80,7 +80,7 @@ it('keeps unrelated results deliverable after a failed approval registration and
 
 it('delivers a settlement arriving during an empty flush without waiting for the retry timer', async () => {
   const db = new DatabaseSync(':memory:');
-  db.exec(NODE_SCHEMA_MIGRATION_V32.sql);
+  db.exec(NODE_SCHEMA_V32);
   const send = vi.fn().mockResolvedValue(true);
   const signals = new WorkSignals(() => db, send);
   try {
@@ -98,7 +98,7 @@ it('delivers a settlement arriving during an empty flush without waiting for the
 
 it('does not skip an older input settling while a newer signal is in flight', async () => {
   const db = new DatabaseSync(':memory:');
-  db.exec(NODE_SCHEMA_MIGRATION_V32.sql);
+  db.exec(NODE_SCHEMA_V32);
   const send = vi.fn().mockResolvedValue(true);
   const signals = new WorkSignals(() => db, send);
   try {

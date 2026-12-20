@@ -70,7 +70,7 @@ async function openWorkspace(
     sessionCollaboration = false,
     filesAvailable = false,
     theme = 'daylight',
-    nodeVersion = '0.16.25',
+    nodeVersion = '0.17.0',
     latestReply = latest,
     linkedText
   }: {
@@ -275,7 +275,7 @@ for (const mobile of [false, true]) {
       twoSessions: true,
       sessionAside: true,
       sessionCollaboration: true,
-      nodeVersion: '0.16.28',
+      nodeVersion: '0.17.0',
       theme: 'dark',
       filesAvailable: !mobile
     });

@@ -4,24 +4,18 @@ import {
   isNodeVersionInFeatureRange,
   supportsNodeFeature
 } from '@myagentroam/web-core/node-features';
-import {
-  FEATURE_DEMO,
-  SESSION_HISTORY_SEARCH
-} from '../../packages/web-core/src/util/node-features.js';
+import { FEATURE_DEMO } from '../../packages/web-core/src/util/node-features.js';
 
 describe('Web Node feature version gates', () => {
-  it('registers the reserved example and separately versioned Workbench features', () => {
-    expect(NODE_FEATURES).toMatchObject({
-      [FEATURE_DEMO]: { introducedIn: '0.9.119' },
-      [SESSION_HISTORY_SEARCH]: { introducedIn: '0.16.25' }
-    });
+  it('keeps the example separate from baseline searches', () => {
+    expect(NODE_FEATURES[FEATURE_DEMO]).toEqual({ introducedIn: '0.9.119' });
     expect(supportsNodeFeature('0.9.118', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.119', FEATURE_DEMO)).toBe(true);
     expect(supportsNodeFeature('0.9.120', FEATURE_DEMO)).toBe(true);
     expect(supportsNodeFeature('unknown', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.119-beta.1', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.120', 'future.feature')).toBe(false);
-    expect(supportsNodeFeature('0.16.0', SESSION_HISTORY_SEARCH)).toBe(false);
+    expect(supportsNodeFeature('0.17.0', 'sessionHistorySearch')).toBe(false);
   });
 
   it('Permanent features activate at and after their declared introduction version', () => {

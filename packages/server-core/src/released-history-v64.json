@@ -1,0 +1,97 @@
+[
+  {
+    "version": 46,
+    "name": "core_schema_v46",
+    "checksum": "9d893febaa604ecb14824770db07224d8083320c057fdf31fd85a115f577cdfc"
+  },
+  {
+    "version": 47,
+    "name": "node_idle_upgrade",
+    "checksum": "f79d8b2f2e21c46bc9b74fa5a05da093e68b4a306c72d88703b078589d9a474e"
+  },
+  {
+    "version": 48,
+    "name": "model_context_gc_automatic",
+    "checksum": "d07be0ed2515fd670682e1a3e0cb091f64fa1b258516ca07937d5381fd372322"
+  },
+  {
+    "version": 49,
+    "name": "automation_webhook_secrets",
+    "checksum": "be3f2e494807c120100af1d6f807a5cbba9db5d8eca97646bac1df2a70ee7faa"
+  },
+  {
+    "version": 50,
+    "name": "intelligent_ui_preference",
+    "checksum": "42f66b1e3cb3afd57572c075afe3db40613af88eec5fffc1be7e665a9a85b559"
+  },
+  {
+    "version": 51,
+    "name": "workspace_automations",
+    "checksum": "38f74c3b07b4590ef8b98854d2c0852b40c6bb9f14d9628f6487f94f56579a26"
+  },
+  {
+    "version": 52,
+    "name": "connector_instances_overrides_v1",
+    "checksum": "f1083c06add7576b2c33eb4f57042533ac83c4851f82bd242c71b755944a83bb"
+  },
+  {
+    "version": 53,
+    "name": "user_api_keys_and_connector_uploads",
+    "checksum": "f6434ffd9413f627bc45e55e0919b27886648016db5b48dc1353aa681fa2aa45"
+  },
+  {
+    "version": 54,
+    "name": "template_connector_associations",
+    "checksum": "e397849e548ade96a4bdc297848e1bb7b172cdd7757cbc555823d07a848fe9df"
+  },
+  {
+    "version": 55,
+    "name": "conversation_personal_instructions",
+    "checksum": "370086b5c0202ef4f0226ca0a1bed4f99c17d34010d6aa36f8c63434234d3ed5"
+  },
+  {
+    "version": 56,
+    "name": "conversation_directory",
+    "checksum": "a57af2c0856abf82355339735d1fd24bdfa4f999032f6cd290b78f7266318df0"
+  },
+  {
+    "version": 57,
+    "name": "conversation_memory",
+    "checksum": "df5b119806140d4642964bdb747000be58e14b2edabd1acc20dfb43381a1b40b"
+  },
+  {
+    "version": 58,
+    "name": "personal_memory_enabled",
+    "checksum": "d23652e65b9461f6f85099cee50a38201e2ad8ef1e9557f9e707f4b40522228c"
+  },
+  {
+    "version": 59,
+    "name": "personal_agent_binding",
+    "checksum": "835c99f9167397bdb4e78d7c4ca48b75733c7ca54df315b632561f7e26776447"
+  },
+  {
+    "version": 60,
+    "name": "work_subscriptions",
+    "checksum": "8124ae65fefa53829f10fd8dd0907d201616e599096d8e810970d857c55fe0f3"
+  },
+  {
+    "version": 61,
+    "name": "personal_agent_auto_handle_preference",
+    "checksum": "8acbc42c6bb9cb9ae9b8d266b96d039f41b098255e4993ab204239dd5d89f963"
+  },
+  {
+    "version": 62,
+    "name": "system_status_history",
+    "checksum": "0e44aee5e2699c414f0186467749152fff835ec5a24076d65c1b9fb08c631aed"
+  },
+  {
+    "version": 63,
+    "name": "system_status_server_calendar",
+    "checksum": "9944db26a1afb728f9bca4925152f2ae41a7f96c17e54d6cb41aa457e8aac1b1"
+  },
+  {
+    "version": 64,
+    "name": "rename_speech_tools_to_media_tools",
+    "checksum": "279195c405de5b33c0aadef60e96cfeb78784a6b11404c0d5ffdfd13b8c22a7f"
+  }
+]

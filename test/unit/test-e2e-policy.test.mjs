@@ -268,10 +268,10 @@ test('listing pure integration tests does not require database credentials or ge
         'tsx',
         'scripts/test-e2e.mjs',
         '--integration',
-        'test/e2e/model-settings-migration.spec.ts',
+        'test/e2e/server-database-identity.spec.ts',
         '--list',
         '--grep',
-        'model GC settings fold with_thought into Automatic without changing other settings$'
+        'Core installation seeds both mail locales once and preserves them on retry$'
       ],
       { cwd: root, env, encoding: 'utf8', timeout: 30_000 }
     );

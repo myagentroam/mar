@@ -299,7 +299,7 @@ function registration(
   };
 }
 
-test('Core v46 initializes web-push storage idempotently and isolates MySQL client bindings', async () => {
+test('Core baseline initializes web-push storage idempotently and isolates MySQL client bindings', async () => {
   const runId = process.env['MAR_TEST_RUN_ID'];
   if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
 
@@ -310,20 +310,6 @@ test('Core v46 initializes web-push storage idempotently and isolates MySQL clie
     const firstInitialization = await openMysqlDatabase({ url: database.databaseUrl });
     await firstInitialization.end();
     pool = await openMysqlDatabase({ url: database.databaseUrl });
-
-    const webPushMigration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 46);
-    if (!webPushMigration) throw new Error('CORE_MYSQL_V46_MIGRATION_MISSING');
-    const [migrationRows] = await pool.execute<RowDataPacket[]>(
-      "SELECT version,name,checksum,status FROM schema_migrations WHERE namespace='core' AND version=46"
-    );
-    expect(migrationRows).toEqual([
-      {
-        version: 46,
-        name: 'core_schema_v46',
-        checksum: webPushMigration.checksum,
-        status: 'COMPLETED'
-      }
-    ]);
 
     const latestCoreMigration = CORE_MYSQL_MIGRATIONS.at(-1);
     if (!latestCoreMigration) throw new Error('CORE_MYSQL_MIGRATION_CATALOG_EMPTY');

@@ -14,7 +14,7 @@ import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.j
 import nodePackage from '../../mar-node/package.json' with { type: 'json' };
 import {
   CORE_MYSQL_MIGRATIONS,
-  CORE_MYSQL_SCHEMA_V46
+  CORE_MYSQL_SCHEMA
 } from '../../packages/server-core/src/mysql-schema.js';
 import {
   createPlaywrightTestDatabase,
@@ -36,8 +36,8 @@ test('Scheduled task MySQL migrations preserve existing rows on retry', async ()
   let connection: Awaited<ReturnType<typeof pool.getConnection>> | undefined;
   try {
     connection = await pool.getConnection();
-    await connection.execute(CORE_MYSQL_SCHEMA_V46.workbench_notifications!);
-    await connection.execute(CORE_MYSQL_SCHEMA_V46.scheduled_task_index!);
+    await connection.execute(CORE_MYSQL_SCHEMA.workbench_notifications!);
+    await connection.execute(CORE_MYSQL_SCHEMA.scheduled_task_index!);
     await connection.execute(`INSERT INTO workbench_notifications
       (id,user_id,source_id,source_key,kind,title,message,node_id,workspace_id,session_id,
        session_title,run_id,created_at,expires_at)
@@ -54,9 +54,9 @@ test('Scheduled task MySQL migrations preserve existing rows on retry', async ()
               'workspace','Task','',1,2,'SCHEDULED_TASK','task',
               JSON_OBJECT('kind','occurrence','occurrenceId','occurrence'))`);
 
-    const webhooks = CORE_MYSQL_MIGRATIONS.find((migration) => migration.version === 49)!;
-    await webhooks.up(connection);
-    await webhooks.up(connection);
+    const baseline = CORE_MYSQL_MIGRATIONS[0];
+    await baseline.up(connection);
+    await baseline.up(connection);
     const [rows] = await connection.execute<RowDataPacket[]>(`SELECT id,target_type,session_id,
       task_id,task_reference,message FROM workbench_notifications ORDER BY id`);
     expect(rows).toEqual([

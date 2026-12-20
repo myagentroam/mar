@@ -44,25 +44,21 @@ import {
 
 const HISTORICAL_INITIAL_PASSWORD = 'mar102030';
 
-test('Intelligent UI defaults on after a MySQL upgrade and persists per account', async () => {
+test('Intelligent UI defaults to enabled on MySQL installation and persists per account', async () => {
   const runId = process.env['MAR_TEST_RUN_ID'];
   if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
   const target = resolvePlaywrightTestDatabase(`${runId}-intelligent-ui`);
   await createPlaywrightTestDatabase(target);
   const pool = createMysqlPool({ url: target.databaseUrl });
   try {
-    // Preserve the pre-feature users table without running unrelated historical migrations.
-    const users = CORE_MYSQL_SCHEMA['users']!.replace(/^.*`intelligent_ui_enabled`.*\n/mu, '');
-    await pool.execute(users);
+    await pool.execute(CORE_MYSQL_SCHEMA.users!);
     await pool.execute(
       `INSERT INTO users
        (id,username,password_hash,must_change_password,enabled,is_fixed_admin,created_at,updated_at)
        VALUES (1,'existing-user','test',FALSE,TRUE,FALSE,1,1),
               (2,'another-user','test',FALSE,TRUE,FALSE,1,1)`
     );
-    const migration = CORE_MYSQL_MIGRATIONS.find(
-      ({ name }) => name === 'intelligent_ui_preference'
-    )!;
+    const migration = CORE_MYSQL_MIGRATIONS[0];
     const connection = await pool.getConnection();
     try {
       await migration.up(connection);
@@ -104,8 +100,8 @@ test('Internal marctl preserves baseline admin credentials and rejects external 
     try {
       await runServerMysqlMigrations(migrationPool, {
         edition: 'enterprise',
-        core: CORE_MYSQL_MIGRATIONS.filter(({ version }) => version <= 46),
-        enterprise: ENTERPRISE_MYSQL_MIGRATIONS.filter(({ version }) => version <= 9),
+        core: CORE_MYSQL_MIGRATIONS,
+        enterprise: ENTERPRISE_MYSQL_MIGRATIONS,
         validate: async () => {}
       });
     } finally {

@@ -4,20 +4,6 @@ import type { MysqlMigration } from './mysql-migration-contracts.js';
 
 export type MysqlSchema = Readonly<Record<string, string>>;
 
-/** Preserve released DDL while projecting the current physical-key-free schema. */
-export function mysqlSchemaWithoutForeignKeys(schema: MysqlSchema): MysqlSchema {
-  return Object.fromEntries(
-    Object.entries(schema).map(([table, sql]) => [
-      table,
-      sql
-        .split('\n')
-        .filter((line) => !/^\s*CONSTRAINT `[^`]+` FOREIGN KEY\b/u.test(line))
-        .join('\n')
-        .replace(/,\n\) ENGINE/u, '\n) ENGINE')
-    ])
-  );
-}
-
 /** Logical links are independent of installation DDL. */
 export async function validateMysqlReferences(
   connection: DatabaseIdentityReader,
@@ -113,6 +99,7 @@ export function createMysqlBaselineMigration(
   return {
     version,
     name,
+    installationTables: Object.keys(schema),
     checksum: createHash('sha256').update(JSON.stringify(schema)).digest('hex'),
     ...(minimumCoreVersion === undefined ? {} : { minimumCoreVersion }),
     up: async (connection) => {
