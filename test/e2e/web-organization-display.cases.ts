@@ -287,7 +287,10 @@ test('Workspace registration uses the searchable organization selector for the N
   await expect(dropdown.locator('.mar-ui-cascader__empty')).toBeVisible();
   await expect(suggestions).toHaveCount(0);
   await selector.fill('Research');
-  const research = suggestions.filter({ hasText: /^Root \/ Platform \/ Research$/u });
+  const research = dropdown.getByRole('button', {
+    name: 'Root / Platform / Research',
+    exact: true
+  });
   await expect(research).toBeInViewport();
   await page.keyboard.press('ArrowDown');
   await expect(research).toBeFocused();

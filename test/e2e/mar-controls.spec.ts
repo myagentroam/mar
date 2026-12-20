@@ -869,7 +869,11 @@ test('Organization cascader highlights the entire row and shows the confirmed pa
       range.selectNodeContents(element.firstChild!);
       return range.getBoundingClientRect().left;
     });
-  expect(await textStart(release)).toBeCloseTo(await textStart(operations), 0);
+  const selectOperations = popup
+    .getByRole('button', { name: 'Operations', exact: true })
+    .and(page.locator('[aria-pressed]'));
+  await expect(selectOperations).toHaveText('Operations');
+  expect(await textStart(release)).toBeCloseTo(await textStart(selectOperations), 0);
   await release.click();
   await expect(owner).toHaveValue('Platform / Release');
   await expect(page.getByLabel('Owner value')).toHaveText('2');
@@ -903,6 +907,8 @@ for (const theme of ['light', 'dark']) {
     await owner.click();
     const parent = popup.getByRole('button', { name: 'Platform', expanded: true });
     const leaf = popup.getByRole('button', { name: 'Release', pressed: true });
+    await expect(leaf.locator('svg')).toBeVisible();
+    await popup.screenshot({ path: test.info().outputPath('selected-leaf.png') });
     const fill = await leaf.locator('..').evaluate((row) => getComputedStyle(row).backgroundColor);
     expect(fill).not.toBe('rgba(0, 0, 0, 0)');
     for (const option of [parent, leaf]) {
@@ -912,10 +918,63 @@ for (const theme of ['light', 'dark']) {
     await owner.fill('Release');
     const match = popup.getByRole('button', { name: 'Platform / Release', pressed: true });
     await match.hover();
+    await expect(match.locator('svg')).toBeVisible();
     await expect(match).toHaveCSS('background-color', fill);
     await expect(page.getByLabel('Owner value')).toHaveText('2');
+    await owner.fill('');
+    await popup
+      .getByRole('button', { name: 'Platform', exact: true })
+      .and(page.locator('[aria-pressed=false]'))
+      .click();
+    await owner.click();
+    await expect(
+      popup.getByRole('button', { name: 'Platform', pressed: true }).locator('svg')
+    ).toBeVisible();
+    await popup.screenshot({ path: test.info().outputPath('selected-parent.png') });
+    await expect(page.getByLabel('Owner value')).toHaveText('1');
   });
 }
+
+test('Cascader arrow navigation starts from the focused expansion row', async ({ page }) => {
+  await page.goto(`${fixture.url}mar-controls.html`);
+  const owner = page.getByRole('combobox', { name: 'Owner' });
+  await owner.press('ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  const popup = page.getByRole('dialog', { name: 'Select' });
+  const leaf = popup.getByRole('button', { name: 'Release', exact: true });
+  await expect(leaf).toBeFocused();
+  await leaf.press('ArrowDown');
+  await expect(popup.getByText('Operations', { exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(popup.getByRole('button', { name: 'Operations', expanded: false })).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(leaf).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(owner).toBeFocused();
+  await expect(page.getByLabel('Owner value')).toBeEmpty();
+});
+
+test('Cascader keeps label wrapping stable when a check appears', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goto(`${fixture.url}mar-controls.html`);
+  const owner = page.getByRole('combobox', { name: 'Owner' });
+  const popup = page.getByRole('dialog', { name: 'Select' });
+  const leaf = popup.locator('.mar-ui-cascader__column').nth(1).getByRole('button').first();
+  const measure = () =>
+    leaf.evaluate((button) => {
+      button.firstChild!.textContent = 'Engineering';
+      return button.offsetHeight;
+    });
+  await owner.press('ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  await expect(leaf).toBeFocused();
+  const before = await measure();
+  await leaf.press('Enter');
+  await expect(owner).toBeFocused();
+  await owner.click();
+  await expect(leaf).toHaveAttribute('aria-pressed', 'true');
+  expect(await measure()).toBe(before);
+});
 
 test('Cascader wraps a long branch without squeezing its parent on a narrow screen', async ({
   page
@@ -926,7 +985,7 @@ test('Cascader wraps a long branch without squeezing its parent on a narrow scre
   const popup = page.getByRole('dialog', { name: 'Select' });
   await popup.getByRole('button', { name: 'Platform', expanded: false }).click();
   const parent = popup.getByRole('button', { name: 'Platform', expanded: true });
-  const branch = popup.getByRole('button', { name: 'Operations', expanded: false });
+  const branch = popup.getByText('Operations', { exact: true });
   await expect(branch).toHaveCSS('height', '38px');
   await branch.evaluate((button) => {
     button.firstChild!.textContent = 'EngineeringOperations'.repeat(4);
@@ -1493,7 +1552,7 @@ for (const [width, theme, font, control] of [
     const column = popup.locator('.mar-ui-cascader__column');
     const initialHeight = (await result.boundingBox())!.height;
     await result.evaluate((button) => {
-      button.textContent = 'Platform / ' + 'EngineeringOperations'.repeat(14);
+      button.firstChild!.textContent = 'Platform / ' + 'EngineeringOperations'.repeat(14);
     });
     await expect(column).toBeVisible();
     expect(await column.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
@@ -1525,17 +1584,18 @@ for (const width of [390, 1280]) {
     await page.keyboard.press('Escape');
     const owner = page.getByRole('combobox', { name: 'Owner' });
     await owner.click();
-    const choose = page.locator('.mar-ui-cascader__choose').first();
+    const choose = page.getByText('Platform', { exact: true });
     const expand = page.getByRole('button', { name: 'Platform', expanded: false });
     const box = (await choose.boundingBox())!;
     const adjacent = (await expand.boundingBox())!;
     expect(box.width).toBeGreaterThanOrEqual(24);
+    expect(adjacent.width).toBeGreaterThanOrEqual(24);
     expect(box.height).toBeCloseTo(adjacent.height, 0);
     expect(box.x + box.width).toBeLessThanOrEqual(adjacent.x);
     await choose.click({ position: { x: box.width / 2, y: 3 } });
     await expect(page.getByLabel('Owner value')).toHaveText('1');
     await owner.click();
-    await page.locator('.mar-ui-cascader__option').first().click();
+    await page.getByRole('button', { name: 'Platform', expanded: true }).click();
     await expect(page.getByRole('button', { name: 'Release', exact: true })).toBeVisible();
     await expect(page.getByLabel('Owner value')).toHaveText('1');
   });

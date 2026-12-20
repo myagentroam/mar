@@ -17,7 +17,6 @@ import { useMarFormControl } from '../form/form-context.js';
 import '../form/field-frame.css';
 import { usePopup } from '../popup/use-popup.js';
 import '../popup/surface.css';
-import '../form/choice.css';
 
 type Option = {
   readonly value: Value;
@@ -146,7 +145,9 @@ async function keydown(event: KeyboardEvent) {
     const buttons = Array.from(
       scope?.querySelectorAll<HTMLButtonElement>('button[data-option]:not(:disabled)') ?? []
     );
-    const index = buttons.indexOf(from as HTMLButtonElement);
+    // The label and its expansion arrow share one stop for vertical navigation.
+    const current = from.closest('.mar-ui-cascader__row')?.querySelector('[data-option]') ?? from;
+    const index = buttons.findIndex((button) => button === current);
     const target =
       event.key === 'ArrowDown'
         ? (index + 1) % buttons.length
@@ -248,6 +249,7 @@ function onFocusOut(event: FocusEvent) {
             @click="select(entry.option.value)"
           >
             {{ entry.label }}
+            <MarIcon name="check" />
           </button>
         </div>
         <p v-else-if="query || !options.length" class="mar-ui-cascader__empty">
@@ -262,25 +264,31 @@ function onFocusOut(event: FocusEvent) {
               :data-current="path[index] === option.value"
             >
               <button
-                v-if="props.props?.checkStrictly && option.children?.length"
-                type="button"
-                class="mar-ui-cascader__choose mar-ui-choice"
-                :disabled="option.disabled"
-                :aria-label="option.label"
-                :aria-pressed="modelValue === option.value"
-                @click="select(option.value)"
-              />
-              <button
+                v-if="props.props?.checkStrictly || !option.children?.length"
                 data-option
                 type="button"
                 class="mar-ui-cascader__option"
-                :aria-pressed="option.children?.length ? undefined : modelValue === option.value"
-                :aria-expanded="option.children?.length ? path[index] === option.value : undefined"
                 :disabled="option.disabled"
+                :aria-pressed="modelValue === option.value"
                 @keydown.right="option.children?.length && expand(option, index, true)"
-                @click="option.children?.length ? expand(option, index) : select(option.value)"
+                @click="select(option.value)"
               >
-                {{ option.label }}<MarIcon v-if="option.children?.length" name="chevron-right" />
+                {{ option.label }}
+                <MarIcon name="check" />
+              </button>
+              <button
+                v-if="option.children?.length"
+                :data-option="props.props?.checkStrictly ? undefined : ''"
+                type="button"
+                class="mar-ui-cascader__option mar-ui-cascader__expand"
+                :aria-label="option.label"
+                :aria-expanded="path[index] === option.value"
+                :disabled="option.disabled"
+                @keydown.right="expand(option, index, true)"
+                @click="expand(option, index)"
+              >
+                <template v-if="!props.props?.checkStrictly">{{ option.label }}</template>
+                <MarIcon name="chevron-right" />
               </button>
             </div>
           </div>
@@ -339,9 +347,13 @@ input:disabled {
   display: flex;
   overflow: auto;
 }
-.mar-ui-cascader__column,
-.mar-ui-cascader__empty {
+.mar-ui-cascader__columns > .mar-ui-cascader__column {
   min-inline-size: calc(clamp(8rem, 35vw, 10rem) + 2 * var(--mar-ui-menu-inset));
+}
+/* Reserve the same mark space for search results and the empty state. */
+.mar-ui-popup__content > .mar-ui-cascader__column,
+.mar-ui-cascader__empty {
+  min-inline-size: calc(10rem + 2 * var(--mar-ui-menu-inset));
 }
 .mar-ui-cascader__column {
   display: grid;
@@ -357,19 +369,17 @@ input:disabled {
   display: flex;
   align-items: stretch;
 }
-/* Keep leaf and parent labels aligned without indenting leaf-only columns. */
-.mar-ui-cascader__column:has(.mar-ui-cascader__choose) {
-  --choice-column: var(--mar-ui-menu-row-height);
+/* Give the branch arrow its own target only when the label can also be selected. */
+.mar-ui-cascader__option:has(+ .mar-ui-cascader__expand) {
+  padding-inline-end: 0;
 }
-/* Nested choices need room for both the touch target and the trailing arrow. */
-.mar-ui-cascader__column + .mar-ui-cascader__column:has(.mar-ui-cascader__choose) {
-  min-inline-size: calc(clamp(9rem, 35vw, 10rem) + 2 * var(--mar-ui-menu-inset));
+.mar-ui-cascader__option + .mar-ui-cascader__expand {
+  flex: 0 0 var(--mar-ui-menu-row-height);
+  padding: 0;
+  justify-content: center;
 }
-.mar-ui-cascader__choose + .mar-ui-cascader__option {
-  padding-inline-start: 0;
-}
-.mar-ui-cascader__row > .mar-ui-cascader__option:only-child {
-  padding-inline-start: var(--choice-column, var(--mar-ui-menu-row-padding));
+.mar-ui-cascader__option[aria-pressed='false'] :deep(.mar-icon) {
+  visibility: hidden;
 }
 .mar-ui-cascader__option {
   min-block-size: var(--mar-ui-menu-row-height);
@@ -388,6 +398,10 @@ input:disabled {
   cursor: pointer;
 }
 .mar-ui-cascader__option :deep(.mar-icon) {
+  flex: none;
+  font-size: var(--mar-ui-menu-icon-size);
+}
+.mar-ui-cascader__option[aria-expanded] :deep(.mar-icon) {
   font-size: var(--mar-ui-menu-chevron-size);
 }
 @media (hover: hover) {
@@ -400,46 +414,12 @@ input:disabled {
 .mar-ui-cascader__row:is([data-current='true'], :has(> [aria-pressed='true'])) {
   background: var(--mar-ui-fill-selection);
 }
-.mar-ui-cascader__option:focus-visible,
-.mar-ui-cascader__choose:focus-visible {
+.mar-ui-cascader__option:focus-visible {
   outline-offset: -2px;
 }
-.mar-ui-cascader__option:disabled,
-.mar-ui-cascader__choose:disabled {
+.mar-ui-cascader__option:disabled {
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
-}
-.mar-ui-cascader__choose {
-  display: grid;
-  place-items: center;
-  flex: 0 0 var(--choice-column);
-  padding: 0;
-  border: 0;
-  border-radius: var(--mar-ui-menu-row-radius);
-  background: transparent;
-}
-.mar-ui-cascader__choose:enabled {
-  cursor: pointer;
-}
-.mar-ui-cascader__choose::before {
-  content: '';
-  box-sizing: border-box;
-  inline-size: var(--mar-ui-choice-size);
-  block-size: var(--mar-ui-choice-size);
-  padding: 3px;
-  border: 1px solid var(--mar-ui-choice-edge);
-  border-radius: 50%;
-  background-clip: content-box;
-}
-.mar-ui-cascader__choose[aria-pressed='true']::before {
-  border-color: var(--mar-ui-control-primary-bg);
-  background-color: var(--mar-ui-control-primary-bg);
-}
-.mar-ui-cascader__choose:disabled::before {
-  border-color: var(--mar-ui-border-subtle);
-}
-.mar-ui-cascader__choose:disabled[aria-pressed='true']::before {
-  background-color: var(--mar-ui-text-disabled);
 }
 .mar-ui-cascader__empty {
   display: grid;
@@ -455,10 +435,6 @@ input:disabled {
 @media (forced-colors: active) {
   .mar-ui-cascader__option[aria-pressed='true'] {
     text-decoration: underline;
-  }
-  .mar-ui-cascader__choose[aria-pressed='true']::before {
-    border: 4px double ButtonText;
-    padding: 0;
   }
   .mar-ui-cascader__option[aria-expanded='true'] :deep(.mar-icon) {
     transform: rotate(90deg);

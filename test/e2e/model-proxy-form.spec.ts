@@ -374,10 +374,12 @@ test('network proxy management previews impact and requires confirmation', async
   }));
   let deleted = false;
   let attempts = 0;
+  const draftUrl = 'socks5://demo.example.test:1080';
+  const testInputs: unknown[] = [];
   await page.route('**/api/network-proxies**', async (route) => {
     const request = route.request();
     if (request.url().endsWith('/network-proxies/test')) {
-      expect(request.postDataJSON()).toEqual({ id: rows[0]!.id });
+      testInputs.push(request.postDataJSON());
       return route.fulfill({ json: { durationMs: 42 } });
     }
     if (request.method() === 'DELETE') {
@@ -419,12 +421,13 @@ test('network proxy management previews impact and requires confirmation', async
   expect(refreshBox!.x).toBeCloseTo(filterBox!.x, 0);
   expect(refreshBox!.y).toBeGreaterThan(filterBox!.y + filterBox!.height);
   expect(createBox!.x - refreshBox!.x - refreshBox!.width).toBeCloseTo(8, 0);
-  await expect(page.getByRole('button', { name: '从服务器测试', exact: true })).toHaveCount(3);
+  const tests = page.getByRole('button', { name: '测试', exact: true });
+  await expect(tests).toHaveCount(3);
+  await expect(tests.locator('svg')).toHaveCount(0);
   await shot('list');
-  await page.getByRole('button', { name: '从服务器测试', exact: true }).first().click();
-  await expect(
-    page.getByText('服务器连接成功，耗时 42 毫秒。执行节点的连通性未测试。', { exact: true })
-  ).toBeVisible();
+  await tests.first().click();
+  await expect(page.getByText('服务器连接成功，耗时 42 毫秒。', { exact: true })).toBeVisible();
+  expect(testInputs).toEqual([{ id: rows[0]!.id }]);
   await keyword.fill('法兰克福');
   await status.click();
   await expect(page.getByRole('option')).toHaveCount(2);
@@ -444,8 +447,14 @@ test('network proxy management previews impact and requires confirmation', async
   await page.getByText('新增代理', { exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('名称', { exact: true }).fill('团队共享出口');
-  await dialog.locator('input[type=password]').fill('socks5://demo.example.test:1080');
+  await dialog.locator('input[type=password]').fill(draftUrl);
+  const testDraft = dialog.getByRole('button', { name: '测试', exact: true });
+  await expect(testDraft).toBeVisible();
+  await expect(testDraft.locator('svg')).toHaveCount(0);
   await shot('create');
+  await testDraft.click();
+  await expect(page.getByText('服务器连接成功，耗时 42 毫秒。', { exact: true })).toBeVisible();
+  expect(testInputs).toEqual([{ id: rows[0]!.id }, { socks5Url: draftUrl }]);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('columnheader', { name: '引用配置' })).toHaveCount(0);

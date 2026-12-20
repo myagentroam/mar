@@ -471,7 +471,6 @@ onBeforeUnmount(() => {
             <slot name="resource-actions" :proxy="row" />
             <MarButton
               link
-              :icon="marIcon('connection')"
               :loading="testingId === row.id"
               :disabled="testingId !== undefined || busy"
               @click="testExisting(row)"
@@ -644,13 +643,9 @@ onBeforeUnmount(() => {
         <MarButton :disabled="busy" @click="closeDialog">{{
           translate('common.cancel')
         }}</MarButton>
-        <MarButton
-          :icon="marIcon('connection')"
-          :loading="testingDraft"
-          :disabled="busy || !writable"
-          @click="testDraft"
-          >{{ translate('networkProxyManagement.test') }}</MarButton
-        >
+        <MarButton :loading="testingDraft" :disabled="busy || !writable" @click="testDraft">{{
+          translate('networkProxyManagement.test')
+        }}</MarButton>
         <MarButton type="primary" :loading="saving" :disabled="!writable || busy" @click="save">{{
           translate('common.save')
         }}</MarButton>

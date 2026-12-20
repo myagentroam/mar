@@ -44,8 +44,8 @@ export const networkProxyManagementEnUS = {
   socks5UrlRequired: 'Enter the SOCKS5 URL',
   socks5UrlInvalid: 'Enter a valid SOCKS5 URL',
   status: 'Status',
-  test: 'Test from server',
-  testSucceeded: 'Server connected in {durationMs} ms. The execution node was not tested.',
+  test: 'Test',
+  testSucceeded: 'Server connected in {durationMs} ms.',
   updated: 'Proxy updated',
   updatedAt: 'Updated',
   urlHint:
