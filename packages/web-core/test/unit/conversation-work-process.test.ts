@@ -1,5 +1,6 @@
 import {
   indexConversationRows,
+  measuredReplyPrefix,
   conversationRowWindow
 } from '../../src/util/conversation-render-window.js';
 import { serializeComposerTag } from '@myagentroam/protocol';
@@ -588,6 +589,32 @@ describe('Conversation render window', () => {
       marginBlockEnd: 499 * 76 + 'px'
     });
   });
+  it('never defers unmeasured rows or counts them towards the visible tail', () => {
+    const rows = indexConversationRows(blocks.slice(0, 6), () => false);
+    const heights = new Map([0, 2, 3, 5].map((i) => [rows.rows[i]!.key, 200] as const));
+    expect(measuredReplyPrefix(rows, heights, 0)).toBeUndefined();
+    expect(measuredReplyPrefix(rows, heights, 301)).toBeUndefined();
+    const prefix = measuredReplyPrefix(rows, heights, 200)!;
+    const result = conversationRowWindow(rows, prefix.first, 5, prefix.keep);
+    expect(result.blocks.map((row) => row.block)).toEqual([blocks[1], ...blocks.slice(3, 6)]);
+    expect(result.blocks.map((row) => row.style.marginBlockStart)).toEqual([
+      '200px',
+      '200px',
+      undefined,
+      undefined
+    ]);
+  });
+
+  it('tracks partially mounted replies by key when the restored snapshot grows', () => {
+    const full = indexConversationRows(blocks.slice(0, 16), () => false);
+    const tail = indexConversationRows(blocks.slice(8, 16), () => false);
+    const heights = new Map(full.rows.map((row) => [row.key, 200] as const));
+    const start = measuredReplyPrefix(tail, heights, 300)!.first;
+    expect(start).toBe(5);
+    expect(measuredReplyPrefix(full, heights, 300, tail.rows[start]!.key)?.first).toBe(13);
+    expect(measuredReplyPrefix(full, heights, 300, tail.rows[1]!.key)?.first).toBe(9);
+  });
+
   it('absorbs measurement error only in bounded, unmeasured prefix rows', () => {
     const index = indexConversationRows(blocks, () => false);
     const heights = new Map([[index.rows[1]!.key, 120]]);

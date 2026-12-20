@@ -1,0 +1,127 @@
+import { expect, test } from '@playwright/test';
+import { startCustomThemeFixture } from './support/custom-theme-vite.js';
+
+// @test-covers packages/web-core/src/service/conversation-render-window-service.ts
+let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
+test.beforeAll(async () => {
+  fixture = await startCustomThemeFixture('test/e2e/support/conversation-style.html');
+});
+test.afterAll(async () => fixture?.close());
+
+for (const dimension of ['width', 'height'] as const) {
+  test(`A pane growing in ${dimension} during a cached switch keeps the visible tail filled`, async ({
+    page
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.setViewportSize({ width: 1280, height: 1100 });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&direct-switch&dense-cache`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.locator('[data-entry-key="previous-session:reply-15"]')).toBeInViewport();
+    const result = await region.evaluate(async (el, dimension) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const pane = el.closest<HTMLElement>('.scroll-fixture')!;
+      const change = () =>
+        document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+      await document.fonts.ready;
+      pane.style[dimension] = '160px';
+      await frame();
+      await frame();
+      change();
+      await frame();
+      await frame();
+      // Release space occupied by the editor or sidebar in the same frame as the switch.
+      pane.style[dimension] = '800px';
+      change();
+      await frame();
+      const first = {
+        height: el.scrollHeight,
+        bottom: el.scrollHeight - el.scrollTop - el.clientHeight,
+        top:
+          el.querySelector('[data-window-block]')!.getBoundingClientRect().top -
+          el.getBoundingClientRect().top
+      };
+      await frame();
+      await frame();
+      return { ...first, settledHeight: el.scrollHeight };
+    }, dimension);
+    expect(errors).toEqual([]);
+    expect(Math.abs(result.height - result.settledHeight)).toBeLessThanOrEqual(1);
+    expect(Math.abs(result.bottom)).toBeLessThanOrEqual(1);
+    expect(result.top).toBeLessThanOrEqual(1);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`Cached rich replies preserve the full scroll range without mounting the entire prefix before paint at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&direct-switch&dense-cache`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.locator('[data-entry-key="previous-session:reply-15"]')).toBeInViewport();
+    const result = await region.evaluate(async (el) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const change = () =>
+        document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+      await document.fonts.ready;
+      await frame();
+      await frame();
+      const height = el.scrollHeight;
+      change();
+      await frame();
+      await frame();
+      change();
+      const samples = [];
+      for (let i = 0; i < 5; i++) {
+        await frame();
+        const row = el.querySelector('[data-entry-key="previous-session:reply-15"]')!;
+        const viewport = el.getBoundingClientRect();
+        samples.push({
+          count: el.querySelectorAll('[data-entry-key]').length,
+          height: el.scrollHeight,
+          gap: el.scrollHeight - el.scrollTop - el.clientHeight,
+          bottom: row.getBoundingClientRect().bottom - viewport.bottom
+        });
+      }
+      return { height, samples };
+    });
+    expect(result.samples[0]!.count).toBeLessThan(8);
+    expect(result.samples.at(-1)!.count).toBe(16);
+    for (const sample of result.samples) {
+      expect(Math.abs(sample.height - result.height)).toBeLessThanOrEqual(1);
+      expect(Math.abs(sample.gap)).toBeLessThanOrEqual(1);
+      expect(Math.abs(sample.bottom - result.samples.at(-1)!.bottom)).toBeLessThanOrEqual(1);
+    }
+    // Switch back while the outgoing session still has a queued fill frame.
+    const rapid = await region.evaluate(async (el) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const change = () =>
+        document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+      await frame();
+      change();
+      await frame();
+      change();
+      await frame();
+      return el.querySelectorAll('[data-entry-key^="previous-session:"]').length;
+    });
+    expect(rapid).toBe(result.samples[0]!.count);
+    await expect(region.locator('[data-entry-key^="previous-session:"]')).toHaveCount(16);
+    // Home can interrupt the pending batches before the second paint.
+    const mounted = await region.evaluate(async (el) => {
+      document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+      await new Promise(requestAnimationFrame);
+      const count = el.querySelectorAll('[data-entry-key]').length;
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      el.scrollTop = 0;
+      return count;
+    });
+    expect(mounted).toBeLessThan(8);
+    await expect(region.getByText('cached reply 0', { exact: true })).toBeInViewport();
+    await expect(region.locator('[data-entry-key^="previous-session:"]')).toHaveCount(0);
+  });
+}

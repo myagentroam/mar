@@ -10,9 +10,12 @@ import {
   type Ref
 } from 'vue';
 import { conversationJumpEvent } from './conversation-scroll-service.js';
+import type { ConversationItem } from '../model/workbench.js';
+import { CONVERSATION_RENDER_BATCH_ITEMS } from '../util/conversation-history.js';
 import type { ConversationProcessBlock } from '../util/conversation-work-process.js';
 import {
   WINDOW_THRESHOLD,
+  measuredReplyPrefix,
   conversationRowWindow,
   indexConversationRows,
   type ConversationRowIndex,
@@ -58,6 +61,47 @@ export function createConversationRenderWindow(options: {
   let following = scrollState?.following() ?? false;
   let dragging = false;
   let observed = new Set<HTMLElement>();
+
+  // A few rich replies can span many screens. Remember only geometry, for as
+  // long as the pane's immutable items survive, never detached DOM or HTML.
+  const replySizes = new WeakMap<ConversationItem, { width: number; height: number }>();
+  const replies = new Map<string, ConversationItem>();
+  let session: string | undefined;
+  let columnWidth = 0;
+  let viewportHeight = 0;
+  let prefix: ReturnType<typeof measuredReplyPrefix>;
+
+  function prepareShortWindow(rows: ConversationRowIndex, switching: boolean) {
+    const measured = switching || prefix ? new Map<string, number>() : undefined;
+    for (const { key, block } of rows.rows) {
+      const entry = block.entries[0]?.displayItem;
+      if (
+        block.groupId ||
+        entry?.type !== 'item' ||
+        entry.item.kind !== 'assistant_message' ||
+        entry.item.status !== 'COMPLETED'
+      )
+        continue;
+      replies.set(key, entry.item);
+      if (!measured) continue;
+      const box = replySizes.get(entry.item);
+      if (box?.width === columnWidth) measured.set(key, box.height);
+    }
+    if (!measured || !following || dragging || options.hit() || options.restoringEntry()) return;
+    const previous = switching ? undefined : prefix?.rows.rows[prefix.first]?.key;
+    return measuredReplyPrefix(rows, measured, viewportHeight, previous);
+  }
+
+  function extendPrefix(all: boolean) {
+    if (!prefix) return;
+    const restore = options.capture();
+    const { rows, keep } = prefix;
+    const first = all ? 0 : Math.max(0, prefix.first - CONVERSATION_RENDER_BATCH_ITEMS);
+    prefix = first ? { rows, keep, first } : undefined;
+    mounted.value = conversationRowWindow(rows, first, rows.rows.length - 1, keep).blocks;
+    void nextTick(restore);
+    if (prefix) schedule();
+  }
 
   function pins(root: HTMLElement | undefined) {
     const hit = options.hit();
@@ -168,6 +212,13 @@ export function createConversationRenderWindow(options: {
     const root = options.root.value;
     const blocks = options.blocks.value;
     const next = indexConversationRows(blocks, options.expanded);
+    const nextSession = blocks[0]?.entries[0]?.turn.sessionId;
+    const switching = session !== nextSession;
+    // A queued frame reads the current slice. Let the new session's first
+    // resize schedule its own fill instead of consuming the outgoing frame.
+    if (switching) cancelFrame();
+    session = nextSession;
+    replies.clear();
     for (const key of estimates.keys()) if (!next.positions.has(key)) estimates.delete(key);
     for (const key of heights.keys()) if (!next.positions.has(key)) heights.delete(key);
     // Progressive rendering hands long histories to the viewport in one batch.
@@ -185,10 +236,14 @@ export function createConversationRenderWindow(options: {
       trackStyle.value = undefined;
       windowed.value = false;
       index = undefined;
-      mounted.value = blocks.map((block) => ({ block, entries: block.entries, style: {} }));
+      prefix = root && viewport ? prepareShortWindow(next, switching) : undefined;
+      mounted.value = prefix
+        ? conversationRowWindow(next, prefix.first, next.rows.length - 1, prefix.keep).blocks
+        : blocks.map((block) => ({ block, entries: block.entries, style: {} }));
       if (restore) void nextTick(restore);
       return;
     }
+    prefix = undefined;
     // When a live append first enables windowing, the reader's scroll offset
     // still includes the actual heights of all preceding rows, not the median.
     if (root && (!index || width !== root.clientWidth))
@@ -226,6 +281,7 @@ export function createConversationRenderWindow(options: {
   const dirty = new Set<HTMLElement>();
   function update() {
     frame = undefined;
+    if (prefix) return extendPrefix(false);
     const root = options.root.value;
     if (!index || !root || !viewport || !root.clientWidth) return;
     if (dragging) return;
@@ -255,6 +311,7 @@ export function createConversationRenderWindow(options: {
     render(top, changed, true);
   }
   function onScroll() {
+    if (prefix && viewport && !atBottom(viewport)) extendPrefix(true);
     const root = options.root.value;
     if (!index || !root || !viewport) return;
     const bottom = !dragging && atBottom(viewport);
@@ -270,7 +327,12 @@ export function createConversationRenderWindow(options: {
     else schedule();
   }
   function schedule() {
-    if (!dragging && index && frame === undefined) frame = requestAnimationFrame(update);
+    if (!dragging && (index || prefix) && frame === undefined)
+      frame = requestAnimationFrame(update);
+  }
+  function cancelFrame() {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
   }
   // Measure newly mounted overscan before the queued anchor restore. Waiting
   // for ResizeObserver would expose the full scroll range change for a frame.
@@ -314,10 +376,21 @@ export function createConversationRenderWindow(options: {
     render(reader.top + offset, true, false);
   }
 
+  let observedShortWindow: MountedBlock[] | undefined;
   function observe() {
     const root = options.root.value;
-    if (!root || !observer || (!index && !observed.size)) return;
-    const next = new Set(index ? root.querySelectorAll<HTMLElement>(rowSelector) : []);
+    if (!root || !observer || (!index && !replies.size && !observed.size)) return;
+    // Short lists only change their row elements when the mounted slice changes.
+    if (!index && observedShortWindow === mounted.value) return;
+    observedShortWindow = index ? undefined : mounted.value;
+    const next = new Set<HTMLElement>();
+    if (index || replies.size) {
+      for (const row of root.querySelectorAll<HTMLElement>(
+        index ? rowSelector : '[data-window-block]'
+      )) {
+        if (index || replies.has(row.dataset.windowBlock!)) next.add(row);
+      }
+    }
     settlePrefix(next);
     for (const element of observed)
       if (!next.has(element)) {
@@ -330,10 +403,10 @@ export function createConversationRenderWindow(options: {
     observed = next;
   }
   function disconnect() {
-    if (frame !== undefined) cancelAnimationFrame(frame);
-    frame = undefined;
+    cancelFrame();
     observer?.disconnect();
     observer = undefined;
+    observedShortWindow = undefined;
     observed.clear();
     dirty.clear();
     viewport?.removeEventListener('scroll', onScroll);
@@ -341,19 +414,40 @@ export function createConversationRenderWindow(options: {
     viewport?.removeEventListener('focusout', schedule);
     viewport?.ownerDocument.removeEventListener('selectionchange', schedule);
     viewport = undefined;
+    columnWidth = viewportHeight = 0;
     heights.clear();
     estimates.clear();
     entering = undefined;
     index = undefined;
+    prefix = undefined;
+    replies.clear();
   }
   watch(options.root, (root) => {
     disconnect();
     viewport = root?.closest<HTMLElement>('.conversation-scroll') ?? undefined;
     if (!viewport || !root) return;
     observer = new ResizeObserver((entries) => {
-      for (const { target } of entries)
-        if (observed.has(target as HTMLElement)) dirty.add(target as HTMLElement);
-      schedule();
+      // Use the delivered boxes, not synchronous layout reads during a switch.
+      const previousWidth = columnWidth;
+      const previousHeight = viewportHeight;
+      for (const { target, borderBoxSize, contentRect } of entries) {
+        if (target === root) columnWidth = contentRect.width;
+        if (target === viewport) viewportHeight = contentRect.height;
+        const row = target as HTMLElement;
+        if (!observed.has(row)) continue;
+        if (index) dirty.add(row);
+        else {
+          const item = replies.get(row.dataset.windowBlock!);
+          const box = borderBoxSize?.[0];
+          if (item && box && box.blockSize > 0)
+            replySizes.set(item, { width: box.inlineSize, height: box.blockSize });
+        }
+      }
+      // The pane can grow or reflow in the same frame as a cached switch.
+      // Its old two-screen budget may now expose a spacer before the next frame.
+      if (prefix && (columnWidth !== previousWidth || viewportHeight > previousHeight))
+        extendPrefix(true);
+      else schedule();
     });
     observer.observe(root);
     observer.observe(viewport);
@@ -371,6 +465,7 @@ export function createConversationRenderWindow(options: {
     });
     watch(scrollState.dragging, (active) => {
       dragging = active;
+      if (active && prefix) extendPrefix(true);
       const root = options.root.value;
       if (!index || !root || !viewport) return;
       const top = viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;

@@ -105,6 +105,26 @@ function submitMessage() {
     );
   });
 }
+const denseSessions = new Map<string, ConversationTurn>();
+function denseSession(sessionId: string): ConversationTurn {
+  let turn = denseSessions.get(sessionId);
+  if (!turn) {
+    turn = {
+      sessionId,
+      id: 'dense',
+      runId: null,
+      status: 'SUCCEEDED',
+      items: Array.from({ length: sessionId === 'cached' ? 8 : 16 }, (_, i) => ({
+        id: `reply-${i}`,
+        kind: 'assistant_message',
+        status: 'COMPLETED',
+        payload: { text: `### ${sessionId} reply ${i}\n\n` + 'A **formatted** line.\n'.repeat(20) }
+      }))
+    };
+    denseSessions.set(sessionId, turn);
+  }
+  return turn;
+}
 async function switchCachedSession() {
   const current = turns.value.at(-1)!;
   const direct = parameters.has('direct-switch');
@@ -114,12 +134,18 @@ async function switchCachedSession() {
   }
   const sessionId = current.sessionId === 'cached' ? 'previous-session' : 'cached';
   conversation.projection.restoreWindow(
-    [{ ...current, sessionId, items: direct ? current.items : current.items.slice(-8) }],
+    [
+      parameters.has('dense-cache')
+        ? denseSession(sessionId)
+        : { ...current, sessionId, items: direct ? current.items : current.items.slice(-8) }
+    ],
     null
   );
   void nextTick(() => scroll.scrollToLatestAfterLayout());
 }
-if (parameters.has('detail-history')) {
+if (parameters.has('dense-cache')) {
+  conversation.projection.restoreWindow([denseSession(selectedSessionId.value!)], null);
+} else if (parameters.has('detail-history')) {
   conversation.projection.restoreWindow(
     [
       {

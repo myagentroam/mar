@@ -30,7 +30,8 @@ defineExpose({ element });
       visibility 0s;
   }
 
-  .console-shell:has(.workbench-sidebar-resize.dragging) .mar-workbench-sidebar {
+  /* The grip sits between the sidebar and surface. Keep drag matching off the shell subtree. */
+  .console-shell > .mar-workbench-sidebar:has(~ .workbench-sidebar-resize.dragging) {
     transition: none;
   }
   .mar-workbench-sidebar.collapsed {

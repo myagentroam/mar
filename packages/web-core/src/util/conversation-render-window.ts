@@ -112,6 +112,37 @@ export function indexConversationRows(
 
 export type ConversationRowIndex = ReturnType<typeof indexConversationRows>;
 
+/** A cached short timeline only defers measured replies above two full screens.
+ * Keep every unknown row, including process children, in its original position. */
+export function measuredReplyPrefix(
+  rows: ConversationRowIndex,
+  heights: ReadonlyMap<string, number>,
+  viewportHeight: number,
+  previousFirst?: string
+) {
+  if (!heights.size || !viewportHeight) return;
+  const keep: string[] = [];
+  let covered = 0;
+  let first = 0;
+  for (let i = rows.rows.length - 1; i >= 0; i--) {
+    const key = rows.rows[i]!.key;
+    const height = heights.get(key);
+    if (height === undefined) keep.push(key);
+    else if (covered < viewportHeight * 2) covered += height;
+    else if (!first) first = i + 1;
+  }
+  if (!first) return;
+  // A refresh may prepend older records between batches. Preserve the first
+  // mounted reply by identity; its previous offset is no longer meaningful.
+  if (previousFirst !== undefined) {
+    first = Math.min(first, rows.positions.get(previousFirst) ?? first);
+    if (!first) return;
+  }
+  // Gaps are part of each measured border box. Only omitted rows need sizes.
+  rows.layout(heights, 0, 0, 0);
+  return { rows, keep, first };
+}
+
 /** Keep isolated pins without mounting intervening records. Grid margins replace
  * omitted rows, so a placeholder never becomes a focus or reading target. */
 export function conversationRowWindow(

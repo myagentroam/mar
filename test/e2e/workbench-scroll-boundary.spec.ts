@@ -16,6 +16,7 @@ import { json, mockConsoleApi } from './support/web-console-api.js';
 // @test-covers packages/web-core/src/view/workbench/notes/WorkbenchNotes.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchPage.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchSurface.vue
+// @test-covers packages/web-core/src/view/workbench/WorkbenchSidebarPanel.vue
 // @test-covers packages/web-core/src/view/conversation/ConversationScroll.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceSessionList.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceFileTree.vue
@@ -159,6 +160,7 @@ for (const { width, theme } of [
 }
 
 test('Chat resizes the shared desktop sidebar by dragging and keyboard', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await page.route('**/api/auth/me', (route) =>
     json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
@@ -170,18 +172,25 @@ test('Chat resizes the shared desktop sidebar by dragging and keyboard', async (
   const handle = page.locator('.workbench-sidebar-resize');
   await expect(handle).toHaveAttribute('aria-controls', 'workbench-secondary-sidebar');
   await expect(history).toBeVisible();
-  const before = (await page.locator('#workbench-secondary-sidebar').boundingBox())!;
+  const sidebar = page.locator('#workbench-secondary-sidebar');
+  const surface = page.locator('.console-shell > .workbench');
+  const before = (await sidebar.boundingBox())!;
   const grip = (await handle.boundingBox())!;
   await page.mouse.move(grip.x + grip.width / 2, grip.y + 100);
   await page.mouse.down();
+  // Both edges must track the pointer without easing, then animate normally again.
+  await expect(sidebar).toHaveCSS('transition-property', 'none');
+  await expect(surface).toHaveCSS('transition-property', 'none');
   await page.mouse.move(grip.x + grip.width / 2 + 42, grip.y + 100, { steps: 5 });
   await expect
-    .poll(async () => (await page.locator('#workbench-secondary-sidebar').boundingBox())?.width)
+    .poll(async () => (await sidebar.boundingBox())?.width)
     .toBeCloseTo(before.width + 42, 0);
   await page.mouse.up();
+  await expect(sidebar).toHaveCSS('transition-property', /\bwidth\b/);
+  await expect(surface).toHaveCSS('transition-property', 'margin-left');
   await handle.press('ArrowLeft');
   await expect
-    .poll(async () => (await page.locator('#workbench-secondary-sidebar').boundingBox())?.width)
+    .poll(async () => (await sidebar.boundingBox())?.width)
     .toBeCloseTo(before.width + 32, 0);
   const toggle = page.locator('.workbench-header .workbench-tree-toggle');
   await toggle.click();
@@ -190,7 +199,7 @@ test('Chat resizes the shared desktop sidebar by dragging and keyboard', async (
   await page.locator('.activity-rail').getByRole('button', { name: '工作', exact: true }).click();
   await expect(handle).toHaveAttribute('aria-controls', 'workbench-secondary-sidebar');
   await expect
-    .poll(async () => (await page.locator('#workbench-secondary-sidebar').boundingBox())?.width)
+    .poll(async () => (await sidebar.boundingBox())?.width)
     .toBeCloseTo(before.width + 32, 0);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(handle).toHaveCount(0);
