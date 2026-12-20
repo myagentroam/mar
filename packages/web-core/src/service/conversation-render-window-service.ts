@@ -109,15 +109,17 @@ export function createConversationRenderWindow(options: {
     }
     const range = JSON.stringify([first, last, keep]);
     const travel = renderedTop - top;
-    const readingUp =
-      compensate && !following && !dragging && travel > 0 && travel < size && !keep.length;
+    const reading = !following && !dragging;
+    const readingUp = reading && compensate && travel > 0 && travel < size && !keep.length;
     if (!force && lastRange === range && !(estimates.size && readingUp)) {
       renderedTop = top;
       return;
     }
+    // A taller viewport can mount unseen rows above a stationary reader, even
+    // during a live rebuild. Absorb fractional errors before scrollTop rounds them.
+    const stationary = reading && travel === 0 && lastRange !== range && observed.size > 0;
     lastRange = range;
-    // Only a continuous upward swap has an existing reader to preserve.
-    entering = readingUp ? { first, end: index.at(top), top, travel } : undefined;
+    entering = readingUp || stationary ? { first, end: index.at(top), top, travel } : undefined;
     renderedTop = top;
     const restore = compensate ? options.capture() : undefined;
     const { blocks, height, before, extent } = conversationRowWindow(
@@ -293,7 +295,7 @@ export function createConversationRenderWindow(options: {
       delta += error;
     }
     // Opposite errors can leave the total unchanged but move an internal boundary.
-    if (delta || estimates.size) {
+    if (delta || (range.travel > 0 && estimates.size)) {
       const from = index.balancePrefix(
         range.first,
         delta,

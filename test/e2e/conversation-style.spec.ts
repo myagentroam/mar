@@ -982,6 +982,69 @@ test('Upward wheel interrupts ongoing growth of a measured virtual row', async (
   await expect(page.getByTestId('following')).toHaveText('false');
 });
 
+test.describe('High density Timeline', () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const { append, select } of [
+    { append: false, select: false },
+    { append: true, select: false },
+    { append: true, select: true }
+  ]) {
+    test(`Stationary virtual reader stays pixel-stable across viewport changes: live=${append}, selected=${select}`, async ({
+      page
+    }) => {
+      await page.goto(
+        `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&batch`
+      );
+      const region = page.locator('.conversation-scroll');
+      await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+      const first = region.locator('[data-entry-key]').first();
+      const initialKey = await first.getAttribute('data-entry-key');
+      await region.hover();
+      await page.mouse.wheel(0, -180);
+      await expect(page.getByTestId('following')).toHaveText('false');
+      const reader = region.getByText('Live message 493', { exact: true });
+      await expect(reader).toBeInViewport();
+      // Give the next unseen row a fractional measurement error. Changing the
+      // available height models removing and adding a Composer attachment.
+      await expect(first).not.toHaveAttribute('data-entry-key', initialKey!);
+      const previous = Number((await first.getAttribute('data-entry-key'))!.split('live-')[1]) - 1;
+      const selector = `[data-entry-key$=":live-${previous}"]`;
+      await page.addStyleTag({ content: `${selector} { min-height: 83.125px }` });
+      if (select) await reader.evaluate((el) => window.getSelection()!.selectAllChildren(el));
+      const box = (await reader.boundingBox())!;
+      const clip = { x: Math.floor(box.x), y: Math.floor(box.y), width: 160, height: 100 };
+      const before = await page.screenshot({ clip });
+      for (const height of [540, 500]) {
+        const priorHeight = await region.evaluate((el) => el.scrollHeight);
+        const positions = await reader.evaluate(
+          async (el, { height, append }) => {
+            el.closest<HTMLElement>('.scroll-fixture')!.style.height = `${height}px`;
+            if (append)
+              document.querySelector<HTMLButtonElement>('[data-testid="append-live"]')!.click();
+            const frames = [];
+            for (let i = 0; i < 6; i++) {
+              await new Promise(requestAnimationFrame);
+              frames.push(el.getBoundingClientRect().top);
+            }
+            return frames;
+          },
+          { height, append }
+        );
+        await expect(region.locator(selector)).toHaveCount(height === 540 ? 1 : 0);
+        if (append)
+          expect(await region.evaluate((el) => el.scrollHeight)).toBeGreaterThan(priorHeight + 500);
+        await expect(page.getByTestId('following')).toHaveText('false');
+        expect((await page.screenshot({ clip })).equals(before)).toBe(true);
+        expect(positions).toEqual(Array(6).fill(box.y));
+        if (select)
+          expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+            'Live message 493'
+          );
+      }
+    });
+  }
+});
+
 test('Live virtual updates leave a reader just above the tail in place', async ({ page }) => {
   await page.goto(
     `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
