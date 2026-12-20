@@ -2478,7 +2478,6 @@ for (const theme of ['daylight', 'dark']) {
                 .getBoundingClientRect().top - block.getBoundingClientRect().bottom
           };
         });
-      // The appended reply translates briefly before settling into its reading position.
       await expect.poll(replyGaps).toEqual({ before: 8, after: 8 });
       await heading.click();
       await expect(heading).toHaveAttribute('aria-expanded', 'false');

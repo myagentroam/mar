@@ -1185,6 +1185,19 @@ function announceFixtureUpdate() {
     />
     <template v-if="textStream">
       <textarea data-testid="stream-text" @input="appendText" />
+      <button
+        data-testid="snapshot-text"
+        @click="
+          textStream.mergeItem('run', {
+            itemId: 'reply',
+            kind: 'assistant_message',
+            status: 'COMPLETED',
+            payload: { text: '~~~ts\nsaved\n~~~' }
+          })
+        "
+      >
+        Restore reply
+      </button>
       <button data-testid="toggle-stream" @click="timelineVisible = !timelineVisible">
         Toggle timeline
       </button>

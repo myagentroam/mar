@@ -114,6 +114,10 @@ it('keeps 80 mounted markdown entries cached across equivalent-identity parent u
 
     constructor(readonly type: string) {}
 
+    closest() {
+      return null;
+    }
+
     querySelectorAll() {
       return [];
     }
@@ -545,6 +549,9 @@ describe('AgentMarkdown code block copy button', () => {
       parent?: HostNode;
       children: HostNode[] = [];
       constructor(readonly type: string) {}
+      closest() {
+        return null;
+      }
       querySelectorAll(selector: string) {
         return selector.includes('[data-code-copy]') ? [button] : [];
       }

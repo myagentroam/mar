@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '@myagentroam/mar-ui/disclosure.css';
+import { animateContent, revealBatchLimit } from '@myagentroam/markdown-preview/reveal';
 import { MarCheckbox, MarCheckboxGroup } from '@myagentroam/mar-ui/checkbox';
 import { MarRadio, MarRadioGroup } from '@myagentroam/mar-ui/radio';
 import { MarTag } from '@myagentroam/mar-ui/tag';
@@ -36,7 +37,7 @@ import {
 } from 'vue';
 import { createConversationDisclosure } from '../../service/conversation-disclosure-service.js';
 import { createConversationRenderWindow } from '../../service/conversation-render-window-service.js';
-import { WINDOW_THRESHOLD } from '../../util/conversation-render-window.js';
+import { entryKey, WINDOW_THRESHOLD } from '../../util/conversation-render-window.js';
 import AgentMarkdown from './AgentMarkdown.vue';
 import {
   CONVERSATION_MARKDOWN_CACHE_KEY,
@@ -185,14 +186,13 @@ const emit = defineEmits<{
 
 const timelineElement = ref<HTMLElement>();
 let focusedRecord: HTMLElement | undefined;
-let previousEntrySignature = '';
 let previousMotionSession = props.turns[0]?.sessionId;
 let previousMotionVersion = props.initialRenderVersion;
 let previousMotionReady = (props.synchronized ?? props.nodeReady) && !props.initializing;
 // Cached windows retain their payload identities. A new reading surface must not replay
 // a recent delta from before mount, session change or reconnection.
 let replyLiveSince = performance.now();
-let enteringAfter: Set<string> | undefined;
+let enteringKeys: Set<string> | undefined;
 onBeforeUpdate(() => {
   if (typeof document === 'undefined') return;
   const continuingWindow =
@@ -200,28 +200,29 @@ onBeforeUpdate(() => {
     previousMotionSession === props.turns[0]?.sessionId &&
     previousMotionVersion === props.initialRenderVersion;
   if (!continuingWindow) replyLiveSince = performance.now();
-  const signature = entrySignature.value;
-  enteringAfter = undefined;
+  const keys = entryKeys.value;
+  enteringKeys = undefined;
   if (
     // A cache restore can replace an empty pane in a separate Vue flush.
     // Those rows are already history, not newly arriving messages.
     previousMotionSession !== undefined &&
     continuingWindow &&
-    signature !== previousEntrySignature &&
+    keys.at(-1) !== previousKeys.at(-1) &&
     !props.initializing &&
     !progressiveRenderPending &&
     synchronized.value &&
     !document.hidden &&
     !window.matchMedia('(prefers-reduced-motion: reduce)').matches
   ) {
-    enteringAfter = new Set(
-      [...(timelineElement.value?.querySelectorAll<HTMLElement>('[data-entry-key]') ?? [])].map(
-        (element) => element.dataset.entryKey!
-      )
-    );
+    // Compare logical entries, not the mounted slice. A virtual scroll and a
+    // live append can share one patch without making recycled rows look new.
+    const known = new Set(previousKeys);
+    const start = keys.findLastIndex((key) => known.has(key)) + 1;
+    if ((start > 0 || known.size === 0) && keys.length - start <= revealBatchLimit)
+      enteringKeys = new Set(keys.slice(start));
   }
   previousMotionSession = props.turns[0]?.sessionId;
-  previousEntrySignature = signature;
+  previousKeys = keys;
   previousMotionVersion = props.initialRenderVersion;
   previousMotionReady = synchronized.value && !props.initializing && !progressiveRenderPending;
   const active = document.activeElement;
@@ -235,25 +236,17 @@ onUpdated(() => {
   if (focusedRecord?.isConnected && document.activeElement === document.body)
     focusedRecord.focus({ preventScroll: true });
   focusedRecord = undefined;
-  if (enteringAfter) {
-    const entries = [
-      ...(timelineElement.value?.querySelectorAll<HTMLElement>('[data-entry-key]') ?? [])
-    ];
-    const lastExisting = entries.findLastIndex((element) =>
-      enteringAfter!.has(element.dataset.entryKey!)
-    );
-    // Only animate appended identities, never prepended history or moved groups.
-    if (lastExisting >= 0 || enteringAfter.size === 0) {
-      for (const element of entries.slice(lastExisting + 1)) {
-        // A batch can fill the viewport. Keep the text readable from frame one.
-        element.animate([{ transform: 'translateY(3px)' }, { transform: 'none' }], {
-          duration: 160,
-          easing: 'ease-out'
-        });
-      }
+  if (enteringKeys && timelineElement.value) {
+    for (const element of timelineElement.value.querySelectorAll<HTMLElement>('[data-entry-key]')) {
+      if (!enteringKeys.has(element.dataset.entryKey!)) continue;
+      // Streamed prose and async media own their first frame. A complete
+      // reply delivered in one event still needs the ordinary row reveal.
+      element.dataset.contentReveal = 'on';
+      if (!element.querySelector('[data-content-reveal="on"], img, [data-fence-key]'))
+        animateContent(element);
     }
   }
-  enteringAfter = undefined;
+  enteringKeys = undefined;
 });
 const renderedItemCount = ref(0);
 let renderFrame: number | undefined;
@@ -549,15 +542,19 @@ function turnActive(turn: ConversationTurn): boolean {
     : ['PREPARING', 'RUNNING', 'WAITING_INPUT', 'WAITING_APPROVAL'].includes(turn.status);
 }
 
-function replyAppend(turn: ConversationTurn, item: ConversationItem) {
+function replyReveal(turn: ConversationTurn, item: ConversationItem) {
   const append = liveReplyAppend(item);
-  return append &&
-    append.at > replyLiveSince &&
-    synchronized.value &&
-    !props.initializing &&
-    turnActive(turn)
-    ? append
-    : undefined;
+  return {
+    text: conversationItemText(item.kind, item.payload),
+    append:
+      append &&
+      append.at > replyLiveSince &&
+      synchronized.value &&
+      !props.initializing &&
+      turnActive(turn)
+        ? append
+        : undefined
+  };
 }
 
 function fileChangeName(path: string): string {
@@ -681,13 +678,10 @@ const responseSince = computed(() => {
   return performance.lastVisibleResponseAt ?? run.startedAt ?? undefined;
 });
 
-const entrySignature = computed(() =>
-  processBlocks.value
-    .flatMap((block) =>
-      block.entries.map(({ turn, displayItem }) => `${turn.sessionId}:${displayItem.id}`)
-    )
-    .join('\n')
+const entryKeys = computed(() =>
+  processBlocks.value.flatMap((block) => block.entries.map(entryKey))
 );
+let previousKeys = entryKeys.value;
 const disclosure = createConversationDisclosure(
   processBlocks,
   synchronized,
@@ -740,6 +734,7 @@ function stepDuration(item: ConversationItem): string | undefined {
     v-if="renderedTurns.length"
     ref="timelineElement"
     class="conversation-timeline"
+    data-content-reveal="off"
     :data-windowed="windowed || undefined"
     :style="trackStyle"
     :data-seeking="trackStyle ? true : undefined"
@@ -1348,7 +1343,7 @@ function stepDuration(item: ConversationItem): string | undefined {
           <template v-else-if="displayItem.item.kind === 'assistant_message'">
             <div
               v-history-match="historyMatch(turn, displayItem.item.id)"
-              v-reply-reveal="replyAppend(turn, displayItem.item)"
+              v-reply-reveal="replyReveal(turn, displayItem.item)"
               :data-history-match-body="historyMatch(turn, displayItem.item.id) ? '' : undefined"
               :data-quote-message-id="displayItem.item.id"
               :data-quote-timestamp="
@@ -1870,6 +1865,10 @@ function stepDuration(item: ConversationItem): string | undefined {
 }
 
 /* Paint the text range without changing the line box or the message's keyboard focus. */
+:global(::highlight(mar-reply-edge)) {
+  color: color-mix(in srgb, currentColor 65%, transparent);
+}
+
 :global(::highlight(mar-history-match)) {
   color: var(--mar-color-warning-text);
   background-color: var(--mar-color-warning-bg);
@@ -1928,6 +1927,15 @@ function stepDuration(item: ConversationItem): string | undefined {
 
 .task-list-content :deep(.agent-markdown > p) {
   margin: 0;
+}
+
+.conversation-timeline,
+.conversation-timeline :deep([data-content-reveal='off']) {
+  --mar-image-motion: 0s;
+}
+
+.conversation-timeline :deep([data-content-reveal='on']) {
+  --mar-image-motion: initial;
 }
 
 .conversation-timeline {

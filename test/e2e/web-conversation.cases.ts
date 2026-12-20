@@ -423,6 +423,7 @@ test('Sending an image in an idle session follows the latest message after its t
     });
     const thumbnail = region.getByRole('img', { name: '图片附件', exact: true });
     await expect(thumbnail).toHaveCount(1);
+    await expect(thumbnail).toHaveCSS('filter', 'opacity(0)');
     await expect.poll(bottomGap).toBeLessThanOrEqual(1);
     const height = await region.evaluate((el) => el.scrollHeight);
     thumbnailPending.resolve();
@@ -432,6 +433,8 @@ test('Sending an image in an idle session follows the latest message after its t
     await expect.poll(() => region.evaluate((el) => el.scrollHeight)).toBeGreaterThan(height);
     await expect.poll(bottomGap).toBeLessThanOrEqual(1);
     await expect(thumbnail).toBeInViewport();
+    await expect(thumbnail).toHaveCSS('filter', 'none');
+    await expect(thumbnail).toHaveCSS('transition-duration', '0.1s');
   } finally {
     thumbnailPending.resolve();
   }
@@ -1850,6 +1853,9 @@ test('Work processes preserve manual disclosure, static reasoning and authoritat
     'Inspecting patch ordering'
   );
   await expect(processes.first().locator('.process-summary')).toHaveCSS('animation-name', 'none');
+  // Vue timestamps the captured click before dispatching to the heading.
+  // Keep the input later than listener registration even under a fixed clock.
+  await page.clock.setFixedTime(now + 1);
   await heading.click();
   await expect(heading).toHaveAttribute('aria-expanded', 'false');
   await expect(indicator).toBeVisible();
@@ -1942,6 +1948,7 @@ test('Work processes preserve manual disclosure, static reasoning and authoritat
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true
   );
+  await page.clock.setFixedTime(now + 2001);
   await card.locator('summary').click();
   await expect(card.locator('details p')).toContainText(latestSummary);
   await expect(card.locator('details p')).toContainText('Further reasoning detail');

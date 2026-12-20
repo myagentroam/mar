@@ -5,7 +5,16 @@ import ConversationImageThumbnail from '../../src/view/conversation/Conversation
 import { conversationThumbnailUrl } from '../../src/util/conversation-image-url.js';
 import { createConversationImageService } from '../../src/service/conversation-image-service.js';
 import type { ConversationTurn } from '../../src/model/workbench.js';
-import { flushComponent, renderComponent, trigger } from './support/component-renderer.js';
+import {
+  flushComponent,
+  renderComponent,
+  trigger,
+  type TestElement
+} from './support/component-renderer.js';
+
+async function failThumbnail(image: TestElement) {
+  await trigger(image, 'onError', { type: 'error', target: reactive(image) });
+}
 
 describe('Conversation image loading', () => {
   beforeEach(() => {
@@ -45,7 +54,7 @@ describe('Conversation image loading', () => {
     const source = '/api/agent-runs/run/images/0?nodeId=node';
     const state = renderComponent(ConversationImageThumbnail, { source, name: 'Picture', onClick });
     try {
-      await trigger(state.findAll('img')[0]!, 'onError');
+      await failThumbnail(state.findAll('img')[0]!);
       expect(state.findAll('img')).toHaveLength(0);
       await trigger(state.findAll('button')[0]!, 'onClick', {});
       expect(onClick).toHaveBeenCalledOnce();
@@ -148,7 +157,7 @@ describe('Conversation image loading', () => {
         expect(thumbnail.searchParams.get('maxWidth')).toBe('320');
         expect(thumbnail.searchParams.get('maxHeight')).toBe('240');
 
-        await trigger(state.findAll('img')[0]!, 'onError');
+        await failThumbnail(state.findAll('img')[0]!);
         expect(state.findAll('img')).toHaveLength(0);
         expect(service.attachments(runId, payload)[0]!.previewUrl).toBeUndefined();
         expect(onUnavailable).toHaveBeenCalledExactlyOnceWith(source);
@@ -185,7 +194,7 @@ describe('Conversation image loading', () => {
     });
     const state = renderComponent(ConversationImageThumbnail, props);
     try {
-      await trigger(state.findAll('img')[0]!, 'onError');
+      await failThumbnail(state.findAll('img')[0]!);
       expect(state.findAll('img')).toHaveLength(0);
       props.source = '/api/agent-runs/run/images/1?nodeId=node&revision=new%2F1';
       await flushComponent();
@@ -193,7 +202,7 @@ describe('Conversation image loading', () => {
       const event = { ctrlKey: true };
       await trigger(state.findAll('button')[0]!, 'onClick', event);
       expect(onClick).toHaveBeenCalledExactlyOnceWith(event);
-      await trigger(state.findAll('img')[0]!, 'onError');
+      await failThumbnail(state.findAll('img')[0]!);
       expect(onUnavailable).toHaveBeenLastCalledWith(props.source);
       expect(state.findAll('img')).toHaveLength(0);
     } finally {

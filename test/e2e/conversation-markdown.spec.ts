@@ -43,16 +43,170 @@ test('Live prose reveals graphemes without repatching Markdown and finishes imme
   const middle = await hidden();
   expect(middle.length).toBeGreaterThan(0);
   expect(middle.length).toBeLessThan('自然流畅的文字输出'.length);
+  const edge = () =>
+    page.evaluate(
+      () => CSS.highlights.get('mar-reply-edge')?.values().next().value?.toString() ?? ''
+    );
+  expect(await edge()).not.toBe('');
   await page.clock.runFor(104);
   expect(await hidden()).toBe('');
+  expect(await edge()).not.toBe('');
   expect(await paragraph!.evaluate((node) => node.isConnected)).toBe(true);
   await input.fill(' another sentence');
-  expect(await hidden()).not.toBe('');
+  expect(await hidden()).toBe('nother sentence');
+  expect(await edge()).not.toContain('出');
   await input.fill(' fast batch');
   expect(await hidden()).toBe('ast batch');
   await page.getByTestId('finish-text').click();
   expect(await hidden()).toBe('');
+  expect(await edge()).toBe('');
   await expect(reply).toHaveText(text + ' another sentence fast batch');
+});
+
+function streamBatch(input: ReturnType<Page['getByTestId']>) {
+  // One event per server batch; multiline fill can dispatch intermediate values.
+  return (text: string) =>
+    input.evaluate((node: HTMLTextAreaElement, delta) => {
+      node.value = delta;
+      node.dispatchEvent(new Event('input'));
+    }, text);
+}
+
+test('Live mixed batches reveal a first block and only the following prose tail', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  const starts = await trackContentReveals(page);
+  await append('~~~ts\nconst n = 1;\n~~~\n\nFirst paragraph');
+  expect(await starts.jsonValue()).toEqual(['DIV']);
+  const tail = () =>
+    page.evaluate(
+      () => CSS.highlights.get('mar-reply-tail')?.values().next().value?.toString() ?? ''
+    );
+  expect(await tail()).toBe('irst paragraph');
+  await page.clock.runFor(200);
+  await append(' with trailing spaces  ');
+  expect(await tail()).toBe('ith trailing spaces');
+  await page.clock.runFor(256);
+  expect(await starts.jsonValue()).toEqual(['DIV']);
+});
+
+test('Live images that load after reply completion fade once but not on restore', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  const gate = Promise.withResolvers<void>();
+  await page.route('**/delayed.svg', async (route) => {
+    await gate.promise;
+    await route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>'
+    });
+  });
+  const image = page.locator('[data-reply] img');
+  try {
+    await append('![Delayed](delayed.svg)');
+    await expect(image).toHaveCount(1);
+    await page.getByTestId('finish-text').click();
+  } finally {
+    gate.resolve();
+  }
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  expect(await image.evaluate((el) => getComputedStyle(el).transitionDuration)).toBe('0.1s');
+  const toggle = page.getByTestId('toggle-stream');
+  await toggle.click();
+  await toggle.click();
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  await expect(image).toHaveCSS('transition-duration', '0s');
+});
+
+test('Short callback intervals keep the next batch moving without a trailing jump', async ({
+  page
+}) => {
+  const input = await openTextStream(page);
+  const tail = () =>
+    page.evaluate(
+      () => CSS.highlights.get('mar-reply-tail')?.values().next().value?.toString() ?? ''
+    );
+  await input.fill('First batch');
+  await page.clock.runFor(96);
+  await input.fill('自然衔接连续的文字输出');
+  await page.clock.runFor(48);
+  const halfway = await tail();
+  expect(halfway.length).toBeGreaterThan(0);
+  expect(halfway.length).toBeLessThan(9);
+  await page.clock.runFor(48);
+  expect(await tail()).toBe('');
+  await input.fill('OK');
+  expect(await tail()).toBe('');
+  await page.clock.runFor(256);
+  expect(await page.evaluate(() => CSS.highlights.has('mar-reply-edge'))).toBe(false);
+  await expect(page.locator('[data-reply]')).toHaveText('First batch自然衔接连续的文字输出OK');
+});
+
+function trackContentReveals(page: Page) {
+  return page.evaluateHandle(() => {
+    const seen: string[] = [];
+    const original = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const animation = original.apply(this, args);
+      if (animation.id === 'mar-content-reveal') seen.push(this.tagName);
+      return animation;
+    };
+    return seen;
+  });
+}
+
+test('Live final replies after a process enter once without translating earlier content', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(`${fixture.url}conversation-style.html?reasoning-preview=1`);
+  await expect(page.locator('[data-reply]')).toContainText('I identified the files to review.');
+  const starts = await trackContentReveals(page);
+  await page.getByTestId('finish-reasoning-process').click();
+  await expect(page.getByText('Finished reviewing files.', { exact: true })).toBeVisible();
+  expect(await starts.jsonValue()).toEqual(['ARTICLE']);
+});
+
+test('Live snapshot replacement never replays structural content on a reused reply', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await append('Live summary');
+  const starts = await trackContentReveals(page);
+  await page.getByTestId('snapshot-text').click();
+  await expect(page.locator('[data-reply] pre')).toContainText('saved');
+  expect(await starts.jsonValue()).toEqual([]);
+});
+
+test('Dense live tables avoid animating every row in a bulk append', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await append('Report');
+  const seen = await trackContentReveals(page);
+  await append('\n\n|A|B|\n|---|---|\n' + '|1|2|\n'.repeat(80));
+  await expect(page.locator('[data-reply] tr')).toHaveCount(81);
+  expect(await seen.jsonValue()).toEqual(['TABLE']);
+  await append('|3|4|\n'.repeat(80));
+  await expect(page.locator('[data-reply] tr')).toHaveCount(161);
+  expect(await seen.jsonValue()).toEqual(['TABLE']);
+});
+
+test('Live rich blocks fade in place only for newly added rows', async ({ page }) => {
+  const input = await openTextStream(page);
+  const reply = page.locator('[data-reply]');
+  const starts = await trackContentReveals(page);
+  const append = streamBatch(input);
+  await append('Intro');
+  await append('\n\n~~~ts\nconst x = 1;');
+  await append('\nconst y = 2;\n~~~\n\n| A | B |\n|---|---|\n|1|2|');
+  await append('\n|3|4|');
+  await expect(reply.locator('tr')).toHaveCount(3);
+  expect(await starts.jsonValue()).toEqual(['DIV', 'TABLE', 'TR']);
+  await page.getByTestId('toggle-stream').click();
+  await page.getByTestId('toggle-stream').click();
+  await expect(reply.locator('tr')).toHaveCount(3);
+  expect(await starts.jsonValue()).toEqual(['DIV', 'TABLE', 'TR']);
 });
 
 test('A delta continuing a grapheme displays in full without suppressing later batches', async ({
@@ -130,9 +284,15 @@ test('Reduced motion, short deltas, bulk text and code render directly', async (
 });
 
 // @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
-test('History restores React immediately while static fences respect reduced motion', async ({
+test('History restores React and static fences immediately regardless of motion preference', async ({
   page
 }) => {
+  await page.addInitScript(() => {
+    document.addEventListener('animationstart', (event) => {
+      if (event.animationName.startsWith('agent-markdown-fence-reveal'))
+        document.documentElement.dataset.replayed = 'yes';
+    });
+  });
   for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.emulateMedia({ reducedMotion });
     await page.goto(`${fixture.url}conversation-style.html?standalone-fences&theme=dark`);
@@ -143,17 +303,12 @@ test('History restores React immediately while static fences respect reduced mot
     await expect(diagram.locator('svg')).toBeVisible();
     await expect(formula.locator('math')).toBeVisible();
     await expect(react.locator('output')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('html')).not.toHaveAttribute('data-replayed', 'yes');
     await expect(react).toHaveCSS('animation-name', 'none');
     await expect(react).toHaveCSS('opacity', '1');
     for (const preview of [diagram, formula]) {
-      await expect(preview).toHaveCSS(
-        'animation-duration',
-        reducedMotion === 'reduce' ? '0s' : '0.2s'
-      );
-      await expect(preview).toHaveCSS(
-        'animation-name',
-        reducedMotion === 'reduce' ? 'none' : /^agent-markdown-fence-reveal/
-      );
+      await expect(preview).toHaveCSS('animation-duration', '0s');
+      await expect(preview).toHaveCSS('animation-name', 'none');
       await expect(preview).toHaveCSS('opacity', '1');
     }
   }
@@ -807,6 +962,7 @@ test('copying a user message with an image only copies the message text', async 
     );
     await expect(image).toBeVisible();
     await expect(image).toHaveJSProperty('naturalWidth', 1);
+    await expect(image).toHaveCSS('transition-duration', '0s');
   }
   const copy = messages.first().locator('.conversation-message-action');
   await copy.click();

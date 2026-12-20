@@ -10,13 +10,15 @@
 }
 
 :is(.conversation-user-image, .agent-markdown img[data-image-source]):not([data-image-state]) {
-  opacity: 0;
+  /* Keep the accessible name and lazy-load intersection while masking undecoded pixels. */
+  filter: opacity(0);
+  opacity: var(--mar-content-start);
   width: 2.5rem;
   height: 2.5rem;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   :is(.conversation-user-image, .agent-markdown img[data-image-source])[data-image-state='ready'] {
-    transition: opacity 180ms ease-out;
+    transition: opacity var(--mar-image-motion, var(--mar-content-motion));
   }
 }

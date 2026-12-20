@@ -1,3 +1,4 @@
+import { revealFirstFrame } from '../content-reveal.js';
 import { applyReplyDiagramColors } from './reply-diagram-colors.js';
 
 type Input = { source: string; final: boolean; palette?: string | undefined };
@@ -164,6 +165,7 @@ export function createStaticFencePreviews(
           holder.dataset.fenceView = '';
           fence.holder = holder;
           block.append(holder);
+          revealFirstFrame(holder);
         }
         setContent(holder, content);
         fence.body.hidden = true;

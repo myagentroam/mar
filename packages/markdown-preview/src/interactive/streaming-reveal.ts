@@ -1,6 +1,7 @@
+import { animateContent, revealBatchLimit } from '../content-reveal.js';
+
 // The engine publishes a synchronous React commit. Drain its child insertions
 // here; the observer microtask discards ordinary input and chart updates.
-const batchLimit = 12;
 function additions(
   surface: HTMLElement,
   records: MutationRecord[],
@@ -16,7 +17,7 @@ function additions(
     for (const node of addedNodes) {
       if (!(node instanceof HTMLElement) || !node.isConnected || node.hidden || active.has(node))
         continue;
-      if (records.length > batchLimit && !node.matches('tr,li,section,article')) return batch;
+      if (records.length > revealBatchLimit && !node.matches('tr,li,section,article')) return batch;
       if (node.closest('.recharts-wrapper,.katex') || node.matches('style,script,link,template'))
         continue;
       let parent = node.parentElement;
@@ -24,7 +25,7 @@ function additions(
         parent = parent.parentElement;
       if (parent !== surface) continue;
       batch.add(node);
-      if (batch.size === batchLimit) return batch;
+      if (batch.size === revealBatchLimit) return batch;
     }
   }
   return batch;
@@ -57,8 +58,11 @@ export function observeStreamingReveal(surface: HTMLElement, holder: HTMLElement
   function commit(final: boolean) {
     const records = observer.takeRecords();
     if (final) stop();
-    // Insertions during the initial holder fade already share its opacity.
-    if (!motion.matches || !records.length || holder.hasAttribute('data-streaming-reveal')) return;
+    if (document.hidden || !motion.matches || !records.length) return;
+    // The final frame can precede animationend. Only coalesce additions while
+    // the holder is actually fading, not while its cleanup event is pending.
+    if (holder.hasAttribute('data-streaming-reveal') && getComputedStyle(holder).opacity !== '1')
+      return;
     const batch = additions(surface, records, active);
     if (!batch.size) return;
     // A long preview can intersect the viewport while its new rows are still
@@ -91,10 +95,7 @@ export function observeStreamingReveal(surface: HTMLElement, holder: HTMLElement
     });
     if (targets.length && !active.size) motion.addEventListener('change', cancel);
     for (const node of targets) {
-      const animation = node.animate(
-        { opacity: [0.45, 1] },
-        { id: 'mar-stream-reveal', duration: 120, easing: 'ease-out' }
-      );
+      const animation = animateContent(node, 'mar-stream-reveal');
       active.set(node, animation);
       animation.onfinish = animation.oncancel = () => {
         if (active.get(node) === animation) active.delete(node);

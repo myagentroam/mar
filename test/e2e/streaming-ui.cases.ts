@@ -980,8 +980,8 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
       ['metrics', 'note'].map((id, i) => ({
         tag: i ? 'p' : 'section',
         id,
-        duration: 120,
-        from: '0.45'
+        duration: 100,
+        from: '0.65'
       }))
     );
     const chart =
@@ -1076,7 +1076,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
             return;
           }
           anim.pause();
-          const positions = [0, 60, 120].map((time) => {
+          const positions = [0, 50, 100].map((time) => {
             anim.currentTime = time;
             return Number(getComputedStyle(section).opacity);
           });
@@ -1094,7 +1094,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await expect(view.getByText('Added')).toBeVisible();
     const values = (await sample.evaluate((s) => s.result)) as number[];
     expect(values[0]).toBe(1);
-    expect(values[1]).toBeCloseTo(0.45);
+    expect(values[1]).toBeCloseTo(0.65);
     expect(values[2]).toBeGreaterThan(0.75);
     expect(values[2]).toBeLessThan(1);
     expect(values[3]).toBe(1);
@@ -1121,7 +1121,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
       await field.fill('draft');
       const holder = page.locator('#rich .markdown-interactive');
       await holder.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-      const expected = initial === 'reduce' ? [] : [120];
+      const expected = initial === 'reduce' ? [] : [100];
       expect(await starts.jsonValue()).toEqual(expected);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await expect(holder).toHaveCSS('animation-name', 'none');
@@ -1145,7 +1145,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await update(prefix);
     await view.scrollIntoViewIfNeeded();
     const holder = page.locator('#rich .markdown-interactive');
-    await expect(holder).toHaveCSS('opacity', '0.45');
+    await expect(holder).toHaveCSS('opacity', '0.65');
     const count = await view.evaluateHandle((root) => {
       const calls: string[] = [];
       const animate = Element.prototype.animate;
@@ -1170,7 +1170,15 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await update(prefix + '<section>First wave</section>');
     await expect(view.locator('section')).toBeAttached();
     expect(await count.jsonValue()).toEqual([]);
-    await holder.evaluate((el) => el.getAnimations()[0]!.finish());
+    // A commit can land after the last painted frame but before animationend
+    // reaches the holder. Keep cleanup pending to exercise that ordering.
+    await holder.evaluate((el) => {
+      el.addEventListener('animationend', (event) => event.stopImmediatePropagation(), {
+        capture: true,
+        once: true
+      });
+      el.getAnimations()[0]!.finish();
+    });
     await expect(holder).toHaveCSS('opacity', '1');
     await update(prefix + '<section>First wave</section><p>Next wave</p></main>}', true);
     await expect(view.locator('p')).toBeVisible();
@@ -1188,7 +1196,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await update(start);
     await view.getByRole('button').click();
     const holder = page.locator('#rich .markdown-interactive');
-    await expect(holder).toHaveCSS('opacity', '0.45');
+    await expect(holder).toHaveCSS('opacity', '0.65');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(holder).toHaveCSS('opacity', '1');
     await page.emulateMedia({ reducedMotion: 'no-preference' });

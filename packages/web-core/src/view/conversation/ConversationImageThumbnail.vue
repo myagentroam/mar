@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { contentRevealStyle } from '@myagentroam/markdown-preview/reveal';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, ref, watch } from 'vue';
 import { observeGifThumbnail } from '../../service/conversation-image-preview-loader.js';
@@ -50,6 +51,7 @@ function onImageEvent(event: Event): void {
   <button
     type="button"
     class="conversation-user-image-button"
+    :style="contentRevealStyle"
     :class="{ 'is-unavailable': status === 'failed' || !source }"
     @click="open"
   >

@@ -7,6 +7,7 @@ import { vMarkdown } from './util/markdown-patch.js';
 import { computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, watch } from 'vue';
 import { marIconSvg } from '@myagentroam/mar-ui/icon-shapes';
 import { loadMarkdownDiagramRenderer } from './util/markdown-diagram.js';
+import { contentRevealStyle, revealFirstFrame } from './content-reveal.js';
 import { createStaticFencePreviews } from './util/static-fence-previews.js';
 import {
   createMarkdownRenderer,
@@ -563,18 +564,7 @@ watch(
         view = mount(
           holder,
           () => {
-            // Arm only the first visible frame. Later preference changes must
-            // not restart it on an already interactive dashboard.
-            if (streaming && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
-              holder.dataset.streamingReveal = '';
-              const finish = () => {
-                delete holder.dataset.streamingReveal;
-                holder.removeEventListener('animationend', finish);
-                holder.removeEventListener('animationcancel', finish);
-              };
-              holder.addEventListener('animationend', finish);
-              holder.addEventListener('animationcancel', finish);
-            }
+            if (streaming) revealFirstFrame(holder);
             block.dataset.fenceReady = '';
             block.querySelector('pre')?.setAttribute('hidden', '');
           },
@@ -696,6 +686,7 @@ function onLinkClick(event: MouseEvent): void {
   <div
     ref="markdownRoot"
     class="agent-markdown mar-code-syntax"
+    :style="contentRevealStyle"
     :data-fence-previews="previewFences ? '' : undefined"
     :data-interactive-disabled="interactiveFences === false || readOnlyPreview ? '' : undefined"
     :data-fence-page-enabled="previewFences && !readOnlyPreview ? '' : undefined"
@@ -1135,7 +1126,7 @@ function onLinkClick(event: MouseEvent): void {
 
 @keyframes agent-markdown-fence-reveal {
   from {
-    opacity: var(--fence-start-opacity, 0);
+    opacity: var(--mar-content-start);
   }
 
   to {
@@ -1144,13 +1135,8 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* The view survives streamed edits and theme redraws; its children may not. */
-  .agent-markdown :deep([data-fence-ready] > [data-fence-view]:not(.markdown-interactive)) {
-    animation: agent-markdown-fence-reveal var(--mar-motion-duration-fast, 180ms) ease-out both;
-  }
   .agent-markdown :deep([data-fence-ready] > [data-streaming-reveal]) {
-    --fence-start-opacity: 0.45;
-    animation: agent-markdown-fence-reveal 120ms ease-out both;
+    animation: agent-markdown-fence-reveal var(--mar-content-motion) both;
   }
 }
 

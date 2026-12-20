@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./document": "./src/MarkdownPreview.vue",
+    "./reveal": "./src/content-reveal.ts",
     "./rich": "./src/RichMarkdownPreview.vue",
     "./build/preview-runtime": "./scripts/preview-runtime.ts",
     "./heading": "./src/util/markdown-heading.ts",
