@@ -1,5 +1,6 @@
 import { decodeTerminalMessage, encodeTerminalMessage } from '@myagentroam/protocol';
 import {
+  NODE_RELAY_WINDOW_PROTOCOL,
   decodeNodeStreamFrame,
   encodeNodeRelayHandshake,
   encodeNodeStreamFrame,
@@ -22,10 +23,11 @@ class Socket extends EventTarget {
   readonly sent: NodeStreamFrame[] = [];
   constructor(
     readonly url: URL,
-    direct = false
+    protocol?: string
   ) {
     super();
-    if (direct) return;
+    if (protocol === undefined) return;
+    expect(protocol).toBe(NODE_RELAY_WINDOW_PROTOCOL);
     Socket.instances.push(this);
     if (!Socket.holdReady) queueMicrotask(() => this.ready());
   }
@@ -62,7 +64,7 @@ function fixture(
   useDirect = false
 ) {
   const request = vi.fn().mockResolvedValue({ ticket: 'relay-ticket' });
-  const directWire = new Socket(new URL('http://direct.test'), true);
+  const directWire = new Socket(new URL('http://direct.test'));
   const base = bindNodeDirectPath({
     carrier: {
       async send(bytes) {

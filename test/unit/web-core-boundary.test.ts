@@ -30,11 +30,15 @@ describe('single shared Web implementation', () => {
   it('builds the private Web Core from source in the product without a separate library bundle', () => {
     const manifest = JSON.parse(read(`${root}/package.json`));
     expect(manifest.private).toBe(true);
+    expect(manifest.exports).not.toHaveProperty(['./ImageGenerationManagement.vue']);
     expect(
       Object.values(manifest.exports).every(
         (path) => typeof path === 'string' && /^\.\/(src|scripts)\//u.test(path)
       )
     ).toBe(true);
+    for (const target of Object.values<string>(manifest.exports)) {
+      expect(existsSync(`${root}/${target}`), target).toBe(true);
+    }
     expect(manifest.scripts.build).toContain('vue-tsc -p tsconfig.json --noEmit');
     expect(manifest.scripts.build).not.toContain('vite build');
     expect(manifest.scripts['build:library']).toContain('vite build');
@@ -60,9 +64,6 @@ describe('single shared Web implementation', () => {
     expect(adapter).toContain('createModelCredentialOwnershipService');
     expect(adapter).not.toMatch(/CodexLoginAttemptPoller|\/api\/admin\/mar-agent/u);
     expect(existsSync('ee/web/src/view/settings/ConnectorManagement.vue')).toBe(false);
-    expect(JSON.parse(read(`${root}/package.json`)).exports).not.toHaveProperty([
-      './ImageGenerationManagement.vue'
-    ]);
     expectSharedEntry(
       'ee/web/src/service/codex-credential-management-service.ts',
       'codex-credential-management'
@@ -246,12 +247,17 @@ describe('single shared Web implementation', () => {
     const surface = read(`${root}/src/view/workbench/WorkbenchSurface.vue`);
     for (const name of [
       'WorkspaceFilesPanel',
+      'WorkspaceSearchPanel',
       'WorkspaceContentSearch',
       'WorkspaceGitChanges',
       'WorkspaceGitHistory',
       'WorkspaceFileWorkbench'
     ]) {
-      expect(surface).toContain(name);
+      const host =
+        name === 'WorkspaceContentSearch'
+          ? read(`${root}/src/view/workspace/WorkspaceSearchPanel.vue`)
+          : surface;
+      expect(host).toContain(`<${name}`);
       expect(read(`${root}/src/view/workspace/${name}.vue`)).not.toMatch(
         /from ['"]@\/|@myagentroam-enterprise|Conversation(?:Directory|Workspace|Project(?!ion)|Snapshot\b)|new WebSocket|createWorkspaceWatchService|createSessionWatchService/u
       );
@@ -273,8 +279,17 @@ describe('single shared Web implementation', () => {
       'StandaloneFilePreviewPage'
     ]) {
       expect(existsSync(`ee/web/src/view/workspace/${name}.vue`)).toBe(false);
-      expect(manifest.exports[`./${name}.vue`]).toBe(`./src/view/workspace/${name}.vue`);
-      expect(read(`${root}/src/view/workspace/${name}.vue`)).not.toMatch(
+      const target =
+        name === 'CodeFileEditor'
+          ? './src/view/workspace/code-file-editor.ts'
+          : `./src/view/workspace/${name}.vue`;
+      expect(manifest.exports[`./${name}.vue`]).toBe(target);
+      const source = read(`${root}/${target}`);
+      if (name === 'CodeFileEditor') {
+        expect(source).toContain("export { default } from '@myagentroam/code-editor/editor'");
+        expect(existsSync(`${root}/src/view/workspace/CodeFileEditor.vue`)).toBe(false);
+      }
+      expect(source).not.toMatch(
         /from ['"]@\/|enterprise-web|Conversation(?:Directory|Workspace|Project(?!ion)|Snapshot\b)|\/api\/conversations/u
       );
     }
@@ -926,14 +941,16 @@ describe('single shared Web implementation', () => {
     expect(wrapper).toContain('@myagentroam/web-core/WorkspaceRegistrationPicker.vue');
   });
 
-  it('reuses common history pagination and realtime coordination without private API dependencies', () => {
+  it('shares history pagination, realtime coordination and terminal services without private copies', () => {
     for (const [file, entry] of [
       ['workbench-conversation-paging-service', 'conversation-paging'],
-      ['workbench-conversation-realtime-service', 'conversation-realtime'],
-      ['terminal-relay-service', 'terminal-relay']
+      ['workbench-conversation-realtime-service', 'conversation-realtime']
     ]) {
       expectSharedEntry(`ee/web/src/service/${file}.ts`, entry!);
     }
+    expect(existsSync('ee/web/src/service/terminal-relay-service.ts')).toBe(false);
+    expect(existsSync('ee/web/src/service/terminal-service.ts')).toBe(false);
+    expect(existsSync(`${root}/src/service/terminal-service.ts`)).toBe(true);
     for (const locale of ['en-US', 'zh-CN']) {
       expect(read(`ee/web/src/i18n/messages.generated.${locale}.ts`)).not.toMatch(
         /'(?:workbenchConversationPagingService|terminalRelayService)\.[^']+':/u
