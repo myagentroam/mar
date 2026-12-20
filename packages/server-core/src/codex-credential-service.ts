@@ -58,6 +58,7 @@ import {
   CHATGPT_JWKS_ENDPOINT,
   CHATGPT_REVOKE_ENDPOINT,
   CHATGPT_PLAN_SCOPE,
+  modelSocks5UrlSchema,
   networkProxyIdSchema,
   chatgptTokenResponseSchema,
   verifyChatgptIdentity,
@@ -112,16 +113,26 @@ const loginDraftObjectSchema = z
   .object({
     name: z.string().trim().min(1).max(128),
     ownership: credentialOwnershipInputSchema,
-    socks5Url: z.string().url().max(2048).nullable().optional(),
+    socks5Url: modelSocks5UrlSchema.nullable().optional(),
     networkProxyId: networkProxyIdSchema.nullable().optional(),
     targetCredentialId: z.string().trim().min(1).max(128).optional()
   })
   .strict();
+type CredentialProxyInput = Pick<
+  z.infer<typeof loginDraftObjectSchema>,
+  'networkProxyId' | 'socks5Url'
+>;
+function singleProxySource(input: CredentialProxyInput) {
+  return !(input.networkProxyId && input.socks5Url);
+}
+const loginDraftSchema = loginDraftObjectSchema.refine(singleProxySource);
+const credentialUpdateSchema = loginDraftObjectSchema
+  .omit({ targetCredentialId: true })
+  .partial()
+  .refine(singleProxySource);
+
 // Older clients only know the inline field. Preserve a resource binding until explicitly replaced.
-function credentialProxySelection(
-  input: Pick<z.infer<typeof loginDraftObjectSchema>, 'networkProxyId' | 'socks5Url'>,
-  current?: CredentialRecord
-) {
+function credentialProxySelection(input: CredentialProxyInput, current?: CredentialRecord) {
   return {
     networkProxyId:
       input.networkProxyId === undefined && !input.socks5Url
@@ -133,52 +144,6 @@ function credentialProxySelection(
         : (input.socks5Url ?? null)
   };
 }
-const loginDraftSchema = loginDraftObjectSchema.superRefine((draft, context) => {
-  if (
-    draft.socks5Url !== undefined &&
-    draft.socks5Url !== null &&
-    !isValidSocks5Url(draft.socks5Url)
-  )
-    context.addIssue({
-      code: 'custom',
-      path: ['socks5Url'],
-      message: 'SOCKS5 proxy is required'
-    });
-  if (draft.networkProxyId !== undefined && draft.networkProxyId !== null && draft.socks5Url) {
-    context.addIssue({
-      code: 'custom',
-      path: ['networkProxyId'],
-      message: 'a credential cannot use both inline and referenced proxies'
-    });
-  }
-});
-const credentialUpdateSchema = z
-  .object({
-    name: z.string().trim().min(1).max(128).optional(),
-    ownership: credentialOwnershipInputSchema.optional(),
-    socks5Url: z.string().url().max(2048).nullable().optional(),
-    networkProxyId: networkProxyIdSchema.nullable().optional()
-  })
-  .strict()
-  .superRefine((draft, context) => {
-    if (
-      draft.socks5Url !== undefined &&
-      draft.socks5Url !== null &&
-      !isValidSocks5Url(draft.socks5Url)
-    )
-      context.addIssue({
-        code: 'custom',
-        path: ['socks5Url'],
-        message: 'SOCKS5 proxy is required'
-      });
-    if (draft.networkProxyId !== undefined && draft.networkProxyId !== null && draft.socks5Url) {
-      context.addIssue({
-        code: 'custom',
-        path: ['networkProxyId'],
-        message: 'a credential cannot use both inline and referenced proxies'
-      });
-    }
-  });
 
 interface ConditionalCredentialMutation {
   readonly credential: CredentialRecord;

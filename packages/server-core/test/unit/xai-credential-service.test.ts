@@ -564,6 +564,19 @@ describe('Grok subscription credential lifecycle', () => {
     await expect(f.service.refresh(1, id)).rejects.toThrow('CODEX_CREDENTIAL_REAUTH_REQUIRED');
   });
 
+  it('rejects invalid inline URLs on login and edit without replacing the saved resource', async () => {
+    const f = fixture(true, true);
+    const id = await f.login();
+    const calls = f.request.mock.calls.length;
+    const input = { socks5Url: 'socks5://proxy.test:1080/invalid-path', networkProxyId: null };
+    await expect(f.service.update(1, id, input)).rejects.toThrow('CODEX_CREDENTIAL_INPUT_INVALID');
+    await expect(
+      f.service.startLogin(actor, { ...f.draft, ...input, targetCredentialId: id })
+    ).rejects.toThrow('CODEX_CREDENTIAL_INPUT_INVALID');
+    expect(f.document().credentials[0]).toMatchObject({ networkProxyId: 'proxy', proxy: null });
+    expect(f.request).toHaveBeenCalledTimes(calls);
+  });
+
   it('rejects invalid proxies before network access and never retries direct after a proxy failure', async () => {
     const f = fixture(true);
     await expect(
