@@ -328,6 +328,17 @@ const connection = useSurfaceConnection({
   }
 });
 const workspacePaused = computed(() => connection.value !== 'ready');
+// Paused mobile panels are hidden. Close the layer so its scrim and back entry go too.
+watch(
+  () =>
+    workspacePaused.value &&
+    props.page.layout.mobileViewport &&
+    props.page.layout.mobileWorkspaceSurface !== 'conversation',
+  (hidden) => {
+    if (hidden) props.page.layout.closeMobileWorkspaceSurface();
+  },
+  { immediate: true }
+);
 const retainedSession = computed(() => {
   const { page } = props;
   return (

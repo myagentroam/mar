@@ -411,11 +411,58 @@ test('Quick Open refreshes workspaces on disconnect and reconnect without reopen
   await expect(project).toBeVisible();
 });
 
+for (const [surface, opener] of [
+  ['sessions', '打开会话列表'],
+  ['inspector', '打开辅助工作面']
+] as const) {
+  test(`Mobile Workspace releases the ${surface} scrim during reconnect`, async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const gate = Promise.withResolvers<void>();
+    let reconnecting = false;
+    await prepareNetwork(page, true, undefined, {
+      beforeSessionWatch: () => (reconnecting ? gate.promise : undefined)
+    });
+    const main = page.locator('.workspace-grid > .conversation-panel');
+    const input = main.locator('.composer-input');
+    const scrim = page.locator('.workspace-surface-scrim');
+    const open = page.getByRole('button', { name: opener, exact: true });
+    await input.fill('保留草稿');
+    await open.click();
+    await expect(scrim).toBeVisible();
+    reconnecting = true;
+    try {
+      await page.evaluate(() => {
+        (
+          window as unknown as { __consoleMockWorkbenchWebSocket: { closeActive(): void } }
+        ).__consoleMockWorkbenchWebSocket.closeActive();
+      });
+      await expect(main.locator('.composer-working')).toHaveText('正在重新连接');
+      await expect(scrim).toHaveCount(0);
+      await expect(main.getByText('正文 tree-1', { exact: true })).toBeInViewport();
+      await expect(input).not.toBeEditable();
+      await page.screenshot({
+        path: testInfo.outputPath('reconnecting.png'),
+        animations: 'disabled'
+      });
+    } finally {
+      gate.resolve();
+    }
+    await expect(input).toBeEditable();
+    await expect(input).toHaveValue('保留草稿');
+    await expect(scrim).toHaveCount(0);
+    await open.click();
+    await expect(scrim).toBeVisible();
+  });
+}
+
 test('Offline Workspace retains the open session and draft until the Node returns', async ({
   page
 }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 800 });
   await prepareNetwork(page, true, undefined, { queued: true, paged: true });
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   const main = page.locator('.workspace-grid > .conversation-panel');
   const input = main.locator('.composer-input');
   const status = main.locator('.composer-working');

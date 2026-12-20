@@ -265,6 +265,7 @@ test('Workbench controls preserve selection, neutral action feedback, focus, and
     expect(colors.bottomBorder).toBe('0px');
     expect(colors.shadow).not.toContain('inset');
   };
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   const refresh = page.getByRole('button', { name: '刷新文件', exact: true });
   await expect(refresh).toBeEnabled();
   for (const theme of ['daylight', 'dark']) {
