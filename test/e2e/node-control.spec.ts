@@ -283,8 +283,7 @@ test('Admin creates a one-use token and Node registers, sends heartbeats, and ca
     const runtimeCredentialCapability = {
       apiVersion: 1,
       websocket: true,
-      httpVersions: ['1.1', '2'],
-      unifiedCompactControl: true
+      httpVersions: ['1.1', '2']
     };
     const socket = new WebSocket(baseUrl.replace('http', 'ws') + '/api/node/connect');
     await onceOpen(socket);

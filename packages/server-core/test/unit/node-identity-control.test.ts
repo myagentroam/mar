@@ -406,7 +406,6 @@ describe('public Node identity connection lifecycle', () => {
           apiVersion: 1,
           websocket: true,
           httpVersions: ['1.1', '2'],
-          unifiedCompactControl: true,
           smartCompactControl: true
         },
         metadata: { osRelease: '6.8.0', desktopSession: 'AVAILABLE', futureField: true }
@@ -425,8 +424,7 @@ describe('public Node identity connection lifecycle', () => {
         marAgentRuntimeCredentials: {
           apiVersion: 1,
           websocket: true,
-          httpVersions: ['1.1', '2'],
-          unifiedCompactControl: true
+          httpVersions: ['1.1', '2']
         },
         osRelease: '6.8.0',
         desktopSession: 'AVAILABLE'
@@ -458,8 +456,7 @@ describe('public Node identity connection lifecycle', () => {
       const capability = {
         apiVersion: 1,
         websocket: true,
-        httpVersions: ['1.1', '2'],
-        unifiedCompactControl: true
+        httpVersions: ['1.1', '2']
       };
       const metadata = {
         nodeAppVersion: '0.16.2',

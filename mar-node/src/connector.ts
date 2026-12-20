@@ -633,13 +633,8 @@ export class NodeConnector {
       ...(options.capabilities ?? unavailableCapabilities()),
       automationExecution: {
         apiVersion: automationExecutionApiVersion,
-        conversation: true,
-        sessionPin: true,
-        webhookContext: true,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
       },
-      workSignals: 1,
-      durableExecutionInput: true,
       systemStatus: { apiVersion: 1 }
     };
     this.conversationHostingProbe = options.conversationHostingProbe ?? probeBubblewrap;
@@ -788,13 +783,8 @@ export class NodeConnector {
             ...this.browserCapability(),
             automationExecution: {
               apiVersion: automationExecutionApiVersion,
-              conversation: true,
-              sessionPin: true,
-              webhookContext: true,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
             },
-            workSignals: 1,
-            durableExecutionInput: true,
             metadata: projectUpgradeMetadata(capabilities.metadata)
           })
         )

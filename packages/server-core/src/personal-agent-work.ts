@@ -184,14 +184,13 @@ async function prepareStart(
   call: WorkCall
 ) {
   const { workspaceId } = context;
-  // Existing sessions already supply their model. The broker checks delegated input support.
+  // Existing sessions already supply their model.
   const location = z
     .object({
-      workSignals: z.literal(1),
       workspace: z.object({ id: z.literal(workspaceId), path: z.string().min(1) })
     })
     .safeParse(await call('session.cli.context', {}));
-  if (!location.success) throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
+  if (!location.success) throw new Error('NODE_RESPONSE_INVALID');
   const profiles = z
     .object({
       profiles: z.array(

@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  OPENAI_IMAGE_EDIT_ENDPOINT,
-  OPENAI_IMAGE_GENERATION_ENDPOINT,
   codexCredentialOwnershipSchema,
   codexCredentialDetailsSchema,
   codexCredentialSummarySchema,
@@ -141,25 +139,20 @@ describe('Retired Smart Compact wire fields', () => {
       namespacedTools: true,
       responsesOptionalParameters: true,
       responsesHttpContinuation: true,
-      contextGcControl: true,
-      contextGcWithThought: true,
-      unifiedCompactControl: true,
       modelSocks5Proxy: true,
-      conversationModels: true,
       resourceInput: true,
       httpVersions: ['1.1', '2']
     };
     const manifest = {
       platform: 'linux',
       architecture: 'x64',
-      nodeAppVersion: '0.16.2',
+      nodeAppVersion: '0.17.0',
       nodeVersion: 'v24.15.0',
       metadata: { osRelease: '6.8.0', osVersion: 'Linux' },
       codex: { available: false },
       claudeCode: { available: false },
       openCode: { available: false },
-      marAgent: { available: true, version: '0.16.2' },
-      openaiImageGeneration: true,
+      marAgent: { available: true, version: '0.17.0' },
       promptCompletion: { apiVersion: 1, contextVersion: 3, automaticTriggers: true },
       chatgptLogin: { apiVersion: 1, loopback: true },
       workspaceDirectTransfer: {
@@ -180,7 +173,19 @@ describe('Retired Smart Compact wire fields', () => {
     expect(
       nodeCapabilitiesSchema.parse({
         ...manifest,
-        marAgentRuntimeCredentials: { ...marAgentRuntimeCredentials, smartCompactControl: true }
+        workSignals: 1,
+        durableExecutionInput: true,
+        openaiImageGeneration: true,
+        marAgentRuntimeCredentials: {
+          ...marAgentRuntimeCredentials,
+          smartCompactControl: true,
+          unifiedCompactControl: true,
+          contextGcWithThought: true,
+          contextGcControl: true,
+          conversationModels: true,
+          mediaInput: true,
+          localVideoInput: true
+        }
       })
     ).toEqual(manifest);
   });
@@ -733,80 +738,13 @@ describe('MAR Agent dynamic credential shared protocol', () => {
     ).toBe(false);
   });
 
-  it('uses an independent Provider ticket for image generation without depending on the active model credential or IMAGE input', () => {
-    const imageTicket = {
-      ...ticket,
-      allowedModelIds: ['image-generation'],
-      purpose: 'IMAGE_GENERATION' as const
-    };
-    const imageGeneration = {
-      provider: 'CODEX',
-      config: { credentialId: 'credential-1', modelId: 'gpt-image-2' },
-      generateEndpoint: 'https://chatgpt.com/backend-api/codex/images/generations',
-      editEndpoint: 'https://chatgpt.com/backend-api/codex/images/edits',
-      imageModelId: 'gpt-image-2',
-      httpVersion: '1.1',
-      credential: {
-        type: 'RUNTIME_TICKET',
-        credentialId: 'credential-1',
-        ticket: imageTicket
-      }
-    } as const;
-
-    expect(
-      marAgentRuntimeModelConfigurationSchema.parse({
-        ...baseModel,
-        protocol: 'ANTHROPIC_MESSAGES',
-        hostedWebSearch: false,
-        responsesTransport: undefined,
-        responsesPreviousResponseId: false,
-        inputCapabilities: ['TEXT'],
-        credential: { type: 'INLINE_API_KEY', value: 'coding-key' },
-        imageGeneration
-      })
-    ).toMatchObject({ imageGeneration });
-    expect(
-      marAgentRuntimeModelConfigurationSchema.safeParse({
-        ...baseModel,
-        credential: { type: 'INLINE_API_KEY', value: 'coding-key' },
-        imageGeneration: {
-          ...imageGeneration,
-          credential: {
-            ...imageGeneration.credential,
-            ticket: { ...imageTicket, purpose: 'MODEL' }
-          }
-        }
-      }).success
-    ).toBe(false);
-  });
-
-  it('accepts an OpenAI image key and authenticated proxy only at the official endpoints', () => {
-    const imageGeneration = {
-      provider: 'OPENAI',
-      generateEndpoint: OPENAI_IMAGE_GENERATION_ENDPOINT,
-      editEndpoint: OPENAI_IMAGE_EDIT_ENDPOINT,
-      imageModelId: 'gpt-image-2',
-      httpVersion: '1.1',
-      socks5Url: 'socks5://user:password@proxy.test:1080',
-      credential: { type: 'INLINE_API_KEY', value: 'image-key' }
-    } as const;
+  it('rejects image credentials embedded in a runtime text model', () => {
     const runtime = { ...baseModel, credential: { type: 'INLINE_API_KEY', value: 'text-key' } };
-    expect(
-      marAgentRuntimeModelConfigurationSchema.parse({ ...runtime, imageGeneration })
-    ).toMatchObject({ imageGeneration });
-
-    for (const invalid of [
-      { generateEndpoint: 'https://different.test/v1/images/generations' },
-      { editEndpoint: OPENAI_IMAGE_GENERATION_ENDPOINT },
-      { provider: 'CODEX' },
-      { provider: 'BYTED_ARK', socks5Url: undefined },
-      { credential: undefined },
-      { socks5Url: 'http://proxy.test:1080' }
-    ]) {
+    for (const credential of [runtime.credential, { type: 'RUNTIME_TICKET', ticket }]) {
       expect(
         marAgentRuntimeModelConfigurationSchema.safeParse({
           ...runtime,
-          imageGeneration: { ...imageGeneration, ...invalid }
+          imageGeneration: { credential }
         }).success
       ).toBe(false);
     }
@@ -911,7 +849,7 @@ describe('MAR Agent dynamic credential shared protocol', () => {
 
   it.each([
     ['unsupported API version', { apiVersion: 2 }],
-    ['wrong type for a known capability', { unifiedCompactControl: 'true' }],
+    ['wrong type for a known capability', { modelSocks5Proxy: 'true' }],
     ['missing API version', { apiVersion: undefined }],
     ['missing WebSocket support', { websocket: undefined }],
     ['missing HTTP versions', { httpVersions: undefined }]

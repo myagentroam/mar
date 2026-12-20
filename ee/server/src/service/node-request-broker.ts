@@ -139,8 +139,6 @@ export class NodeRequestBroker {
     private readonly socketFor: (nodeId: string) => WebSocket | undefined,
     private readonly connectionPolicy: {
       readonly allows: (socket: WebSocket, operation: string) => boolean;
-      readonly supportsWorkSignals?: (nodeId: string) => boolean;
-      readonly supportsDurableExecutionInput?: (nodeId: string) => boolean;
     },
     private readonly services: {
       readonly usageGrants: Pick<ModelUsageGrants, 'issue'>;
@@ -452,19 +450,6 @@ export class NodeRequestBroker {
     if (connection !== undefined && !this.connectionPolicy.allows(connection, operation))
       throw new NodeRequestAdmissionError('NODE_CAPABILITIES_PENDING');
     const workInput = operation === 'session.message' || operation === 'session.start';
-    if (
-      connection !== undefined &&
-      (workInput || operation === 'conversation.runtime.message') &&
-      this.connectionPolicy.supportsDurableExecutionInput?.(nodeId) !== true
-    )
-      throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
-    const hints = user.preparedExecution?.dispatchHints;
-    if (
-      connection &&
-      (hints?.workWake || hints?.delegatedWork || operation === 'session.work.subscribe') &&
-      !this.connectionPolicy.supportsWorkSignals?.(nodeId)
-    )
-      throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
     const goalCommand =
       operation === 'session.command.execute' && record(data) && data.commandId === 'goal';
     const [gitPrepared, browserUseEnabled] = await Promise.all([

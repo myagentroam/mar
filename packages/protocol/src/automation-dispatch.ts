@@ -30,10 +30,7 @@ export type ConversationAutomation = z.infer<typeof conversationAutomationSchema
 export const automationExecutionApiVersion = 1;
 export const automationExecutionCapabilitySchema = z.object({
   apiVersion: z.number().int().positive(),
-  timezone: z.string().min(1).max(128).optional(),
-  webhookContext: z.literal(true).optional(),
-  conversation: z.literal(true).optional(),
-  sessionPin: z.literal(true).optional()
+  timezone: z.string().min(1).max(128).optional()
 });
 
 /** Server-authored input for one execution, never an editable task or an external delivery. */

@@ -462,7 +462,6 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
               architecture: 'x64',
               nodeVersion: process.version,
               nodeAppVersion: nodePackage.version,
-              durableExecutionInput: true,
               codex: { available: true, version: 'test' },
               claudeCode: { available: false }
             }

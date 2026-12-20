@@ -57,14 +57,11 @@ describe('connector protocol', () => {
     ])
       expect(preparedExecutionSchema.safeParse({ connectors }).success).toBe(false);
   });
-  it('negotiates unified execution without treating extra capability fields as grants', () => {
-    const previous = { apiVersion: 1, packages: [] };
-    expect(connectorCapabilitySchema.parse(previous)).toEqual(previous);
-    const current = { ...previous, unifiedExecution: true };
-    expect(connectorCapabilitySchema.parse({ ...current, futureField: true })).toEqual(current);
+  it('does not treat extra capability fields as grants', () => {
+    const manifest = { apiVersion: 1, packages: [] };
     expect(
-      connectorCapabilitySchema.safeParse({ ...current, unifiedExecution: 'true' }).success
-    ).toBe(false);
+      connectorCapabilitySchema.parse({ ...manifest, unifiedExecution: true, futureField: true })
+    ).toEqual(manifest);
   });
   it('preserves an explicit empty capability and rejects ambiguous package reports', () => {
     const item = {

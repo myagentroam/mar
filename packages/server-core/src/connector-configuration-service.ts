@@ -20,7 +20,6 @@ import type {
   ConnectorScene,
   ConnectorTarget,
   ConnectorTemplate,
-  ImageGenerationModel,
   ResourceOwnership
 } from '@myagentroam/protocol';
 
@@ -45,7 +44,6 @@ export interface ConnectorSelection {
   readonly bindingRevision: number;
   readonly config: Readonly<Record<string, string | boolean>>;
   readonly bindings: readonly ConnectorBindingSelection[];
-  readonly legacyNodeScenes: readonly ConnectorScene[];
 }
 
 export interface ConnectorExecutionScope extends ConnectorTarget {
@@ -574,8 +572,7 @@ export class ConnectorConfigurationService {
         instanceId: item.id,
         bindingRevision: item.bindingRevision,
         config,
-        bindings: this.#bindings(manifest, item.config),
-        legacyNodeScenes: legacyNodeScenes(manifest, !!item.upload)
+        bindings: this.#bindings(manifest, item.config)
       });
     }
     return selected;
@@ -632,36 +629,6 @@ export class ConnectorConfigurationService {
       if (!(await this.#codexUsable(input.userId, currentId)))
         throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     }
-  }
-
-  /** Compatibility projection for pre-connector Nodes; only this legacy path returns static credentials. */
-  async forLegacyExecution(
-    scope: ConnectorExecutionScope,
-    supportsOpenAiImages: boolean,
-    supportsSocks5Proxy = false
-  ): Promise<ImageGenerationModel | null> {
-    const selected = (await this.selectForExecution(scope)).find(
-      (item) => item.packageId === 'imagegen'
-    );
-    if (!selected) return null;
-    const item = await this.#byId(selected.instanceId);
-    if (!item || item.bindingRevision !== selected.bindingRevision)
-      throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
-    const config = item.config;
-    if (config['authType'] === 'API_KEY') {
-      if (
-        !supportsOpenAiImages ||
-        typeof config['apiKey'] !== 'string' ||
-        (typeof config['socks5Url'] === 'string' && !supportsSocks5Proxy)
-      )
-        return null;
-      return legacyImageModel(item, config);
-    }
-    if (config['authType'] !== 'CODEX_OAUTH') return null;
-    const credentialId = config['credentialId'];
-    if (typeof credentialId !== 'string') return null;
-    // selectForExecution has already checked current user scope and credential status.
-    return legacyImageModel(item, config);
   }
 
   async #authorizedCurrent(
@@ -955,22 +922,6 @@ interface StoredOverride {
 function joinedOverride(row: RowDataPacket, level: 'node' | 'workspace'): StoredOverride | null {
   const mode = row[`${level}_mode`];
   return mode == null ? null : { mode, revision: String(row[`${level}_revision`]) };
-}
-
-// Older v1 loaders reject the entire run during preflight, even for one incompatible
-// package. This projection is only for those Nodes, never for template or user access.
-function legacyNodeScenes(
-  manifest: ConnectorManifest,
-  uploaded: boolean
-): readonly ConnectorScene[] {
-  const configured = !!(manifest.configSchema || manifest.credentials);
-  if (
-    uploaded &&
-    (manifest.scenes.includes('PLAN') || (configured && manifest.scenes.includes('HOSTED')))
-  )
-    return [];
-  if (!manifest.scripts?.length) return manifest.scenes;
-  return manifest.scenes.filter((scene) => scene === 'RUN' || (scene === 'HOSTED' && !configured));
 }
 
 export function connectorTemplateFromManifest(manifest: ConnectorManifest): ConnectorTemplate {
@@ -1283,31 +1234,6 @@ function resolveRequestedEnabled(
     source,
     effectiveEnabled: effectiveOverride ? effectiveOverride.mode === 'ON' : defaultEnabled,
     specificity: targetOverride ? (workspaceScope ? 3 : 2) : effectiveOverride ? 2 : 1
-  };
-}
-function legacyImageModel(
-  item: StoredConnector,
-  values: Readonly<Record<string, string | boolean>>
-): ImageGenerationModel {
-  const provider = 'OPENAI';
-  const base = { id: item.id, name: item.name, enabled: item.enabled, ownership: item.ownership };
-  const modelId = typeof values['modelId'] === 'string' ? values['modelId'] : '';
-  if (values['authType'] === 'CODEX_OAUTH') {
-    return {
-      ...base,
-      provider,
-      config: { authType: 'CODEX_OAUTH', credentialId: String(values['credentialId']), modelId }
-    };
-  }
-  return {
-    ...base,
-    provider,
-    config: {
-      authType: 'API_KEY',
-      modelId,
-      apiKey: typeof values['apiKey'] === 'string' ? values['apiKey'] : undefined,
-      ...(typeof values['socks5Url'] === 'string' ? { socks5Url: values['socks5Url'] } : {})
-    }
   };
 }
 function isDuplicate(error: unknown): boolean {

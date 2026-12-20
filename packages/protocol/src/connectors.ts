@@ -155,8 +155,6 @@ export const connectorPackagesResponseSchema = z.object({ packages });
 export type ConnectorPackagesResponse = z.infer<typeof connectorPackagesResponseSchema>;
 export const connectorCapabilitySchema = z.object({
   apiVersion: revision,
-  // Accepts execution-scoped grants independently of the manifest's legacy scene list.
-  unifiedExecution: z.boolean().optional(),
   packages,
   failures: z.array(z.object({ id: packageId, code: id })).optional()
 });

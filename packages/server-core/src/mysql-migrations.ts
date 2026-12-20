@@ -32,6 +32,7 @@ export async function runServerMysqlMigrations(
   const errors: unknown[] = [];
   let lockName: string | undefined;
   let reusable = true;
+  let compacting = false;
   try {
     // GET_LOCK is instance-wide. Key the whole migration plan by the selected schema, not
     // the URL, account or edition. Hashing keeps even long multibyte names within 64 characters.
@@ -63,9 +64,19 @@ export async function runServerMysqlMigrations(
     if (identity !== 'empty') {
       await validateMysqlSchema(connection, { schema_migrations: SERVER_MIGRATION_LEDGER_SQL });
       const [rows] = await connection.query(
-        'SELECT namespace,version,name,checksum,status FROM schema_migrations ORDER BY namespace,version'
+        `SELECT namespace,version,name,checksum,status,completed_at,error_summary
+         FROM schema_migrations ORDER BY namespace,version`
       );
       history = validateHistory(normalizeReleasedHistory(rows, plan, replacements), plan);
+      if (replacements.length) {
+        // SHOW CREATE TABLE omits triggers that can turn ledger compaction into business writes.
+        const [triggers] = await connection.query(
+          `SELECT 1 FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA=DATABASE()
+           AND EVENT_OBJECT_TABLE='schema_migrations' AND EVENT_MANIPULATION IN ('DELETE','UPDATE') LIMIT 1`
+        );
+        if (!Array.isArray(triggers) || triggers.length)
+          throw new Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      }
       // A failed DDL may have partially committed. Only its original migration can
       // resume it. In every case, defer the ledger rewrite until final validation.
       if (replacements.length && history.every((row) => row.status === 'COMPLETED')) {
@@ -103,7 +114,7 @@ export async function runServerMysqlMigrations(
           );
         } catch (error) {
           await connection.execute(
-            "UPDATE schema_migrations SET status='FAILED',error_summary=? WHERE namespace=? AND version=?",
+            "UPDATE schema_migrations SET status='FAILED',error_summary=? WHERE namespace=? AND version=? AND status='STARTED'",
             ['SERVER_DATABASE_MIGRATION_STEP_FAILED', namespace, migration.version]
           );
           throw error;
@@ -111,11 +122,19 @@ export async function runServerMysqlMigrations(
       }
     }
     await plan.validate(connection);
-    if (replacements.length) await compactReleasedHistory(connection, replacements);
+    if (replacements.length) {
+      compacting = true;
+      await connection.query('START TRANSACTION');
+      await compactReleasedHistory(connection, replacements);
+      await connection.query('COMMIT');
+      compacting = false;
+    }
   } catch (error) {
     errors.push(error);
   } finally {
     try {
+      // Never unlock or pool a session whose compaction transaction is unresolved.
+      if (compacting) await connection.query('ROLLBACK');
       if (lockName) {
         const [rows] = await connection.execute('SELECT RELEASE_LOCK(?) AS released', [lockName]);
         reusable = (rows as { released: number }[])[0]?.released === 1;
@@ -141,6 +160,15 @@ function normalizeReleasedHistory(
   replacements: HistoryRow[]
 ): unknown {
   if (!Array.isArray(rows)) return rows;
+  // Check the original records before replacing a released prefix with one synthetic row.
+  for (const row of rows) {
+    if (
+      !row ||
+      (row.status === 'COMPLETED') !== (row.completed_at !== null) ||
+      (row.status === 'FAILED') !== (row.error_summary !== null)
+    )
+      throw new Error('SERVER_DATABASE_MIGRATION_HISTORY_INVALID');
+  }
   for (const namespace of ['core', 'enterprise'] as const) {
     const baseline = plan[namespace]?.[0];
     const prefix = baseline?.releasedHistory;
@@ -175,22 +203,15 @@ async function compactReleasedHistory(
   connection: MysqlMigrationConnection,
   replacements: HistoryRow[]
 ): Promise<void> {
-  await connection.query('START TRANSACTION');
-  try {
-    for (const row of replacements) {
-      await connection.execute('DELETE FROM schema_migrations WHERE namespace=? AND version<?', [
-        row.namespace,
-        row.version
-      ]);
-      await connection.execute(
-        'UPDATE schema_migrations SET name=?,checksum=? WHERE namespace=? AND version=?',
-        [row.name, row.checksum, row.namespace, row.version]
-      );
-    }
-    await connection.query('COMMIT');
-  } catch (error) {
-    await connection.query('ROLLBACK');
-    throw error;
+  for (const row of replacements) {
+    await connection.execute('DELETE FROM schema_migrations WHERE namespace=? AND version<?', [
+      row.namespace,
+      row.version
+    ]);
+    await connection.execute(
+      'UPDATE schema_migrations SET name=?,checksum=? WHERE namespace=? AND version=?',
+      [row.name, row.checksum, row.namespace, row.version]
+    );
   }
 }
 

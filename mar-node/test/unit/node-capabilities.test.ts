@@ -24,14 +24,8 @@ describe('Node capability version reporting', () => {
         namespacedTools: true,
         responsesOptionalParameters: true,
         responsesHttpContinuation: true,
-        conversationModels: true,
-        contextGcControl: true,
-        contextGcWithThought: true,
-        unifiedCompactControl: true,
         modelSocks5Proxy: true,
         resourceInput: true,
-        mediaInput: true,
-        localVideoInput: true,
         serviceTiers: ['auto', 'default', 'flex', 'priority', 'fast', 'ultrafast']
       });
       expect(capabilities.workspaceDirectTransfer).toEqual({
@@ -145,9 +139,6 @@ describe('Node capability version reporting', () => {
           codex: initial.codex,
           automationExecution: {
             apiVersion: 1,
-            sessionPin: true,
-            conversation: true,
-            webhookContext: true,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
           }
         }
@@ -167,9 +158,6 @@ describe('Node capability version reporting', () => {
         browser: { apiVersion: 1, nodeGeneration: browserOwner.nodeGeneration, ice: false },
         automationExecution: {
           apiVersion: 1,
-          sessionPin: true,
-          conversation: true,
-          webhookContext: true,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
         }
       });
@@ -186,9 +174,6 @@ describe('Node capability version reporting', () => {
           payload: expect.objectContaining({
             automationExecution: {
               apiVersion: 1,
-              sessionPin: true,
-              conversation: true,
-              webhookContext: true,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
             },
             codex: current.codex
@@ -249,15 +234,10 @@ describe('Node capability version reporting', () => {
         expect(sent).toHaveLength(1);
         expect(sent[0]?.payload).toEqual({
           ...initial,
-          durableExecutionInput: true,
-          workSignals: 1,
           systemStatus: { apiVersion: 1 },
-          connectors: { apiVersion: 1, packages: [], unifiedExecution: true },
+          connectors: { apiVersion: 1, packages: [] },
           automationExecution: {
             apiVersion: 1,
-            sessionPin: true,
-            conversation: true,
-            webhookContext: true,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
           },
           metadata: {

@@ -59,7 +59,6 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1'],
         resourceInput: true
       })
@@ -83,7 +82,6 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1']
       })
     });
@@ -119,7 +117,7 @@ describe('Server MAR Agent runtime model service', () => {
         websocket: true,
         httpVersions: ['1.1', '2']
       }),
-      connectors: { selectForExecution: image, forLegacyExecution: image },
+      connectors: { selectForExecution: image },
       compact: { runtime: compact },
       id: () => 'completion-scope'
     });
@@ -187,24 +185,12 @@ describe('Server MAR Agent runtime model service', () => {
       },
       nodeCapabilities: () => ({ connectors: undefined }) as unknown as NodeCapabilities,
       connectors: {
-        selectForExecution: vi.fn(async () => []),
-        forLegacyExecution: vi.fn(async () => ({
-          id: 'image-1',
-          name: 'Image',
-          enabled: true,
-          provider: 'OPENAI' as const,
-          config: {
-            authType: 'CODEX_OAUTH' as const,
-            credentialId: 'credential-1',
-            modelId: 'gpt-image-2'
-          }
-        }))
+        selectForExecution: vi.fn(async () => [])
       },
       tickets: { issue },
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1', '2'],
         resourceInput: true
       }),
@@ -228,12 +214,6 @@ describe('Server MAR Agent runtime model service', () => {
         type: 'RUNTIME_TICKET',
         credentialId: 'credential-1',
         ticket: { runtimeScopeId: 'scope-1' }
-      },
-      imageGeneration: {
-        generateEndpoint: 'https://chatgpt.com/backend-api/codex/images/generations',
-        editEndpoint: 'https://chatgpt.com/backend-api/codex/images/edits',
-        imageModelId: 'gpt-image-2',
-        httpVersion: '1.1'
       }
     });
     expect(result.models.find((entry) => entry.id === 'static-model')).toMatchObject({
@@ -242,7 +222,8 @@ describe('Server MAR Agent runtime model service', () => {
     const primaryTicket = result.models.find((entry) => entry.id === 'codex-primary')!.credential;
     const reviewTicket = result.models.find((entry) => entry.id === 'codex-review')!.credential;
     expect(primaryTicket).toEqual(reviewTicket);
-    expect(issue).toHaveBeenCalledTimes(2);
+    expect(issue).toHaveBeenCalledTimes(1);
+    expect(result.model).not.toHaveProperty('imageGeneration');
     expect(issue).toHaveBeenNthCalledWith(1, {
       userId: 7,
       credentialId: 'credential-1',
@@ -251,16 +232,6 @@ describe('Server MAR Agent runtime model service', () => {
       sessionId: 'session-1',
       runtimeScopeId: 'scope-1',
       allowedModelIds: ['codex-primary', 'codex-review']
-    });
-    expect(issue).toHaveBeenNthCalledWith(2, {
-      userId: 7,
-      credentialId: 'credential-1',
-      nodeId: 'node-1',
-      workspaceId: 'workspace-1',
-      sessionId: 'session-1',
-      runtimeScopeId: 'scope-1',
-      allowedModelIds: ['image-generation'],
-      purpose: 'IMAGE_GENERATION'
     });
     expect(JSON.stringify(result)).not.toContain('account-secret');
   });
@@ -276,8 +247,7 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        httpVersions: ['1.1'],
-        contextGcWithThought: true
+        httpVersions: ['1.1']
       }),
       id: () => 'scope-1'
     });
@@ -305,7 +275,6 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => {
         apiVersion: 1;
         websocket: boolean;
-        contextGcWithThought: boolean;
         httpVersions: ('1.1' | '2')[];
       }
     ) =>
@@ -328,7 +297,6 @@ describe('Server MAR Agent runtime model service', () => {
     const supported = createService(() => ({
       apiVersion: 1,
       websocket: true,
-      contextGcWithThought: true,
       httpVersions: ['1.1', '2']
     }));
     const first = await supported.prepare({
@@ -349,7 +317,6 @@ describe('Server MAR Agent runtime model service', () => {
       createService(() => ({
         apiVersion: 1,
         websocket: false,
-        contextGcWithThought: true,
         httpVersions: ['1.1', '2']
       })).prepare({
         userId: 7,
@@ -403,7 +370,6 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1', '2']
       }),
       id: () => 'scope-test'
@@ -452,7 +418,6 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: false,
-        contextGcWithThought: true,
         httpVersions: ['1.1']
       }),
       id: () => 'scope-static-test'

@@ -17,14 +17,8 @@ const runtimeCredentialCapability = (): NonNullable<
   namespacedTools: true,
   responsesOptionalParameters: true,
   responsesHttpContinuation: true,
-  contextGcControl: true,
-  contextGcWithThought: true,
-  unifiedCompactControl: true,
   modelSocks5Proxy: true,
-  conversationModels: true,
   resourceInput: true,
-  mediaInput: true,
-  localVideoInput: true,
   httpVersions: ['1.1', '2']
 });
 const workspaceDirectTransferCapability = (): NonNullable<
@@ -73,7 +67,6 @@ export function unavailableCapabilities(): NodeCapabilities {
     openCode: { available: false },
     marAgent: { available: true, version: nodeAppVersion },
     marAgentRuntimeCredentials: runtimeCredentialCapability(),
-    openaiImageGeneration: true,
     promptCompletion: { apiVersion: 1, contextVersion: 3, automaticTriggers: true },
     chatgptLogin: { apiVersion: 1, loopback: true },
     workspaceDirectTransfer: workspaceDirectTransferCapability(),
@@ -120,7 +113,6 @@ export function detectCapabilities(
     },
     marAgent: { available: true, version: nodeAppVersion },
     marAgentRuntimeCredentials: runtimeCredentialCapability(),
-    openaiImageGeneration: true,
     promptCompletion: { apiVersion: 1, contextVersion: 3, automaticTriggers: true },
     chatgptLogin: { apiVersion: 1, loopback: true },
     workspaceDirectTransfer: workspaceDirectTransferCapability(),
@@ -173,7 +165,6 @@ export async function detectCapabilitiesAsync(
     },
     marAgent: { available: true, version: nodeAppVersion },
     marAgentRuntimeCredentials: runtimeCredentialCapability(),
-    openaiImageGeneration: true,
     promptCompletion: { apiVersion: 1, contextVersion: 3, automaticTriggers: true },
     chatgptLogin: { apiVersion: 1, loopback: true },
     workspaceDirectTransfer: workspaceDirectTransferCapability(),

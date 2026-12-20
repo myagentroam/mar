@@ -463,6 +463,21 @@ test('A failed namespace migration resumes with the same checksum without writin
       error_summary: 'SERVER_DATABASE_MIGRATION_STEP_FAILED'
     });
     fail = false;
+    const step = "WHERE namespace='core' AND version=?";
+    const readStep = async () =>
+      (await pool.execute(`SELECT * FROM schema_migrations ${step}`, [migration.version]))[0];
+    for (const damage of ['completed_at=1', "status='STARTED',completed_at=NULL"]) {
+      await pool.execute(`UPDATE schema_migrations SET ${damage} ${step}`, [migration.version]);
+      const damaged = await readStep();
+      await expect(runServerMysqlMigrations(pool, plan)).rejects.toThrow(
+        'SERVER_DATABASE_MIGRATION_HISTORY_INVALID'
+      );
+      expect(await readStep()).toEqual(damaged);
+    }
+    await pool.execute(
+      `UPDATE schema_migrations SET status='FAILED',completed_at=NULL,error_summary='SERVER_DATABASE_MIGRATION_STEP_FAILED' ${step}`,
+      [migration.version]
+    );
     await runServerMysqlMigrations(pool, plan);
     await expect(prepareMysqlDatabase(pool)).rejects.toThrow(
       'SERVER_DATABASE_MIGRATION_VERSION_UNSUPPORTED'
@@ -528,10 +543,41 @@ test('Released 0.17.0 ledgers compact atomically and reopen without rewriting bu
     await pool.query(
       "UPDATE schema_migrations SET status='COMPLETED' WHERE namespace='enterprise' AND version=10"
     );
+    for (const [namespace, version, damage] of [
+      ['core', 52, 'completed_at=NULL'],
+      ['enterprise', 10, "error_summary='SERVER_DATABASE_MIGRATION_STEP_FAILED'"]
+    ] as const) {
+      await pool.execute(`UPDATE schema_migrations SET ${damage} WHERE namespace=? AND version=?`, [
+        namespace,
+        version
+      ]);
+      const damaged = await ledger();
+      await expect(prepareMysqlDatabase(pool)).rejects.toThrow(
+        'SERVER_DATABASE_MIGRATION_HISTORY_INVALID'
+      );
+      expect(await ledger()).toEqual(damaged);
+      await pool.execute(
+        'UPDATE schema_migrations SET completed_at=?,error_summary=NULL WHERE namespace=? AND version=?',
+        [version * 2 + 1, namespace, version]
+      );
+    }
     await pool.query('ALTER TABLE users ADD COLUMN unexpected int');
     await expect(prepareMysqlDatabase(pool)).rejects.toThrow('SERVER_DATABASE_SCHEMA_MISMATCH');
     expect(await ledger()).toEqual(before);
     await pool.query('ALTER TABLE users DROP COLUMN unexpected');
+    await pool.query(`CREATE TABLE ledger_dependents (
+      namespace varchar(32) NOT NULL, version int NOT NULL,
+      FOREIGN KEY (namespace,version) REFERENCES schema_migrations(namespace,version) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+    await pool.query("INSERT INTO ledger_dependents VALUES ('core',52)");
+    await expect(prepareMysqlDatabase(pool)).rejects.toThrow(
+      'SERVER_DATABASE_FOREIGN_KEYS_UNSUPPORTED'
+    );
+    expect(await ledger()).toEqual(before);
+    expect((await pool.query('SELECT version FROM ledger_dependents'))[0]).toEqual([
+      { version: 52 }
+    ]);
+    await pool.query('DROP TABLE ledger_dependents');
     await prepareMysqlDatabase(pool);
     const after = await ledger();
     expect(after.map((row) => [row.namespace, row.version])).toEqual([

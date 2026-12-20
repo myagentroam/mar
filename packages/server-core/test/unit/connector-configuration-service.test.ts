@@ -424,9 +424,7 @@ describe('ConnectorConfigurationService', () => {
     });
     expect(access.canManageTarget).toHaveBeenCalledTimes(1);
     expect(execute).toHaveBeenCalledTimes(1);
-    expect(await service.selectForExecution(scope)).toMatchObject([
-      { instanceId: 'script-0', legacyNodeScenes: ['RUN'] }
-    ]);
+    expect(await service.selectForExecution(scope)).toMatchObject([{ instanceId: 'script-0' }]);
     expect(execute).toHaveBeenCalledTimes(2);
     expect(access.canUseInstance).toHaveBeenCalledTimes(128);
     expect(access.isPersonalTarget).toHaveBeenCalledTimes(2);
@@ -650,9 +648,7 @@ describe('ConnectorConfigurationService', () => {
       ['RUN', 'PLAN']
     ]) {
       upload.scenes = scenes;
-      expect(await service.selectForExecution(scope)).toMatchObject([
-        { instanceId: 'demo', legacyNodeScenes: [] }
-      ]);
+      expect(await service.selectForExecution(scope)).toMatchObject([{ instanceId: 'demo' }]);
     }
   });
 
@@ -780,7 +776,6 @@ describe('ConnectorConfigurationService', () => {
       { name: 'codex', type: 'CODEX_OAUTH', credentialId: 'cred-1' }
     ]);
     expect(await ark.selectForExecution(scope)).toEqual([]);
-    expect(await ark.forLegacyExecution(scope, true, true)).toBeNull();
   });
 
   it('identifies custom sources without catalog access and only reports sync for eligible targets', async () => {
@@ -844,8 +839,8 @@ describe('ConnectorConfigurationService', () => {
     expect(rows[2]).not.toHaveProperty('requiresTrust');
     expect(access.canManageInstance).not.toHaveBeenCalled();
     expect(await service.selectForExecution(scope)).toMatchObject([
-      { instanceId: 'beta', legacyNodeScenes: ['RUN', 'HOSTED'] },
-      { instanceId: 'gamma', legacyNodeScenes: ['RUN'] }
+      { instanceId: 'beta' },
+      { instanceId: 'gamma' }
     ]);
     // An existing RUN-only upload with the old pending flag is eligible without a new write.
     for (const scene of ['RUN', 'PLAN', 'HOSTED'] as const) {

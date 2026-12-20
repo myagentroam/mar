@@ -1256,12 +1256,6 @@ function runtimeModel(ticketValue: RuntimeCredentialTicket) {
     hostedWebSearch: false,
     responsesTransport: { transport: 'WEBSOCKET' as const },
     responsesPreviousResponseId: true,
-    imageGeneration: {
-      generateEndpoint: 'https://models.example.test/v1/images/generations',
-      editEndpoint: 'https://models.example.test/v1/images/edits',
-      imageModelId: 'gpt-image-2',
-      httpVersion: '1.1' as const
-    },
     enabled: true
   };
 }

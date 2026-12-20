@@ -164,16 +164,11 @@ export class PersonalAgentService {
         throw new Error('NODE_RESPONSE_INVALID');
       return found;
     };
-    // Only a valid ordinary view of the requested session identifies an older Node.
     const lookup = async <T extends { workspaceId: string; sessionId: string }>(
       schema: z.ZodType<T>,
       address: { sessionId: string } & Record<string, unknown>
     ) => {
       const raw = await call('session.get', { view: 'marctl', ...address });
-      if (typeof raw === 'object' && raw !== null && 'view' in raw && raw.view === 'marctl') {
-        sessionView(raw, address.sessionId);
-        throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
-      }
       const result = readProjection(schema, raw);
       if (result.workspaceId !== workspaceId || result.sessionId !== address.sessionId)
         throw new Error('NODE_RESPONSE_INVALID');
@@ -297,16 +292,6 @@ export class PersonalAgentService {
             cursor: command.cursor,
             limit: 10
           });
-          if (
-            typeof raw === 'object' &&
-            raw !== null &&
-            !('view' in raw) &&
-            'unit' in raw &&
-            raw.unit === 'SEGMENT' &&
-            'segments' in raw &&
-            Array.isArray(raw.segments)
-          )
-            throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
           const page = readProjection(personalAgentHistoryPageSchema, raw);
           if (page.workspaceId !== workspaceId || page.sessionId !== command.sessionId)
             throw new Error('NODE_RESPONSE_INVALID');

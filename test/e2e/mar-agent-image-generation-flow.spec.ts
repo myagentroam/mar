@@ -96,13 +96,13 @@ test('runtime image selection rejects a new organization grant for an old config
         new CodexCredentialService(database, { authorization })
       )
     });
-    const select = () =>
-      catalog.forLegacyExecution({ userId: 2, scene: 'RUN', nodeId: 'node' }, true);
-    await expect(select()).resolves.toBeNull();
-    await expect(select()).resolves.toMatchObject({
-      id: 'shared-image',
-      config: { apiKey: 'new-fixture-key' }
-    });
+    const select = () => catalog.selectForExecution({ userId: 2, scene: 'RUN', nodeId: 'node' });
+    await expect(select()).resolves.toEqual([]);
+    const selected = await select();
+    expect(selected).toMatchObject([
+      { instanceId: 'shared-image', bindings: [{ name: 'apiKey', type: 'API_KEY' }] }
+    ]);
+    expect(JSON.stringify(selected)).not.toContain('fixture-key');
   } finally {
     await pool.end();
     await dropPlaywrightTestDatabase(target);

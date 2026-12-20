@@ -537,8 +537,6 @@ export async function composeServerApplication(
       personalHostingAdmission,
       nodeCapability: (nodeId) => nodeControl.runtimeCredentialCapability(nodeId),
       nodeCapabilities: (nodeId) => nodeControl.nodeCapabilities(nodeId),
-      supportsOpenAiImages: (nodeId) =>
-        nodeControl.nodeCapabilities(nodeId)?.openaiImageGeneration === true,
       runtimeCredentialHmacKey,
       now
     });
@@ -982,9 +980,7 @@ export async function composeServerApplication(
     });
     const hostedAutomations = conversationAutomations(
       conversationRuntime,
-      (nodeId) =>
-        nodeControl.nodeCapabilities(nodeId)?.automationExecution?.conversation === true &&
-        nodeControl.automationConnection(nodeId) !== undefined
+      (nodeId) => nodeControl.automationConnection(nodeId) !== undefined
     );
     const canVerifyWebhook = async (
       scope: import('@myagentroam/server-core/automation-webhook-store').AutomationWebhookScope
@@ -1064,8 +1060,7 @@ export async function composeServerApplication(
               supported,
               newSessionSupported: supported,
               webhookSupported: true,
-              webhookContextSupported:
-                nodeControl.nodeCapabilities(node.id)?.automationExecution?.webhookContext === true,
+              webhookContextSupported: supported,
               hourlySupported: true
             };
             return {

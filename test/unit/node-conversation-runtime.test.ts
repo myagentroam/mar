@@ -282,12 +282,6 @@ describe('Node hosted conversation runtime', () => {
           nonce: 'ticket-1',
           signature: 'a'.repeat(64)
         }
-      },
-      imageGeneration: {
-        generateEndpoint: 'https://models.example.test/v1/images/generations',
-        editEndpoint: 'https://models.example.test/v1/images/edits',
-        imageModelId: 'gpt-image-2',
-        httpVersion: '1.1'
       }
     } satisfies MarAgentRuntimeModelConfiguration;
 

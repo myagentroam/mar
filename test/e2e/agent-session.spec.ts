@@ -33,7 +33,6 @@ test('Admin queries and controls sessions through Server and Node without storin
             architecture: 'x64',
             nodeVersion: process.version,
             nodeAppVersion: nodePackage.version,
-            durableExecutionInput: true,
             codex: { available: true, version: 'test' },
             claudeCode: { available: true, version: 'test' }
           }

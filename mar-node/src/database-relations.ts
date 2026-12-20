@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 export function assertNodeNoForeignKeys(database: DatabaseSync): void {
   const tables = database
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")
     .all() as { name: string }[];
   for (const { name } of tables) {
     if (

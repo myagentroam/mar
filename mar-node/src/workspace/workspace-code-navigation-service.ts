@@ -86,6 +86,7 @@ export class WorkspaceCodeNavigationService {
       (typeof symbol !== 'string' && reference === undefined) ||
       (typeof symbol === 'string' && !isNavigationSymbol(path, symbol)) ||
       (includeReferences !== undefined && typeof includeReferences !== 'boolean') ||
+      (input.indexedReferences !== undefined && typeof input.indexedReferences !== 'boolean') ||
       (reference !== undefined && !reference.success) ||
       // `path: '.'` is the explicit workspace-wide symbol search. Every other
       // symbol query must come from a type that enables symbol navigation.
@@ -97,7 +98,6 @@ export class WorkspaceCodeNavigationService {
       if (parsedReference === undefined) return emptyDefinition('READY');
       return this.resolvePath(workspace, path, parsedReference);
     }
-    // Indexed mode overrides the declarations-only fallback sent for older Nodes.
     const withReferences = input.indexedReferences === true || includeReferences !== false;
     const tags = await this.options.declarations.query(
       workspace,

@@ -24,7 +24,6 @@ export function composeServerModels(input: {
   readonly personalHostingAdmission: (userId: number) => Promise<boolean>;
   readonly nodeCapability: NodeControl['runtimeCredentialCapability'];
   readonly nodeCapabilities: NodeControl['nodeCapabilities'];
-  readonly supportsOpenAiImages: (nodeId: string) => boolean;
   readonly runtimeCredentialHmacKey: Buffer;
   readonly now: () => number;
 }) {
@@ -67,8 +66,7 @@ export function composeServerModels(input: {
     onConnectorBudgetExceeded: input.onConnectorBudgetExceeded,
     nodeCapabilities: input.nodeCapabilities,
     tickets: runtimeCredentials,
-    capability: input.nodeCapability,
-    supportsOpenAiImages: input.supportsOpenAiImages
+    capability: input.nodeCapability
   });
   return { models, uploads, connectors, runtimeCredentials, runtimeModels };
 }

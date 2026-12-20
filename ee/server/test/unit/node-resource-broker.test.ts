@@ -8,7 +8,7 @@ afterEach(() => {
   for (const broker of brokers.splice(0)) broker.close();
 });
 
-function fixture(durableInput: boolean | null = true) {
+function fixture() {
   const sent: Array<{ id: string; payload: { operation: string; userAuthorization: unknown } }> =
     [];
   const authorize = vi.fn(
@@ -24,8 +24,7 @@ function fixture(durableInput: boolean | null = true) {
     authorize,
     () => socket as never,
     {
-      allows: (_socket, operation) => !capabilitiesPending || operation === 'node.upgrade.request',
-      ...(durableInput === null ? {} : { supportsDurableExecutionInput: () => durableInput })
+      allows: (_socket, operation) => !capabilitiesPending || operation === 'node.upgrade.request'
     },
     services
   );
@@ -714,16 +713,18 @@ describe('Node broker resource scope lifecycle', () => {
   });
 });
 
-it.each(['session.start', 'session.message', 'conversation.runtime.message'])(
-  'rejects %s before preparing an input for a Node without durable receipts',
+it.each([
+  'session.start',
+  'session.message',
+  'conversation.runtime.message',
+  'session.work.subscribe'
+])(
+  'forwards authorized %s after the capability report without a version flag',
   async (operation) => {
-    const f = fixture(null);
+    const f = fixture();
     f.authorize.mockResolvedValue(true);
-    await expect(
-      f.broker.request('n', operation, {}, { ...f.user, workspaceId: 'w' })
-    ).rejects.toMatchObject({ code: 'NODE_UPGRADE_REQUIRED' });
-    expect(f.sent).toEqual([]);
-    expect(f.services.browserUseAllowed).not.toHaveBeenCalled();
+    await f.call(operation, {}, { accepted: true }, 'w');
+    expect(f.sent[0]?.payload.operation).toBe(operation);
   }
 );
 

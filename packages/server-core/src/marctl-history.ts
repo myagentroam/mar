@@ -85,9 +85,8 @@ export async function relayHistoryWindow(
     30_000
   );
   const { anchor, messages, queryMatched } = projection(marctlHistoryWindowSchema, result);
-  // Older Nodes can ignore the optional input but cannot acknowledge a focused read.
   if (anchorRequest.query !== undefined && queryMatched === undefined)
-    throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
+    throw new Error('NODE_RESPONSE_INVALID');
   if (
     anchorRequest.segmentId !== undefined &&
     (anchor.segmentId !== anchorRequest.segmentId || anchor.itemId !== anchorRequest.itemId)
@@ -107,13 +106,6 @@ export async function relayHistoryWindow(
 }
 
 function projection<T>(schema: z.ZodType<T>, result: unknown): T {
-  if (
-    result === null ||
-    typeof result !== 'object' ||
-    !('view' in result) ||
-    result.view !== 'marctl'
-  )
-    throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
   const parsed = schema.safeParse(result);
   if (!parsed.success) throw new Error('NODE_RESPONSE_INVALID');
   return parsed.data;

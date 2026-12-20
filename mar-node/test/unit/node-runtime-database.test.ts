@@ -407,6 +407,7 @@ describe('Node SQLite session records', () => {
     'DELETE FROM node_settings',
     'DROP INDEX hosted_conversations_template',
     'CREATE TABLE extra(id INTEGER)',
+    'CREATE TRIGGER sqliteAudit AFTER DELETE ON node_schema_migrations BEGIN DELETE FROM node_settings; END',
     "INSERT INTO agent_sessions(id,workspace_id,runner,metadata) VALUES ('a','missing','codex','{}')",
     'DELETE FROM node_schema_migrations WHERE version=29',
     'DELETE FROM node_schema_migrations WHERE version=32'
@@ -419,8 +420,11 @@ describe('Node SQLite session records', () => {
       db.exec(damage);
       const ledger = db.prepare('SELECT * FROM node_schema_migrations ORDER BY version');
       const before = ledger.all();
+      const settings = db.prepare('SELECT * FROM node_settings');
+      const saved = settings.all();
       expect(() => migrate(db)).toThrow(/NODE_DATABASE_/);
       expect(ledger.all()).toEqual(before);
+      expect(settings.all()).toEqual(saved);
     } finally {
       db.close();
     }

@@ -98,14 +98,8 @@ export const marAgentRuntimeCredentialCapabilitySchema = z.object({
   namespacedTools: z.boolean().optional(),
   responsesOptionalParameters: z.boolean().optional(),
   responsesHttpContinuation: z.boolean().optional(),
-  contextGcControl: z.boolean().optional(),
-  contextGcWithThought: z.boolean().optional(),
   modelSocks5Proxy: z.boolean().optional(),
-  unifiedCompactControl: z.boolean().optional(),
-  conversationModels: z.boolean().optional(),
   resourceInput: z.boolean().optional(),
-  mediaInput: z.boolean().optional(),
-  localVideoInput: z.boolean().optional(),
   httpVersions: z
     .array(runtimeCredentialHttpVersionSchema)
     .min(1)
@@ -483,15 +477,12 @@ export const nodeCapabilitiesSchema = z
     computerUse: computerUseCapabilitySchema.optional(),
     marAgentRuntimeCredentials: marAgentRuntimeCredentialCapabilitySchema.optional(),
     connectors: connectorCapabilitySchema.optional(),
-    openaiImageGeneration: z.literal(true).optional(),
     promptCompletion: promptCompletionCapabilitySchema.optional(),
     chatgptLogin: chatgptLoginCapabilitySchema.optional(),
     workspaceDirectTransfer: workspaceDirectTransferCapabilitySchema.optional(),
     terminalDirect: terminalDirectCapabilitySchema.optional(),
     browser: browserCapabilitySchema.optional(),
     browserSettings: z.literal(true).optional(),
-    workSignals: z.literal(1).optional(),
-    durableExecutionInput: z.literal(true).optional(),
     remoteDesktop: remoteDesktopCapabilitySchema.optional(),
     sessionAside: sessionAsideCapabilitySchema.optional(),
     sessionCollaboration: z.literal(true).optional(),
@@ -853,21 +844,6 @@ const marAgentRuntimeCredentialSchema = z.union([
         });
     })
 ]);
-export const OPENAI_IMAGE_GENERATION_ENDPOINT = 'https://api.openai.com/v1/images/generations';
-export const OPENAI_IMAGE_EDIT_ENDPOINT = 'https://api.openai.com/v1/images/edits';
-
-const marAgentImageGenerationSchema = z
-  .object({
-    provider: z.enum(['OPENAI', 'CODEX']).optional(),
-    config: z.record(z.string().min(1).max(128), z.string().max(2048)).optional(),
-    generateEndpoint: z.string().url().max(2048),
-    editEndpoint: z.string().url().max(2048),
-    imageModelId: z.string().trim().min(1).max(256),
-    httpVersion: z.enum(['1.1', '2']),
-    socks5Url: modelSocks5UrlSchema.optional(),
-    credential: marAgentRuntimeCredentialSchema.optional()
-  })
-  .strict();
 const imageModelIdSchema = z.string().trim().min(1).max(256);
 const imageApiKeySchema = z.string().trim().min(1).max(16384).optional();
 export const imageGenerationConfigurationSchema = z
@@ -1100,7 +1076,7 @@ export const marAgentRuntimeModelConfigurationSchema = refineMarAgentModel(
         })
         .strip()
         .optional(),
-      imageGeneration: marAgentImageGenerationSchema.optional()
+      imageGeneration: z.never().optional()
     })
     .strip()
 ).superRefine((configuration, context) => {
@@ -1118,24 +1094,6 @@ export const marAgentRuntimeModelConfigurationSchema = refineMarAgentModel(
       code: 'custom',
       path: ['responsesToolNamespace'],
       message: 'Tool namespaces require Standard OpenAI Responses'
-    });
-  const image = configuration.imageGeneration;
-  const openAiApiKey = image?.provider === 'OPENAI' && image.credential?.type === 'INLINE_API_KEY';
-  if (
-    image !== undefined &&
-    (openAiApiKey
-      ? image.generateEndpoint !== OPENAI_IMAGE_GENERATION_ENDPOINT ||
-        image.editEndpoint !== OPENAI_IMAGE_EDIT_ENDPOINT
-      : image.socks5Url !== undefined ||
-        (image.credential === undefined
-          ? image.provider === 'OPENAI'
-          : image.credential.type !== 'RUNTIME_TICKET' ||
-            image.credential.ticket.purpose !== 'IMAGE_GENERATION'))
-  )
-    context.addIssue({
-      code: 'custom',
-      path: ['imageGeneration'],
-      message: 'Image endpoints, credentials or proxy do not match the image provider'
     });
 });
 export type MarAgentRuntimeModelConfiguration = z.infer<

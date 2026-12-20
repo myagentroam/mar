@@ -725,7 +725,7 @@ export function migrate(
   if (existingMigrationTable === undefined) {
     const existingApplicationTable = database
       .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' LIMIT 1"
       )
       .get();
     if (existingApplicationTable !== undefined)

@@ -266,7 +266,7 @@ describe('Workspace-bound marctl agents', () => {
     expect(window.json()).toMatchObject({ error: { code: 'NODE_RESPONSE_INVALID' } });
   });
 
-  it('relays the literal query for an anchored history read without falling back on older Nodes', async () => {
+  it('relays the literal query for an anchored history read and requires an explicit match result', async () => {
     const { app, headers, requestNode } = await fixture();
     const command = (query?: string) =>
       app.inject({
@@ -305,7 +305,7 @@ describe('Workspace-bound marctl agents', () => {
     });
     windowResponse = projected;
     expect((await command('needle')).json()).toMatchObject({
-      error: { code: 'CAPABILITY_VERSION_UNSUPPORTED' }
+      error: { code: 'NODE_RESPONSE_INVALID' }
     });
     expect((await command()).json()).toEqual({
       sessionId: 'target',
@@ -1903,8 +1903,8 @@ describe('Workspace-bound marctl agents', () => {
         headers,
         payload: { action, ...(action === 'show' ? { sessionId: 's' } : {}) }
       });
-      expect(result.statusCode).toBe(409);
-      expect(result.json().error.code).toBe('CAPABILITY_VERSION_UNSUPPORTED');
+      expect(result.statusCode).toBe(502);
+      expect(result.json().error.code).toBe('NODE_RESPONSE_INVALID');
       expect(result.body).not.toContain('DO_NOT_INCLUDE');
     }
   );

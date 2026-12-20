@@ -249,7 +249,6 @@ export class SessionQueryService {
         ? undefined
         : await this.requireSession(input.sessionId, workspace.id, input.registeredOnly === true);
     return {
-      ...(this.options.workSignals ? { workSignals: 1 } : {}),
       workspace: { id: workspace.id, path: workspace.path },
       session: session === undefined ? null : this.options.present(session),
       run:

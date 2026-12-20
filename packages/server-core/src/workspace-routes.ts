@@ -979,9 +979,11 @@ export function registerWorkspaceRoutes(input: {
           workspaceId: request.params.workspaceId,
           path: request.query.path,
           symbol: request.query.symbol,
-          ...(references === undefined ? {} : { includeReferences: references === '1' }),
-          // Older Nodes ignore the new flag and use includeReferences=false, never text search.
-          ...(references === 'indexed' ? { indexedReferences: true } : {})
+          ...(references === 'indexed'
+            ? { indexedReferences: true }
+            : references === undefined
+              ? {}
+              : { includeReferences: references === '1' })
         },
         undefined,
         15_000

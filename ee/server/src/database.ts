@@ -14,7 +14,7 @@ import {
   hashPassword,
   verifyPassword
 } from '@myagentroam/server-core/password';
-import { SERVER_MIGRATIONS } from './migrations/index.js';
+import { SQLITE_TEST_SCHEMA } from './sqlite-test-schema.js';
 import { AsyncAuditWriter, safeAuditMetadata } from '@myagentroam/server-core/audit';
 import { auditsPersonalServerEvent } from './audit/audit-policy.js';
 
@@ -55,7 +55,7 @@ export class ServerDatabase {
         database.exec(
           'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;'
         );
-        runMigrations(database);
+        initializeTestSchema(database);
         this.initializeAdmin();
         restrictDatabaseFiles(path);
       } catch (error) {
@@ -712,25 +712,30 @@ export function openServerDatabase(
   return new ServerDatabase(path, options);
 }
 
-function runMigrations(database: DatabaseSync): void {
-  database.exec(
-    'CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL) STRICT;'
-  );
-  const appliedVersions = database
-    .prepare('SELECT version FROM schema_migrations ORDER BY version')
-    .all() as readonly SqlRow[];
-  const versions = appliedVersions.map((row) => numberValue(row, 'version'));
-  if (versions.some((value) => value > SERVER_SCHEMA_VERSION))
-    throw new Error('SERVER_DATABASE_VERSION_UNSUPPORTED');
-  if (versions.some((value, index) => value !== index + 1))
-    throw new Error('SERVER_DATABASE_MIGRATION_HISTORY_INVALID');
-  let current = versions.at(-1) ?? 0;
-  for (const migration of SERVER_MIGRATIONS) {
-    if (current >= migration.version) continue;
-    migration.up(database);
-    current = migration.version;
+function initializeTestSchema(database: DatabaseSync): void {
+  if (
+    database
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'")
+      .get()
+  ) {
+    const versions = database.prepare('SELECT version FROM schema_migrations').all();
+    if (versions.length !== 1 || versions[0]?.version !== SERVER_SCHEMA_VERSION)
+      throw new Error('SERVER_DATABASE_VERSION_UNSUPPORTED');
+    return;
+  }
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    database.exec(SQLITE_TEST_SCHEMA);
+    database
+      .prepare('INSERT INTO schema_migrations VALUES (?,?)')
+      .run(SERVER_SCHEMA_VERSION, Date.now());
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
   }
 }
+
 function acquireMigrationLock(databasePath: string): () => void {
   if (databasePath === ':memory:') return () => undefined;
   mkdirSync(dirname(databasePath), { recursive: true });

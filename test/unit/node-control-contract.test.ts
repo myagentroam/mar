@@ -1132,7 +1132,7 @@ describe('Node controlled relay contract', () => {
       database as never,
       database.userCanRequestNode,
       () => socket as never,
-      { allows: () => true, supportsDurableExecutionInput: () => true },
+      { allows: () => true },
       testNodeBrokerServices()
     );
     const pending = broker.request(

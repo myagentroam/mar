@@ -42,6 +42,8 @@ interface DatabaseFixtureOptions {
   readonly releaseLockError?: Error;
   readonly ledgerDefinition?: string;
   readonly failCompaction?: boolean;
+  readonly failRollback?: boolean;
+  readonly ledgerTrigger?: boolean;
 }
 
 interface DatabaseFixture {
@@ -105,6 +107,7 @@ function createDatabase(options: DatabaseFixtureOptions): DatabaseFixture {
     }
     if (sql === 'ROLLBACK') {
       events.push('transaction:rollback');
+      if (options.failRollback) throw new Error('ROLLBACK_FAILED');
       return [[], []];
     }
     if (sql.includes('information_schema.tables')) {
@@ -122,10 +125,18 @@ function createDatabase(options: DatabaseFixtureOptions): DatabaseFixture {
       events.push('metadata:namespaces');
       return [namespaces.map((namespace) => ({ namespace })), []];
     }
-    if (sql.includes('SELECT namespace,version,name,checksum,status FROM schema_migrations')) {
+    if (sql.includes('SELECT namespace,version,name,checksum,status,')) {
       events.push('history:read');
-      return [history, []];
+      return [
+        history.map((row) => ({
+          ...row,
+          completed_at: row.status === 'COMPLETED' ? 2 : null,
+          error_summary: row.status === 'FAILED' ? 'SERVER_DATABASE_MIGRATION_STEP_FAILED' : null
+        })),
+        []
+      ];
     }
+    if (sql.includes('information_schema.TRIGGERS')) return [options.ledgerTrigger ? [{}] : [], []];
     if (sql.startsWith('SHOW CREATE TABLE'))
       return [[{ 'Create Table': options.ledgerDefinition ?? SERVER_MIGRATION_LEDGER_SQL }], []];
     if (sql.startsWith('CREATE TABLE')) {
@@ -383,7 +394,7 @@ describe('server MySQL migration contract', () => {
     ]);
   });
 
-  it.each(['success', 'checksum', 'incomplete', 'retry', 'rollback'] as const)(
+  it.each(['success', 'checksum', 'incomplete', 'trigger', 'retry', 'rollback'] as const)(
     'compacts only complete released prefixes: %s',
     async (scenario) => {
       const released = [migration(3, 'old_core'), migration(4, 'old_step')];
@@ -400,6 +411,7 @@ describe('server MySQL migration contract', () => {
       const database = createDatabase({
         tables: ['schema_migrations'],
         history,
+        ledgerTrigger: scenario === 'trigger',
         failCompaction: scenario === 'rollback'
       });
       const plan = createPlan(database, { edition: 'personal', core: [core, next] });
@@ -407,8 +419,10 @@ describe('server MySQL migration contract', () => {
         database.events.push('baseline:validate');
       });
       const run = runServerMysqlMigrations(database.pool, { ...plan, validateBaseline });
-      if (scenario === 'incomplete' || scenario === 'checksum') {
-        await expect(run).rejects.toThrow('SERVER_DATABASE_MIGRATION_');
+      if (scenario === 'incomplete' || scenario === 'checksum' || scenario === 'trigger') {
+        await expect(run).rejects.toThrow(
+          scenario === 'trigger' ? 'SERVER_DATABASE_SCHEMA_MISMATCH' : 'SERVER_DATABASE_MIGRATION_'
+        );
         expect(database.mutations).toEqual([]);
         expect(database.events).not.toContain('transaction:begin');
         return;
@@ -837,6 +851,29 @@ describe('server MySQL migration contract', () => {
     expect(database.events).toContain('plan:validate');
     expect(database.events).toContain('lock:release');
     expect(database.released).toHaveBeenCalledOnce();
+  });
+
+  it('discards a session with an unresolved compaction transaction and preserves both errors', async () => {
+    const released = [migration(3, 'old_core'), migration(4, 'old_step')];
+    const db = createDatabase({
+      tables: ['schema_migrations'],
+      history: released.map((step) => historyRow('core', step, 'COMPLETED')),
+      failCompaction: true,
+      failRollback: true
+    });
+    const plan = createPlan(db, {
+      edition: 'personal',
+      core: [{ ...migration(4, 'core_baseline'), releasedHistory: released }]
+    });
+    await expect(runServerMysqlMigrations(db.pool, plan)).rejects.toMatchObject({
+      cause: expect.objectContaining({ message: 'COMPACTION_FAILED' }),
+      errors: [
+        expect.objectContaining({ message: 'COMPACTION_FAILED' }),
+        expect.objectContaining({ message: 'ROLLBACK_FAILED' })
+      ]
+    });
+    expect(db.destroyed).toHaveBeenCalledOnce();
+    expect(db.released).not.toHaveBeenCalled();
   });
 
   it('discards the session rather than returning a possibly locked connection to the pool', async () => {

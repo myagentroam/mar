@@ -18,7 +18,7 @@ import { ResourceAccessService } from '../../src/rbac/resource-access-service.js
 import { NodeRequestBroker } from '../../src/service/node-request-broker.js';
 
 describe('Workspace execution boundary across Server and Node', () => {
-  it('requires a registered, non-disabled Node and a current Workspace grant for schedule reads', async () => {
+  it('requires a registered, non-disabled Node and a current Workspace grant for automation notifications', async () => {
     let disabled = false;
     const execute = vi.fn(async (sql: string) => {
       if (sql.includes('FROM nodes')) {
@@ -30,14 +30,12 @@ describe('Workspace execution boundary across Server and Node', () => {
       throw new Error('UNEXPECTED_QUERY');
     });
     const access = new ResourceAccessService({ raw: { execute } } as never, {} as never);
-    expect(await access.canRelay(7, 'node-a', 'schedule.task.list', {}, 'workspace-a')).toBe(true);
-    expect(await access.canRelay(8, 'node-a', 'schedule.task.list', {}, 'workspace-a')).toBe(false);
-    expect(await access.canRelay(7, 'node-a', 'schedule.task.list', {})).toBe(false);
+    expect(await access.canRelay(7, 'node-a', 'automation.changed', {}, 'workspace-a')).toBe(true);
+    expect(await access.canRelay(8, 'node-a', 'automation.changed', {}, 'workspace-a')).toBe(false);
+    expect(await access.canRelay(7, 'node-a', 'automation.changed', {})).toBe(false);
     disabled = true;
     expect(await access.canUseScheduledWorkspace(7, 'node-a', 'workspace-a')).toBe(false);
-    expect(await access.canRelay(7, 'node-a', 'schedule.task.update', {}, 'workspace-a')).toBe(
-      false
-    );
+    expect(await access.canRelay(7, 'node-a', 'automation.changed', {}, 'workspace-a')).toBe(false);
   });
 
   it.each(['desktop.describe', 'computer.use.open', 'computer.use.attach'])(
@@ -117,7 +115,7 @@ describe('Workspace execution boundary across Server and Node', () => {
     });
     const node = connector as unknown as {
       runtime: NodeRuntimeState;
-      controlMessages: { handle(raw: string): unknown };
+      controlMessages: { dispatch(envelope: NodeEnvelope): void };
       executeNodeOperation(operation: string, data: unknown): Promise<unknown>;
     };
     // Only persistence and transport are substitutes; authorization and admission are real.
@@ -156,7 +154,7 @@ describe('Workspace execution boundary across Server and Node', () => {
       { audit: async () => undefined },
       access.canRelay.bind(access),
       () => socket as never,
-      { allows: () => true, supportsDurableExecutionInput: () => true },
+      { allows: () => true },
       { ...testNodeBrokerServices(), browserUseAllowed: async () => true }
     );
     requests = new NodeRequestService({
@@ -180,7 +178,7 @@ describe('Workspace execution boundary across Server and Node', () => {
       workspaceId: workspaceA.id,
       user: { userId: 7, sessionHash: 'a'.repeat(43) }
     };
-    const control = vi.spyOn(node.controlMessages, 'handle');
+    const control = vi.spyOn(node.controlMessages, 'dispatch');
     try {
       expect(await access.canUseWorkspace(7, context.nodeId, workspaceA.id)).toBe(true);
       expect(await access.canUseWorkspace(7, context.nodeId, workspaceB.id)).toBe(false);
@@ -207,7 +205,7 @@ describe('Workspace execution boundary across Server and Node', () => {
       await inputs.startSession(context, { ...input, cwd: a, clientMessageId: 'valid-cwd' });
       await vi.waitFor(() => expect(script).toHaveBeenCalledOnce());
       const starts = control.mock.calls
-        .map(([raw]) => JSON.parse(raw) as NodeEnvelope)
+        .map(([envelope]) => envelope)
         .filter((envelope) => envelope.type === 'run.start');
       expect(starts).toHaveLength(1);
       expect(starts[0]!.payload).toMatchObject({

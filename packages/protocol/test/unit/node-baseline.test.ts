@@ -33,7 +33,7 @@ const item = {
   completedAt: 2
 };
 
-describe('Node 0.16.0 protocol baseline', () => {
+describe('Node 0.17.0 protocol baseline', () => {
   it('continues writing wire v3', () => {
     expect(createEnvelope('heartbeat', {}).version).toBe(3);
   });
@@ -48,7 +48,7 @@ describe('Node 0.16.0 protocol baseline', () => {
     });
   });
 
-  it('drops the obsolete model flag from baseline Node summaries', () => {
+  it('drops unknown model fields without changing credential facts', () => {
     const parsed = marAgentNodeModelSummarySchema.parse({
       ...model,
       sortOrder: 0,
@@ -60,7 +60,7 @@ describe('Node 0.16.0 protocol baseline', () => {
     expect(parsed).toMatchObject({ credentialType: 'INLINE_API_KEY', credentialConfigured: true });
   });
 
-  it('accepts command payloads both with and without the obsolete baseline output reference', () => {
+  it('strips unrecognized command fields without changing output', () => {
     const payload = {
       command: 'echo ok',
       cwd: null,
@@ -76,7 +76,7 @@ describe('Node 0.16.0 protocol baseline', () => {
     }
   });
 
-  it('drops the baseline conversation diff flag without discarding change facts', () => {
+  it('drops an unknown conversation diff flag without discarding change facts', () => {
     const change = { path: 'file.ts', change: 'MODIFIED', additions: 1, deletions: 0 };
     for (const input of [change, { ...change, diffAvailable: false }]) {
       expect(

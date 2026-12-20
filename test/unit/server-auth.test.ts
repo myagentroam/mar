@@ -1,4 +1,3 @@
-import { createCipheriv, randomBytes } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -147,7 +146,7 @@ describe('Server SQLite initialization', () => {
     }
   });
 
-  it('runs migrations idempotently and enforces user foreign-key constraints', async () => {
+  it('initializes the SQLite fixture idempotently and enforces user foreign-key constraints', async () => {
     const databasePath = await temporaryDatabasePath();
     const first = openServerDatabase(databasePath);
     first.close();
@@ -160,236 +159,52 @@ describe('Server SQLite initialization', () => {
         )
         .run()
     ).toThrow();
-    expect(
-      second.raw.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get()
-    ).toMatchObject({ count: 19 });
+    expect(second.raw.prepare('SELECT version FROM schema_migrations').get()).toMatchObject({
+      version: 19
+    });
     second.createNodeRegistrationToken(second.getAdmin().id);
     for (const candidate of [databasePath, `${databasePath}-wal`, `${databasePath}-shm`])
       expect((await stat(candidate)).mode & 0o777).toBe(0o600);
     second.close();
   });
 
-  it('v018 only adds the Workspace group column when a historical SQLite workspace table exists', async () => {
-    const databasePath = await temporaryDatabasePath();
-    const initial = openServerDatabase(databasePath);
-    initial.raw.exec(
-      `CREATE TABLE workspaces (workspace_id TEXT PRIMARY KEY) STRICT;
-       DELETE FROM schema_migrations WHERE version>=18;`
-    );
-    initial.close();
-
-    const upgraded = openServerDatabase(databasePath);
-    expect(
-      upgraded.raw
-        .prepare('PRAGMA table_info(workspaces)')
-        .all()
-        .map((row) => row['name'])
-    ).toEqual(['workspace_id', 'group_name']);
-    upgraded.close();
-  });
-
-  it('v016 migrates ciphertext once with the legacy master key and then stores readable values only', async () => {
-    const databasePath = await temporaryDatabasePath();
-    const initial = openServerDatabase(databasePath);
-    const key = randomBytes(32);
-    const id = 'legacy-secret';
-    const name = 'API_TOKEN';
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', key, nonce);
-    cipher.setAAD(Buffer.from(JSON.stringify([id, 'SYSTEM', null, null, name])));
-    const ciphertext = Buffer.concat([cipher.update('legacy-value', 'utf8'), cipher.final()]);
-    initial.raw.exec(
-      `DROP TABLE environment_secrets;
-       CREATE TABLE environment_secrets (
-         id TEXT PRIMARY KEY,
-         scope TEXT NOT NULL,
-         owner_user_id INTEGER,
-         node_id TEXT,
-         name TEXT NOT NULL,
-         ciphertext TEXT NOT NULL,
-         nonce TEXT NOT NULL,
-         auth_tag TEXT NOT NULL,
-         created_at INTEGER NOT NULL,
-         updated_at INTEGER NOT NULL
-       ) STRICT;
-       DELETE FROM schema_migrations WHERE version >= 16;`
-    );
-    initial.raw
-      .prepare(
-        `INSERT INTO environment_secrets
-         (id, scope, owner_user_id, node_id, name, ciphertext, nonce, auth_tag, created_at, updated_at)
-         VALUES (?, 'SYSTEM', NULL, NULL, ?, ?, ?, ?, 1, 1)`
-      )
-      .run(
-        id,
-        name,
-        ciphertext.toString('base64'),
-        nonce.toString('base64'),
-        cipher.getAuthTag().toString('base64')
-      );
-    initial.close();
-
-    const previousKey = process.env['MAR_SECRET_ENCRYPTION_KEY'];
-    try {
-      delete process.env['MAR_SECRET_ENCRYPTION_KEY'];
-      expect(() => openServerDatabase(databasePath)).toThrow(
-        'LEGACY_SECRET_ENCRYPTION_KEY_REQUIRED'
-      );
-      const rolledBack = new DatabaseSync(databasePath, { readOnly: true });
-      expect(
-        rolledBack.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()
-      ).toMatchObject({ version: 15 });
-      expect(
-        rolledBack
-          .prepare('PRAGMA table_info(environment_secrets)')
-          .all()
-          .map((row) => row['name'])
-      ).toContain('ciphertext');
-      rolledBack.close();
-
-      process.env['MAR_SECRET_ENCRYPTION_KEY'] = key.toString('base64');
-      const upgraded = openServerDatabase(databasePath);
-      expect(
-        upgraded.raw.prepare('SELECT name, value FROM environment_secrets').get()
-      ).toMatchObject({ name, value: 'legacy-value' });
-      expect(
-        upgraded.raw
-          .prepare('PRAGMA table_info(environment_secrets)')
-          .all()
-          .map((row) => row['name'])
-      ).not.toContain('ciphertext');
-      upgraded.close();
-    } finally {
-      if (previousKey === undefined) delete process.env['MAR_SECRET_ENCRYPTION_KEY'];
-      else process.env['MAR_SECRET_ENCRYPTION_KEY'] = previousKey;
-    }
-  });
-
   it('Rejects Server database versions newer than the running code', async () => {
     const databasePath = await temporaryDatabasePath();
     const initial = openServerDatabase(databasePath);
-    initial.raw.prepare('UPDATE schema_migrations SET version = 99 WHERE version = 11').run();
+    initial.raw.prepare('UPDATE schema_migrations SET version = 99 WHERE version = 19').run();
     initial.close();
 
     expect(() => openServerDatabase(databasePath)).toThrow('SERVER_DATABASE_VERSION_UNSUPPORTED');
   });
 
-  it('Rebuilding legacy nodes tables preserves Nodes with existing credentials', async () => {
-    const databasePath = await temporaryDatabasePath();
-    const database = openServerDatabase(databasePath);
-    const admin = database.getAdmin();
-    const token = database.createNodeRegistrationToken(admin.id);
-    const registered = database.registerNode(token.token, {
-      metadata: JSON.stringify({ platform: 'linux', architecture: 'x64', nodeVersion: 'v24' })
-    });
-    expect(registered).toBeDefined();
-    database.raw.exec(
-      `ALTER TABLE nodes ADD COLUMN platform TEXT NOT NULL DEFAULT 'linux';
-       ALTER TABLE nodes ADD COLUMN architecture TEXT NOT NULL DEFAULT 'x64';
-       ALTER TABLE nodes ADD COLUMN node_app_version TEXT NOT NULL DEFAULT 'unknown';
-       ALTER TABLE nodes ADD COLUMN node_version TEXT NOT NULL DEFAULT 'v24';
-       ALTER TABLE nodes ADD COLUMN capabilities TEXT NOT NULL DEFAULT '{}';
-       DELETE FROM schema_migrations WHERE version >= 13;`
-    );
-    database.close();
-
-    const upgraded = openServerDatabase(databasePath);
-    expect(upgraded.listNodes()).toHaveLength(1);
-    expect(
-      upgraded.raw
-        .prepare('PRAGMA table_info(nodes)')
-        .all()
-        .map((row) => row['name'])
-    ).not.toContain('platform');
-    upgraded.close();
-  });
-
-  it('Removes legacy Server execution projections to enforce Node-owned data and supports idempotent reopening', async () => {
-    const databasePath = await temporaryDatabasePath();
-    const initial = openServerDatabase(databasePath);
-    // Simulate legacy centralized table residue; after upgrade, Server keeps only authentication and Node information.
-    initial.raw.exec(
-      `PRAGMA foreign_keys = OFF;
-       CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY);
-       CREATE TABLE IF NOT EXISTS agent_sessions (id TEXT PRIMARY KEY);
-       DELETE FROM schema_migrations WHERE version >= 6;
-       PRAGMA foreign_keys = ON;`
-    );
-    initial.close();
-
-    const upgraded = openServerDatabase(databasePath);
-    expect(
-      upgraded.raw
-        .prepare('SELECT version FROM schema_migrations ORDER BY version')
-        .all()
-        .map((row) => row['version'])
-    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
-    expect(
-      upgraded.raw
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'")
-        .get()
-    ).toBeUndefined();
-    expect(
-      upgraded.raw
-        .prepare(
-          `SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table'
-           AND name IN ('agent_sessions', 'agent_runs', 'run_events', 'approvals', 'workspace_leases', 'run_snapshots')`
-        )
-        .get()
-    ).toMatchObject({ count: 0 });
-    expect(
-      upgraded.raw
-        .prepare('PRAGMA table_info(nodes)')
-        .all()
-        .map((row) => row['name'])
-    ).toEqual([
-      'id',
-      'display_name',
-      'registered_address',
-      'metadata',
-      'disabled',
-      'last_heartbeat_at',
-      'created_at',
-      'updated_at',
-      'owner_user_id',
-      'idle_upgrade_enabled'
-    ]);
-    upgraded.close();
-
-    const reopened = openServerDatabase(databasePath);
-    expect(
-      reopened.raw.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get()
-    ).toMatchObject({ count: 19 });
+  it('preserves registered nodes and credentials across fixture reopen', async () => {
+    const path = await temporaryDatabasePath();
+    const db = openServerDatabase(path);
+    const token = db.createNodeRegistrationToken(db.getAdmin().id);
+    db.registerNode(token.token, { metadata: '{}' });
+    const nodes = db.listNodes();
+    const credentials = db.raw.prepare('SELECT * FROM node_credentials').all();
+    expect(nodes).toHaveLength(1);
+    expect(credentials).toHaveLength(1);
+    db.close();
+    const reopened = openServerDatabase(path);
+    expect(reopened.listNodes()).toEqual(nodes);
+    expect(reopened.raw.prepare('SELECT * FROM node_credentials').all()).toEqual(credentials);
     reopened.close();
   });
 
-  it('Login-limit migration retains only the five most recent active Sessions', async () => {
-    const databasePath = await temporaryDatabasePath();
-    const initial = openServerDatabase(databasePath);
-    const expiresAt = Date.now() + 60_000;
-    for (let index = 0; index < 6; index += 1) {
-      initial.raw
-        .prepare(
-          `INSERT INTO user_sessions (session_hash, user_id, csrf_token_hash, created_at, expires_at)
-           VALUES (?, 1, ?, ?, ?)`
-        )
-        .run(`session-${index}`, `csrf-${index}`, index, expiresAt);
-    }
-    initial.raw.prepare('DELETE FROM schema_migrations WHERE version >= 8').run();
-    initial.close();
-
-    const upgraded = openServerDatabase(databasePath);
-    expect(
-      upgraded.raw
-        .prepare('SELECT COUNT(*) AS count FROM user_sessions WHERE revoked_at IS NULL')
-        .get()
-    ).toMatchObject({ count: 5 });
-    expect(
-      upgraded.raw
-        .prepare("SELECT revoked_at FROM user_sessions WHERE session_hash = 'session-0'")
-        .get()
-    ).toMatchObject({ revoked_at: expect.any(Number) });
-    upgraded.close();
+  it('rolls back incomplete fixture creation without changing existing tables', async () => {
+    const path = await temporaryDatabasePath();
+    const db = new DatabaseSync(path);
+    db.exec('CREATE TABLE nodes (id INTEGER); INSERT INTO nodes VALUES (1)');
+    db.close();
+    expect(() => openServerDatabase(path)).toThrow(/already exists/);
+    const check = new DatabaseSync(path, { readOnly: true });
+    expect(check.prepare('SELECT * FROM nodes').all()).toEqual([{ id: 1 }]);
+    expect(check.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).toEqual([
+      { name: 'nodes' }
+    ]);
+    check.close();
   });
 
   it('keeps a failed transaction from partially persisting a password update', async () => {

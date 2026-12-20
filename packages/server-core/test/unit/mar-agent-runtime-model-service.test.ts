@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   preparedConnectorsSchema,
-  OPENAI_IMAGE_EDIT_ENDPOINT,
-  OPENAI_IMAGE_GENERATION_ENDPOINT,
-  type ImageGenerationModel,
   type MarAgentStoredModelConfiguration,
   type ConnectorPackage,
   type NodeCapabilities
@@ -57,8 +54,7 @@ describe('Server MAR Agent runtime model service', () => {
         apiVersion: 1,
         websocket: true,
         httpVersions: ['1.1'],
-        responsesHttpContinuation: true,
-        contextGcWithThought: true
+        responsesHttpContinuation: true
       })
     });
     const context = { userId: 7, nodeId: 'n', workspaceId: 'w', scene: 'HOSTED' as const };
@@ -72,7 +68,7 @@ describe('Server MAR Agent runtime model service', () => {
       'hostedPersonal'
     );
   });
-  it('does not issue an incompatible catalog to an older Node', async () => {
+  it('projects the full media catalog without per-format Node flags', async () => {
     const plain = model('plain', { type: 'INLINE_API_KEY', value: 'k' });
     const video = { ...plain, id: 'video', inputCapabilities: ['TEXT', 'VIDEO', 'AUDIO'] as const };
     const local = {
@@ -81,8 +77,6 @@ describe('Server MAR Agent runtime model service', () => {
       inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO'] as const,
       responsesNativeVideo: false
     };
-    let localVideoInput = false;
-    let mediaInput = false;
     const service = new MarAgentRuntimeModelService({
       models: { storedConfigurationsForUser: vi.fn(async () => [plain, video, local]) },
       tickets: { issue: vi.fn() },
@@ -91,30 +85,23 @@ describe('Server MAR Agent runtime model service', () => {
         websocket: true,
         httpVersions: ['1.1'],
         responsesHttpContinuation: true,
-        contextGcWithThought: true,
-        mediaInput,
-        localVideoInput,
         resourceInput: true
       })
     });
     const context = { userId: 1, nodeId: 'n', workspaceId: 'w' };
-    expect((await service.prepare(context)).models.map((m) => m.id)).toEqual(['plain']);
-    await expect(service.prepare({ ...context, selectedModelId: 'video' })).rejects.toThrow(
-      'CAPABILITY_VERSION_UNSUPPORTED'
-    );
-    mediaInput = true;
+    expect((await service.prepare(context)).models.map((m) => m.id)).toEqual([
+      'plain',
+      'video',
+      'local'
+    ]);
     expect(
       (await service.prepare({ ...context, selectedModelId: 'video' })).model?.inputCapabilities
     ).toEqual(video.inputCapabilities);
-    await expect(service.prepare({ ...context, selectedModelId: 'local' })).rejects.toThrow(
-      'CAPABILITY_VERSION_UNSUPPORTED'
-    );
-    localVideoInput = true;
     expect(
       (await service.prepare({ ...context, selectedModelId: 'local' })).model?.responsesNativeVideo
     ).toBe(false);
   });
-  it('projects each model opt-in and omits dedicated Compact on Nodes without model control', async () => {
+  it('projects dedicated Compact and preserves the per-model opt-in', async () => {
     const main = {
       ...model('main', { type: 'INLINE_API_KEY', value: 'key' }),
       responsesPreviousResponseId: false,
@@ -125,7 +112,6 @@ describe('Server MAR Agent runtime model service', () => {
       responsesPreviousResponseId: false
     };
     const compact = vi.fn(async () => ({ model: main, reasoningEffort: 'high' as const }));
-    let supported = false;
     const service = new MarAgentRuntimeModelService({
       models: {
         storedConfigurationsForUser: vi.fn(async () => [main, legacy]),
@@ -136,16 +122,10 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
-        httpVersions: ['1.1'],
-        unifiedCompactControl: supported
+        httpVersions: ['1.1']
       })
     });
     const context = { userId: 1, nodeId: 'node', workspaceId: 'workspace' };
-    const fallback = await service.prepare(context);
-    expect(fallback).not.toHaveProperty('compact');
-    expect(compact).not.toHaveBeenCalled();
-    supported = true;
     await expect(service.prepare(context)).resolves.toMatchObject({
       compact: { reasoningEffort: 'high' },
       models: [
@@ -154,13 +134,12 @@ describe('Server MAR Agent runtime model service', () => {
       ]
     });
   });
-  it('requires mode-aware Nodes and preserves the existing Automatic wire encoding', async () => {
+  it('preserves both baseline Context GC encodings', async () => {
     const configured: MarAgentStoredModelConfiguration = {
       ...model('api', { type: 'INLINE_API_KEY', value: 'key' }),
       responsesPreviousResponseId: false,
       contextGcMode: 'off'
     };
-    let thoughtSupported = false;
     const service = new MarAgentRuntimeModelService({
       models: {
         storedConfigurationsForUser: vi.fn(async () => [configured]),
@@ -170,24 +149,14 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        httpVersions: ['1.1'],
-        contextGcControl: true,
-        contextGcWithThought: thoughtSupported
+        httpVersions: ['1.1']
       })
     });
     const context = { userId: 1, nodeId: 'node', workspaceId: 'workspace' };
-    await expect(service.prepare(context)).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
-    thoughtSupported = true;
     await expect(service.prepare(context)).resolves.toMatchObject({
       models: [{ contextGcMode: 'off' }]
     });
-    thoughtSupported = false;
     configured.contextGcMode = 'auto';
-    await expect(service.prepare(context)).rejects.toMatchObject({
-      message: 'CAPABILITY_VERSION_UNSUPPORTED',
-      publicMessage: 'Upgrade this Node to use per-model Context GC settings.'
-    });
-    thoughtSupported = true;
     const snapshot = await service.prepare({ ...context, selectedModelId: configured.id });
     expect(snapshot.model).toBe(snapshot.models[0]);
     expect(snapshot.model).toMatchObject({ contextGcMode: 'with_thought' });
@@ -209,7 +178,6 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1'],
         modelSocks5Proxy: supportsModelSocks5Proxy
       })
@@ -235,7 +203,6 @@ describe('Server MAR Agent runtime model service', () => {
       conversationModel: false
     };
     const issue = vi.fn();
-    let supportsConversationModels = true;
     const service = new MarAgentRuntimeModelService({
       models: {
         storedConfigurationsForUser: vi.fn(async () => [auxiliary, conversation]),
@@ -244,10 +211,8 @@ describe('Server MAR Agent runtime model service', () => {
       tickets: { issue },
       capability: () => ({
         apiVersion: 1,
-        conversationModels: supportsConversationModels,
         responsesHttpContinuation: true,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1', '2']
       })
     });
@@ -261,10 +226,6 @@ describe('Server MAR Agent runtime model service', () => {
     });
     await expect(service.prepare({ ...context, selectedModelId: 'auxiliary' })).rejects.toThrow(
       'MAR_AGENT_MODEL_DISABLED'
-    );
-    supportsConversationModels = false;
-    await expect(service.prepare({ ...context, selectedModelId: 'conversation' })).rejects.toThrow(
-      'CAPABILITY_VERSION_UNSUPPORTED'
     );
     expect(
       await service.preparePromptCompletion({ ...context, selectedModelId: 'auxiliary' })
@@ -295,7 +256,6 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1'],
         responsesHttpContinuation: supportsHttpContinuation
       })
@@ -363,7 +323,6 @@ describe('Server MAR Agent runtime model service', () => {
           apiVersion: 1,
           responsesHttpContinuation: true,
           websocket: true,
-          contextGcWithThought: true,
           httpVersions: ['1.1'],
           responsesOptionalParameters: supported,
           serviceTiers: ['default', 'priority']
@@ -415,7 +374,6 @@ describe('Server MAR Agent runtime model service', () => {
         responsesHttpContinuation: true,
         websocket: true,
         namespacedTools: supported,
-        contextGcWithThought: true,
         httpVersions: ['1.1', '2']
       }),
       tickets: {
@@ -460,7 +418,6 @@ describe('Server MAR Agent runtime model service', () => {
         apiVersion: 1,
         responsesHttpContinuation: true,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1']
       }),
       tickets: {
@@ -512,7 +469,6 @@ describe('Server MAR Agent runtime model service', () => {
         apiVersion: 1,
         responsesHttpContinuation: true,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1', '2'],
         ...(supported ? { serviceTiers: ['priority'] as const } : { fastMode: true })
       })
@@ -550,7 +506,6 @@ describe('Server MAR Agent runtime model service', () => {
           apiVersion: 1,
           responsesHttpContinuation: true,
           websocket: true,
-          contextGcWithThought: true,
           httpVersions: ['1.1', '2'],
           ...(modern
             ? {
@@ -578,19 +533,7 @@ describe('Server MAR Agent runtime model service', () => {
     }
   );
 
-  it('only projects an OpenAI key and its proxy to Nodes that support the backend', async () => {
-    const image = {
-      id: 'openai-image',
-      name: 'OpenAI image',
-      enabled: true,
-      provider: 'OPENAI',
-      config: {
-        authType: 'API_KEY',
-        modelId: 'gpt-image-2',
-        apiKey: 'image-key',
-        socks5Url: 'socks5://user:password@proxy.test:1080'
-      }
-    } satisfies ImageGenerationModel;
+  it('does not fall back to inline image credentials without a connector report', async () => {
     const issue = vi.fn();
     const service = new MarAgentRuntimeModelService({
       models: {
@@ -602,34 +545,22 @@ describe('Server MAR Agent runtime model service', () => {
         ])
       },
       connectors: {
-        selectForExecution: vi.fn(async () => []),
-        forLegacyExecution: async (_scope, supports) => (supports ? image : null)
+        selectForExecution: vi.fn(async () => [])
       },
       tickets: { issue },
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1'],
         modelSocks5Proxy: true
       }),
-      nodeCapabilities: () => ({ connectors: undefined }) as unknown as NodeCapabilities,
-      supportsOpenAiImages: (nodeId) => nodeId === 'new-node'
+      nodeCapabilities: () => ({ connectors: undefined }) as unknown as NodeCapabilities
     });
     const context = { userId: 7, workspaceId: 'workspace-1', selectedModelId: 'static-model' };
 
-    const legacy = await service.prepare({ ...context, nodeId: 'legacy-node' });
-    expect(legacy.model).not.toHaveProperty('imageGeneration');
-    const supported = await service.prepare({ ...context, nodeId: 'new-node' });
-    expect(supported.model?.imageGeneration).toEqual({
-      provider: 'OPENAI',
-      generateEndpoint: OPENAI_IMAGE_GENERATION_ENDPOINT,
-      editEndpoint: OPENAI_IMAGE_EDIT_ENDPOINT,
-      imageModelId: 'gpt-image-2',
-      httpVersion: '1.1',
-      socks5Url: image.config.socks5Url,
-      credential: { type: 'INLINE_API_KEY', value: 'image-key' }
-    });
+    const result = await service.prepare({ ...context, nodeId: 'node' });
+    expect(result.model).not.toHaveProperty('imageGeneration');
+    expect(result).not.toHaveProperty('connectors');
     expect(issue).not.toHaveBeenCalled();
   });
 
@@ -662,18 +593,7 @@ describe('Server MAR Agent runtime model service', () => {
         storedConfigurationsForUser: vi.fn(async () => values)
       },
       connectors: {
-        selectForExecution: vi.fn(async () => []),
-        forLegacyExecution: vi.fn(async () => ({
-          id: 'image-1',
-          name: 'Image',
-          enabled: true,
-          provider: 'OPENAI' as const,
-          config: {
-            authType: 'CODEX_OAUTH' as const,
-            credentialId: 'credential-1',
-            modelId: 'gpt-image-2'
-          }
-        }))
+        selectForExecution: vi.fn(async () => [])
       },
       tickets: { issue },
       capability: () => ({
@@ -681,7 +601,6 @@ describe('Server MAR Agent runtime model service', () => {
         responsesHttpContinuation: true,
         resourceInput: true,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1', '2']
       }),
       nodeCapabilities: () => ({ connectors: undefined }) as unknown as NodeCapabilities,
@@ -705,12 +624,6 @@ describe('Server MAR Agent runtime model service', () => {
         type: 'RUNTIME_TICKET',
         credentialId: 'credential-1',
         ticket: { runtimeScopeId: 'scope-1' }
-      },
-      imageGeneration: {
-        generateEndpoint: 'https://chatgpt.com/backend-api/codex/images/generations',
-        editEndpoint: 'https://chatgpt.com/backend-api/codex/images/edits',
-        imageModelId: 'gpt-image-2',
-        httpVersion: '1.1'
       }
     });
     expect(result.models.find((entry) => entry.id === 'static-model')).toMatchObject({
@@ -719,7 +632,8 @@ describe('Server MAR Agent runtime model service', () => {
     const primaryTicket = result.models.find((entry) => entry.id === 'codex-primary')!.credential;
     const reviewTicket = result.models.find((entry) => entry.id === 'codex-review')!.credential;
     expect(primaryTicket).toEqual(reviewTicket);
-    expect(issue).toHaveBeenCalledTimes(2);
+    expect(issue).toHaveBeenCalledTimes(1);
+    expect(result.model).not.toHaveProperty('imageGeneration');
     expect(issue).toHaveBeenNthCalledWith(1, {
       userId: 7,
       credentialId: 'credential-1',
@@ -729,23 +643,12 @@ describe('Server MAR Agent runtime model service', () => {
       runtimeScopeId: 'scope-1',
       allowedModelIds: ['codex-primary', 'codex-review']
     });
-    expect(issue).toHaveBeenNthCalledWith(2, {
-      userId: 7,
-      credentialId: 'credential-1',
-      nodeId: 'node-1',
-      workspaceId: 'workspace-1',
-      sessionId: 'session-1',
-      runtimeScopeId: 'scope-1',
-      allowedModelIds: ['image-generation'],
-      purpose: 'IMAGE_GENERATION'
-    });
     expect(JSON.stringify(result)).not.toContain('account-secret');
   });
 
   it('budgets the signed connector payload as a whole and continues after an oversized package', async () => {
     const selections = [17, 9, 9, 1].map((size, index) => ({
       packageId: `custom-${index}`,
-      legacyNodeScenes: ['RUN', 'HOSTED'] as const,
       version: '1.0.0',
       configVersion: 1,
       instanceId: `instance-${index}`,
@@ -774,20 +677,18 @@ describe('Server MAR Agent runtime model service', () => {
         ]
       },
       connectors: {
-        selectForExecution: async () => selections,
-        forLegacyExecution: async () => null
+        selectForExecution: async () => selections
       },
       packages,
       tickets: { issue: vi.fn(), issueConnectorStaticCredential: vi.fn(async () => 'ticket') },
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1']
       }),
       nodeCapabilities: () =>
         ({
-          connectors: { apiVersion: 1, unifiedExecution: true, packages }
+          connectors: { apiVersion: 1, packages }
         }) as unknown as NodeCapabilities,
       onConnectorBudgetExceeded: omitted
     });
@@ -833,13 +734,11 @@ describe('Server MAR Agent runtime model service', () => {
       configVersion: 1,
       instanceId: 'instance-1',
       bindingRevision: 4,
-      legacyNodeScenes: ['RUN'] as const,
       config: { modelId: 'gpt-transcribe' },
       bindings: [{ name: 'apiKey', type: 'API_KEY' as const }]
     };
-    let capabilities: NonNullable<NodeCapabilities['connectors']> = {
+    const capabilities: NonNullable<NodeCapabilities['connectors']> = {
       apiVersion: 1,
-      unifiedExecution: true,
       packages: [descriptor]
     };
     const issueStatic = vi.fn(async () => 'signed-static-ticket');
@@ -853,15 +752,13 @@ describe('Server MAR Agent runtime model service', () => {
         ])
       },
       connectors: {
-        selectForExecution: vi.fn(async () => [selection]),
-        forLegacyExecution: vi.fn(async () => null)
+        selectForExecution: vi.fn(async () => [selection])
       },
       packages: [descriptor],
       tickets: { issue: vi.fn(), issueConnectorStaticCredential: issueStatic },
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1']
       }),
       nodeCapabilities: () =>
@@ -933,24 +830,6 @@ describe('Server MAR Agent runtime model service', () => {
       scene: 'RUN'
     });
 
-    // A previous Node reports the same API version, but rejects Plan and hosted script
-    // bindings before activating any package. Never issue unsupported tickets to it.
-    capabilities = { apiVersion: 1, packages: [descriptor] };
-    expect((await service.prepare({ ...target, scene: 'PLAN' })).connectors).toBeUndefined();
-    expect(
-      (
-        await service.prepare({
-          ...target,
-          scene: 'HOSTED',
-          templateId: 'tpl',
-          conversationId: 'chat',
-          connectorIds: [selection.instanceId]
-        })
-      ).connectors
-    ).toBeUndefined();
-    expect(issueStatic).toHaveBeenCalledTimes(3);
-    expect((await service.prepare(target)).connectors?.[0]?.scenes).toEqual(['RUN']);
-    expect(issueStatic).toHaveBeenCalledTimes(4);
     const pendingService = new MarAgentRuntimeModelService({
       models: {
         storedConfigurationsForUser: vi.fn(async () => [
@@ -961,15 +840,13 @@ describe('Server MAR Agent runtime model service', () => {
         ])
       },
       connectors: {
-        selectForExecution: vi.fn(async () => [selection]),
-        forLegacyExecution: vi.fn(async () => null)
+        selectForExecution: vi.fn(async () => [selection])
       },
       packages: [descriptor],
       tickets: { issue: vi.fn(), issueConnectorStaticCredential: issueStatic },
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1']
       }),
       nodeCapabilities: () =>
@@ -978,7 +855,7 @@ describe('Server MAR Agent runtime model service', () => {
     await expect(
       pendingService.prepare({ userId: 7, nodeId: 'node-1', workspaceId: 'workspace-1' })
     ).resolves.not.toHaveProperty('connectors');
-    expect(issueStatic).toHaveBeenCalledTimes(4);
+    expect(issueStatic).toHaveBeenCalledTimes(3);
   });
 
   it('preserves explicit model-level runtime capabilities', async () => {
@@ -993,7 +870,6 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1']
       }),
       id: () => 'scope-1'
@@ -1023,7 +899,6 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => {
         apiVersion: 1;
         websocket: boolean;
-        contextGcWithThought: boolean;
         httpVersions: ('1.1' | '2')[];
       }
     ) =>
@@ -1047,7 +922,6 @@ describe('Server MAR Agent runtime model service', () => {
       apiVersion: 1,
       responsesHttpContinuation: true,
       websocket: true,
-      contextGcWithThought: true,
       httpVersions: ['1.1', '2']
     }));
     const first = await supported.prepare({
@@ -1069,7 +943,6 @@ describe('Server MAR Agent runtime model service', () => {
         apiVersion: 1,
         responsesHttpContinuation: true,
         websocket: false,
-        contextGcWithThought: true,
         httpVersions: ['1.1', '2']
       })).prepare({
         userId: 7,
@@ -1091,7 +964,6 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
-        contextGcWithThought: true,
         httpVersions: ['1.1']
       })
     });
@@ -1181,7 +1053,6 @@ describe('Server MAR Agent runtime model service', () => {
         apiVersion: 1,
         responsesHttpContinuation: true,
         websocket: false,
-        contextGcWithThought: true,
         httpVersions: ['1.1']
       }),
       id: () => 'scope-static-test'

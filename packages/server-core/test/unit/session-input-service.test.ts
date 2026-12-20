@@ -146,8 +146,7 @@ describe('SessionInputService execution entry', () => {
         capability: () => ({
           apiVersion: 1,
           websocket: true,
-          httpVersions: ['1.1'],
-          contextGcWithThought: true
+          httpVersions: ['1.1']
         })
       });
       const requestNode = vi.fn().mockResolvedValue({ accepted: true });

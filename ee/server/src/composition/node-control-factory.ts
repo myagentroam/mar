@@ -41,10 +41,7 @@ export function createNodeControl(
           authorize,
           transport.socketFor,
           {
-            allows: transport.allows,
-            supportsWorkSignals: (nodeId) => transport.capabilities(nodeId)?.workSignals === 1,
-            supportsDurableExecutionInput: (nodeId) =>
-              transport.capabilities(nodeId)?.durableExecutionInput === true
+            allows: transport.allows
           },
           { ...brokerServices, browserUseAllowed: consumers.browserUseAllowed },
           log,

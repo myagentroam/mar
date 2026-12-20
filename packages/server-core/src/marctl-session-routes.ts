@@ -786,8 +786,7 @@ export function registerMarctlSessionRoutes(
                 : { parentSessionId: body.parentSessionId })
             })
           );
-          if (result.view !== 'marctl')
-            return sendError(reply, 409, 'CAPABILITY_VERSION_UNSUPPORTED');
+          if (result.view !== 'marctl') throw new Error('NODE_RESPONSE_INVALID');
           return reply.send({ sessions: result.sessions, nextCursor: result.nextCursor });
         }
 
@@ -800,8 +799,7 @@ export function registerMarctlSessionRoutes(
             })
           );
           if (body.action === 'show') {
-            if (result.view !== 'marctl')
-              return sendError(reply, 409, 'CAPABILITY_VERSION_UNSUPPORTED');
+            if (result.view !== 'marctl') throw new Error('NODE_RESPONSE_INVALID');
             if (result.workspaceId !== scope.workspaceId)
               return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
             return reply.send({ session: object(result.session) });

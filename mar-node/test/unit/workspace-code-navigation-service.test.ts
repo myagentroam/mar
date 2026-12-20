@@ -840,9 +840,16 @@ describe('WorkspaceCodeNavigationService', () => {
       const result = await service.definition({ id: 'workspace-1', path: root } as never, {
         path: '.',
         symbol: 'foo',
+        indexedReferences: true
+      });
+      // Published 0.17 servers can supply both fields. Indexed mode must still return references.
+      const published = await service.definition({ id: 'workspace-1', path: root } as never, {
+        path: '.',
+        symbol: 'foo',
         includeReferences: false,
         indexedReferences: true
       });
+      expect(published.references).toEqual(result.references);
       expect(result.targets).toHaveLength(1);
       expect(result.references.map(({ line }) => line)).toEqual(
         Array.from({ length: 99 }, (_, index) => index + 1)

@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 import {
   preparedConnectorLimits,
   CHATGPT_RESOURCE,
-  OPENAI_IMAGE_EDIT_ENDPOINT,
-  OPENAI_IMAGE_GENERATION_ENDPOINT,
   XAI_SUBSCRIPTION_BASE_URL,
   encodeMarAgentRuntimeContextGcMode,
   marAgentRuntimeModelConfigurationSchema,
@@ -30,17 +28,13 @@ interface MarAgentRuntimeModelServiceOptions {
   readonly compact?: Pick<MarAgentCompactService, 'runtime'>;
   readonly models: Pick<MarAgentModelService, 'storedConfigurationsForUser'> &
     Partial<Pick<MarAgentModelService, 'stored' | 'resourceInputEnabled'>>;
-  readonly connectors?: Pick<
-    ConnectorConfigurationService,
-    'selectForExecution' | 'forLegacyExecution'
-  >;
+  readonly connectors?: Pick<ConnectorConfigurationService, 'selectForExecution'>;
   readonly tickets: Pick<RuntimeCredentialService, 'issue'> &
     Partial<Pick<RuntimeCredentialService, 'issueConnectorStaticCredential'>>;
   readonly capability: (nodeId: string) => MarAgentRuntimeCredentialCapability | undefined;
   readonly nodeCapabilities?: (nodeId: string) => NodeCapabilities | undefined;
   readonly onConnectorBudgetExceeded?: (packageId: string, version: string) => void;
   readonly packages?: readonly ConnectorPackage[];
-  readonly supportsOpenAiImages?: (nodeId: string) => boolean;
   readonly id?: () => string;
 }
 
@@ -80,9 +74,6 @@ export class MarAgentRuntimeModelService {
   readonly #allowHostedPersonal: MarAgentRuntimeModelServiceOptions['allowHostedPersonal'];
   readonly #models: MarAgentRuntimeModelServiceOptions['models'];
   readonly #connectors: MarAgentRuntimeModelServiceOptions['connectors'];
-  readonly #supportsOpenAiImages: NonNullable<
-    MarAgentRuntimeModelServiceOptions['supportsOpenAiImages']
-  >;
   readonly #tickets: MarAgentRuntimeModelServiceOptions['tickets'];
   readonly #capability: MarAgentRuntimeModelServiceOptions['capability'];
   readonly #nodeCapabilities: MarAgentRuntimeModelServiceOptions['nodeCapabilities'];
@@ -95,7 +86,6 @@ export class MarAgentRuntimeModelService {
     this.#allowHostedPersonal = options.allowHostedPersonal;
     this.#models = options.models;
     this.#connectors = options.connectors;
-    this.#supportsOpenAiImages = options.supportsOpenAiImages ?? (() => false);
     this.#tickets = options.tickets;
     this.#capability = options.capability;
     this.#nodeCapabilities = options.nodeCapabilities;
@@ -107,18 +97,8 @@ export class MarAgentRuntimeModelService {
   async prepare(context: RuntimeModelContext): Promise<PreparedMarAgentRuntimeModels> {
     const allowPersonal =
       context.scene === 'HOSTED' && (await this.#allowHostedPersonal?.()) === true;
-    const available = await this.#models.storedConfigurationsForUser(context.userId, allowPersonal);
+    const stored = await this.#models.storedConfigurationsForUser(context.userId, allowPersonal);
     const capability = this.#capability(context.nodeId);
-    // Filter before issuing tickets: older Nodes reject the whole catalog on an unknown enum.
-    const stored = available.filter((model) => supportsMedia(model, capability));
-    if (
-      stored.length !== available.length &&
-      (stored.length === 0 ||
-        available.some(
-          (model) => model.id === context.selectedModelId && !supportsMedia(model, capability)
-        ))
-    )
-      throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
     const resourceUrlsEnabled = (await this.#models.resourceInputEnabled?.()) ?? true;
     const selected =
       context.selectedModelId === undefined
@@ -129,15 +109,6 @@ export class MarAgentRuntimeModelService {
     if (selected !== undefined && (!selected.enabled || selected.conversationModel === false))
       throw new Error('MAR_AGENT_MODEL_DISABLED');
     const runtimeScopeId = this.#id();
-    // GC belongs to Agent executions, not the shared transport projection used for one-off requests.
-    if (stored.length > 0) assertContextGcCapability(capability);
-    if (
-      stored.some((model) => model.conversationModel === false) &&
-      capability?.conversationModels !== true
-    )
-      throw Object.assign(new Error('CAPABILITY_VERSION_UNSUPPORTED'), {
-        publicMessage: 'Upgrade this Node to use a model catalog containing auxiliary-only models.'
-      });
     const grouped = groupCredentialModels(stored);
     const tickets = new Map<string, RuntimeCredentialTicket>();
     for (const [credentialId, models] of grouped) {
@@ -160,27 +131,16 @@ export class MarAgentRuntimeModelService {
     const scene = context.scene ?? 'RUN';
     const nodeCapabilities = this.#nodeCapabilities?.(context.nodeId);
     const connectorApiAvailable = nodeCapabilities?.connectors?.apiVersion === 1;
-    const legacyImageProjection =
-      context.connectorsEnabled !== false &&
-      scene !== 'HOSTED' &&
-      !connectorApiAvailable &&
-      this.#nodeCapabilities !== undefined &&
-      nodeCapabilities !== undefined &&
-      nodeCapabilities.connectors === undefined;
     const connectors =
       context.connectorsEnabled === false || !connectorApiAvailable
         ? undefined
         : await this.#prepareConnectors({ ...context, scene }, runtimeScopeId, nodeCapabilities);
-    const imageGeneration = legacyImageProjection
-      ? await this.#prepareImageGeneration({ ...context, scene }, runtimeScopeId)
-      : undefined;
     const models = stored.map((model) =>
       runtimeModel(
         model,
         model.credential.type === 'CREDENTIAL_REF'
           ? tickets.get(model.credential.credentialId)
           : undefined,
-        imageGeneration,
         capability,
         {
           hostedPersonal: allowPersonal && model.hostedPersonal === true,
@@ -189,8 +149,7 @@ export class MarAgentRuntimeModelService {
         }
       )
     );
-    const compact =
-      capability?.unifiedCompactControl === true ? await this.compact?.runtime(models) : undefined;
+    const compact = await this.compact?.runtime(models);
     return {
       runtimeScopeId,
       ...(compact === undefined ? {} : { compact }),
@@ -222,16 +181,12 @@ export class MarAgentRuntimeModelService {
     });
     // Plan may be selected locally after workspace preparation. Never mix workspace
     // grants with a conversation grant, even on a Node supporting all modes.
-    const scope: ConnectorScene[] = context.scene === 'RUN' ? ['RUN', 'PLAN'] : [context.scene];
+    const scenes: ConnectorScene[] = context.scene === 'RUN' ? ['RUN', 'PLAN'] : [context.scene];
     const result: PreparedConnector[] = [];
     let bytes = 2; // Array brackets; measure each signed entry once, including the comma.
     for (const selection of selections) {
       if (context.scene === 'HOSTED' && !context.connectorIds?.includes(selection.instanceId))
         continue;
-      const scenes = nodeCapabilities?.connectors?.unifiedExecution
-        ? scope
-        : scope.filter((scene) => selection.legacyNodeScenes.includes(scene));
-      if (!scenes.includes(context.scene)) continue;
       const descriptor =
         selection.descriptor ??
         this.#packages.find(
@@ -351,7 +306,7 @@ export class MarAgentRuntimeModelService {
     // Auxiliary generation has no image, Compact, child-agent or unrelated model authority.
     return {
       runtimeScopeId,
-      model: runtimeModel(model, ticket, undefined, capability, { resourceUrlsEnabled: false })
+      model: runtimeModel(model, ticket, capability, { resourceUrlsEnabled: false })
     };
   }
 
@@ -380,72 +335,9 @@ export class MarAgentRuntimeModelService {
         : undefined;
     return {
       runtimeScopeId,
-      model: runtimeModel(model, ticket, undefined, capability, {
+      model: runtimeModel(model, ticket, capability, {
         resourceUrlsEnabled: (await this.#models.resourceInputEnabled?.()) ?? true
       })
-    };
-  }
-
-  async #prepareImageGeneration(
-    context: RuntimeModelContext & { readonly scene: ConnectorScene },
-    runtimeScopeId: string
-  ) {
-    if (this.#connectors === undefined || context.connectorsEnabled === false) return undefined;
-    const supportsOpenAi = this.#supportsOpenAiImages(context.nodeId);
-    const configuration = await this.#connectors.forLegacyExecution(
-      {
-        userId: context.userId,
-        nodeId: context.nodeId,
-        workspaceId: context.workspaceId,
-        scene: context.scene,
-        ...(context.conversationId === undefined ? {} : { conversationId: context.conversationId }),
-        ...(context.templateId === undefined ? {} : { templateId: context.templateId })
-      },
-      supportsOpenAi,
-      this.#capability(context.nodeId)?.modelSocks5Proxy === true
-    );
-    if (configuration === undefined || configuration === null) return undefined;
-    if (configuration.provider === 'OPENAI' && configuration.config.authType === 'API_KEY') {
-      const { apiKey, modelId, socks5Url } = configuration.config;
-      if (!apiKey) return undefined;
-      return {
-        provider: configuration.provider,
-        generateEndpoint: OPENAI_IMAGE_GENERATION_ENDPOINT,
-        editEndpoint: OPENAI_IMAGE_EDIT_ENDPOINT,
-        imageModelId: modelId,
-        httpVersion: '1.1' as const,
-        ...(socks5Url ? { socks5Url } : {}),
-        credential: { type: 'INLINE_API_KEY' as const, value: apiKey }
-      };
-    }
-    if (configuration.config.authType !== 'CODEX_OAUTH') return undefined;
-    const { credentialId } = configuration.config;
-    const capability = this.#capability(context.nodeId);
-    if (capability?.apiVersion !== 1) throw new Error('MAR_AGENT_RUNTIME_CREDENTIALS_UNSUPPORTED');
-    if (!capability.httpVersions.includes('1.1'))
-      throw new Error('MAR_AGENT_MODEL_HTTP1_UNAVAILABLE');
-    const ticket = await this.#tickets.issue({
-      userId: context.userId,
-      credentialId,
-      nodeId: context.nodeId,
-      workspaceId: context.workspaceId,
-      ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
-      runtimeScopeId,
-      allowedModelIds: ['image-generation'],
-      purpose: 'IMAGE_GENERATION'
-    });
-    return {
-      // Older Nodes already understand the Codex OAuth wire discriminator.
-      provider: supportsOpenAi ? 'OPENAI' : 'CODEX',
-      generateEndpoint: 'https://chatgpt.com/backend-api/codex/images/generations',
-      editEndpoint: 'https://chatgpt.com/backend-api/codex/images/edits',
-      imageModelId: configuration.config.modelId,
-      httpVersion: '1.1' as const,
-      credential: {
-        type: 'RUNTIME_TICKET' as const,
-        credentialId,
-        ticket
-      }
     };
   }
 }
@@ -504,31 +396,9 @@ function assertTransportAvailable(
     );
 }
 
-function assertContextGcCapability(
-  capability: MarAgentRuntimeCredentialCapability | undefined
-): void {
-  if (capability?.contextGcWithThought !== true)
-    throw Object.assign(new Error('CAPABILITY_VERSION_UNSUPPORTED'), {
-      publicMessage: 'Upgrade this Node to use per-model Context GC settings.'
-    });
-}
-
-function supportsMedia(
-  model: MarAgentStoredModelConfiguration,
-  capability: MarAgentRuntimeCredentialCapability | undefined
-) {
-  const video = model.inputCapabilities.includes('VIDEO');
-  if (!capability?.mediaInput) return !video && !model.inputCapabilities.includes('AUDIO');
-  return (
-    !video ||
-    (model.responsesNativeVideo ?? model.protocol === 'OPENAI_RESPONSES') ||
-    capability.localVideoInput === true
-  );
-}
 function runtimeModel(
   model: MarAgentStoredModelConfiguration,
   ticket: RuntimeCredentialTicket | undefined,
-  imageGeneration: MarAgentRuntimeModelConfiguration['imageGeneration'],
   capability: MarAgentRuntimeCredentialCapability | undefined,
   options: {
     readonly hostedPersonal?: boolean;
@@ -536,7 +406,6 @@ function runtimeModel(
     readonly contextGcMode?: ReturnType<typeof encodeMarAgentRuntimeContextGcMode>;
   }
 ): MarAgentRuntimeModelConfiguration {
-  if (!supportsMedia(model, capability)) throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
   if (model.socks5Url !== undefined && capability?.modelSocks5Proxy !== true)
     throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
   if (model.inputCapabilities.includes('IMAGE') && capability?.resourceInput !== true)
@@ -619,11 +488,10 @@ function runtimeModel(
     ...(model.baseUrl === CHATGPT_RESOURCE && model.credential.type === 'CREDENTIAL_REF'
       ? { responsesToolNamespace: 'mar' }
       : {}),
-    ...(capability?.localVideoInput && model.inputCapabilities.includes('VIDEO')
+    ...(model.inputCapabilities.includes('VIDEO')
       ? { responsesNativeVideo: model.responsesNativeVideo ?? responses }
       : {}),
     responsesPreviousResponseId: model.responsesPreviousResponseId,
-    ...(imageGeneration === undefined ? {} : { imageGeneration }),
     enabled: model.enabled
   });
 }

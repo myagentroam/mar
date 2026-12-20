@@ -187,7 +187,7 @@ it('rejects legacy, mismatched and cross-session results instead of reading the 
         clientMessageId: 'B'
       }
     });
-  await expect(read()).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
+  await expect(read()).rejects.toThrow('NODE_RESPONSE_INVALID');
   const reply = {
     view: 'turn',
     sessionId: 's',
@@ -232,7 +232,7 @@ it('bounds the public approval after stripping extra fields and never decides an
     'session.get'
   ]);
 });
-it('distinguishes an older view from a malformed approval and never writes either', async () => {
+it('rejects unrelated and malformed approval views without writing', async () => {
   const { service, directory } = fixture();
   const target = { sessionId: 's', workspaceId: 'w', runId: 'r', approvalId: 'a' };
   const decide = () =>
@@ -240,7 +240,7 @@ it('distinguishes an older view from a malformed approval and never writes eithe
       ...source,
       command: { ...target, nodeId: 'n', action: 'approval.decide', decision: 'approve' }
     });
-  await expect(decide()).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
+  await expect(decide()).rejects.toThrow('NODE_RESPONSE_INVALID');
   for (const raw of [
     { view: 'marctl' },
     { view: 'marctl', workspaceId: 'other', session: detail },
@@ -413,7 +413,7 @@ it('relays only scoped public history pages and rejects raw legacy segments', as
     expect.anything()
   ]);
   await expect(read()).rejects.toThrow('NODE_RESPONSE_INVALID');
-  await expect(read()).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
+  await expect(read()).rejects.toThrow('NODE_RESPONSE_INVALID');
 });
 it('keeps controls scoped to manual calls and the selected Run; strips private goal fields', async () => {
   const { service, directory } = fixture();
@@ -438,7 +438,7 @@ it('keeps controls scoped to manual calls and the selected Run; strips private g
   ]);
 });
 
-it('uses the trusted work channel and never replays a missing start receipt or dispatches to an old node', async () => {
+it('uses the trusted work channel and never replays a missing start receipt or dispatches to a mismatched workspace', async () => {
   const { directory, service } = fixture();
   const request = {
     ...source,
@@ -461,10 +461,10 @@ it('uses the trusted work channel and never replays a missing start receipt or d
     }));
   directory.wake.mockReturnValue({ register, subscriptions: { cancel } });
   const workspace = { id: 'w', path: '/project' };
-  directory.requestNode.mockResolvedValueOnce({ workspace });
-  await expect(service.invoke('host', request)).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
+  directory.requestNode.mockResolvedValueOnce({ workspace: { ...workspace, id: 'other' } });
+  await expect(service.invoke('host', request)).rejects.toThrow('NODE_RESPONSE_INVALID');
   expect(register).not.toHaveBeenCalled();
-  directory.requestNode.mockResolvedValueOnce({ workspace, workSignals: 1 }).mockResolvedValueOnce({
+  directory.requestNode.mockResolvedValueOnce({ workspace }).mockResolvedValueOnce({
     profiles: [{ runner: 'mar-agent', models: [{ id: 'default', isDefault: true }] }]
   });
   directory.inputs.startSession.mockRejectedValueOnce(
@@ -599,7 +599,7 @@ it('does not reserve a wake or report an ambiguous submission when runner discov
     'read'
   );
   directory.requestNode
-    .mockResolvedValueOnce({ workSignals: 1, workspace: { id: 'w', path: '/w' } })
+    .mockResolvedValueOnce({ workspace: { id: 'w', path: '/w' } })
     .mockRejectedValueOnce(error);
   await expect(
     service.invoke('host', {
