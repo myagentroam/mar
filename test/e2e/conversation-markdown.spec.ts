@@ -195,6 +195,55 @@ test('Live cell text matching a previously visible link destination still fades'
   expect(await batchText(page)).toBe('path');
 });
 
+test('Live table headers can start before the first pipe', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('名称');
+  await append(' | 数量\n--- | ---\n苹果 | 3');
+  expect(await batchText(page)).toBe('数量苹果3');
+});
+
+test('Live table headers do not inherit labels from an unrelated outer paragraph', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('Name');
+  await append('\n\n> Name | Count\n> --- | ---\n> Apple | 3');
+  await expect(page.locator('[data-reply] blockquote table')).toHaveCount(1);
+  expect(await batchText(page)).toBe('NameCountApple3');
+});
+
+test('Live table headers retain a label split off the last line of prose', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('Report\nName');
+  await append(' | Count\n--- | ---\nApple | 3');
+  await expect(page.locator('[data-reply] table')).toHaveCount(1);
+  expect(await batchText(page)).toBe('CountApple3');
+});
+
+test('Live table headers after an intact multiline paragraph are new content', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('Report\nName');
+  await append('\n\nName | Count\n--- | ---\nApple | 3');
+  expect(await batchText(page)).toBe('NameCountApple3');
+});
+
+test('Live table headers in the same quote keep old labels without suppressing a sibling quote', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('> Name');
+  await append(' | Count\n> --- | ---\n> Apple | 3');
+  expect(await batchText(page)).toBe('CountApple3');
+  await append('\n\n> Name');
+  await append('\n\n> Name | Count\n> --- | ---\n> Pear | 2');
+  expect(await batchText(page)).toBe('NameCountPear2');
+});
+
 test('Live table header recognition never fades previously displayed labels', async ({ page }) => {
   const append = streamBatch(await openTextStream(page));
   await holdBatch(page);
@@ -390,6 +439,37 @@ test('Live table thumbnails own their fade without a second table or row fade', 
   await expect(images.nth(1)).toHaveCSS('transition-duration', '0.1s');
   await append('\n|C|No image|');
   expect(await starts.jsonValue()).toEqual([]);
+});
+
+test('Dense live batches apply the text range budget to the entire append', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('|A|B|\n|---|---|\n' + '|1|2|\n'.repeat(127));
+  expect(await batchText(page)).toBe('AB' + '12'.repeat(127));
+  await append('|3|4|\n'.repeat(128) + '|5||');
+  expect(await batchText(page)).toBe('');
+  await expect(page.locator('[data-reply] tr')).toHaveCount(257);
+  expect(
+    await page.evaluate(() => document.getAnimations().some((a) => a.id === 'mar-reply-batch'))
+  ).toBe(false);
+});
+
+test('Dense live backfill skips all effects and resumes for the next small append', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('|A|B|\n|---|---|\n' + '|1|2|\n'.repeat(500));
+  const reply = page.locator('[data-reply]');
+  await expect(reply.locator('tr')).toHaveCount(501);
+  expect(await batchText(page)).toBe('');
+  await append('|next|row|');
+  expect(await batchText(page)).toBe('nextrow');
+  await append('\n\n~~~ts\n' + 'const item = "value";\n'.repeat(500));
+  await expect(reply.locator('pre .hljs-keyword')).toHaveCount(500);
+  expect(await batchText(page)).toBe('');
+  await append('return item;');
+  expect((await batchText(page)).trim()).toBe('return item;');
 });
 
 test('Dense live tables render immediately on creation and bulk append', async ({ page }) => {
