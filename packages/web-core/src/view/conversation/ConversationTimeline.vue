@@ -1856,6 +1856,16 @@ function stepDuration(item: ConversationItem): string | undefined {
 </template>
 
 <style scoped>
+@property --mar-batch-progress {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 100%;
+}
+
+:global(::highlight(mar-reply-batch)) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-batch-progress), transparent);
+}
+
 :global(::highlight(mar-reply-tail)) {
   color: transparent;
 }

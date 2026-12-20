@@ -2,9 +2,8 @@
 // runtime. The host owns live/history eligibility, not the preview renderer.
 // A dense patch should not start hundreds of simultaneous effects.
 export const revealBatchLimit = 12;
-const opacity = 0.65;
-const duration = 100;
-const easing = 'ease-out';
+export const contentReveal = { opacity: 0.65, duration: 100, easing: 'ease-out' };
+const { opacity, duration, easing } = contentReveal;
 export const contentRevealStyle = {
   '--mar-content-start': opacity,
   '--mar-content-motion': `${duration}ms ${easing}`

@@ -1,4 +1,9 @@
 import type { ObjectDirective } from 'vue';
+import {
+  captureStructure,
+  clearStructure,
+  revealStructure
+} from './conversation-structured-reveal.js';
 import type { liveReplyAppend } from './conversation-projection-service.js';
 
 // Own only transient live paint. Markdown, selection, copy and scroll always see the
@@ -16,7 +21,10 @@ let segmenter: Intl.Segmenter | undefined;
 type Append = ReturnType<typeof liveReplyAppend>;
 type Reply = { text: string; append: Append };
 
+const boundaries = new WeakMap<HTMLElement, ReturnType<typeof captureStructure>>();
+
 function clear(body: HTMLElement) {
+  clearStructure(body);
   active.get(body)?.();
 }
 
@@ -30,24 +38,26 @@ function markLive(
     value.append &&
     value.append !== oldValue?.append &&
     performance.now() - value.append.at < cadence
-  )
+  ) {
     body.dataset.contentReveal = 'on';
-  else if (oldValue && value.text !== oldValue.text) body.dataset.contentReveal = 'off';
+    if (oldValue && !document.hidden) boundaries.set(body, captureStructure(body));
+  } else if (oldValue && value.text !== oldValue.text) body.dataset.contentReveal = 'off';
 }
 
 function reveal(body: HTMLElement, append: Append, previous?: Append | null) {
+  const structure = boundaries.get(body);
+  boundaries.delete(body);
   if (
     !append ||
     performance.now() - append.at >= cadence ||
     document.hidden ||
-    append.text.length < 3 ||
-    append.text.length > 256 ||
-    !globalThis.CSS?.highlights ||
-    !Intl.Segmenter
+    !globalThis.CSS?.highlights
   )
     return;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   if (reducedMotion.matches) return;
+  revealStructure(body, structure);
+  if (append.text.length < 3 || append.text.length > 256 || !Intl.Segmenter) return;
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   let last = walker.lastChild() as Text | null;
   while (last && !last.data.trim()) last = walker.previousNode() as Text | null;

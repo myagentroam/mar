@@ -63,6 +63,19 @@ test('Live prose reveals graphemes without repatching Markdown and finishes imme
   await expect(reply).toHaveText(text + ' another sentence fast batch');
 });
 
+// The page clock controls text rAFs, not the native animation timeline.
+// Hold the batch at its first frame until the test finishes or supersedes it.
+async function holdBatch(page: Page) {
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const effect = animate.apply(this, args);
+      if (effect.id === 'mar-reply-batch') effect.pause();
+      return effect;
+    };
+  });
+}
+
 function streamBatch(input: ReturnType<Page['getByTestId']>) {
   // One event per server batch; multiline fill can dispatch intermediate values.
   return (text: string) =>
@@ -72,13 +85,154 @@ function streamBatch(input: ReturnType<Page['getByTestId']>) {
     }, text);
 }
 
-test('Live mixed batches show code immediately and reveal only the following prose tail', async ({
+function batchText(page: Page) {
+  return page.evaluate(() =>
+    Array.from(CSS.highlights.get('mar-reply-batch') ?? [], (range) => range.toString()).join('')
+  );
+}
+
+test('Live code fades only appended glyphs after syntax retokenization', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  const code = page.locator('[data-reply] pre code');
+  await append('~~~ts\nconst n = 1');
+  expect(await batchText(page)).toBe('const n = 1');
+  await append('23;\n  return n;');
+  expect(await batchText(page)).toBe('23;\n  return n;');
+  expect(await code.textContent()).toContain('const n = 123;\n  return n;');
+  const sample = await code.locator('.hljs-number').evaluate((el) => {
+    const effect = document.getAnimations().find((a) => a.id === 'mar-reply-batch')!;
+    const context = document.createElement('canvas').getContext('2d')!;
+    const rgba = (color: string) => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return Array.from(context.getImageData(0, 0, 1, 1).data);
+    };
+    const read = (time: number) => {
+      effect.currentTime = time;
+      return rgba(getComputedStyle(el, '::highlight(mar-reply-batch)').color);
+    };
+    return {
+      color: rgba(getComputedStyle(el).color),
+      start: read(0),
+      middle: read(50),
+      timing: effect.effect!.getTiming()
+    };
+  });
+  expect(sample.timing).toMatchObject({ duration: 100, easing: 'ease-out' });
+  for (let i = 0; i < 3; i++)
+    expect(Math.abs(sample.start[i]! - sample.color[i]!)).toBeLessThanOrEqual(1);
+  expect(sample.start[3]! / 255).toBeCloseTo(0.65);
+  expect(sample.middle[3]! / 255).toBeCloseTo(0.89);
+  await append('\n~~~');
+  expect(await batchText(page)).toBe('');
+});
+
+test('Live structured text skips reduced motion and does not replay on remount', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page, 'reduce'));
+  await holdBatch(page);
+  await append('~~~ts\nconst name = 1');
+  expect(await batchText(page)).toBe('');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await append(';');
+  expect(await batchText(page)).toBe(';');
+  const toggle = page.getByTestId('toggle-stream');
+  await toggle.click();
+  await toggle.click();
+  await expect(page.locator('[data-reply] pre code')).toContainText('const name = 1;');
+  expect(await batchText(page)).toBe('');
+});
+
+test('Live cells fade only added text even across inline markup and rapid batches', async ({
   page
 }) => {
   const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  const starts = await trackContentReveals(page);
+  await append('| A | B |\n|---|---|\n|old|new');
+  expect(await batchText(page)).toBe('ABoldnew');
+  await append('er **bold**|\n|next|cell|');
+  expect(await batchText(page)).toBe('er boldnextcell');
+  await append('\n|last|row|');
+  expect(await batchText(page)).toBe('lastrow');
+  expect(await starts.jsonValue()).toEqual([]);
+  await page.evaluate(() =>
+    document
+      .getAnimations()
+      .find((a) => a.id === 'mar-reply-batch')!
+      .finish()
+  );
+  await expect.poll(() => batchText(page)).toBe('');
+  await append('\n|one|more|');
+  await page.getByTestId('finish-text').click();
+  expect(await batchText(page)).toBe('');
+});
+
+test('Live cells keep the old prefix when a later batch completes inline Markdown', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('| A | B |\n|---|---|\n|old|start **bo');
+  await append('ld** and [lin');
+  expect(await batchText(page)).toBe('ld and [lin');
+  await append('k](https://example.com) end|');
+  expect(await batchText(page)).toBe('k end');
+  await expect(page.locator('[data-reply] td').last()).toHaveText('start bold and link end');
+});
+
+test('Live cell text matching a previously visible link destination still fades', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('| Label | Value |\n|---|---|\n|old|[docs](https://example.com/path');
+  await append(')path|');
+  await expect(page.locator('[data-reply] td').last()).toHaveText('docspath');
+  expect(await batchText(page)).toBe('path');
+});
+
+test('Live table header recognition never fades previously displayed labels', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('| Old | Names |');
+  await append('\n|---|---|\n|new|value|');
+  expect(await batchText(page)).toBe('newvalue');
+});
+
+test('Live table headers retain escaped pipes without suppressing a separate table', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('| Foo \\| Bar | Names |');
+  await append('\n|---|---|\n|new|value|');
+  expect(await batchText(page)).toBe('newvalue');
+  await append('\n\nFoo | Names');
+  await append('\n\n| Foo | Names |\n|---|---|\n|new|value|');
+  expect(await batchText(page)).toBe('FooNamesnewvalue');
+});
+
+test('Live partial headers consume each visible label only once', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('| Same | Same');
+  await append(' name | Same |\n|---|---|---|');
+  expect(await batchText(page)).toBe(' nameSame');
+});
+
+test('Live mixed batches fade code while only the following prose advances by grapheme', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
   const starts = await trackContentReveals(page);
   await append('~~~ts\nconst n = 1;\n~~~\n\nFirst paragraph');
   expect(await starts.jsonValue()).toEqual([]);
+  expect(await batchText(page)).toBe('const n = 1;');
   const tail = () =>
     page.evaluate(
       () => CSS.highlights.get('mar-reply-tail')?.values().next().value?.toString() ?? ''
@@ -266,6 +420,7 @@ test('Live rich blocks and appended rows render immediately without replay on re
   await page.getByTestId('toggle-stream').click();
   await page.getByTestId('toggle-stream').click();
   await expect(reply.locator('tr')).toHaveCount(3);
+  expect(await batchText(page)).toBe('');
   expect(await starts.jsonValue()).toEqual([]);
 });
 
