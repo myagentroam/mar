@@ -1,3 +1,4 @@
+import { resolveModelProxies } from './model-network-proxy.js';
 import { randomUUID } from 'node:crypto';
 import {
   preparedConnectorLimits,
@@ -27,7 +28,7 @@ interface MarAgentRuntimeModelServiceOptions {
   readonly allowHostedPersonal?: () => Promise<boolean>;
   readonly compact?: Pick<MarAgentCompactService, 'runtime'>;
   readonly models: Pick<MarAgentModelService, 'storedConfigurationsForUser'> &
-    Partial<Pick<MarAgentModelService, 'stored' | 'resourceInputEnabled'>>;
+    Partial<Pick<MarAgentModelService, 'stored' | 'resourceInputEnabled' | 'resolveNetworkProxy'>>;
   readonly connectors?: Pick<ConnectorConfigurationService, 'selectForExecution'>;
   readonly tickets: Pick<RuntimeCredentialService, 'issue'> &
     Partial<Pick<RuntimeCredentialService, 'issueConnectorStaticCredential'>>;
@@ -97,17 +98,24 @@ export class MarAgentRuntimeModelService {
   async prepare(context: RuntimeModelContext): Promise<PreparedMarAgentRuntimeModels> {
     const allowPersonal =
       context.scene === 'HOSTED' && (await this.#allowHostedPersonal?.()) === true;
-    const stored = await this.#models.storedConfigurationsForUser(context.userId, allowPersonal);
-    const capability = this.#capability(context.nodeId);
-    const resourceUrlsEnabled = (await this.#models.resourceInputEnabled?.()) ?? true;
-    const selected =
+    const authorized = await this.#models.storedConfigurationsForUser(
+      context.userId,
+      allowPersonal
+    );
+    const requested =
       context.selectedModelId === undefined
         ? undefined
-        : stored.find((model) => model.id === context.selectedModelId);
-    if (context.selectedModelId !== undefined && selected === undefined)
+        : authorized.find((model) => model.id === context.selectedModelId);
+    if (context.selectedModelId !== undefined && requested === undefined)
       throw new Error('MAR_AGENT_MODEL_FORBIDDEN');
-    if (selected !== undefined && (!selected.enabled || selected.conversationModel === false))
+    if (requested !== undefined && (!requested.enabled || requested.conversationModel === false))
       throw new Error('MAR_AGENT_MODEL_DISABLED');
+    const resolved = await resolveModelProxies(this.#models, context.userId, authorized, requested);
+    const stored = resolved.models;
+    const selected = resolved.requiredModel;
+    if (requested !== undefined && selected === undefined) throw new Error('NETWORK_PROXY_INVALID');
+    const capability = this.#capability(context.nodeId);
+    const resourceUrlsEnabled = (await this.#models.resourceInputEnabled?.()) ?? true;
     const runtimeScopeId = this.#id();
     const grouped = groupCredentialModels(stored);
     const tickets = new Map<string, RuntimeCredentialTicket>();
@@ -135,28 +143,30 @@ export class MarAgentRuntimeModelService {
       context.connectorsEnabled === false || !connectorApiAvailable
         ? undefined
         : await this.#prepareConnectors({ ...context, scene }, runtimeScopeId, nodeCapabilities);
-    const models = stored.map((model) =>
-      runtimeModel(
-        model,
-        model.credential.type === 'CREDENTIAL_REF'
-          ? tickets.get(model.credential.credentialId)
-          : undefined,
-        capability,
-        {
-          hostedPersonal: allowPersonal && model.hostedPersonal === true,
-          resourceUrlsEnabled,
-          contextGcMode: encodeMarAgentRuntimeContextGcMode(model.contextGcMode)
-        }
-      )
+    const runtimeModels = new Map(
+      stored.map((model) => [
+        model.id,
+        runtimeModel(
+          model,
+          model.credential.type === 'CREDENTIAL_REF'
+            ? tickets.get(model.credential.credentialId)
+            : undefined,
+          capability,
+          {
+            hostedPersonal: allowPersonal && model.hostedPersonal === true,
+            resourceUrlsEnabled,
+            contextGcMode: encodeMarAgentRuntimeContextGcMode(model.contextGcMode)
+          }
+        )
+      ])
     );
+    const models = [...runtimeModels.values()];
     const compact = await this.compact?.runtime(models);
     return {
       runtimeScopeId,
       ...(compact === undefined ? {} : { compact }),
       ...(connectors === undefined || connectors.length === 0 ? {} : { connectors }),
-      ...(selected === undefined
-        ? {}
-        : { model: models.find((model) => model.id === selected.id)! }),
+      ...(selected === undefined ? {} : { model: runtimeModels.get(selected.id)! }),
       models
     };
   }
@@ -284,8 +294,13 @@ export class MarAgentRuntimeModelService {
     readonly model: MarAgentRuntimeModelConfiguration;
   }> {
     const available = await this.#models.storedConfigurationsForUser(context.userId);
-    const model = available.find((value) => value.id === context.selectedModelId && value.enabled);
-    if (!model) throw new Error('MAR_AGENT_MODEL_FORBIDDEN');
+    const selected = available.find(
+      (value) => value.id === context.selectedModelId && value.enabled
+    );
+    if (!selected) throw new Error('MAR_AGENT_MODEL_FORBIDDEN');
+    const resolved = await resolveModelProxies(this.#models, context.userId, [selected], selected);
+    const model = resolved.requiredModel;
+    if (model === undefined) throw new Error('NETWORK_PROXY_INVALID');
     const capability = this.#capability(context.nodeId);
     const runtimeScopeId = this.#id();
     let ticket: RuntimeCredentialTicket | undefined;
@@ -316,7 +331,10 @@ export class MarAgentRuntimeModelService {
   }> {
     if (this.#models.stored === undefined)
       throw new Error('MAR_AGENT_MODEL_TEST_CONFIGURATION_UNAVAILABLE');
-    const model = await this.#models.stored(context.modelId);
+    const stored = await this.#models.stored(context.modelId);
+    const resolved = await resolveModelProxies(this.#models, context.userId, [stored], stored);
+    const model = resolved.requiredModel;
+    if (model === undefined) throw new Error('NETWORK_PROXY_INVALID');
     if (!model.enabled) throw new Error('MAR_AGENT_MODEL_DISABLED');
     const capability = this.#capability(context.nodeId);
     if (capability?.apiVersion !== 1) throw new Error('MAR_AGENT_RUNTIME_CREDENTIALS_UNSUPPORTED');

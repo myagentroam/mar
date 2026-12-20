@@ -1,7 +1,7 @@
 /** Connector wire boundaries: public templates, management writes, trusted artifacts and run grants. */
 import { z } from 'zod';
 import { resourceOwnershipSchema } from './enterprise.js';
-import { modelSocks5UrlSchema } from './model-connection.js';
+import { modelSocks5UrlSchema, networkProxyReferenceSchema } from './network-proxy.js';
 import {
   connectorSceneSchema,
   runtimeCredentialTicketSchema
@@ -188,7 +188,11 @@ export const connectorInstanceSchema = z.object({
 export type ConnectorInstance = z.infer<typeof connectorInstanceSchema>;
 /** Sensitive, editor-only projection. Never merge it into an instance summary. */
 export const connectorConnectionDetailsSchema = z
-  .object({ revision, proxies: z.record(name, modelSocks5UrlSchema) })
+  .object({
+    revision,
+    proxies: z.record(name, modelSocks5UrlSchema),
+    networkProxies: z.record(name, networkProxyReferenceSchema).optional()
+  })
   .strict();
 export type ConnectorConnectionDetails = z.infer<typeof connectorConnectionDetailsSchema>;
 export const connectorCreateSchema = z
@@ -196,7 +200,8 @@ export const connectorCreateSchema = z
     ...identity,
     ownership: resourceOwnershipSchema.optional(),
     ...switches,
-    config: edits
+    config: edits,
+    networkProxyIds: z.record(name, id.nullable()).optional()
   })
   .strict();
 export type ConnectorCreate = z.infer<typeof connectorCreateSchema>;
@@ -207,7 +212,8 @@ export const connectorPatchSchema = z
     expectedRevision: revision,
     expectedVersion: version.optional(),
     configVersion: revision,
-    config: edits.optional()
+    config: edits.optional(),
+    networkProxyIds: z.record(name, id.nullable()).optional()
   })
   .strict();
 export type ConnectorPatch = z.infer<typeof connectorPatchSchema>;

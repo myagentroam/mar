@@ -41,7 +41,10 @@ export interface AuthorizationProvider {
     connection?: AuthorizationConnection
   ): Promise<ActorAuthorizationContext | undefined>;
   isPersonalAdmin(actorUserId: number): Promise<boolean>;
-  managedOrganizationIds(actorUserId: number): Promise<readonly number[]>;
+  managedOrganizationIds(
+    actorUserId: number,
+    connection?: AuthorizationConnection
+  ): Promise<readonly number[]>;
   authorizeManagedUser(
     actorUserId: number,
     targetUserId: number,

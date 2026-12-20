@@ -196,6 +196,77 @@ describe('Server MAR Agent runtime model service', () => {
       models: [{ id: configured.id, socks5Url: configured.socks5Url }]
     });
   });
+  it('resolves model proxy references for the executing user and isolates unavailable catalog entries', async () => {
+    const proxyUrl = 'socks5://proxy-user:proxy-password@proxy.example.test:1080';
+    const referenced = {
+      ...model('referenced', { type: 'INLINE_API_KEY', value: 'key' }),
+      networkProxyId: 'proxy-1'
+    };
+    const deleted = {
+      ...model('deleted', { type: 'INLINE_API_KEY', value: 'key' }),
+      networkProxyId: 'proxy-deleted'
+    };
+    const direct = model('direct', { type: 'INLINE_API_KEY', value: 'key' });
+    const resolveNetworkProxy = vi.fn(async (_userId: number, id: string) => {
+      if (id === 'proxy-deleted') throw new Error('NETWORK_PROXY_DELETED');
+      return proxyUrl;
+    });
+    const service = new MarAgentRuntimeModelService({
+      models: {
+        storedConfigurationsForUser: vi.fn(async () => [deleted, direct, referenced]),
+        stored: vi.fn(async () => referenced),
+        resolveNetworkProxy
+      },
+      tickets: { issue: vi.fn() },
+      capability: () => ({
+        apiVersion: 1,
+        websocket: true,
+        httpVersions: ['1.1'],
+        responsesHttpContinuation: true,
+        modelSocks5Proxy: true
+      })
+    });
+    const context = { userId: 17, nodeId: 'node', workspaceId: 'workspace' };
+
+    const prepared = await service.prepare(context);
+    expect(prepared.models.map((entry) => entry.id)).toEqual(['direct', 'referenced']);
+    expect(prepared.models.find((entry) => entry.id === 'referenced')).toMatchObject({
+      socks5Url: proxyUrl
+    });
+    expect(prepared.models.find((entry) => entry.id === 'referenced')).not.toHaveProperty(
+      'networkProxyId'
+    );
+    expect(resolveNetworkProxy).toHaveBeenCalledWith(17, 'proxy-1');
+    await expect(service.prepare({ ...context, selectedModelId: 'deleted' })).rejects.toThrow(
+      'NETWORK_PROXY_DELETED'
+    );
+
+    await expect(
+      service.preparePromptCompletion({ ...context, selectedModelId: 'referenced' })
+    ).resolves.toMatchObject({ model: { socks5Url: proxyUrl } });
+    await expect(service.prepareTest({ ...context, modelId: 'referenced' })).resolves.toMatchObject(
+      { model: { socks5Url: proxyUrl } }
+    );
+  });
+  it('fails closed when a referenced model proxy cannot be resolved by the model service', async () => {
+    const referenced = {
+      ...model('referenced', { type: 'INLINE_API_KEY', value: 'key' }),
+      networkProxyId: 'proxy-1'
+    };
+    const service = new MarAgentRuntimeModelService({
+      models: { storedConfigurationsForUser: vi.fn(async () => [referenced]) },
+      tickets: { issue: vi.fn() },
+      capability: () => ({ apiVersion: 1, websocket: true, httpVersions: ['1.1'] })
+    });
+    await expect(
+      service.prepare({
+        userId: 1,
+        nodeId: 'node',
+        workspaceId: 'workspace',
+        selectedModelId: 'referenced'
+      })
+    ).rejects.toThrow('NETWORK_PROXY_INVALID');
+  });
   it('keeps auxiliary models for generation while refusing them as conversation models', async () => {
     const conversation = model('conversation', { type: 'INLINE_API_KEY', value: 'key' });
     const auxiliary = {

@@ -20,8 +20,10 @@ import { terminalDirectCapabilitySchema } from './terminal-direct.js';
 import { remoteDesktopCapabilitySchema } from './remote-desktop.js';
 import { browserCapabilitySchema } from './browser-attachment.js';
 import { chatgptLoginCapabilitySchema } from './chatgpt-oauth.js';
-import { modelSocks5UrlSchema } from './model-connection.js';
+import { modelSocks5UrlSchema } from './network-proxy.js';
+import { networkProxyReferenceSchema } from './network-proxy.js';
 export * from './model-connection.js';
+export * from './network-proxy.js';
 export * from './chatgpt-oauth.js';
 export const XAI_SUBSCRIPTION_PROXY_BASE_URL = 'https://cli-chat-proxy.grok.com/v1';
 export const XAI_SUBSCRIPTION_BASE_URL = XAI_SUBSCRIPTION_PROXY_BASE_URL;
@@ -1359,14 +1361,24 @@ export const marAgentStoredModelConfigurationSchema = refineMarAgentModel(
       ...marAgentModelShape,
       baseUrl: z.string().url().max(2048),
       credential: marAgentModelCredentialSchema,
-      socks5Url: modelSocks5UrlSchema.optional()
+      socks5Url: modelSocks5UrlSchema.optional(),
+      networkProxyId: boundedIdentifierSchema.optional()
     })
     .strict()
 ).superRefine((configuration, context) => {
-  if (configuration.socks5Url !== undefined && configuration.credential.type !== 'INLINE_API_KEY')
+  if (configuration.socks5Url !== undefined && configuration.networkProxyId !== undefined)
     context.addIssue({
       code: 'custom',
-      path: ['socks5Url'],
+      path: ['networkProxyId'],
+      message: 'A network proxy reference cannot be combined with an inline proxy URL'
+    });
+  if (
+    (configuration.socks5Url !== undefined || configuration.networkProxyId !== undefined) &&
+    configuration.credential.type !== 'INLINE_API_KEY'
+  )
+    context.addIssue({
+      code: 'custom',
+      path: configuration.networkProxyId === undefined ? ['socks5Url'] : ['networkProxyId'],
       message: 'Model proxies require an inline API key'
     });
 });
@@ -1374,7 +1386,7 @@ export type MarAgentStoredModelConfiguration = z.infer<
   typeof marAgentStoredModelConfigurationSchema
 >;
 
-const codexCredentialProxySummarySchema = z.discriminatedUnion('configured', [
+const codexCredentialProxySummarySchema = z.union([
   z.object({ configured: z.literal(false) }).strict(),
   z
     .object({
@@ -1416,7 +1428,8 @@ export type CodexCredentialSummary = z.infer<typeof codexCredentialSummarySchema
 export const codexCredentialDetailsSchema = z
   .object({
     credential: codexCredentialSummarySchema,
-    socks5Url: z.string().url().max(2048).nullable()
+    socks5Url: z.string().url().max(2048).nullable(),
+    networkProxy: networkProxyReferenceSchema.optional()
   })
   .strict()
   .superRefine((details, context) => {
@@ -1425,8 +1438,16 @@ export const codexCredentialDetailsSchema = z
         context.addIssue({
           code: 'custom',
           path: ['socks5Url'],
-          message: 'configured proxy requires a SOCKS5 URL'
+          message: 'configured inline proxy requires a SOCKS5 URL'
         });
+      return;
+    }
+    if (details.networkProxy !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['networkProxy'],
+        message: 'a credential cannot use both inline and referenced proxies'
+      });
       return;
     }
     let url: URL;
@@ -4942,6 +4963,19 @@ const ERROR_SUBJECT_WORDS: Readonly<Record<string, string>> = {
   WORKSPACE: 'Workspace'
 };
 const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  NETWORK_PROXY_DELETED:
+    'The network proxy was deleted. Choose another proxy or explicitly select a direct connection.',
+  NETWORK_PROXY_DISABLED: 'The network proxy is disabled.',
+  NETWORK_PROXY_ACCESS_DENIED: 'You do not have permission to use this network proxy.',
+  NETWORK_PROXY_INVALID: 'Check the network proxy configuration.',
+  NETWORK_PROXY_CONFLICT: 'The network proxy changed. Refresh and try again.',
+  NETWORK_PROXY_REFERENCE_CHANGED:
+    'The number of affected configurations changed. Review the impact and confirm again.',
+  NETWORK_PROXY_TEST_FAILED:
+    'The server could not connect through the proxy. Check the address, credentials and network.',
+  NETWORK_PROXY_NAME_EXISTS: 'This owner already has a proxy with that name.',
+  NETWORK_PROXY_NOT_FOUND: 'The network proxy was not found.',
+  NETWORK_PROXY_RESOLUTION_FAILED: 'The network proxy could not be resolved.',
   SESSION_AUTOMATION_PIN_REQUIRED:
     'Pause or reschedule the upcoming automations before unpinning this session.',
   AUTOMATION_WEBHOOK_DISABLED: 'This Webhook is disabled or no longer authorized.',

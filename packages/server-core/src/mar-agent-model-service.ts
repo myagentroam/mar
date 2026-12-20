@@ -9,6 +9,7 @@ import {
   type ModelSettings
 } from './model-settings.js';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { NetworkProxyResolver } from './network-proxy-service.js';
 import {
   XAI_SUBSCRIPTION_BASE_URL,
   codexModelImportRequestSchema,
@@ -25,12 +26,14 @@ import {
   type CodexModelImportResult,
   type ConversationTemplateModelReference,
   type MarAgentModelCredential,
+  type NetworkProxyReference,
   type MarAgentReasoningEffort,
   type MarAgentModelSummary,
   type ResourceOwnership,
   type MarAgentRuntimeModelConfiguration,
   type MarAgentStoredModelConfiguration
 } from '@myagentroam/protocol';
+import { resolveModelProxies } from './model-network-proxy.js';
 
 const CHATGPT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex';
@@ -80,7 +83,8 @@ export class MarAgentModelService {
         modelId?: string,
         ownership?: ResourceOwnership
       ): Promise<void>;
-    }
+    },
+    private readonly networkProxies?: NetworkProxyResolver
   ) {
     this.resourceInput = new MarAgentResourceInputService(database);
     this.modelSettings = new ModelSettingsStore(now);
@@ -249,10 +253,28 @@ export class MarAgentModelService {
   }
 
   /** Read sensitive connection data only after the model management check. */
-  async connectionDetails(userId: number, modelId: string): Promise<{ socks5Url: string | null }> {
+  async connectionDetails(
+    userId: number,
+    modelId: string
+  ): Promise<{
+    socks5Url: string | null;
+    networkProxy?: NetworkProxyReference;
+  }> {
     await this.#assertManage(userId, modelId);
     const model = await this.stored(modelId);
-    return { socks5Url: model.socks5Url ?? null };
+    if (model.networkProxyId !== undefined && this.networkProxies === undefined)
+      throw new Error('NETWORK_PROXY_INVALID');
+    return {
+      socks5Url: model.socks5Url ?? null,
+      ...(model.networkProxyId === undefined
+        ? {}
+        : { networkProxy: await this.networkProxies!.describe(userId, model.networkProxyId) })
+    };
+  }
+
+  resolveNetworkProxy(userId: number, id: string) {
+    if (!this.networkProxies) throw new Error('NETWORK_PROXY_INVALID');
+    return this.networkProxies.resolve(userId, id);
   }
 
   async create(userId: number, raw: unknown): Promise<MarAgentModelSummary> {
@@ -264,6 +286,7 @@ export class MarAgentModelService {
     const now = this.now();
     await withMysqlTransaction(this.database.raw, async (connection) => {
       await this.#lockOwnership(connection, ownership, userId);
+      await this.#assertNetworkProxyBinding(userId, parsed.networkProxyId, ownership, connection);
       await connection.execute(
         "INSERT INTO mar_agent_models (id,name,normalized_name,protocol,base_url,credential,model_id,context_window_tokens,max_output_tokens,input_capabilities,output_capabilities,reasoning_efforts,default_reasoning_effort,conversation_model,subagent_model,title_generation,code_mode,enabled,sort_order,last_test_status,owner_type,owner_user_id,owner_organization_id,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'UNVERIFIED',?,?,?,?,?,?)",
         [
@@ -331,12 +354,7 @@ export class MarAgentModelService {
       responsesNativeVideo: videoSetting(record, source),
       contextGcMode:
         record.contextGcMode === undefined ? source.contextGcMode : record.contextGcMode,
-      socks5Url:
-        record.socks5Url !== undefined
-          ? record.socks5Url
-          : (credential as MarAgentModelCredential).type === 'INLINE_API_KEY'
-            ? source.socks5Url
-            : undefined,
+      ...mergeModelProxy(source, record, (credential as MarAgentModelCredential).type),
       metadata: record.metadata ?? source.metadata,
       credential
     });
@@ -364,12 +382,7 @@ export class MarAgentModelService {
         ...existing,
         ...record,
         credential,
-        socks5Url:
-          record.socks5Url !== undefined
-            ? record.socks5Url
-            : credential.type === 'INLINE_API_KEY'
-              ? existing.socks5Url
-              : undefined,
+        ...mergeModelProxy(existing, record, credential.type),
         serviceTier: Object.hasOwn(record, 'serviceTier')
           ? record.serviceTier
           : record.protocol !== undefined && record.protocol !== 'OPENAI_RESPONSES'
@@ -400,6 +413,13 @@ export class MarAgentModelService {
         [modelId]
       );
       if (lockedModels.length !== 1) throw new Error('MAR_AGENT_MODEL_NOT_FOUND');
+      if (parsed.networkProxyId !== existing.networkProxyId)
+        await this.#assertNetworkProxyBinding(
+          actorUserId,
+          parsed.networkProxyId,
+          existingSummary.ownership!,
+          connection
+        );
       await connection.execute(
         "UPDATE mar_agent_models SET name=?,normalized_name=?,protocol=?,base_url=?,credential=?,model_id=?,context_window_tokens=?,max_output_tokens=?,input_capabilities=?,output_capabilities=?,reasoning_efforts=?,default_reasoning_effort=?,conversation_model=?,subagent_model=?,title_generation=?,code_mode=?,enabled=?,sort_order=?,last_test_status='UNVERIFIED',last_test_code=NULL,updated_at=? WHERE id=?",
         [
@@ -532,6 +552,17 @@ export class MarAgentModelService {
       userId,
       ownership.ownerType === 'PERSONAL' ? ownership.ownerUserId : null
     ]);
+  }
+
+  async #assertNetworkProxyBinding(
+    userId: number,
+    networkProxyId: string | undefined,
+    ownership: ResourceOwnership,
+    connection: PoolConnection
+  ): Promise<void> {
+    if (networkProxyId === undefined) return;
+    if (this.networkProxies === undefined) throw new Error('NETWORK_PROXY_INVALID');
+    await this.networkProxies.assertBinding(userId, networkProxyId, ownership, connection);
   }
 
   async #ownership(userId: number, raw: unknown): Promise<ResourceOwnership> {
@@ -867,10 +898,12 @@ export class MarAgentModelService {
   async runtimeForUser(userId: number, modelId: string) {
     if (this.access !== undefined && !(await this.access.canUseModel(userId, modelId)))
       throw new Error('MAR_AGENT_MODEL_FORBIDDEN');
-    const configuration = await this.runtime(modelId);
-    if (!configuration.enabled || configuration.conversationModel === false)
+    const model = await this.stored(modelId);
+    if (!model.enabled || model.conversationModel === false)
       throw new Error('MAR_AGENT_MODEL_DISABLED');
-    return configuration;
+    const resolved = await resolveModelProxies(this, userId, [model], model);
+    if (resolved.requiredModel === undefined) throw new Error('NETWORK_PROXY_INVALID');
+    return runtimeConfiguration(resolved.requiredModel, await this.resourceInputEnabled());
   }
 
   async runtimeConfigurations() {
@@ -880,9 +913,9 @@ export class MarAgentModelService {
 
   async runtimeConfigurationsForUser(userId: number) {
     const enabled = await this.resourceInputEnabled();
-    return (await this.storedConfigurationsForUser(userId)).map((model) =>
-      runtimeConfiguration(model, enabled)
-    );
+    const configurations = await this.storedConfigurationsForUser(userId);
+    const resolved = await resolveModelProxies(this, userId, configurations);
+    return resolved.models.map((model) => runtimeConfiguration(model, enabled));
   }
 
   async lease(modelId: string) {
@@ -911,8 +944,21 @@ export class MarAgentModelService {
   }
 }
 
+// A supplied proxy replaces the old binding; an omitted setting is preserved only for API keys.
+function mergeModelProxy(
+  previous: MarAgentStoredModelConfiguration,
+  input: Record<string, unknown>,
+  kind: MarAgentModelCredential['type']
+) {
+  if (input.socks5Url !== undefined || input.networkProxyId !== undefined)
+    return { socks5Url: input.socks5Url, networkProxyId: input.networkProxyId };
+  return kind === 'INLINE_API_KEY'
+    ? { socks5Url: previous.socks5Url, networkProxyId: previous.networkProxyId }
+    : { socks5Url: undefined, networkProxyId: undefined };
+}
 interface ParsedModel {
   socks5Url?: string;
+  networkProxyId?: string;
   metadata?: { useResourceUrl: boolean };
   name: string;
   protocol: MarAgentModelSummary['protocol'];
@@ -969,6 +1015,7 @@ function parseInput(raw: unknown, requireKey: boolean): ParsedModel {
     baseUrl: typeof record.baseUrl === 'string' ? record.baseUrl.trim() : record.baseUrl,
     credential,
     socks5Url: record.socks5Url === null ? undefined : record.socks5Url,
+    networkProxyId: record.networkProxyId === null ? undefined : record.networkProxyId,
     modelId: record.modelId,
     contextWindowTokens: record.contextWindowTokens,
     maxOutputTokens: record.maxOutputTokens,
@@ -1038,17 +1085,20 @@ function deduplicateModelsByName(
 }
 function runtimeConfiguration(
   value: MarAgentStoredModelConfiguration,
-  resourceUrlsEnabled: boolean
+  resourceUrlsEnabled: boolean,
+  socks5Url = value.socks5Url
 ): MarAgentRuntimeModelConfiguration {
   if (value.credential.type !== 'INLINE_API_KEY')
     throw new Error('MAR_AGENT_RUNTIME_CREDENTIAL_CONTEXT_REQUIRED');
+  if (value.networkProxyId !== undefined && socks5Url === undefined)
+    throw new Error('NETWORK_PROXY_INVALID');
   return marAgentRuntimeModelConfigurationSchema.parse({
     id: value.id,
     name: value.name,
     protocol: value.protocol,
     baseUrl: value.baseUrl,
     credential: value.credential,
-    ...(value.socks5Url === undefined ? {} : { socks5Url: value.socks5Url }),
+    ...(socks5Url === undefined ? {} : { socks5Url }),
     modelId: value.modelId,
     contextWindowTokens: value.contextWindowTokens,
     maxOutputTokens: value.maxOutputTokens,
@@ -1093,6 +1143,7 @@ function storedConfiguration(
     baseUrl,
     credential,
     ...(settings.socks5Url === undefined ? {} : { socks5Url: settings.socks5Url }),
+    ...(settings.networkProxyId === undefined ? {} : { networkProxyId: settings.networkProxyId }),
     modelId: value.modelId,
     contextWindowTokens: value.contextWindowTokens,
     maxOutputTokens: value.maxOutputTokens,
@@ -1241,7 +1292,9 @@ function summary(row: RowDataPacket, settings: ModelSettings): MarAgentModelSumm
     access: row.public_access ? 'PUBLIC' : 'RESTRICTED',
     credentialType: credential.type,
     credentialConfigured: credential.configured,
-    ...(settings.socks5Url === undefined ? {} : { proxyConfigured: true }),
+    ...(settings.socks5Url === undefined && settings.networkProxyId === undefined
+      ? {}
+      : { proxyConfigured: true }),
     lastTestedAt: row.last_tested_at === null ? null : Number(row.last_tested_at),
     lastTestStatus:
       row.last_test_status === null

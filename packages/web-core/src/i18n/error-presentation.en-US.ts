@@ -1,5 +1,19 @@
 export const errorPresentationEnUS = {
   errors: {
+    NETWORK_PROXY_RESPONSE_INVALID: 'Invalid network proxy response. Refresh and try again.',
+    NETWORK_PROXY_DELETED:
+      'The network proxy was deleted. Choose another proxy or explicitly select a direct connection.',
+    NETWORK_PROXY_DISABLED: 'The network proxy is disabled.',
+    NETWORK_PROXY_ACCESS_DENIED: 'You do not have permission to use this network proxy.',
+    NETWORK_PROXY_INVALID: 'Check the network proxy configuration.',
+    NETWORK_PROXY_CONFLICT: 'The network proxy changed. Refresh and try again.',
+    NETWORK_PROXY_REFERENCE_CHANGED:
+      'The number of affected configurations changed. Review the impact and confirm again.',
+    NETWORK_PROXY_TEST_FAILED:
+      'The server could not connect through the proxy. Check the address, credentials and network.',
+    NETWORK_PROXY_NAME_EXISTS: 'This owner already has a proxy with that name.',
+    NETWORK_PROXY_NOT_FOUND: 'The network proxy was not found.',
+    NETWORK_PROXY_RESOLUTION_FAILED: 'The network proxy could not be resolved.',
     CONNECTOR_UPLOAD_INVALID: 'Invalid ZIP. Check the package manifest, files and size limits.',
     CONNECTOR_UPLOAD_INCOMPATIBLE:
       'Check the package ID, increase the version and keep the configuration and credential definitions unchanged.',

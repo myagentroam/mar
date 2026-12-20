@@ -5,6 +5,8 @@ import type { MysqlServerDatabase } from '../mysql/server-database.js';
 import type { ResourceAccessService } from '../rbac/resource-access-service.js';
 import type { CodexCredentialScopeChecker } from './codex-credential-scope-service.js';
 
+type NetworkProxyResolver = NonNullable<ConstructorParameters<typeof CoreMarAgentModelService>[5]>;
+
 /** Extends core model management with enterprise grants and configuration-bound template candidates. */
 export class MarAgentModelService extends CoreMarAgentModelService {
   constructor(
@@ -19,9 +21,10 @@ export class MarAgentModelService extends CoreMarAgentModelService {
         Pick<ResourceAccessService, 'nodeOwnership' | 'lockOwnership' | 'cleanupModelResources'>
       >,
     credentialScopes?: Pick<CodexCredentialScopeChecker, 'assertModelCredentialBinding'>,
-    private readonly personalHostingAdmission?: (userId: number) => Promise<boolean>
+    private readonly personalHostingAdmission?: (userId: number) => Promise<boolean>,
+    networkProxies?: NetworkProxyResolver
   ) {
-    super(database, now, id, enterpriseAccess, credentialScopes);
+    super(database, now, id, enterpriseAccess, credentialScopes, networkProxies);
   }
 
   protected override async summaryRows(

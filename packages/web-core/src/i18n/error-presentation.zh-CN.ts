@@ -1,5 +1,16 @@
 export const errorPresentationZhCN = {
   errors: {
+    NETWORK_PROXY_RESPONSE_INVALID: '网络代理响应无效，请刷新后重试。',
+    NETWORK_PROXY_DELETED: '代理已删除，请重新选择代理或主动改为直连。',
+    NETWORK_PROXY_DISABLED: '代理已禁用。',
+    NETWORK_PROXY_ACCESS_DENIED: '无权使用此代理。',
+    NETWORK_PROXY_INVALID: '请检查网络代理配置。',
+    NETWORK_PROXY_CONFLICT: '代理已变更，请刷新后重试。',
+    NETWORK_PROXY_REFERENCE_CHANGED: '引用数量已变化，请核对影响范围后重新确认。',
+    NETWORK_PROXY_TEST_FAILED: '服务器无法通过代理连接，请检查地址、认证信息和网络。',
+    NETWORK_PROXY_NAME_EXISTS: '该归属下已有同名代理。',
+    NETWORK_PROXY_NOT_FOUND: '找不到此代理。',
+    NETWORK_PROXY_RESOLUTION_FAILED: '无法解析代理配置。',
     CONNECTOR_UPLOAD_INVALID: 'ZIP 无效，请检查清单、文件和大小限制。',
     CONNECTOR_UPLOAD_INCOMPATIBLE: '请核对包 ID、递增版本号，并保持配置及凭据定义不变。',
     CONNECTOR_REVISION_CONFLICT: '连接器已变更，请刷新后重试。',

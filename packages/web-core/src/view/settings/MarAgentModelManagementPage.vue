@@ -59,7 +59,6 @@ import {
   type CodexImportDraft
 } from '../../service/codex-credential-management-service';
 import { translate } from '../../service/locale-preference-service';
-import { socks5InputProps } from '../../util/socks5-input';
 import { createManagementOrderState } from '../../service/management-order-state';
 import {
   createModelManagementCollectionService,
@@ -68,6 +67,11 @@ import {
 } from '../../service/model-management-collection-service';
 import { createModelTransportTestService } from '../../service/model-transport-test-service';
 import { createCodexCatalogInteractionService } from '../../service/codex-catalog-interaction-service';
+import {
+  proxyUpdate,
+  networkProxySelectionFrom,
+  type NetworkProxySelection
+} from '../../model/network-proxy-selection.js';
 import { runnerUsageWindowLabel } from '../../service/runner-usage-service';
 import { errorCode } from '../../util/api-error';
 import {
@@ -76,6 +80,7 @@ import {
 } from '../../util/mar-agent-reasoning-effort.js';
 import { codexUsageTokenCountLabel, errorMessage } from '../../util/workbench-presentation';
 import ConnectorManagement from './ConnectorManagement.vue';
+import NetworkProxyField from './NetworkProxyField.vue';
 import ModelPreferenceForm from './ModelPreferenceForm.vue';
 import ChatGPTManageUsageButton from './ChatGPTManageUsageButton.vue';
 
@@ -87,7 +92,7 @@ type ActiveTab = 'modelOrder' | 'models' | 'codexCredentials' | 'connectors' | '
 type CredentialAction = 'EDIT' | 'TEST' | 'REMOVE' | 'REFRESH';
 
 interface ModelDraft {
-  socks5Url: string;
+  proxySelection: NetworkProxySelection;
   id: string;
   name: string;
   protocol: ProtocolChoice;
@@ -121,7 +126,7 @@ interface CredentialLoginDraft {
   type: 'CODEX_OAUTH' | 'CHATGPT_OAUTH' | 'XAI_OAUTH';
   nodeId: string;
   name: string;
-  socks5Url: string;
+  proxySelection: NetworkProxySelection;
   targetCredentialId?: string;
 }
 
@@ -173,6 +178,23 @@ const canManageModels = computed(() => props.canManageModels !== false);
 const credentialOwnershipValue = ref<CodexCredentialOwnership | { readonly ownerType: 'PERSONAL' }>(
   { ownerType: 'PERSONAL' }
 );
+function currentModelProxyOwnership(): ResourceOwnership | null | undefined {
+  try {
+    return props.modelOwnership?.();
+  } catch {
+    return null;
+  }
+}
+function currentCredentialProxyOwnership(): ResourceOwnership | null | undefined {
+  try {
+    const ownership = props.credentialOwnership?.() ?? credentialOwnershipValue.value;
+    return ownership.ownerType === 'PERSONAL' ? undefined : ownership;
+  } catch {
+    return null;
+  }
+}
+const modelProxyOwnership = computed(currentModelProxyOwnership);
+const credentialProxyOwnership = computed(currentCredentialProxyOwnership);
 const activeTab = ref<ActiveTab>(canManageModels.value ? 'models' : 'modelOrder');
 // Model, personal-order, and OAuth credential tabs render the server response as-is.
 // Those reads already return the full authorized set with no page or limit, and the
@@ -410,12 +432,20 @@ const rules = computed<FormRules>(() => ({
       }
     }
   ],
-  socks5Url: [
+  proxySelection: [
     {
-      validator: (_rule, value, callback) => {
-        const proxy = String(value ?? '').trim();
+      validator: (_rule, _value, callback) => {
+        const selection = draft.proxySelection;
+        if (
+          !isOAuthProtocol(draft.protocol) &&
+          selection.kind === 'RESOURCE' &&
+          !selection.reference.id
+        )
+          return callback(new Error(translate('networkProxyManagement.pick')));
+        const proxy = selection.kind === 'INLINE' ? selection.socks5Url.trim() : '';
         if (
           isOAuthProtocol(draft.protocol) ||
+          selection.kind !== 'INLINE' ||
           !proxy ||
           modelSocks5UrlSchema.safeParse(proxy).success
         )
@@ -482,12 +512,15 @@ const credentialRules = computed<FormRules>(() => ({
       trigger: 'change'
     }
   ],
-  socks5Url: [
+  proxySelection: [
     {
-      validator: (_rule, value, callback) => {
-        if (!String(value ?? '').trim()) return callback();
+      validator: (_rule, _value, callback) => {
+        const selection = credentialDraft.proxySelection;
+        if (selection.kind === 'RESOURCE' && !selection.reference.id)
+          return callback(new Error(translate('networkProxyManagement.pick')));
+        if (selection.kind !== 'INLINE' || !selection.socks5Url.trim()) return callback();
         try {
-          const url = new URL(String(value));
+          const url = new URL(selection.socks5Url.trim());
           if (url.protocol !== 'socks5:') throw new Error();
           callback();
         } catch {
@@ -518,7 +551,7 @@ watch(
       modelDialogSequence += 1;
       saving.value = false;
       draft.apiKey = '';
-      draft.socks5Url = '';
+      draft.proxySelection = { kind: 'DIRECT' };
     }
   },
   { flush: 'sync' }
@@ -569,7 +602,7 @@ function emptyDraft(): ModelDraft {
     baseUrl: 'https://api.anthropic.com',
     credentialId: '',
     apiKey: '',
-    socks5Url: '',
+    proxySelection: { kind: 'DIRECT' },
     modelId: '',
     contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
     maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
@@ -595,7 +628,7 @@ function emptyDraft(): ModelDraft {
 }
 
 function emptyCredentialDraft(): CredentialLoginDraft {
-  return { name: '', socks5Url: '', type: 'CODEX_OAUTH', nodeId: '' };
+  return { name: '', proxySelection: { kind: 'DIRECT' }, type: 'CODEX_OAUTH', nodeId: '' };
 }
 
 async function load(showLoading = true) {
@@ -769,13 +802,13 @@ async function savePersonalOrder() {
 
 async function openEdit(model: ModelSummary, duplicate = false) {
   const sequence = ++modelDialogSequence;
-  let proxy: string | null = null;
+  let proxySelection: NetworkProxySelection = { kind: 'DIRECT' };
   try {
     await props.prepareModel?.(duplicate ? undefined : model);
     if ((model.credentialType ?? 'INLINE_API_KEY') === 'INLINE_API_KEY') {
       const details = await managedModels.connectionDetails(model.id);
       if (details === undefined) return;
-      proxy = details.socks5Url;
+      proxySelection = networkProxySelectionFrom(details);
     }
   } catch (error) {
     if (sequence === modelDialogSequence) showMessage(errorMessage(error), 'error', error);
@@ -792,7 +825,7 @@ async function openEdit(model: ModelSummary, duplicate = false) {
     baseUrl: model.baseUrl,
     credentialId: '',
     apiKey: '',
-    socks5Url: proxy ?? '',
+    proxySelection,
     modelId: model.modelId,
     contextWindowTokens: model.contextWindowTokens,
     maxOutputTokens: model.maxOutputTokens,
@@ -895,8 +928,9 @@ function toggleInput(capability: 'IMAGE' | 'AUDIO' | 'VIDEO', enabled: boolean) 
 function modelSaveBody(): Record<string, unknown> {
   const oauth = isOAuthProtocol(draft.protocol);
   const grok = draft.protocol === 'GROK';
+  const proxySelection = oauth ? undefined : draft.proxySelection;
   const body: Record<string, unknown> = {
-    socks5Url: oauth ? null : draft.socks5Url.trim() || null,
+    ...(proxySelection ? proxyUpdate(proxySelection) : { socks5Url: null }),
     name: draft.name.trim(),
     protocol: effectiveProtocol.value,
     baseUrl: oauth ? oauthBaseUrl(draft.protocol) : draft.baseUrl.trim(),
@@ -1064,7 +1098,8 @@ async function openCredentialLogin(credential?: CodexCredentialSummary): Promise
     Object.assign(credentialDraft, emptyCredentialDraft(), {
       name: credential?.name ?? '',
       type: credential?.type ?? 'CODEX_OAUTH',
-      socks5Url: details?.socks5Url ?? '',
+      proxySelection:
+        details === undefined ? { kind: 'DIRECT' } : networkProxySelectionFrom(details),
       targetCredentialId: credential?.id
     });
     credentialDialog.value = true;
@@ -1091,7 +1126,7 @@ async function openCredentialEdit(
       name: details.credential.name,
       type: details.credential.type,
       nodeId: '',
-      socks5Url: details.socks5Url ?? '',
+      proxySelection: networkProxySelectionFrom(details),
       targetCredentialId: undefined
     });
     credentialDetailOpen.value = false;
@@ -1117,7 +1152,7 @@ async function submitCredentialLogin(): Promise<void> {
       await credentialService.updateCredential(editingCredentialId, {
         name: credentialDraft.name,
         ownership: props.credentialOwnership?.() ?? credentialOwnershipValue.value,
-        socks5Url: credentialDraft.socks5Url.trim() || null
+        ...proxyUpdate(credentialDraft.proxySelection)
       });
       if (sequence === credentialEditSequence) {
         credentialDialog.value = false;
@@ -1135,7 +1170,7 @@ async function submitCredentialLogin(): Promise<void> {
           : {}),
       name: credentialDraft.name,
       ownership: props.credentialOwnership?.() ?? credentialOwnershipValue.value,
-      ...(credentialDraft.socks5Url.trim() ? { socks5Url: credentialDraft.socks5Url.trim() } : {}),
+      ...proxyUpdate(credentialDraft.proxySelection),
       ...(credentialDraft.targetCredentialId === undefined
         ? {}
         : { targetCredentialId: credentialDraft.targetCredentialId })
@@ -1558,7 +1593,7 @@ onBeforeUnmount(() => {
   userModels.dispose();
   credentialEditSequence += 1;
   draft.apiKey = '';
-  draft.socks5Url = '';
+  draft.proxySelection = { kind: 'DIRECT' };
   Object.assign(credentialDraft, emptyCredentialDraft());
   loginPoller.dispose();
   stopCountdown();
@@ -2040,11 +2075,12 @@ onBeforeUnmount(() => {
               ><MarIcon :name="visible ? 'view' : 'view-off'" /></template
           ></MarInput>
         </MarFormItem>
-        <MarFormItem :label="translate('marAgentModels.codexProxy')" prop="socks5Url">
-          <MarInput
+        <MarFormItem :label="translate('marAgentModels.codexProxy')" prop="proxySelection">
+          <NetworkProxyField
             v-if="!isOAuthProtocol(draft.protocol)"
-            v-model="draft.socks5Url"
-            v-bind="socks5InputProps()"
+            v-model="draft.proxySelection"
+            :request="request"
+            :ownership="modelProxyOwnership"
           />
           <p v-else class="mar-form-hint">
             {{ translate('marAgentModels.modelProxyCredentialHint') }}
@@ -2423,8 +2459,12 @@ onBeforeUnmount(() => {
         <p v-if="credentialDraft.type === 'XAI_OAUTH'" class="dialog-summary">
           {{ translate('marAgentModels.grokExperimentalHint') }}
         </p>
-        <MarFormItem :label="translate('marAgentModels.codexProxy')" prop="socks5Url">
-          <MarInput v-model="credentialDraft.socks5Url" v-bind="socks5InputProps()" />
+        <MarFormItem :label="translate('marAgentModels.codexProxy')" prop="proxySelection">
+          <NetworkProxyField
+            v-model="credentialDraft.proxySelection"
+            :request="request"
+            :ownership="credentialProxyOwnership"
+          />
         </MarFormItem>
       </MarForm>
       <template #footer>
@@ -2659,7 +2699,14 @@ onBeforeUnmount(() => {
           }}</MarDescriptionsItem>
           <MarDescriptionsItem :label="translate('marAgentModels.codexProxy')">
             <code class="credential-proxy-url">{{
-              selectedCredentialDetails.socks5Url ?? '—'
+              selectedCredentialDetails.networkProxy
+                ? selectedCredentialDetails.networkProxy.status === 'AVAILABLE'
+                  ? selectedCredentialDetails.networkProxy.name
+                  : translate(
+                      'errors.NETWORK_PROXY_' + selectedCredentialDetails.networkProxy.status
+                    )
+                : (selectedCredentialDetails.socks5Url ??
+                  translate('marAgentModels.networkProxyDirect'))
             }}</code>
           </MarDescriptionsItem>
         </MarDescriptions>

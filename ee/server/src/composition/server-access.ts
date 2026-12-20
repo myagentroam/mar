@@ -1,3 +1,5 @@
+import { NetworkProxyService } from '@myagentroam/server-core/network-proxy-service';
+import { NetworkProxyAccess } from '../rbac/network-proxy-access.js';
 import {
   createEnterpriseServerProduct,
   createQuickStartServerProduct
@@ -44,8 +46,14 @@ export function composeServerAccess(input: {
     if (!(await licenses.status()).managementWritable) throw new Error('LICENSE_MANAGEMENT_FROZEN');
     return (await authorization.authorize(userId, 'NODE_MANAGE', { ownerType: 'SYSTEM' })).allowed;
   };
+  const networkProxies = new NetworkProxyService(
+    database,
+    new NetworkProxyAccess(database, authorization),
+    now
+  );
   const codexCredentials = new CodexCredentialService(database, {
     authorization,
+    networkProxies,
     chatgptNodeRequest: input.chatgptNodeRequest,
     now,
     projectVersion: input.projectVersion
@@ -63,6 +71,7 @@ export function composeServerAccess(input: {
     product,
     licenses,
     authorization,
+    networkProxies,
     codexCredentials,
     resources,
     directory,

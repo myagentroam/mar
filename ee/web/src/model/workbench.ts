@@ -18,6 +18,7 @@ export type ManagementSection =
   | 'mcp-sources'
   | 'secrets'
   | 'oauth'
+  | 'network-proxies'
   | 'mar-agent-models'
   | 'conversation-templates'
   | 'audit'

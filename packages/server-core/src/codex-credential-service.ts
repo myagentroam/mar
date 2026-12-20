@@ -12,6 +12,7 @@ import {
 } from './credential-refresh-coordinator.js';
 export type { CodexCredentialMaintenanceResult } from './credential-refresh-coordinator.js';
 import { CredentialCatalogService } from './credential-catalog-service.js';
+import type { CredentialNetworkContext } from './credential-network-context.js';
 import { XaiLoginService } from './xai-login-service.js';
 import { ChatgptLoginService, type ChatgptNodeRequest } from './chatgpt-login-service.js';
 import type {
@@ -46,7 +47,7 @@ import {
   safeJson,
   sameOwnership
 } from './credential-provider-values.js';
-import type { Pool, RowDataPacket } from 'mysql2/promise';
+import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { Socks5ProxyAgent, type Dispatcher } from 'undici';
 import { z } from 'zod';
 import type { ResourceOwnership } from '@myagentroam/protocol';
@@ -57,6 +58,7 @@ import {
   CHATGPT_JWKS_ENDPOINT,
   CHATGPT_REVOKE_ENDPOINT,
   CHATGPT_PLAN_SCOPE,
+  networkProxyIdSchema,
   chatgptTokenResponseSchema,
   verifyChatgptIdentity,
   codexCredentialDetailsSchema,
@@ -75,6 +77,7 @@ import {
   type RunnerUsageWindow
 } from '@myagentroam/protocol';
 import type { CredentialScopePolicy } from './credential-scope-policy.js';
+import type { NetworkProxyResolver } from './network-proxy-service.js';
 
 export const CODEX_CREDENTIAL_MAINTENANCE_INTERVAL_MS = 60_000;
 const ORIGINATOR = 'myagentroam';
@@ -109,23 +112,52 @@ const loginDraftObjectSchema = z
   .object({
     name: z.string().trim().min(1).max(128),
     ownership: credentialOwnershipInputSchema,
-    socks5Url: z.string().url().max(2048).optional(),
+    socks5Url: z.string().url().max(2048).nullable().optional(),
+    networkProxyId: networkProxyIdSchema.nullable().optional(),
     targetCredentialId: z.string().trim().min(1).max(128).optional()
   })
   .strict();
+// Older clients only know the inline field. Preserve a resource binding until explicitly replaced.
+function credentialProxySelection(
+  input: Pick<z.infer<typeof loginDraftObjectSchema>, 'networkProxyId' | 'socks5Url'>,
+  current?: CredentialRecord
+) {
+  return {
+    networkProxyId:
+      input.networkProxyId === undefined && !input.socks5Url
+        ? current?.networkProxyId
+        : (input.networkProxyId ?? undefined),
+    proxy:
+      input.socks5Url === undefined && !input.networkProxyId
+        ? (current?.proxy ?? null)
+        : (input.socks5Url ?? null)
+  };
+}
 const loginDraftSchema = loginDraftObjectSchema.superRefine((draft, context) => {
-  if (draft.socks5Url !== undefined && !isValidSocks5Url(draft.socks5Url))
+  if (
+    draft.socks5Url !== undefined &&
+    draft.socks5Url !== null &&
+    !isValidSocks5Url(draft.socks5Url)
+  )
     context.addIssue({
       code: 'custom',
       path: ['socks5Url'],
       message: 'SOCKS5 proxy is required'
     });
+  if (draft.networkProxyId !== undefined && draft.networkProxyId !== null && draft.socks5Url) {
+    context.addIssue({
+      code: 'custom',
+      path: ['networkProxyId'],
+      message: 'a credential cannot use both inline and referenced proxies'
+    });
+  }
 });
 const credentialUpdateSchema = z
   .object({
     name: z.string().trim().min(1).max(128).optional(),
     ownership: credentialOwnershipInputSchema.optional(),
-    socks5Url: z.string().url().max(2048).nullable().optional()
+    socks5Url: z.string().url().max(2048).nullable().optional(),
+    networkProxyId: networkProxyIdSchema.nullable().optional()
   })
   .strict()
   .superRefine((draft, context) => {
@@ -139,6 +171,13 @@ const credentialUpdateSchema = z
         path: ['socks5Url'],
         message: 'SOCKS5 proxy is required'
       });
+    if (draft.networkProxyId !== undefined && draft.networkProxyId !== null && draft.socks5Url) {
+      context.addIssue({
+        code: 'custom',
+        path: ['networkProxyId'],
+        message: 'a credential cannot use both inline and referenced proxies'
+      });
+    }
   });
 
 interface ConditionalCredentialMutation {
@@ -149,6 +188,7 @@ interface ConditionalCredentialMutation {
 export interface CodexCredentialServiceOptions {
   readonly scopePolicy: CredentialScopePolicy;
   readonly documentStore: CredentialDocumentAccess;
+  readonly networkProxies?: NetworkProxyResolver;
   readonly chatgptNodeRequest?: ChatgptNodeRequest;
   readonly request?: typeof fetch;
   readonly now?: () => number;
@@ -178,6 +218,7 @@ export class CodexCredentialService {
   readonly #scopes: CredentialScopePolicy;
   #startingLogins = 0;
   readonly #documentStore: CredentialDocumentAccess;
+  readonly #networkProxies: NetworkProxyResolver | undefined;
 
   closeChatgptLogins(): void {
     this.#xaiLogins.close();
@@ -226,6 +267,7 @@ export class CodexCredentialService {
   ) {
     this.#scopes = options.scopePolicy;
     this.#documentStore = options.documentStore;
+    this.#networkProxies = options.networkProxies;
     this.#request = options.request ?? fetch;
     this.#now = options.now ?? Date.now;
     this.#id = options.id ?? randomUUID;
@@ -238,12 +280,13 @@ export class CodexCredentialService {
     this.#userAgent = `MyAgentRoam/${projectVersion} (${process.platform}; ${process.arch})`;
     this.#refresh = new CredentialRefreshCoordinator(
       () => this.#readDocument(),
-      (id, reason, force) => this.#refreshAndCheck(id, reason, force),
+      (id, reason, force, context) => this.#refreshAndCheck(id, reason, force, context),
       this.#now
     );
     this.#catalog = new CredentialCatalogService({
-      resolve: (id, force) => this.#refresh.resolve(id, force ? 'UNAUTHORIZED' : 'CATALOG', force),
-      response: (credential) => this.#catalogResponse(credential),
+      resolve: (id, force, context) =>
+        this.#refresh.resolve(id, force ? 'UNAUTHORIZED' : 'CATALOG', force, context),
+      response: (credential, context) => this.#catalogResponse(credential, context),
       markReauthentication: async (id, credential) =>
         (await this.#markReauthenticationRequired(id, credential)).applied,
       accept: (id, credential) => this.#acceptCatalog(id, credential),
@@ -278,6 +321,8 @@ export class CodexCredentialService {
       this.#scopes,
       (url, method, proxy, headers) => this.#requestWithProxy(url, method, proxy, headers),
       (mutate) => this.#mutateDocument(mutate),
+      (userId, id, ownership, connection) =>
+        this.#assertNetworkProxyBinding(userId, id, ownership, connection),
       (userId, credential, event) => this.#recordAudit(userId, credential, event),
       this.#now,
       this.#id
@@ -300,23 +345,36 @@ export class CodexCredentialService {
 
   async details(actorUserId: number, credentialId: string): Promise<CodexCredentialDetails> {
     const credential = await this.#requireManagedCredential(actorUserId, credentialId);
+    const networkProxy =
+      credential.networkProxyId === undefined
+        ? undefined
+        : await this.#requireNetworkProxies().describe(actorUserId, credential.networkProxyId);
     return codexCredentialDetailsSchema.parse({
       credential: summary(credential),
-      socks5Url: credential.proxy
+      socks5Url: credential.proxy,
+      ...(networkProxy === undefined ? {} : { networkProxy })
     });
   }
 
   async usage(actorUserId: number, credentialId: string): Promise<CodexCredentialUsage> {
     const managed = await this.#requireManagedCredential(actorUserId, credentialId);
     if (managed.type === 'CHATGPT_OAUTH') throw new Error('CHATGPT_USAGE_UNAVAILABLE');
-    if (managed.type === 'XAI_OAUTH') return this.#xaiUsage(credentialId);
+    let context = await this.#requestContextForUser(actorUserId, managed);
+    if (managed.type === 'XAI_OAUTH') return this.#xaiUsage(credentialId, context, actorUserId);
     try {
       for (let freshnessAttempt = 0; freshnessAttempt < 2; freshnessAttempt++) {
-        let credential = await this.#refresh.resolve(credentialId, 'USAGE', false);
-        let rateLimitResponse = await this.#usageResponse(credential);
+        if (freshnessAttempt > 0)
+          context = await this.#requestContextForUser(
+            actorUserId,
+            await this.#requireCredential(credentialId)
+          );
+        let credential = await this.#refresh.resolve(credentialId, 'USAGE', false, context);
+        this.#assertRequestContextMatches(credential, context);
+        let rateLimitResponse = await this.#usageResponse(credential, context);
         if (rateLimitResponse.status === 401) {
-          credential = await this.#refresh.resolve(credentialId, 'UNAUTHORIZED', true);
-          rateLimitResponse = await this.#usageResponse(credential);
+          credential = await this.#refresh.resolve(credentialId, 'UNAUTHORIZED', true, context);
+          this.#assertRequestContextMatches(credential, context);
+          rateLimitResponse = await this.#usageResponse(credential, context);
         }
         if (rateLimitResponse.status === 401) {
           const marked = await this.#markReauthenticationRequired(credentialId, credential);
@@ -325,10 +383,11 @@ export class CodexCredentialService {
         }
         if (rateLimitResponse.status === 429) throw new Error('CODEX_USAGE_RATE_LIMITED');
         if (!rateLimitResponse.ok) throw new Error('CODEX_USAGE_LOAD_FAILED');
-        let profileResponse = await this.#profileUsageResponse(credential);
+        let profileResponse = await this.#profileUsageResponse(credential, context);
         if (profileResponse.status === 401) {
-          credential = await this.#refresh.resolve(credentialId, 'UNAUTHORIZED', true);
-          rateLimitResponse = await this.#usageResponse(credential);
+          credential = await this.#refresh.resolve(credentialId, 'UNAUTHORIZED', true, context);
+          this.#assertRequestContextMatches(credential, context);
+          rateLimitResponse = await this.#usageResponse(credential, context);
           if (rateLimitResponse.status === 401) {
             const marked = await this.#markReauthenticationRequired(credentialId, credential);
             if (!marked.applied) continue;
@@ -336,7 +395,7 @@ export class CodexCredentialService {
           }
           if (rateLimitResponse.status === 429) throw new Error('CODEX_USAGE_RATE_LIMITED');
           if (!rateLimitResponse.ok) throw new Error('CODEX_USAGE_LOAD_FAILED');
-          profileResponse = await this.#profileUsageResponse(credential);
+          profileResponse = await this.#profileUsageResponse(credential, context);
         }
         if (profileResponse.status === 401) {
           const marked = await this.#markReauthenticationRequired(credentialId, credential);
@@ -376,6 +435,37 @@ export class CodexCredentialService {
     return this.#refresh.maintain(reason);
   }
 
+  #requireNetworkProxies() {
+    if (!this.#networkProxies) throw new Error('NETWORK_PROXY_INVALID');
+    return this.#networkProxies;
+  }
+  #assertNetworkProxyBinding(
+    userId: number,
+    id: string,
+    ownership: ResourceOwnership,
+    connection: CredentialTransaction
+  ) {
+    return this.#requireNetworkProxies().assertBinding(userId, id, ownership, connection);
+  }
+  // Each caller is admitted independently before joining a credential-wide token refresh.
+  async #requestContextForUser(
+    userId: number | undefined,
+    credential: CredentialRecord
+  ): Promise<CredentialNetworkContext> {
+    const { networkProxyId, proxy } = credential;
+    if (networkProxyId === undefined)
+      return proxy === null ? { proxy } : { proxy, socks5Url: proxy };
+    const resources = this.#requireNetworkProxies();
+    const socks5Url =
+      userId === undefined
+        ? await resources.resolveForOwner(credential.ownership, networkProxyId)
+        : await resources.resolve(userId, networkProxyId);
+    return { networkProxyId, proxy, socks5Url };
+  }
+  #assertRequestContextMatches(credential: CredentialRecord, context: CredentialNetworkContext) {
+    if (credential.networkProxyId !== context.networkProxyId || credential.proxy !== context.proxy)
+      throw new Error('CODEX_CREDENTIAL_UNAVAILABLE');
+  }
   async #prepareLoginDraft(actor: LoginActor, raw: unknown, type: CredentialRecord['type']) {
     const parsed = loginDraftSchema.safeParse(raw);
     if (!parsed.success) throw new Error('CODEX_CREDENTIAL_INPUT_INVALID');
@@ -398,23 +488,36 @@ export class CodexCredentialService {
       await this.#scopes.assertActorCanSelectOwnership(actor.userId, ownership);
     if (target !== undefined && !sameOwnership(target.ownership, ownership))
       await this.#scopes.assertCredentialScopeChangeAllowed(target.id, ownership);
-    const draft: LoginDraft = {
-      ...parsed.data,
-      ownership
-    };
+    const draft = parsed.data;
     const normalized = normalizeName(draft.name);
     if (
       document.credentials.some(
         (credential) =>
           normalizeName(credential.name) === normalized &&
-          sameOwnership(credential.ownership, draft.ownership) &&
+          sameOwnership(credential.ownership, ownership) &&
           credential.id !== draft.targetCredentialId
       )
     )
       throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
     if (target !== undefined && target.type !== type)
       throw new Error('CODEX_CREDENTIAL_INPUT_INVALID');
-    return { draft, target };
+    const { networkProxyId, proxy } = credentialProxySelection(parsed.data, target);
+    const socks5Url =
+      networkProxyId === undefined
+        ? (proxy ?? undefined)
+        : await this.#requireNetworkProxies().resolve(actor.userId, networkProxyId);
+    return {
+      draft: {
+        name: parsed.data.name,
+        ownership,
+        ...(socks5Url === undefined ? {} : { socks5Url }),
+        ...(networkProxyId === undefined ? {} : { networkProxyId }),
+        ...(parsed.data.targetCredentialId === undefined
+          ? {}
+          : { targetCredentialId: parsed.data.targetCredentialId })
+      },
+      target
+    };
   }
 
   async startLogin(actor: LoginActor, raw: unknown): Promise<CodexLoginAttempt> {
@@ -497,6 +600,13 @@ export class CodexCredentialService {
               throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
             if (!current && document.credentials.length >= MAX_CREDENTIALS)
               throw new Error('CODEX_CREDENTIAL_LIMIT_REACHED');
+            if (draft.networkProxyId !== undefined)
+              await this.#assertNetworkProxyBinding(
+                actor.userId,
+                draft.networkProxyId,
+                draft.ownership,
+                connection
+              );
             assertCurrent();
             const now = this.#now();
             const next: CredentialRecord = {
@@ -508,7 +618,10 @@ export class CodexCredentialService {
               accountId: identity.accountId,
               xai: { subject: identity.subject, scopes: identity.scopes },
               ...xaiTokenFields(tokens, now),
-              proxy: draft.socks5Url ?? null,
+              proxy: draft.networkProxyId === undefined ? (draft.socks5Url ?? null) : null,
+              ...(draft.networkProxyId === undefined
+                ? {}
+                : { networkProxyId: draft.networkProxyId }),
               revision: (current?.revision ?? 0) + 1,
               lastCheckedAt: null,
               createdAt: current?.createdAt ?? now,
@@ -541,11 +654,21 @@ export class CodexCredentialService {
       name: attempt.draft.name,
       ownership: attempt.draft.ownership,
       tokens,
-      proxy: attempt.draft.socks5Url ?? null,
+      proxy: attempt.draft.networkProxyId === undefined ? (attempt.draft.socks5Url ?? null) : null,
+      ...(attempt.draft.networkProxyId === undefined
+        ? {}
+        : { networkProxyId: attempt.draft.networkProxyId }),
       now: this.#now(),
       revision: 1
     });
-    await this.#requestCatalog(candidate);
+    const loginContext: CredentialNetworkContext = {
+      proxy: candidate.proxy,
+      ...(candidate.networkProxyId === undefined
+        ? {}
+        : { networkProxyId: candidate.networkProxyId }),
+      ...(attempt.draft.socks5Url === undefined ? {} : { socks5Url: attempt.draft.socks5Url })
+    };
+    await this.#requestCatalog(candidate, loginContext);
     assertCurrent();
     const saved = await this.#mutateDocument(async (document, connection) => {
       const index = document.credentials.findIndex((credential) => credential.id === credentialId);
@@ -574,6 +697,13 @@ export class CodexCredentialService {
             connection
           );
       }
+      if (attempt.draft.networkProxyId !== undefined)
+        await this.#assertNetworkProxyBinding(
+          attempt.actor.userId,
+          attempt.draft.networkProxyId,
+          attempt.draft.ownership,
+          connection
+        );
       if (
         document.credentials.some(
           (credential) =>
@@ -632,6 +762,14 @@ export class CodexCredentialService {
         await this.#scopes.assertActorCanSelectOwnership(actorUserId, ownership);
         await this.#scopes.assertCredentialScopeChangeAllowed(credentialId, ownership, connection);
       }
+      const { networkProxyId, proxy } = credentialProxySelection(parsed.data, current);
+      if (networkProxyId !== undefined && proxy !== null)
+        throw new Error('CODEX_CREDENTIAL_INPUT_INVALID');
+      if (
+        networkProxyId !== undefined &&
+        (networkProxyId !== current.networkProxyId || !sameOwnership(current.ownership, ownership))
+      )
+        await this.#assertNetworkProxyBinding(actorUserId, networkProxyId, ownership, connection);
       const name = parsed.data.name ?? current.name;
       if (
         document.credentials.some(
@@ -642,15 +780,17 @@ export class CodexCredentialService {
         )
       )
         throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
-      const next = credentialRecordSchema.parse({
+      const nextValue: CredentialRecord = {
         ...current,
         name,
         ownership,
-        proxy:
-          parsed.data.socks5Url === undefined ? current.proxy : (parsed.data.socks5Url ?? null),
+        proxy,
         revision: current.revision + 1,
         updatedAt: this.#now()
-      });
+      };
+      if (networkProxyId === undefined) delete nextValue.networkProxyId;
+      else nextValue.networkProxyId = networkProxyId;
+      const next = credentialRecordSchema.parse(nextValue);
       document.credentials[index] = next;
       return next;
     });
@@ -693,15 +833,16 @@ export class CodexCredentialService {
     });
     this.#recordAudit(actorUserId, removed, 'credential.deleted');
     try {
+      const { socks5Url } = await this.#requestContextForUser(actorUserId, removed);
       const response =
         removed.type === 'XAI_OAUTH'
-          ? await this.#xai.revoke(removed)
+          ? await this.#xai.revoke(removed, socks5Url)
           : await this.#requestWithProxy(
               removed.type === 'CHATGPT_OAUTH'
                 ? CHATGPT_REVOKE_ENDPOINT
                 : `${this.#authIssuer}/oauth/revoke`,
               'POST',
-              removed.proxy ?? undefined,
+              socks5Url,
               { 'content-type': 'application/x-www-form-urlencoded' },
               new URLSearchParams({
                 token: removed.refreshToken || removed.accessToken,
@@ -718,8 +859,13 @@ export class CodexCredentialService {
   }
 
   async refresh(actorUserId: number, credentialId: string): Promise<CodexCredentialSummary> {
-    await this.#requireManagedCredential(actorUserId, credentialId);
-    await this.#refresh.resolve(credentialId, 'ADMIN', true);
+    const managed = await this.#requireManagedCredential(actorUserId, credentialId);
+    await this.#refresh.resolve(
+      credentialId,
+      'ADMIN',
+      true,
+      await this.#requestContextForUser(actorUserId, managed)
+    );
     const value = (await this.list(actorUserId)).find(
       (credential) => credential.id === credentialId
     );
@@ -734,15 +880,17 @@ export class CodexCredentialService {
   ): Promise<{ readonly success: boolean; readonly code: string | null }> {
     const credential = await this.#requireManagedCredential(actorUserId, credentialId);
     try {
-      await this.#refresh.resolve(credentialId, 'TEST', true);
-      await this.#catalog.load(credentialId);
+      const context = await this.#requestContextForUser(actorUserId, credential);
+      await this.#refresh.resolve(credentialId, 'TEST', true, context);
+      await this.#catalog.load(credentialId, context);
       this.#recordAudit(actorUserId, credential, 'credential.tested', {}, { result: 'SUCCESS' });
       return { success: true, code: null };
     } catch (error) {
       const result = {
         success: false,
         code:
-          error instanceof Error && /^(CODEX|CHATGPT|XAI)_[A-Z0-9_]+$/u.test(error.message)
+          error instanceof Error &&
+          /^(CODEX|CHATGPT|XAI|NETWORK_PROXY)_[A-Z0-9_]+$/u.test(error.message)
             ? error.message
             : 'CODEX_CREDENTIAL_TEST_FAILED'
       };
@@ -757,12 +905,22 @@ export class CodexCredentialService {
     }
   }
 
-  async resolve(credentialId: string, reason: ResolveReason): Promise<ResolvedRuntimeCredential> {
+  async resolve(
+    credentialId: string,
+    reason: ResolveReason,
+    userId?: number
+  ): Promise<ResolvedRuntimeCredential> {
+    const managed = await this.#requireCredential(credentialId);
+    if (managed.networkProxyId && userId === undefined)
+      throw new Error('NETWORK_PROXY_ACCESS_DENIED');
+    const context = await this.#requestContextForUser(userId, managed);
     const credential = await this.#refresh.resolve(
       credentialId,
       reason,
-      reason === 'UNAUTHORIZED' || reason === 'ADMIN'
+      reason === 'UNAUTHORIZED' || reason === 'ADMIN',
+      context
     );
+    this.#assertRequestContextMatches(credential, context);
     if (credential.chatgpt && !credential.chatgpt.scopes.includes(CHATGPT_PLAN_SCOPE))
       throw new Error('CHATGPT_PLAN_UNAUTHORIZED');
     return {
@@ -777,15 +935,18 @@ export class CodexCredentialService {
                 originator: ORIGINATOR,
                 'user-agent': this.#userAgent
               },
-      ...(credential.proxy === null ? {} : { socks5Url: credential.proxy }),
+      ...(context.socks5Url === undefined ? {} : { socks5Url: context.socks5Url }),
       expiresAt: credential.accessTokenExpiresAt ?? this.#now() + REFRESH_FALLBACK_MS,
       revision: credential.revision
     };
   }
 
   async loadCatalog(actorUserId: number, credentialId: string): Promise<CodexModelCatalog> {
-    await this.#requireManagedCredential(actorUserId, credentialId);
-    return this.#catalog.load(credentialId);
+    const managed = await this.#requireManagedCredential(actorUserId, credentialId);
+    return this.#catalog.load(
+      credentialId,
+      await this.#requestContextForUser(actorUserId, managed)
+    );
   }
 
   async assertUserInScope(userId: number, credentialId: string): Promise<void> {
@@ -827,9 +988,12 @@ export class CodexCredentialService {
   async #refreshAndCheck(
     credentialId: string,
     reason: ResolveReason,
-    force: boolean
+    force: boolean,
+    admitted?: CredentialNetworkContext
   ): Promise<CredentialRecord> {
     let credential = await this.#requireCredential(credentialId);
+    const context = admitted ?? (await this.#requestContextForUser(undefined, credential));
+    this.#assertRequestContextMatches(credential, context);
     if (credential.status === 'REAUTH_REQUIRED')
       throw new Error('CODEX_CREDENTIAL_REAUTH_REQUIRED');
     const now = this.#now();
@@ -841,7 +1005,11 @@ export class CodexCredentialService {
         : credential.lastRefreshAt === null ||
           now - credential.lastRefreshAt >= REFRESH_FALLBACK_MS);
     if (due)
-      credential = await this.#refreshCredential(credential, force || reason === 'UNAUTHORIZED');
+      credential = await this.#refreshCredential(
+        credential,
+        force || reason === 'UNAUTHORIZED',
+        context
+      );
     if (
       credential.type === 'CODEX_OAUTH' &&
       reason !== 'CATALOG' &&
@@ -849,7 +1017,7 @@ export class CodexCredentialService {
       (credential.lastCheckedAt === null ||
         this.#now() - credential.lastCheckedAt >= AUTHORIZATION_CHECK_MS)
     ) {
-      const response = await this.#catalogResponse(credential);
+      const response = await this.#catalogResponse(credential, context);
       if (!response.ok) {
         if (response.status === 401) {
           const marked = await this.#markReauthenticationRequired(credentialId, credential);
@@ -882,17 +1050,18 @@ export class CodexCredentialService {
 
   async #refreshCredential(
     credential: CredentialRecord,
-    allowEarlyRefresh: boolean
+    allowEarlyRefresh: boolean,
+    context: CredentialNetworkContext
   ): Promise<CredentialRecord> {
     if (credential.type === 'XAI_OAUTH')
-      return this.#refreshXaiCredential(credential, allowEarlyRefresh);
+      return this.#refreshXaiCredential(credential, allowEarlyRefresh, context);
     if (credential.type === 'CHATGPT_OAUTH')
-      return this.#refreshChatgptCredential(credential, allowEarlyRefresh);
+      return this.#refreshChatgptCredential(credential, allowEarlyRefresh, context);
     try {
       const response = await this.#requestWithProxy(
         `${this.#authIssuer}/oauth/token`,
         'POST',
-        credential.proxy ?? undefined,
+        context.socks5Url,
         { 'content-type': 'application/json' },
         JSON.stringify({
           client_id: this.#clientId,
@@ -977,15 +1146,26 @@ export class CodexCredentialService {
     });
   }
 
-  async #xaiUsage(credentialId: string): Promise<CodexCredentialUsage> {
+  async #xaiUsage(
+    credentialId: string,
+    context: CredentialNetworkContext,
+    actorUserId: number
+  ): Promise<CodexCredentialUsage> {
     let forcedRefresh = false;
     for (let attempt = 0; attempt < 2; attempt++) {
-      let credential = await this.#refresh.resolve(credentialId, 'USAGE', false);
-      let response = await this.#xai.usageResponse(credential);
+      if (attempt > 0)
+        context = await this.#requestContextForUser(
+          actorUserId,
+          await this.#requireCredential(credentialId)
+        );
+      let credential = await this.#refresh.resolve(credentialId, 'USAGE', false, context);
+      this.#assertRequestContextMatches(credential, context);
+      let response = await this.#xai.usageResponse(credential, context.socks5Url);
       if (response.status === 401 && !forcedRefresh) {
         forcedRefresh = true;
-        credential = await this.#refresh.resolve(credentialId, 'UNAUTHORIZED', true);
-        response = await this.#xai.usageResponse(credential);
+        credential = await this.#refresh.resolve(credentialId, 'UNAUTHORIZED', true, context);
+        this.#assertRequestContextMatches(credential, context);
+        response = await this.#xai.usageResponse(credential, context.socks5Url);
       }
       if (response.status === 401) {
         const marked = await this.#markReauthenticationRequired(credentialId, credential);
@@ -1003,10 +1183,11 @@ export class CodexCredentialService {
 
   async #refreshXaiCredential(
     credential: CredentialRecord,
-    forced: boolean
+    forced: boolean,
+    context: CredentialNetworkContext
   ): Promise<CredentialRecord> {
     try {
-      const tokens = await this.#xai.refresh(credential);
+      const tokens = await this.#xai.refresh(credential, context.socks5Url);
       return await this.#mutateDocument((document) => {
         const index = document.credentials.findIndex((value) => value.id === credential.id);
         const current = document.credentials[index];
@@ -1070,7 +1251,8 @@ export class CodexCredentialService {
 
   async #refreshChatgptCredential(
     credential: CredentialRecord,
-    allowEarlyRefresh: boolean
+    allowEarlyRefresh: boolean,
+    context: CredentialNetworkContext
   ): Promise<CredentialRecord> {
     const metadata = credential.chatgpt!;
     if (
@@ -1089,7 +1271,7 @@ export class CodexCredentialService {
       const response = await this.#requestWithProxy(
         CHATGPT_TOKEN_ENDPOINT,
         'POST',
-        credential.proxy ?? undefined,
+        context.socks5Url,
         { 'content-type': 'application/x-www-form-urlencoded' },
         new URLSearchParams({
           grant_type: 'refresh_token',
@@ -1115,7 +1297,7 @@ export class CodexCredentialService {
         const jwks = await this.#requestWithProxy(
           CHATGPT_JWKS_ENDPOINT,
           'GET',
-          credential.proxy ?? undefined,
+          context.socks5Url,
           {}
         );
         if (!jwks.ok) throw new Error('CHATGPT_IDENTITY_INVALID');
@@ -1172,38 +1354,49 @@ export class CodexCredentialService {
     }
   }
 
-  async #requestCatalog(credential: CredentialRecord): Promise<CodexModelCatalog> {
-    const response = await this.#catalogResponse(credential);
+  async #requestCatalog(
+    credential: CredentialRecord,
+    context: CredentialNetworkContext
+  ): Promise<CodexModelCatalog> {
+    const response = await this.#catalogResponse(credential, context);
     if (!response.ok) throw new Error('CODEX_CREDENTIAL_CHECK_FAILED');
     return normalizeCatalog(await safeJson(response), this.#now());
   }
 
-  #catalogResponse(credential: CredentialRecord): Promise<Response> {
-    if (credential.type === 'XAI_OAUTH') return this.#xai.catalogResponse(credential);
+  #catalogResponse(
+    credential: CredentialRecord,
+    context: CredentialNetworkContext
+  ): Promise<Response> {
+    this.#assertRequestContextMatches(credential, context);
+    if (credential.type === 'XAI_OAUTH')
+      return this.#xai.catalogResponse(credential, context.socks5Url);
     if (credential.chatgpt) {
       if (!credential.chatgpt.scopes.includes(CHATGPT_PLAN_SCOPE))
         return Promise.reject(new Error('CHATGPT_PLAN_UNAUTHORIZED'));
       return this.#requestWithProxy(
         `${CHATGPT_RESOURCE}/models?client_version=${CODEX_CATALOG_CLIENT_VERSION}`,
         'GET',
-        credential.proxy ?? undefined,
+        context.socks5Url,
         { authorization: `Bearer ${credential.accessToken}` }
       );
     }
     return this.#requestWithProxy(
       `${this.#codexBaseUrl}/models?client_version=${CODEX_CATALOG_CLIENT_VERSION}`,
       'GET',
-      credential.proxy ?? undefined,
+      context.socks5Url,
       catalogHeaders(credential, this.#userAgent)
     );
   }
 
-  async #usageResponse(credential: CredentialRecord): Promise<Response> {
+  async #usageResponse(
+    credential: CredentialRecord,
+    context: CredentialNetworkContext
+  ): Promise<Response> {
     try {
       return await this.#requestWithProxy(
         this.#codexUsageUrl,
         'GET',
-        credential.proxy ?? undefined,
+        context.socks5Url,
         catalogHeaders(credential, this.#userAgent),
         undefined,
         {
@@ -1218,12 +1411,15 @@ export class CodexCredentialService {
     }
   }
 
-  async #profileUsageResponse(credential: CredentialRecord): Promise<Response> {
+  async #profileUsageResponse(
+    credential: CredentialRecord,
+    context: CredentialNetworkContext
+  ): Promise<Response> {
     try {
       return await this.#requestWithProxy(
         this.#codexProfileUsageUrl,
         'GET',
-        credential.proxy ?? undefined,
+        context.socks5Url,
         catalogHeaders(credential, this.#userAgent),
         undefined,
         {
@@ -1347,6 +1543,7 @@ function sameCredentialRequest(current: CredentialRecord, requested: CredentialR
     current.accessToken === requested.accessToken &&
     current.refreshToken === requested.refreshToken &&
     current.accountId === requested.accountId &&
+    current.networkProxyId === requested.networkProxyId &&
     current.proxy === requested.proxy
   );
 }
@@ -1402,6 +1599,7 @@ function credentialFromTokens(input: {
   readonly ownership: CodexCredentialOwnership;
   readonly tokens: ParsedTokens;
   readonly proxy: string | null;
+  readonly networkProxyId?: string;
   readonly now: number;
   readonly revision: number;
 }): CredentialRecord {
@@ -1418,6 +1616,7 @@ function credentialFromTokens(input: {
     lastRefreshAt: input.now,
     lastCheckedAt: null,
     proxy: input.proxy,
+    ...(input.networkProxyId ? { networkProxyId: input.networkProxyId } : {}),
     revision: input.revision,
     createdAt: input.now,
     updatedAt: input.now

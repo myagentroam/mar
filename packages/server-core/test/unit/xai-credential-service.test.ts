@@ -16,7 +16,17 @@ afterEach(() => {
   services.splice(0).forEach((service) => service.closeChatgptLogins());
 });
 
-function fixture(proxy = false) {
+function fixture(proxy = false, resource = false) {
+  const url = 'socks5://resource.test:1080';
+  const networkProxies = {
+    resolve: vi.fn(async (userId: number) => {
+      if (userId !== 1) throw new Error('NETWORK_PROXY_ACCESS_DENIED');
+      return url;
+    }),
+    resolveForOwner: vi.fn(async () => url),
+    describe: vi.fn(async () => ({ id: 'proxy', name: 'Proxy', status: 'AVAILABLE' as const })),
+    assertBinding: vi.fn(async () => {})
+  };
   let now = NOW;
   let document: { version: number; credentials: Record<string, unknown>[] } = {
     version: 3,
@@ -103,6 +113,7 @@ function fixture(proxy = false) {
       now: () => now,
       id: randomUUID,
       scopePolicy: policy,
+      networkProxies,
       documentStore: new CredentialDocumentStore(database as unknown as Pool, () => now),
       projectVersion: '0.10.9'
     }
@@ -112,10 +123,15 @@ function fixture(proxy = false) {
     type: 'XAI_OAUTH',
     name: 'Grok',
     ownership: { ownerType: 'PERSONAL' },
-    ...(proxy ? { socks5Url: 'socks5://proxy-user:proxy-password@127.0.0.1:1080' } : {})
+    ...(resource ? { networkProxyId: 'proxy' } : {}),
+    ...(proxy && !resource
+      ? { socks5Url: 'socks5://proxy-user:proxy-password@127.0.0.1:1080' }
+      : {})
   };
   return {
     service,
+    networkProxies,
+    url,
     request,
     routes,
     tokens,
@@ -125,6 +141,9 @@ function fixture(proxy = false) {
     document: () => document,
     setConnectorReference: (credentialId: string) => {
       connectorCredentialId = credentialId;
+    },
+    expectDirect: () => {
+      proxy = false;
     },
     advance: (ms: number) => {
       now += ms;
@@ -663,4 +682,45 @@ describe('Grok usage normalization', () => {
     ).toMatchObject({ usedPercentage: null, prepaidBalanceCents: null });
     expect(usage.profile.lifetimeTokens).toBeNull();
   });
+});
+
+it('resolves a shared proxy independently for each subscriber and the maintenance owner', async () => {
+  const f = fixture(true, true);
+  const id = await f.login();
+  expect(f.document().credentials[0]).toMatchObject({ networkProxyId: 'proxy', proxy: null });
+  expect(JSON.stringify(f.document())).not.toContain(f.url);
+  await expect(f.service.resolve(id, 'RUNTIME', 1)).resolves.toMatchObject({ socks5Url: f.url });
+  await expect(f.service.resolve(id, 'RUNTIME', 2)).rejects.toThrow('NETWORK_PROXY_ACCESS_DENIED');
+  f.advance(3600000);
+  f.networkProxies.resolveForOwner.mockRejectedValueOnce(new Error('NETWORK_PROXY_DISABLED'));
+  const calls = f.request.mock.calls.length;
+  await expect(f.service.maintain('EXPIRING')).resolves.toMatchObject({ failed: 1 });
+  expect(f.request).toHaveBeenCalledTimes(calls);
+  expect(f.document().credentials[0]).toMatchObject({ status: 'ACTIVE' });
+  f.advance(61000);
+  await expect(f.service.maintain('EXPIRING')).resolves.toMatchObject({ attempted: 1, failed: 0 });
+  expect(f.networkProxies.resolveForOwner).toHaveBeenCalledWith(
+    { ownerType: 'PERSONAL', ownerUserId: 1 },
+    'proxy'
+  );
+});
+
+it('retains the resource on reauthentication unless direct access is explicit', async () => {
+  const f = fixture(true, true);
+  const id = await f.login();
+  const input = {
+    type: f.draft.type,
+    name: f.draft.name,
+    ownership: f.draft.ownership,
+    targetCredentialId: id
+  };
+  const calls = f.request.mock.calls.length;
+  f.networkProxies.resolve.mockRejectedValueOnce(new Error('NETWORK_PROXY_DELETED'));
+  await expect(f.service.startLogin(actor, input)).rejects.toThrow('NETWORK_PROXY_DELETED');
+  expect(f.request).toHaveBeenCalledTimes(calls);
+  f.expectDirect();
+  const attempt = await f.service.startLogin(actor, { ...input, networkProxyId: null });
+  f.advance(5000);
+  expect((await f.service.loginAttempt(actor, attempt.id)).status).toBe('SUCCEEDED');
+  expect(f.document().credentials[0]).not.toHaveProperty('networkProxyId');
 });

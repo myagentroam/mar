@@ -20,6 +20,7 @@ export type CommonManagementSection =
   | 'skill-sources'
   | 'mcp-sources'
   | 'secrets'
+  | 'network-proxies'
   | 'mar-agent-models'
   | 'conversation-templates'
   | 'configuration'
@@ -110,6 +111,23 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
       }),
       visible: () => true,
       props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
+    },
+    {
+      id: 'network-proxies',
+      order: 85,
+      labelKey: 'networkProxyManagement.title',
+      icon: 'web',
+      component: defineAsyncComponent({
+        loader: () => import('../view/settings/NetworkProxyManagementPage.vue'),
+        loadingComponent,
+        delay: 0
+      }),
+      visible: () => true,
+      props: ({ request, admin }) => ({
+        request,
+        userId: admin.userId,
+        writable: admin.managementWritable === true
+      })
     },
     {
       id: 'mar-agent-models',

@@ -128,7 +128,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await expect(dialog.getByText(labels.enabled, { exact: true })).toBeVisible();
     await expect(dialog).not.toContainText(/允许使用|Disallowing use/);
     const configType = dialog.getByRole('combobox', { name: labels.type, exact: true });
-    const proxy = dialog.getByLabel(labels.proxy, { exact: true });
+    const proxy = dialog.getByLabel(labels.proxy, { exact: true }).and(page.locator('input'));
     await configType.click();
     await expect(
       page.getByRole('option', { name: locale === 'zh-CN' ? 'OpenAI API Key' : 'OpenAI API key' })
@@ -165,6 +165,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await dialog.getByRole('button', { name: labels.reveal }).click();
     await expect(apiKey).toHaveAttribute('type', 'text');
     await expect(apiKey).toHaveValue('image-secret');
+    await dialog.getByRole('combobox', { name: /代理选择|Proxy selection/ }).click();
+    await page.getByRole('option', { name: /自定义 SOCKS5|Custom SOCKS5/ }).click();
     await proxy.fill(savedProxy);
     await dialog.getByRole('button', { name: labels.create, exact: true }).click();
     await expect(dialog).toHaveCount(0);
@@ -228,7 +230,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await proxy.focus();
     const proxyField = editDialog
       .locator('.mar-ui-form-item')
-      .filter({ has: page.getByLabel(labels.proxy, { exact: true }) });
+      .filter({ has: page.getByLabel(labels.proxy, { exact: true }).and(page.locator('input')) });
     await expect(proxyField).toHaveCount(1);
     await expect(proxyField.locator('.mar-form-hint')).toHaveCount(0);
     await expect(proxy).toHaveAttribute(
@@ -488,7 +490,7 @@ test('saving prevents dismissal and the next masked editor loads independently',
   await opening;
   await expect(personal.getByRole('cell').nth(-2)).toHaveText('Enabled');
   read.resolve();
-  const input = dialog.getByLabel('SOCKS5 proxy', { exact: true });
+  const input = dialog.getByLabel('SOCKS5 proxy', { exact: true }).and(page.locator('input'));
   await expect(input).toHaveAttribute('type', 'password');
   await expect(input).toHaveValue(proxy);
   await expect(dialog).toHaveCount(1);
@@ -555,11 +557,12 @@ test('custom proxy choices stay masked and late reads cannot replace connector d
   await expect(dialog).not.toContainText(proxy);
   await page.keyboard.press('Escape');
   await edit.click();
-  await expect(dialog.getByLabel('Outbound proxy', { exact: true })).toHaveAttribute(
-    'type',
-    'password'
-  );
-  await expect(dialog.getByLabel('Outbound proxy', { exact: true })).toHaveValue(proxy);
+  await expect(
+    dialog.getByLabel('Outbound proxy', { exact: true }).and(page.locator('input'))
+  ).toHaveAttribute('type', 'password');
+  await expect(
+    dialog.getByLabel('Outbound proxy', { exact: true }).and(page.locator('input'))
+  ).toHaveValue(proxy);
   await expect(dialog).not.toContainText(proxy);
 });
 
@@ -832,17 +835,24 @@ test('an uploaded schema selects dependent options without carrying secrets betw
   );
   await expect(key).toHaveAttribute('type', 'password');
   const form = page.getByRole('dialog');
-  await expect(form.getByLabel('Route', { exact: true })).toHaveValue(proxy);
+  await expect(form.getByLabel('Route', { exact: true }).and(page.locator('input'))).toHaveValue(
+    proxy
+  );
   await form.getByLabel('Access key', { exact: true }).fill('discard');
   await form.getByRole('combobox', { name: 'Engine' }).click();
   await page.getByRole('option', { name: 'Beta' }).click();
-  await expect(form.getByLabel('Route', { exact: true })).toHaveValue('');
+  await expect(form.getByLabel('Route', { exact: true }).and(page.locator('input'))).toHaveCount(0);
+  await form.getByRole('combobox', { name: 'Proxy selection' }).click();
+  await page.getByRole('option', { name: /Custom SOCKS5/ }).click();
+  await expect(form.getByLabel('Route', { exact: true }).and(page.locator('input'))).toHaveValue(
+    ''
+  );
   await expect(form.getByLabel('Access key', { exact: true })).toHaveValue('');
   await form.getByRole('combobox', { name: 'Preset' }).click();
   await expect(key).not.toHaveAttribute('placeholder', /Leave blank/);
   await expect(page.getByRole('option', { name: 'Alpha custom', exact: true })).toHaveCount(0);
   await page.getByRole('option', { name: 'Beta custom' }).click();
-  await form.getByLabel('Route', { exact: true }).fill(proxy);
+  await form.getByLabel('Route', { exact: true }).and(page.locator('input')).fill(proxy);
   const save = page.waitForRequest((request) => request.method() === 'PATCH');
   await form.getByRole('button', { name: 'Save', exact: true }).click();
   expect((await save).postDataJSON().config).toEqual({
@@ -850,4 +860,54 @@ test('an uploaded schema selects dependent options without carrying secrets betw
     preset: 'Beta custom',
     route: proxy
   });
+});
+
+test('ImageGen submits a resource binding instead of the proxy URL', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1100, height: 860 });
+  let posted: unknown;
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/catalog')) return route.fulfill({ json: { catalog: [template] } });
+    if (path.endsWith('/options'))
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              id: 'east',
+              name: '研发出口 · 东京',
+              ownership: { ownerType: 'PERSONAL', ownerUserId: 7 }
+            }
+          ]
+        }
+      });
+    if (path.endsWith('/instances') && route.request().method() === 'POST') {
+      posted = route.request().postDataJSON();
+      return route.fulfill({ status: 201, json: { instance: { id: 'img' } } });
+    }
+    return route.fulfill({
+      json: path.endsWith('/instances') ? { instances: [] } : { credentials: [] }
+    });
+  });
+  await page.goto(fixture.url + 'connector-management.html?locale=zh-CN');
+  await page.getByText('新建', { exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', { name: '连接器类型' }).click();
+  await page.getByRole('option', { name: '图片生成' }).click();
+  await dialog.getByLabel('模型 ID', { exact: true }).fill('gpt-image-2');
+  await dialog.getByRole('textbox', { name: 'API Key' }).fill('example-key');
+  const field = dialog.locator('.network-proxy-field');
+  await field.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '使用网络代理' }).click();
+  await field.getByRole('combobox').last().click();
+  await page.getByRole('option', { name: /研发出口/ }).click();
+  await expect(dialog.getByText('请选择网络代理', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('CODEX_CREDENTIAL_RESPONSE_INVALID')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('imagegen.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await field.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('mobile.png'), animations: 'disabled' });
+  await dialog.getByText('创建', { exact: true }).click();
+  await expect.poll(() => posted).toMatchObject({ networkProxyIds: { socks5Url: 'east' } });
+  expect(posted).not.toHaveProperty('config.socks5Url');
 });

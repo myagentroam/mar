@@ -308,6 +308,13 @@ export class OrganizationService {
         [organizationId]
       );
       await connection.execute(
+        'DELETE FROM resource_grants WHERE network_proxy_id IN (SELECT id FROM network_proxies WHERE owner_organization_id=?)',
+        [organizationId]
+      );
+      await connection.execute('DELETE FROM network_proxies WHERE owner_organization_id=?', [
+        organizationId
+      ]);
+      await connection.execute(
         `DELETE FROM mar_agent_models
          WHERE owner_type='ORGANIZATION' AND owner_organization_id=?`,
         [organizationId]

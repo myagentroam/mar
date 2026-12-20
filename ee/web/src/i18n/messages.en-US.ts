@@ -677,7 +677,6 @@ export const enUS = {
     connectorDefaultEnabled: modelManagementEnUS.marAgentModels.connectorDefaultEnabled,
     connectorEdit: modelManagementEnUS.marAgentModels.connectorEdit,
     connectorDetails: modelManagementEnUS.marAgentModels.connectorDetails,
-    connectorKeepSecret: modelManagementEnUS.marAgentModels.connectorKeepSecret,
     connectorCredentialSelect: modelManagementEnUS.marAgentModels.connectorCredentialSelect,
     connectorConfigurationType: modelManagementEnUS.marAgentModels.connectorConfigurationType,
     connectorRequired: modelManagementEnUS.marAgentModels.connectorRequired,
@@ -685,7 +684,6 @@ export const enUS = {
     connectorValueTooLong: modelManagementEnUS.marAgentModels.connectorValueTooLong,
     connectorValueInvalid: modelManagementEnUS.marAgentModels.connectorValueInvalid,
     connectorSecretConfigured: modelManagementEnUS.marAgentModels.connectorSecretConfigured,
-    connectorClearSecret: modelManagementEnUS.marAgentModels.connectorClearSecret,
     connectorSaved: modelManagementEnUS.marAgentModels.connectorSaved,
     connectorRemoveConfirm: modelManagementEnUS.marAgentModels.connectorRemoveConfirm,
     connectorScriptCredentialRisk:

@@ -4,6 +4,7 @@ import {
   i18n,
   localePreferenceService
 } from '../../../packages/web-core/src/service/locale-preference-service.js';
+import Proxies from '../../../packages/web-core/src/view/settings/NetworkProxyManagementPage.vue';
 import Page from '../../../packages/web-core/src/view/settings/MarAgentModelManagementPage.vue';
 import type { NodeSummary } from '../../../packages/web-core/src/model/node.js';
 import '../../../packages/web-core/src/styles.css';
@@ -38,6 +39,7 @@ if (parameters.get('theme') === 'dark') document.documentElement.setAttribute('d
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   if (!response.ok) throw new Error('Fixture request failed');
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 createTooltipApp({
@@ -45,7 +47,9 @@ createTooltipApp({
     h(
       'main',
       { style: 'padding:16px' },
-      h(Page, { request, canManageModels: true, writable: true, nodes })
+      parameters.has('proxies')
+        ? h(Proxies, { request, writable: true, userId: 1 })
+        : h(Page, { request, canManageModels: true, writable: true, nodes })
     )
 })
   .use(i18n)

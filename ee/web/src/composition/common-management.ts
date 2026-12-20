@@ -122,6 +122,22 @@ export function createCommonManagementPages(
         role: admin.role ?? null
       })
     },
+    'network-proxies': {
+      component: defineAsyncComponent({
+        loader: () => import('../view/settings/NetworkProxyManagementPage.vue'),
+        loadingComponent,
+        delay: 0
+      }),
+      visible: () => true,
+      props: ({ request, admin }) => ({
+        request,
+        userId: admin.userId,
+        writable: admin.managementWritable === true,
+        edition: admin.edition ?? 'COMMUNITY',
+        role: admin.role ?? null,
+        organizationId: admin.organizationId ?? null
+      })
+    },
     'mar-agent-models': {
       component: defineAsyncComponent({
         loader: () => import('../view/settings/MarAgentModelManagementPage.vue'),

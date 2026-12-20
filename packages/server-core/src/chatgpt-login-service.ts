@@ -68,6 +68,12 @@ export class ChatgptLoginService {
     private readonly mutate: <T>(
       fn: (document: CredentialDocument, connection: CredentialTransaction) => T | Promise<T>
     ) => Promise<T>,
+    private readonly assertProxyBinding: (
+      userId: number,
+      id: string,
+      ownership: CredentialRecord['ownership'],
+      connection: CredentialTransaction
+    ) => Promise<void>,
     private readonly recordAudit: (
       userId: number,
       credential: CredentialRecord,
@@ -247,7 +253,11 @@ export class ChatgptLoginService {
         accessTokenExpiresAt: this.now() + result.tokens.expires_in * 1000,
         lastRefreshAt: this.now(),
         lastCheckedAt: this.now(),
-        proxy: attempt.draft.socks5Url ?? null,
+        proxy:
+          attempt.draft.networkProxyId === undefined ? (attempt.draft.socks5Url ?? null) : null,
+        ...(attempt.draft.networkProxyId === undefined
+          ? {}
+          : { networkProxyId: attempt.draft.networkProxyId }),
         revision: 1,
         createdAt: this.now(),
         updatedAt: this.now(),
@@ -292,6 +302,13 @@ export class ChatgptLoginService {
         if (existing && !sameOwnership(existing.ownership, candidate.ownership))
           await this.scopes.assertCredentialScopeChangeAllowed(
             existing.id,
+            candidate.ownership,
+            connection
+          );
+        if (attempt.draft.networkProxyId !== undefined)
+          await this.assertProxyBinding(
+            attempt.actor.userId,
+            attempt.draft.networkProxyId,
             candidate.ownership,
             connection
           );

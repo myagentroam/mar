@@ -22,6 +22,7 @@ import type {
   ConnectorTemplate,
   ResourceOwnership
 } from '@myagentroam/protocol';
+import type { NetworkProxyResolver } from './network-proxy-service.js';
 
 export type ConnectorCredentialType = NonNullable<ConnectorManifest['credentials']>[string]['type'];
 export type ConnectorOverrideMode = ConnectorOverride['mode'];
@@ -32,6 +33,12 @@ export interface ConnectorBindingSelection {
   readonly type: ConnectorCredentialType;
   readonly credentialId?: string;
 }
+
+interface NetworkProxyBinding {
+  readonly networkProxyId: string;
+}
+type StoredConnectorValue = string | boolean | NetworkProxyBinding;
+type StoredConnectorConfig = Record<string, StoredConnectorValue>;
 
 export interface ConnectorSelection {
   readonly displayName?: string;
@@ -99,6 +106,7 @@ export interface ConnectorAccessPolicy {
 export interface ConnectorConfigurationServiceOptions {
   readonly catalog: readonly ConnectorManifest[] | (() => readonly ConnectorManifest[]);
   readonly access: ConnectorAccessPolicy;
+  readonly networkProxies?: Pick<NetworkProxyResolver, 'resolve' | 'describe' | 'assertBinding'>;
   readonly credentials?: {
     type?(credentialId: string): Promise<string>;
     assertUserInScope?(userId: number, credentialId: string): Promise<void>;
@@ -113,13 +121,14 @@ export interface ConnectorConfigurationServiceOptions {
   readonly id?: () => string;
 }
 
-interface StoredConnector extends ConnectorInstance {
+interface StoredConnector extends Omit<ConnectorInstance, 'config'> {
   readonly upload?: {
     sourceId: string;
     manifest: ConnectorManifest;
     descriptor: ConnectorPackage;
   };
   readonly name: string;
+  readonly config: StoredConnectorConfig;
   readonly bindingRevision: number;
   readonly createdBy: number;
   readonly createdAt: number;
@@ -173,6 +182,7 @@ export class ConnectorConfigurationService {
     const manifest = this.#requiredManifest(item);
     const fields = activeFields(manifest, item.config);
     const proxies: Record<string, string> = {};
+    const networkProxies: NonNullable<ConnectorConnectionDetails['networkProxies']> = {};
     // Names and aliases are package-defined. Only the active schema and binding together
     // authorize projecting a proxy; never expose the rest of the stored configuration.
     for (const { type, field } of Object.values(manifest.credentials ?? {})) {
@@ -181,11 +191,23 @@ export class ConnectorConfigurationService {
       if (!definition?.writeOnly || definition.format !== 'socks5-url') continue;
       const value = item.config[field];
       if (value === undefined) continue;
+      if (isNetworkProxyBinding(value)) {
+        if (!this.options.networkProxies) throw new Error('NETWORK_PROXY_INVALID');
+        networkProxies[field] = await this.options.networkProxies.describe(
+          actorUserId,
+          value.networkProxyId
+        );
+        continue;
+      }
       const proxy = modelSocks5UrlSchema.safeParse(value);
       if (!proxy.success) throw new Error('CONNECTOR_CONFIG_STORED_INVALID');
       proxies[field] = proxy.data;
     }
-    return { revision: item.revision, proxies };
+    return {
+      revision: item.revision,
+      proxies,
+      ...(Object.keys(networkProxies).length ? { networkProxies } : {})
+    };
   }
 
   async #managedInstance(actorUserId: number, instanceId: string): Promise<StoredConnector> {
@@ -205,7 +227,7 @@ export class ConnectorConfigurationService {
     const manifest = this.#manifest(input.packageId, input.configVersion);
     const ownership = parseOwnership(input.ownership);
     await this.options.access.assertOwnershipSelection(actorUserId, ownership);
-    const config = validateConfig(manifest, input.config);
+    const config = validateConfig(manifest, input.config, undefined, input.networkProxyIds);
     const id = this.#id();
     const now = this.#now();
     const connection = await this.database.raw.getConnection();
@@ -218,6 +240,12 @@ export class ConnectorConfigurationService {
         actorUserId,
         ownership.ownerType === 'PERSONAL' ? ownership.ownerUserId : null
       ]);
+      await this.#assertNetworkProxyBindings(
+        actorUserId,
+        ownership,
+        input.networkProxyIds,
+        connection
+      );
       await this.#validateCodex(actorUserId, ownership, manifest, config, connection);
       await connection.execute(
         `INSERT INTO mar_agent_image_models
@@ -294,9 +322,15 @@ export class ConnectorConfigurationService {
       if (current.upload && input.expectedVersion !== manifest.version)
         throw new Error('CONNECTOR_REVISION_CONFLICT');
       const config =
-        input.config === undefined && !current.upload
+        input.config === undefined && !current.upload && input.networkProxyIds === undefined
           ? current.config
-          : validateConfig(manifest, input.config ?? {}, current.config);
+          : validateConfig(manifest, input.config ?? {}, current.config, input.networkProxyIds);
+      await this.#assertNetworkProxyBindings(
+        actorUserId,
+        current.ownership,
+        input.networkProxyIds,
+        connection
+      );
       await this.#validateCodex(
         actorUserId,
         current.ownership,
@@ -557,17 +591,17 @@ export class ConnectorConfigurationService {
       )
         continue;
       const fields = activeFields(manifest, item.config);
-      const config = Object.fromEntries(
-        Object.entries(item.config).filter(
-          ([key, value]) =>
-            fields.has(key) &&
-            !fieldFor(manifest, key, item.config)?.writeOnly &&
-            !Object.values(manifest.credentials ?? {}).some(
-              (binding) => binding.field === key && binding.type !== 'CODEX_OAUTH'
-            ) &&
-            (typeof value === 'string' || typeof value === 'boolean')
+      const config: Record<string, string | boolean> = {};
+      for (const [key, value] of Object.entries(item.config))
+        if (
+          fields.has(key) &&
+          !fieldFor(manifest, key, item.config)?.writeOnly &&
+          !Object.values(manifest.credentials ?? {}).some(
+            (binding) => binding.field === key && binding.type !== 'CODEX_OAUTH'
+          ) &&
+          (typeof value === 'string' || typeof value === 'boolean')
         )
-      );
+          config[key] = value;
       selected.push({
         displayName: manifest.name,
         ...(item.upload ? { descriptor: item.upload.descriptor } : {}),
@@ -606,6 +640,16 @@ export class ConnectorConfigurationService {
     )
       throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     const value = item.config[binding.field];
+    if (isNetworkProxyBinding(value)) {
+      if (input.type !== 'SOCKS5_URL') throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+      const resolver = this.options.networkProxies;
+      if (!resolver) throw new Error('NETWORK_PROXY_INVALID');
+      const resolved = modelSocks5UrlSchema.safeParse(
+        await resolver.resolve(input.userId, value.networkProxyId)
+      );
+      if (!resolved.success) throw new Error('NETWORK_PROXY_INVALID');
+      return { type: input.type, value: resolved.data };
+    }
     if (typeof value !== 'string' || value.length === 0)
       throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     return { type: input.type, value };
@@ -661,7 +705,7 @@ export class ConnectorConfigurationService {
 
   #bindings(
     manifest: ConnectorManifest,
-    config: Readonly<Record<string, string | boolean>>
+    config: Readonly<StoredConnectorConfig>
   ): ConnectorBindingSelection[] {
     const active = activeFields(manifest, config);
     const result: ConnectorBindingSelection[] = [];
@@ -673,7 +717,11 @@ export class ConnectorConfigurationService {
           result.push({ name, type: binding.type, credentialId });
         continue;
       }
-      if (typeof config[binding.field] === 'string') result.push({ name, type: binding.type });
+      if (
+        typeof config[binding.field] === 'string' ||
+        (binding.type === 'SOCKS5_URL' && isNetworkProxyBinding(config[binding.field]))
+      )
+        result.push({ name, type: binding.type });
     }
     return result;
   }
@@ -800,30 +848,27 @@ export class ConnectorConfigurationService {
         unavailable: true
       };
     const fields = activeFields(manifest, item.config);
-    const config = Object.fromEntries(
-      Object.entries(item.config).filter(
-        ([key, value]) =>
-          fields.has(key) &&
-          !fieldFor(manifest, key, item.config)?.writeOnly &&
-          !Object.values(manifest.credentials ?? {}).some(
-            (binding) => binding.field === key && binding.type !== 'CODEX_OAUTH'
-          ) &&
-          (typeof value === 'string' || typeof value === 'boolean')
+    const config: Record<string, string | boolean> = {};
+    for (const [key, value] of Object.entries(item.config))
+      if (
+        fields.has(key) &&
+        !fieldFor(manifest, key, item.config)?.writeOnly &&
+        !Object.values(manifest.credentials ?? {}).some(
+          (binding) => binding.field === key && binding.type !== 'CODEX_OAUTH'
+        ) &&
+        (typeof value === 'string' || typeof value === 'boolean')
       )
-    );
+        config[key] = value;
     const configured = Object.fromEntries(
       Object.entries(manifest.credentials ?? {}).map(([name, binding]) => [
         name,
-        fields.has(binding.field) &&
-          typeof item.config[binding.field] === 'string' &&
-          item.config[binding.field] !== ''
+        fields.has(binding.field) && hasCredentialValue(item.config[binding.field])
       ])
     );
     // Custom scripts can use an arbitrary binding name; form controls are keyed by field.
     if (item.upload)
       for (const binding of Object.values(manifest.credentials ?? {})) {
-        configured[binding.field] =
-          typeof item.config[binding.field] === 'string' && item.config[binding.field] !== '';
+        configured[binding.field] = hasCredentialValue(item.config[binding.field]);
       }
     return {
       ...(item.upload ? { pendingConfiguration: item.revision === 1 } : {}),
@@ -865,12 +910,30 @@ export class ConnectorConfigurationService {
 
   #codexCredentialId(
     manifest: ConnectorManifest,
-    config: Readonly<Record<string, string | boolean>>
+    config: Readonly<StoredConnectorConfig>
   ): string | undefined {
     for (const binding of Object.values(manifest.credentials ?? {}))
       if (binding.type === 'CODEX_OAUTH' && typeof config[binding.field] === 'string')
         return config[binding.field] as string;
     return undefined;
+  }
+
+  async #assertNetworkProxyBindings(
+    userId: number,
+    ownership: ResourceOwnership,
+    networkProxyIds: Readonly<Record<string, string | null>> | undefined,
+    connection: PoolConnection
+  ): Promise<void> {
+    const ids = [
+      ...new Set(
+        Object.values(networkProxyIds ?? {})
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim())
+      )
+    ].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+    if (ids.length && !this.options.networkProxies) throw new Error('NETWORK_PROXY_INVALID');
+    for (const id of ids)
+      await this.options.networkProxies!.assertBinding(userId, id, ownership, connection);
   }
 
   async #codexUsable(userId: number, credentialId: string): Promise<boolean> {
@@ -898,7 +961,7 @@ export class ConnectorConfigurationService {
     actorUserId: number,
     ownership: ResourceOwnership,
     manifest: ConnectorManifest,
-    config: Readonly<Record<string, string | boolean>>,
+    config: Readonly<StoredConnectorConfig>,
     connection: PoolConnection,
     instanceId?: string
   ): Promise<void> {
@@ -954,7 +1017,7 @@ function parseStoredConnector(row: RowDataPacket): StoredConnector {
   } catch {
     throw new Error('CONNECTOR_CONFIG_STORED_INVALID');
   }
-  if (!isConfig(config)) throw new Error('CONNECTOR_CONFIG_STORED_INVALID');
+  if (!isStoredConfig(config)) throw new Error('CONNECTOR_CONFIG_STORED_INVALID');
   const ownerType = row['owner_type'];
   const ownership: ResourceOwnership =
     ownerType === 'ORGANIZATION'
@@ -1004,11 +1067,13 @@ function parseStoredConnector(row: RowDataPacket): StoredConnector {
 function validateConfig(
   manifest: ConnectorManifest,
   input: Readonly<Record<string, string | boolean | null>>,
-  previous?: Readonly<Record<string, string | boolean>>
-): Record<string, string | boolean> {
+  previous?: Readonly<StoredConnectorConfig>,
+  networkProxyIds?: Readonly<Record<string, string | null>>
+): StoredConnectorConfig {
   const schema = manifest.configSchema;
   if (!schema) {
-    if (Object.keys(input).length) throw new Error('CONNECTOR_CONFIG_INVALID');
+    if (Object.keys(input).length || Object.keys(networkProxyIds ?? {}).length)
+      throw new Error('CONNECTOR_CONFIG_INVALID');
     return {};
   }
   const branches = schema.oneOf?.length
@@ -1036,13 +1101,54 @@ function validateConfig(
     previous !== undefined &&
     previousBranch === branch &&
     sameFields(activeFields(manifest, previous), new Set(Object.keys(branch.properties)));
-  const config: Record<string, string | boolean> = {};
+  for (const [field, networkProxyId] of Object.entries(networkProxyIds ?? {})) {
+    const definition = branch.properties[field];
+    if (!definition || !isNetworkProxyField(manifest, field, definition))
+      throw new Error('CONNECTOR_CONFIG_INVALID');
+    if (networkProxyId !== null) {
+      if (typeof networkProxyId !== 'string') throw new Error('CONNECTOR_CONFIG_INVALID');
+      const normalizedId = networkProxyId.trim();
+      if (!normalizedId || normalizedId.length > 128) throw new Error('CONNECTOR_CONFIG_INVALID');
+    }
+    const inlineValue = input[field];
+    if (
+      inlineValue !== undefined &&
+      inlineValue !== null &&
+      !(typeof inlineValue === 'string' && inlineValue.trim() === '')
+    )
+      throw new Error('CONNECTOR_CONFIG_INVALID');
+  }
+  const config: StoredConnectorConfig = {};
   for (const [key, field] of Object.entries(branch.properties)) {
-    const value = Object.hasOwn(input, key)
-      ? input[key] === null
-        ? undefined
-        : input[key]
-      : ((preserve ? previous?.[key] : undefined) ?? field.default);
+    const hasNetworkProxyEdit = Object.hasOwn(networkProxyIds ?? {}, key);
+    const requestedNetworkProxyId = networkProxyIds?.[key];
+    const previousValue = previous?.[key];
+    let networkProxyId: string | undefined;
+    if (typeof requestedNetworkProxyId === 'string') {
+      networkProxyId = requestedNetworkProxyId.trim();
+    } else if (
+      !hasNetworkProxyEdit &&
+      preserve &&
+      !Object.hasOwn(input, key) &&
+      isNetworkProxyBinding(previousValue)
+    ) {
+      networkProxyId = previousValue.networkProxyId;
+    }
+    if (networkProxyId !== undefined) {
+      if (!isNetworkProxyField(manifest, key, field)) throw new Error('CONNECTOR_CONFIG_INVALID');
+      config[key] = { networkProxyId };
+      continue;
+    }
+
+    let value: string | boolean | undefined;
+    if (hasNetworkProxyEdit) value = undefined;
+    else if (Object.hasOwn(input, key)) value = input[key] === null ? undefined : input[key];
+    else if (preserve)
+      value =
+        typeof previousValue === 'string' || typeof previousValue === 'boolean'
+          ? previousValue
+          : undefined;
+    else value = field.default;
     if (value === undefined) {
       if (branch.required.includes(key)) throw new Error('CONNECTOR_CONFIG_INVALID');
       continue;
@@ -1070,7 +1176,7 @@ function validateConfig(
 
 function activeFields(
   manifest: ConnectorManifest,
-  config: Readonly<Record<string, string | boolean>>
+  config: Readonly<StoredConnectorConfig>
 ): Set<string> {
   const branches = manifest.configSchema?.oneOf;
   if (!branches?.length) return new Set(Object.keys(manifest.configSchema?.properties ?? {}));
@@ -1083,11 +1189,18 @@ function activeFields(
 }
 function hasUsableRuntimeConfiguration(
   manifest: ConnectorManifest,
-  config: Readonly<Record<string, string | boolean>>
+  config: Readonly<StoredConnectorConfig>
 ): boolean {
   // A stale or incomplete persisted row is editable, but never eligible for execution.
   try {
-    validateConfig(manifest, config);
+    const input: Record<string, string | boolean> = {};
+    const networkProxyIds: Record<string, string> = {};
+    for (const [key, value] of Object.entries(config)) {
+      if (isNetworkProxyBinding(value)) networkProxyIds[key] = value.networkProxyId;
+      else if (typeof value === 'string' || typeof value === 'boolean') input[key] = value;
+      else throw new Error('CONNECTOR_CONFIG_INVALID');
+    }
+    validateConfig(manifest, input, undefined, networkProxyIds);
     return true;
   } catch (error) {
     if (error instanceof Error && error.message === 'CONNECTOR_CONFIG_INVALID') return false;
@@ -1097,7 +1210,7 @@ function hasUsableRuntimeConfiguration(
 function fieldFor(
   manifest: ConnectorManifest,
   key: string,
-  config?: Readonly<Record<string, string | boolean>>
+  config?: Readonly<StoredConnectorConfig>
 ): ConnectorField | undefined {
   const branches = manifest.configSchema?.oneOf;
   if (branches?.length && config) {
@@ -1137,24 +1250,72 @@ function sameOwnership(left: ResourceOwnership, right: ResourceOwnership): boole
         left.ownerOrganizationId === right.ownerOrganizationId)
   );
 }
-function isConfig(value: unknown): value is Record<string, string | boolean> {
+function isStoredConfig(value: unknown): value is StoredConnectorConfig {
   return (
     !!value &&
     typeof value === 'object' &&
     !Array.isArray(value) &&
-    Object.values(value).every((item) => typeof item === 'string' || typeof item === 'boolean')
+    Object.values(value).every(
+      (item) => typeof item === 'string' || typeof item === 'boolean' || isNetworkProxyBinding(item)
+    )
   );
 }
 function sameConfig(
-  left: Readonly<Record<string, string | boolean>>,
-  right: Readonly<Record<string, string | boolean>>
+  left: Readonly<StoredConnectorConfig>,
+  right: Readonly<StoredConnectorConfig>
 ): boolean {
   const leftKeys = Object.keys(left).sort();
   const rightKeys = Object.keys(right).sort();
   return (
     leftKeys.length === rightKeys.length &&
-    leftKeys.every((key, index) => key === rightKeys[index] && left[key] === right[key])
+    leftKeys.every(
+      (key, index) =>
+        key === rightKeys[index] &&
+        left[key] !== undefined &&
+        right[key] !== undefined &&
+        sameStoredValue(left[key], right[key])
+    )
   );
+}
+function isNetworkProxyBinding(value: unknown): value is NetworkProxyBinding {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    Object.keys(entry).length === 1 &&
+    typeof entry['networkProxyId'] === 'string' &&
+    entry['networkProxyId'].trim().length > 0 &&
+    entry['networkProxyId'].trim() === entry['networkProxyId'] &&
+    entry['networkProxyId'].length <= 128
+  );
+}
+function isNetworkProxyField(
+  manifest: ConnectorManifest,
+  field: string,
+  definition: ConnectorField
+): boolean {
+  return (
+    definition.type === 'string' &&
+    definition.writeOnly === true &&
+    definition.format === 'socks5-url' &&
+    Object.values(manifest.credentials ?? {}).some(
+      (binding) => binding.type === 'SOCKS5_URL' && binding.field === field
+    )
+  );
+}
+function hasCredentialValue(value: StoredConnectorValue | undefined): boolean {
+  return (
+    (typeof value === 'string' && value !== '') ||
+    (isNetworkProxyBinding(value) && value.networkProxyId !== '')
+  );
+}
+function sameStoredValue(left: StoredConnectorValue, right: StoredConnectorValue): boolean {
+  if (isNetworkProxyBinding(left) || isNetworkProxyBinding(right))
+    return (
+      isNetworkProxyBinding(left) &&
+      isNetworkProxyBinding(right) &&
+      left.networkProxyId === right.networkProxyId
+    );
+  return left === right;
 }
 function sameFields(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
   return left.size === right.size && [...left].every((field) => right.has(field));

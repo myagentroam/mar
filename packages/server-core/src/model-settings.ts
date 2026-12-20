@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Pool, PoolConnection } from 'mysql2/promise';
 import {
   marAgentContextGcModeSchema,
+  networkProxyIdSchema,
   modelSocks5UrlSchema,
   type MarAgentModelSummary
 } from '@myagentroam/protocol';
@@ -46,6 +47,7 @@ export type ModelSettings = ModelSettingsV1 & {
   contextGcMode?: MarAgentModelSummary['contextGcMode'];
   unifiedCompact?: boolean;
   socks5Url?: string;
+  networkProxyId?: string;
 };
 export const modelSettingsKey = (id: string): string => `mar_agent_model_config:${id}`;
 
@@ -101,8 +103,14 @@ export function parseModelSettings(
 ): ModelSettings {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
-  const { responsesNativeVideo, contextGcMode, unifiedCompact, socks5Url, ...legacy } =
-    value as Record<string, unknown>;
+  const {
+    responsesNativeVideo,
+    contextGcMode,
+    unifiedCompact,
+    socks5Url,
+    networkProxyId,
+    ...legacy
+  } = value as Record<string, unknown>;
   if (
     responsesNativeVideo !== undefined &&
     (protocol !== 'OPENAI_RESPONSES' || typeof responsesNativeVideo !== 'boolean')
@@ -111,14 +119,19 @@ export function parseModelSettings(
   if (unifiedCompact !== undefined && typeof unifiedCompact !== 'boolean')
     throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
   const proxy = modelSocks5UrlSchema.optional().safeParse(socks5Url);
+  const proxyId = networkProxyIdSchema.optional().safeParse(networkProxyId);
   const mode = marAgentContextGcModeSchema.optional().safeParse(contextGcMode);
-  if (!proxy.success || !mode.success) throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
+  if (!proxy.success || !proxyId.success || !mode.success)
+    throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
+  if (proxy.data !== undefined && proxyId.data !== undefined)
+    throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');
   return {
     ...parseModelSettingsV1(protocol, legacy),
     ...(responsesNativeVideo === undefined ? {} : { responsesNativeVideo }),
     ...(mode.data === undefined ? {} : { contextGcMode: mode.data }),
     ...(unifiedCompact === undefined ? {} : { unifiedCompact }),
-    ...(proxy.data === undefined ? {} : { socks5Url: proxy.data })
+    ...(proxy.data === undefined ? {} : { socks5Url: proxy.data }),
+    ...(proxyId.data === undefined ? {} : { networkProxyId: proxyId.data })
   };
 }
 
@@ -149,6 +162,7 @@ export function modelSettingsFromInput(model: {
   contextGcMode?: MarAgentModelSummary['contextGcMode'];
   unifiedCompact?: boolean | undefined;
   socks5Url?: string | undefined;
+  networkProxyId?: string | undefined;
 }): ModelSettings {
   const contextGcMode = model.contextGcMode ?? 'off';
   if (model.protocol === 'ANTHROPIC_MESSAGES') {
@@ -163,6 +177,7 @@ export function modelSettingsFromInput(model: {
     return parseModelSettings(model.protocol, {
       version: 1,
       ...(model.socks5Url === undefined ? {} : { socks5Url: model.socks5Url }),
+      ...(model.networkProxyId === undefined ? {} : { networkProxyId: model.networkProxyId }),
       contextGcMode,
       unifiedCompact: model.unifiedCompact ?? false
     });
@@ -170,6 +185,7 @@ export function modelSettingsFromInput(model: {
   return parseModelSettings(model.protocol, {
     version: 1,
     ...(model.socks5Url === undefined ? {} : { socks5Url: model.socks5Url }),
+    ...(model.networkProxyId === undefined ? {} : { networkProxyId: model.networkProxyId }),
     contextGcMode,
     unifiedCompact: model.unifiedCompact ?? false,
     hostedWebSearch: model.hostedWebSearch,
@@ -193,7 +209,7 @@ export function validateModelSettingsTarget(
 ): void {
   validateModelSettingsTargetV1(protocol, baseUrl, credential, settings);
   if (
-    settings.socks5Url !== undefined &&
+    (settings.socks5Url !== undefined || settings.networkProxyId !== undefined) &&
     modelSettingsV1CredentialSchema.parse(credential).type !== 'INLINE_API_KEY'
   )
     throw new Error('MAR_AGENT_MODEL_CONFIG_INVALID');

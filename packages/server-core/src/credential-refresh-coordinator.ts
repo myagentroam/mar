@@ -1,4 +1,5 @@
 import type { CredentialRecord, CredentialDocument } from './credential-document.js';
+import type { CredentialNetworkContext } from './credential-network-context.js';
 
 export const REFRESH_WINDOW_MS = 5 * 60 * 1000;
 export const REFRESH_FALLBACK_MS = 8 * 24 * 60 * 60 * 1000;
@@ -36,7 +37,8 @@ export class CredentialRefreshCoordinator {
     private readonly refreshAndCheck: (
       id: string,
       reason: ResolveReason,
-      force: boolean
+      force: boolean,
+      context?: CredentialNetworkContext
     ) => Promise<CredentialRecord>,
     private readonly now: () => number
   ) {}
@@ -112,15 +114,16 @@ export class CredentialRefreshCoordinator {
   async resolve(
     credentialId: string,
     reason: ResolveReason,
-    force: boolean
+    force: boolean,
+    context?: CredentialNetworkContext
   ): Promise<CredentialRecord> {
     const existing = this.#refreshFlights.get(credentialId);
     if (existing !== undefined) {
       if (!force || existing.force) return existing.promise;
       await existing.promise.catch(() => undefined);
-      return this.resolve(credentialId, reason, true);
+      return this.resolve(credentialId, reason, true, context);
     }
-    const promise = this.refreshAndCheck(credentialId, reason, force).finally(() => {
+    const promise = this.refreshAndCheck(credentialId, reason, force, context).finally(() => {
       if (this.#refreshFlights.get(credentialId)?.promise === promise)
         this.#refreshFlights.delete(credentialId);
     });

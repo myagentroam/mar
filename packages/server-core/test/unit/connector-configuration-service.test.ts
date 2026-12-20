@@ -6,6 +6,7 @@ import {
   ConnectorConfigurationService,
   type ConnectorExecutionScope
 } from '../../src/connector-configuration-service.js';
+import type { NetworkProxyResolver } from '../../src/network-proxy-service.js';
 
 const manifest: ConnectorManifest = {
   id: 'imagegen',
@@ -67,6 +68,7 @@ function setup(input?: {
   node?: Array<Record<string, unknown>>;
   workspace?: Array<Record<string, unknown>>;
   allow?: boolean;
+  networkProxies?: Pick<NetworkProxyResolver, 'resolve' | 'describe' | 'assertBinding'>;
 }) {
   const instances = input?.instances ?? [];
   const node = input?.node ?? [];
@@ -226,13 +228,20 @@ function setup(input?: {
     })
   };
   const raw = { execute, getConnection: async () => connection } as unknown as Pool;
-  const service = new ConnectorConfigurationService({ raw }, { catalog: [manifest], access });
+  const service = new ConnectorConfigurationService(
+    { raw },
+    {
+      catalog: [manifest],
+      access,
+      ...(input?.networkProxies ? { networkProxies: input.networkProxies } : {})
+    }
+  );
   return { service, access, execute, raw };
 }
 
 function storedRow(
   id: string,
-  config: Record<string, string | boolean>,
+  config: Record<string, unknown>,
   options: Record<string, unknown> = {}
 ) {
   return {
@@ -581,6 +590,118 @@ describe('ConnectorConfigurationService', () => {
         type: 'SOCKS5_URL'
       })
     ).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+  });
+
+  it('stores connector proxy references, projects them safely, and resolves them only through the resolver', async () => {
+    const networkProxies: Pick<NetworkProxyResolver, 'resolve' | 'describe' | 'assertBinding'> = {
+      assertBinding: vi.fn(async () => undefined),
+      describe: vi.fn(async () => ({
+        id: 'proxy-1',
+        name: 'Team proxy',
+        status: 'AVAILABLE' as const
+      })),
+      resolve: vi.fn(async () => 'socks5://proxy.example:1080')
+    };
+    const row = storedRow('i1', valid);
+    const { service } = setup({ instances: [row], networkProxies });
+    await expect(
+      service.update(7, 'i1', {
+        expectedRevision: 1,
+        configVersion: 1,
+        config: { socks5Url: 'socks5://inline.example:1080' },
+        networkProxyIds: { socks5Url: 'proxy-1' }
+      })
+    ).rejects.toThrow('CONNECTOR_CONFIG_INVALID');
+    const updated = await service.update(7, 'i1', {
+      expectedRevision: 1,
+      configVersion: 1,
+      config: { socks5Url: null },
+      networkProxyIds: { socks5Url: 'proxy-1' }
+    });
+
+    expect(networkProxies.assertBinding).toHaveBeenCalledWith(
+      7,
+      'proxy-1',
+      { ownerType: 'PERSONAL', ownerUserId: 7 },
+      expect.anything()
+    );
+    expect(JSON.parse(String(row['config']))).toMatchObject({
+      provider: 'OPENAI',
+      socks5Url: { networkProxyId: 'proxy-1' }
+    });
+    expect(updated).toMatchObject({ revision: 2, configured: { proxy: true } });
+    expect(updated.config).not.toHaveProperty('socks5Url');
+
+    await expect(service.connectionDetails(7, 'i1')).resolves.toEqual({
+      revision: 2,
+      proxies: {},
+      networkProxies: {
+        socks5Url: { id: 'proxy-1', name: 'Team proxy', status: 'AVAILABLE' }
+      }
+    });
+    await expect(
+      service.resolveCredentialBinding({
+        ...scope,
+        instanceId: 'i1',
+        bindingRevision: 2,
+        name: 'proxy',
+        type: 'SOCKS5_URL'
+      })
+    ).resolves.toEqual({ type: 'SOCKS5_URL', value: 'socks5://proxy.example:1080' });
+    expect(networkProxies.resolve).toHaveBeenCalledWith(7, 'proxy-1');
+
+    const cleared = await service.update(7, 'i1', {
+      expectedRevision: 2,
+      configVersion: 1,
+      networkProxyIds: { socks5Url: null }
+    });
+    expect(cleared.configured.proxy).toBe(false);
+    expect(JSON.parse(String(row['config']))).not.toHaveProperty('socks5Url');
+
+    await service.update(7, 'i1', {
+      expectedRevision: 3,
+      configVersion: 1,
+      config: { socks5Url: 'socks5://inline.example:1080' }
+    });
+    const clearedInline = await service.update(7, 'i1', {
+      expectedRevision: 4,
+      configVersion: 1,
+      networkProxyIds: { socks5Url: null }
+    });
+    expect(clearedInline.configured.proxy).toBe(false);
+    expect(JSON.parse(String(row['config']))).not.toHaveProperty('socks5Url');
+    await expect(
+      service.update(7, 'i1', {
+        expectedRevision: 5,
+        configVersion: 1,
+        networkProxyIds: { modelId: null }
+      })
+    ).rejects.toThrow('CONNECTOR_CONFIG_INVALID');
+  });
+
+  it('never falls back to a stored URL when a proxy reference has no resolver', async () => {
+    const { service } = setup({
+      instances: [storedRow('i1', { ...valid, socks5Url: { networkProxyId: 'proxy-1' } })]
+    });
+    expect(await service.selectForExecution(scope)).toMatchObject([
+      {
+        bindings: [
+          { name: 'auth', type: 'API_KEY' },
+          { name: 'proxy', type: 'SOCKS5_URL' }
+        ],
+        config: { modelId: 'image' }
+      }
+    ]);
+    await expect(service.connectionDetails(7, 'i1')).rejects.toThrow('NETWORK_PROXY_INVALID');
+    await expect(
+      service.resolveCredentialBinding({
+        ...scope,
+        instanceId: 'i1',
+        bindingRevision: 1,
+        name: 'proxy',
+        type: 'SOCKS5_URL'
+      })
+    ).rejects.toThrow('NETWORK_PROXY_INVALID');
   });
 
   it('keeps an existing ZIP credential bound to the published version after removing review', async () => {

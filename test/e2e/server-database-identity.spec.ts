@@ -620,3 +620,29 @@ test('Missing Enterprise ledger cannot turn existing enterprise tables into a Co
     expect((await pool.query('SELECT id FROM organizations'))[0]).toEqual([]);
   });
 });
+
+test('Enterprise v10 upgrades proxy grants and retries committed v11 DDL without data loss', async () => {
+  await withDatabase('proxy-upgrade', async (pool) => {
+    const connection = await pool.getConnection();
+    try {
+      await CORE_MYSQL_MIGRATIONS[0].up(connection);
+      const [baseline, upgrade] = ENTERPRISE_MYSQL_MIGRATIONS;
+      await baseline.up(connection);
+      await connection.query(
+        "INSERT INTO system_settings VALUES ('proxy-marker',JSON_OBJECT('kept',1),1)"
+      );
+      await upgrade.up(connection);
+      await upgrade.up(connection);
+      const [columns] = await connection.query(
+        "SHOW COLUMNS FROM resource_grants LIKE 'network_proxy_id'"
+      );
+      expect(columns).toHaveLength(1);
+      const [marker] = await connection.query(
+        "SELECT setting_value FROM system_settings WHERE setting_key='proxy-marker'"
+      );
+      expect(marker).toEqual([{ setting_value: { kept: 1 } }]);
+    } finally {
+      connection.release();
+    }
+  });
+});

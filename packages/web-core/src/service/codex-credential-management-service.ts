@@ -32,7 +32,8 @@ export interface CodexLoginDraft {
   readonly nodeId?: string;
   readonly name: string;
   readonly ownership: CodexCredentialOwnership | { readonly ownerType: 'PERSONAL' };
-  readonly socks5Url?: string;
+  readonly socks5Url?: string | null;
+  readonly networkProxyId?: string | null;
   readonly targetCredentialId?: string;
 }
 
@@ -40,6 +41,7 @@ export interface CodexCredentialUpdateDraft {
   readonly name: string;
   readonly ownership: CodexCredentialOwnership | { readonly ownerType: 'PERSONAL' };
   readonly socks5Url?: string | null;
+  readonly networkProxyId?: string | null;
 }
 
 export interface CodexImportDraft {
@@ -439,7 +441,11 @@ function loginBody(input: CodexLoginDraft): CodexLoginDraft {
     ...(input.type === undefined ? {} : { type: input.type }),
     ...(input.type === undefined || input.nodeId === undefined ? {} : { nodeId: input.nodeId }),
     ownership: input.ownership,
-    ...(input.socks5Url === undefined ? {} : { socks5Url: input.socks5Url }),
+    // A fresh login defaults to direct. A relogin must distinguish omission from clearing.
+    ...(input.networkProxyId != null || input.targetCredentialId
+      ? { networkProxyId: input.networkProxyId }
+      : {}),
+    ...(input.socks5Url != null || input.targetCredentialId ? { socks5Url: input.socks5Url } : {}),
     ...(input.targetCredentialId === undefined
       ? {}
       : { targetCredentialId: input.targetCredentialId })
@@ -450,6 +456,7 @@ function credentialUpdateBody(input: CodexCredentialUpdateDraft): CodexCredentia
   return {
     name: input.name.trim(),
     ownership: input.ownership,
+    ...(input.networkProxyId === undefined ? {} : { networkProxyId: input.networkProxyId }),
     ...(input.socks5Url === undefined
       ? {}
       : { socks5Url: input.socks5Url === null ? null : input.socks5Url.trim() })

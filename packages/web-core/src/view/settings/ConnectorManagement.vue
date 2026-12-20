@@ -28,6 +28,11 @@ import { connectorUploadLimits, modelSocks5UrlSchema } from '@myagentroam/protoc
 import { createConnectorManagementService } from '../../service/connector-management-service.js';
 import { createCodexCredentialManagementService } from '../../service/codex-credential-management-service.js';
 import type { CodexCredentialSummary } from '@myagentroam/protocol';
+import {
+  networkProxySelectionFrom,
+  type NetworkProxySelection
+} from '../../model/network-proxy-selection.js';
+import type { NetworkProxyReference } from '@myagentroam/protocol';
 import ConnectorConfigEditor from './ConnectorConfigEditor.vue';
 import { translate, localizedDocsPath, i18n } from '../../service/locale-preference-service';
 import { showMessage } from '../../service/message-feedback-service';
@@ -79,6 +84,22 @@ let sequence = 0;
 const openingId = ref<string>();
 // Keep sensitive baselines local to the current editor, never on a row or details object.
 let savedProxies: Record<string, string> = {};
+let savedReferences: Record<string, NetworkProxyReference> = {};
+const selections = ref<Record<string, NetworkProxySelection>>({});
+const proxyOwnership = computed(() => {
+  try {
+    return editing.value?.ownership ?? props.ownership?.();
+  } catch {
+    return null;
+  }
+});
+function changeProxy(key: string, selection: NetworkProxySelection) {
+  selections.value[key] = selection;
+  draft.config[key] = selection.kind === 'INLINE' ? selection.socks5Url : null;
+  if (selection.kind === 'RESOURCE' && selection.reference.id)
+    form.value?.clearValidate('config.' + key);
+}
+
 function cancelOpening() {
   if (!openingId.value) return;
   sequence++;
@@ -195,6 +216,11 @@ const rules = computed<FormRules>(() => {
     result[`config.${key}`] = [
       {
         validator: (_rule, value, callback) => {
+          const selection = selections.value[key];
+          if (field.format === 'socks5-url' && selection?.kind === 'RESOURCE')
+            return selection.reference.id
+              ? callback()
+              : callback(new Error(translate('networkProxyManagement.pick')));
           const current = typeof value === 'string' ? value : '';
           const required = requiredFields.value.has(key);
           const keepConfigured =
@@ -262,6 +288,8 @@ function clearDraft(): void {
   updatingId.value = undefined;
   draft.kind = '';
   savedProxies = {};
+  savedReferences = {};
+  selections.value = {};
   draft.file = undefined;
   credentials.value = [];
   selectedTemplate.value = undefined;
@@ -300,15 +328,23 @@ watch(
     for (const [key, field] of activeFields.value) {
       if (field.writeOnly || field.format === 'codex-credential') {
         delete draft.config[key];
+        delete selections.value[key];
         form.value?.clearValidate(`config.${key}`);
       }
     }
   }
 );
 function restoreProxies() {
+  selections.value = {};
   for (const [key, field] of activeFields.value) {
-    if (field.format === 'socks5-url' && configuredFields.value[key] && savedProxies[key])
-      draft.config[key] = savedProxies[key];
+    if (field.format === 'socks5-url' && configuredFields.value[key])
+      changeProxy(
+        key,
+        networkProxySelectionFrom({
+          socks5Url: savedProxies[key],
+          networkProxy: savedReferences[key]
+        })
+      );
   }
 }
 function changeBranch() {
@@ -340,12 +376,13 @@ async function open(template: ConnectorTemplate, instance?: ConnectorInstance): 
           latest.revision !== instance.revision ||
           templateFor(latest)?.version !== template.version ||
           result.revision !== instance.revision ||
-          proxies.some((key) => !result.proxies[key])
+          proxies.some((key) => !result.proxies[key] && !result.networkProxies?.[key])
         ) {
           showMessage(translate('marAgentModels.connectorRefreshRequired'), 'warning');
           return;
         }
         savedProxies = result.proxies;
+        savedReferences = result.networkProxies ?? {};
       } catch (error) {
         if (current === sequence) showMessage(errorMessage(error), 'error', error);
         return;
@@ -429,9 +466,16 @@ async function save(): Promise<void> {
     }
     if (!template) return;
     const config: Record<string, string | boolean | null> = {};
+    const networkProxyIds: Record<string, string> = {};
     for (const [key, field] of activeFields.value) {
       if (field.const !== undefined) config[key] = field.const;
       else if (field.format === 'socks5-url') {
+        const selected = selections.value[key];
+        if (selected?.kind === 'RESOURCE') {
+          if (!configuredFields.value[key] || selected.reference.id !== savedReferences[key]?.id)
+            networkProxyIds[key] = selected.reference.id;
+          continue;
+        }
         const entered = draft.config[key];
         const proxy = typeof entered === 'string' ? entered.trim() : '';
         if (proxy !== (configuredFields.value[key] ? savedProxies[key] : ''))
@@ -449,6 +493,7 @@ async function save(): Promise<void> {
         enabled: draft.enabled,
         defaultEnabled: draft.defaultEnabled,
         config,
+        ...(Object.keys(networkProxyIds).length ? { networkProxyIds } : {}),
         ...(ownership === undefined ? {} : { ownership })
       };
       await service.create(input);
@@ -459,7 +504,8 @@ async function save(): Promise<void> {
         configVersion: template.configVersion,
         enabled: draft.enabled,
         defaultEnabled: draft.defaultEnabled,
-        config
+        config,
+        ...(Object.keys(networkProxyIds).length ? { networkProxyIds } : {})
       });
     }
     if (active()) {
@@ -818,6 +864,10 @@ onBeforeUnmount(() => {
         <ConnectorConfigEditor
           v-if="configSchema"
           v-model="draft.config"
+          :request="request"
+          :ownership="proxyOwnership"
+          :selections="selections"
+          @proxy="changeProxy"
           :schema="configSchema"
           :custom="!!selectedTemplate?.custom"
           :configured="configuredFields"

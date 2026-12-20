@@ -17,6 +17,7 @@ describe('Common management catalog', () => {
   });
   it('owns the complete personal catalog in stable navigation order', () => {
     const pages = createCommonManagementPages();
+    expect(new Set(pages.map((page) => page.icon)).size).toBe(pages.length);
     expect(
       createManagementComposition(pages)
         .items(admin)
@@ -28,6 +29,7 @@ describe('Common management catalog', () => {
       'skill-sources',
       'mcp-sources',
       'secrets',
+      'network-proxies',
       'mar-agent-models',
       'conversation-templates',
       'configuration',

@@ -415,6 +415,16 @@
       "types": "./dist/connector-package-status.d.ts",
       "import": "./dist/connector-package-status.js"
     },
+    "./network-proxy-routes": {
+      "development": "./src/network-proxy-routes.ts",
+      "types": "./dist/network-proxy-routes.d.ts",
+      "import": "./dist/network-proxy-routes.js"
+    },
+    "./network-proxy-service": {
+      "development": "./src/network-proxy-service.ts",
+      "types": "./dist/network-proxy-service.d.ts",
+      "import": "./dist/network-proxy-service.js"
+    },
     "./connector-routes": {
       "development": "./src/connector-routes.ts",
       "types": "./dist/connector-routes.d.ts",

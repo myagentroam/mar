@@ -2,6 +2,17 @@ import type { FastifyReply } from 'fastify';
 import { safePublicError, sendError, errorResponseOptions } from './http-errors.js';
 
 export function domainErrorStatus(code: string): number {
+  if (code === 'NETWORK_PROXY_NOT_FOUND') return 404;
+  if (code === 'NETWORK_PROXY_ACCESS_DENIED') return 403;
+  if (code === 'NETWORK_PROXY_DELETED') return 410;
+  if (code === 'NETWORK_PROXY_RESOLUTION_FAILED') return 503;
+  if (
+    code === 'NETWORK_PROXY_DISABLED' ||
+    code === 'NETWORK_PROXY_REFERENCE_CHANGED' ||
+    code === 'NETWORK_PROXY_CONFLICT' ||
+    code === 'NETWORK_PROXY_NAME_EXISTS'
+  )
+    return 409;
   if (code === 'USER_API_KEY_NOT_FOUND') return 404;
   if (code === 'CONNECTOR_UPLOAD_INCOMPATIBLE') return 409;
   if (code === 'IMAGE_PREVIEW_TOO_LARGE') return 413;

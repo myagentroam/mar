@@ -100,14 +100,17 @@ export class AuthorizationService implements AuthorizationProvider {
     );
   }
 
-  async managedOrganizationIds(actorUserId: number): Promise<readonly number[]> {
+  async managedOrganizationIds(
+    actorUserId: number,
+    connection?: AuthorizationConnection
+  ): Promise<readonly number[]> {
     if (await this.personalEdition(actorUserId)) return [];
-    const actor = await this.actorContext(actorUserId);
+    const actor = await this.actorContext(actorUserId, connection);
     if (actor === undefined) return [];
     const scopes = this.matrix.grants.get(actor.role)?.get('ORG_MANAGE');
     if (scopes === undefined) return [];
     if (!scopes.has('ORG_SUBTREE')) return [];
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+    const [rows] = await (connection ?? this.database.raw).execute<RowDataPacket[]>(
       `WITH RECURSIVE subtree AS (
         SELECT id FROM organizations WHERE id=?
         UNION ALL SELECT child.id FROM organizations child

@@ -76,6 +76,7 @@ export function registerResourceGrantRoutes(input: {
       nodeId?: string;
       workspaceId?: string;
       modelId?: string;
+      networkProxyId?: string;
       connectorId?: string;
       templateId?: string;
     };
@@ -103,6 +104,7 @@ export function registerResourceGrantRoutes(input: {
       nodeId?: unknown;
       workspaceId?: unknown;
       modelId?: unknown;
+      networkProxyId?: unknown;
       connectorId?: unknown;
       templateId?: unknown;
       targetType?: unknown;
@@ -163,67 +165,46 @@ function resourceQuery(input: {
   readonly nodeId?: unknown;
   readonly workspaceId?: unknown;
   readonly modelId?: unknown;
+  readonly networkProxyId?: unknown;
   readonly connectorId?: unknown;
   readonly templateId?: unknown;
 }):
   | {
-      readonly resourceType: 'NODE' | 'WORKSPACE' | 'MODEL' | 'CONNECTOR' | 'TEMPLATE';
+      readonly resourceType:
+        'NODE' | 'WORKSPACE' | 'MODEL' | 'CONNECTOR' | 'NETWORK_PROXY' | 'TEMPLATE';
       readonly resourceId: string;
       readonly workspaceId: string | null;
     }
   | undefined {
+  const { resourceType } = input;
+  const ids = {
+    MODEL: input.modelId,
+    TEMPLATE: input.templateId,
+    CONNECTOR: input.connectorId,
+    NETWORK_PROXY: input.networkProxyId
+  };
   if (
-    input.resourceType === 'TEMPLATE' &&
-    typeof input.templateId === 'string' &&
-    input.templateId.length > 0 &&
-    input.nodeId === undefined &&
-    input.workspaceId === undefined &&
-    input.modelId === undefined &&
-    input.connectorId === undefined
+    resourceType === 'MODEL' ||
+    resourceType === 'TEMPLATE' ||
+    resourceType === 'CONNECTOR' ||
+    resourceType === 'NETWORK_PROXY'
   ) {
-    return {
-      resourceType: input.resourceType,
-      resourceId: input.templateId,
-      workspaceId: null
-    };
-  }
-  if (
-    input.resourceType === 'MODEL' &&
-    typeof input.modelId === 'string' &&
-    input.modelId.length > 0 &&
-    input.nodeId === undefined &&
-    input.workspaceId === undefined &&
-    input.templateId === undefined &&
-    input.connectorId === undefined
-  ) {
-    return {
-      resourceType: input.resourceType,
-      resourceId: input.modelId,
-      workspaceId: null
-    };
-  }
-  if (
-    input.resourceType === 'CONNECTOR' &&
-    typeof input.connectorId === 'string' &&
-    input.connectorId.length > 0 &&
-    input.nodeId === undefined &&
-    input.workspaceId === undefined &&
-    input.modelId === undefined &&
-    input.templateId === undefined
-  ) {
-    return {
-      resourceType: input.resourceType,
-      resourceId: input.connectorId,
-      workspaceId: null
-    };
+    const resourceId = ids[resourceType];
+    if (
+      typeof resourceId !== 'string' ||
+      !resourceId ||
+      input.nodeId !== undefined ||
+      input.workspaceId !== undefined ||
+      Object.values(ids).filter((id) => id !== undefined).length !== 1
+    )
+      return undefined;
+    return { resourceType, resourceId, workspaceId: null };
   }
   if (
     (input.resourceType !== 'NODE' && input.resourceType !== 'WORKSPACE') ||
     typeof input.nodeId !== 'string' ||
     input.nodeId.length === 0 ||
-    input.modelId !== undefined ||
-    input.connectorId !== undefined ||
-    input.templateId !== undefined ||
+    Object.values(ids).some((id) => id !== undefined) ||
     (input.resourceType === 'WORKSPACE' &&
       (typeof input.workspaceId !== 'string' || input.workspaceId.length === 0))
   ) {

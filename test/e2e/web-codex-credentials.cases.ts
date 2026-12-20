@@ -211,8 +211,11 @@ async function startGrokLogin(page: Page, name: string): Promise<ReturnType<Page
   await dialog.getByRole('combobox', { name: '凭据类型', exact: true }).click({ force: true });
   await page.getByRole('option', { name: 'X订阅', exact: true }).click();
   await dialog.getByRole('textbox').first().fill(name);
+  await dialog.getByRole('combobox', { name: '代理选择' }).click();
+  await page.getByRole('option', { name: '自定义 SOCKS5 地址' }).click();
   await dialog
     .getByLabel('SOCKS5 代理', { exact: true })
+    .and(page.locator('input'))
     .fill('socks5://grok-user:grok-password@proxy.example.test:1080');
   await expect(dialog.getByText('实验性功能。', { exact: false })).toBeVisible();
   await dialog.getByRole('button', { name: '开始设备登录', exact: true }).click();
@@ -486,7 +489,9 @@ test('Codex credentials appear only after device login and support refresh, test
 
   await row.getByRole('button', { name: '编辑', exact: true }).click();
   const editCredential = page.getByRole('dialog', { name: '编辑 OAuth 凭据' });
-  const proxyInput = editCredential.getByLabel('SOCKS5 代理', { exact: true });
+  const proxyInput = editCredential
+    .getByLabel('SOCKS5 代理', { exact: true })
+    .and(page.locator('input'));
   const saveCredential = editCredential.getByRole('button', { name: '保存', exact: true });
   await expect(proxyInput).toHaveValue(
     'socks5://proxy-user:proxy-password@proxy.example.test:1080'
@@ -669,6 +674,7 @@ test('Codex credentials appear only after device login and support refresh, test
     {
       name: 'Team Codex',
       ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+      networkProxyId: null,
       socks5Url: 'socks5://next-user:next-password@proxy.example.test:2080'
     }
   ]);
@@ -2076,4 +2082,62 @@ test('Enterprise model grants and organization credential ownership reuse shared
     { name: 'Organization Codex', ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 7 } }
   ]);
   expect(pageErrors).toEqual([]);
+});
+
+test('organization proxy administration opens scoped access without disclosing the saved URL', async ({
+  page
+}, testInfo) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await mockManagementShell(page, {
+    userId: 1,
+    username: 'admin',
+    isAdmin: true,
+    edition: 'ENTERPRISE',
+    licenseState: 'ENTERPRISE_VALID',
+    role: 'ADMIN',
+    organizationId: 1,
+    managementWritable: true
+  });
+  const org = { id: 1, name: '研发中心', parentOrganizationId: null, enabled: true };
+  await page.route('**/api/enterprise/users', (route) => json(route, { users: [] }));
+  await page.route('**/api/organizations', (route) => json(route, { organizations: [org] }));
+  await page.route('**/api/network-proxies', (route) =>
+    json(route, {
+      items: ['研发出口 · 东京', '模型服务 · 新加坡', '多媒体 · 法兰克福'].map((name, i) => ({
+        name,
+        id: 'p' + i,
+        enabled: i !== 2,
+        ownership:
+          i === 1
+            ? { ownerType: 'PERSONAL', ownerUserId: 1 }
+            : { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 },
+        revision: 1,
+        createdAt: 1797762800000,
+        updatedAt: 1797762800000 - i * 3600000
+      }))
+    })
+  );
+  await page.route('**/api/resource-grants**', (route) => {
+    expect(new URL(route.request().url()).searchParams.get('networkProxyId')).toBe('p0');
+    return json(route, {
+      grants: [{ id: 'g1', targetType: 'ORGANIZATION', targetOrganizationId: 1 }]
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 820 });
+  await page.goto('/console?view=management&management=network-proxies');
+  await page.getByRole('button', { name: '进入控制台', exact: true }).click();
+  const row = page.locator('.mar-ui-table__row').filter({ hasText: '研发出口' });
+  await expect(row).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('console.png'), animations: 'disabled' });
+  await row.getByRole('button', { name: '编辑', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('input[type=password]')).toHaveValue('');
+  await page.screenshot({ path: testInfo.outputPath('edit.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await row.getByRole('button', { name: '授权', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('研发出口 · 东京', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/研发中心/).first()).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('grant.png'), animations: 'disabled' });
 });

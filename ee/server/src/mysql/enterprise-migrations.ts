@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import proxySchema from './network-proxies-v11.json' with { type: 'json' };
 import {
   CORE_MYSQL_SCHEMA,
   validateCoreMysqlBaseline,
@@ -18,7 +20,10 @@ import schema from './enterprise-schema-v10.json' with { type: 'json' };
 import organizationReferences from './core-organization-references.json' with { type: 'json' };
 import releasedHistory from './released-history-v10.json' with { type: 'json' };
 export const ENTERPRISE_MYSQL_SCHEMA_V10: MysqlSchema = schema;
-export const ENTERPRISE_MYSQL_SCHEMA = ENTERPRISE_MYSQL_SCHEMA_V10;
+export const ENTERPRISE_MYSQL_SCHEMA: MysqlSchema = {
+  ...ENTERPRISE_MYSQL_SCHEMA_V10,
+  ...proxySchema
+};
 export const ENTERPRISE_MYSQL_BASELINE_VERSION = 10;
 const enterpriseInstallation = createMysqlBaselineMigration(
   'enterprise_schema_v10',
@@ -43,6 +48,29 @@ export const ENTERPRISE_MYSQL_MIGRATIONS = [
       }
     },
     releasedHistory
+  },
+  {
+    name: 'network_proxies',
+    version: 11,
+    minimumCoreVersion: 64,
+    checksum: createHash('sha256').update(JSON.stringify(proxySchema)).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      // Each MySQL DDL statement commits independently. ALTER is atomic and retryable.
+      await connection.query(
+        proxySchema.network_proxies.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS ')
+      );
+      const [columns] = await connection.query(
+        "SHOW COLUMNS FROM resource_grants LIKE 'network_proxy_id'"
+      );
+      if (Array.isArray(columns) && columns.length === 0) {
+        const constraint = proxySchema.resource_grants.split('  CONSTRAINT ')[1]!.split('\n')[0];
+        await connection.query(`ALTER TABLE resource_grants DROP CHECK resource_grants_exact_resource,
+          MODIFY resource_type enum('NODE','WORKSPACE','MODEL','CONNECTOR','TEMPLATE','NETWORK_PROXY') NOT NULL,
+          ADD network_proxy_id varchar(128) DEFAULT NULL AFTER connector_id,
+          ADD KEY resource_grants_proxy_idx (network_proxy_id), ADD CONSTRAINT ${constraint}`);
+      }
+      await validateMysqlSchema(connection, proxySchema);
+    }
   }
 ] as const;
 
@@ -53,7 +81,10 @@ export async function validateEnterpriseMysqlBaseline(
 ): Promise<void> {
   await validateCoreMysqlBaseline(connection);
   if (enterpriseVersion !== undefined)
-    await validateMysqlSchema(connection, ENTERPRISE_MYSQL_SCHEMA_V10);
+    await validateMysqlSchema(
+      connection,
+      enterpriseVersion === 10 ? ENTERPRISE_MYSQL_SCHEMA_V10 : ENTERPRISE_MYSQL_SCHEMA
+    );
 }
 
 export async function validateEnterpriseMysqlDatabase(
@@ -64,6 +95,9 @@ export async function validateEnterpriseMysqlDatabase(
   await validateMysqlReferences(connection, [
     ['audit_conversation_payloads', 'audit_event_id', 'audit_events', 'id'],
     ['organizations', 'parent_organization_id', 'organizations', 'id'],
+    ['network_proxies', 'owner_user_id', 'users', 'id'],
+    ['network_proxies', 'owner_organization_id', 'organizations', 'id'],
+    ['resource_grants', 'network_proxy_id', 'network_proxies', 'id'],
     ['resource_grants', 'connector_id', 'mar_agent_image_models', 'id'],
     ['resource_grants', 'model_id', 'mar_agent_models', 'id'],
     ['resource_grants', 'node_id', 'nodes', 'id'],

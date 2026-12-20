@@ -1,3 +1,4 @@
+import type { NetworkProxyResolver } from '@myagentroam/server-core/network-proxy-service';
 import { ConnectorUploadService } from '@myagentroam/server-core/connector-upload-service';
 import { connectorPackageStatus } from '@myagentroam/server-core/connector-package-status';
 import { MarAgentModelService } from '../service/mar-agent-model-service.js';
@@ -18,6 +19,7 @@ import type { NodeControl } from '../node-control.js';
 export function composeServerModels(input: {
   readonly onConnectorBudgetExceeded: (packageId: string, version: string) => void;
   readonly database: MysqlServerDatabase;
+  readonly networkProxies: NetworkProxyResolver;
   readonly credentials: CodexCredentialService;
   readonly resources: ResourceAccessService;
   readonly community: () => Promise<boolean>;
@@ -34,11 +36,13 @@ export function composeServerModels(input: {
     undefined,
     resources,
     credentials,
-    input.personalHostingAdmission
+    input.personalHostingAdmission,
+    input.networkProxies
   );
   const access = connectorAccess(database, resources, credentials, input.community);
   const uploads = new ConnectorUploadService(database.raw, access, now);
   const connectors = new ConnectorConfigurationService(database, {
+    networkProxies: input.networkProxies,
     catalog: connectorCatalog.manifests,
     packageStatus: (nodeId, id, descriptor) =>
       descriptor
@@ -50,7 +54,8 @@ export function composeServerModels(input: {
   });
   const runtimeCredentials = new RuntimeCredentialService({
     connectors,
-    resolveCredential: (credentialId, reason) => credentials.resolve(credentialId, reason),
+    resolveCredential: (credentialId, reason, userId) =>
+      credentials.resolve(credentialId, reason, userId),
     readModel: (modelId) => models.stored(modelId),
     canUseModel: (userId, modelId) => resources.canUseModel(userId, modelId),
     canUseCredential: (userId, credentialId) => credentials.assertUserInScope(userId, credentialId),

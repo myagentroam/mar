@@ -163,9 +163,11 @@ describe('Model management component behavior', () => {
             string,
             { validator: (rule: object, value: string, done: (error?: Error) => void) => void }[]
           >
-        ).socks5Url![0]!;
+        ).proxySelection![0]!;
         const validate = vi.fn();
+        await trigger(input, 'onUpdate:modelValue', 'http://proxy.invalid:1080');
         rule.validator({}, 'http://proxy.invalid:1080', validate);
+        await trigger(input, 'onUpdate:modelValue', proxy);
         expect(validate).toHaveBeenCalledWith(expect.any(Error));
         await trigger(button(view, labels.save), 'onClick');
         expect(
@@ -212,7 +214,7 @@ describe('Model management component behavior', () => {
       await trigger(button(view, messages.add), 'onClick');
       pending.resolve({ details: { socks5Url: 'socks5://private:password@proxy.invalid:1080' } });
       await opening;
-      expect(control(view, messages.codexProxy, 'MarInput').props['modelValue']).toBe('');
+      expect(control(view, messages.codexProxy, 'MarInput')).toBeUndefined();
     } finally {
       view.unmount();
     }
@@ -251,7 +253,7 @@ describe('Model management component behavior', () => {
           expect(view.findAll('MarDialog')).toHaveLength(0);
         }
         await trigger(button(view, messages.add), 'onClick');
-        expect(control(view, messages.codexProxy, 'MarInput').props['modelValue']).toBe('');
+        expect(control(view, messages.codexProxy, 'MarInput')).toBeUndefined();
       } finally {
         view.unmount();
       }
@@ -873,6 +875,11 @@ describe('Model management component behavior', () => {
         'XAI_OAUTH'
       );
       expect(control(view, messages.chatgptLocalNode, 'MarSelect')).toBeUndefined();
+      await trigger(
+        control(view, messages.codexProxy, 'MarSelect'),
+        'onUpdate:modelValue',
+        'INLINE'
+      );
       const proxy = control(view, messages.codexProxy, 'MarInput');
       expect(proxy.props['type']).toBe('password');
       expect(proxy.props['showPassword']).toBeFalsy();

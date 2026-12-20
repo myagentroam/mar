@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   CHATGPT_ISSUER,
   codexCredentialOwnershipSchema,
+  networkProxyIdSchema,
   type CodexCredentialOwnership
 } from '@myagentroam/protocol';
 
@@ -43,6 +44,7 @@ const credentialRecordObjectSchema = z
     lastRefreshAt: z.number().int().nonnegative().nullable(),
     lastCheckedAt: z.number().int().nonnegative().nullable(),
     proxy: z.string().url().max(2048).nullable(),
+    networkProxyId: networkProxyIdSchema.optional(),
     revision: z.number().int().positive(),
     createdAt: z.number().int().nonnegative(),
     updatedAt: z.number().int().nonnegative()
@@ -51,7 +53,7 @@ const credentialRecordObjectSchema = z
 function validateRecord(
   credential: Pick<
     z.infer<typeof credentialRecordObjectSchema>,
-    'type' | 'chatgpt' | 'xai' | 'refreshToken' | 'proxy'
+    'type' | 'chatgpt' | 'xai' | 'refreshToken' | 'proxy' | 'networkProxyId'
   >,
   context: z.RefinementCtx
 ): void {
@@ -63,6 +65,12 @@ function validateRecord(
     context.addIssue({ code: 'custom', message: 'invalid credential type metadata' });
   if (credential.proxy !== null && !isValidSocks5Url(credential.proxy))
     context.addIssue({ code: 'custom', path: ['proxy'], message: 'SOCKS5 proxy is required' });
+  if (credential.networkProxyId !== undefined && credential.proxy !== null)
+    context.addIssue({
+      code: 'custom',
+      path: ['networkProxyId'],
+      message: 'a credential cannot use both inline and referenced proxies'
+    });
 }
 
 export const credentialRecordSchema = credentialRecordObjectSchema.superRefine(validateRecord);

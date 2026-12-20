@@ -41,6 +41,7 @@ export function auditsPersonalServerEvent(eventType: string): boolean {
 const resourceTables: Readonly<Record<string, readonly [string, string, string, string]>> = {
   NODE: ['nodes', 'id', 'display_name', 'owner_type'],
   WORKSPACE: ['workspaces', 'workspace_id', 'display_name', 'owner_type'],
+  NETWORK_PROXY: ['network_proxies', 'id', 'name', 'owner_type'],
   MODEL: ['mar_agent_models', 'id', 'name', 'owner_type'],
   CONNECTOR: ['mar_agent_image_models', 'id', 'name', 'owner_type'],
   // Historical events retain their original resource type and remain readable.

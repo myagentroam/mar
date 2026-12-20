@@ -7,6 +7,7 @@ export const integrationTestFiles = [
   'mar-agent-tool-change-flow.spec.ts',
   'mar-agent-warm-recovery/mar-agent-warm-recovery.spec.ts',
   'model-settings-crud.spec.ts',
+  'network-proxy-resources.spec.ts',
   'node-control.spec.ts',
   'server-auth.spec.ts',
   'server-skill-cleanup-shutdown.spec.ts',

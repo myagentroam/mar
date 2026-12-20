@@ -16,10 +16,12 @@ import type { ModelUsageStore } from '../model-usage-store.js';
 export interface MemoryModelAccess {
   canUseModel(userId: number, modelId: string): Promise<boolean>;
   readModel(id: string): Promise<MarAgentStoredModelConfiguration>;
+  resolveNetworkProxy?(userId: number, id: string): Promise<string>;
   authorizeCredential(userId: number, id: string): Promise<void>;
   resolveCredential(
     id: string,
-    reason: 'RUNTIME' | 'UNAUTHORIZED'
+    reason: 'RUNTIME' | 'UNAUTHORIZED',
+    userId: number
   ): Promise<ResolvedRuntimeCredential>;
   usage: Pick<ModelUsageStore, 'recordMemory'>;
 }
@@ -39,7 +41,13 @@ export class MemoryModel {
       throw new MemoryError('MEMORY_MODEL_FORBIDDEN');
     const config = await this.access.readModel(modelId);
     if (!config.enabled) throw new MemoryError('MEMORY_MODEL_UNAVAILABLE');
-    const { credential, socks5Url } = config;
+    const { credential, networkProxyId } = config;
+    const socks5Url =
+      networkProxyId === undefined
+        ? config.socks5Url
+        : await this.access.resolveNetworkProxy?.(userId, networkProxyId);
+    if (networkProxyId !== undefined && !socks5Url)
+      throw new MemoryError('MEMORY_MODEL_UNAVAILABLE');
     if (credential.type === 'CREDENTIAL_REF')
       await this.access.authorizeCredential(userId, credential.credentialId);
     const model: AgentModelConfiguration = {
@@ -73,7 +81,8 @@ export class MemoryModel {
               acquire: async (reason) => {
                 const value = await this.access.resolveCredential(
                   credential.credentialId,
-                  reason === 'UNAUTHORIZED' ? 'UNAUTHORIZED' : 'RUNTIME'
+                  reason === 'UNAUTHORIZED' ? 'UNAUTHORIZED' : 'RUNTIME',
+                  userId
                 );
                 return {
                   revision: value.revision,

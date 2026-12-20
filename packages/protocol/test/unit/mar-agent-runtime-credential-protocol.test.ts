@@ -12,6 +12,7 @@ import {
   marAgentModelTransportTestInputSchema,
   marAgentCompactConfigurationSchema,
   marAgentModelTransportTestResultSchema,
+  marAgentModelConnectionDetailsSchema,
   marAgentModelSummarySchema,
   marAgentNodeModelSummarySchema,
   modelSocks5UrlSchema,
@@ -227,6 +228,45 @@ describe('Static model SOCKS5 configuration', () => {
       marAgentRuntimeModelConfigurationSchema.safeParse({
         ...value,
         credential: { type: 'RUNTIME_TICKET', credentialId: 'credential', ticket }
+      }).success
+    ).toBe(false);
+  });
+
+  it('keeps network proxy references in stored model settings and only projects resolved URLs at runtime', () => {
+    const referenced = {
+      ...baseModel,
+      credential: { type: 'INLINE_API_KEY', value: 'key' },
+      networkProxyId: ' proxy-1 '
+    };
+    expect(marAgentStoredModelConfigurationSchema.parse(referenced).networkProxyId).toBe('proxy-1');
+    expect(marAgentRuntimeModelConfigurationSchema.parse(referenced)).not.toHaveProperty(
+      'networkProxyId'
+    );
+    expect(
+      marAgentStoredModelConfigurationSchema.safeParse({
+        ...referenced,
+        socks5Url: 'socks5://proxy.invalid'
+      }).success
+    ).toBe(false);
+    expect(
+      marAgentStoredModelConfigurationSchema.safeParse({
+        ...referenced,
+        networkProxyId: '   ',
+        credential: { type: 'CREDENTIAL_REF', credentialId: 'credential' }
+      }).success
+    ).toBe(false);
+  });
+
+  it('projects network proxy state without exposing its URL', () => {
+    const details = {
+      socks5Url: null,
+      networkProxy: { id: 'proxy-1', name: 'Shared', status: 'DISABLED' }
+    } as const;
+    expect(marAgentModelConnectionDetailsSchema.parse(details)).toEqual(details);
+    expect(
+      marAgentModelConnectionDetailsSchema.safeParse({
+        socks5Url: 'socks5://proxy.invalid',
+        networkProxy: details.networkProxy
       }).success
     ).toBe(false);
   });

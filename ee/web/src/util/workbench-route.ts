@@ -15,6 +15,7 @@ const MANAGEMENT_SECTIONS: readonly ManagementSection[] = [
   'mcp-sources',
   'secrets',
   'oauth',
+  'network-proxies',
   'mar-agent-models',
   'conversation-templates',
   'audit',

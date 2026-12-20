@@ -158,7 +158,10 @@ export class XaiOAuthProvider {
     return { subject: identity.sub, accountId: info.userId, scopes: scopes(tokens.scope) };
   }
 
-  async refresh(credential: CredentialRecord): Promise<XaiTokens> {
+  async refresh(
+    credential: CredentialRecord,
+    proxy: string | undefined = credential.proxy ?? undefined
+  ): Promise<XaiTokens> {
     const response = await this.form(
       '/oauth2/token',
       {
@@ -166,7 +169,7 @@ export class XaiOAuthProvider {
         grant_type: 'refresh_token',
         refresh_token: credential.refreshToken
       },
-      credential.proxy ?? undefined
+      proxy
     );
     if (!response.ok) {
       if (response.status === 401) throw new Error('CODEX_CREDENTIAL_REAUTH_REQUIRED');
@@ -190,7 +193,10 @@ export class XaiOAuthProvider {
     });
   }
 
-  revoke(credential: CredentialRecord): Promise<Response> {
+  revoke(
+    credential: CredentialRecord,
+    proxy: string | undefined = credential.proxy ?? undefined
+  ): Promise<Response> {
     return this.form(
       '/oauth2/revoke',
       {
@@ -198,29 +204,34 @@ export class XaiOAuthProvider {
         token: credential.refreshToken,
         token_type_hint: 'refresh_token'
       },
-      credential.proxy ?? undefined
+      proxy
     );
   }
 
-  catalogResponse(credential: CredentialRecord): Promise<Response> {
-    return this.get('/models', credential);
+  catalogResponse(
+    credential: CredentialRecord,
+    proxy: string | undefined = credential.proxy ?? undefined
+  ): Promise<Response> {
+    return this.get('/models', credential, proxy);
   }
 
-  usageResponse(credential: CredentialRecord): Promise<Response> {
-    return this.get('/billing?format=credits', credential);
+  usageResponse(
+    credential: CredentialRecord,
+    proxy: string | undefined = credential.proxy ?? undefined
+  ): Promise<Response> {
+    return this.get('/billing?format=credits', credential, proxy);
   }
 
-  private get(path: string, credential: CredentialRecord): Promise<Response> {
-    return this.request(
-      `${XAI_SUBSCRIPTION_PROXY_BASE_URL}${path}`,
-      'GET',
-      credential.proxy ?? undefined,
-      {
-        ...this.headers(credential.accountId),
-        authorization: `Bearer ${credential.accessToken}`,
-        accept: 'application/json'
-      }
-    );
+  private get(
+    path: string,
+    credential: CredentialRecord,
+    proxy: string | undefined
+  ): Promise<Response> {
+    return this.request(`${XAI_SUBSCRIPTION_PROXY_BASE_URL}${path}`, 'GET', proxy, {
+      ...this.headers(credential.accountId),
+      authorization: `Bearer ${credential.accessToken}`,
+      accept: 'application/json'
+    });
   }
 
   private form(path: string, fields: Record<string, string>, proxy?: string): Promise<Response> {

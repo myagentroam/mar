@@ -209,11 +209,11 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         })
         .toBe(true);
       const proxyLabel = locale === 'zh-CN' ? 'SOCKS5 代理' : 'SOCKS5 proxy';
-      const input = dialog.getByLabel(proxyLabel, { exact: true });
+      const input = dialog.getByLabel(proxyLabel, { exact: true }).and(page.locator('input'));
       await expect(input).toHaveValue(proxy);
       await expect(input).toHaveAttribute('type', 'password');
       const proxyField = dialog.locator('.mar-ui-form-item').filter({
-        has: page.getByLabel(proxyLabel, { exact: true })
+        has: page.getByLabel(proxyLabel, { exact: true }).and(page.locator('input'))
       });
       await input.focus();
       await expect(proxyField).toHaveCount(1);
@@ -243,7 +243,13 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       await expect(dialog).toBeHidden();
       expect(writes[1]?.socks5Url).toBeNull();
       await page.getByRole('button', { name: edit, exact: true }).click();
-      await expect(input).toBeEmpty();
+      await expect(input).toHaveCount(0);
+      await expect(
+        dialog
+          .locator('.network-proxy-field')
+          .getByText(locale === 'zh-CN' ? '直连' : 'Direct connection', { exact: true })
+          .filter({ visible: true })
+      ).toBeVisible();
       const bounds = await dialog.boundingBox();
       expect(bounds).not.toBeNull();
       expect(bounds!.width).toBeLessThanOrEqual(mobile ? 390 : 1280);
@@ -341,4 +347,224 @@ test('proxy transport tests require a compatible Node and use standard Select st
   await field.click({ position: { x: bounds.width - 18, y: bounds.height / 2 } });
   await expect(node).toHaveAttribute('aria-selected', 'true');
   await expect(node).toHaveCSS('outline-style', 'none');
+});
+
+test('network proxy management previews impact and requires confirmation', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 1220, height: 720 });
+  const rows = ['研发出口 · 东京', '模型服务 · 新加坡', '多媒体 · 法兰克福'].map((name, index) => ({
+    name,
+    id: 'proxy-' + index,
+    revision: 1,
+    enabled: index !== 2,
+    ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+    createdAt: 1797768800000,
+    updatedAt: 1797768800000 - index * 600000
+  }));
+  let deleted = false;
+  let attempts = 0;
+  await page.route('**/api/network-proxies**', async (route) => {
+    const request = route.request();
+    if (request.method() === 'DELETE') {
+      expect(request.postDataJSON()).toEqual({ revision: 1, referenceCount: 3 });
+      if (++attempts === 1)
+        return route.fulfill({ status: 503, json: { code: 'NETWORK_PROXY_RESOLUTION_FAILED' } });
+      deleted = true;
+      await route.fulfill({ status: 204 });
+      return;
+    }
+    if (request.url().endsWith('references'))
+      return route.fulfill({
+        json: {
+          referenceCount: 3,
+          items: [
+            { type: 'MODEL', name: '代码助手' },
+            { type: 'CREDENTIAL', name: '团队订阅' },
+            { type: 'CONNECTOR', name: '图片生成' }
+          ]
+        }
+      });
+    return route.fulfill({ json: { items: deleted ? rows.slice(1) : rows } });
+  });
+  await page.goto(`${fixture.url}model-proxy.html?locale=zh-CN&proxies`);
+  const shot = async (name: string) =>
+    page.screenshot({ path: testInfo.outputPath(name + '.png'), animations: 'disabled' });
+  await expect(page.getByText(rows[0]!.name)).toBeVisible();
+  const actions = page.locator('.mar-table-actions');
+  await expect(actions.getByRole('button')).toHaveText(['刷新', '新增代理']);
+  const filters = page.locator('.mar-filter-row');
+  const keyword = filters.getByRole('textbox');
+  const status = filters.getByRole('combobox');
+  await expect(filters).toBeVisible();
+  const [filterBox, refreshBox, createBox] = await Promise.all([
+    filters.boundingBox(),
+    actions.getByRole('button').first().boundingBox(),
+    actions.getByRole('button').last().boundingBox()
+  ]);
+  expect(refreshBox!.x).toBeCloseTo(filterBox!.x, 0);
+  expect(refreshBox!.y).toBeGreaterThan(filterBox!.y + filterBox!.height);
+  expect(createBox!.x - refreshBox!.x - refreshBox!.width).toBeCloseTo(8, 0);
+  await shot('list');
+  await keyword.fill('法兰克福');
+  await status.click();
+  await expect(page.getByRole('option')).toHaveCount(2);
+  await page.getByRole('option', { name: '已禁用' }).click();
+  await page.reload();
+  await expect(keyword).toHaveValue('法兰克福');
+  await keyword.fill('');
+  await expect(page.getByText(rows[2]!.name)).toBeVisible();
+  await expect(page.getByText(rows[0]!.name)).toBeHidden();
+  await filters.locator('.mar-ui-select').hover();
+  await filters.locator('.mar-ui-select').getByRole('button').click();
+  await expect(page.getByText(rows[0]!.name)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 780 });
+  await expect(actions.getByRole('button').last()).toBeInViewport();
+  await shot('proxy-mobile');
+  await page.setViewportSize({ width: 1220, height: 720 });
+  await page.getByText('新增代理', { exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('名称', { exact: true }).fill('团队共享出口');
+  await dialog.locator('input[type=password]').fill('socks5://demo.example.test:1080');
+  await shot('create');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('columnheader', { name: '引用配置' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /查看引用/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '详情', exact: true })).toHaveCount(0);
+  await page
+    .locator('.mar-ui-table__row')
+    .filter({ hasText: rows[0]!.name })
+    .getByText('已启用', { exact: true })
+    .click({ timeout: 4000 });
+  await expect(dialog).toHaveAccessibleName('网络代理详情');
+  await expect(dialog.getByText('proxy-0', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(rows[0]!.name, { exact: true })).toBeVisible();
+  await expect(dialog.locator('input')).toHaveCount(0);
+  await expect(dialog.getByText('代码助手')).toBeVisible();
+  await shot('details');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: rows[0]!.name, exact: true }).press('Enter');
+  await expect(dialog.getByText('代码助手')).toBeVisible();
+  await shot('references');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await page.getByText('删除', { exact: true }).first().click();
+  await expect(page.getByText(/影响 3 个/)).toBeVisible();
+  expect(deleted).toBe(false);
+  await expect(page.getByRole('dialog').locator('dt')).toHaveText(['模型', 'OAuth 凭据', '连接器']);
+  await expect(page.getByRole('dialog').locator('dd')).toHaveText(['1', '1', '1']);
+  await shot('confirm');
+  await page.getByRole('dialog').getByText('删除', { exact: true }).click();
+  await expect.poll(() => attempts).toBe(1);
+  await expect(dialog).toBeVisible();
+  await dialog.getByText('删除', { exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: rows[0]!.name, exact: true })).toHaveCount(0);
+  expect(deleted).toBe(true);
+});
+
+test('network proxy management filters the full list before paging and loads more on mobile', async ({
+  page
+}, testInfo) => {
+  const items = Array.from({ length: 23 }, (_, index) => ({
+    id: 'p' + index,
+    name: 'Endpoint ' + index,
+    enabled: true,
+    ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+    revision: 1,
+    createdAt: 1797768800000,
+    updatedAt: 1797768800000
+  }));
+  await page.route('**/api/network-proxies', (route) => route.fulfill({ json: { items } }));
+  await page.setViewportSize({ width: 1100, height: 710 });
+  await page.goto(`${fixture.url}model-proxy.html?locale=en-US&theme=dark&proxies`);
+  const last = page.getByText('Endpoint 22', { exact: true });
+  const first = page.getByText('Endpoint 0', { exact: true });
+  const search = page.getByRole('textbox', { name: 'Search by proxy name' });
+  await expect(first).toBeVisible();
+  await expect(last).toHaveCount(0);
+  await page.getByRole('button', { name: 'Page 2', exact: true }).click();
+  await expect(last).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('proxy-dark.png'), animations: 'disabled' });
+  await search.fill('Endpoint 0');
+  await expect(first).toBeVisible();
+  await expect(page.locator('.management-pagination')).toHaveCount(0);
+  await search.fill('');
+  await expect(first).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.locator('.management-mobile-status').scrollIntoViewIfNeeded();
+  await expect(last).toBeVisible();
+});
+
+test('model and OAuth share the proxy picker and retain a deleted reference until explicit repair', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 970 });
+  const options = ['研发出口 · 东京', '模型服务 · 新加坡'].map((name, i) => ({
+    id: 'p' + i,
+    name,
+    ownership: { ownerType: 'PERSONAL', ownerUserId: 1 }
+  }));
+  let deleted = false;
+  const saves: Record<string, unknown>[] = [];
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/options'))
+      return route.fulfill({ json: { items: deleted ? options.slice(1) : options } });
+    if (path.endsWith('/connection'))
+      return route.fulfill({
+        json: {
+          details: {
+            socks5Url: null,
+            networkProxy: deleted
+              ? { id: 'p0', status: 'DELETED' }
+              : { id: 'p0', name: options[0]!.name, status: 'AVAILABLE' }
+          }
+        }
+      });
+    if (route.request().method() === 'PUT') {
+      saves.push(route.request().postDataJSON());
+      return route.fulfill({ json: {} });
+    }
+    return route.fulfill({
+      json: path.endsWith('/models')
+        ? {
+            models: [{ ...inlineModel, name: '代码助手', modelId: 'gpt-5', proxyConfigured: true }]
+          }
+        : { credentials: [] }
+    });
+  });
+  await page.goto(`${fixture.url}model-proxy.html?locale=zh-CN`);
+  const shot = async (name: string) =>
+    page.screenshot({ path: testInfo.outputPath(name + '.png'), animations: 'disabled' });
+  const dialog = page.getByRole('dialog');
+  const edit = page.getByText('编辑', { exact: true });
+  await edit.click();
+  const field = dialog.locator('.network-proxy-field');
+  await field.getByRole('combobox').last().click();
+  await expect(page.getByRole('option', { name: /新加坡/ })).toBeVisible();
+  await shot('model');
+  await page.getByRole('option', { name: /新加坡/ }).click();
+  await dialog.getByText('保存', { exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(saves[0]).toMatchObject({ networkProxyId: 'p1', socks5Url: null });
+  deleted = true;
+  await edit.click();
+  await expect(dialog.getByText(/代理已删除/)).toBeVisible();
+  await field.scrollIntoViewIfNeeded();
+  await expect(page.getByText('模型配置已保存。')).toHaveCount(0);
+  await shot('deleted');
+  await field.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '直连' }).click();
+  await dialog.getByText('保存', { exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(saves[1]).toMatchObject({ networkProxyId: null, socks5Url: null });
+  await page.getByText('OAuth 凭据', { exact: true }).first().click();
+  await page.getByText('添加 OAuth 凭据', { exact: true }).click();
+  await field.getByRole('combobox').first().click();
+  await expect(page.getByRole('option', { name: '使用网络代理' })).toBeVisible();
+  await expect(page.getByText('模型配置已保存。')).toHaveCount(0);
+  await shot('oauth');
 });

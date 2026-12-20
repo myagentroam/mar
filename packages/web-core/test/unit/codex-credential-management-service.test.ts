@@ -232,6 +232,32 @@ describe('Web Codex credential management service', () => {
       socks5Url: 'socks5://proxy.example.test:1080'
     });
   });
+  it('keeps an explicit direct choice distinct from an omitted proxy on reauthentication', async () => {
+    const request = vi.fn(async (_path: string, _init?: RequestInit) => ({
+      attempt: {
+        id: 'id',
+        status: 'PENDING',
+        userCode: 'CODE',
+        verificationUri: 'https://example.test',
+        expiresAt: 1800000,
+        pollIntervalMs: 2000
+      }
+    }));
+    const service = createCodexCredentialManagementService(request as never);
+    const input = {
+      name: 'Team',
+      ownership: { ownerType: 'PERSONAL' as const },
+      targetCredentialId: 'cred'
+    };
+    await service.startLogin(input);
+    await service.startLogin({ ...input, networkProxyId: null });
+    await service.startLogin({ ...input, networkProxyId: null, socks5Url: null });
+    expect(request.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      input,
+      { ...input, networkProxyId: null },
+      { ...input, networkProxyId: null, socks5Url: null }
+    ]);
+  });
   it('strictly validates credential, attempt, catalog and import responses', async () => {
     const requests: Array<{ path: string; init?: RequestInit }> = [];
     const service = createCodexCredentialManagementService(async (path, init) => {

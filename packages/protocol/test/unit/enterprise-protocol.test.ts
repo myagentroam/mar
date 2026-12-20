@@ -65,11 +65,36 @@ describe('enterprise protocol', () => {
       })
     ).toMatchObject({ resourceType: 'MODEL', modelId: 'model-1' });
     expect(
+      resourceGrantSchema.parse({
+        id: 'grant-network-proxy',
+        resourceType: 'NETWORK_PROXY',
+        networkProxyId: 'proxy-1',
+        targetType: 'ORGANIZATION',
+        targetOrganizationId: 8,
+        grantScopeOrganizationId: 2,
+        createdByUserId: 4,
+        createdAt: 3
+      })
+    ).toMatchObject({ resourceType: 'NETWORK_PROXY', networkProxyId: 'proxy-1' });
+    expect(
       resourceGrantSchema.safeParse({
         id: 'grant-invalid',
         resourceType: 'MODEL',
         nodeId: 'node-1',
         modelId: 'model-1',
+        targetType: 'ORGANIZATION',
+        targetOrganizationId: 1,
+        grantScopeOrganizationId: 1,
+        createdByUserId: 1,
+        createdAt: 2
+      }).success
+    ).toBe(false);
+    expect(
+      resourceGrantSchema.safeParse({
+        id: 'grant-invalid-proxy',
+        resourceType: 'NETWORK_PROXY',
+        networkProxyId: 'proxy-1',
+        connectorId: 'connector-1',
         targetType: 'ORGANIZATION',
         targetOrganizationId: 1,
         grantScopeOrganizationId: 1,

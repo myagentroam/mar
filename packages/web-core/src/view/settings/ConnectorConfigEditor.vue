@@ -8,9 +8,14 @@ import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import type { ConnectorConfigSchema, ConnectorField } from '@myagentroam/protocol';
 
 import { translate } from '../../service/locale-preference-service';
-import { socks5InputProps } from '../../util/socks5-input';
+import NetworkProxyField from './NetworkProxyField.vue';
+import type { NetworkProxySelection } from '../../model/network-proxy-selection';
+import type { ResourceOwnership } from '@myagentroam/protocol';
 
 const props = defineProps<{
+  request: <T>(path: string, init?: RequestInit) => Promise<T>;
+  ownership?: ResourceOwnership | null | undefined;
+  selections: Record<string, NetworkProxySelection>;
   schema: ConnectorConfigSchema | undefined;
   modelValue: Record<string, string | boolean | null>;
   configured?: Readonly<Record<string, boolean>> | undefined;
@@ -22,6 +27,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: Record<string, string | boolean | null>];
   'branch-change': [];
+  proxy: [string, NetworkProxySelection];
 }>();
 
 const branches = computed(() => props.schema?.oneOf ?? []);
@@ -179,12 +185,16 @@ function fieldPlaceholder(key: string, field: ConnectorField): string {
         :value="value"
       />
     </MarSelect>
-    <MarInput
+    <NetworkProxyField
       v-else-if="field.format === 'socks5-url'"
-      v-bind="socks5InputProps(field.maxLength)"
-      :model-value="typeof modelValue[key] === 'string' ? modelValue[key] : ''"
+      :request="request"
+      :ownership="ownership"
+      :label="fieldLabel(field)"
+      :model-value="selections[key] ?? { kind: 'DIRECT' }"
+      :required="!!requiredFields?.includes(key)"
+      :max-length="field.maxLength"
       :disabled="disabled"
-      @update:model-value="update(key, $event)"
+      @update:model-value="emit('proxy', key, $event)"
     />
     <MarInput
       v-else

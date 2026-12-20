@@ -1,3 +1,4 @@
+import { registerNetworkProxyRoutes } from '@myagentroam/server-core/network-proxy-routes';
 import { isConversationAutomationScope } from '@myagentroam/protocol';
 import { conversationDirectoryMessageSchema } from '@myagentroam/protocol';
 import { randomBytes } from 'node:crypto';
@@ -221,6 +222,7 @@ export async function composeServerApplication(
       product,
       licenses,
       authorization,
+      networkProxies,
       codexCredentials,
       resources,
       directory,
@@ -532,6 +534,7 @@ export async function composeServerApplication(
         ),
       database,
       credentials: codexCredentials,
+      networkProxies,
       resources,
       community: async () => (await licenses.status()).edition === 'COMMUNITY',
       personalHostingAdmission,
@@ -550,7 +553,8 @@ export async function composeServerApplication(
         readModel: (id) => marAgentModels.stored(id),
         canUseModel: (user, id) => resources.canUseModel(user, id),
         authorizeCredential: (user, id) => codexCredentials.assertUserInScope(user, id),
-        resolveCredential: (id, reason) => codexCredentials.resolve(id, reason),
+        resolveNetworkProxy: (userId, id) => networkProxies.resolve(userId, id),
+        resolveCredential: (id, reason, userId) => codexCredentials.resolve(id, reason, userId),
         usage: modelUsage
       },
       ...(status ? { status } : {})
@@ -1269,6 +1273,12 @@ export async function composeServerApplication(
     });
     const keys = new UserApiKeyService(mysqlPool, now);
     registerUserApiKeyRoutes(app, database, keys, publicOrigin);
+    registerNetworkProxyRoutes({
+      app,
+      database,
+      publicOrigin,
+      service: networkProxies
+    });
     registerConnectorRoutes({
       keys,
       uploads,

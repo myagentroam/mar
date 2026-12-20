@@ -445,6 +445,7 @@ export class MysqlServerDatabase {
       await connection.execute('DELETE FROM workbench_notifications WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM mail_deliveries WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM external_identities WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM network_proxies WHERE owner_user_id=?', [userId]);
       await connection.execute('DELETE FROM resource_grants WHERE target_user_id=?', [userId]);
 
       if (actorUserId !== undefined)

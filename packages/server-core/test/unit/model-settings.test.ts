@@ -88,6 +88,37 @@ describe('model settings documents', () => {
       ).toThrow('MAR_AGENT_MODEL_CONFIG_INVALID');
     }
   );
+  it.each(['ANTHROPIC_MESSAGES', 'OPENAI_RESPONSES'] as const)(
+    'round-trips a network proxy reference for %s and rejects conflicting or credential-reference settings',
+    (protocol) => {
+      const settings = modelSettingsFromInput({
+        protocol,
+        hostedWebSearch: false,
+        networkProxyId: ' proxy-1 '
+      });
+      expect(settings.networkProxyId).toBe('proxy-1');
+      expect(parseStoredModelSettings(protocol, JSON.stringify(settings)).networkProxyId).toBe(
+        'proxy-1'
+      );
+      expect(() =>
+        parseModelSettings(protocol, {
+          ...settings,
+          socks5Url: 'socks5://proxy.example.test:1080'
+        })
+      ).toThrow('MAR_AGENT_MODEL_CONFIG_INVALID');
+      expect(() => parseModelSettings(protocol, { ...settings, networkProxyId: '   ' })).toThrow(
+        'MAR_AGENT_MODEL_CONFIG_INVALID'
+      );
+      expect(() =>
+        validateModelSettingsTarget(
+          protocol,
+          protocol === 'OPENAI_RESPONSES' ? 'https://api.openai.com/v1' : 'https://gateway.test',
+          { type: 'CREDENTIAL_REF', credentialId: 'credential' },
+          settings
+        )
+      ).toThrow('MAR_AGENT_MODEL_CONFIG_INVALID');
+    }
+  );
   it('keeps the full model identifier in its unique setting key', () => {
     expect(modelSettingsKey('a'.repeat(128))).toBe(`mar_agent_model_config:${'a'.repeat(128)}`);
   });

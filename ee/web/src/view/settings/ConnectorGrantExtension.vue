@@ -13,7 +13,7 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '@myagentroam/web-core/MobileDialogReturnService';
-import type { ConnectorInstance } from '@myagentroam/protocol';
+import type { ConnectorInstance, NetworkProxySummary } from '@myagentroam/protocol';
 import { confirmGrantRevocation } from '../../service/grant-revocation-service.js';
 import { showMessage } from '@myagentroam/web-core/message-feedback';
 import { errorMessage } from '@myagentroam/web-core/workbench-presentation';
@@ -39,10 +39,11 @@ interface User {
   username: string;
   organizationId: number;
 }
+type SharedResource = ConnectorInstance | NetworkProxySummary;
 interface Opening {
   refreshSequence: number;
   revokingGrantIds: Set<string>;
-  instance: ConnectorInstance;
+  instance: SharedResource;
   scriptCapability: boolean;
   grants: readonly Grant[];
   organizations: readonly OrganizationSummary[];
@@ -92,10 +93,15 @@ const rules: FormRules = {
     }
   ]
 };
-function query(instance: ConnectorInstance): string {
-  return new URLSearchParams({ resourceType: 'CONNECTOR', connectorId: instance.id }).toString();
+function grantSubject(instance: SharedResource): Record<string, string> {
+  return 'packageId' in instance
+    ? { resourceType: 'CONNECTOR', connectorId: instance.id }
+    : { resourceType: 'NETWORK_PROXY', networkProxyId: instance.id };
 }
-async function open(instance: ConnectorInstance, scriptCapability = false): Promise<void> {
+function query(instance: SharedResource): string {
+  return new URLSearchParams(grantSubject(instance)).toString();
+}
+async function open(instance: SharedResource, scriptCapability = false): Promise<void> {
   const state = reactive<Opening>({
     refreshSequence: 0,
     revokingGrantIds: new Set<string>(),
@@ -161,8 +167,7 @@ async function create(): Promise<void> {
     await props.request('/api/resource-grants', {
       method: 'POST',
       body: JSON.stringify({
-        resourceType: 'CONNECTOR',
-        connectorId: state.instance.id,
+        ...grantSubject(state.instance),
         targetType: state.draft.targetType,
         targetUserId: state.draft.targetType === 'USER' ? state.draft.targetUserId : undefined,
         targetOrganizationId:
@@ -186,7 +191,7 @@ async function revoke(grant: Grant): Promise<void> {
   try {
     await confirmGrantRevocation(
       translate('generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect', {
-        resource: state.instance.packageId,
+        resource: 'packageId' in state.instance ? state.instance.packageId : state.instance.name,
         target:
           grant.targetType === 'USER'
             ? userLabel(grant.targetUserId)
@@ -234,10 +239,18 @@ defineExpose({ open });
     @vue:mounted="mountMobileDialogReturn"
     @vue:before-unmount="unmountMobileDialogReturn"
     v-model="dialogOpen"
-    :title="translate('marAgentModels.connectorGrants')"
+    :title="
+      translate(
+        'packageId' in opening.instance
+          ? 'marAgentModels.connectorGrants'
+          : 'networkProxyManagement.grants'
+      )
+    "
     width="min(640px, calc(100vw - 32px))"
   >
-    <p>{{ opening.instance.packageId }}</p>
+    <p>
+      {{ 'packageId' in opening.instance ? opening.instance.packageId : opening.instance.name }}
+    </p>
     <p v-if="opening.scriptCapability" class="mar-form-hint">
       {{ translate('marAgentModels.connectorScriptCredentialRisk') }}
     </p>

@@ -228,6 +228,7 @@
     "./SkillSourceManagementPage.vue": "./src/view/skill/SkillSourceManagementPage.vue",
     "./McpSourceManagementPage.vue": "./src/view/skill/McpSourceManagementPage.vue",
     "./catalog-sources-messages": "./src/i18n/catalog-sources.ts",
+    "./NetworkProxyManagementPage.vue": "./src/view/settings/NetworkProxyManagementPage.vue",
     "./MarAgentModelManagementPage.vue": "./src/view/settings/MarAgentModelManagementPage.vue",
     "./ImageGenerationManagement.vue": "./src/view/settings/ImageGenerationManagement.vue",
     "./codex-credential-management": "./src/service/codex-credential-management-service.ts",

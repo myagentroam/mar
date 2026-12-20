@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import {
+  publicErrorMessage,
   connectorCredentialRequestSchema,
   runtimeCredentialResolveRequestSchema,
   runtimeCredentialResolveResponseSchema,
@@ -38,7 +39,8 @@ const HMAC_KEY_FILENAME = 'runtime-credential-hmac.key';
 interface RuntimeCredentialServiceOptions {
   readonly resolveCredential: (
     credentialId: string,
-    reason: 'RUNTIME' | 'UNAUTHORIZED'
+    reason: 'RUNTIME' | 'UNAUTHORIZED',
+    userId: number
   ) => Promise<ResolvedRuntimeCredential>;
   readonly readModel: (modelId: string) => Promise<MarAgentStoredModelConfiguration>;
   readonly canUseModel?: (userId: number, modelId: string) => Promise<boolean>;
@@ -223,7 +225,8 @@ export class RuntimeCredentialService {
       this.#assertConnection(nodeId, connection);
       const credential = await this.#resolveCredential(
         request.ticket.credentialId,
-        request.reason === 'UNAUTHORIZED' ? 'UNAUTHORIZED' : 'RUNTIME'
+        request.reason === 'UNAUTHORIZED' ? 'UNAUTHORIZED' : 'RUNTIME',
+        request.ticket.userId
       );
       // Connector-bound Codex credentials may outlive configuration changes during refresh.
       // Recheck before signing a continuation ticket so it cannot extend a stale binding.
@@ -520,6 +523,11 @@ function safeResolveError(error: unknown): {
   const rawCode =
     error instanceof Error ? /^([A-Z][A-Z0-9_]{0,79})/u.exec(error.message)?.[1] : undefined;
   switch (rawCode) {
+    case 'NETWORK_PROXY_DELETED':
+    case 'NETWORK_PROXY_DISABLED':
+    case 'NETWORK_PROXY_ACCESS_DENIED':
+    case 'NETWORK_PROXY_INVALID':
+      return { code: rawCode, message: publicErrorMessage(rawCode), recoverable: false };
     case 'CODEX_CREDENTIAL_REFRESH_TRANSIENT':
     case 'CODEX_CREDENTIAL_CHECK_FAILED':
       return {

@@ -316,6 +316,12 @@ export const modelManagementEnUS = {
     codexLastRefresh: 'Last refresh',
     codexLastChecked: 'Last check',
     codexProxy: 'SOCKS5 proxy',
+    networkProxyMode: 'Proxy selection',
+    networkProxyDirect: 'Direct connection',
+    networkProxyCustom: 'Custom SOCKS5 URL',
+    networkProxyOptionsLoadFailed:
+      'Unable to load network proxy options. The current selection is preserved.',
+    networkProxyOwnerRequired: 'Select a valid ownership scope before choosing a network proxy.',
     modelProxyCredentialHint:
       'Uses the subscription credential’s proxy. Configure it under OAuth credentials.',
     codexProxyPlaceholder: 'socks5://host:port',

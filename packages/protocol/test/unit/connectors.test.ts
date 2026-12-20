@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   connectorCapabilitySchema,
   connectorConnectionDetailsSchema,
+  connectorCreateSchema,
   connectorPackagesResponseSchema,
   connectorCredentialRequestSchema,
   connectorPatchSchema,
@@ -24,12 +25,32 @@ describe('connector protocol', () => {
     const details = { revision: 3, proxies: { outbound: 'socks5://example.test:1080' } };
     expect(connectorConnectionDetailsSchema.parse(details)).toEqual(details);
     expect(
+      connectorConnectionDetailsSchema.parse({
+        revision: 3,
+        proxies: {},
+        networkProxies: {
+          outbound: { id: 'proxy-1', name: 'Team proxy', status: 'AVAILABLE' },
+          legacy: { id: 'proxy-2', status: 'DELETED' }
+        }
+      }).networkProxies
+    ).toEqual({
+      outbound: { id: 'proxy-1', name: 'Team proxy', status: 'AVAILABLE' },
+      legacy: { id: 'proxy-2', status: 'DELETED' }
+    });
+    expect(
       connectorConnectionDetailsSchema.safeParse({ ...details, apiKey: 'hidden' }).success
     ).toBe(false);
     expect(
       connectorConnectionDetailsSchema.safeParse({
         revision: 3,
         proxies: { outbound: 'https://example.test' }
+      }).success
+    ).toBe(false);
+    expect(
+      connectorConnectionDetailsSchema.safeParse({
+        revision: 3,
+        proxies: {},
+        networkProxies: { outbound: { id: 'proxy-1', status: 'UNKNOWN' } }
       }).success
     ).toBe(false);
   });
@@ -93,6 +114,22 @@ describe('connector protocol', () => {
     expect(connectorCredentialRequestSchema.safeParse({ ...read, userId: 1 }).success).toBe(false);
     const edit = { expectedRevision: 3, configVersion: 1, config: { socks5Url: null } };
     expect(connectorPatchSchema.parse(edit)).toEqual(edit);
+    expect(
+      connectorPatchSchema.parse({
+        ...edit,
+        networkProxyIds: { socks5Url: 'proxy-1', staleBranch: null }
+      }).networkProxyIds
+    ).toEqual({ socks5Url: 'proxy-1', staleBranch: null });
+    expect(
+      connectorCreateSchema.parse({
+        packageId: 'imagegen',
+        configVersion: 1,
+        enabled: true,
+        defaultEnabled: true,
+        config: {},
+        networkProxyIds: { socks5Url: null }
+      }).networkProxyIds
+    ).toEqual({ socks5Url: null });
     expect(connectorPatchSchema.safeParse({ ...edit, packageId: 'other' }).success).toBe(false);
   });
 });

@@ -1,3 +1,5 @@
+import { networkProxyManagementEnUS } from './network-proxy-management.en-US.js';
+import { networkProxyManagementZhCN } from './network-proxy-management.zh-CN.js';
 import { sessionShareEnUS } from './session-share.en-US.js';
 import { sessionShareZhCN } from './session-share.zh-CN.js';
 import { promptCompletionEnUS } from './prompt-completion.en-US.js';
@@ -63,6 +65,7 @@ export const commonMessages = {
       ...skillConfigurationEnUS.conversationTemplates,
       ...templateManagementEnUS
     },
+    networkProxyManagement: networkProxyManagementEnUS,
     marAgentModels: modelManagementEnUS.marAgentModels,
     connectors: modelManagementEnUS.connectors,
     workspaceSessions: workbenchShellEnUS.workspaceSessions,
@@ -198,6 +201,7 @@ export const commonMessages = {
       ...skillConfigurationZhCN.conversationTemplates,
       ...templateManagementZhCN
     },
+    networkProxyManagement: networkProxyManagementZhCN,
     marAgentModels: modelManagementZhCN.marAgentModels,
     connectors: modelManagementZhCN.connectors,
     workspaceSessions: workbenchShellZhCN.workspaceSessions,

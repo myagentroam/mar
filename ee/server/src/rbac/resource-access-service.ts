@@ -6,7 +6,11 @@ import { hasDirectUserNodeGrant } from './node-grant-facts.js';
 
 import { authorizationOwnership, requireOwnershipManagement } from './resource-ownership-policy.js';
 import { resourceKey, type GrantResourceType } from './resource-grant-contracts.js';
-import { lockOrganizationReference } from './organization-reference.js';
+import {
+  assertOwnershipSelection as assertResourceOwnershipSelection,
+  lockOwnership as lockResourceOwnership
+} from './resource-ownership-policy.js';
+import { hasResourceGrant } from './resource-grant-query.js';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { conversationAutomationScope, type ResourceOwnership } from '@myagentroam/protocol';
 import type { MysqlServerDatabase } from '../mysql/server-database.js';
@@ -55,9 +59,7 @@ export class ResourceAccessService {
   }
 
   async lockOwnership(connection: PoolConnection, ownership: ResourceOwnership): Promise<void> {
-    if (ownership.ownerType === 'PERSONAL') return;
-    await lockOrganizationReference(connection, 1);
-    await lockOrganizationReference(connection, ownership.ownerOrganizationId);
+    await lockResourceOwnership(connection, ownership);
   }
 
   async cleanupModelResources(connection: PoolConnection, modelId: string): Promise<void> {
@@ -512,20 +514,7 @@ export class ResourceAccessService {
     ownership: ResourceOwnership,
     connection?: Pick<PoolConnection, 'execute'>
   ): Promise<void> {
-    if (ownership.ownerType === 'PERSONAL') {
-      if (ownership.ownerUserId !== actorUserId) throw new Error('PERSONAL_RESOURCE_FORBIDDEN');
-      return;
-    }
-    const allowed = await this.authorization.authorize(
-      actorUserId,
-      'RESOURCE_OWNERSHIP_MANAGE',
-      {
-        ownerType: 'ORGANIZATION',
-        organizationId: ownership.ownerOrganizationId
-      },
-      connection
-    );
-    if (!allowed.allowed) throw new Error(allowed.reason ?? 'RBAC_DENIED');
+    await assertResourceOwnershipSelection(this.authorization, actorUserId, ownership, connection);
   }
 
   private async requireNodeManagement(
@@ -580,39 +569,14 @@ export class ResourceAccessService {
     key: string,
     expectedConnectorOwnerOrganizationId?: number
   ): Promise<boolean> {
-    if (await this.authorization.isPersonalAdmin(actorUserId)) return false;
-    // Read connector ownership and its grant together to avoid authorizing a replaced owner.
-    const connectorOwnershipPredicate =
-      expectedConnectorOwnerOrganizationId === undefined
-        ? ''
-        : `AND EXISTS (
-             SELECT 1 FROM mar_agent_image_models connector
-             WHERE connector.id=grant_record.connector_id
-               AND connector.owner_type='ORGANIZATION' AND connector.owner_organization_id=?
-           )`;
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
-      `WITH RECURSIVE actor_organizations AS (
-        SELECT o.id,o.parent_organization_id FROM users u
-        JOIN organizations o ON o.id=u.organization_id WHERE u.id=? AND u.enabled=TRUE
-        UNION ALL SELECT parent.id,parent.parent_organization_id FROM organizations parent
-        JOIN actor_organizations child ON child.parent_organization_id=parent.id
-      ) SELECT 1 FROM resource_grants grant_record
-       WHERE grant_record.resource_type=? AND grant_record.resource_key=?
-         AND ((grant_record.target_type='USER' AND grant_record.target_user_id=?)
-           OR (grant_record.target_type='ORGANIZATION' AND grant_record.target_organization_id IN
-             (SELECT id FROM actor_organizations)))
-         ${connectorOwnershipPredicate} LIMIT 1`,
-      [
-        actorUserId,
-        resourceType,
-        key,
-        actorUserId,
-        ...(expectedConnectorOwnerOrganizationId === undefined
-          ? []
-          : [expectedConnectorOwnerOrganizationId])
-      ]
+    return hasResourceGrant(
+      this.database,
+      this.authorization,
+      actorUserId,
+      resourceType,
+      key,
+      expectedConnectorOwnerOrganizationId
     );
-    return rows.length === 1;
   }
 
   private async hasTemplateOrganizationGrant(

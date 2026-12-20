@@ -672,7 +672,6 @@ export const zhCN = {
     connectorDefaultEnabled: modelManagementZhCN.marAgentModels.connectorDefaultEnabled,
     connectorEdit: modelManagementZhCN.marAgentModels.connectorEdit,
     connectorDetails: modelManagementZhCN.marAgentModels.connectorDetails,
-    connectorKeepSecret: modelManagementZhCN.marAgentModels.connectorKeepSecret,
     connectorCredentialSelect: modelManagementZhCN.marAgentModels.connectorCredentialSelect,
     connectorConfigurationType: modelManagementZhCN.marAgentModels.connectorConfigurationType,
     connectorRequired: modelManagementZhCN.marAgentModels.connectorRequired,
@@ -680,7 +679,6 @@ export const zhCN = {
     connectorValueTooLong: modelManagementZhCN.marAgentModels.connectorValueTooLong,
     connectorValueInvalid: modelManagementZhCN.marAgentModels.connectorValueInvalid,
     connectorSecretConfigured: modelManagementZhCN.marAgentModels.connectorSecretConfigured,
-    connectorClearSecret: modelManagementZhCN.marAgentModels.connectorClearSecret,
     connectorSaved: modelManagementZhCN.marAgentModels.connectorSaved,
     connectorRemoveConfirm: modelManagementZhCN.marAgentModels.connectorRemoveConfirm,
     connectorScriptCredentialRisk:
