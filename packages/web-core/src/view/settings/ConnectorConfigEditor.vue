@@ -15,6 +15,7 @@ import type { ResourceOwnership } from '@myagentroam/protocol';
 const props = defineProps<{
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   ownership?: ResourceOwnership | null | undefined;
+  ownershipLabel?: ((ownership: ResourceOwnership) => string) | undefined;
   selections: Record<string, NetworkProxySelection>;
   schema: ConnectorConfigSchema | undefined;
   modelValue: Record<string, string | boolean | null>;
@@ -189,6 +190,7 @@ function fieldPlaceholder(key: string, field: ConnectorField): string {
       v-else-if="field.format === 'socks5-url'"
       :request="request"
       :ownership="ownership"
+      :ownership-label="ownershipLabel"
       :label="fieldLabel(field)"
       :model-value="selections[key] ?? { kind: 'DIRECT' }"
       :required="!!requiredFields?.includes(key)"

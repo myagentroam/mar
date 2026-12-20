@@ -60,6 +60,7 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
     :model-ownership-rules="modelOwnership.rules.value"
     :prepare-model="modelOwnership.prepare"
     :model-ownership="modelOwnership.serializeModel"
+    :model-ownership-label="modelOwnership.label"
     :catalog-context="catalogOwnership.draft"
     :catalog-ownership-rules="catalogOwnership.rules.value"
     :prepare-catalog="prepareCatalog"

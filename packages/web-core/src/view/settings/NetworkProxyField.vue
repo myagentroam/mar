@@ -7,11 +7,13 @@ import type { NetworkProxyOption, ResourceOwnership } from '@myagentroam/protoco
 import { listNetworkProxyOptions } from '../../service/network-proxy-service.js';
 import type { NetworkProxySelection } from '../../model/network-proxy-selection.js';
 import { translate } from '../../service/locale-preference-service.js';
+import { networkProxyOwnerLabel } from './network-proxy-owner-label.js';
 import { socks5InputProps } from '../../util/socks5-input.js';
 
 const props = defineProps<{
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   ownership?: ResourceOwnership | null | undefined;
+  ownershipLabel?: ((ownership: ResourceOwnership) => string) | undefined;
   modelValue: NetworkProxySelection;
   required?: boolean;
   label?: string;
@@ -76,15 +78,7 @@ function select(id: string) {
     });
 }
 function optionLabel(item: NetworkProxyOption) {
-  return (
-    item.name +
-    ' · ' +
-    (item.ownership.ownerType === 'PERSONAL'
-      ? translate('networkProxyManagement.personalOwner')
-      : translate('networkProxyManagement.organizationFallback', {
-          id: item.ownership.ownerOrganizationId
-        }))
-  );
+  return item.name + ' · ' + networkProxyOwnerLabel(item.ownership, props.ownershipLabel);
 }
 </script>
 <template>

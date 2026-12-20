@@ -2021,8 +2021,24 @@ test('Enterprise model grants and organization credential ownership reuse shared
   await page.route('**/api/admin/mar-agent/models', (route) =>
     json(route, { models: [{ ...importedModel(), access: grant ? 'PUBLIC' : 'RESTRICTED' }] })
   );
+  const shared = credential({ ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 7 } });
+  const proxy = {
+    id: 'proxy-root',
+    name: 'PROXY',
+    ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 }
+  };
+  await page.route('**/api/network-proxies/options**', (route) => json(route, { items: [proxy] }));
+  await page.route(`**/api/admin/mar-agent/codex-credentials/${credentialId}`, (route) =>
+    json(route, {
+      details: {
+        credential: shared,
+        socks5Url: null,
+        networkProxy: { id: proxy.id, name: proxy.name, status: 'AVAILABLE' }
+      }
+    })
+  );
   await page.route(/\/api\/admin\/mar-agent\/codex-credentials$/, (route) =>
-    json(route, { credentials: [] })
+    json(route, { credentials: [shared] })
   );
   await page.route('**/api/resource-grants**', (route) => {
     if (route.request().method() === 'POST') {
@@ -2066,6 +2082,18 @@ test('Enterprise model grants and organization credential ownership reuse shared
   await grantDialog.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
   await expect(row).toContainText('公共');
   await page.getByRole('tab', { name: 'OAuth 凭据', exact: true }).click();
+  await page
+    .locator('.mar-ui-table__row')
+    .filter({ hasText: shared.name })
+    .getByRole('button', { name: '编辑', exact: true })
+    .click();
+  const edit = page.getByRole('dialog', { name: '编辑 OAuth 凭据' });
+  const picker = edit.locator('.network-proxy-field').getByRole('combobox').last();
+  await expect(picker).toHaveAttribute('placeholder', 'PROXY · 组织Root');
+  await picker.click();
+  await expect(page.getByRole('option', { name: 'PROXY · 组织Root', exact: true })).toBeVisible();
+  await picker.press('Escape');
+  await edit.getByRole('button', { name: '取消', exact: true }).click();
   await page.getByRole('button', { name: '添加 OAuth 凭据', exact: true }).click();
   const credentialDialog = page.getByRole('dialog', { name: '添加 OAuth 凭据', exact: true });
   await credentialDialog.getByRole('button', { name: '开始设备登录', exact: true }).click();

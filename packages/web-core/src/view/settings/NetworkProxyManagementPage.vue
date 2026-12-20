@@ -31,6 +31,7 @@ import {
   type NetworkProxyImpact,
   type ResourceOwnership
 } from '@myagentroam/protocol';
+import { networkProxyOwnerLabel } from './network-proxy-owner-label.js';
 import NetworkProxyDeleteImpact from './NetworkProxyDeleteImpact.vue';
 import { h, computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { managementDateTime } from '../../util/time-presentation.js';
@@ -219,12 +220,7 @@ function ownership(): ResourceOwnership | undefined {
 }
 
 function ownerLabel(proxy: NetworkProxySummary): string {
-  return proxy.ownership.ownerType === 'PERSONAL'
-    ? translate('networkProxyManagement.personalOwner')
-    : (props.ownershipLabel?.(proxy.ownership) ??
-        translate('networkProxyManagement.organizationFallback', {
-          id: proxy.ownership.ownerOrganizationId
-        }));
+  return networkProxyOwnerLabel(proxy.ownership, props.ownershipLabel);
 }
 
 async function save(): Promise<void> {

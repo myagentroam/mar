@@ -157,6 +157,7 @@ const props = defineProps<{
   readonly modelOwnershipRules?: FormRules;
   readonly prepareModel?: (model?: ModelSummary) => Promise<void>;
   readonly modelOwnership?: () => ResourceOwnership | undefined;
+  readonly modelOwnershipLabel?: (ownership: ResourceOwnership) => string;
   readonly catalogContext?: Readonly<Record<string, unknown>>;
   readonly catalogOwnershipRules?: FormRules;
   readonly prepareCatalog?: (credential: CodexCredentialSummary) => Promise<void>;
@@ -2061,6 +2062,7 @@ onBeforeUnmount(() => {
             v-model="draft.proxySelection"
             :request="request"
             :ownership="modelProxyOwnership"
+            :ownership-label="modelOwnershipLabel"
           />
           <p v-else class="mar-form-hint">
             {{ translate('marAgentModels.modelProxyCredentialHint') }}
@@ -2444,6 +2446,7 @@ onBeforeUnmount(() => {
             v-model="credentialDraft.proxySelection"
             :request="request"
             :ownership="credentialProxyOwnership"
+            :ownership-label="props.credentialScopeLabel"
           />
         </MarFormItem>
       </MarForm>

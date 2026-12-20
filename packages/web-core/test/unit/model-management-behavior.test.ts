@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { h, reactive } from 'vue';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
-import type { MarAgentModelSummary } from '@myagentroam/protocol';
+import type { MarAgentModelSummary, ResourceOwnership } from '@myagentroam/protocol';
 import Page from '../../src/view/settings/MarAgentModelManagementPage.vue?unit-render';
 import { i18n } from '../../src/service/locale-preference-service.js';
 import { commonMessages } from '../../src/i18n/messages.js';
@@ -131,6 +131,64 @@ afterEach(() => {
 });
 
 describe('Model management component behavior', () => {
+  it('resolves the selected proxy through the model directory independently of OAuth', async () => {
+    const base = requestFixture();
+    const proxy = {
+      id: 'root-proxy',
+      name: 'West',
+      ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 7 }
+    };
+    const personal = {
+      id: 'personal-proxy',
+      name: 'West',
+      ownership: { ownerType: 'PERSONAL', ownerUserId: 37 }
+    };
+    const directory = reactive(new Map<number, string>());
+    const readOptions = vi.fn(() => ({ items: [proxy, personal] }));
+    const request = async (path: string, init?: RequestInit) => {
+      if (path.endsWith('/connection'))
+        return {
+          details: {
+            socks5Url: null,
+            networkProxy: { id: proxy.id, name: proxy.name, status: 'AVAILABLE' }
+          }
+        };
+      if (path.startsWith('/api/network-proxies/options')) return readOptions();
+      return base(path, init);
+    };
+    const view = renderComponent(Page, {
+      request,
+      canManageModels: true,
+      writable: true,
+      nodes: [],
+      modelOwnershipLabel: (owner: ResourceOwnership) =>
+        owner.ownerType === 'ORGANIZATION'
+          ? 'Organization ' +
+            (directory.get(owner.ownerOrganizationId) ?? owner.ownerOrganizationId)
+          : 'Personal scope',
+      credentialScopeLabel: () => 'Organization 7'
+    });
+    try {
+      await flushComponent();
+      await trigger(button(view, commonMessages['en-US'].marAgentModels.edit), 'onClick');
+      await flushComponent();
+      const optionLabel = (id: string) =>
+        view.findAll('MarOption').find((item) => item.props['value'] === id)?.props['label'];
+      expect(optionLabel(proxy.id)).toBe('West · Organization 7');
+      expect(optionLabel(personal.id)).toBe('West · Personal');
+      directory.set(7, 'Root / Platform');
+      await flushComponent();
+      expect(readOptions).toHaveBeenCalledOnce();
+      expect(
+        view.findAll('MarSelect').some((select) => select.props['modelValue'] === proxy.id)
+      ).toBe(true);
+      expect(optionLabel(proxy.id)).toBe('West · Organization Root / Platform');
+      expect(optionLabel(personal.id)).toBe('West · Personal');
+    } finally {
+      view.unmount();
+    }
+  });
+
   it.each(['zh-CN', 'en-US'] as const)(
     'edits, copies and clears a sensitive model proxy in %s',
     async (locale) => {

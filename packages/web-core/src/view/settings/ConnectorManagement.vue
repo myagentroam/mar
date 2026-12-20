@@ -863,6 +863,7 @@ onBeforeUnmount(() => {
           v-model="draft.config"
           :request="request"
           :ownership="proxyOwnership"
+          :ownership-label="ownershipLabel"
           :selections="selections"
           @proxy="changeProxy"
           :schema="configSchema"
