@@ -332,6 +332,12 @@ function choose(entry = entries.value[activeIndex.value], external = false): voi
   emit('select', entry, external);
 }
 
+const entryIcons = {
+  WORKSPACE: 'workspace',
+  SESSION: 'recent-sessions',
+  CONVERSATION: 'conversation'
+} as const;
+
 function entryName(entry: QuickOpenCandidate): string {
   switch (entry.kind) {
     case 'WORKSPACE':
@@ -483,7 +489,8 @@ function onKeydown(event: KeyboardEvent): void {
           v-tooltip="() => overflowedEntryText(index)"
           @click="choose(entry, $event.ctrlKey || $event.metaKey)"
         >
-          <FileTypeIcon :name="entryName(entry)" />
+          <FileTypeIcon v-if="entry.kind === 'FILE'" :name="entry.name" />
+          <MarIcon v-else :name="entryIcons[entry.kind]" size="1rem" aria-hidden="true" />
           <span class="entry-main">
             <span class="entry-heading">
               <span class="entry-name">

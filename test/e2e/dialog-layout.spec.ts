@@ -706,6 +706,7 @@ for (const { width, theme, locale, messages } of [
       readyQuery.resolve();
       const result = dialog.getByRole('option').filter({ hasText: 'Planning' });
       await expect(result.getByRole('button')).toBeEnabled();
+      await expect(result.locator('[data-mar-icon="conversation"]')).toBeVisible();
       await expect(status).toBeEmpty();
       await expect(status.getByText(messages.incomplete, { exact: true })).toHaveCount(0);
       await expectBounded(dialog);
@@ -767,6 +768,7 @@ test('Quick Open keeps file line syntax out of workspace name matching', async (
   await workspaces.click();
   await input.fill('foo.ts');
   await expect(dialog.getByRole('option')).toHaveText(/\/work\/same-name/);
+  await expect(dialog.getByRole('option').locator('[data-mar-icon="workspace"]')).toBeVisible();
 
   await input.fill('foo.ts:12:3');
   await expect(dialog.getByRole('status')).toHaveText('No matching results');
@@ -777,6 +779,7 @@ test('Quick Open keeps file line syntax out of workspace name matching', async (
   expect(new URL((await fileRequest).url()).searchParams.get('q')).toBe('foo.ts');
   await expect(dialog.getByRole('option')).toHaveCount(1);
   await expect(dialog.getByRole('option')).toContainText('src/foo.ts');
+  await expect(dialog.getByRole('option').locator('.file-type-icon')).toBeVisible();
   await expect(dialog.getByRole('option')).toHaveAttribute('aria-selected', 'true');
 });
 

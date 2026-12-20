@@ -1119,6 +1119,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(all).toHaveAttribute('aria-pressed', 'true');
       await expect(all).toHaveCSS('background-color', palette.selected);
       await expect(rows).toHaveCount(2);
+      await expect(rows.locator('[data-mar-icon="recent-sessions"]')).toHaveCount(2);
       await expect(rows.first().locator('button')).toHaveCSS('background-color', palette.selected);
       await files.click();
       await expect(files).toHaveAttribute('aria-pressed', 'true');
