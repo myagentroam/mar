@@ -180,6 +180,27 @@ test('Live snapshot replacement never replays structural content on a reused rep
   expect(await starts.jsonValue()).toEqual([]);
 });
 
+test('Live table thumbnails own their fade without a second table or row fade', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  const starts = await trackContentReveals(page);
+  await page.route('**/cell.svg', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>'
+    })
+  );
+  await append('| Item | Preview |\n|---|---|\n|A|![A](cell.svg)|');
+  const images = page.locator('[data-reply] table img');
+  await expect(images.first()).toHaveAttribute('data-image-state', 'ready');
+  await append('\n|B|![B](cell.svg)|');
+  await expect(images.nth(1)).toHaveAttribute('data-image-state', 'ready');
+  await expect(images.nth(1)).toHaveCSS('transition-duration', '0.1s');
+  await append('\n|C|No image|');
+  expect(await starts.jsonValue()).toEqual(['TR']);
+});
+
 test('Dense live tables avoid animating every row in a bulk append', async ({ page }) => {
   const append = streamBatch(await openTextStream(page));
   await append('Report');

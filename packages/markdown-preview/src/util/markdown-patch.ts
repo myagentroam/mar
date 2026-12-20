@@ -65,6 +65,12 @@ function replaceMarkdown(element: HTMLElement, value: string): void {
   });
 }
 
+// A thumbnail fades when its pixels are ready. Fading its table or row as
+// well would multiply opacity on cache hits and flash twice on slow loads.
+function revealBlock(block: HTMLElement) {
+  if (!block.querySelector('img[data-image-source]')) animateContent(block);
+}
+
 // A patch can replace every DOM node. Only new structural positions in a live
 // append own an entrance; normal prose never needs a structural DOM scan.
 function patchMarkdown(element: HTMLElement, value: string): void {
@@ -87,8 +93,8 @@ function patchMarkdown(element: HTMLElement, value: string): void {
   const rows = rowCount && table instanceof HTMLTableElement ? table.rows : [];
   const additions = blocks.length - previous.length + Math.max(0, rows.length - rowCount);
   if (additions > revealBatchLimit) return;
-  for (let index = rowCount; index < rows.length; index++) animateContent(rows[index]!);
-  for (let index = previous.length; index < blocks.length; index++) animateContent(blocks[index]!);
+  for (let index = rowCount; index < rows.length; index++) revealBlock(rows[index]!);
+  for (let index = previous.length; index < blocks.length; index++) revealBlock(blocks[index]!);
 }
 
 export const vMarkdown = {
