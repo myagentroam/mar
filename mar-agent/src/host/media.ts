@@ -1,4 +1,4 @@
-import type { MediaAudio, MediaFrame } from '../model/media.js';
+import type { MediaAudio, MediaFrame, MediaBytes } from '../model/media.js';
 
 export interface FrameSelection {
   fps: number;
@@ -9,6 +9,7 @@ export interface MediaSelection {
   startSeconds: number;
   endSeconds: number;
   audio: boolean;
+  spectrogram?: boolean;
   frames?: FrameSelection;
 }
 export interface HostMediaSource {
@@ -20,7 +21,11 @@ export interface HostMediaSource {
   read(
     selection: MediaSelection,
     signal: AbortSignal
-  ): Promise<{ frames: MediaFrame[]; audio?: MediaAudio & { startSeconds: number } }>;
+  ): Promise<{
+    frames: MediaFrame[];
+    spectrogram?: MediaBytes;
+    audio?: MediaAudio & { startSeconds: number };
+  }>;
 }
 /** The returned source is immutable. No file descriptors survive an operation. */
 export interface HostMediaPort {

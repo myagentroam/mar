@@ -57,6 +57,7 @@ const model: AgentModelConfiguration = {
   outputCapabilities: ['TEXT'],
   reasoningEfforts: ['high'],
   defaultReasoningEffort: 'high',
+  titleGeneration: false,
   codeMode: true,
   responsesPreviousResponseId: true,
   hostedWebSearch: false,
@@ -1917,8 +1918,11 @@ it('delivers selected video segments and audio in observation order through SDK 
     height: 0,
     fps: 4,
     hasAudio: true,
-    async read({ frames, audio, startSeconds }) {
+    async read({ frames, audio, startSeconds, spectrogram }) {
       return {
+        ...(spectrogram
+          ? { spectrogram: { mimeType: 'image/png', byteSize: 3, dataBase64: 'bW5v' } }
+          : {}),
         frames: frames
           ? [
               {
@@ -1945,9 +1949,9 @@ it('delivers selected video segments and audio in observation order through SDK 
       };
     }
   });
-  const configuration = {
+  const configuration: AgentModelConfiguration = {
     ...model,
-    inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO', 'AUDIO'] as const,
+    inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO', 'AUDIO'],
     responsesNativeVideo: false
   };
   const requests: ModelRequest[] = [];
@@ -1963,11 +1967,13 @@ it('delivers selected video segments and audio in observation order through SDK 
           arguments: `
         const meta=await tools.view_video({action:'metadata',path:'clip.mp4'});
         if(meta.data.durationSeconds!==10 || typeof observe.image!=='undefined')throw Error('bad interface');
+        const spectrum = await tools.view_video({action:'read',path:'clip.mp4',startSeconds:8,endSeconds:9,modalities:['spectrogram']});
+        if(spectrum.data.frameCount!==0 || !spectrum.data.hasSpectrogram || spectrum.media) throw Error('bad spectrum');
         const clips=[];
         for(const startSeconds of [0,3,6]) clips.push(await tools.view_video({action:'read',path:'clip.mp4',startSeconds,endSeconds:startSeconds+1,frames:{fps:1},modalities:['frames','audio']}));
         const audio=await tools.audio_read({path:'sound.m4a',resourceId:null,startSeconds:null,endSeconds:null});
         if (clips.some(r=>r.media||r.data.frameCount!==1)||audio.media||audio.data.channels!==1) throw Error('guest payload');
-        observe.result(clips[1]);observe.result(audio);observe.result(clips[0]);`
+        observe.result(clips[1]);observe.result(audio);observe.result(clips[0]);observe.result(spectrum);`
         };
         yield { type: 'completed', reason: 'tool_use' };
       } else {
@@ -1981,19 +1987,33 @@ it('delivers selected video segments and audio in observation order through SDK 
     await session.run({ prompt: 'sample' }).result();
     const msg = requests[1]!.messages.find((m) => m.role === 'tool' && m.callId === 'samples')!;
     expect(msg.isError, msg.content).toBe(false);
-    expect(msg.media?.map((m) => m.type)).toEqual(['video_segment', 'audio', 'video_segment']);
+    expect(msg.media?.map((m) => m.type)).toEqual([
+      'video_segment',
+      'audio',
+      'video_segment',
+      'video_segment'
+    ]);
     const wire = JSON.stringify(openAiInput(requests[1]!.messages, undefined, 'test', false));
     expect(wire).toMatch(/Sample at 3s.*YWJj.*Sample at 0s.*ZGVm/);
     expect(wire).not.toContain('Sample at 6s');
+    expect(wire).toMatch(/Media 4:.*spectrogram.*image\/png;base64,bW5v/);
     expect(wire).toMatch(/Media 1:.*base64,Z2hp.*Media 2:.*base64,amts.*Media 3:.*base64,Z2hp/);
     const store = await JsonlSessionStore.open(home);
     try {
-      const record = (await store.read(session.id)).find(
-        (r) =>
-          r.type === 'model.context' && r.payload.role === 'tool' && r.payload.callId === 'samples'
-      );
-      expect(record?.payload.media).toHaveLength(3);
-      expect(JSON.stringify(record?.payload.media)).not.toContain('dataBase64');
+      const saved = (await store.read(session.id))
+        .filter((r) => r.type === 'model.context')
+        .map((r) => r.payload as ModelRequest['messages'][number])
+        .find((m) => m.role === 'tool' && m.callId === 'samples');
+      expect(saved?.media).toHaveLength(4);
+      const segment = msg.media?.[3];
+      if (segment?.type !== 'video_segment') throw Error('Missing saved spectrum');
+      const id = segment.spectrogram!.resourceId!;
+      expect(await store.readMedia(session.id, id, 'segment')).toMatchObject({
+        mimeType: 'image/png',
+        dataBase64: 'bW5v'
+      });
+      expect(await store.readResource(session.id, id)).toBeUndefined();
+      expect(JSON.stringify(saved?.media)).not.toContain('dataBase64');
     } finally {
       await store.close();
     }

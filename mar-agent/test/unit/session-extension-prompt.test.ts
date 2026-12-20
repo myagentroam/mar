@@ -203,7 +203,7 @@ it('matches the execution media catalog when previewing compact and ordinary pro
   model.protocol = 'ANTHROPIC_MESSAGES';
   expect((await prompt({ mode: 'run' }, call)).facts.tools).toEqual(['view_video']);
   expect(sections).toHaveBeenLastCalledWith(
-    [expect.objectContaining({ description: expect.stringContaining('Visual samples only') })],
+    [expect.objectContaining({ description: expect.stringContaining('spectrogram') })],
     'run',
     model,
     undefined

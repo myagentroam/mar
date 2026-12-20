@@ -158,6 +158,7 @@ const storedMedia = z.array(
       startSeconds: seconds,
       endSeconds: z.number().positive(),
       audio: audio.extend({ startSeconds: seconds }).optional(),
+      spectrogram: resource.extend({ mimeType: z.literal('image/png') }).nullish(),
       frames: z
         .array(
           resource.extend({
@@ -177,6 +178,7 @@ function admitMedia(value: unknown) {
       for (const item of value)
         if (isObject(item)) {
           if (isObject(item.audio)) rejectFuture(item.audio.resourceInputVersion, 1);
+          if (isObject(item.spectrogram)) rejectFuture(item.spectrogram.resourceInputVersion, 1);
           if (Array.isArray(item.frames))
             for (const frame of item.frames)
               if (isObject(frame)) rejectFuture(frame.resourceInputVersion, 1);
@@ -185,7 +187,8 @@ function admitMedia(value: unknown) {
   }
   for (const m of result.data)
     if (m.type === 'video_segment') {
-      if (m.endSeconds <= m.startSeconds || (!m.audio && !m.frames.length)) throw corruptRecord();
+      if (m.endSeconds <= m.startSeconds || (!m.audio && !m.frames.length && !m.spectrogram))
+        throw corruptRecord();
       let last = -1;
       for (const { timestampSeconds: t } of m.frames) {
         if (t < m.startSeconds || t >= m.endSeconds || t <= last) throw corruptRecord();

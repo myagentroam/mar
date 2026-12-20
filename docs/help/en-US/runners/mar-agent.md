@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-20
 ---
 
 # Configure and Use MAR Agent
@@ -49,7 +49,9 @@ For Codex (legacy) and ChatGPT models, **Speed** offers **Default / Fast / Ultra
 
 In the standalone CLI, run `maragent models edit <id> --image --video --no-responses-native-video` for local sampling, replacing `<id>` with the model configuration ID. Use `--video --responses-native-video` for native tools. Toggle audio with `--audio` or `--no-audio`, and turn off video with `--no-video`.
 
-Before sending, check that you can share the content with the model service. The model initially sees only file references for audio and video attachments. It receives media only after the Agent is allowed to use `audio_read`, `view_video` (local), or `video_read` (native). A recording may be sent in full. The node extracts frames and audio on demand without uploading the original video to the model. Audio and video use lossy compression, not image resource URLs. Repeated reads increase traffic and usage.
+Before sending, check that you can share the content with the model service. The model initially sees only file references for audio and video attachments. It receives media only after the Agent is allowed to use `audio_read`, `view_video` (local), or `video_read` (native). A recording may be sent in full. The Node extracts frames, audio, or a spectrogram on demand without uploading the original video to the model. Sampled frames and audio use lossy compression, not image resource URLs. Repeated reads increase traffic and usage.
+
+With local sampling, the Agent can use `view_video` to send the model an image of the soundtrack’s waveform and spectrogram even when **Audio** is off. For example: “Check the full spectrogram, then compare it with the frames from 16 to 20 seconds. Do the beeps line up with the button presses?” Times are relative to the start of the video. If the beeps blend together, ask for a shorter interval. If the video has no audio track, only frames are available.
 
 Attach a short recording or video, or place a large file in an authorized workspace and give the Agent its path. For example: “Check one frame every two seconds to locate the error, then zoom in on the three seconds before and after it.” If a limit is reached, request a shorter interval or a lower frame rate. Keep the source file so you can ask the Agent to revisit an older interval after it leaves the context.
 

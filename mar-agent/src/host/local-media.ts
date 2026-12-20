@@ -7,7 +7,9 @@ import { AgentError } from '../error.js';
 import type { WorkspacePathResolver } from '../tools/shared/path-resolver.js';
 import type { LocalProcessExecutor } from '../process/contracts.js';
 import type { HostMediaPort, HostMediaSource, FrameSelection } from './media.js';
-import type { MediaFrame } from '../model/media.js';
+import { spectrogram, spectrumPixels } from './spectrogram.js';
+import { sampleRate as spectrumRate } from './spectrum-analysis.js';
+import type { MediaBytes, MediaFrame } from '../model/media.js';
 
 const formats = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,mp3,wav';
 const maxFrames = 64;
@@ -43,7 +45,8 @@ function filters(
   height: number,
   spec: FrameSelection,
   count: number,
-  start: number
+  start: number,
+  reservedPixels: number
 ) {
   const c = spec.crop ?? { x: 0, y: 0, width, height };
   const size = spec.size ?? c;
@@ -52,7 +55,7 @@ function filters(
   if (
     count < 1 ||
     size.width * size.height > 16777216 ||
-    count * size.width * size.height > 67108864
+    count * size.width * size.height + reservedPixels > 67108864
   )
     tooLarge();
   // Compare against the same absolute grid as splitFrames, before rounding to
@@ -138,7 +141,8 @@ export class LocalMedia implements HostMediaPort {
       args: string[],
       limit: number,
       abort: AbortSignal,
-      mode: 'probe' | 'audio' | 'video' = 'audio'
+      mode: 'probe' | 'audio' | 'video' = 'audio',
+      consume?: (chunk: Buffer) => void
     ) => {
       const probe = mode === 'probe';
       abort.throwIfAborted();
@@ -196,6 +200,7 @@ export class LocalMedia implements HostMediaPort {
         output.on('data', (chunk: Buffer) => {
           total += chunk.length;
           if (total > limit) stop();
+          else if (consume) consume(chunk);
           else chunks.push(chunk);
         });
         if (deadline.aborted) stop();
@@ -209,7 +214,7 @@ export class LocalMedia implements HostMediaPort {
               : 'Cannot decode this local media format or interval.'
           );
         await check();
-        return { data: Buffer.concat(chunks, total), stats };
+        return { data: consume ? Buffer.alloc(0) : Buffer.concat(chunks, total), stats };
       } finally {
         deadline.removeEventListener('abort', stop);
       }
@@ -236,6 +241,16 @@ export class LocalMedia implements HostMediaPort {
         const seconds = end - start;
         if (!(start >= 0 && start < end && end <= durationSeconds))
           invalid('Invalid media interval.');
+        if (spec.spectrogram && (!video || !audio))
+          invalid('Expected a video with an audio track.');
+        // Account for endpoint rounding at the scale of the playback clock, not
+        // a fixed grace period that could admit a genuinely shorter interval.
+        const rounding = Number.EPSILON * end;
+        if (
+          (spec.spectrogram || (spec.audio && audio)) &&
+          (seconds > 1200 + rounding || seconds < 0.0125 - rounding)
+        )
+          invalid('Request an audio interval between 0.0125 and 1200 seconds.');
         let remaining = maxPayload;
         let frames: MediaFrame[] = [];
         if (spec.frames && video) {
@@ -246,7 +261,14 @@ export class LocalMedia implements HostMediaPort {
             if (count === maxFrames) tooLarge();
             count++;
           }
-          const filter = filters(width, height, spec.frames, count, start);
+          const filter = filters(
+            width,
+            height,
+            spec.frames,
+            count,
+            start,
+            spec.spectrogram ? spectrumPixels : 0
+          );
           // Seek only for efficiency. Decode from the preceding keyframe on the
           // file timeline so the frame already visible at start is not discarded.
           const { data, stats } = await run(
@@ -287,9 +309,8 @@ export class LocalMedia implements HostMediaPort {
           frames = splitFrames(data, stats, start, end, spec.frames.fps);
           remaining -= data.length;
         }
-        if (!spec.audio || !audio) return { frames };
-        if (seconds > 1200 || seconds < 0.0125)
-          invalid('Request an audio interval between 0.0125 and 1200 seconds.');
+        if (!audio || (!spec.audio && !spec.spectrogram)) return { frames };
+        const channels = audio.channels;
         const prefix = [
           '-nostdin',
           '-threads',
@@ -297,12 +318,47 @@ export class LocalMedia implements HostMediaPort {
           ...(file ? ['-ss', String(start)] : []),
           '-i',
           source,
-          ...(file ? [] : ['-ss', String(start)])
+          ...(file ? [] : ['-ss', String(start)]),
+          '-t',
+          String(seconds),
+          '-map',
+          `0:${audio.index}`
         ];
+        const result: { frames: MediaFrame[]; spectrogram?: MediaBytes } = { frames };
+        if (spec.spectrogram) {
+          const plot = spectrogram(start, end, channels);
+          // Input seeking rebases PTS to the requested origin. Preserve late starts
+          // and timestamp gaps as silence instead of moving a sound onto an earlier frame.
+          await run(
+            [
+              ...prefix,
+              '-af',
+              `aresample=${spectrumRate}:async=1:first_pts=0:min_hard_comp=0.001`,
+              '-ac',
+              String(channels),
+              '-f',
+              's16le',
+              'pipe:1'
+            ],
+            Math.ceil(seconds * spectrumRate) * channels * 2,
+            abort,
+            'audio',
+            plot.write
+          );
+          const png = await plot.render(abort);
+          abort.throwIfAborted();
+          remaining -= png.length;
+          if (remaining < 0) tooLarge();
+          result.spectrogram = {
+            mimeType: 'image/png',
+            byteSize: png.length,
+            dataBase64: png.toString('base64')
+          };
+        }
+        if (!spec.audio) return result;
         // One compressed, streamable M4A profile for recordings and video soundtracks.
         // Preserve stereo separation without forwarding arbitrary multichannel layouts.
-        const sampleRate = 24000,
-          channels = audio.channels === 1 ? 1 : 2;
+        const sampleRate = 24000;
         if (seconds * sampleRate * channels * 2 > 48 * 1048576) tooLarge();
         const { data } =
           bytes &&
@@ -320,10 +376,6 @@ export class LocalMedia implements HostMediaPort {
                   // Reject header-only M4A output rather than publishing it as audio.
                   '-abort_on',
                   'empty_output',
-                  '-t',
-                  String(seconds),
-                  '-map',
-                  `0:${audio.index}`,
                   '-map_metadata',
                   '-1',
                   '-map_chapters',
@@ -349,7 +401,7 @@ export class LocalMedia implements HostMediaPort {
         await check();
         if (!data.length || data.length > remaining) tooLarge();
         return {
-          frames,
+          ...result,
           audio: {
             startSeconds: start,
             durationSeconds: seconds,

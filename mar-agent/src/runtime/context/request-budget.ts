@@ -11,7 +11,8 @@ export function mediaTokens(message: ModelMessage) {
     (n, m) =>
       n +
       (m.type === 'video_segment'
-        ? m.frames.length * AGENT_EXECUTION_POLICY.estimatedTokensPerImage
+        ? (m.frames.length + Number(!!m.spectrogram)) *
+          AGENT_EXECUTION_POLICY.estimatedTokensPerImage
         : 0) +
       (m.type === 'audio' || m.type === 'video_segment'
         ? Math.ceil((m.audio?.durationSeconds ?? 0) * 10)

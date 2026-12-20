@@ -467,7 +467,7 @@ export class ResourceInputProjection {
       if (!this.options.localVideo || !tools) return undefined;
       if (this.options.audio === false && m.audio) {
         const { audio: _audio, ...visual } = m;
-        return visual.frames.length ? visual : undefined;
+        return visual.frames.length || visual.spectrogram ? visual : undefined;
       }
       return m;
     }

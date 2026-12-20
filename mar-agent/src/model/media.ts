@@ -33,6 +33,8 @@ export type ModelMedia = (
       startSeconds: number;
       endSeconds: number;
       frames: readonly MediaFrame[];
+      /** Undefined unless requested; null records a missing track alongside usable frames. */
+      spectrogram?: MediaBytes | null;
       audio?: MediaAudio & { startSeconds: number };
     }
 ) & { position?: number; observationId?: string };
@@ -46,7 +48,12 @@ export async function mapMediaBytes(
   if (item.type !== 'video_segment') return item;
   const frames: MediaFrame[] = [];
   for (const frame of item.frames) frames.push(await project(frame, true));
-  return { ...item, frames, ...(item.audio ? { audio: await project(item.audio, true) } : {}) };
+  return {
+    ...item,
+    frames,
+    ...(item.spectrogram ? { spectrogram: await project(item.spectrogram, true) } : {}),
+    ...(item.audio ? { audio: await project(item.audio, true) } : {})
+  };
   async function project<T extends MediaBytes>(part: T, internal: boolean) {
     const { dataBase64: _discard, ...ref } = part;
     return { ...ref, ...(await map(part, internal)) } as T;
@@ -58,7 +65,14 @@ export function mediaLabel(index: number) {
 }
 
 function videoParts(clip: Extract<ModelMedia, { type: 'video_segment' }>) {
-  const content = `Video [${clip.startSeconds}, ${clip.endSeconds})s. Sample times are playback positions, not frame onset times. ${clip.audio ? `Audio starts at ${clip.audio.startSeconds}s.` : 'No audio included.'}`;
+  const timing = clip.frames.length
+    ? ' Sample times are playback positions, not frame onset times.'
+    : '';
+  let sound = 'No audio included.';
+  if (clip.audio) sound = `Audio starts at ${clip.audio.startSeconds}s.`;
+  else if (clip.spectrogram === null) sound = 'Spectrogram unavailable: no audio track.';
+  else if (clip.spectrogram) sound = 'No separate audio attachment.';
+  const content = `Video [${clip.startSeconds}, ${clip.endSeconds})s.${timing} ${sound}`;
   const contentParts: ModelContentPart[] = [{ type: 'text', text: content }];
   for (const frame of clip.frames) {
     contentParts.push(
@@ -66,6 +80,11 @@ function videoParts(clip: Extract<ModelMedia, { type: 'video_segment' }>) {
       { type: 'image', image: frame }
     );
   }
+  if (clip.spectrogram)
+    contentParts.push(
+      { type: 'text', text: 'Waveform and spectrogram (playback time in seconds):' },
+      { type: 'image', image: clip.spectrogram }
+    );
   return { content, contentParts };
 }
 

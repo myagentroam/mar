@@ -46,11 +46,17 @@ it('selects exactly one video tool and hides unavailable audio', () => {
   expect(mediaEnabled({ ...model, inputCapabilities: ['TEXT', 'IMAGE'] }, 'view_video')).toBe(
     false
   );
-  expect(viewVideo.inputSchema.properties).not.toHaveProperty('modalities');
-  expect(viewVideoWithAudio.inputSchema.properties).toHaveProperty('modalities');
+  expect(viewVideo.inputSchema.properties).toMatchObject({
+    modalities: { items: { enum: ['frames', 'spectrogram'] } }
+  });
+  expect(viewVideoWithAudio.inputSchema.properties).toMatchObject({
+    modalities: { items: { enum: ['frames', 'audio', 'spectrogram'] } }
+  });
 });
 it('samples the requested modalities and replays timestamped images without native calls or unsupported audio', async () => {
+  const spectrogram = { mimeType: 'image/png', byteSize: 3, dataBase64: 'Z2hp' };
   const read = vi.fn(async (s: MediaSelection) => ({
+    ...(s.spectrogram ? { spectrogram } : {}),
     frames: s.frames ? [frame] : [],
     ...(s.audio ? { audio } : {})
   }));
@@ -74,6 +80,25 @@ it('samples the requested modalities and replays timestamped images without nati
     visual.execute('view_video', { ...request, modalities: ['audio'] }, signal)
   ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
   expect(open).not.toHaveBeenCalled();
+  const spectrumOnly = {
+    action: 'read',
+    path: request.path,
+    startSeconds: 3,
+    endSeconds: 4,
+    modalities: ['spectrogram']
+  };
+  const image = await visual.execute('view_video', spectrumOnly, signal);
+  expect(image.media).toEqual([
+    { type: 'video_segment', startSeconds: 3, endSeconds: 4, frames: [], spectrogram }
+  ]);
+  expect(read).toHaveBeenCalledWith(
+    { startSeconds: 3, endSeconds: 4, audio: false, spectrogram: true },
+    signal
+  );
+  await expect(
+    visual.execute('view_video', { ...spectrumOnly, modalities: ['frames', 'spectrogram'] }, signal)
+  ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
+  read.mockClear();
   const metadata = await visual.execute(
     'view_video',
     { path: request.path, action: 'metadata' },
@@ -87,17 +112,42 @@ it('samples the requested modalities and replays timestamped images without nati
     { startSeconds: 3, endSeconds: 4, audio: false, frames: request.frames },
     signal
   );
+  const combo = await media.execute(
+    'view_video',
+    { ...spectrumOnly, modalities: ['audio', 'spectrogram'] },
+    signal
+  );
+  const withoutAudio = new ResourceInputProjection(
+    false,
+    { readResource: async () => undefined },
+    's',
+    [],
+    { localVideo: true, video: false, audio: false }
+  );
+  const replayed = await withoutAudio.prepare({
+    messages: [
+      { role: 'tool', name: 'view_video', callId: 'combo', content: '', media: combo.media! }
+    ],
+    tools: [],
+    system: ''
+  });
+  expect(replayed.messages[0]?.media).toEqual(image.media);
   const track = await media.execute('view_video', { ...request, modalities: ['audio'] }, signal);
   expect(track.media?.[0]).toMatchObject({ type: 'video_segment', frames: [], audio });
   expect(read).toHaveBeenLastCalledWith({ startSeconds: 3, endSeconds: 4, audio: true }, signal);
-  const args = { ...request, modalities: ['frames', 'audio'] };
+  await media.execute('view_video', { ...request, modalities: ['frames', 'audio'] }, signal);
+  expect(read).toHaveBeenLastCalledWith(
+    { startSeconds: 3, endSeconds: 4, audio: true, frames: request.frames },
+    signal
+  );
+  const args = { ...request, modalities: ['frames', 'audio', 'spectrogram'] };
   const result = await executeCapturedTool(
     'builtin',
     { name: 'view_video', arguments: args, callId: 'c' },
     { media, signal } as Parameters<typeof executeCapturedTool>[2]
   );
   expect(read).toHaveBeenLastCalledWith(
-    { startSeconds: 3, endSeconds: 4, audio: true, frames: request.frames },
+    { startSeconds: 3, endSeconds: 4, audio: true, spectrogram: true, frames: request.frames },
     signal
   );
   const pair = { name: 'view_video', callId: 'c', content: '' };
@@ -111,6 +161,7 @@ it('samples the requested modalities and replays timestamped images without nati
   expect(wire).toContain('data:image/jpeg;base64,YWJj');
   expect(wire).toContain('data:audio/mp4;base64,ZGVm');
   expect(wire).not.toContain('video_read_call');
+  expect(wire).toContain('data:image/png;base64,Z2hp');
   const projection = new ResourceInputProjection(
     false,
     { readResource: async () => undefined },
@@ -122,9 +173,34 @@ it('samples the requested modalities and replays timestamped images without nati
   const replay = JSON.stringify(anthropicMessages(plain.messages));
   expect(replay).toContain('Sample at 3.5s');
   expect(replay).toContain('YWJj');
+  expect(replay).toContain('Z2hp');
   expect(replay).not.toContain('ZGVm');
   expect(plain.messages[1]?.media?.[0]).not.toHaveProperty('audio');
   expect(result.media?.[0]).toHaveProperty('audio');
+  const silentSource = { ...(await open()), hasAudio: false };
+  open.mockResolvedValue(silentSource);
+  await expect(visual.execute('view_video', spectrumOnly, signal)).rejects.toMatchObject({
+    code: 'MAR_AGENT_TOOL_INPUT_INVALID'
+  });
+  const silent = await visual.execute(
+    'view_video',
+    { ...request, modalities: ['frames', 'spectrogram'] },
+    signal
+  );
+  expect(silent.data).toMatchObject({ frameCount: 1, hasSpectrogram: false });
+  expect(silent.content).toContain('no audio track');
+  expect(
+    JSON.stringify(
+      anthropicMessages([
+        { ...pair, role: 'tool_call', arguments: args },
+        { ...pair, role: 'tool', media: silent.media! }
+      ])
+    )
+  ).toContain('no audio track');
+  const native = new ExecutionMedia({ open }, store, 's', { ...model, responsesNativeVideo: true });
+  await expect(
+    native.execute('video_read', { ...spectrumOnly, videoId: 'local' }, signal)
+  ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
 });
 
 it('keeps later cell samples aligned when replay omits an earlier recording and strips a soundtrack', async () => {

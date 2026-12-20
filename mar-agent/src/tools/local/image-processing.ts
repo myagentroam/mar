@@ -1,3 +1,4 @@
+import { loadSharp } from '../../shared/sharp.js';
 import { AgentError } from '../../error.js';
 import type { ViewImageRegion, ViewImageResult } from '../contracts.js';
 import { TOOL_EXECUTION_LIMITS } from '../execution-limits.js';
@@ -190,15 +191,4 @@ function incompleteImage(): never {
     'MAR_AGENT_IMAGE_INCOMPLETE',
     'Image file is incomplete, malformed, or changed while reading. Wait for the writer to finish and read it again.'
   );
-}
-
-async function loadSharp(): Promise<typeof import('sharp').default> {
-  try {
-    return (await import('sharp')).default;
-  } catch {
-    throw new AgentError(
-      'MAR_AGENT_IMAGE_PROCESSING_UNAVAILABLE',
-      'Native image processing is unavailable because the sharp dependency could not be loaded.'
-    );
-  }
 }

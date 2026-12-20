@@ -36,7 +36,8 @@ export function mediaCost(item: import('./media.js').ModelMedia) {
   const audio = item.type === 'audio' || item.type === 'video_segment' ? item.audio : undefined;
   const encoded = frames.reduce(
     (n, f) => n + inlineMediaBytes(f),
-    audio ? inlineMediaBytes(audio) : 0
+    (audio ? inlineMediaBytes(audio) : 0) +
+      (item.type === 'video_segment' && item.spectrogram ? inlineMediaBytes(item.spectrogram) : 0)
   );
   const decoded = audio
     ? Math.ceil(audio.durationSeconds * Math.max(48000, audio.sampleRate * audio.channels * 2))

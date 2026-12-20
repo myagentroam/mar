@@ -208,6 +208,7 @@ export function resourceIds(records: readonly Pick<SessionRecord, 'payload'>[]):
       'images',
       'media',
       'frames',
+      'spectrogram',
       'audio',
       'input',
       'pendingInputs',

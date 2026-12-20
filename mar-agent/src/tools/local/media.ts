@@ -52,6 +52,7 @@ export const videoRead: ClientToolDefinition = {
     additionalProperties: false
   }
 };
+const localModalities = ['frames', 'audio', 'spectrogram'] as const;
 function localVideoDefinition(audio: boolean): ClientToolDefinition {
   const dimension = { type: 'integer', minimum: 1 };
   const dimensions = { width: dimension, height: dimension };
@@ -62,9 +63,7 @@ function localVideoDefinition(audio: boolean): ClientToolDefinition {
     parallelSafety: 'serial',
     description:
       'Inspect local video metadata (data.durationSeconds, dimensions). Reads require [startSeconds, endSeconds). For frames, set frames.fps (64 frames max). Preview at low fps and small size. For detail, crop before resizing or increase fps over a short interval. ' +
-      (audio
-        ? 'Defaults to frames. Use modalities for audio alone or with frames.'
-        : 'Visual samples only.'),
+      'Defaults to frames. Request spectrogram for a time-aligned waveform and frequency visualization of the audio track.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -74,15 +73,14 @@ function localVideoDefinition(audio: boolean): ClientToolDefinition {
         path: text,
         startSeconds: seconds,
         endSeconds: seconds,
-        ...(audio
-          ? {
-              modalities: {
-                type: 'array',
-                items: { type: 'string', enum: ['frames', 'audio'] },
-                minItems: 1
-              }
-            }
-          : {}),
+        modalities: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: localModalities.filter((mode) => audio || mode !== 'audio')
+          },
+          minItems: 1
+        },
         frames: {
           type: 'object',
           additionalProperties: false,
@@ -155,9 +153,10 @@ const videoInput = z.discriminatedUnion('action', [
 const pathInput = z.string().min(1);
 const viewInput = z.discriminatedUnion('action', [
   z.object({ action: z.literal('metadata'), path: pathInput }),
-  videoReadInput
-    .omit({ videoId: true })
-    .extend({ path: pathInput, modalities: videoReadInput.shape.modalities.default(['frames']) })
+  videoReadInput.omit({ videoId: true }).extend({
+    path: pathInput,
+    modalities: z.array(z.enum(localModalities)).nonempty().default(['frames'])
+  })
 ]);
 function invalid(text: string): never {
   throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', text);
@@ -250,7 +249,7 @@ export class ExecutionMedia {
       input.modalities.includes('audio') &&
       !mediaEnabled(this.model, 'audio_read')
     )
-      invalid('Audio is disabled. Request frames only.');
+      invalid('Audio is disabled.');
     const source =
       'path' in input
         ? await this.host.open({ path: input.path }, signal)
@@ -270,9 +269,11 @@ export class ExecutionMedia {
             }
           : {})
       };
-    const wantFrames = input.modalities.includes('frames'),
-      audio = hasAudio && input.modalities.includes('audio');
-    if (!audio && !wantFrames) invalid('No audio available.');
+    const requested: readonly (typeof localModalities)[number][] = input.modalities;
+    const wantSpectrum = requested.includes('spectrogram');
+    const wantFrames = requested.includes('frames'),
+      audio = hasAudio && requested.includes('audio');
+    if (!hasAudio && !wantFrames) invalid('No audio available.');
     if (wantFrames && !input.frames) invalid('Specify a frame rate.');
     const { startSeconds } = input,
       endSeconds = Math.min(durationSeconds, input.endSeconds);
@@ -282,6 +283,7 @@ export class ExecutionMedia {
         startSeconds,
         endSeconds,
         audio,
+        ...(wantSpectrum && hasAudio ? { spectrogram: true } : {}),
         ...(wantFrames && f
           ? {
               frames: {
@@ -294,20 +296,35 @@ export class ExecutionMedia {
       },
       signal
     );
-    const saved = await this.#save({ type: 'video_segment', startSeconds, endSeconds, ...result });
+    if (wantSpectrum && hasAudio && !result.spectrogram)
+      throw new AgentError('MAR_AGENT_TOOL_NOT_AVAILABLE', 'Host does not support spectrograms.');
+    const saved = await this.#save({
+      type: 'video_segment',
+      startSeconds,
+      endSeconds,
+      ...result,
+      ...(wantSpectrum && !hasAudio ? { spectrogram: null } : {})
+    });
     return {
       data: {
         startSeconds,
         endSeconds,
         frameCount: result.frames.length,
         hasAudio: !!result.audio,
+        ...(wantSpectrum ? { hasSpectrogram: !!result.spectrogram } : {}),
         frames: result.frames.map(({ timestampSeconds, mimeType, byteSize }) => ({
           timestampSeconds,
           mimeType,
           byteSize
         }))
       },
-      content: `Video ${startSeconds}–${endSeconds}s: ${result.frames.length} frames, audio: ${!!result.audio}`,
+      content:
+        `Video ${startSeconds}–${endSeconds}s: ${result.frames.length} frames, audio: ${!!result.audio}` +
+        (wantSpectrum
+          ? result.spectrogram
+            ? ', spectrogram included'
+            : ', spectrogram unavailable: no audio track'
+          : ''),
       media: [saved]
     };
   }
