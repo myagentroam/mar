@@ -785,6 +785,78 @@ for (const [action, trigger, target] of [
   });
 }
 
+test('Sending in a long chat retains the measured history when virtualization starts', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&long-process&compact-history&no-older&live-history&batch`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('After work 47', { exact: true })).toBeInViewport();
+  await expect(region.locator('.process-heading')).toBeAttached();
+  await expect(region.locator('[data-windowed]')).toHaveCount(0);
+  const before = await region.evaluate((el) => el.scrollHeight);
+  await page.getByTestId('submit-message').click();
+  await expect(region.locator('[data-windowed]')).toBeVisible();
+  await expect(region.getByText('Submitted message', { exact: true })).toBeInViewport();
+  expect(await region.evaluate((el) => el.scrollHeight)).toBeGreaterThan(before);
+  await page.getByTestId('append-live').click();
+  await expect(region.getByText('Live message 95', { exact: true })).toBeInViewport();
+  await expect(page.getByTestId('following')).toHaveText('true');
+});
+
+for (const mode of ['sync', 'microtask', 'interrupt', 'interrupt-microtask'] as const) {
+  test(`Long chat keeps following across a same-height tail replacement: ${mode}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&batch`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    await page.getByTestId('submit-message').click();
+    await expect(region.getByText('Submitted message', { exact: true })).toBeInViewport();
+    await page.getByTestId('append-live').click();
+    const tail = region.locator('[data-entry-key$=":live-515"]');
+    await expect(tail).toBeInViewport();
+    // Test without help from browser scroll anchoring, which can mask a transient clamp.
+    await region.evaluate((el) => (el.style.overflowAnchor = 'none'));
+    const gap = () => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    // A preview as tall as the existing scroll range puts the temporary end halfway up.
+    await tail.evaluate((el) => {
+      const scroll = el.closest('.conversation-scroll')!;
+      const preview = document.createElement('div');
+      preview.style.height = `${scroll.scrollHeight - scroll.clientHeight}px`;
+      el.append(preview);
+    });
+    await expect.poll(gap).toBeLessThanOrEqual(1);
+    const interrupt = mode.startsWith('interrupt');
+    const result = await tail.evaluate(async (el, mode) => {
+      const scroll = el.closest('.conversation-scroll')!;
+      const preview = el.lastElementChild!;
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      const bottom = scroll.scrollTop;
+      // Force layout between removing the old preview and mounting its replacement.
+      preview.remove();
+      const clamped = scroll.scrollTop;
+      if (mode.endsWith('microtask')) await Promise.resolve();
+      el.append(preview.cloneNode(true));
+      if (mode.startsWith('interrupt'))
+        scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      return { bottom, clamped, top: scroll.scrollTop };
+    }, mode);
+    expect(result.clamped).toBeCloseTo(result.bottom / 2, 0);
+    expect(result.top).toBe(interrupt ? result.clamped : result.bottom);
+    await expect(page.getByTestId('following')).toHaveText(String(!interrupt));
+    await page.getByTestId('append-live').click();
+    if (!interrupt)
+      await expect(region.getByText('Live message 530', { exact: true })).toBeInViewport();
+    else expect(await region.evaluate((el) => el.scrollTop)).toBe(result.clamped);
+  });
+}
+
 test('Upward intent and live growth in one flush keep the reading window mounted', async ({
   page
 }) => {

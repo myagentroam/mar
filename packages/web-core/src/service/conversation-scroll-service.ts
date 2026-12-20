@@ -16,6 +16,7 @@ export function createConversationScrollService() {
   let clientHeight: number | undefined;
   let scrollHeight: number | undefined;
   let lastScrollTop = 0;
+  let replacements: MutationObserver | undefined;
   let latestScrollTarget: number | undefined;
   let historyReading = false;
   let readingAnchor: { readonly element: Element; readonly top: number } | undefined;
@@ -28,8 +29,22 @@ export function createConversationScrollService() {
           previous.removeEventListener('scrollend', handleScrollEnd);
         cancelLatestScroll(previous);
       }
+      replacements?.disconnect();
+      replacements = undefined;
       if (next !== undefined && Reflect.has(next, 'onscrollend'))
         next.addEventListener('scrollend', handleScrollEnd);
+      // A preview can briefly shrink the scroll range during replacement. When
+      // its final size is unchanged ResizeObserver sees nothing, but the browser
+      // still queues a scroll for the temporary clamp. Check on insertion: removal
+      // can run in an earlier microtask while the range is still short.
+      if (next && typeof MutationObserver !== 'undefined') {
+        replacements = new MutationObserver((records) => {
+          if (!following.value || !records.some((record) => record.addedNodes.length)) return;
+          if (next.scrollTop < lastScrollTop && next.scrollHeight === scrollHeight)
+            scrollToLatest();
+        });
+        replacements.observe(next, { childList: true, subtree: true });
+      }
     }
     element.value = next;
     clientWidth = next?.clientWidth;

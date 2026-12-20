@@ -244,10 +244,10 @@ export function createConversationRenderWindow(options: {
       return;
     }
     prefix = undefined;
-    // When a live append first enables windowing, the reader's scroll offset
-    // still includes the actual heights of all preceding rows, not the median.
+    // Even at the live tail, replacing measured history with the median can
+    // collapse the scroll range when an append first enables windowing.
     if (root && (!index || width !== root.clientWidth))
-      measureWidth(root, !index && !following ? next : undefined);
+      measureWidth(root, !index ? next : undefined);
     next.layout(heights, blockGap, recordGap, estimate, 0, estimates);
     // Rebase before a prepend so its owner can restore the same DOM anchor after patching.
     const oldTop =
@@ -346,7 +346,9 @@ export function createConversationRenderWindow(options: {
       if (observed.has(element)) continue;
       const key = element.dataset.windowBlock ?? element.dataset.entryKey!;
       const i = index.positions.get(key);
-      if (i === undefined || i < range.first || i >= range.end || heights.has(key)) continue;
+      // Rows measured before eviction can reflow while detached. Compare their
+      // fresh geometry with the index just like a first-time estimate.
+      if (i === undefined || i < range.first || i >= range.end) continue;
       const row = index.rows[i]!;
       const height = rowHeight(element);
       if (height <= 0) continue;
