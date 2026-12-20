@@ -85,6 +85,37 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
     }
   });
 
+  test('React respects hidden on tables and restores local scrolling when shown', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    const { view, update } = await livePreview(page);
+    await update(
+      `export default function App() {
+      const [hidden, setHidden] = React.useState(true);
+      return <><button onClick={() => setHidden(!hidden)}>Toggle</button>
+        <table hidden={hidden}><tbody><tr><td style={{minWidth:640}}>Sales</td></tr></tbody></table></>;
+    }`,
+      true
+    );
+    const toggle = view.getByRole('button', { name: 'Toggle' });
+    const table = view.locator('table');
+    await expect(table).toBeAttached();
+    await expect(table).toBeHidden();
+    await toggle.click();
+    await expect(table).toBeVisible();
+    expect(
+      await table.evaluate((el) => {
+        el.scrollLeft = 100;
+        return el.scrollLeft;
+      })
+    ).toBeGreaterThan(0);
+    expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await toggle.click();
+    await expect(table).toBeAttached();
+    await expect(table).toBeHidden();
+  });
+
   test('React preview controls retain descriptions, keyboard panels and local table overflow', async ({
     page
   }) => {
@@ -1181,22 +1212,26 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await expect(view.getByRole('button')).toBeFocused();
   });
 
-  test('React falls back if the final content stays hidden after a visible draft', async ({
-    page
-  }) => {
-    await page.clock.install();
-    const { view, update } = await livePreview(page);
-    const head = 'render(<p>Draft</p>);';
-    await update(head);
-    await expect(view.getByText('Draft')).toBeVisible();
-    const source = head + 'render(<section hidden><button>Unavailable</button></section>);';
-    await update(source, true);
-    await expect(view.locator('button')).toBeAttached();
-    await expect(view.locator('button')).toBeHidden();
-    await page.clock.fastForward(12001);
-    await expect(page.locator('#rich pre')).toBeVisible();
-    expect(await page.locator('#rich pre code').textContent()).toBe(source + '\n');
-  });
+  for (const [tag, markup] of [
+    ['button', '<section hidden><button>Unavailable</button></section>'],
+    ['table', '<table hidden><tbody><tr><td>Unavailable</td></tr></tbody></table>']
+  ] as const)
+    test(`React falls back if the final content stays hidden after a visible draft: ${tag}`, async ({
+      page
+    }) => {
+      await page.clock.install();
+      const { view, update } = await livePreview(page);
+      const head = 'render(<p>Draft</p>);';
+      await update(head);
+      await expect(view.getByText('Draft')).toBeVisible();
+      const source = head + `render(${markup});`;
+      await update(source, true);
+      await expect(view.locator(tag)).toBeAttached();
+      await expect(view.locator(tag)).toBeHidden();
+      await page.clock.fastForward(12001);
+      await expect(page.locator('#rich pre')).toBeVisible();
+      expect(await page.locator('#rich pre code').textContent()).toBe(source + '\n');
+    });
   test('React streaming skips clipped additions inside a visible scrolling preview', async ({
     page
   }) => {
