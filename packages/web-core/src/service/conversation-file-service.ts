@@ -181,49 +181,61 @@ export function createConversationFileService(options: {
       context.conversationId
     );
     requireCurrent();
-    try {
-      bodySignal.throwIfAborted();
+    // Replaying an uncertain create can return a terminal receipt. Never reopen its stream.
+    if (upload.status === 'CANCELLED') {
       onProgress?.(upload);
-      if (upload.receivedBytes < file.size) {
-        await options.sendUploadBody(
-          {
-            nodeId: context.nodeId,
-            conversationId: context.conversationId,
-            uploadId: upload.uploadId
-          },
-          file,
-          bodySignal,
-          (offset) => {
-            upload = { ...upload, receivedBytes: offset };
-            onProgress?.(upload);
-          }
-        );
-      }
-      requireCurrent();
-      signal?.throwIfAborted();
-      // Once submitted, completion must settle independently of the page's local cancellation.
-      upload = parseUploadResponse(
-        await options.request<unknown>(
-          `${conversationBasePath(context)}/uploads/${encodeURIComponent(upload.uploadId)}/complete`,
-          {
-            method: 'POST',
-            body: '{}'
-          }
-        ),
-        context.conversationId
-      );
-      requireCurrent();
-      if (upload.status !== 'COMPLETED' || upload.file === undefined) throw responseInvalid();
-    } catch (error) {
-      if (lifetime === uploads)
-        await options
-          .request(
-            `${conversationBasePath(context)}/uploads/${encodeURIComponent(upload.uploadId)}/cancel`,
-            { method: 'POST', body: '{}' }
-          )
-          .catch(() => undefined);
-      throw error;
+      throw new Error('UPLOAD_CANCELLED');
     }
+    if (upload.status === 'UPLOADING') {
+      try {
+        bodySignal.throwIfAborted();
+        onProgress?.(upload);
+        if (upload.receivedBytes < file.size) {
+          await options.sendUploadBody(
+            {
+              nodeId: context.nodeId,
+              conversationId: context.conversationId,
+              uploadId: upload.uploadId
+            },
+            file,
+            bodySignal,
+            (offset) => {
+              upload = { ...upload, receivedBytes: offset };
+              onProgress?.(upload);
+            }
+          );
+        }
+        requireCurrent();
+        signal?.throwIfAborted();
+        // Once submitted, completion must settle independently of the page's local cancellation.
+        upload = parseUploadResponse(
+          await options.request<unknown>(
+            `${conversationBasePath(context)}/uploads/${encodeURIComponent(upload.uploadId)}/complete`,
+            {
+              method: 'POST',
+              body: '{}'
+            }
+          ),
+          context.conversationId
+        );
+        requireCurrent();
+        if (upload.status !== 'COMPLETED') throw responseInvalid();
+      } catch (error) {
+        if (lifetime === uploads) {
+          const cancelled = await options
+            .request(
+              `${conversationBasePath(context)}/uploads/${encodeURIComponent(upload.uploadId)}/cancel`,
+              { method: 'POST', body: '{}' }
+            )
+            .then((value) => parseUploadResponse(value, context.conversationId))
+            .catch(() => undefined);
+          if (cancelled?.status === 'CANCELLED' && cancelled.uploadId === upload.uploadId)
+            onProgress?.(cancelled);
+        }
+        throw error;
+      }
+    }
+    if (upload.file === undefined) throw responseInvalid();
     if (purpose === 'CONVERSATION_FILE') options.acceptFile(context, upload.file);
     onProgress?.(upload);
     return upload;

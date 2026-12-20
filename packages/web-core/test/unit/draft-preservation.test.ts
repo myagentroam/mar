@@ -236,6 +236,7 @@ interface ConversationBindings {
   readonly composerReadonly: Ref<boolean>;
   send(deliveryIntent?: 'REPLACE_CURRENT'): Promise<void>;
   selectTemplate(id: string): Promise<void>;
+  removeAttachment(id: string): void;
   retryAttachment(id: string): void;
   queueFiles(files: Iterable<File>): void;
   readonly attachmentInput: { onDrop(event: DragEvent): Promise<void> };
@@ -463,6 +464,50 @@ describe('hosted message draft preservation', () => {
       expect(addFiles).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0);
     }
   );
+
+  it.each(['retry', 'remove'])(
+    'keeps the message unsent until failed attachments are resolved: %s',
+    async (action) => {
+      const { composer, workspace, sendMessage, responses } = conversationFixture();
+      composer.input.value = 'See photo';
+      workspace.uploadFile.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      composer.queueFiles([new File(['photo'], 'photo.png', { type: 'image/png' })]);
+      const failed = composer.attachments.value[0]!;
+      await vi.waitFor(() => expect(failed.status).toBe('FAILED'));
+      const blocked = composer.send();
+      expect(sendMessage).not.toHaveBeenCalled();
+      await blocked;
+      expect(composer.input.value).toBe('See photo');
+      if (action === 'retry') {
+        composer.retryAttachment(failed.id);
+        await vi.waitFor(() => expect(failed.status).toBe('COMPLETED'));
+      } else composer.removeAttachment(failed.id);
+      const sent = composer.send();
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          prompt: 'See photo',
+          attachmentIds: action === 'retry' ? ['uploaded'] : []
+        })
+      );
+      responses[0]!.resolve();
+      await sent;
+      expect(composer.attachments.value).toEqual([]);
+    }
+  );
+
+  it('preserves the existing chat attachment request when creation has an unknown outcome', async () => {
+    const { composer, workspace } = conversationFixture();
+    workspace.uploadFile.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    composer.queueFiles([new File(['draft'], 'draft.txt')]);
+    const failed = composer.attachments.value[0]!;
+    const requestId = failed.clientRequestId;
+    await vi.waitFor(() => expect(failed.status).toBe('FAILED'));
+    composer.retryAttachment(failed.id);
+    await nextTick();
+    expect(workspace.uploadFile).toHaveBeenCalledTimes(2);
+    expect(composer.attachments.value[0]?.clientRequestId).toBe(requestId);
+    expect(composer.attachments.value[0]?.status).toBe('COMPLETED');
+  });
 
   it.each(['paused', 'replaced'])(
     'waits for explicit retry when Watch is %s during image conversion',

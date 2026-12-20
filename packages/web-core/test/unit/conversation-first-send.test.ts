@@ -86,6 +86,9 @@ function fixture(
   let failMessage = false;
   let failCreate = false;
   let failUpload = false;
+  let interruption: 'cancelled' | 'lost-cancel' | 'lost-complete' | undefined;
+  const receipts = new Map<unknown, 'CANCELLED' | 'COMPLETED'>();
+  let requestId: unknown;
   let createGate: Promise<void> | undefined;
   let uploadGate: Promise<void> | undefined;
   let templateGate: Promise<void> | undefined;
@@ -161,12 +164,28 @@ function fixture(
     if (path.endsWith('/uploads')) {
       expect(body['purpose']).toBe('MESSAGE_ATTACHMENT');
       if (failUpload) throw new TypeError('Failed to fetch');
+      requestId = body['clientRequestId'];
+      const status = receipts.get(requestId);
+      if (status) return { upload: { ...upload(status === 'COMPLETED'), status } } as never;
       file.displayName = String(body['name']);
       file.mimeType = String(body['mimeType']);
       file.relativePath = `uploads/${file.displayName}`;
       return { upload: upload() } as never;
     }
-    if (path.endsWith('/complete')) return { upload: upload(true) } as never;
+    if (path.endsWith('/cancel')) {
+      if (receipts.get(requestId) === 'COMPLETED')
+        throw new Error('CONVERSATION_UPLOAD_STATE_INVALID');
+      receipts.set(requestId, 'CANCELLED');
+      if (interruption === 'lost-cancel') throw new TypeError('Failed to fetch');
+      return { upload: { ...upload(), status: 'CANCELLED' } } as never;
+    }
+    if (path.endsWith('/complete')) {
+      if (interruption === 'lost-complete') {
+        receipts.set(requestId, 'COMPLETED');
+        throw new Error('NETWORK_FAILED');
+      }
+      return { upload: upload(true) } as never;
+    }
     if (path.endsWith('/messages')) {
       if (failMessage) throw new TypeError('Failed to fetch');
       return {
@@ -182,6 +201,8 @@ function fixture(
     sendUploadBody: async (_target, selectedFile, signal, progress) => {
       bodyStreams.push(signal);
       expect(writes.at(-1)?.path.endsWith('/uploads')).toBe(true);
+      if (interruption === 'cancelled' || interruption === 'lost-cancel')
+        throw new TypeError('Failed to fetch');
       await uploadGate;
       signal.throwIfAborted();
       receivedBytes = selectedFile.size;
@@ -227,6 +248,9 @@ function fixture(
     },
     setFailCreate: (v: boolean) => {
       failCreate = v;
+    },
+    interrupt: (value: typeof interruption) => {
+      interruption = value;
     },
     setFailUpload: (v: boolean) => {
       failUpload = v;
@@ -525,6 +549,40 @@ describe('Hosted first message ownership', () => {
     expect(f.writes.at(-1)?.body).toEqual(first);
     expect(f.writes.filter((w) => w.path.endsWith('/uploads'))).toHaveLength(1);
   });
+  it.each(['cancelled', 'lost-cancel', 'lost-complete'] as const)(
+    'uses the Node receipt rather than error text on attachment retry: %s',
+    async (failure) => {
+      const f = fixture();
+      f.interrupt(failure);
+      await expect(f.entry.submit()).rejects.toThrow(
+        failure === 'lost-complete' ? 'NETWORK_FAILED' : 'Failed to fetch'
+      );
+      expect(f.writes.at(-1)?.path.endsWith('/cancel')).toBe(true);
+      const ids = () =>
+        f.writes.filter((w) => w.path.endsWith('/uploads')).map((w) => w.body['clientRequestId']);
+      expect(ids()).toHaveLength(1);
+      const first = ids()[0];
+      f.interrupt(undefined);
+      const retry = () => f.entry.retryAttachment(f.entry.attachments.value[0]!.id);
+      if (failure === 'lost-cancel') {
+        await expect(retry()).rejects.toThrow('UPLOAD_CANCELLED');
+        expect(ids()).toEqual([first, first]);
+        expect(f.bodyStreams).toHaveLength(1);
+      }
+      await retry();
+      if (failure === 'lost-complete') {
+        expect(ids()).toEqual([first, first]);
+        expect(f.writes.filter((w) => w.path.endsWith('/complete'))).toHaveLength(1);
+        expect(f.bodyStreams).toHaveLength(1);
+      } else {
+        expect(ids().at(-1)).not.toBe(first);
+        expect(f.bodyStreams).toHaveLength(2);
+      }
+      expect(f.writes.some((w) => w.path.endsWith('/messages'))).toBe(false);
+      await f.entry.submit();
+      expect(f.writes.at(-1)?.body['attachmentIds']).toEqual(['f']);
+    }
+  );
   it('retains create and upload identities after unknown results and retries only explicit intents', async () => {
     const f = fixture();
     f.setFailCreate(true);

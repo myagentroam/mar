@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useConversationFilePicker } from '../../service/conversation-file-picker.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { useSurfaceConnection } from '../../service/surface-connection.js';
 import { type NotificationUnreadKind } from '../../util/notification-unread.js';
@@ -651,9 +652,8 @@ const historyEnabled = computed(
 const filesWritable = computed(
   () => interactionReady.value && !props.workspace.templateChanging.value
 );
-const filesDropActive = computed(
-  () => filesDragging.value && filesWritable.value && !uploadingDroppedFiles.value
-);
+const canUploadFiles = computed(() => filesWritable.value && !uploadingDroppedFiles.value);
+const filesDropActive = computed(() => filesDragging.value && canUploadFiles.value);
 const pagedFiles = computed(() => props.workspace.snapshot.value?.fileListing === 'paged');
 const filePages = useConversationFilePages({
   target: () => (pagedFiles.value ? selectedConversationKey.value : undefined),
@@ -1361,8 +1361,7 @@ async function changeHistory(
 }
 
 function updateFilesDropTarget(event: DragEvent): void {
-  filesDragging.value =
-    filesWritable.value && !uploadingDroppedFiles.value && dragContainsFiles(event);
+  filesDragging.value = canUploadFiles.value && dragContainsFiles(event);
   if (event.dataTransfer !== null)
     event.dataTransfer.dropEffect = filesDragging.value ? 'copy' : 'none';
 }
@@ -1375,16 +1374,14 @@ function handleFilesDragLeave(event: DragEvent): void {
 
 async function handleFilesDrop(event: DragEvent): Promise<void> {
   filesDragging.value = false;
-  if (!filesWritable.value || uploadingDroppedFiles.value) return;
   await uploadRelatedFiles(event.dataTransfer?.files ?? []);
 }
 
-// A pending picker, confirmation or batch belongs to one selection and subscription.
+// A pending confirmation or batch belongs to one selection and subscription.
 function fileOperation() {
   const epoch = fileSelectionEpoch;
   const watchId = props.workspace.selectedWatchId();
   return {
-    key: JSON.stringify([selectedConversationKey.value, watchId]),
     current: () =>
       epoch === fileSelectionEpoch &&
       !relatedFilesController.signal.aborted &&
@@ -1392,27 +1389,20 @@ function fileOperation() {
     selected: () => epoch === fileSelectionEpoch
   };
 }
-const filePicker = computed(() => {
-  const { key, current } = fileOperation();
-  return {
-    key,
-    change(event: Event) {
-      if (!current()) return;
-      const input = event.target as HTMLInputElement;
-      const files = Array.from(input.files ?? []);
-      input.value = '';
-      void uploadRelatedFiles(files);
-    }
-  };
+const filePicker = useConversationFilePicker({
+  failed: () => props.workspace.watchFailureCode?.value !== undefined,
+  target: () =>
+    JSON.stringify([
+      selectedConversationKey.value,
+      props.workspace.snapshot.value?.conversation.activeVersionId
+    ]),
+  watchId: () => props.workspace.selectedWatchId(),
+  writable: () => canUploadFiles.value,
+  accept: (files) => void uploadRelatedFiles(files)
 });
 
-function chooseRelatedFiles(): void {
-  if (!filesWritable.value || uploadingDroppedFiles.value) return;
-  relatedFilesInput.value?.click();
-}
-
 async function uploadRelatedFiles(selectedFiles: Iterable<File>): Promise<void> {
-  if (!filesWritable.value || uploadingDroppedFiles.value) return;
+  if (!canUploadFiles.value) return;
   const files = Array.from(selectedFiles);
   if (files.length === 0) return;
   const { current, selected } = fileOperation();
@@ -2725,17 +2715,18 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                 class="related-files-input"
                 type="file"
                 multiple
-                :disabled="!filesWritable || uploadingDroppedFiles"
+                :disabled="filePicker.disabled"
+                @click="filePicker.open"
+                @cancel="filePicker.cancel"
                 @change="filePicker.change"
               />
               <div class="files-actions">
                 <button
                   class="files-drop-target"
-                  :class="{ active: filesDropActive, disabled: !filesWritable }"
-                  :aria-disabled="!filesWritable"
+                  :class="{ active: filesDropActive }"
                   type="button"
-                  :disabled="!filesWritable || uploadingDroppedFiles"
-                  @click="chooseRelatedFiles"
+                  :disabled="!canUploadFiles"
+                  @click="relatedFilesInput?.click()"
                 >
                   <MarIcon name="upload" />
                   <span>
@@ -3205,7 +3196,7 @@ p.history-empty-text {
   color: var(--mar-text-primary);
 }
 
-.files-drop-target.disabled {
+.files-drop-target:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }

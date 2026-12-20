@@ -1045,6 +1045,92 @@ test('Hosted messages render video and image attachments in live and restored tu
   await expect(page.getByText('File has expired', { exact: true })).toBeVisible();
 });
 
+for (const [timing, panel] of [
+  ['before', false],
+  ['after', false],
+  ['before', true]
+] as const) {
+  test(`Hosted native photo picker in ${panel ? 'files' : 'composer'} returns ${timing} foreground Watch recovery`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 420, height: 900 });
+    const { uploads, order } = await installConversationFileRelay(page);
+    const photo = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64'
+    );
+    await openHostedSend(page);
+    if (panel) await page.locator('[aria-controls="conversation-aside"]').click();
+    const button = page.locator(panel ? '.files-drop-target' : '.mar-composer-attachment');
+    const [picker] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+    const choose = () =>
+      picker.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: photo });
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(button).toBeDisabled();
+    if (timing === 'before') await choose();
+    expect(uploads.size).toBe(0);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, 'visibilityState');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(button).toBeEnabled();
+    if (timing === 'after') await choose();
+    if (panel)
+      await expect(page.locator('.file-open').filter({ hasText: 'photo.png' })).toBeVisible();
+    else await expect(page.locator('.conversation-attachments')).toContainText('Uploaded');
+    expect(order).toEqual(['fin:upload-1', 'complete:upload-1']);
+    expect(uploads.size).toBe(1);
+    const receipt = uploads.get('upload-1')!;
+    expect(receipt.name).toBe('photo.png');
+    expect(receipt.purpose).toBe(panel ? 'CONVERSATION_FILE' : 'MESSAGE_ATTACHMENT');
+    expect(Buffer.concat(receipt.parts)).toEqual(photo);
+  });
+}
+
+test('Hosted cancelled attachment keeps text unsent until explicit retry succeeds', async ({
+  page
+}) => {
+  const relay = await installConversationFileRelay(page);
+  const f = await openHostedSend(page);
+  const ids: string[] = [];
+  await page.route('**/conversations/conversation-1/uploads', async (route) => {
+    const { name, size, mimeType, clientRequestId } = route.request().postDataJSON();
+    ids.push(clientRequestId);
+    if (ids.length > 1) return route.fallback();
+    return route.fulfill({
+      json: {
+        upload: {
+          uploadId: 'cancelled',
+          conversationId: 'conversation-1',
+          name,
+          size,
+          mimeType,
+          receivedBytes: 0,
+          status: 'CANCELLED'
+        }
+      }
+    });
+  });
+  await f.input.fill('Read the attachment');
+  await page
+    .locator('.conversation-file-input')
+    .setInputFiles({ name: 'draft.txt', mimeType: 'text/plain', buffer: Buffer.from('draft') });
+  const row = page.locator('.conversation-attachments li');
+  await expect(row.getByRole('alert')).toHaveText('The upload was cancelled.');
+  await expect(f.send).toBeDisabled();
+  await f.input.press('Enter');
+  await expect(f.input).toHaveValue('Read the attachment');
+  await row.getByRole('button', { name: /Upload attachment .*draft.txt.* again/ }).click();
+  await expect(row).toContainText('Uploaded');
+  await expect(f.send).toBeEnabled();
+  expect(new Set(ids).size).toBe(2);
+  expect(relay.order).toEqual(['fin:upload-1', 'complete:upload-1']);
+  expect(f.requests).toHaveLength(0);
+});
+
 test('Hosted BMP preview follows conversion during preflight and is released on removal', async ({
   page
 }) => {
@@ -2366,52 +2452,22 @@ test('Hosted Composer stops offering insertion while a Run is cancelling', async
   }
 });
 
-async function openConversationFileThroughRelay(page: Page, format: 'text' | 'markdown') {
-  const markdown = format === 'markdown';
-  const bodies = [
-    Buffer.of(0, 0x80, 0xff),
-    Buffer.from(markdown ? '# second body' : 'second body')
-  ];
+async function installConversationFileRelay(page: Page) {
   const uploads = new Map<
     string,
-    { name: string; size: number; mimeType: string; parts: Buffer[] }
+    { name: string; size: number; mimeType: string; purpose: string; parts: Buffer[] }
   >();
   const order: string[] = [];
   let carriers = 0;
   let oldRequests = 0;
-  const rangeReads: Array<{ offset: number; length: number } | undefined> = [];
-  const textFile = markdown ? 'browser-1.md' : 'browser-1.txt';
-  const mimeType = markdown ? 'text/markdown' : 'text/plain';
-  const filePath = '**/api/nodes/node-1/conversations/conversation-1/files/file-upload-2';
-  await page.route(`${filePath}/metadata`, (route) =>
-    route.fulfill({
-      json: {
-        id: 'file-upload-2',
-        conversationId: 'conversation-1',
-        category: 'UPLOAD',
-        relativePath: textFile,
-        displayName: textFile,
-        mimeType,
-        size: bodies[1]!.byteLength,
-        source: 'USER',
-        createdAt: 2,
-        updatedAt: 2
-      }
-    })
+  await page.route(
+    '**/api/nodes/node-1/conversations/conversation-1/files/file-upload-2/content**',
+    (route) => {
+      oldRequests++;
+      return route.abort();
+    }
   );
-  await page.route(`${filePath}/stream-ticket`, (route) => {
-    const { revision, range } = route.request().postDataJSON() as {
-      revision: string;
-      range?: { offset: number; length: number };
-    };
-    expect(revision).toBe(`2-${bodies[1]!.byteLength}`);
-    rangeReads.push(range);
-    return route.fulfill({ json: { ticket: String(rangeReads.length - 1) } });
-  });
-  await page.route(`${filePath}/content**`, (route) => {
-    oldRequests++;
-    return route.abort();
-  });
+  const rangeReads: Array<{ offset: number; length: number } | undefined> = [];
   await page.route(
     /\/api\/nodes\/node-1\/conversations\/conversation-1\/uploads(?:\/|$)/u,
     async (route) => {
@@ -2423,13 +2479,14 @@ async function openConversationFileThroughRelay(page: Page, format: 'text' | 'ma
         });
       }
       if (path.endsWith('/uploads')) {
-        const { name, size, mimeType } = route.request().postDataJSON() as {
+        const { name, size, mimeType, purpose } = route.request().postDataJSON() as {
+          purpose: string;
           name: string;
           size: number;
           mimeType: string;
         };
         const uploadId = `upload-${uploads.size + 1}`;
-        uploads.set(uploadId, { name, size, mimeType, parts: [] });
+        uploads.set(uploadId, { name, size, mimeType, purpose, parts: [] });
         return route.fulfill({
           json: {
             upload: {
@@ -2464,7 +2521,8 @@ async function openConversationFileThroughRelay(page: Page, format: 'text' | 'ma
                 id: `file-${uploadId}`,
                 deleteRevision: `rev-${uploadId}`,
                 conversationId: 'conversation-1',
-                category: 'UPLOAD',
+                category:
+                  uploads.get(uploadId)!.purpose === 'MESSAGE_ATTACHMENT' ? 'ATTACHMENT' : 'UPLOAD',
                 relativePath: name,
                 displayName: name,
                 mimeType,
@@ -2518,6 +2576,45 @@ async function openConversationFileThroughRelay(page: Page, format: 'text' | 'ma
     socket.onClose(() => mux.disconnect());
     socket.send(Buffer.from(encodeNodeRelayHandshake({ type: 'RELAY_READY' })));
   });
+  return { uploads, order, rangeReads, carriers: () => carriers, oldRequests: () => oldRequests };
+}
+
+async function openConversationFileThroughRelay(page: Page, format: 'text' | 'markdown') {
+  const markdown = format === 'markdown';
+  const bodies = [
+    Buffer.of(0, 0x80, 0xff),
+    Buffer.from(markdown ? '# second body' : 'second body')
+  ];
+  const { uploads, order, rangeReads, carriers, oldRequests } =
+    await installConversationFileRelay(page);
+  const textFile = markdown ? 'browser-1.md' : 'browser-1.txt';
+  const mimeType = markdown ? 'text/markdown' : 'text/plain';
+  const filePath = '**/api/nodes/node-1/conversations/conversation-1/files/file-upload-2';
+  await page.route(`${filePath}/metadata`, (route) =>
+    route.fulfill({
+      json: {
+        id: 'file-upload-2',
+        conversationId: 'conversation-1',
+        category: 'UPLOAD',
+        relativePath: textFile,
+        displayName: textFile,
+        mimeType,
+        size: bodies[1]!.byteLength,
+        source: 'USER',
+        createdAt: 2,
+        updatedAt: 2
+      }
+    })
+  );
+  await page.route(`${filePath}/stream-ticket`, (route) => {
+    const { revision, range } = route.request().postDataJSON() as {
+      revision: string;
+      range?: { offset: number; length: number };
+    };
+    expect(revision).toBe(`2-${bodies[1]!.byteLength}`);
+    rangeReads.push(range);
+    return route.fulfill({ json: { ticket: String(rangeReads.length - 1) } });
+  });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
       value: {
@@ -2565,11 +2662,40 @@ async function openConversationFileThroughRelay(page: Page, format: 'text' | 'ma
         'fin:upload-2',
         'complete:upload-2'
       ]);
-      expect(carriers).toBe(1);
-      expect(oldRequests).toBe(0);
+      expect(carriers()).toBe(1);
+      expect(oldRequests()).toBe(0);
     }
   };
 }
+
+test('Hosted Files blocks another selection until the upload settles', async ({ page }) => {
+  await installConversationFileRelay(page);
+  await openHostedSend(page);
+  const gate = Promise.withResolvers<void>();
+  await page.route('**/uploads/preflight', async (route) => {
+    await gate.promise;
+    await route.fallback();
+  });
+  const button = page.locator('.files-drop-target');
+  const input = page.locator('.related-files-input');
+  try {
+    const [picker] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+    await picker.setFiles({
+      name: 'held.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('held')
+    });
+    await expect(input).toBeDisabled();
+    await expect(button).toBeDisabled();
+    await expect(button).not.toHaveAttribute('aria-disabled', 'false');
+    await expect(button).toHaveCSS('cursor', 'not-allowed');
+  } finally {
+    gate.resolve();
+  }
+  await expect(page.locator('.file-open').filter({ hasText: 'held.txt' })).toBeVisible();
+  await expect(button).toBeEnabled();
+  await expect(input).toBeEnabled();
+});
 
 downloadTest(
   'Hosted Files uploads, previews, and downloads through one browser Relay socket',

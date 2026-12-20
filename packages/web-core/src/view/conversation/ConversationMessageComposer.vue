@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useConversationFilePicker } from '../../service/conversation-file-picker.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
@@ -24,8 +25,7 @@ import '../composer/composer-toolbar.css';
 import {
   resolveMarAgentDefaultReasoningEffort,
   type MarAgentReasoningEffort,
-  type ConversationTemplateSummary,
-  type ConversationUpload
+  type ConversationTemplateSummary
 } from '@myagentroam/protocol';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
@@ -47,10 +47,12 @@ import {
   conversationSubmissionContext,
   type createConversationWorkspaceService
 } from '../../service/conversation-workspace-service.js';
-import type {
-  ConversationAttachment,
-  createConversationEntryService
-} from '../../service/conversation-entry-service.js';
+import {
+  createConversationAttachment,
+  uploadConversationAttachment,
+  type ConversationAttachment
+} from '../../service/conversation-attachment.js';
+import type { createConversationEntryService } from '../../service/conversation-entry-service.js';
 import { errorCode } from '../../util/api-error.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import {
@@ -193,16 +195,20 @@ const selectedSubmissionContext = computed(() => {
     : conversationSubmissionContext(conversation.nodeId, conversation.id);
 });
 // A draft can change projects or templates without replacing the entry service.
+const attachmentOwner = computed(() =>
+  JSON.stringify([
+    selectedSubmissionContext.value,
+    snapshot.value?.conversation.activeVersionId,
+    props.entry?.projectId.value,
+    props.entry?.selectedTemplateId.value
+  ])
+);
+function attachmentWatchId() {
+  return props.draft && !props.entry?.target.value ? undefined : props.workspace.selectedWatchId();
+}
+// Dialogs and drops stay bound to the exact Watch; only the native picker can resume.
 function attachmentTarget() {
-  if (props.draft && props.entry) {
-    return JSON.stringify([
-      props.entry.projectId.value,
-      props.entry.selectedTemplateId.value,
-      selectedSubmissionContext.value,
-      props.entry.target.value ? props.workspace.selectedWatchId() : undefined
-    ]);
-  }
-  return JSON.stringify([selectedSubmissionContext.value, props.workspace.selectedWatchId()]);
+  return JSON.stringify([attachmentOwner.value, attachmentWatchId()]);
 }
 const dialogSignal = useMessageBoxSignal(attachmentTarget);
 const submitting = computed(
@@ -239,9 +245,8 @@ const {
 const pendingAttachments = computed(() =>
   attachments.value.some((attachment) => attachment.status === 'UPLOADING')
 );
-const failedDraftAttachments = computed(
-  () =>
-    props.draft === true && attachments.value.some((attachment) => attachment.status === 'FAILED')
+const failedAttachments = computed(() =>
+  attachments.value.some((attachment) => attachment.status === 'FAILED')
 );
 const completedAttachmentIds = computed(() =>
   attachments.value.flatMap((attachment) =>
@@ -305,7 +310,7 @@ const sendDisabled = computed(
   () =>
     composerReadonly.value ||
     pendingAttachments.value ||
-    failedDraftAttachments.value ||
+    failedAttachments.value ||
     !inputHasContent.value ||
     configurationUpdating.value ||
     modelUnavailable.value
@@ -451,8 +456,9 @@ const loadedTemplateLabel = computed(() =>
     ? ''
     : translate('conversations.loadedTemplateNamed', { name: templateName.value })
 );
+const canAcceptFiles = () => !disposed && !composerReadonly.value;
 const attachmentInput = createComposerAttachmentInputService({
-  canAcceptFiles: () => !disposed && !composerReadonly.value,
+  canAcceptFiles,
   targetKey: attachmentTarget,
   addFiles: queueFiles,
   confirmDrop: confirmDroppedAttachments,
@@ -466,17 +472,13 @@ watch(input, () => {
 });
 
 const attachmentBindings = computed(attachmentInput.bindings);
-function chooseFiles(): void {
-  if (composerReadonly.value) return;
-  fileInput.value?.click();
-}
-
-function selectedFiles(event: Event): void {
-  const element = event.target as HTMLInputElement;
-  if (element === fileInput.value && element.files !== null)
-    attachmentBindings.value.onAttachText(element.files);
-  element.value = '';
-}
+const filePicker = useConversationFilePicker({
+  target: () => attachmentOwner.value,
+  watchId: attachmentWatchId,
+  failed: () => props.workspace.watchFailureCode?.value !== undefined,
+  writable: canAcceptFiles,
+  accept: (files) => attachmentBindings.value.onAttachText(files)
+});
 
 function queueFiles(files: Iterable<File>): void {
   if (props.draft && props.entry) {
@@ -488,23 +490,15 @@ function queueFiles(files: Iterable<File>): void {
       showMessage(translate('conversations.attachmentLimit'), 'warning');
       break;
     }
-    const attachment = reactive<ConversationAttachment>({
-      id: createUuid(),
-      file,
-      previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
-      name: file.name,
-      clientRequestId: createUuid(),
-      controller: new AbortController(),
-      receivedBytes: 0,
-      status: props.draft && snapshot.value === undefined ? 'PENDING' : 'UPLOADING'
-    });
+    const attachment = reactive(createConversationAttachment(file));
     attachments.value = [...attachments.value, attachment];
     messageIntent = undefined;
-    if (attachment.status === 'UPLOADING') void uploadAttachment(attachment);
+    if (!props.draft || snapshot.value !== undefined) void uploadAttachment(attachment);
   }
 }
 
 async function uploadAttachment(attachment: ConversationAttachment): Promise<void> {
+  attachment.status = 'UPLOADING';
   try {
     if (isBmpAttachment(attachment.file)) {
       // Conversion is local. A replacement Watch must not inherit the pending upload.
@@ -514,31 +508,15 @@ async function uploadAttachment(attachment: ConversationAttachment): Promise<voi
       applyConvertedImage(attachment, file);
       attachment.name = file.name;
       if (!attachmentInput.isCurrent(owner)) {
-        updateAttachment(attachment.id, {
-          status: 'FAILED',
-          error: translate('conversations.attachmentUploadPaused')
-        });
+        attachment.status = 'FAILED';
+        attachment.error = translate('conversations.attachmentUploadPaused');
         return;
       }
     }
-    const result = await props.workspace.uploadFile(
-      attachment.file,
-      attachment.clientRequestId,
-      (upload) => updateUploadProgress(attachment.id, upload),
-      attachment.controller.signal,
-      'MESSAGE_ATTACHMENT'
-    );
-    updateAttachment(attachment.id, {
-      receivedBytes: result.receivedBytes,
-      status: 'COMPLETED',
-      name: result.name,
-      ...(result.file === undefined ? {} : { fileId: result.file.id })
-    });
+    await uploadConversationAttachment(attachment, props.workspace.uploadFile);
   } catch (error) {
-    updateAttachment(attachment.id, {
-      status: 'FAILED',
-      error: conversationErrorMessage(error)
-    });
+    attachment.status = 'FAILED';
+    attachment.error = conversationErrorMessage(error);
   }
 }
 
@@ -552,41 +530,8 @@ function retryAttachment(attachmentId: string): void {
   }
   const attachment = attachments.value.find((candidate) => candidate.id === attachmentId);
   if (attachment === undefined || attachment.status !== 'FAILED') return;
-  const retry = reactive<ConversationAttachment>({
-    id: attachment.id,
-    file: attachment.file,
-    previewUrl: attachment.previewUrl,
-    name: attachment.name,
-    clientRequestId: createUuid(),
-    controller: new AbortController(),
-    receivedBytes: 0,
-    status: 'UPLOADING'
-  });
-  attachments.value = attachments.value.map((candidate) =>
-    candidate.id === attachmentId ? retry : candidate
-  );
   messageIntent = undefined;
-  void uploadAttachment(retry);
-}
-
-function updateUploadProgress(attachmentId: string, upload: ConversationUpload): void {
-  updateAttachment(attachmentId, {
-    receivedBytes: upload.receivedBytes,
-    status: upload.status === 'COMPLETED' ? 'COMPLETED' : 'UPLOADING',
-    name: upload.name,
-    ...(upload.file === undefined ? {} : { fileId: upload.file.id })
-  });
-}
-
-function updateAttachment(
-  attachmentId: string,
-  patch: Partial<
-    Pick<ConversationAttachment, 'name' | 'receivedBytes' | 'status' | 'fileId' | 'error'>
-  >
-): void {
-  attachments.value = attachments.value.map((attachment) =>
-    attachment.id === attachmentId ? { ...attachment, ...patch } : attachment
-  );
+  void uploadAttachment(attachment);
 }
 
 function removeAttachment(attachmentId: string): void {
@@ -897,6 +842,7 @@ function attachmentError(attachment: ConversationAttachment): string | undefined
 
 function conversationErrorMessage(error: unknown): string {
   switch (errorCode(error)) {
+    case 'UPLOAD_CANCELLED':
     case 'COMPOSER_IMAGE_CONVERSION_FAILED':
     case 'COMPOSER_IMAGE_LIMIT_EXCEEDED':
       return errorMessage(error);
@@ -1081,12 +1027,15 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
         :class="{ 'is-mobile': mobileViewport }"
       >
         <input
-          :key="attachmentBindings.attachmentTarget"
+          :key="filePicker.key"
           ref="fileInput"
           class="conversation-file-input"
           type="file"
           multiple
-          @change="selectedFiles"
+          :disabled="filePicker.disabled"
+          @click="filePicker.open"
+          @cancel="filePicker.cancel"
+          @change="filePicker.change"
         />
         <button
           v-tooltip="translate('conversations.addAttachment')"
@@ -1094,7 +1043,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
           type="button"
           :disabled="composerReadonly"
           :aria-label="translate('conversations.addAttachment')"
-          @click="chooseFiles"
+          @click="fileInput?.click()"
         >
           <MarIcon name="attachment" />
         </button>

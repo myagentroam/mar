@@ -1,4 +1,10 @@
 import { createConversationDraftService } from './conversation-draft-service.js';
+import {
+  createConversationAttachment,
+  uploadConversationAttachment,
+  type ConversationAttachment,
+  type UploadConversationFile
+} from './conversation-attachment.js';
 import { createUuid } from '../util/uuid.js';
 import {
   conversationModelOptionsSchema,
@@ -6,8 +12,7 @@ import {
   type ConversationTemplateSummary,
   type MarAgentReasoningEffort,
   type ConversationModelOptions,
-  type ConversationSnapshot,
-  type ConversationUpload
+  type ConversationSnapshot
 } from '@myagentroam/protocol';
 import { computed, ref, shallowRef, type Ref } from 'vue';
 import { listAvailableConversationTemplates } from './conversation-template-client.js';
@@ -17,19 +22,6 @@ import {
   isBmpAttachment,
   normalizeComposerImage
 } from '../util/composer-image-compatibility.js';
-
-export interface ConversationAttachment {
-  readonly id: string;
-  file: File;
-  previewUrl: string | null;
-  name: string;
-  clientRequestId: string;
-  readonly controller: AbortController;
-  fileId?: string;
-  receivedBytes: number;
-  status: 'PENDING' | 'UPLOADING' | 'COMPLETED' | 'FAILED';
-  error?: string;
-}
 
 interface FirstMessageSubmission {
   readonly capturePromotion?: (nodeId: string, id: string) => () => void;
@@ -44,13 +36,7 @@ interface FirstMessageSubmission {
       Ref<Pick<ConversationSnapshot, 'conversation' | 'models'> | undefined>
     >;
     rememberConversation(conversation: ConversationSnapshot['conversation']): void;
-    uploadFile(
-      file: File,
-      clientRequestId: string,
-      onProgress?: (upload: ConversationUpload) => void,
-      signal?: AbortSignal,
-      purpose?: import('@myagentroam/protocol').ConversationUploadPurpose
-    ): Promise<ConversationUpload>;
+    readonly uploadFile: UploadConversationFile;
     sendMessage(input: {
       readonly historyBody: string;
       readonly prompt: string;
@@ -188,16 +174,7 @@ export function createConversationEntryService(
     if (submitting.value || disposed) return;
     for (const file of files) {
       if (attachments.value.length >= 32) break;
-      attachments.value.push({
-        id: createUuid(),
-        file,
-        name: file.name,
-        previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
-        clientRequestId: createUuid(),
-        controller: new AbortController(),
-        receivedBytes: 0,
-        status: 'PENDING'
-      });
+      attachments.value.push(createConversationAttachment(file));
     }
   }
 
@@ -221,18 +198,7 @@ export function createConversationEntryService(
   ): Promise<void> {
     const workspace = options.submission!.workspace;
     requireCurrent();
-    if (
-      attachment.status === 'FAILED' &&
-      attachment.error !== undefined &&
-      /^[A-Z][A-Z0-9_]+$/u.test(attachment.error)
-    )
-      attachment.clientRequestId = createUuid();
     attachment.status = 'UPLOADING';
-    const progress = (upload: ConversationUpload): void => {
-      attachment.receivedBytes = upload.receivedBytes;
-      attachment.name = upload.name;
-      if (upload.file !== undefined) attachment.fileId = upload.file.id;
-    };
     try {
       if (isBmpAttachment(attachment.file)) {
         const file = await normalizeComposerImage(attachment.file);
@@ -241,16 +207,7 @@ export function createConversationEntryService(
         applyConvertedImage(attachment, file);
         attachment.name = file.name;
       }
-      const result = await workspace.uploadFile(
-        attachment.file,
-        attachment.clientRequestId,
-        progress,
-        attachment.controller.signal,
-        'MESSAGE_ATTACHMENT'
-      );
-      progress(result);
-      attachment.status = 'COMPLETED';
-      delete attachment.error;
+      await uploadConversationAttachment(attachment, workspace.uploadFile);
     } catch (error) {
       attachment.status = 'FAILED';
       attachment.error =

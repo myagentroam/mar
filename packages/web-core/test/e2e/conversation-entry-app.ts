@@ -93,6 +93,10 @@ const workspace = createConversationWorkspaceService({
 });
 workspace.composerDraft.bindStorage(createAccountStorage(sessionStorage, 1));
 if (new URL(location.href).searchParams.has('watch-events')) {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') workspace.handleVisibility();
+    else void workspace.beginSelectedConversationWatch();
+  });
   window.addEventListener('fixture-hosted-watch', (event) => {
     if (event instanceof CustomEvent && !workspace.applyDirectoryMessage(event.detail))
       workspace.handleWatchEvent(event.detail);
