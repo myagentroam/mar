@@ -1,7 +1,7 @@
 export const errorPresentationZhCN = {
   errors: {
     NETWORK_PROXY_RESPONSE_INVALID: '网络代理响应无效，请刷新后重试。',
-    NETWORK_PROXY_DELETED: '代理已删除，请重新选择代理或主动改为直连。',
+    NETWORK_PROXY_DELETED: '代理已删除。请选择其他代理；如代理为可选项，也可选择“不使用代理”。',
     NETWORK_PROXY_DISABLED: '代理已禁用。',
     NETWORK_PROXY_ACCESS_DENIED: '无权使用此代理。',
     NETWORK_PROXY_INVALID: '请检查网络代理配置。',

@@ -97,7 +97,7 @@ function optionLabel(item: NetworkProxyOption) {
     >
       <MarOption
         :disabled="required"
-        :label="translate('marAgentModels.networkProxyDirect')"
+        :label="translate('networkProxyManagement.noProxy')"
         value="DIRECT"
       />
       <MarOption :label="translate('networkProxyManagement.useResource')" value="RESOURCE" />

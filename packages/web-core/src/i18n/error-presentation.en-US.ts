@@ -2,7 +2,7 @@ export const errorPresentationEnUS = {
   errors: {
     NETWORK_PROXY_RESPONSE_INVALID: 'Invalid network proxy response. Refresh and try again.',
     NETWORK_PROXY_DELETED:
-      'The network proxy was deleted. Choose another proxy or explicitly select a direct connection.',
+      'The network proxy was deleted. Choose another proxy or, if optional, select “No proxy”.',
     NETWORK_PROXY_DISABLED: 'The network proxy is disabled.',
     NETWORK_PROXY_ACCESS_DENIED: 'You do not have permission to use this network proxy.',
     NETWORK_PROXY_INVALID: 'Check the network proxy configuration.',

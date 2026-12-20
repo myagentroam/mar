@@ -30,7 +30,6 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, useId, watch } fro
 import { MarMessageBox } from '../../service/message-box-service.js';
 import {
   XAI_SUBSCRIPTION_BASE_URL,
-  modelSocks5UrlSchema,
   resolveMarAgentDefaultReasoningEffort
 } from '@myagentroam/protocol';
 import type {
@@ -69,6 +68,7 @@ import { createModelTransportTestService } from '../../service/model-transport-t
 import { createCodexCatalogInteractionService } from '../../service/codex-catalog-interaction-service';
 import {
   proxyUpdate,
+  proxySelectionError,
   networkProxySelectionFrom,
   type NetworkProxySelection
 } from '../../model/network-proxy-selection.js';
@@ -435,22 +435,10 @@ const rules = computed<FormRules>(() => ({
   proxySelection: [
     {
       validator: (_rule, _value, callback) => {
-        const selection = draft.proxySelection;
-        if (
-          !isOAuthProtocol(draft.protocol) &&
-          selection.kind === 'RESOURCE' &&
-          !selection.reference.id
-        )
-          return callback(new Error(translate('networkProxyManagement.pick')));
-        const proxy = selection.kind === 'INLINE' ? selection.socks5Url.trim() : '';
-        if (
-          isOAuthProtocol(draft.protocol) ||
-          selection.kind !== 'INLINE' ||
-          !proxy ||
-          modelSocks5UrlSchema.safeParse(proxy).success
-        )
-          return callback();
-        callback(new Error(translate('marAgentModels.codexProxyInvalid')));
+        if (isOAuthProtocol(draft.protocol)) return callback();
+        const error = proxySelectionError(draft.proxySelection);
+        if (error) return callback(new Error(translate(error)));
+        callback();
       }
     }
   ],
@@ -515,17 +503,9 @@ const credentialRules = computed<FormRules>(() => ({
   proxySelection: [
     {
       validator: (_rule, _value, callback) => {
-        const selection = credentialDraft.proxySelection;
-        if (selection.kind === 'RESOURCE' && !selection.reference.id)
-          return callback(new Error(translate('networkProxyManagement.pick')));
-        if (selection.kind !== 'INLINE' || !selection.socks5Url.trim()) return callback();
-        try {
-          const url = new URL(selection.socks5Url.trim());
-          if (url.protocol !== 'socks5:') throw new Error();
-          callback();
-        } catch {
-          callback(new Error(translate('marAgentModels.codexProxyInvalid')));
-        }
+        const error = proxySelectionError(credentialDraft.proxySelection);
+        if (error) return callback(new Error(translate(error)));
+        callback();
       }
     }
   ]
@@ -2706,7 +2686,7 @@ onBeforeUnmount(() => {
                       'errors.NETWORK_PROXY_' + selectedCredentialDetails.networkProxy.status
                     )
                 : (selectedCredentialDetails.socks5Url ??
-                  translate('marAgentModels.networkProxyDirect'))
+                  translate('networkProxyManagement.noProxy'))
             }}</code>
           </MarDescriptionsItem>
         </MarDescriptions>

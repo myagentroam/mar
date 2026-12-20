@@ -143,7 +143,6 @@ export const modelManagementEnUS = {
     imageGenerationProviderOpenAi: 'OpenAI',
     imageGenerationAuthType: 'Authentication',
     imageGenerationProxyConfigured: 'Configured',
-    imageGenerationProxyDirect: 'Direct connection',
     imageGenerationApiKey: 'API Key',
     imageGenerationKeepKey: 'Leave blank to keep the saved key',
     imageGenerationAdd: 'Add image model',
@@ -317,7 +316,6 @@ export const modelManagementEnUS = {
     codexLastChecked: 'Last check',
     codexProxy: 'SOCKS5 proxy',
     networkProxyMode: 'Proxy selection',
-    networkProxyDirect: 'Direct connection',
     networkProxyCustom: 'Custom SOCKS5 URL',
     networkProxyOptionsLoadFailed:
       'Unable to load network proxy options. The current selection is preserved.',

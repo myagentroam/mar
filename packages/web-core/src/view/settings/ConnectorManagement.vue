@@ -24,12 +24,13 @@ import type {
   ConnectorTemplate,
   ResourceOwnership
 } from '@myagentroam/protocol';
-import { connectorUploadLimits, modelSocks5UrlSchema } from '@myagentroam/protocol';
+import { connectorUploadLimits } from '@myagentroam/protocol';
 import { createConnectorManagementService } from '../../service/connector-management-service.js';
 import { createCodexCredentialManagementService } from '../../service/codex-credential-management-service.js';
 import type { CodexCredentialSummary } from '@myagentroam/protocol';
 import {
   networkProxySelectionFrom,
+  proxySelectionError,
   type NetworkProxySelection
 } from '../../model/network-proxy-selection.js';
 import type { NetworkProxyReference } from '@myagentroam/protocol';
@@ -96,7 +97,8 @@ const proxyOwnership = computed(() => {
 function changeProxy(key: string, selection: NetworkProxySelection) {
   selections.value[key] = selection;
   draft.config[key] = selection.kind === 'INLINE' ? selection.socks5Url : null;
-  if (selection.kind === 'RESOURCE' && selection.reference.id)
+  // Both resource and direct modes store null in config, so switching between them may not trigger field validation.
+  if (selection.kind === 'DIRECT' || (selection.kind === 'RESOURCE' && selection.reference.id))
     form.value?.clearValidate('config.' + key);
 }
 
@@ -217,10 +219,11 @@ const rules = computed<FormRules>(() => {
       {
         validator: (_rule, value, callback) => {
           const selection = selections.value[key];
-          if (field.format === 'socks5-url' && selection?.kind === 'RESOURCE')
-            return selection.reference.id
-              ? callback()
-              : callback(new Error(translate('networkProxyManagement.pick')));
+          if (field.format === 'socks5-url' && selection) {
+            const error = proxySelectionError(selection);
+            if (error) return callback(new Error(translate(error)));
+            if (selection.kind === 'RESOURCE') return callback();
+          }
           const current = typeof value === 'string' ? value : '';
           const required = requiredFields.value.has(key);
           const keepConfigured =
@@ -242,11 +245,7 @@ const rules = computed<FormRules>(() => {
             current.length > field.maxLength
           )
             return callback(new Error(translate('marAgentModels.connectorValueTooLong')));
-          if (
-            current.length > 0 &&
-            ((field.format === 'socks5-url' && !modelSocks5UrlSchema.safeParse(current).success) ||
-              (field.writeOnly && field.enum && !field.enum.includes(current)))
-          )
+          if (current.length > 0 && field.writeOnly && field.enum && !field.enum.includes(current))
             return callback(new Error(translate('marAgentModels.connectorValueInvalid')));
           callback();
         },
@@ -476,10 +475,8 @@ async function save(): Promise<void> {
             networkProxyIds[key] = selected.reference.id;
           continue;
         }
-        const entered = draft.config[key];
-        const proxy = typeof entered === 'string' ? entered.trim() : '';
-        if (proxy !== (configuredFields.value[key] ? savedProxies[key] : ''))
-          config[key] = proxy || null;
+        const proxy = selected?.kind === 'INLINE' ? selected.socks5Url.trim() : null;
+        if (proxy !== (configuredFields.value[key] ? savedProxies[key] : null)) config[key] = proxy;
       } else if (field.writeOnly) {
         const entered = draft.config[key];
         if (typeof entered === 'string' && entered.length > 0) config[key] = entered;

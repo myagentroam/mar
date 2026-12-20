@@ -179,6 +179,14 @@ describe('Model management component behavior', () => {
         await trigger(button(view, labels.duplicate), 'onClick');
         expect(control(view, labels.codexProxy, 'MarInput').props['modelValue']).toBe(proxy);
         await trigger(control(view, labels.codexProxy, 'MarInput'), 'onUpdate:modelValue', '');
+        validate.mockClear();
+        rule.validator({}, '', validate);
+        expect(validate).toHaveBeenCalledWith(expect.any(Error));
+        await trigger(
+          control(view, labels.codexProxy, 'MarSelect'),
+          'onUpdate:modelValue',
+          'DIRECT'
+        );
         await trigger(button(view, labels.save), 'onClick');
         expect(
           JSON.parse(
@@ -913,6 +921,13 @@ describe('Model management component behavior', () => {
         control(view, messages.credentialName, 'MarInput'),
         'onUpdate:modelValue',
         'Fixture login'
+      );
+      await trigger(button(view, messages.chatgptStartLogin), 'onClick');
+      expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+      await trigger(
+        control(view, messages.codexProxy, 'MarSelect'),
+        'onUpdate:modelValue',
+        'DIRECT'
       );
       request.mockRejectedValueOnce(new Error('Fixture login unavailable'));
       await trigger(button(view, messages.chatgptStartLogin), 'onClick');

@@ -263,7 +263,14 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       .fill('rotated-image-secret');
     await expect(proxy).toHaveValue(savedProxy);
     await expect(proxy).toHaveAttribute('type', 'password');
-    await proxy.clear();
+    await proxy.fill('   ');
+    await editDialog.getByRole('button', { name: labels.save, exact: true }).click();
+    await expect(proxy).toHaveAttribute('aria-invalid', 'true');
+    expect(writes).toHaveLength(2);
+    await editDialog.locator('.network-proxy-field').getByRole('combobox').first().click();
+    await page
+      .getByRole('option', { name: locale === 'zh-CN' ? '不使用代理' : 'No proxy', exact: true })
+      .click();
     await editDialog.getByRole('button', { name: labels.save, exact: true }).click();
     await expect(editDialog).toHaveCount(0);
     expect(writes[2]?.['config']).toMatchObject({
@@ -896,6 +903,14 @@ test('ImageGen submits a resource binding instead of the proxy URL', async ({ pa
   await dialog.getByLabel('模型 ID', { exact: true }).fill('gpt-image-2');
   await dialog.getByRole('textbox', { name: 'API Key' }).fill('example-key');
   const field = dialog.locator('.network-proxy-field');
+  await field.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '使用网络代理' }).click();
+  await dialog.getByText('创建', { exact: true }).click();
+  await expect(dialog.getByRole('alert').filter({ hasText: '请选择网络代理' })).toBeVisible();
+  expect(posted).toBeUndefined();
+  await field.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '不使用代理', exact: true }).click();
+  await expect(dialog.getByRole('alert').filter({ hasText: '请选择网络代理' })).toHaveCount(0);
   await field.getByRole('combobox').first().click();
   await page.getByRole('option', { name: '使用网络代理' }).click();
   await field.getByRole('combobox').last().click();

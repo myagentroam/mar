@@ -240,6 +240,16 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       await expect(input).toHaveValue(proxy);
       await input.fill('');
       await dialog.getByRole('button', { name: save, exact: true }).click();
+      await expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(writes).toHaveLength(1);
+      await proxyField.getByRole('combobox').first().click();
+      await page
+        .getByRole('option', {
+          name: locale === 'zh-CN' ? '不使用代理' : 'No proxy',
+          exact: true
+        })
+        .click();
+      await dialog.getByRole('button', { name: save, exact: true }).click();
       await expect(dialog).toBeHidden();
       expect(writes[1]?.socks5Url).toBeNull();
       await page.getByRole('button', { name: edit, exact: true }).click();
@@ -247,7 +257,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       await expect(
         dialog
           .locator('.network-proxy-field')
-          .getByText(locale === 'zh-CN' ? '直连' : 'Direct connection', { exact: true })
+          .getByText(locale === 'zh-CN' ? '不使用代理' : 'No proxy', { exact: true })
           .filter({ visible: true })
       ).toBeVisible();
       const bounds = await dialog.boundingBox();
@@ -366,6 +376,10 @@ test('network proxy management previews impact and requires confirmation', async
   let attempts = 0;
   await page.route('**/api/network-proxies**', async (route) => {
     const request = route.request();
+    if (request.url().endsWith('/network-proxies/test')) {
+      expect(request.postDataJSON()).toEqual({ id: rows[0]!.id });
+      return route.fulfill({ json: { durationMs: 42 } });
+    }
     if (request.method() === 'DELETE') {
       expect(request.postDataJSON()).toEqual({ revision: 1, referenceCount: 3 });
       if (++attempts === 1)
@@ -405,7 +419,12 @@ test('network proxy management previews impact and requires confirmation', async
   expect(refreshBox!.x).toBeCloseTo(filterBox!.x, 0);
   expect(refreshBox!.y).toBeGreaterThan(filterBox!.y + filterBox!.height);
   expect(createBox!.x - refreshBox!.x - refreshBox!.width).toBeCloseTo(8, 0);
+  await expect(page.getByRole('button', { name: '从服务器测试', exact: true })).toHaveCount(3);
   await shot('list');
+  await page.getByRole('button', { name: '从服务器测试', exact: true }).first().click();
+  await expect(
+    page.getByText('服务器连接成功，耗时 42 毫秒。执行节点的连通性未测试。', { exact: true })
+  ).toBeVisible();
   await keyword.fill('法兰克福');
   await status.click();
   await expect(page.getByRole('option')).toHaveCount(2);
@@ -547,6 +566,16 @@ test('model and OAuth share the proxy picker and retain a deleted reference unti
   await expect(page.getByRole('option', { name: /新加坡/ })).toBeVisible();
   await shot('model');
   await page.getByRole('option', { name: /新加坡/ }).click();
+  await field.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '自定义 SOCKS5 地址' }).click();
+  await field.locator('input[type=password]').fill('   ');
+  await dialog.getByText('保存', { exact: true }).click();
+  await expect(dialog.getByText('请输入 SOCKS5 地址', { exact: true })).toBeVisible();
+  expect(saves).toHaveLength(0);
+  await field.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '使用网络代理' }).click();
+  await field.getByRole('combobox').last().click();
+  await page.getByRole('option', { name: /新加坡/ }).click();
   await dialog.getByText('保存', { exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(saves[0]).toMatchObject({ networkProxyId: 'p1', socks5Url: null });
@@ -557,7 +586,7 @@ test('model and OAuth share the proxy picker and retain a deleted reference unti
   await expect(page.getByText('模型配置已保存。')).toHaveCount(0);
   await shot('deleted');
   await field.getByRole('combobox').first().click();
-  await page.getByRole('option', { name: '直连' }).click();
+  await page.getByRole('option', { name: '不使用代理' }).click();
   await dialog.getByText('保存', { exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(saves[1]).toMatchObject({ networkProxyId: null, socks5Url: null });
@@ -567,4 +596,12 @@ test('model and OAuth share the proxy picker and retain a deleted reference unti
   await expect(page.getByRole('option', { name: '使用网络代理' })).toBeVisible();
   await expect(page.getByText('模型配置已保存。')).toHaveCount(0);
   await shot('oauth');
+  await page.getByRole('option', { name: '自定义 SOCKS5 地址' }).click();
+  await dialog.getByRole('textbox').first().fill('Test OAuth');
+  const start = dialog.getByText('开始设备登录', { exact: true });
+  await start.click();
+  await expect(dialog.getByText('请输入 SOCKS5 地址', { exact: true })).toBeVisible();
+  await field.locator('input[type=password]').fill('socks5://proxy.test:1080/invalid-path');
+  await start.click();
+  await expect(dialog.getByRole('alert').filter({ hasText: /socks5:\/\//i })).toBeVisible();
 });

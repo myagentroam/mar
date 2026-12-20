@@ -574,7 +574,7 @@ onMounted(load);
             translate(
               selectedDetail.config.hasSocks5Url
                 ? 'marAgentModels.imageGenerationProxyConfigured'
-                : 'marAgentModels.imageGenerationProxyDirect'
+                : 'networkProxyManagement.noProxy'
             )
           }}</MarDescriptionsItem
         >
