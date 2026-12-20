@@ -1,3 +1,9 @@
+.mar-session-list-row {
+  --mar-session-action-size: 24px;
+  --mar-session-action-gap: 2px;
+  --mar-session-action-inset: 4px;
+}
+
 .mar-session-list-title {
   color: var(--mar-text-secondary);
 }

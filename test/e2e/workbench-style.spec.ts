@@ -627,6 +627,17 @@ for (const [theme, locale, width, titles] of [
   });
 }
 
+async function expectCompactRowAction(link: Locator, more: Locator) {
+  await expect(more).toBeVisible();
+  const time = (await link.locator('time').boundingBox())!;
+  const button = (await more.boundingBox())!;
+  expect(button.width).toBeGreaterThanOrEqual(24);
+  expect(button.height).toBeGreaterThanOrEqual(24);
+  const gap = button.x - time.x - time.width;
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThanOrEqual(3);
+}
+
 function sessionListColors(list: Locator) {
   return list.evaluate((element) => {
     const probe = document.createElement('span');
@@ -967,7 +978,9 @@ for (const { theme, width } of [
     ] as const) {
       // This fixture uses a mouse even at narrow viewport widths.
       await session.hover();
-      await session.locator('..').locator('.session-more-button').click();
+      const more = session.locator('..').locator('.session-more-button');
+      await expectCompactRowAction(session, more);
+      await more.click();
       const unpin = page.locator('.session-action-menu:visible').getByRole('menuitem', {
         name: 'Unpin',
         exact: true
@@ -1135,6 +1148,7 @@ for (const [theme, width] of [
     await expect(selected.getByText('Current conversation', { exact: true })).toBeVisible();
     await expect(idle.getByText('Other conversation', { exact: true })).toBeVisible();
     await selected.focus();
+    await expectCompactRowAction(selected, selected.locator('..').locator('.history-more-button'));
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
     await expect(selected).toBeFocused();

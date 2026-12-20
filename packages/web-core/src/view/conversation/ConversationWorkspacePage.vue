@@ -1978,7 +1978,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         </MarRegionStatus>
         <article
           v-if="assistantVisible && !assistant"
-          class="conversation-history-row personal-agent-row"
+          class="conversation-history-row mar-session-list-row personal-agent-row"
         >
           <button
             class="history-open"
@@ -2270,7 +2270,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                     <article
                       v-for="(conversation, chatIndex) in section.items"
                       :key="conversationKey(conversation)"
-                      class="mar-session-reorder-item conversation-history-row"
+                      class="mar-session-reorder-item conversation-history-row mar-session-list-row"
                       :class="[
                         pins.classes(conversation),
                         { 'personal-agent-row': group.key === 'assistant' },
@@ -3005,7 +3005,9 @@ p.history-empty-text {
 }
 
 .conversation-history-row:has(.history-row-actions) .history-open {
-  padding-inline-end: 34px;
+  padding-inline-end: calc(
+    var(--mar-session-action-size) + var(--mar-session-action-gap) + var(--mar-session-action-inset)
+  );
 }
 
 .history-title-row {
@@ -3046,7 +3048,7 @@ p.history-empty-text {
 .history-row-actions {
   position: absolute;
   top: 50%;
-  right: 5px;
+  right: var(--mar-session-action-inset);
   display: inline-flex;
   align-items: center;
   transform: translateY(-50%);
@@ -3055,8 +3057,8 @@ p.history-empty-text {
 .history-more-button {
   --mar-ui-action-icon-size: 14px;
   display: inline-grid;
-  width: 24px;
-  height: 24px;
+  width: var(--mar-session-action-size);
+  height: var(--mar-session-action-size);
   place-items: center;
   border: 0;
   border-radius: var(--mar-radius-control);

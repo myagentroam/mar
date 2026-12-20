@@ -196,6 +196,8 @@ for (const locale of ['zh-CN', 'en-US']) {
         const more = rows.nth(3).locator('.session-more-button');
         await expect(more).toBeVisible();
         const hovered = await measureRows(page);
+        const titleLoss = desktop[3]!.titleBounds.width - hovered[3]!.titleBounds.width;
+        expect(titleLoss).toBeLessThanOrEqual(20);
         await more.click();
         await expect(page.locator('.session-action-menu:visible')).toBeVisible();
         await page.screenshot({ path: testInfo.outputPath('desktop-menu.png') });
@@ -278,11 +280,11 @@ for (const locale of ['zh-CN', 'en-US']) {
         expect(desktop[0]!.titleScrollWidth).toBeGreaterThan(desktop[0]!.titleClientWidth);
         for (const sample of mobile) {
           for (const row of sample.rows) {
-            expect(row.minHeight).toBe('32px');
-            expect(row.fontSize).toBe('13px');
+            expect(row.minHeight).toBe('34px');
+            expect(row.fontSize).toBe('14px');
             expect(row.fontWeight).toBe('400');
-            expect(row.row.height).toBeCloseTo(32, 1);
-            expect(row.item.height).toBeCloseTo(row.first ? 37 : 34, 1);
+            expect(row.row.height).toBeCloseTo(34, 1);
+            expect(row.item.height).toBeCloseTo(row.first ? 39 : 36, 1);
           }
         }
       }

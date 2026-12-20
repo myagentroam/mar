@@ -538,7 +538,7 @@ function submitSessionSearch(): void {
         <div
           :data-session-id="session.id"
           :class="[
-            'session-row',
+            'session-row mar-session-list-row',
             {
               pinned: pinned(session),
               selected: selectedSessionId === session.id
@@ -924,7 +924,8 @@ function submitSessionSearch(): void {
   border-radius: inherit;
   background: transparent;
   color: var(--mar-text-primary);
-  padding: var(--mar-session-row-padding-block) 0.65rem;
+  padding-block: var(--mar-session-row-padding-block);
+  padding-inline: 0.65rem 10px;
   text-align: left;
   cursor: pointer;
 }
@@ -971,19 +972,23 @@ function submitSessionSearch(): void {
   background: var(--mar-fill-selection);
 }
 
+.session-row:has(.session-row-actions) .session-link {
+  padding-inline-end: var(--mar-session-action-gap);
+}
+
 .session-row-actions {
   display: inline-flex;
   flex: none;
   align-items: center;
-  padding: 0 0.35rem 0 0.1rem;
+  padding-inline-end: var(--mar-session-action-inset);
   background: transparent;
 }
 
 .session-more-button {
   --mar-ui-action-icon-size: 14px;
   display: inline-grid;
-  width: 24px;
-  height: 24px;
+  width: var(--mar-session-action-size);
+  height: var(--mar-session-action-size);
   place-items: center;
   border: 0;
   border-radius: var(--mar-radius-control);
@@ -1022,8 +1027,8 @@ function submitSessionSearch(): void {
       gap: 3px;
     }
 
-    .session-row-actions {
-      padding-inline: 0 2px;
+    .session-row {
+      --mar-session-action-inset: 2px;
     }
   }
 
