@@ -127,3 +127,47 @@ for (const width of [390, 1280]) {
     await expect(region.locator('[data-entry-key^="previous-session:"]')).toHaveCount(0);
   });
 }
+
+test('Returning to long cached replies does not build a temporary full first batch', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&direct-switch&dense-cache&long-cache`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.locator('[data-windowed]')).toBeVisible();
+  await expect(region.locator('[data-entry-key="previous-session:reply-99"]')).toBeInViewport();
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  await page.getByTestId('switch-cached').click();
+  await expect(
+    region.locator('.conversation-timeline[data-windowed] [data-entry-key="cached:reply-99"]')
+  ).toBeInViewport();
+  await expect(region.locator('[data-entry-key^="previous-session:"]')).toHaveCount(0);
+  const frames = await region.evaluate(async (el) => {
+    const frame = () => new Promise(requestAnimationFrame);
+    document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+    const samples = [];
+    for (let i = 0; i < 6; i++) {
+      await frame();
+      const bounds = el.getBoundingClientRect();
+      const tail = el
+        .querySelector('[data-entry-key="previous-session:reply-99"]')!
+        .getBoundingClientRect();
+      samples.push({
+        count: el.querySelectorAll('[data-entry-key]').length,
+        windowed: !!el.querySelector('.conversation-timeline[data-windowed]'),
+        covered:
+          tail.top < bounds.bottom &&
+          tail.bottom > bounds.top &&
+          el.querySelector('[data-window-block]')!.getBoundingClientRect().top <= bounds.top + 1
+      });
+    }
+    return samples;
+  });
+  expect(frames.every((sample) => sample.covered)).toBe(true);
+  expect(frames.at(-1)!.windowed).toBe(true);
+  expect(frames.at(-1)!.count).toBeLessThan(10);
+  expect(Math.max(...frames.map((sample) => sample.count))).toBe(frames.at(-1)!.count);
+});

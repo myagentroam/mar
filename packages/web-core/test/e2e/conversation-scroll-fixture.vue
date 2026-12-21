@@ -114,12 +114,17 @@ function denseSession(sessionId: string): ConversationTurn {
       id: 'dense',
       runId: null,
       status: 'SUCCEEDED',
-      items: Array.from({ length: sessionId === 'cached' ? 8 : 16 }, (_, i) => ({
-        id: `reply-${i}`,
-        kind: 'assistant_message',
-        status: 'COMPLETED',
-        payload: { text: `### ${sessionId} reply ${i}\n\n` + 'A **formatted** line.\n'.repeat(20) }
-      }))
+      items: Array.from(
+        { length: parameters.has('long-cache') ? 100 : sessionId === 'cached' ? 8 : 16 },
+        (_, i) => ({
+          id: `reply-${i}`,
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: {
+            text: `### ${sessionId} reply ${i}\n\n` + 'A **formatted** line.\n'.repeat(20)
+          }
+        })
+      )
     };
     denseSessions.set(sessionId, turn);
   }

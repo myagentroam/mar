@@ -31,6 +31,13 @@ const sessions = ref<Session[]>([
   },
   { id: 'child', sessionGroup: 'CHILD', runner: 'mar-agent', status: 'READY' }
 ] as Session[]);
+const readSessions = ref(new Set<string>());
+let rowReads: string[] | undefined;
+if (new URL(location.href).searchParams.has('selection-probe')) {
+  sessions.value.push(...['second', 'untouched'].map((id) => ({ ...sessions.value[0]!, id })));
+  rowReads = [];
+  Object.assign(window, { rowReads });
+}
 const service = createWorkbenchNotificationService(ref(undefined));
 const now = Date.now();
 service.recentRuns.value = Array.from({ length: 103 }, (_, index) => ({
@@ -132,7 +139,10 @@ const props = {
   activityLabel: () => 'Working',
   activityDateTime: () => undefined,
   activityTitle: () => undefined,
-  relativeActivity: () => '',
+  relativeActivity: (session: Session) => {
+    rowReads?.push(session.id);
+    return '';
+  },
   nodeId: 'node',
   workspaceId: 'workspace',
   skillSupported: false,
@@ -143,7 +153,7 @@ const props = {
   searching: false,
   refreshing: false,
   workspaceManageable: false,
-  unreadKind: () => 'unread' as const
+  unreadKind: (id: string) => (readSessions.value.has(id) ? undefined : ('unread' as const))
 };
 </script>
 
@@ -162,6 +172,7 @@ const props = {
       />
     </aside>
     <section class="conversation">
+      <button v-if="rowReads" @click="readSessions.add('untouched')">Mark untouched as read</button>
       <WorkspaceTabs
         :placement="mobile ? 'body' : 'header'"
         :tabs="[

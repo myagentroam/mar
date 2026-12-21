@@ -34,6 +34,7 @@ const rowSelector = '[data-window-block], .process-content > [data-entry-key]';
 export function createConversationRenderWindow(options: {
   root: Ref<HTMLElement | undefined>;
   itemCount: Ref<number>;
+  totalCount: Ref<number>;
   blocks: Ref<ConversationProcessBlock[]>;
   expanded: (block: ConversationProcessBlock) => boolean;
   hit: () => string | undefined;
@@ -71,22 +72,35 @@ export function createConversationRenderWindow(options: {
   let viewportHeight = 0;
   let prefix: ReturnType<typeof measuredReplyPrefix>;
 
+  function completedReply(block: ConversationProcessBlock) {
+    const entry = block.entries[0]?.displayItem;
+    if (
+      !block.groupId &&
+      entry?.type === 'item' &&
+      entry.item.kind === 'assistant_message' &&
+      entry.item.status === 'COMPLETED'
+    )
+      return entry.item;
+  }
+
+  function collectReplies(
+    rows: ConversationRowIndex,
+    measured?: Map<string, number>,
+    observedReplies?: Map<string, ConversationItem>
+  ) {
+    for (const { key, block } of rows.rows) {
+      const item = completedReply(block);
+      if (!item) continue;
+      observedReplies?.set(key, item);
+      if (!measured) continue;
+      const box = replySizes.get(item);
+      if (box?.width === columnWidth && !measured.has(key)) measured.set(key, box.height);
+    }
+  }
+
   function prepareShortWindow(rows: ConversationRowIndex, switching: boolean) {
     const measured = switching || prefix ? new Map<string, number>() : undefined;
-    for (const { key, block } of rows.rows) {
-      const entry = block.entries[0]?.displayItem;
-      if (
-        block.groupId ||
-        entry?.type !== 'item' ||
-        entry.item.kind !== 'assistant_message' ||
-        entry.item.status !== 'COMPLETED'
-      )
-        continue;
-      replies.set(key, entry.item);
-      if (!measured) continue;
-      const box = replySizes.get(entry.item);
-      if (box?.width === columnWidth) measured.set(key, box.height);
-    }
+    collectReplies(rows, measured, replies);
     if (!measured || !following || dragging || options.hit() || options.restoringEntry()) return;
     const previous = switching ? undefined : prefix?.rows.rows[prefix.first]?.key;
     return measuredReplyPrefix(rows, measured, viewportHeight, previous);
@@ -248,6 +262,9 @@ export function createConversationRenderWindow(options: {
     // collapse the scroll range when an append first enables windowing.
     if (root && (!index || width !== root.clientWidth))
       measureWidth(root, !index ? next : undefined);
+    // Seed the virtual tail from the same immutable replies as the first slice.
+    // Otherwise the estimated overscan mounts tall replies only to evict them on resize.
+    if (!index && width === Math.round(columnWidth)) collectReplies(next, heights);
     next.layout(heights, blockGap, recordGap, estimate, 0, estimates);
     // Rebase before a prepend so its owner can restore the same DOM anchor after patching.
     const oldTop =
@@ -281,7 +298,12 @@ export function createConversationRenderWindow(options: {
   const dirty = new Set<HTMLElement>();
   function update() {
     frame = undefined;
-    if (prefix) return extendPrefix(false);
+    // Long restores replace the first slice with the virtual range next frame.
+    // Do not build a batch that the range will immediately discard.
+    if (prefix) {
+      if (options.totalCount.value <= WINDOW_THRESHOLD) extendPrefix(false);
+      return;
+    }
     const root = options.root.value;
     if (!index || !root || !viewport || !root.clientWidth) return;
     if (dragging) return;
@@ -438,12 +460,16 @@ export function createConversationRenderWindow(options: {
         const row = target as HTMLElement;
         if (!observed.has(row)) continue;
         if (index) dirty.add(row);
-        else {
-          const item = replies.get(row.dataset.windowBlock!);
-          const box = borderBoxSize?.[0];
-          if (item && box && box.blockSize > 0)
-            replySizes.set(item, { width: box.inlineSize, height: box.blockSize });
-        }
+        const key = row.dataset.windowBlock;
+        if (!key) continue;
+        const position = index?.positions.get(key);
+        const item =
+          index && position !== undefined
+            ? completedReply(index.rows[position]!.block)
+            : replies.get(key);
+        const box = borderBoxSize?.[0];
+        if (item && box && box.blockSize > 0)
+          replySizes.set(item, { width: box.inlineSize, height: box.blockSize });
       }
       // The pane can grow or reflow in the same frame as a cached switch.
       // Its old two-screen budget may now expose a spacer before the next frame.

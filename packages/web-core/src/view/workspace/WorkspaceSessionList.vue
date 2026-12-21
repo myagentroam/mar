@@ -541,9 +541,19 @@ function submitSessionSearch(): void {
       ref="sessionListElement"
       class="session-list"
     >
+      <!-- Only parent-owned row bindings belong here. The slot tracks live metadata and menu
+           dependencies in the row itself, independently of list selection and restore batches. -->
       <WorkspaceSessionRow
         v-for="session in restoredSessions"
         :key="session.id"
+        v-memo="[
+          session,
+          selectedSessionId === session.id,
+          keepSessionActions(session.id),
+          pinnedDragEnabled(session),
+          draggingPinnedSessionId === session.id,
+          dragOverPinnedSessionId === session.id ? dragOverPinnedPosition : undefined
+        ]"
         v-slot="{ showActions, selected }"
         :selected="selectedSessionId === session.id"
         :keep-actions="keepSessionActions(session.id)"

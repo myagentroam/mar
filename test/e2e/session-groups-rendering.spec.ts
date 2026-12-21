@@ -50,6 +50,31 @@ for (const [width, theme] of [
   });
 }
 
+test('Changing selection skips unrelated rows but keeps their unread state live', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/session-groups.html');
+  try {
+    await page.goto(`${fixture.url}session-groups.html?selection-probe`);
+    const current = page.locator('.session-row.selected');
+    await expect(current).toHaveAttribute('data-session-id', 'main');
+    const badge = page.locator('[data-session-id="untouched"] .session-unread-label');
+    await expect(badge).toBeVisible();
+    const initial = await page.evaluate(() => Reflect.get(window, 'rowReads').splice(0));
+    expect(initial).toContain('untouched');
+    await page.locator('[data-session-id="second"] .session-link').click();
+    await expect(current).toHaveAttribute('data-session-id', 'second');
+    const reads = await page.evaluate(() => Reflect.get(window, 'rowReads'));
+    expect(reads).toContain('main');
+    expect(reads).not.toContain('untouched');
+    await page.getByRole('button', { name: 'Mark untouched as read' }).click();
+    await expect(badge).toBeHidden();
+    await expect(current).toHaveAttribute('data-session-id', 'second');
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Session rows keep their desktop and mobile density', async ({ page }, testInfo) => {
   const fixture = await startCustomThemeFixture();
   try {

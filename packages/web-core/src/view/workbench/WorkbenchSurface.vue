@@ -554,6 +554,13 @@ function openAsideTarget(target: {
 }): boolean {
   return props.page.aside.openAsideSession(target);
 }
+function sessionUnreadKind(sessionId: string) {
+  const target = props.page.selection.workspaceTarget;
+  return (
+    target &&
+    props.page.notifications.sessionUnreadKind(target.nodeId, target.workspaceId, sessionId)
+  );
+}
 function openSessionInPane(sessionId: string, destination: 'aside' | 'main'): boolean {
   const workspace = props.page.selection.workspaceTarget;
   if (!workspace || !props.page.aside.asideSupported) return false;
@@ -944,14 +951,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :refreshing="page.sessionList.refreshingWorkspaceSessions"
             :workspace-manageable="page.resources.selectedWorkspace.manageable !== false"
             :request="page.identity.request"
-            :unread-kind="
-              (sessionId) =>
-                page.notifications.sessionUnreadKind(
-                  page.selection.workspaceTarget?.nodeId!,
-                  page.resources.selectedWorkspace!.id,
-                  sessionId
-                )
-            "
+            :unread-kind="sessionUnreadKind"
             @create="page.selection.openNewSessionComposer"
             @open="page.selection.openSessionFromList"
             @open-main="(id) => openSessionInPane(id, 'main')"

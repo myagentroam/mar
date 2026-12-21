@@ -704,6 +704,7 @@ const {
 } = createConversationRenderWindow({
   root: timelineElement,
   itemCount: renderedItemCount,
+  totalCount: computed(() => conversationItemCount(props.turns)),
   blocks: processBlocks,
   expanded: (block) => disclosure.isOpen(block.id) === true,
   hit: () => hitEntry.value?.key,
