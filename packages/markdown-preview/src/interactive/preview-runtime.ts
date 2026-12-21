@@ -1,4 +1,5 @@
 import styles from './preview.css';
+import textStyles from '../text-reveal.css';
 import { observeStreamingReveal } from './streaming-reveal.js';
 import { createSession } from '@myagentroam/streaming-ui';
 import * as React from 'react';
@@ -31,7 +32,7 @@ function loadModule(name: string): object {
 // Shadow DOM scopes styles, not script privileges. Only bundled modules are
 // available through the resolver passed into each independent session.
 const sheet = new CSSStyleSheet();
-sheet.replaceSync(styles);
+sheet.replaceSync(styles + textStyles);
 
 /** One fence owns its renderer, streaming revisions and first-content observers. */
 export function mountPreview(holder: HTMLElement, reveal: () => void, fallback: () => void) {

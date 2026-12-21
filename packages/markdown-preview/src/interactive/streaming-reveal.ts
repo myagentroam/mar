@@ -1,4 +1,10 @@
-import { animateContent, revealBatchLimit } from '../content-reveal.js';
+import {
+  animateContent,
+  revealBatchLimit,
+  paintText,
+  textReveal,
+  type InkRun
+} from '../content-reveal.js';
 
 // The engine publishes a synchronous React commit. Drain its child insertions
 // here; the observer microtask discards ordinary input and chart updates.
@@ -34,20 +40,45 @@ function additions(
 export function observeStreamingReveal(surface: HTMLElement, holder: HTMLElement) {
   const motion = matchMedia('(prefers-reduced-motion: no-preference)');
   const active = new Map<HTMLElement, Animation>();
-  const observer = new MutationObserver(() => {});
+  let ink: InkRun[] = [];
+  let stopInk: (() => void) | undefined;
+  // Only records drained synchronously by the streaming commit are eligible.
+  // A user edit or state change must not inherit ranges on a reused Text node.
+  const observer = new MutationObserver((records) => {
+    if (ink.some((run) => !run.node.isConnected || records.some((r) => r.target === run.node)))
+      clearInk();
+  });
+  function clearInk() {
+    stopInk?.();
+    stopInk = undefined;
+    ink = [];
+    release();
+  }
+
   let ended = false;
   const viewport = new IntersectionObserver((entries) => {
     if (!ended && entries.at(-1)?.isIntersecting)
-      observer.observe(surface, { subtree: true, childList: true });
-    else observer.disconnect();
+      observer.observe(surface, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        characterDataOldValue: true
+      });
+    else {
+      observer.disconnect();
+      clearInk();
+    }
   });
   function release() {
-    if (!active.size) motion.removeEventListener('change', cancel);
+    if (!active.size && !ink.length) {
+      motion.removeEventListener('change', cancel);
+      document.removeEventListener('visibilitychange', cancel);
+    }
   }
   function cancel() {
     for (const animation of active.values()) animation.cancel();
     active.clear();
-    release();
+    clearInk();
   }
   function stop() {
     observer.disconnect();
@@ -64,7 +95,25 @@ export function observeStreamingReveal(surface: HTMLElement, holder: HTMLElement
     if (holder.hasAttribute('data-streaming-reveal') && getComputedStyle(holder).opacity !== '1')
       return;
     const batch = additions(surface, records, active);
-    if (!batch.size) return;
+    const changes = new Map<Text, number>();
+    if (globalThis.CSS?.highlights && records.length <= revealBatchLimit) {
+      for (const record of records) {
+        if (record.target instanceof Text && record.oldValue !== null) {
+          const node = record.target;
+          if (
+            node.data.startsWith(record.oldValue) &&
+            node.length > record.oldValue.length &&
+            !changes.has(node)
+          )
+            changes.set(node, record.oldValue.length);
+        } else if (!record.removedNodes.length && record.addedNodes.length <= revealBatchLimit) {
+          for (const node of record.addedNodes)
+            if (node instanceof Text && node.data.trim() && changes.size < revealBatchLimit)
+              changes.set(node, 0);
+        }
+      }
+    }
+    if (!batch.size && !changes.size && !ink.length) return;
     // A long preview can intersect the viewport while its new rows are still
     // below the internal scroll boundary. Never queue them for later replay.
     const bounds = surface.getBoundingClientRect();
@@ -74,7 +123,7 @@ export function observeStreamingReveal(surface: HTMLElement, holder: HTMLElement
       right = Math.min(innerWidth, bounds.right);
     // Read styles as a batch before starting effects. Respect authored animation
     // and opacity, including the built-in disabled-control treatment.
-    const targets = Array.from(batch).filter((node) => {
+    function visible(node: HTMLElement) {
       const rect = node.getBoundingClientRect();
       if (
         !rect.width ||
@@ -92,8 +141,46 @@ export function observeStreamingReveal(surface: HTMLElement, holder: HTMLElement
         style.visibility === 'visible' &&
         !node.getAnimations().length
       );
-    });
-    if (targets.length && !active.size) motion.addEventListener('change', cancel);
+    }
+    const targets = Array.from(batch).filter(visible);
+    const now = performance.now();
+    const next = ink.filter(
+      (run) =>
+        run.node.isConnected &&
+        now - run.at < textReveal.duration &&
+        !records.some((r) => r.target === run.node && !changes.has(run.node))
+    );
+    for (const [node, start] of changes) {
+      const parent = node.parentElement;
+      if (
+        !node.isConnected ||
+        !(parent instanceof HTMLElement) ||
+        !surface.contains(parent) ||
+        parent.isContentEditable ||
+        parent.closest('input,textarea,select,style,script,.recharts-wrapper,.katex') ||
+        node.length - start > textReveal.limit
+      )
+        continue;
+      if (
+        targets.some((el) => el.contains(parent)) ||
+        Array.from(active.keys()).some((el) => el.contains(parent)) ||
+        !visible(parent)
+      )
+        continue;
+      next.push({ node, start, end: node.length, at: now });
+    }
+    clearInk();
+    ink = next.slice(-revealBatchLimit);
+    if (ink.length || targets.length) {
+      motion.addEventListener('change', cancel);
+      document.addEventListener('visibilitychange', cancel);
+    }
+    if (ink.length)
+      stopInk = paintText(ink, () => {
+        ink = [];
+        stopInk = undefined;
+        release();
+      });
     for (const [order, node] of targets.entries()) {
       const animation = animateContent(node, 'mar-stream-reveal', order);
       active.set(node, animation);

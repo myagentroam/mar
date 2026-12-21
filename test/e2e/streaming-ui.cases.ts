@@ -935,6 +935,46 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     expect(await raw.textContent()).toBe(source + '\n~~');
   });
   // @test-covers packages/markdown-preview/src/interactive/streaming-reveal.ts
+  test('React streaming fades only appended text inside a stable paragraph', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const { view, update } = await livePreview(page);
+    const start =
+      'export default function App(){const [n,set]=React.useState("A");return <main><button onClick={()=>set(n+"B")}>{n}</button><p>First';
+    await update(start);
+    await page.locator('#rich [data-fence-ready] .markdown-interactive').waitFor();
+    const p = view.locator('p');
+    await expect(p).toHaveText('First');
+    await p.scrollIntoViewIfNeeded();
+    await expect(page.locator('#rich .markdown-interactive')).toHaveCSS('opacity', '1');
+    const ink = await view.evaluateHandle((root) => {
+      const seen: string[] = [];
+      const observer = new MutationObserver(() => {
+        for (const [key, h] of CSS.highlights)
+          if (key.startsWith('mar-reply-batch'))
+            for (const r of h) if (root.contains(r.startContainer)) seen.push(r.toString());
+      });
+      observer.observe(root, { childList: true, subtree: true, characterData: true });
+      return seen;
+    });
+    await view.getByRole('button').click();
+    await expect(view.getByRole('button')).toHaveText('AB');
+    expect(await ink.jsonValue()).toEqual([]);
+    await update(start + ' continues');
+    await expect(p).toHaveText('First continues');
+    await expect.poll(() => ink.jsonValue()).toEqual([' continues']);
+    await update(start + ' continues here');
+    await expect(p).toHaveText('First continues here');
+    await expect.poll(() => ink.jsonValue()).toContain(' here');
+    await expect(view.getByRole('button')).toHaveText('AB');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...CSS.highlights.keys()].filter((k) => k.startsWith('mar-reply-batch'))
+        )
+      )
+      .toEqual([]);
+  });
   test('React reveals only new streaming groups in a live dashboard', async ({ page }, info) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.setViewportSize({ width: 390, height: 820 });

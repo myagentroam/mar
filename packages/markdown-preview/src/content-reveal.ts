@@ -7,7 +7,6 @@ export const revealBatchLimit = 12;
 export const textReveal = {
   opacity: 0.3,
   duration: 160,
-  easing: 'ease-out',
   cadence: 200,
   limit: 256
 };
@@ -34,11 +33,65 @@ export const contentRevealStyle = {
   '--mar-content-motion': `${duration}ms ${easing}`
 };
 
+export function revealDelay(order: number) {
+  return Math.min(order * 24, 72);
+}
+
 export function animateContent(node: HTMLElement, id = 'mar-content-reveal', order = 0): Animation {
   return node.animate(
     { opacity: [opacity, 1] },
-    { id, duration, easing, delay: Math.min(order * 24, 72), fill: 'backwards' }
+    { id, duration, easing, delay: revealDelay(order), fill: 'backwards' }
   );
+}
+
+// One paint loop per surface, shared by all active text fragments. Each
+// range keeps its own clock, including fragments in the same syntax token.
+export type InkRun = { node: Text; start: number; end: number; at: number };
+export function paintText(runs: InkRun[], done: () => void) {
+  const colors = new Map<HTMLElement, string>();
+  const spans = runs.map(({ node, start, end, at }) => {
+    const parent = node.parentElement!;
+    if (!colors.has(parent)) colors.set(parent, getComputedStyle(parent).color);
+    const range = new Range();
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    return { range, at, key: '' };
+  });
+  for (const [el, color] of colors) el.style.setProperty('--mar-batch-ink', color);
+  let frame = 0;
+  function remove(span: (typeof spans)[number]) {
+    const h = CSS.highlights.get(span.key);
+    if (h?.delete(span.range) && !h.size) CSS.highlights.delete(span.key);
+    span.key = '';
+  }
+  function stop() {
+    cancelAnimationFrame(frame);
+    for (const span of spans) if (span.key) remove(span);
+    for (const el of colors.keys()) el.style.removeProperty('--mar-batch-ink');
+  }
+  function tick() {
+    const now = performance.now();
+    let pending = false;
+    for (const span of spans) {
+      const step = Math.floor((Math.max(0, now - span.at) * shades) / textReveal.duration);
+      const key = step >= shades ? '' : 'mar-reply-batch' + (step ? step + 1 : '');
+      if (key) pending = true;
+      if (key === span.key) continue;
+      if (span.key) remove(span);
+      if (!key) continue;
+      span.key = key;
+      const h = CSS.highlights.get(key);
+      if (h) h.add(span.range);
+      else CSS.highlights.set(key, new Highlight(span.range));
+    }
+    if (pending) frame = requestAnimationFrame(tick);
+    else {
+      stop();
+      done();
+    }
+  }
+  tick();
+  return stop;
 }
 
 function contentRevealMode(node: HTMLElement) {

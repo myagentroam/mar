@@ -76,9 +76,9 @@ function reveal(body: HTMLElement, append: Append, previous?: Append | null, pri
     document.hidden ||
     !globalThis.CSS?.highlights
   )
-    return;
+    return clearStructure(body);
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  if (reducedMotion.matches) return;
+  if (reducedMotion.matches) return clearStructure(body);
   const tail = revealText(body, append, previous, prior, reducedMotion, before);
   revealStructure(body, before?.structure, tail, append.text.length <= textReveal.limit);
 }
@@ -204,9 +204,9 @@ export const vReplyReveal: ObjectDirective<HTMLElement, Reply> = {
       boundaries.delete(body);
       return;
     }
-    const prior = active.get(body)?.edge;
-    clear(body);
-    reveal(body, value.append, oldValue?.append, prior);
+    const prior = active.get(body);
+    prior?.finish();
+    reveal(body, value.append, oldValue?.append, prior?.edge);
   },
   beforeUnmount: clear
 };

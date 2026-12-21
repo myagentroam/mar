@@ -1,0 +1,25 @@
+/* Shared by the Markdown document and the isolated preview shadow root. */
+::highlight(mar-reply-batch) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-1), transparent);
+}
+::highlight(mar-reply-batch2) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-2), transparent);
+}
+::highlight(mar-reply-batch3) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-3), transparent);
+}
+::highlight(mar-reply-batch4) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-4), transparent);
+}
+::highlight(mar-reply-batch5) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-5), transparent);
+}
+::highlight(mar-reply-batch6) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-6), transparent);
+}
+::highlight(mar-reply-batch7) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-7), transparent);
+}
+::highlight(mar-reply-batch8) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-8), transparent);
+}

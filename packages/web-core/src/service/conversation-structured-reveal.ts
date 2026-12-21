@@ -1,11 +1,28 @@
-import { animateContent, textReveal, revealBatchLimit } from '@myagentroam/markdown-preview/reveal';
+import {
+  animateContent,
+  textReveal,
+  revealBatchLimit,
+  revealDelay,
+  paintText,
+  type InkRun
+} from '@myagentroam/markdown-preview/reveal';
 
 // Bound work by painted text runs, not rows or bytes: syntax highlighting
 // can split a short code block into many independently colored nodes.
 const rangeBudget = textReveal.limit;
-const name = 'mar-reply-batch';
-const ink = '--mar-batch-ink';
-const active = new WeakMap<HTMLElement, () => void>();
+// Retain logical positions, not DOM ranges: Markdown may rebuild the tree
+// and a syntax tokenizer can repartition an existing line on every patch.
+type Group = { animation: Animation; index: number; row?: number; tag: string; text: string };
+type Slice = {
+  index: number;
+  row?: number;
+  cell?: number;
+  start: number;
+  text: string;
+  at: number;
+};
+type Paint = { groups: Set<Group>; slices: Slice[]; stop: () => void };
+const active = new WeakMap<HTMLElement, Paint>();
 
 // Only the final block of an append-only reply can continue. Capture its
 // rendered text before Markdown replaces the DOM, not syntax token identities.
@@ -86,7 +103,10 @@ function retainedLabels(table: HTMLTableElement, header: Boundary['header']) {
 }
 
 export function clearStructure(body: HTMLElement) {
-  active.get(body)?.();
+  const paint = active.get(body);
+  if (!paint) return;
+  for (const group of paint.groups) group.animation.cancel();
+  paint.stop();
 }
 
 // A callback can contain whole paragraphs before the trailing text. Only
@@ -115,14 +135,93 @@ export function revealStructure(
   tail?: Text,
   allowBlocks = true
 ) {
+  const priorPaint = active.get(body);
+  priorPaint?.stop();
   const blocks = structures(body);
+  const reply = body.querySelector('[data-reply]');
   const added = allowBlocks ? addedBlocks(body, before, tail) : [];
-  if ((!blocks.length && !added.length) || typeof CSS.registerProperty !== 'function') return;
   const rowsToFade = new Set<HTMLTableRowElement>();
-  const runs: { node: Text; start: number; end: number }[] = [];
-  function collect(element: HTMLElement, previous = ''): boolean {
+  const groups = new Set<Group>();
+  const now = performance.now();
+  const resolve = (index: number, row?: number) => {
+    const table = blocks[index];
+    return row === undefined
+      ? reply?.children[index]
+      : table instanceof HTMLTableElement
+        ? table.rows[row]
+        : undefined;
+  };
+  // Retarget the original effect without changing currentTime or its delay.
+  // An unfinished row owns its suffix until it settles. Never multiply
+  // the row opacity by a second text fade inside the same cell.
+  const carriedRows = new Set<HTMLTableRowElement>();
+  for (const group of priorPaint?.groups ?? []) {
+    const node = resolve(group.index, group.row);
+    const effect = group.animation.effect as KeyframeEffect;
+    if (
+      !node ||
+      node.tagName !== group.tag ||
+      !(node instanceof HTMLTableRowElement
+        ? node.textContent.startsWith(group.text.trimEnd())
+        : node.textContent === group.text) ||
+      node.contains(tail ?? null) ||
+      node.querySelector('img,svg,button,input,[data-fence-key]') ||
+      group.animation.playState === 'finished'
+    ) {
+      group.animation.cancel();
+      continue;
+    }
+    if (effect.target !== node) effect.target = node;
+    if (node instanceof HTMLTableRowElement) {
+      carriedRows.add(node);
+      group.text = node.textContent;
+    }
+    groups.add(group);
+  }
+  let appended = 0;
+  const runs: InkRun[] = [];
+  let rangeCount = 0;
+  const targets = new Map<HTMLElement, Slice[]>();
+  function add(element: HTMLElement, slice: Slice) {
+    const list = targets.get(element) ?? [];
+    list.push(slice);
+    targets.set(element, list);
+  }
+  // Reading textContent traverses all syntax tokens. Cache it once per
+  // affected block, even if many lines are still fading at different times.
+  const rendered = new Map<HTMLElement, string>();
+  function read(el: HTMLElement) {
+    let text = rendered.get(el);
+    if (text === undefined) {
+      text = el.textContent;
+      rendered.set(el, text);
+    }
+    return text;
+  }
+  for (const slice of priorPaint?.slices ?? []) {
+    if (now - slice.at >= textReveal.duration) continue;
+    const el =
+      slice.row === undefined
+        ? blocks[slice.index]
+        : (resolve(slice.index, slice.row) as HTMLTableRowElement | undefined)?.cells[slice.cell!];
+    if (
+      el &&
+      (slice.row !== undefined || el.tagName === 'CODE') &&
+      read(el).startsWith(slice.text, slice.start)
+    )
+      add(el, slice);
+  }
+  // Carried ranges must not consume the next append's independent budget.
+  // At the shared paint limit settle the oldest fragments, not the whole batch.
+  const carried = new Set(priorPaint?.slices);
+  const continuing: (InkRun & { slice: Slice })[] = [];
+  function collect(
+    element: HTMLElement,
+    position: Pick<Slice, 'index' | 'row' | 'cell'>,
+    previous = ''
+  ) {
     // Markdown adds a newline even to an unfinished code line.
-    const text = element.textContent.replace(/\n$/, '');
+    const text = read(element).replace(/\n$/, '');
     const prefix = previous.replace(/\n$/, '');
     if (text === prefix) return true;
     let retained = prefix.length;
@@ -136,110 +235,166 @@ export function revealStructure(
         else if (!'[*_~`'.includes(char)) break;
       }
     }
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    let offset = 0;
-    for (
-      let node = walker.nextNode() as Text | null;
-      node;
-      node = walker.nextNode() as Text | null
-    ) {
-      const start = Math.max(0, retained - offset);
-      const end = Math.min(node.length, text.length - offset);
-      offset += node.length;
-      if (end <= start) continue;
-      const parent = node.parentElement!;
-      if (parent.closest('svg, button')) continue;
-      if (runs.length === rangeBudget) return false;
-      runs.push({ node, start, end });
+    // Split only the appended suffix. Keep the newline with the previous
+    // line and cap the stagger even on very long pastes.
+    let order = 0;
+    while (retained < text.length) {
+      if (++appended > rangeBudget) return false;
+      const newline = element instanceof HTMLTableCellElement ? -1 : text.indexOf('\n', retained);
+      const end = newline < 0 ? text.length : newline + 1;
+      add(element, {
+        ...position,
+        start: retained,
+        text: text.slice(retained, end),
+        at: now + revealDelay(order)
+      });
+      if (end - retained > 1 || newline < 0) order++;
+      retained = end;
     }
     return true;
   }
-  const count = before?.count ?? 0;
-  for (let i = Math.max(0, count - 1); i < blocks.length; i++) {
-    const block = blocks[i]!;
-    const prior = i < count ? before : undefined;
-    if (!(block instanceof HTMLTableElement)) {
-      if (!collect(block, prior?.code)) return;
-      continue;
-    }
-    const rows = prior?.rows ?? 0;
-    for (let j = Math.max(0, rows - 1); j < block.rows.length; j++) {
-      const previous =
-        j < rows
-          ? prior?.cells
-          : i === count && j === 0
-            ? retainedLabels(block, before?.header)
-            : undefined;
-      const row = block.rows[j]!;
-      // Keep existing labels and independently loaded media out of a group fade.
-      if (
-        j >= rows &&
-        !previous?.some(Boolean) &&
-        rowsToFade.size <= revealBatchLimit &&
-        !row.querySelector('img,svg,button,[data-fence-key]')
-      )
-        rowsToFade.add(row);
-      for (const cell of row.cells) {
-        if (!collect(cell, previous?.[cell.cellIndex])) return;
+  function prepare() {
+    const count = before?.count ?? 0;
+    for (let i = Math.max(0, count - 1); i < blocks.length; i++) {
+      const block = blocks[i]!;
+      const prior = i < count ? before : undefined;
+      if (!(block instanceof HTMLTableElement)) {
+        if (!collect(block, { index: i }, prior?.code)) return false;
+        continue;
+      }
+      const rows = prior?.rows ?? 0;
+      for (let j = Math.max(0, rows - 1); j < block.rows.length; j++) {
+        const previous =
+          j < rows
+            ? prior?.cells
+            : i === count && j === 0
+              ? retainedLabels(block, before?.header)
+              : undefined;
+        const row = block.rows[j]!;
+        if (carriedRows.has(row)) continue;
+        // Keep existing labels and independently loaded media out of a group fade.
+        if (
+          j >= rows &&
+          !previous?.some(Boolean) &&
+          rowsToFade.size <= revealBatchLimit &&
+          !row.querySelector('img,svg,button,[data-fence-key]')
+        )
+          rowsToFade.add(row);
+        for (const cell of row.cells) {
+          if (
+            !collect(cell, { index: i, row: j, cell: cell.cellIndex }, previous?.[cell.cellIndex])
+          )
+            return false;
+        }
       }
     }
+    if (rowsToFade.size + added.length > revealBatchLimit) rowsToFade.clear();
+    // Map offsets to the current token boundaries in one pass per target.
+    for (const [element, parts] of targets) {
+      const row = element.closest('tr');
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      let offset = 0,
+        i = 0;
+      for (
+        let n = walker.nextNode() as Text | null;
+        n && i < parts.length;
+        n = walker.nextNode() as Text | null
+      ) {
+        const limit = offset + n.length;
+        while (i < parts.length && parts[i]!.start < limit) {
+          const part = parts[i]!;
+          const end = part.start + part.text.length;
+          if (end > offset && !n.parentElement!.closest('svg,button')) {
+            const old = carried.has(part);
+            if (!old && ++rangeCount > rangeBudget) return false;
+            if (!row || !rowsToFade.has(row)) {
+              const run = {
+                node: n,
+                start: Math.max(0, part.start - offset),
+                end: Math.min(end, limit) - offset,
+                at: part.at
+              };
+              if (old) continuing.push({ ...run, slice: part });
+              else runs.push(run);
+            }
+          }
+          if (end > limit) break;
+          i++;
+        }
+        offset = limit;
+      }
+      if (row && rowsToFade.has(row)) targets.delete(element);
+    }
+    return true;
   }
-  // No live ranges, computed style reads or mutations until the whole batch fits.
-  if (!runs.length && !added.length) return;
-  if (rowsToFade.size + added.length > revealBatchLimit) rowsToFade.clear();
-  const colors = new Map<HTMLElement, string>();
-  const ranges: Range[] = [];
-  for (const { node, start, end } of runs) {
-    if (rowsToFade.size && rowsToFade.has(node.parentElement!.closest('tr')!)) continue;
-    const parent = node.parentElement!;
-    // Highlight currentColor does not inherit the syntax token's original color.
-    if (!colors.has(parent)) colors.set(parent, getComputedStyle(parent).color);
-    const range = new Range();
-    range.setStart(node, start);
-    range.setEnd(node, end);
-    ranges.push(range);
+  if (!prepare()) {
+    for (const group of groups) group.animation.cancel();
+    return;
   }
-  // A table can precede or follow a new paragraph in the same append.
-  const groups = [...added, ...rowsToFade];
+  // Drop complete slices so a later remap cannot replay a settled token.
+  const settled = new Set(
+    continuing
+      .slice(0, Math.max(0, continuing.length + runs.length - rangeBudget))
+      .map((run) => run.slice)
+  );
+  runs.unshift(...continuing.filter((run) => !settled.has(run.slice)));
+  const fresh = [...added, ...rowsToFade];
   if (added.length && rowsToFade.size)
-    groups.sort((a, b) =>
+    fresh.sort((a, b) =>
       a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
     );
-  const effects = groups.map((el, i) =>
-    animateContent(el, el instanceof HTMLTableRowElement ? 'mar-reply-row' : 'mar-reply-block', i)
-  );
-  const highlight = CSS.highlights.get(name) ?? new Highlight();
-  if (ranges.length) {
-    for (const range of ranges) highlight.add(range);
-    CSS.highlights.set(name, highlight);
-    for (const [element, color] of colors) element.style.setProperty(ink, color);
-    const { opacity, duration, easing } = textReveal;
-    effects.push(
-      body.animate(
-        { '--mar-batch-progress': [String(opacity * 100) + '%', '100%'] },
-        { id: name, duration, easing }
-      )
-    );
+  while (groups.size + fresh.length > revealBatchLimit) {
+    const oldest = groups.values().next().value!;
+    groups.delete(oldest);
+    oldest.animation.cancel();
   }
+  for (const [i, el] of fresh.entries()) {
+    const row = el instanceof HTMLTableRowElement;
+    const index = row
+      ? Array.prototype.indexOf.call(blocks, el.closest('table'))
+      : Array.prototype.indexOf.call(reply!.children, el);
+    const animation = animateContent(el, row ? 'mar-reply-row' : 'mar-reply-block', i);
+    groups.add({
+      index,
+      ...(row ? { row: el.rowIndex } : {}),
+      animation,
+      tag: el.tagName,
+      text: el.textContent
+    });
+  }
+  if (!runs.length && !groups.size) return;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  function finish() {
-    motion.removeEventListener('change', finish);
-    document.removeEventListener('visibilitychange', finish);
-    for (const animation of effects) {
-      animation.onfinish = animation.oncancel = null;
-      animation.cancel();
-    }
-    for (const range of ranges) highlight.delete(range);
-    if (!highlight.size && CSS.highlights.get(name) === highlight) CSS.highlights.delete(name);
-    for (const element of colors.keys()) element.style.removeProperty(ink);
+  let stopText: (() => void) | undefined;
+  function cancel() {
+    clearStructure(body);
+  }
+  function stop() {
+    motion.removeEventListener('change', cancel);
+    document.removeEventListener('visibilitychange', cancel);
+    stopText?.();
+    for (const { animation } of groups) animation.onfinish = animation.oncancel = null;
     active.delete(body);
   }
-  active.set(body, finish);
-  motion.addEventListener('change', finish);
-  document.addEventListener('visibilitychange', finish);
-  let remaining = effects.length;
-  for (const animation of effects)
-    animation.onfinish = animation.oncancel = () => {
-      if (!--remaining) finish();
+  const paint = {
+    groups,
+    slices: runs.length
+      ? Array.from(targets.values())
+          .flat()
+          .filter((slice) => !settled.has(slice))
+      : [],
+    stop
+  };
+  active.set(body, paint);
+  motion.addEventListener('change', cancel);
+  document.addEventListener('visibilitychange', cancel);
+  for (const group of groups)
+    group.animation.onfinish = group.animation.oncancel = () => {
+      groups.delete(group);
+      if (!groups.size && !paint.slices.length) stop();
     };
+  if (runs.length)
+    stopText = paintText(runs, () => {
+      paint.slices = [];
+      if (!groups.size) stop();
+    });
 }

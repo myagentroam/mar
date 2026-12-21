@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /// <reference path="./interactive/preview-runtime.d.ts" />
 import '@myagentroam/mar-ui/icon.css';
+import './text-reveal.css';
 import '@myagentroam/mar-ui/code-syntax.css';
 import { codeHighlighter } from '@myagentroam/mar-ui/code-highlighter';
 import { vMarkdown } from './util/markdown-patch.js';
