@@ -111,7 +111,6 @@ const chatDraft = props.draft
     );
 const input = chatDraft?.text ?? props.entry!.prompt;
 const references = ref<readonly ComposerReference[]>([]);
-const secretDraftId = createUuid();
 const conversationWindow = ref<InstanceType<typeof ConversationWindow>>();
 const modelSelect = ref<InstanceType<typeof ComposerModelEffortSelect>>();
 const sentHistory = props.workspace.createHistoryNavigation?.();
@@ -926,14 +925,17 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     submitting: submitting.value,
     skillTokens: [],
     fileReferences: references.value,
-    secretClient: props.workspace.secretClient(
-      snapshot.value
-        ? {
-            nodeId: snapshot.value.conversation.nodeId,
-            conversationId: snapshot.value.conversation.id
-          }
-        : { draftId: secretDraftId }
-    ),
+    secretClient:
+      snapshot.value || props.entry
+        ? props.workspace.secretClient(
+            snapshot.value
+              ? {
+                  nodeId: snapshot.value.conversation.nodeId,
+                  conversationId: snapshot.value.conversation.id
+                }
+              : { draftId: props.entry!.secretDraftId.value }
+          )
+        : undefined,
     'onUpdate:fileReferences': (next) => {
       references.value = next;
     },

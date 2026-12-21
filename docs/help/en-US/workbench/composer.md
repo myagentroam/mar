@@ -29,11 +29,11 @@ This page covers **Work**. Regular messages queue during a task. [Chat](hosted-c
 
 Type `$` at the start of a message or after a space, then filter by name and select a secret. Work mode lists the organization, Node, Workspace, and personal secrets available to your session. If names overlap, only the effective entry appears. Chat mode offers your personal secrets and temporary secrets for that chat. **Never paste a secret value into the message.** The message shows a lock icon and the name only. Programs can read the value, so do not ask the Agent to print or log it.
 
-For temporary access, choose **New temporary secret**, enter the value, and select **Add to message**. Leave the name blank to generate `TMPKEY_` followed by 16 random characters. Removing a tag before sending does not delete the secret. Type `$` again to reuse it in your own sessions in the same Workspace or, in Chat mode, only in the same chat.
+**Temporary secrets take effect as soon as you create them, even if you never send the message.** Your new tasks and [terminals](terminal.md) in the same Workspace receive them automatically. In Chat mode, they apply only to this chat. They expire 24 hours after creation. Reusing a secret does not extend its lifetime.
 
-**Editing a queued message keeps its secret references.** To withdraw a temporary secret, delete the queued message and resend it without that reference.
+Choose **New temporary secret**, enter the value, then select **Add to message**. Leave the name blank to generate `TMPKEY_` followed by 16 random characters.
 
-Temporary secrets expire 24 hours after creation or when the server restarts, whichever comes first. Reference them when starting a new task. Steering an active task does not update its environment. Values that expire in the queue are not passed to new tasks. Existing processes keep their environment. If creation is unconfirmed, check the list before retrying. Remove expired references and create replacements.
+To revoke a secret early, type `$`, select **×** beside its name and confirm deletion. If an environment secret later takes precedence under the same name, **×** removes only the temporary secret. Removing a message tag or editing the queue does not revoke access. Tasks still waiting to start won’t receive deleted or expired secrets. Running processes and open terminals keep their environment. If creation or deletion is unconfirmed, reopen the list to check before retrying.
 
 ## Resume a draft or continue a history session
 

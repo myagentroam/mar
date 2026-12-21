@@ -83,6 +83,8 @@ import type { RuntimeCredentialService } from '@myagentroam/server-core/runtime-
 import type { BrowserWorkbenchService } from './service/browser-workbench-service.js';
 import {
   resolveExecutionPreparation,
+  resolveTemporaryEnvironment,
+  type TemporaryEnvironmentPreparer,
   type ExecutionPreparer
 } from '@myagentroam/server-core/scheduled-run-authorization-channel';
 import {
@@ -196,6 +198,7 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     sessionId: string
   ) => Promise<void>;
   readonly executionPreparer?: ExecutionPreparer;
+  readonly temporaryEnvironment?: TemporaryEnvironmentPreparer;
   readonly browserUseAllowed?: (
     nodeId: string,
     scope: { userId: number; workspaceId: string }
@@ -226,6 +229,7 @@ export class NodeControl extends NodeIdentityControl {
         : { nodeUpgradeProgress: { apiVersion: 1 } }),
       conversationRecentRuns: true,
       conversationAutomation: { apiVersion: 1 },
+      ...(this.consumers.temporaryEnvironment ? { temporaryEnvironment: { apiVersion: 1 } } : {}),
       notificationChannels: {
         apiVersion: notificationChannelsApiVersion,
         labels: true,
@@ -1070,7 +1074,10 @@ export class NodeControl extends NodeIdentityControl {
       this.send(socket, 'credential.response', runtimeCredentialConnectionError(), envelope.id);
       return;
     }
-    if (envelope.type === 'execution.prepare') {
+    if (
+      envelope.type === 'execution.prepare' ||
+      envelope.type === 'execution.temporary-environment'
+    ) {
       this.send(
         socket,
         `${envelope.type}.response`,
@@ -1365,6 +1372,17 @@ export class NodeControl extends NodeIdentityControl {
         const code = safeErrorCode(error, 'SCHEDULE_AUTH_DENIED');
         respond({ error: { code, message: publicErrorMessage(code) } });
       }
+      return true;
+    }
+    if (envelope.type === 'execution.temporary-environment') {
+      await resolveTemporaryEnvironment({
+        nodeId,
+        envelope,
+        isCurrentConnection: () => this.sockets.get(nodeId) === socket,
+        authorize: this.consumers.temporaryEnvironment,
+        respond: (payload) =>
+          this.send(socket, 'execution.temporary-environment.response', payload, envelope.id)
+      });
       return true;
     }
     if (envelope.type === 'execution.prepare') {

@@ -53,7 +53,6 @@ export interface PreparedExecutionInput<TAttachment = unknown> {
   readonly collaborationMode: 'default' | 'plan';
   readonly serviceTier?: 'fast';
   readonly secretEnvironment: Readonly<Record<string, string>>;
-  readonly temporarySecrets?: PreparedExecution['temporarySecrets'];
   readonly marctl?: NonNullable<PreparedExecution['marctl']>;
   readonly personalInstructions?: string;
   readonly intelligentUi?: boolean;
@@ -129,6 +128,7 @@ export interface ExecutionStop {
 }
 
 export interface ContinuousRunCoordinatorOptions {
+  readonly temporaryEnvironment?: import('../mcp/secret-environment.js').TemporaryEnvironmentReader;
   readonly resolveExecutionDirectory?: (session: NodeAgentSession) => Promise<string>;
   readonly supportsNativeSteer?: (runner: RunnerExecutionContext['runner']) => boolean;
   readonly steer?: (
@@ -1171,18 +1171,18 @@ export class ContinuousRunCoordinator<TAttachment> {
           userId: active.initiatedByUserId!
         });
       };
-      const [goalMcp, scheduleMcp, notificationMcp, executionToken] = await Promise.all([
+      const owner = pending.restartMessage?.initiatedByUserId ?? active.initiatedByUserId;
+      const [goalMcp, scheduleMcp, notificationMcp, executionToken, temporary] = await Promise.all([
         pending.goal === undefined ? undefined : this.options.goalMcp?.(executionInput),
         this.options.scheduleMcp?.(executionInput),
         this.options.notificationMcp?.(executionInput),
-        pending.marctl?.token ?? mintCredential()
+        pending.marctl?.token ?? mintCredential(),
+        owner === undefined
+          ? undefined
+          : this.options.temporaryEnvironment?.({ userId: owner, workspaceId: pending.workspaceId })
       ]);
       const secretEnvironment = {
-        ...executionEnvironment(
-          runnerEnvironment,
-          pending.temporarySecrets,
-          pending.restartMessage?.content ?? pending.input
-        ),
+        ...executionEnvironment(runnerEnvironment, temporary),
         ...(executionToken === undefined ? {} : { MAR_CTL_USER_TOKEN: executionToken }),
         MAR_CTL_NODE_ID: this.options.runtime.getAgentSession(pending.sessionId)?.nodeId ?? '',
         MAR_CTL_WORKSPACE_ID: pending.workspaceId,
@@ -1200,14 +1200,23 @@ export class ContinuousRunCoordinator<TAttachment> {
               sessionId: pending.sessionId
             })
           : undefined;
-      if (this.suspended || this.options.stopped() || !this.executionDispatches.has(executionId))
-        return;
       if (
-        executionToken !== undefined &&
-        (this.options.runtime.activeSessionRun(pending.sessionId)?.id !== active.id ||
-          this.options.runtime.currentExecutionId(active.id) !== executionId)
+        this.suspended ||
+        this.options.stopped() ||
+        !this.executionDispatches.has(executionId) ||
+        this.options.runtime.activeSessionRun(pending.sessionId)?.id !== active.id ||
+        this.options.runtime.currentExecutionId(active.id) !== executionId
       )
-        throw new Error('MARCTL_EXECUTION_AUTHORIZATION_INVALID');
+        return;
+      if (this.options.runtime.isExecutionInterruptRequested(executionId)) {
+        this.options.emitRun(
+          executionId,
+          'run.interrupted',
+          { code: 'USER_INTERRUPTED' },
+          'INTERRUPTED'
+        );
+        return;
+      }
       if (!this.isGoalCurrent(pending)) {
         this.executionDispatches.delete(executionId);
         this.rejectStaleGoal(executionId);

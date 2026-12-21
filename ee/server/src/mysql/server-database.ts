@@ -432,6 +432,7 @@ export class MysqlServerDatabase {
       await connection.execute('DELETE FROM user_git_configurations WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM web_push_clients WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM session_shares WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM temporary_secrets WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM user_sessions WHERE user_id=?', [userId]);
       for (const table of [
         'personal_agents',
@@ -1078,6 +1079,10 @@ async function deleteRemainingPersonalWorkspaces(
       nodeId
     ]);
     await removeResourceAutomations(connection, { nodeId, workspaceId });
+    await connection.execute(
+      "DELETE FROM temporary_secrets WHERE kind='workspace' AND target_id=? AND node_id=?",
+      [workspaceId, nodeId]
+    );
     await connection.execute('DELETE FROM workspaces WHERE workspace_id=? AND node_id=?', [
       workspaceId,
       nodeId

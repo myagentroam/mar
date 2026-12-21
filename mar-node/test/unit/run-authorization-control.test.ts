@@ -20,6 +20,27 @@ const request = {
 afterEach(() => vi.useRealTimers());
 
 describe('execution resource control', () => {
+  it('requests fresh leases for just the authenticated target without sending prompt data', async () => {
+    const sent: NodeEnvelope[] = [];
+    const control = recordingControl(sent);
+    control.connected();
+    const target = { userId: 7, workspaceId: 'workspace' };
+    expect(await control.temporaryEnvironment(target)).toBeUndefined();
+    expect(sent).toHaveLength(0);
+    control.setFeatures({ temporaryEnvironment: { apiVersion: 1 } });
+    const result = control.temporaryEnvironment(target);
+    expect(sent[0]).toMatchObject({ type: 'execution.temporary-environment', payload: target });
+    const secretEnvironment = { TEST: 'test-only' };
+    control.handle(
+      createEnvelope(
+        'execution.temporary-environment.response',
+        { context: { secretEnvironment } },
+        { replyTo: sent[0]!.id }
+      )
+    );
+    await expect(result).resolves.toEqual(secretEnvironment);
+    control.close();
+  });
   const createSchedule = {
     userId: 1,
     conversationId: 'chat',

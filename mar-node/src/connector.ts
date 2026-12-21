@@ -670,6 +670,8 @@ export class NodeConnector {
           })
       },
       host: {
+        temporaryEnvironment: (target) =>
+          this.scheduledRunAuthorization.temporaryEnvironment(target),
         personalAgentTool: (request, signal) =>
           this.scheduledRunAuthorization.invokePersonalAgent(request, signal),
         automationTool: (request, signal) =>
@@ -1265,6 +1267,7 @@ export class NodeConnector {
       return directory;
     };
     this.continuousRunCoordinator = new ContinuousRunCoordinator({
+      temporaryEnvironment: (target) => this.scheduledRunAuthorization.temporaryEnvironment(target),
       resolveExecutionDirectory,
       runtime: this.runtime,
       prepareOrchestrationInput: (run, input) => {

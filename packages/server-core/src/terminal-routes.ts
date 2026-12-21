@@ -1,3 +1,4 @@
+import { secretEnvironment } from './secret-environment.js';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { isAllowedOrigin } from './auth.js';
 import { protectedAdmin, validCsrf, type SessionLookup } from './session.js';
@@ -13,6 +14,7 @@ export function registerTerminalRoutes(input: {
   publicOrigin: string | undefined;
   databaseError: (reply: FastifyReply, error: unknown) => FastifyReply;
   secrets: {
+    composerSecrets?: Pick<import('./composer-secrets.js').ComposerSecrets, 'resolve'>;
     resolve(
       userId: number,
       nodeId: string,
@@ -52,6 +54,19 @@ export function registerTerminalRoutes(input: {
     }
     try {
       const serverUrl = (await input.marctlServerUrlForNode?.(body.nodeId)) ?? publicOrigin;
+      const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : undefined;
+      const base = await secrets.resolve(admin.userId, body.nodeId, workspaceId);
+      const temporary = workspaceId
+        ? await secrets.composerSecrets?.resolve(
+            admin.userId,
+            { workspaceId, nodeId: body.nodeId },
+            base
+          )
+        : undefined;
+      const environment = secretEnvironment([
+        ...Object.entries(base),
+        ...Object.entries(temporary ?? {})
+      ]);
       return reply.code(201).send(
         await requestUserNode(nodeControl, admin, body.nodeId, 'terminal.open', {
           ...(typeof body.profileId === 'string' ? { profileId: body.profileId } : {}),
@@ -59,11 +74,7 @@ export function registerTerminalRoutes(input: {
           ...(typeof body.rows === 'number' ? { rows: body.rows } : {}),
           ...(typeof body.cols === 'number' ? { cols: body.cols } : {}),
           secretEnvironment: {
-            ...(await secrets.resolve(
-              admin.userId,
-              body.nodeId,
-              typeof body.workspaceId === 'string' ? body.workspaceId : undefined
-            )),
+            ...environment,
             MAR_USERNAME: admin.username,
             ...(await input.userCredentials?.environment(
               admin,

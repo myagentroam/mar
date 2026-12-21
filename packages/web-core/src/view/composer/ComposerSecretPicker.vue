@@ -2,7 +2,9 @@
 import '@myagentroam/mar-ui/surface-chrome.css';
 import './composer-candidate-picker.css';
 import { computed, watch, ref, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { MarButton } from '@myagentroam/mar-ui/button';
+import { MarMessageBox } from '../../service/message-box-service.js';
+import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { composerSendKeys, composerStopKeys } from '../../service/console-shortcut-keys.js';
 import { translate as t } from '../../service/locale-preference-service.js';
@@ -15,7 +17,7 @@ const props = defineProps<{
   query: string;
   mobile: boolean;
 }>();
-const emit = defineEmits<{ close: [option?: SecretOption] }>();
+const emit = defineEmits<{ deleted: [id: string]; close: [option?: SecretOption] }>();
 const options = ref<SecretOption[]>([]),
   loading = ref(true),
   failed = ref(false),
@@ -53,6 +55,36 @@ watch(
       picker.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
     )
 );
+async function remove(option: SecretOption) {
+  const id = option.temporaryId ?? option.shadowedTemporaryId;
+  if (!id) return;
+  try {
+    await MarMessageBox.confirm(
+      t(option.shadowedTemporaryId ? 'composerSecret.confirmShadowed' : 'composerSecret.confirm', {
+        name: option.name
+      }),
+      t('composerSecret.deleteTitle'),
+      {
+        type: 'danger',
+        confirmButtonText: t('composerSecret.delete'),
+        signal: controller.signal,
+        submit: async (signal) => {
+          await props.client.remove(id, signal);
+        },
+        submitError: () => t('composerSecret.deleteFailed')
+      }
+    );
+    if (controller.signal.aborted) return;
+    options.value = options.value
+      .filter((item) => item.temporaryId !== id)
+      .map((item) => (item.shadowedTemporaryId === id ? { name: item.name } : item));
+    emit('deleted', id);
+  } catch {
+    return;
+  } finally {
+    if (!controller.signal.aborted) props.editor.focus({ preventScroll: true });
+  }
+}
 function choose(index: number) {
   if (index === 0) dialog.value = true;
   else {
@@ -131,34 +163,67 @@ onBeforeUnmount(() => {
     </button>
     <p v-if="loading" role="status">{{ t('composerSecret.loading') }}</p>
     <p v-else-if="failed" role="alert">{{ t('composerSecret.loadFailed') }}</p>
-    <template v-for="(option, index) in visible" :key="option.name">
+    <template v-for="(option, index) in visible" :key="option.temporaryId ?? option.name">
       <p
         v-if="index === 0 || !!option.temporaryId !== !!visible[index - 1]?.temporaryId"
         class="mar-composer-candidate-heading"
       >
         {{ t(option.temporaryId ? 'composerSecret.temporary' : 'composerSecret.environment') }}
       </p>
-      <button
-        type="button"
-        role="option"
-        :aria-selected="active === index + 1"
-        @mousedown.prevent
-        @click="choose(index + 1)"
-      >
-        <MarIcon name="secret" /><span v-tooltip="option.name" class="candidate-name">{{
-          option.name
-        }}</span
-        ><span
-          class="candidate-meta"
-          v-if="option.expiresAt"
-          v-tooltip="t('composerSecret.expires', { time: formatDateTime(option.expiresAt) })"
-          >{{ remaining(option.expiresAt) }}</span
+      <div class="secret-row" role="presentation">
+        <button
+          type="button"
+          role="option"
+          :aria-selected="active === index + 1"
+          @mousedown.prevent
+          @click="choose(index + 1)"
         >
-      </button>
+          <MarIcon name="secret" /><span v-tooltip="option.name" class="candidate-name">{{
+            option.name
+          }}</span
+          ><span
+            class="candidate-meta"
+            v-if="option.expiresAt"
+            v-tooltip="t('composerSecret.expires', { time: formatDateTime(option.expiresAt) })"
+            >{{ remaining(option.expiresAt) }}</span
+          >
+        </button>
+        <MarButton
+          v-if="option.temporaryId || option.shadowedTemporaryId"
+          :icon="marIcon('close')"
+          text
+          v-tooltip="
+            option.shadowedTemporaryId
+              ? t('composerSecret.deleteShadowed', { name: option.name })
+              : t('composerSecret.deleteTitle')
+          "
+          :aria-label="
+            t(
+              option.shadowedTemporaryId
+                ? 'composerSecret.deleteShadowed'
+                : 'composerSecret.deleteNamed',
+              { name: option.name }
+            )
+          "
+          @mousedown.prevent
+          @click="remove(option)"
+        />
+      </div>
     </template>
   </div>
 </template>
 <style scoped>
+.secret-row {
+  display: flex;
+  align-items: center;
+  gap: var(--mar-ui-menu-row-gap);
+}
+.secret-row > [role='option'] {
+  flex: 1;
+}
+.secret-row > .mar-ui-button {
+  flex: none;
+}
 .secret-picker {
   container-type: inline-size;
 }

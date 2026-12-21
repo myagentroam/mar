@@ -3,6 +3,8 @@ import { AgentError } from '@myagentroam/agent';
 import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import {
   createEnvelope,
+  temporaryEnvironmentRequestSchema,
+  type TemporaryEnvironmentRequest,
   executionPrepareResponseSchema,
   executionPrepareRequestSchema,
   publicErrorMessage,
@@ -61,6 +63,7 @@ export class RunAuthorizationControl {
   #generation = 0;
   #connected = false;
   #closed = false;
+  #temporaryEnvironment = false;
   #sessionPin = false;
   #conversation = false;
   supportsConversation() {
@@ -75,6 +78,9 @@ export class RunAuthorizationControl {
   }
 
   setFeatures(payload: unknown): void {
+    this.#temporaryEnvironment =
+      (payload as { temporaryEnvironment?: { apiVersion?: unknown } } | null)?.temporaryEnvironment
+        ?.apiVersion === 1;
     this.#conversation =
       (payload as { conversationAutomation?: { apiVersion?: unknown } } | null)
         ?.conversationAutomation?.apiVersion === 1;
@@ -85,6 +91,7 @@ export class RunAuthorizationControl {
 
   disconnected(): void {
     this.#connected = false;
+    this.#temporaryEnvironment = false;
     this.#sessionPin = false;
     this.#conversation = false;
     this.#generation++;
@@ -107,6 +114,7 @@ export class RunAuthorizationControl {
       envelope.type !== 'automation.tool.call.response' &&
       envelope.type !== 'automation.conversation.cleanup.response' &&
       envelope.type !== 'automation.session.pin.status.response' &&
+      envelope.type !== 'execution.temporary-environment.response' &&
       envelope.type !== 'execution.prepare.response'
     )
       return false;
@@ -122,6 +130,15 @@ export class RunAuthorizationControl {
     return true;
   }
 
+  async temporaryEnvironment(request: TemporaryEnvironmentRequest) {
+    if (!this.#temporaryEnvironment) return undefined;
+    const context = await this.request(
+      'execution.temporary-environment',
+      temporaryEnvironmentRequestSchema.parse(request),
+      'TEMPORARY_ENVIRONMENT'
+    );
+    return context.secretEnvironment;
+  }
   prepare(
     request: ExecutionPrepareRequest
   ): Promise<Extract<ExecutionPrepareResponse, { context: unknown }>['context']> {

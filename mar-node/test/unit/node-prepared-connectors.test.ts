@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  serializeComposerTag,
-  preparedExecutionSchema,
-  type PreparedExecution
-} from '@myagentroam/protocol';
+import { preparedExecutionSchema, type PreparedExecution } from '@myagentroam/protocol';
 import { projectPreparedExecution } from '../../src/service/node-prepared-execution.js';
 
 const connector = {
@@ -178,7 +174,7 @@ describe('prepared connector projection', () => {
 });
 
 import { executionEnvironment } from '../../src/mcp/secret-environment.js';
-it('admits temporary secrets only from prepared inputs and drops expired leases at dispatch', () => {
+it('keeps temporary values out of queued inputs and uses the current environment only', () => {
   const temporarySecrets = [
     {
       temporaryId: 'be421354-0754-4024-889b-42a3b8044db2',
@@ -187,35 +183,18 @@ it('admits temporary secrets only from prepared inputs and drops expired leases 
       expiresAt: 100
     }
   ];
-  const body = { __temporarySecrets: temporarySecrets };
-  for (const operation of ['session.start', 'session.message', 'conversation.runtime.message']) {
-    expect(projectPreparedExecution(operation, body, undefined, undefined)).toEqual({});
-    const result = projectPreparedExecution(
-      operation,
-      {},
-      preparedExecutionSchema.parse({ temporarySecrets }),
-      undefined
-    );
+  const prepared = preparedExecutionSchema.parse({ temporarySecrets });
+  expect(prepared).not.toHaveProperty('temporarySecrets');
+  for (const op of ['session.start', 'session.message', 'conversation.runtime.message'])
     expect(
-      operation === 'conversation.runtime.message'
-        ? (result.__hostedProcess as PreparedExecution).temporarySecrets
-        : result.__temporarySecrets
-    ).toEqual(temporarySecrets);
-  }
-  const prompt = serializeComposerTag('mar_references', {
-    references: [
-      { type: 'secret', name: 'API_TOKEN', temporaryId: temporarySecrets[0]!.temporaryId }
-    ]
-  });
-  expect(executionEnvironment({}, temporarySecrets, 'edited', 99)).toEqual({});
-  expect(
-    executionEnvironment({}, temporarySecrets, prompt.replace('be421354', 'be421355'), 99)
-  ).toEqual({});
-  expect(executionEnvironment({ BASE: 'ok' }, temporarySecrets, prompt, 99)).toEqual({
+      projectPreparedExecution(op, { __temporarySecrets: temporarySecrets }, prepared, undefined)
+    ).toEqual({});
+  expect(executionEnvironment({ BASE: 'ok' }, { API_TOKEN: 'fixture' })).toEqual({
     BASE: 'ok',
     API_TOKEN: 'fixture'
   });
-  expect(executionEnvironment({ BASE: 'ok' }, temporarySecrets, prompt, 100)).toEqual({
-    BASE: 'ok'
+  expect(executionEnvironment({ API_TOKEN: 'configured' }, { API_TOKEN: 'fixture' })).toEqual({
+    API_TOKEN: 'configured'
   });
+  expect(executionEnvironment({ BASE: 'ok' }, {})).toEqual({ BASE: 'ok' });
 });

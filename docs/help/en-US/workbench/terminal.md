@@ -1,6 +1,6 @@
 ---
 title: Workspace Terminals
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-21
 ---
 
 # Workspace Terminals
@@ -8,6 +8,8 @@ lastUpdated: 2026-12-17
 Terminal is not shown by default. Choose **+ → Terminal** in the side pane or press `Ctrl+Shift+Backquote` (`Command+Shift+Backquote` on macOS). The shortcut switches between Terminal and the previous view. On mobile, returning to the conversation does not end a terminal session.
 
 Terminal starts a shell on the selected Node, normally in the Workspace directory. It runs as the Node service account and receives the authorized environment-secret snapshot available when it starts.
+
+New Workspace terminals automatically receive your active [temporary secrets](composer.md#reference-a-secret) for that Workspace. Close and reopen the terminal after creating or deleting a secret, or when it expires. Reconnecting to an existing shell does not refresh its environment. Never print secret values to check them.
 
 In a new terminal, try `ffmpeg -version`, `rg --version` or `ctags --version`. Availability depends on the Node platform and installation. The Node puts bundled FFmpeg first but gives existing versions of `rg` and `ctags` priority. If a command is missing or resolves to an unexpected version, check whether your shell startup files change `PATH`. Open a new terminal after a Node upgrade.
 

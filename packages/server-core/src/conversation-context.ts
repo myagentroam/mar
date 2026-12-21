@@ -18,7 +18,7 @@ import { prepareGitExecutionContext } from './git-execution-forwarding.js';
 import type { PersonalGitService } from './personal-git-service.js';
 
 export interface ConversationProcessResources {
-  readonly composerSecrets?: import('./session-run-contracts.js').ProcessSecretResolver['composerSecrets'];
+  readonly composerSecrets?: Pick<import('./composer-secrets.js').ComposerSecrets, 'bindDraft'>;
   readonly directoryBaseline?: import('./conversation-directory-service.js').ConversationDirectoryService['readBaseline'];
   readonly personalEnvironment?: (userId: number) => Promise<Readonly<Record<string, string>>>;
   readonly git?: Pick<PersonalGitService, 'getRuntime'>;
@@ -169,8 +169,7 @@ export async function prepareConversationMessageContext(
   input: ConversationContextDependencies,
   actor: UserNodeAuthorization,
   identifiers: { readonly nodeId: string; readonly conversationId: string },
-  modelId: string | undefined,
-  prompt?: string
+  modelId: string | undefined
 ) {
   const { conversation, runtime, template } = await prepareConversationSessionContext(
     input,
@@ -196,15 +195,6 @@ export async function prepareConversationMessageContext(
     conversationDirectoryBaseline
   );
   if (environment) preparedExecution.environment = environment;
-  if (prompt && input.composerSecrets) {
-    const temporary = input.composerSecrets.resolve(
-      actor.userId,
-      identifiers,
-      environment ?? {},
-      prompt
-    );
-    if (temporary) preparedExecution.temporarySecrets = temporary;
-  }
   if (git?.gitConfiguration) preparedExecution.gitConfiguration = git.gitConfiguration;
   if (instructions) preparedExecution.personalInstructions = instructions;
   if (intelligentUi !== undefined) {

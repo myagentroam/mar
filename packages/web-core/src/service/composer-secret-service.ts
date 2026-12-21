@@ -1,5 +1,10 @@
 import type { ComposerReference } from '@myagentroam/protocol';
-export type SecretOption = { name: string; temporaryId?: string; expiresAt?: number };
+export type SecretOption = {
+  name: string;
+  temporaryId?: string;
+  shadowedTemporaryId?: string;
+  expiresAt?: number;
+};
 export type SecretReference = Extract<ComposerReference, { type: 'secret' }>;
 export type SecretRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
 export type SecretTarget =
@@ -7,15 +12,16 @@ export type SecretTarget =
   | { nodeId: string; conversationId: string }
   | { draftId: string };
 export function composerSecretClient(request: SecretRequest, target: SecretTarget) {
-  function call<T>(signal: AbortSignal, create?: { name: string; value: string }) {
+  function call<T>(signal: AbortSignal, create?: { name: string; value: string }, remove?: string) {
     return request<T>('/api/composer-secrets', {
       method: 'POST',
-      body: JSON.stringify({ target, create }),
+      body: JSON.stringify({ target, create, remove }),
       signal
     });
   }
   return {
     key: JSON.stringify(target),
+    remove: (id: string, signal: AbortSignal) => call<{ removed: true }>(signal, undefined, id),
     list: (signal: AbortSignal) => call<SecretOption[]>(signal),
     create: (draft: { name: string; value: string }, signal: AbortSignal) =>
       call<SecretOption>(signal, draft)

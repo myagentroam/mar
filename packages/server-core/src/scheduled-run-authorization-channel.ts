@@ -1,5 +1,7 @@
 import {
   executionPrepareRequestSchema,
+  temporaryEnvironmentRequestSchema,
+  type TemporaryEnvironmentRequest,
   type ExecutionPrepareRequest,
   type ExecutionPrepareResponse,
   type NodeEnvelope
@@ -20,6 +22,20 @@ interface AuthorizationInput<Request> {
   readonly respond: (payload: ExecutionPrepareResponse) => void;
 }
 
+export type TemporaryEnvironmentPreparer = (
+  nodeId: string,
+  request: TemporaryEnvironmentRequest
+) => ReturnType<ExecutionPreparer>;
+export async function resolveTemporaryEnvironment(
+  input: AuthorizationInput<TemporaryEnvironmentRequest>
+) {
+  return resolveAuthorization(
+    input,
+    temporaryEnvironmentRequestSchema,
+    'TEMPORARY_ENVIRONMENT',
+    'temporary environment'
+  );
+}
 export async function resolveExecutionPreparation(
   input: AuthorizationInput<ExecutionPrepareRequest>
 ): Promise<void> {

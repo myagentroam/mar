@@ -109,6 +109,7 @@ import { connectorReferencesMatch, connectorsForScene } from '../connectors/vers
 const RECENT_HISTORY_TURN_LIMIT = 6;
 
 interface ConversationNodeServiceOptions {
+  readonly temporaryEnvironment?: import('../mcp/secret-environment.js').TemporaryEnvironmentReader;
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
   readonly relayServerUrl?: string;
@@ -227,6 +228,7 @@ export class ConversationNodeService {
       }
     });
     this.runs = new ConversationRuns({
+      temporaryEnvironment: options.temporaryEnvironment,
       notify: options.notify,
       scheduling: options.scheduling,
       relayServerUrl: options.relayServerUrl,

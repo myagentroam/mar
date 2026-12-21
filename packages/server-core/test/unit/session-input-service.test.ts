@@ -1,4 +1,3 @@
-import { ComposerSecrets } from '../../src/composer-secrets.js';
 import { serializeComposerTag } from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { SessionInputService } from '../../src/session-input-service.js';
@@ -25,10 +24,9 @@ function fixture(
   const resolve = vi.fn().mockResolvedValue({ TOKEN: 'private', MAR_USERNAME: 'forged' });
   const prepare = vi.fn().mockResolvedValue({ runtimeScopeId: 'scope', models: [] });
   const recordSharedConversation = vi.fn().mockResolvedValue(undefined);
-  const composerSecrets = new ComposerSecrets();
   const service = new SessionInputService({
     nodeControl: { requestNode },
-    secrets: { resolve, composerSecrets },
+    secrets: { resolve },
     publicOrigin: overrides.publicOrigin,
     ...(overrides.marctlServerUrlForNode === undefined
       ? {}
@@ -53,20 +51,14 @@ function fixture(
     requestNode,
     resolve,
     prepare,
-    recordSharedConversation,
-    composerSecrets
+    recordSharedConversation
   };
 }
 
 describe('SessionInputService execution entry', () => {
-  it('sends temporary values only in the execution grant for new and resumed sessions', async () => {
-    const { service, context, requestNode, composerSecrets } = fixture();
-    const item = composerSecrets.create(
-      7,
-      { nodeId: 'node', workspaceId: 'workspace' },
-      {},
-      { name: 'BUILD_TOKEN', value: 'private-fixture' }
-    );
+  it('does not snapshot temporary values in queued session messages', async () => {
+    const { service, context, requestNode } = fixture();
+    const item = { name: 'TEST_KEY', temporaryId: '878642b7-170f-4b96-85a8-80ed3f7f53d3' };
     const content = serializeComposerTag('mar_references', {
       references: [{ type: 'secret', name: item.name, temporaryId: item.temporaryId }]
     });
@@ -83,14 +75,7 @@ describe('SessionInputService execution entry', () => {
     expect(requestNode).toHaveBeenCalledTimes(2);
     for (const call of requestNode.mock.calls) {
       expect(JSON.stringify(call[2])).not.toContain('private-fixture');
-      expect(call[3].preparedExecution.temporarySecrets).toEqual([
-        {
-          name: item.name,
-          value: 'private-fixture',
-          temporaryId: item.temporaryId,
-          expiresAt: item.expiresAt
-        }
-      ]);
+      expect(call[3].preparedExecution).not.toHaveProperty('temporarySecrets');
       expect(call[3].preparedExecution.environment).not.toHaveProperty(item.name);
     }
   });

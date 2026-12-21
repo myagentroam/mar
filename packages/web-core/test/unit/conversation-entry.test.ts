@@ -128,6 +128,18 @@ describe('Web Hosted Conversation Portal', () => {
     ]);
   });
 
+  it('binds the entire draft to the create intent without needing a reference', async () => {
+    const calls: string[] = [];
+    const entry = createConversationEntryService(async (_, init) => {
+      calls.push(JSON.parse(String(init?.body)).clientRequestId);
+      return snapshot as never;
+    });
+    entry.setTemplates([template]);
+    const draft = entry.secretDraftId.value;
+    await entry.create();
+    expect(calls).toEqual([draft]);
+    expect(entry.secretDraftId.value).not.toBe(draft);
+  });
   it('keeps changes made during first-message recovery out of the next draft', async () => {
     const model = { ...modelSummary('model-1', 'First'), reasoningEfforts: ['low', 'high'] };
     const created = conversationSnapshotSchema.parse({ ...snapshot, models: [model] });

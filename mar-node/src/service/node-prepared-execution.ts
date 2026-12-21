@@ -108,13 +108,10 @@ export function projectPreparedExecution(
         ? { __consumedMemoryVersion: prepared.dispatchHints.consumedMemoryVersion }
         : {}),
       ...(operation === 'conversation.runtime.message' &&
-      (prepared?.environment !== undefined ||
-        prepared?.gitConfiguration !== undefined ||
-        prepared?.temporarySecrets !== undefined)
+      (prepared?.environment !== undefined || prepared?.gitConfiguration !== undefined)
         ? {
             __hostedProcess: {
               environment: prepared.environment,
-              ...(prepared.temporarySecrets ? { temporarySecrets: prepared.temporarySecrets } : {}),
               gitConfiguration: prepared.gitConfiguration
             }
           }
@@ -195,10 +192,6 @@ export function projectPreparedExecution(
         'type' in marctlCaller &&
         marctlCaller.type === 'terminal'))
       ? { marAgentConnectors: prepared.connectors }
-      : {}),
-    ...((operation === 'session.start' || operation === 'session.message') &&
-    prepared?.temporarySecrets
-      ? { __temporarySecrets: prepared.temporarySecrets }
       : {}),
     ...(prepared?.environment === undefined ? {} : { secretEnvironment: prepared.environment }),
     ...(prepared?.personalInstructions === undefined

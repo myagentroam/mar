@@ -1,5 +1,3 @@
-import { ComposerSecrets } from '../../src/composer-secrets.js';
-import { serializeComposerTag } from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { conversationRuntimeSnapshotSchema } from '@myagentroam/protocol';
 import type { CurrentUserSession } from '../../src/session.js';
@@ -84,34 +82,11 @@ describe('hosted execution search projection', () => {
       intelligentUiEnabled
     };
   }
-  it('prepares temporary secrets separately from personal variables after chat authorization', async () => {
+  it('does not snapshot temporary secrets in hosted message admission', async () => {
     const { deps, actor, identifiers } = messageFixture();
-    const composerSecrets = new ComposerSecrets();
-    const item = composerSecrets.create(
-      actor.userId,
-      identifiers,
-      {},
-      { name: 'ACCESS_KEY', value: 'fixture-only' }
-    );
-    const prompt = serializeComposerTag('mar_references', {
-      references: [{ type: 'secret', name: item.name, temporaryId: item.temporaryId }]
-    });
-    const context = await prepareConversationMessageContext(
-      { ...deps, composerSecrets },
-      actor,
-      identifiers,
-      undefined,
-      prompt
-    );
+    const context = await prepareConversationMessageContext(deps, actor, identifiers, undefined);
     expect(context.preparedExecution.environment).toEqual({ DEMO: 'fixture' });
-    expect(context.preparedExecution.temporarySecrets).toEqual([
-      {
-        name: 'ACCESS_KEY',
-        value: 'fixture-only',
-        temporaryId: item.temporaryId,
-        expiresAt: item.expiresAt
-      }
-    ]);
+    expect(context.preparedExecution).not.toHaveProperty('temporarySecrets');
   });
   it('prepares the owner-scoped directory cursor separately from the live template', async () => {
     const { deps, actor, identifiers } = messageFixture();

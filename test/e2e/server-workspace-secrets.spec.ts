@@ -554,3 +554,58 @@ test('Workspace secret writes reject ownership changes or deletion after authori
     expect(auditRows).toEqual([]);
   });
 });
+
+test('Temporary environment survives service recreation, respects targets and expires without references', async () => {
+  await withWorkspaceDatabase('temporary', {}, async (pool) => {
+    const service = createPersonalService(pool);
+    const target = { nodeId: 'personal-node', workspaceId: 'personal-ws-a' };
+    const other = { ...target, workspaceId: 'personal-ws-b' };
+    const lease = await service.composerSecrets.create(1, target, {}, { value: 'fixture-only' });
+    expect(lease.name).toMatch(/^TMPKEY_[a-f0-9]{16}$/u);
+    expect(lease.expiresAt - Date.now()).toBeGreaterThan(86390000);
+    const store = createPersonalService(pool).composerSecrets;
+    expect(await store.list(1, target, {})).toEqual([lease]);
+    expect(await store.resolve(7, target, {})).toEqual({});
+    expect(await store.resolve(1, other, {})).toEqual({});
+    expect(await store.resolve(1, target, { [lease.name]: 'configured' })).toEqual({});
+    expect(await store.list(1, target, { [lease.name]: 'configured' })).toEqual([
+      { name: lease.name, shadowedTemporaryId: lease.temporaryId }
+    ]);
+    await store.remove(7, target, lease.temporaryId);
+    await store.remove(1, other, lease.temporaryId);
+    expect(await store.resolve(1, target, {})).toEqual({ [lease.name]: 'fixture-only' });
+    await store.remove(1, target, lease.temporaryId);
+    expect(await store.resolve(1, target, {})).toEqual({});
+    const draftId = randomUUID();
+    const chat = { nodeId: 'personal-node', conversationId: 'chat-a' };
+    const item = await store.create(
+      1,
+      { draftId },
+      {},
+      { name: 'TEST_KEY', value: 'fixture-only' }
+    );
+    await store.bindDraft(1, draftId, chat);
+    await store.bindDraft(1, draftId, { ...chat, conversationId: 'chat-b' });
+    expect(await store.list(1, { draftId }, {})).toEqual([]);
+    expect(await store.resolve(1, chat, {})).toEqual({ [item.name]: 'fixture-only' });
+    expect(await store.resolve(1, { ...chat, conversationId: 'chat-b' }, {})).toEqual({});
+    await expect(store.create(1, chat, {}, { name: item.name, value: 'other' })).rejects.toThrow(
+      'SECRET_ALREADY_EXISTS'
+    );
+    await expect(store.create(1, chat, {}, { name: 'bad-name', value: 'other' })).rejects.toThrow(
+      'SECRET_NAME_INVALID'
+    );
+    await pool.execute('UPDATE temporary_secrets SET expires_at=? WHERE id=?', [
+      Date.now(),
+      item.temporaryId
+    ]);
+    expect(await store.list(1, chat, {})).toEqual([]);
+    expect(await store.resolve(1, chat, {})).toEqual({});
+    await store.cleanup();
+    const [rows] = await pool.execute<RowDataPacket[]>(
+      'SELECT id FROM temporary_secrets WHERE id=?',
+      [item.temporaryId]
+    );
+    expect(rows).toEqual([]);
+  });
+});

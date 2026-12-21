@@ -568,15 +568,27 @@ test('Composer creates and recalls secrets without putting values into messages'
     expiresAt: Date.now() + 86400000
   };
   let created = false;
+  let shadowed = false;
   await page.route('**/api/composer-secrets', async (route) => {
     const body = JSON.parse(route.request().postData()!);
     expect(body.target).toEqual({ nodeId: 'node', workspaceId: 'workspace' });
+    if (body.remove) {
+      expect(body.remove).toBe(option.temporaryId);
+      created = false;
+      shadowed = false;
+      return route.fulfill({ json: { removed: true } });
+    }
     if (body.create) {
       expect(body.create).toEqual({ name: '', value: 'fixture-only' });
       created = true;
       return route.fulfill({ json: option });
     }
-    await route.fulfill({ json: [...(created ? [option] : []), { name: 'TEST_API_KEY' }] });
+    await route.fulfill({
+      json: [
+        ...(created ? [option] : []),
+        { name: 'TEST_API_KEY', ...(shadowed ? { shadowedTemporaryId: option.temporaryId } : {}) }
+      ]
+    });
   });
   await page.goto(`${fixture.url}composer-reference-browser.html`);
   const editor = page.locator('textarea.composer-input');
@@ -609,7 +621,7 @@ test('Composer creates and recalls secrets without putting values into messages'
   await editor.pressSequentially('$');
   await page.getByRole('option', { name: 'New temporary secret' }).click();
   await expect(dialog.locator('.secret-hint')).toHaveText(
-    'Temporary secrets expire after 24 hours or on server restart.'
+    'Temporary secrets are available automatically for 24 hours unless deleted.'
   );
   await dialog.locator('input[type=password]').fill('fixture-only');
   await dialog.getByRole('button', { name: 'Add to message' }).click();
@@ -625,4 +637,28 @@ test('Composer creates and recalls secrets without putting values into messages'
   );
   expect(messages).toHaveLength(1);
   expect(messages[0]).not.toContain('fixture-only');
+  await editor.fill('Check $');
+  const remove = page.getByRole('button', { name: 'Delete temporary secret ' + option.name });
+  await remove.click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(remove).toBeVisible();
+  expect(created).toBe(true);
+  await remove.click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(remove).toHaveCount(0);
+  expect(created).toBe(false);
+  await expect(editor).toHaveValue('Check $');
+  await expect(editor).toBeFocused();
+  await expect(page.getByRole('option', { name: 'TEST_API_KEY' })).toBeVisible();
+  await editor.press('Escape');
+  shadowed = true;
+  await editor.fill('Check $TEST');
+  const hidden = page.getByRole('button', {
+    name: 'Delete inactive temporary secret TEST_API_KEY'
+  });
+  await hidden.click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(hidden).toHaveCount(0);
+  await expect(page.getByRole('option', { name: 'TEST_API_KEY' })).toBeVisible();
+  await expect(page.locator('.message-reference-tag')).toHaveText(['TEST_API_KEY', option.name]);
 });

@@ -20,8 +20,10 @@ import type {
 } from './environment-secret-contracts.js';
 const MAX_SCOPE_SECRETS = 128;
 export abstract class EnvironmentSecretStore {
-  readonly composerSecrets = new ComposerSecrets();
-  constructor(protected readonly database: { readonly raw: Pool } & Partial<AuditObserver>) {}
+  readonly composerSecrets: ComposerSecrets;
+  constructor(protected readonly database: { readonly raw: Pool } & Partial<AuditObserver>) {
+    this.composerSecrets = new ComposerSecrets(database.raw);
+  }
   /** Hosted users have template access, not implicit access to the source Node's secrets. */
   async resolvePersonal(userId: number): Promise<Readonly<Record<string, string>>> {
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(

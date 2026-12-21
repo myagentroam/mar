@@ -61,6 +61,10 @@ describe('Node Runtime history boundaries', () => {
     const control = vi.fn();
     const coordinator = new ContinuousRunCoordinator({
       runtime,
+      temporaryEnvironment: async (target) => {
+        expect(target).toEqual({ userId: 7, workspaceId: session.workspaceId });
+        return { TEMP_TEST: 'active' };
+      },
       mintMarctlExecutionCredential: mint,
       control,
       executionTerminating: () => undefined,
@@ -100,6 +104,7 @@ describe('Node Runtime history boundaries', () => {
     });
     const start = control.mock.calls.find(([action]) => action === 'run.start')?.[1];
     expect(start?.secretEnvironment).toMatchObject({
+      TEMP_TEST: 'active',
       MAR_CTL_USER_TOKEN: executionToken,
       RETAINED_TEST_VALUE: 'ok'
     });
@@ -185,47 +190,69 @@ describe('Node Runtime history boundaries', () => {
     }
   });
 
-  it('does not start a process if its Execution changes while the credential is issued', async () => {
-    const { runtime, session } = fixture();
-    const issued = Promise.withResolvers<string>();
-    const mint = vi.fn(() => issued.promise);
-    const control = vi.fn();
-    const coordinator = new ContinuousRunCoordinator({
-      runtime,
-      mintMarctlExecutionCredential: mint,
-      control,
-      executionTerminating: () => undefined,
-      keepRunActive: () => false,
-      emitQueue: vi.fn(),
-      emitConversation: vi.fn(),
-      clearImages: vi.fn(),
-      cleanupAttachments: vi.fn(),
-      migrateAssets: vi.fn(),
-      emitRun: vi.fn(),
-      stopped: () => false,
-      markInterrupted: vi.fn(),
-      mcps: () => []
-    });
-    const run = runtime.createMessageRun({
-      sessionId: session.id,
-      initiatedByUserId: 7,
-      clientMessageId: 'message',
-      content: 'work'
-    }).run;
-    coordinator.prepare(run.id, {
-      ...prepared(run.id, session.id),
-      secretEnvironment: {
-        MAR_CTL_USER_TOKEN: `marctl_user_${'a'.repeat(43)}`
-      }
-    });
-    const dispatch = coordinator.dispatch(session.id);
-    await vi.waitFor(() => expect(mint).toHaveBeenCalledOnce());
-    runtime.finishRun(run.id, 'INTERRUPTED');
-    issued.resolve(`marctl_user_${'b'.repeat(43)}`);
-    await dispatch;
-    expect(control.mock.calls.some(([action]) => action === 'run.start')).toBe(false);
-    coordinator.clear();
-  });
+  it.each(['credential', 'temporary', 'stop'])(
+    'does not start a process if its Execution changes during %s resolution',
+    async (phase) => {
+      const { runtime, session } = fixture();
+      const issued = Promise.withResolvers<string>();
+      const mint = vi.fn(() => issued.promise);
+      const control = vi.fn();
+      const emitRun = vi.fn();
+      const coordinator = new ContinuousRunCoordinator({
+        runtime,
+        mintMarctlExecutionCredential: mint,
+        temporaryEnvironment: async () => {
+          if (phase !== 'credential') await mint();
+          return {};
+        },
+        control,
+        executionTerminating: () => undefined,
+        keepRunActive: () => false,
+        emitQueue: vi.fn(),
+        emitConversation: vi.fn(),
+        clearImages: vi.fn(),
+        cleanupAttachments: vi.fn(),
+        migrateAssets: vi.fn(),
+        emitRun,
+        stopped: () => false,
+        markInterrupted: vi.fn(),
+        mcps: () => []
+      });
+      const run = runtime.createMessageRun({
+        sessionId: session.id,
+        initiatedByUserId: 7,
+        clientMessageId: 'message',
+        content: 'work'
+      }).run;
+      coordinator.prepare(run.id, {
+        ...prepared(run.id, session.id),
+        secretEnvironment:
+          phase !== 'credential'
+            ? {}
+            : {
+                MAR_CTL_USER_TOKEN: `marctl_user_${'a'.repeat(43)}`
+              }
+      });
+      const dispatch = coordinator.dispatch(session.id);
+      await vi.waitFor(() => expect(mint).toHaveBeenCalledOnce());
+      const executionId = runtime.currentExecutionId(run.id)!;
+      if (phase === 'stop') {
+        runtime.transitionRun(run.id, 'CANCELLING');
+        runtime.requestExecutionInterrupt(executionId);
+      } else runtime.finishRun(run.id, 'INTERRUPTED');
+      issued.resolve(`marctl_user_${'b'.repeat(43)}`);
+      await dispatch;
+      expect(control.mock.calls.some(([action]) => action === 'run.start')).toBe(false);
+      if (phase === 'stop')
+        expect(emitRun).toHaveBeenCalledExactlyOnceWith(
+          executionId,
+          'run.interrupted',
+          { code: 'USER_INTERRUPTED' },
+          'INTERRUPTED'
+        );
+      coordinator.clear();
+    }
+  );
 
   it('mints a fresh credential for each continued Execution and rejects the prior caller', async () => {
     const { runtime, session } = fixture();

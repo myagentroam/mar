@@ -13,7 +13,16 @@ export const composerEnUS = {
     value: 'Secret value',
     name: 'Name (optional)',
     placeholder: 'Leave blank for TMPKEY_ plus 16 random characters',
-    hint: 'Temporary secrets expire after 24 hours or on server restart.',
+    hint: 'Temporary secrets are available automatically for 24 hours unless deleted.',
+    deleteTitle: 'Delete temporary secret',
+    deleteShadowed: 'Delete inactive temporary secret {name}',
+    confirmShadowed:
+      'Delete the inactive temporary secret {name}? The environment secret with the same name will remain active.',
+    deleteNamed: 'Delete temporary secret {name}',
+    delete: 'Delete',
+    confirm:
+      'Delete {name}? New tasks and terminals will no longer receive this secret. Existing processes keep their environment.',
+    deleteFailed: 'Deletion not confirmed. Reopen the list to check.',
     add: 'Add to message',
     cancel: 'Cancel',
     required: 'Enter a secret value up to 16 KiB.',

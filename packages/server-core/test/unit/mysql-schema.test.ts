@@ -36,6 +36,15 @@ function schemaConnection() {
 }
 
 describe('Core MySQL schema', () => {
+  it('adds temporary secrets after the frozen baseline and safely retries DDL', async () => {
+    const db = schemaConnection();
+    const connection = { query: db.query, execute: vi.fn(), release: vi.fn() };
+    const migration = CORE_MYSQL_MIGRATIONS.find((item) => item.version === 65)!;
+    expect(CORE_MYSQL_SCHEMA_V64).not.toHaveProperty('temporary_secrets');
+    await migration.up(connection);
+    await migration.up(connection);
+    expect(db.definitions.get('temporary_secrets')).toContain('`expires_at` bigint NOT NULL');
+  });
   it('creates and validates every Core v64 table idempotently', async () => {
     const database = schemaConnection();
     const baseline = CORE_MYSQL_MIGRATIONS[0]!;

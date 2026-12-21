@@ -12,6 +12,7 @@ import releasedHistory from './released-history-v64.json' with { type: 'json' };
 
 // Physical keys are not installed. These logical links are still checked on every startup.
 const coreReferences = [
+  ['temporary_secrets', 'user_id', 'users', 'id'],
   ['mar_agent_models', 'owner_user_id', 'users', 'id'],
   ['mar_agent_models', 'created_by', 'users', 'id'],
   ['node_registration_tokens', 'created_by_user_id', 'users', 'id'],
@@ -54,7 +55,11 @@ const coreReferences = [
 ] as const;
 export const CORE_MYSQL_BASELINE_VERSION = 64;
 export const CORE_MYSQL_SCHEMA_V64: MysqlSchema = baseline;
-export const CORE_MYSQL_SCHEMA = CORE_MYSQL_SCHEMA_V64;
+const temporarySchema = {
+  temporary_secrets:
+    "CREATE TABLE `temporary_secrets` (\n  `id` char(36) NOT NULL,\n  `user_id` bigint unsigned NOT NULL,\n  `kind` enum('workspace','chat','draft') NOT NULL,\n  `node_id` varbinary(512) NOT NULL,\n  `target_id` varbinary(1024) NOT NULL,\n  `name` varchar(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  `secret_value` mediumtext NOT NULL,\n  `expires_at` bigint NOT NULL,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `temporary_scope_name` (`user_id`,`kind`,`node_id`,`target_id`,`name`),\n  KEY `temporary_expiry` (`expires_at`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+};
+export const CORE_MYSQL_SCHEMA: MysqlSchema = { ...CORE_MYSQL_SCHEMA_V64, ...temporarySchema };
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -156,5 +161,6 @@ export const CORE_MYSQL_MIGRATIONS = [
       );
     },
     releasedHistory
-  }
+  },
+  createMysqlBaselineMigration('core_temporary_secrets', temporarySchema, undefined, 65)
 ] as const;

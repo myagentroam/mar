@@ -58,6 +58,7 @@ type ModelOptionsReadState = 'idle' | 'loading' | 'refreshing' | 'failed';
 const TEMPLATE_PREFERENCE_STORAGE_KEY = 'mar.conversations.last-template-id.v1';
 
 export interface ConversationEntryService {
+  readonly secretDraftId: Readonly<Ref<string>>;
   readonly templates: Ref<readonly ConversationTemplateSummary[]>;
   readonly selectedTemplateId: Ref<string | undefined>;
   readonly models: Ref<ConversationModelOptions['models']>;
@@ -128,6 +129,7 @@ export function createConversationEntryService(
   const draft = (options.submission?.workspace.composerDraft ?? createConversationDraftService())
     .newChat;
   const prompt = draft.text;
+  const secretDraftId = ref(createUuid());
   const attachments = ref<ConversationAttachment[]>([]);
   const submitting = ref(false);
   const target = ref<ConversationSnapshot>();
@@ -334,6 +336,7 @@ export function createConversationEntryService(
   }
 
   function resetCreationIntent(): void {
+    if (creationClientRequestId !== undefined) secretDraftId.value = createUuid();
     creationClientRequestId = undefined;
     creationModelId = undefined;
     creationProjectId = undefined;
@@ -471,7 +474,7 @@ export function createConversationEntryService(
     if (template === undefined || !template.available)
       throw new Error('CONVERSATION_TEMPLATE_NOT_AVAILABLE');
     if (creationClientRequestId === undefined) {
-      creationClientRequestId = clientRequestId ?? createUuid();
+      creationClientRequestId = clientRequestId ?? secretDraftId.value;
       creationModelId = selectedModelId.value;
       creationProjectId = projectId.value;
       projectTargetLocked.value = true;
@@ -520,6 +523,7 @@ export function createConversationEntryService(
     selectedModelId,
     selectedEffort,
     prompt,
+    secretDraftId,
     attachments,
     submitting,
     target,

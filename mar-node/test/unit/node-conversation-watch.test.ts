@@ -463,11 +463,14 @@ describe('Node hosted conversation watch', () => {
   it.each(['manual', 'webhook'])(
     'pauses on Stop and resumes with a new %s input first',
     async (source) => {
-      const f = await watchFixture();
+      const temporaryId = randomUUID();
+      const current = vi.fn(async (): Promise<Record<string, string>> => ({
+        TEST_KEY: 'fixture-only'
+      }));
+      const f = await watchFixture(undefined, undefined, current);
       const conversationId = await createConversation(f);
       const ops = f.service.operations();
-      const target = { conversationId, __requestUserId: 7 };
-      const temporaryId = randomUUID();
+      const target = { __requestUserId: 7, conversationId };
       const tag = serializeComposerTag('mar_references', {
         references: [{ type: 'secret', name: 'TEST_KEY', temporaryId }]
       });
@@ -480,20 +483,6 @@ describe('Node hosted conversation watch', () => {
           attachmentIds: [],
           __marAgentModel: model,
           __marAgentModels: [model],
-          ...(prompt.includes(tag)
-            ? {
-                __hostedProcess: {
-                  temporarySecrets: [
-                    {
-                      temporaryId,
-                      name: 'TEST_KEY',
-                      value: 'fixture-only',
-                      expiresAt: Date.now() + 60000
-                    }
-                  ]
-                }
-              }
-            : {}),
           ...(hook
             ? {
                 __automation: {
@@ -566,6 +555,10 @@ describe('Node hosted conversation watch', () => {
           completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2500 }),
           cancel: vi.fn(() => true)
         }));
+        current
+          .mockResolvedValueOnce({})
+          .mockResolvedValueOnce({ TEST_KEY: 'fixture-only' })
+          .mockResolvedValueOnce({});
         await send('new', source === 'webhook');
         await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(4));
         expect(f.runtime.startRun.mock.calls[1]![0].prompt).toContain('new');
@@ -573,12 +566,17 @@ describe('Node hosted conversation watch', () => {
           'edited',
           'second\n' + tag
         ]);
-        expect(f.runtime.startRun.mock.calls[2]![0].executionEnvironment).not.toHaveProperty(
-          'TEST_KEY'
-        );
-        expect(f.runtime.startRun.mock.calls[3]![0].executionEnvironment).toHaveProperty(
+        expect(current).toHaveBeenCalledWith({ userId: 7, conversationId });
+        expect(f.runtime.startRun.mock.calls[0]![0].executionEnvironment).toHaveProperty(
           'TEST_KEY',
           'fixture-only'
+        );
+        expect(f.runtime.startRun.mock.calls[2]![0].executionEnvironment).toHaveProperty(
+          'TEST_KEY',
+          'fixture-only'
+        );
+        expect(f.runtime.startRun.mock.calls[3]![0].executionEnvironment).not.toHaveProperty(
+          'TEST_KEY'
         );
       } finally {
         await f.service.dispose();
@@ -3643,7 +3641,8 @@ const draft: ConversationTemplateDraft = {
 
 async function watchFixture(
   now?: () => number,
-  projectQuota?: import('../../src/hosting/conversation-quota.js').ConversationQuota
+  projectQuota?: import('../../src/hosting/conversation-quota.js').ConversationQuota,
+  temporaryEnvironment?: import('../../src/mcp/secret-environment.js').TemporaryEnvironmentReader
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'mar-node-hosted-watch-'));
   directories.push(directory);
@@ -3736,6 +3735,7 @@ async function watchFixture(
   );
   const automationTool = vi.fn();
   const service = new ConversationNodeService({
+    ...(temporaryEnvironment ? { temporaryEnvironment } : {}),
     scheduling,
     personalAgentTool: async (request) => request,
     automationTool,

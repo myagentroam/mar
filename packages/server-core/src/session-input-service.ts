@@ -148,8 +148,7 @@ export class SessionInputService {
               input.runner === 'mar-agent' ? input.modelId : undefined,
               this.options.intelligentUiEnabled,
               true,
-              origin.delegatedWork,
-              input.content
+              origin.delegatedWork
             )
           ),
           undefined
@@ -183,8 +182,7 @@ export class SessionInputService {
         modelId,
         this.options.intelligentUiEnabled,
         true,
-        origin.delegatedWork,
-        message.content
+        origin.delegatedWork
       );
       if (prepared.environment?.MAR_CTL_USER_TOKEN && this.options.userCredentials) {
         // Send the usable credential with the input. Do not introduce a Node exchange or
@@ -298,8 +296,7 @@ export class SessionInputService {
     modelId: string | undefined,
     intelligentUiEnabled?: Options['intelligentUiEnabled'],
     connectorsEnabled = true,
-    delegatedWork?: SessionExecutionOrigin['delegatedWork'],
-    content?: string
+    delegatedWork?: SessionExecutionOrigin['delegatedWork']
   ): Promise<PreparedExecution> {
     const serverUrl =
       (await this.options.marctlServerUrlForNode?.(context.nodeId)) ?? this.options.publicOrigin;
@@ -331,21 +328,6 @@ export class SessionInputService {
           })
     });
     const resources = preparedSessionResources(prepared);
-    if (
-      content &&
-      context.workspaceId &&
-      !context.user.channel &&
-      !context.user.scheduled &&
-      !context.user.marctlCaller
-    ) {
-      const temporary = this.options.secrets.composerSecrets?.resolve(
-        context.user.userId,
-        { nodeId: context.nodeId, workspaceId: context.workspaceId },
-        resources.environment ?? {},
-        content
-      );
-      if (temporary) resources.temporarySecrets = temporary;
-    }
     if (intelligentUiEnabled !== undefined) {
       // The authenticated account's decision is a snapshot for this submission, not user input.
       resources.dispatchHints = {

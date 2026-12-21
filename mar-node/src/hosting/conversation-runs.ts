@@ -80,7 +80,7 @@ class HostedRunEvents {
 
 export type HostedProcessResources = Pick<
   import('@myagentroam/protocol').PreparedExecution,
-  'environment' | 'gitConfiguration' | 'temporarySecrets'
+  'environment' | 'gitConfiguration'
 >;
 
 interface HostedRunAdmission {
@@ -102,6 +102,8 @@ export type ConversationScheduling = Pick<
   'beginConversation' | 'observeConversation' | 'removeConversationQueueItem'
 > & { wake(): void; supportsAutomation(): boolean; supportsNotification(): boolean };
 interface ConversationRunsOptions {
+  readonly temporaryEnvironment?:
+    import('../mcp/secret-environment.js').TemporaryEnvironmentReader | undefined;
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
   readonly relayServerUrl?: string | undefined;
@@ -491,11 +493,7 @@ export class ConversationRuns {
             }
           : {}),
         executionEnvironment: {
-          ...executionEnvironment(
-            environment,
-            payload.processResources?.temporarySecrets,
-            input.prompt
-          ),
+          ...environment,
           ...(git?.environment ?? {}),
           ...bundled.environment
         },
@@ -575,11 +573,20 @@ export class ConversationRuns {
         );
         this.assertRuntimeAdmission(conversation.id);
       }
+      const temporary = await this.options.temporaryEnvironment?.({
+        userId: payload.userId,
+        conversationId: conversation.id
+      });
+      this.assertRuntimeAdmission(conversation.id);
+      const dispatchInput = {
+        ...runInput,
+        executionEnvironment: executionEnvironment(runInput.executionEnvironment ?? {}, temporary)
+      };
       // Stop can arrive as soon as the activity is published, before the SDK owns an Execution.
       this.startingRuns.set(conversation.id, startup);
       this.publishActivity(payload.userId, conversation, 'RUNNING', this.options.now());
       handle = await this.options.runtime.startRun(
-        reserveExecution ? { ...runInput, reserveExecution } : runInput
+        reserveExecution ? { ...dispatchInput, reserveExecution } : dispatchInput
       );
       startup.handle = handle;
     } catch (error) {

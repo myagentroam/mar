@@ -343,6 +343,10 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         templateName: conversation.templateName,
         createdAt: conversation.createdAt
       });
+      await input.composerSecrets?.bindDraft(actor.userId, data.clientRequestId, {
+        nodeId,
+        conversationId: conversation.id
+      });
       return reply
         .code(201)
         .send({ ...snapshot, conversation: displaySummary(conversation, item) });
@@ -507,8 +511,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         { ...input, directoryBaseline },
         actor,
         request.params,
-        data.modelId,
-        data.prompt
+        data.modelId
       );
       return reply.send(
         await presentConversationResponse(

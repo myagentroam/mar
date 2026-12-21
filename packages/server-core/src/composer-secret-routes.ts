@@ -14,15 +14,17 @@ const targetSchema = z.union([
 const bodySchema = z
   .object({
     target: targetSchema,
+    remove: z.string().uuid().optional(),
     create: z
       .object({ name: z.string().max(128).optional(), value: z.string() })
       .strict()
       .optional()
   })
-  .strict();
+  .strict()
+  .refine((body) => !body.remove || !body.create);
 export interface ComposerSecretRoutes {
   readonly resolver: ProcessSecretResolver & {
-    composerSecrets: ComposerSecrets;
+    composerSecrets: Pick<ComposerSecrets, 'create' | 'list' | 'remove'>;
     resolvePersonal(userId: number): Promise<Readonly<Record<string, string>>>;
   };
   readonly authorizeChat: (
@@ -62,9 +64,13 @@ export function registerComposerSecretRoutes(
         'workspaceId' in target
           ? await resolver.resolve(userId, target.nodeId, target.workspaceId)
           : await resolver.resolvePersonal(userId);
+      if (parsed.data.remove) {
+        await resolver.composerSecrets.remove(userId, target, parsed.data.remove);
+        return reply.send({ removed: true });
+      }
       return create
-        ? reply.code(201).send(resolver.composerSecrets.create(userId, target, base, create))
-        : reply.send(resolver.composerSecrets.list(userId, target, base));
+        ? reply.code(201).send(await resolver.composerSecrets.create(userId, target, base, create))
+        : reply.send(await resolver.composerSecrets.list(userId, target, base));
     } catch (error) {
       return input.databaseError(reply, error);
     }

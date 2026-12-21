@@ -18,7 +18,7 @@ If no environment is available, ask the administrator to check publication and a
 
 ## Send messages and attachments
 
-Type `$` to [reference a secret](composer.md#reference-a-secret). Choose a personal environment secret or a temporary secret for this chat. Enter the value in the dialog, never in the message. Temporary secrets can be reused only in this chat for up to 24 hours.
+Type `$` to [reference a secret](composer.md#reference-a-secret). Choose a personal environment secret or a temporary secret for this chat. Enter the value in the dialog, never in the message. New tasks in this chat automatically receive temporary secrets for 24 hours unless you delete them earlier.
 
 Each chat has its own unsent text draft, and **New chat** has a separate one. In the same browser tab, you can pick up where you left off after switching back, reloading the page, or reopening a closed chat from history. Attachments and quotes stay with their original chat. Add them again after a reload. Sending successfully, clearing the text, or deleting a chat clears only that draft. Signing out clears all chat drafts in this browser tab.
 

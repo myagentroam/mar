@@ -494,6 +494,10 @@ export class ResourceMutationService {
         nodeId
       ]);
       await removeResourceAutomations(connection, { nodeId, workspaceId });
+      await connection.execute(
+        "DELETE FROM temporary_secrets WHERE kind='workspace' AND target_id=? AND node_id=?",
+        [workspaceId, nodeId]
+      );
       const [result] = await connection.execute<ResultSetHeader>(
         'DELETE FROM workspaces WHERE workspace_id=? AND node_id=?',
         [workspaceId, nodeId]

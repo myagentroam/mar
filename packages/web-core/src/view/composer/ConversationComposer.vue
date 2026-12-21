@@ -280,6 +280,12 @@ watch(
   { flush: 'post' }
 );
 
+function forgetSecret(id: string) {
+  emit(
+    'update:fileReferences',
+    props.fileReferences.filter((item) => item.type !== 'secret' || item.temporaryId !== id)
+  );
+}
 function dismissSelectedSecret() {
   const editor = editorElement.value;
   if (editor && editor.selectionStart !== editor.selectionEnd) secretMatch.value = undefined;
@@ -494,6 +500,7 @@ const emit = defineEmits<{
           :editor="editorElement"
           :query="secretMatch.query"
           :mobile="mobileViewport"
+          @deleted="forgetSecret"
           @close="closeSecret"
         />
         <slot v-else-if="!draftLocked" name="picker" />

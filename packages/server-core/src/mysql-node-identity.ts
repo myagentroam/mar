@@ -618,6 +618,7 @@ export class MysqlNodeIdentityStorage {
         WHERE secret.node_id=? OR workspace.node_id=?`,
       [nodeId, nodeId]
     );
+    await connection.execute('DELETE FROM temporary_secrets WHERE node_id=?', [nodeId]);
     await connection.execute('DELETE FROM session_shares WHERE node_id=?', [nodeId]);
     await removeResourceAutomations(connection, { nodeId });
     await connection.execute('DELETE FROM node_upgrade_attempts WHERE node_id=?', [nodeId]);

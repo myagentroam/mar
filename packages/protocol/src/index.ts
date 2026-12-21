@@ -775,6 +775,14 @@ export const runtimeCredentialResolveResponseSchema = z.union([
 export type RuntimeCredentialResolveResponse = z.infer<
   typeof runtimeCredentialResolveResponseSchema
 >;
+// Bound to the authenticated Node. No prompt or values are accepted from the caller.
+export const temporaryEnvironmentRequestSchema = z.union([
+  z.object({ userId: positiveSafeIntegerSchema, workspaceId: z.string().min(1).max(512) }).strict(),
+  z
+    .object({ userId: positiveSafeIntegerSchema, conversationId: z.string().min(1).max(512) })
+    .strict()
+]);
+export type TemporaryEnvironmentRequest = z.infer<typeof temporaryEnvironmentRequestSchema>;
 export const executionPrepareRequestSchema = z
   .object({
     userId: positiveSafeIntegerSchema,

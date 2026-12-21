@@ -52,7 +52,19 @@ export class ServerMaintenance {
     });
   }
 
-  registerRemaining(): void {
+  registerRemaining(temporarySecrets?: { cleanup(): Promise<void> }): void {
+    if (temporarySecrets)
+      this.app.addHook('onReady', async () => {
+        const purge = () =>
+          this.start('temporary-secrets', () => temporarySecrets.cleanup())?.catch(() =>
+            this.app.log.warn('TEMPORARY_SECRET_CLEANUP_FAILED')
+          );
+        await purge();
+        if (!this.stopped)
+          this.interval(() => {
+            void purge();
+          }, 60000);
+      });
     const observeCredentialMaintenance = (
       operation: ReturnType<CodexCredentialService['maintain']>
     ): void => {

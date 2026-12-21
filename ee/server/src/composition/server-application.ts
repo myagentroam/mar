@@ -401,6 +401,25 @@ export async function composeServerApplication(
           if (await automationStore.unbindRemovedSession(scope, sessionId))
             automationChanged(scope);
         },
+        temporaryEnvironment: async (nodeId, target) => {
+          const { userId } = target;
+          if (
+            'conversationId' in target &&
+            !(await authorizeSecretChat(userId, nodeId, target.conversationId))
+          )
+            throw new Error('CONVERSATION_NOT_FOUND');
+          const base =
+            'workspaceId' in target
+              ? await environmentSecrets.resolve(userId, nodeId, target.workspaceId)
+              : await environmentSecrets.resolvePersonal(userId);
+          return {
+            secretEnvironment: await environmentSecrets.composerSecrets.resolve(
+              userId,
+              { ...target, nodeId },
+              base
+            )
+          };
+        },
         executionPreparer: (nodeId, request) => executionPreparation.prepare(nodeId, request),
         browserUseAllowed: async (nodeId, { userId, workspaceId }) =>
           (await authorizeNodeRequest(
@@ -1114,16 +1133,17 @@ export async function composeServerApplication(
       publicOrigin,
       marctlServerUrlForNode
     });
+    async function authorizeSecretChat(userId: number, nodeId: string, conversationId: string) {
+      const item = await conversationDirectory.readItem(userId, nodeId, conversationId);
+      return !!item && authorizeConversation(userId, nodeId, item.templateId);
+    }
     registerEnvironmentSecretRoutes({
       app,
       database,
       secrets: environmentSecrets,
       composer: {
         resolver: environmentSecrets,
-        authorizeChat: async (userId, nodeId, conversationId) => {
-          const item = await conversationDirectory.readItem(userId, nodeId, conversationId);
-          return !!item && authorizeConversation(userId, nodeId, item.templateId);
-        }
+        authorizeChat: authorizeSecretChat
       },
       publicOrigin
     });
@@ -1334,7 +1354,7 @@ export async function composeServerApplication(
       models: marAgentModels,
       ...(publicOrigin === undefined ? {} : { publicOrigin })
     });
-    maintenance.registerRemaining();
+    maintenance.registerRemaining(environmentSecrets.composerSecrets);
     let shutdownPromise: Promise<void> | undefined;
     app.decorate('shutdown', () => {
       shutdownPromise ??= (async () => {
