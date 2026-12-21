@@ -923,6 +923,7 @@ export class ConversationNodeService {
       async (queuedExecution, prompt, immediate) => {
         // Queued inputs cross another lifecycle boundary before acquiring resources.
         if (queuedExecution) this.options.assertCanStartWork?.();
+        const models = runtimeModels(payload.models);
         const connectors = connectorsForScene(payload.connectors ?? [], 'HOSTED');
         if (connectors.length > 0 && this.options.acquireConnectors === undefined)
           throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
@@ -934,7 +935,13 @@ export class ConversationNodeService {
           await Promise.allSettled(connectorReferences.map((reference) => reference.release()));
           throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
         }
-        const admittedPayload = { ...payload, connectors, connectorReferences, queuedExecution };
+        const admittedPayload = {
+          ...payload,
+          models,
+          connectors,
+          connectorReferences,
+          queuedExecution
+        };
         try {
           const message = { ...input, prompt };
           return immediate || input.deliveryIntent === 'REPLACE_CURRENT'
@@ -959,7 +966,7 @@ export class ConversationNodeService {
   }
 
   private async replaceCurrentMessage(
-    payload: ConversationRequestPayload,
+    payload: ConversationMessagePayload,
     input: ReturnType<typeof conversationMessageInputSchema.parse>
   ): Promise<unknown> {
     const conversation = this.options.store.requireConversation(
@@ -978,7 +985,7 @@ export class ConversationNodeService {
   }
 
   private async startMessage(
-    payload: ConversationRequestPayload,
+    payload: ConversationMessagePayload,
     input: ReturnType<typeof conversationMessageInputSchema.parse>,
     steerPrompt?: string
   ): Promise<unknown> {
@@ -1563,6 +1570,10 @@ interface ConversationRequestPayload extends SnapshotContext {
   readonly connectorReferences?: readonly ConnectorVersionReference[];
   readonly sessionHash?: unknown;
 }
+
+type ConversationMessagePayload = ConversationRequestPayload & {
+  readonly models: readonly MarAgentRuntimeModelConfiguration[];
+};
 
 function conversationRequest(raw: unknown): ConversationRequestPayload {
   if (!record(raw)) throw new Error('CONVERSATION_NOT_AUTHORIZED');

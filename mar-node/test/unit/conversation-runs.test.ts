@@ -69,9 +69,9 @@ describe('Hosted Conversation Run ownership', () => {
     const next = handle('next');
     const oldSettlement = Promise.resolve();
     const nextSettlement = Promise.resolve();
-    runs.accept('conversation', old);
+    runs.accept({ id: 'conversation', modelId: 'model' }, old);
     runs.trackSettlement('conversation', oldSettlement);
-    runs.accept('conversation', next);
+    runs.accept({ id: 'conversation', modelId: 'model' }, next);
     runs.trackSettlement('conversation', nextSettlement);
     runs.release('conversation', old, oldSettlement);
     expect(runs.current('conversation')).toBe(next);
@@ -104,7 +104,7 @@ describe('Hosted Conversation Run ownership', () => {
       const active = alreadyStopping
         ? { ...handle('run'), cancel: vi.fn(() => false) }
         : handle('run');
-      runs.accept('conversation', active);
+      runs.accept({ id: 'conversation', modelId: 'model' }, active);
       if (alreadyStopping) runs.markInterruption('conversation', active.run.id);
       const closing = runs.close();
       expect(active.cancel).toHaveBeenCalledOnce();

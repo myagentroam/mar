@@ -101,6 +101,14 @@ export class ExecutionLoop<TScope = unknown> {
     // One identity per logical model step, shared by the adapter and SDK watchdog.
     let modelRetryState: ModelRetryState = { attempts: 0 };
     let retryTpsStartedAt: number | undefined;
+    // Provider text IDs can be local to one response. Keep the first ID intact,
+    // but never let a later block or round overwrite a published message in this execution.
+    const publishedTextIds = new Set<string>();
+    const claimTextId = (id: string) => {
+      const itemId = publishedTextIds.has(id) ? randomUUID() : id;
+      publishedTextIds.add(itemId);
+      return itemId;
+    };
     while (true) {
       let stop: string | undefined;
       let sawTool = false;
@@ -116,7 +124,7 @@ export class ExecutionLoop<TScope = unknown> {
       const recordedResults = new Set<ClientToolCall>();
       const reasoningScope = randomUUID();
       const publishedReasoning = new Set<string>();
-      const startedMessages = new Set<string>();
+      const activeMessages = new Map<string, string>();
       const leadingMessageWhitespace = new Map<string, string>();
       let sawModelSemanticEvent = false;
       let recordedModelOutput = false;
@@ -267,23 +275,25 @@ export class ExecutionLoop<TScope = unknown> {
               delta = prefix.push(delta);
             }
             if (mode !== 'compact' && delta) {
-              if (!startedMessages.has(event.itemId)) {
+              let itemId = activeMessages.get(event.itemId);
+              if (itemId === undefined) {
                 delta = (leadingMessageWhitespace.get(event.itemId) ?? '') + delta;
                 if (!delta.trim()) {
                   leadingMessageWhitespace.set(event.itemId, delta);
                   continue;
                 }
                 leadingMessageWhitespace.delete(event.itemId);
-                startedMessages.add(event.itemId);
+                itemId = claimTextId(event.itemId);
+                activeMessages.set(event.itemId, itemId);
                 await input.publish({
                   type: 'message.started',
-                  itemId: event.itemId,
+                  itemId,
                   phase: event.phase
                 });
               }
               await input.publish({
                 type: 'message.delta',
-                itemId: event.itemId,
+                itemId,
                 phase: event.phase,
                 delta
               });
@@ -301,10 +311,13 @@ export class ExecutionLoop<TScope = unknown> {
             messages.push(message);
             recordedModelOutput ||= event.text.trim().length > 0;
             if (mode !== 'compact') {
+              const messageId = activeMessages.get(event.itemId) ?? claimTextId(event.itemId);
+              activeMessages.delete(event.itemId);
               if (mode === 'plan' && input.sourceType !== 'subagent') {
                 const parts = splitPlanOutput(event.text);
                 for (const [index, part] of parts.entries()) {
-                  const itemId = index === 0 ? event.itemId : `${event.itemId}:plan-part:${index}`;
+                  const itemId =
+                    index === 0 ? messageId : claimTextId(`${messageId}:plan-part:${index}`);
                   // The last durable part closes the entire live assistant row.
                   const completedMessage = index === parts.length - 1 ? message : undefined;
                   if (part.kind === 'plan')
@@ -330,7 +343,7 @@ export class ExecutionLoop<TScope = unknown> {
                 await input.publish(
                   {
                     type: 'message.completed',
-                    itemId: event.itemId,
+                    itemId: messageId,
                     phase,
                     text: event.text,
                     modelId: input.model.id,

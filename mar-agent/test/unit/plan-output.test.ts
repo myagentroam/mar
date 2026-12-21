@@ -102,7 +102,9 @@ describe('explicit Plan output boundary', () => {
           async *start(): AsyncIterable<ModelEvent> {
             for (const [itemId, body] of [
               ['ordinary', ordinary],
-              ['mixed', text]
+              ['mixed', text],
+              // After completion a later block can reuse the provider's text ID.
+              ['mixed', 'Fresh block.']
             ]) {
               for (const delta of body!)
                 yield {
@@ -138,9 +140,23 @@ describe('explicit Plan output boundary', () => {
           ['message.completed', 'Confirmed.\n'],
           ['plan.completed', '# Implementation plan\nModify and verify.'],
           ['message.completed', 'Additional notes.'],
+          ['message.completed', 'Fresh block.'],
           ...(phase === 'commentary' ? [['message.completed', 'Done.']] : [])
         ]);
         expect(new Set(completed.map((event) => event.itemId)).size).toBe(completed.length);
+        const fresh = completed.find((event) => event.text === 'Fresh block.')!;
+        expect(
+          events.filter(
+            (event) => event.type === 'message.started' && event.itemId === fresh.itemId
+          )
+        ).toHaveLength(1);
+        expect(
+          events
+            .flatMap((event) =>
+              event.type === 'message.delta' && event.itemId === fresh.itemId ? [event.delta] : []
+            )
+            .join('')
+        ).toBe(fresh.text);
         expect(
           events
             .filter((event) => event.type === 'message.delta')

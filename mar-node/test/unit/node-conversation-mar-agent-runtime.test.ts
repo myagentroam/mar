@@ -100,11 +100,14 @@ describe('MAR Agent hosted conversation runtime', () => {
           ]
         })
       ).resolves.toEqual({ status: 'notAccepted' });
-      await expect(handle.steer?.({ ...steer, runtimeScopeId: 'other' })).resolves.toEqual({
+      await expect(handle.steer?.({ ...steer, modelId: 'other' })).resolves.toEqual({
+        status: 'notAccepted'
+      });
+      await expect(handle.steer?.({ ...steer, effort: 'low' })).resolves.toEqual({
         status: 'notAccepted'
       });
       expect(activeSession.steer).not.toHaveBeenCalled();
-      await handle.steer?.(steer);
+      await handle.steer?.({ ...steer, effort: 'high' });
       expect(activeSession.steer).toHaveBeenCalledOnce();
       expect(activeSession.steer).toHaveBeenCalledWith(
         expect.objectContaining({ modelText: steer.modelText })

@@ -90,7 +90,7 @@ describe('Node hosted conversation runtime', () => {
 
     expect(fixture.runtime.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
-        systemInstruction: expect.stringContaining('Host mounts define file access.'),
+        systemInstruction: expect.stringContaining('Host mounts control file access.'),
         modelId: 'model-2',
         webAccess: false
       })
@@ -332,7 +332,7 @@ describe('Node hosted conversation runtime', () => {
     });
     expect(fixture.runtime.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
-        systemInstruction: expect.stringContaining('Host mounts define file access.'),
+        systemInstruction: expect.stringContaining('Host mounts control file access.'),
         modelId: 'model-1',
         webAccess: false
       })

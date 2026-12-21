@@ -2806,7 +2806,7 @@ describe('Node hosted conversation watch', () => {
     const service = fixture.service as unknown as {
       readonly runs: {
         accept(
-          conversationId: string,
+          conversation: { id: string; modelId: string },
           handle: {
             readonly run: {
               readonly id: string;
@@ -2821,14 +2821,17 @@ describe('Node hosted conversation watch', () => {
         refreshReadySnapshots(conversationId: string, completedRunId: string): Promise<void>;
       };
     };
-    service.runs.accept(conversationId, {
-      run: {
-        id: 'run-newer',
-        status: 'RUNNING',
-        startedAt: 3_000,
-        completedAt: null
+    service.runs.accept(
+      { id: conversationId, modelId: 'model' },
+      {
+        run: {
+          id: 'run-newer',
+          status: 'RUNNING',
+          startedAt: 3_000,
+          completedAt: null
+        }
       }
-    });
+    );
 
     await service.conversationWatch.refreshReadySnapshots(conversationId, 'run-completed');
 

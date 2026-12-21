@@ -99,7 +99,7 @@ async function fixture(
             }
             yield {
               type: 'text.completed',
-              itemId: 'answer-' + requests.length,
+              itemId: 'text',
               phase: 'final_answer',
               text: 'answer-' + requests.length
             };
@@ -483,6 +483,16 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
           (m) => m.content
         )
       ).toEqual(['initial', 'model guidance']);
+      const answers = (await f.catalog.history(f.session.id, { limit: 100 })).entries.flatMap(
+        (entry) =>
+          entry.kind === 'event' &&
+          entry.event.type === 'message.completed' &&
+          entry.event.phase === 'final_answer'
+            ? [entry.event]
+            : []
+      );
+      expect(answers.map((answer) => answer.text)).toEqual(['answer-1', 'answer-2']);
+      expect(new Set(answers.map((answer) => answer.itemId)).size).toBe(2);
       const store = await JsonlSessionStore.open(f.home);
       cleanups.push(() => store.close());
       const records = await store.read(f.session.id);

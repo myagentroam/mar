@@ -31,7 +31,6 @@ import {
   allowedModels,
   selectModel,
   networkModels,
-  runtimeModels,
   systemInstruction,
   type TemplateVersionSnapshot,
   type ConversationTemplates
@@ -229,7 +228,7 @@ export class ConversationRuns {
 
   adopt(input: HostedRunAdmission): void {
     const { conversation, handle, userId } = input;
-    this.accept(conversation.id, handle, input.personalAgentRevision, input.automation);
+    this.accept(conversation, handle, input.personalAgentRevision, input.automation);
     this.options.conversationWatch.publishEvent(conversation.id, {
       conversationId: conversation.id,
       kind: 'run',
@@ -306,7 +305,7 @@ export class ConversationRuns {
       readonly personalAgentRevision?: number;
       readonly consumedMemoryVersion?: number;
       readonly userId: number;
-      readonly models?: unknown;
+      readonly models: readonly MarAgentRuntimeModelConfiguration[];
       readonly compact?: unknown;
       readonly searchBackendAvailable?: boolean;
       readonly memory?: import('@myagentroam/protocol').PreparedMemory;
@@ -326,7 +325,7 @@ export class ConversationRuns {
     const firstNonEmptyMessage =
       temporaryTitle.length > 0 &&
       !this.options.store.hasNonEmptyUserMessage(payload.userId, conversation.id);
-    const models = runtimeModels(payload.models);
+    const { models } = payload;
     const paths = this.options.store.pathsForConversation(payload.userId, conversation.id);
     let version: TemplateVersionSnapshot;
     let selected: MarAgentRuntimeModelConfiguration;
@@ -363,11 +362,7 @@ export class ConversationRuns {
       );
       selected = selectModel(version, models, input.modelId ?? conversation.modelId);
     }
-    if (
-      input.reasoningEffort !== undefined &&
-      !selected.reasoningEfforts.includes(input.reasoningEffort)
-    )
-      throw new Error('CONVERSATION_INPUT_INVALID');
+    assertSupportedEffort(selected, input.reasoningEffort);
     // The Node may observe a new publication after Server preparation. Never widen the selected version.
     const connectors = (payload.connectors ?? []).filter((c) =>
       version.draft.connectorIds.includes(c.instanceId)
@@ -775,7 +770,8 @@ export class ConversationRuns {
   private readonly startingRuns = new Map<string, StartingRun>();
   private readonly activeRuns = new Map<
     string,
-    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision' | 'automation'>
+    Pick<HostedRunAdmission, 'handle' | 'personalAgentRevision' | 'automation'> &
+      Pick<ConversationManifest, 'modelId'>
   >();
   private readonly settlements = new Map<string, Promise<void>>();
   private readonly nativeAdmissions = new Map<ConversationRuntimeHandle, Promise<void>>();
@@ -787,16 +783,11 @@ export class ConversationRuns {
       readonly personalAgentRevision?: number;
       readonly memory?: import('@myagentroam/protocol').PreparedMemory;
       readonly userId: number;
-      readonly runtimeScopeId?: string;
+      readonly models: readonly MarAgentRuntimeModelConfiguration[];
       readonly connectors?: readonly import('@myagentroam/protocol').PreparedConnector[];
       readonly connectorReferences?: readonly ConnectorVersionReference[];
     },
-    input: {
-      readonly prompt: string;
-      readonly clientMessageId: string;
-      readonly attachmentIds: readonly string[];
-      readonly modelId?: string | undefined;
-    },
+    input: ReturnType<typeof conversationMessageInputSchema.parse>,
     conversation: ConversationManifest,
     start: (steerPrompt?: string) => Promise<unknown>
   ): Promise<unknown> {
@@ -809,6 +800,14 @@ export class ConversationRuns {
     // A role switch must neither append to that Run nor silently cancel it.
     if (active.personalAgentRevision !== payload.personalAgentRevision)
       throw new Error('CONVERSATION_RUN_ACTIVE');
+    // A new message must still have a grant for its target. Reject invalid input
+    // before touching the running response, even when the SDK could reuse its provider.
+    // A refresh can change the saved preference without rebinding the active provider.
+    const modelId = input.modelId ?? active.modelId;
+    const target = payload.models.find((model) => model.id === modelId);
+    if (!target?.enabled || target.conversationModel === false)
+      throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
+    assertSupportedEffort(target, input.reasoningEffort);
     const { handle } = active;
     const steerPrompt = steerComposerMessage(input.prompt);
     if (handle.steer) {
@@ -831,10 +830,8 @@ export class ConversationRuns {
           modelText: sources.modelText(steerPrompt),
           ...sources.inline,
           clientMessageId: input.clientMessageId,
-          ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
-          ...(payload.runtimeScopeId === undefined
-            ? {}
-            : { runtimeScopeId: payload.runtimeScopeId }),
+          modelId,
+          ...(input.reasoningEffort === undefined ? {} : { effort: input.reasoningEffort }),
           connectorBindings: connectorBindingsForScene(payload.connectors ?? [], 'HOSTED')
         });
         if (result.status !== 'notAccepted') {
@@ -1182,12 +1179,13 @@ export class ConversationRuns {
   }
 
   accept(
-    conversationId: string,
+    conversation: Pick<ConversationManifest, 'id' | 'modelId'>,
     handle: ConversationRuntimeHandle,
     personalAgentRevision?: number,
     automation?: ConversationAutomation
   ): void {
-    this.activeRuns.set(conversationId, {
+    this.activeRuns.set(conversation.id, {
+      modelId: conversation.modelId,
       handle,
       ...(automation ? { automation } : {}),
       personalAgentRevision
@@ -1543,6 +1541,14 @@ export class ConversationRuns {
       }
     });
   }
+}
+
+function assertSupportedEffort(
+  model: MarAgentRuntimeModelConfiguration,
+  effort: import('@myagentroam/protocol').MarAgentReasoningEffort | undefined
+): void {
+  if (effort !== undefined && !model.reasoningEfforts.includes(effort))
+    throw new Error('CONVERSATION_INPUT_INVALID');
 }
 
 function conversationSummary(

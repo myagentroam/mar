@@ -1,9 +1,33 @@
 import {
   marAgentRuntimeModelConfigurationSchema,
   preparedConnectorsSchema,
+  resolveMarAgentDefaultReasoningEffort,
   type MarAgentRuntimeModelConfiguration,
   type PreparedConnector
 } from '@myagentroam/protocol';
+import { sameConnectorBindings } from '../../connectors/version-reference.js';
+import type { ConnectorBindingIdentity, RunnerSteerInput } from '../contracts.js';
+
+/** Steer reuses the active execution's providers. A fresh dispatch ticket and its
+ * runtime scope are not configuration changes and must never rebind those providers. */
+export function matchesSteerConfiguration(
+  model: MarAgentRuntimeModelConfiguration,
+  effort: string | undefined,
+  bindings: readonly ConnectorBindingIdentity[],
+  request: Partial<Pick<RunnerSteerInput, 'modelId' | 'effort' | 'connectorBindings'>>
+): boolean {
+  return (
+    (!request.modelId || request.modelId === model.id) &&
+    (!request.effort ||
+      request.effort ===
+        (effort ??
+          resolveMarAgentDefaultReasoningEffort(
+            model.defaultReasoningEffort,
+            model.reasoningEfforts
+          ))) &&
+    sameConnectorBindings(bindings, request.connectorBindings)
+  );
+}
 
 /** Unparsed values stay opaque until the existing run/command acceptance boundary. */
 export interface MarAgentExecutionInput {

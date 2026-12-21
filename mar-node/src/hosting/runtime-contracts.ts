@@ -36,7 +36,7 @@ export interface ConversationRuntimeHandle {
       readonly modelText: string;
       readonly clientMessageId: string;
       readonly modelId?: string;
-      readonly runtimeScopeId?: string;
+      readonly effort?: import('@myagentroam/protocol').MarAgentReasoningEffort;
       readonly connectorBindings?: readonly ConnectorBindingIdentity[];
     }
   ) => Promise<import('@myagentroam/agent').SteerResult>;

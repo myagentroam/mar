@@ -1,5 +1,6 @@
 import {
   marAgentEnvelopeInput,
+  matchesSteerConfiguration,
   resolveMarAgentExecutionInput,
   type MarAgentExecutionInput
 } from './execution-input.js';
@@ -29,7 +30,6 @@ import type { LocalAgentExecutionMcpBinding } from '@myagentroam/agent/host';
 import type { SessionStore } from '@myagentroam/agent/session-store';
 import {
   marAgentReasoningEffortSchema,
-  resolveMarAgentDefaultReasoningEffort,
   type MarAgentRuntimeModelConfiguration,
   type NodeEnvelope,
   type PreparedConnector
@@ -75,10 +75,7 @@ import {
 } from './session-runtime-registry.js';
 import { isExecutionScopedMcp, type MarAgentSessionRuntime } from './session-runtime.js';
 import type { ComputerUseExecutionBinding, ComputerUseExecutionProvider } from './computer-use.js';
-import {
-  connectorBindingsForScene,
-  sameConnectorBindings
-} from '../../connectors/version-reference.js';
+import { connectorBindingsForScene } from '../../connectors/version-reference.js';
 import { ConnectorExecutionLoader } from '../../connectors/execution-loader.js';
 import type { LoadedConnectorExecution } from '../../connectors/execution-loader.js';
 import type { ConnectorVersionReference } from '../../connectors/sync.js';
@@ -842,15 +839,7 @@ export class MarAgentManagedRunController {
         steerTarget.resolve(async (request) => {
           if (
             controller.signal.aborted ||
-            !sameConnectorBindings(bindings, request.connectorBindings) ||
-            (request.modelId && request.modelId !== input.model.id) ||
-            (request.effort &&
-              request.effort !==
-                (reasoningEffort ??
-                  resolveMarAgentDefaultReasoningEffort(
-                    input.model.defaultReasoningEffort,
-                    input.model.reasoningEfforts
-                  ))) ||
+            !matchesSteerConfiguration(input.model, reasoningEffort, bindings, request) ||
             (request.access !== null && request.access !== (input.access ?? 'auto')) ||
             request.collaborationMode !== (input.mode === 'plan' ? 'plan' : 'default')
           )

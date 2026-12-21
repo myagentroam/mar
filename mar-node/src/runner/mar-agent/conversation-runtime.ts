@@ -1,3 +1,4 @@
+import { matchesSteerConfiguration } from './execution-input.js';
 import { ConversationSandboxes, type ConversationSandbox } from './conversation-sandboxes.js';
 import { composerVisibleText } from '@myagentroam/protocol';
 import { ConversationApprovals } from './conversation-approvals.js';
@@ -79,10 +80,7 @@ import {
 } from './compact-extensions.js';
 import { marAgentRuntimeExtensionSource } from './runtime-extensions.js';
 import { webSessionScope, type WebFetchHandler } from '../../service/web-fetch-contracts.js';
-import {
-  connectorBindingsForScene,
-  sameConnectorBindings
-} from '../../connectors/version-reference.js';
+import { connectorBindingsForScene } from '../../connectors/version-reference.js';
 import { ConnectorExecutionLoader } from '../../connectors/execution-loader.js';
 import type { LoadedConnectorExecution } from '../../connectors/execution-loader.js';
 import { MAR_AGENT_HISTORY_PRUNE_POLICY } from './history-prune-policy.js';
@@ -559,11 +557,10 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       }
     })();
     const bindings = connectorBindingsForScene(input.connectors ?? [], 'HOSTED');
+    const model = input.models.find((m) => m.id === input.modelId);
     const handle: ConversationRuntimeHandle = {
       approvals,
-      acceptsImages: input.models.some(
-        (m) => m.id === input.modelId && m.inputCapabilities.includes('IMAGE')
-      ),
+      acceptsImages: model?.inputCapabilities.includes('IMAGE') ?? false,
       run: {
         id: execution.executionId,
         status: 'RUNNING',
@@ -576,9 +573,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         if (
           settled ||
           this.#active.get(input.sessionId)?.handle !== handle ||
-          !sameConnectorBindings(bindings, request.connectorBindings) ||
-          (request.modelId !== undefined && request.modelId !== input.modelId) ||
-          (request.runtimeScopeId !== undefined && request.runtimeScopeId !== input.runtimeScopeId)
+          !model ||
+          !matchesSteerConfiguration(model, input.reasoningEffort, bindings, request)
         )
           return Promise.resolve({ status: 'notAccepted' });
         return session.steer({
