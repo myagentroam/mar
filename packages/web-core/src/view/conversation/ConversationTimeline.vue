@@ -37,6 +37,7 @@ import {
 import { createConversationDisclosure } from '../../service/conversation-disclosure-service.js';
 import { createConversationRenderWindow } from '../../service/conversation-render-window-service.js';
 import { entryKey, WINDOW_THRESHOLD } from '../../util/conversation-render-window.js';
+import { animateContent, revealBatchLimit } from '@myagentroam/markdown-preview/reveal';
 import AgentMarkdown from './AgentMarkdown.vue';
 import {
   CONVERSATION_MARKDOWN_CACHE_KEY,
@@ -235,10 +236,16 @@ onUpdated(() => {
     focusedRecord.focus({ preventScroll: true });
   focusedRecord = undefined;
   if (enteringKeys && timelineElement.value) {
+    let order = 1;
     for (const element of timelineElement.value.querySelectorAll<HTMLElement>('[data-entry-key]')) {
       if (!enteringKeys.has(element.dataset.entryKey!)) continue;
-      // A complete reply can arrive without text deltas. Only its asynchronous
-      // previews may reveal; never fade the row or its structural content.
+      if (
+        enteringKeys.size <= revealBatchLimit &&
+        element.closest('.process-content') &&
+        element.matches('.command_execution,.tool_call,.file_change,.reasoning')
+      ) {
+        animateContent(element, 'mar-process-entry', order++);
+      }
       element.dataset.contentReveal = 'on';
     }
   }
@@ -540,14 +547,13 @@ function turnActive(turn: ConversationTurn): boolean {
 
 function replyReveal(turn: ConversationTurn, item: ConversationItem) {
   const append = liveReplyAppend(item);
+  const final = item.status === 'COMPLETED' || (append !== undefined && !turnActive(turn));
   return {
+    final,
+    entering: enteringKeys?.has(`${turn.sessionId}:${item.id}`) ?? false,
     text: conversationItemText(item.kind, item.payload),
     append:
-      append &&
-      append.at > replyLiveSince &&
-      synchronized.value &&
-      !props.initializing &&
-      turnActive(turn)
+      append && append.at > replyLiveSince && synchronized.value && !props.initializing && !final
         ? append
         : undefined
   };
@@ -705,6 +711,8 @@ function processBindings(block: ConversationProcessBlock) {
   const historyHit = block === hitEntry.value?.block;
   return {
     block,
+    entering:
+      block.active && !!block.entries[0] && enteringKeys?.has(entryKey(block.entries[0])) === true,
     captureRenderAnchor: props.captureRenderAnchor,
     manualOpen: disclosure.isOpen(block.id),
     'onUpdate:manualOpen': (open: boolean) => disclosure.toggle(block.id, open),

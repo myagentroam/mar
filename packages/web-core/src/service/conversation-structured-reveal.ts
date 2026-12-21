@@ -129,6 +129,16 @@ function addedBlocks(body: HTMLElement, before: Boundary | undefined, tail: Text
   return added;
 }
 
+// A complete live message has no delta. Only fade its prose, never the row or embeds.
+export function revealFinalProse(body: HTMLElement) {
+  for (const block of addedBlocks(body, undefined, undefined)) {
+    block.animate(
+      { opacity: [textReveal.opacity, 1] },
+      { id: 'mar-reply-final', duration: textReveal.duration, easing: 'ease-out' }
+    );
+  }
+}
+
 export function revealStructure(
   body: HTMLElement,
   before?: Boundary,

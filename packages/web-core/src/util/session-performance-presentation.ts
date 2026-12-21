@@ -2,36 +2,39 @@ import type { RunPerformance } from '@myagentroam/protocol';
 import { currentLocale, translate } from '../service/locale-preference-service.js';
 import { cacheHitRate } from './usage-statistics-presentation.js';
 
+// Stable metric keys let the compact heading introduce each value once, in either order.
+export function sessionTiming(value: RunPerformance | undefined, compact = false) {
+  const fields: { key: 'latency' | 'tps'; text: string }[] = [];
+  if (value?.latencyMs !== undefined) {
+    const ms = value.latencyMs;
+    fields.push({
+      key: 'latency',
+      text: translate('generated.conversationTimeline.modelResponseLatency', {
+        value: ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`
+      })
+    });
+  }
+  if (value?.tokensPerSecond !== undefined)
+    fields.push({
+      key: 'tps',
+      text: translate(
+        compact
+          ? 'generated.conversationTimeline.compactOutputTps'
+          : 'generated.conversationTimeline.providerOutputTps',
+        { value: value.tokensPerSecond.toFixed(1) }
+      )
+    });
+  return fields;
+}
+
 export function sessionPerformanceDetails(
   value: RunPerformance | undefined,
   compact = false
 ): string {
-  if (value === undefined) return '';
-  const timing = [
-    ...(value.latencyMs === undefined
-      ? []
-      : [
-          translate('generated.conversationTimeline.modelResponseLatency', {
-            value:
-              value.latencyMs < 1_000
-                ? `${value.latencyMs} ms`
-                : `${(value.latencyMs / 1_000).toFixed(value.latencyMs < 10_000 ? 2 : 1)} s`
-          })
-        ]),
-    ...(value.tokensPerSecond === undefined
-      ? []
-      : [
-          translate(
-            compact
-              ? 'generated.conversationTimeline.compactOutputTps'
-              : 'generated.conversationTimeline.providerOutputTps',
-            {
-              value: value.tokensPerSecond.toFixed(1)
-            }
-          )
-        ])
-  ].join(' · ');
-  if (compact || value.usage === undefined) return timing;
+  const timing = sessionTiming(value, compact)
+    .map((field) => field.text)
+    .join(' · ');
+  if (compact || value?.usage === undefined) return timing;
   const usage = value.usage;
   const count = (tokens: string | undefined) =>
     tokens === undefined ? '—' : new Intl.NumberFormat(currentLocale()).format(BigInt(tokens));

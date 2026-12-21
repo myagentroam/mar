@@ -4,7 +4,7 @@ import { createLongTextAttachment } from '../../service/composer-paste-service.j
 import { showMessage } from '../../service/message-feedback-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { RunnerCommandState } from '../../model/workbench.js';
 import type { ComposerSkillToken } from '../../model/workbench.js';
 import type { ComposerReference } from '@myagentroam/protocol';
@@ -95,6 +95,12 @@ const status = computed(() => {
       elapsed: props.elapsedLabel
     };
   return undefined;
+});
+
+// Retain only the outgoing badge so a new send can reverse the same CSS transition.
+const badge = shallowRef(status.value);
+watch(status, (value) => {
+  if (value) badge.value = value;
 });
 
 function requestCompletion(
@@ -264,12 +270,20 @@ const emit = defineEmits<{
     @submit.prevent="emit('submit')"
   >
     <div ref="composerElement" class="composer">
-      <span v-if="status" class="composer-working" :class="{ 'is-disconnected': status.offline }">
-        <MarBusyIndicator v-if="status.busy" class="composer-busy-indicator" />
-        <MarIcon v-else-if="status.offline" name="connection-off" aria-hidden="true" />
-        <span role="status" aria-live="polite">{{ status.label }}</span>
-        <span v-if="status.elapsed" class="composer-elapsed">{{ status.elapsed }}</span>
-      </span>
+      <Transition name="working" persisted @after-leave="badge = undefined">
+        <span
+          v-if="badge"
+          v-show="status"
+          :aria-hidden="!status || undefined"
+          class="composer-working"
+          :class="{ 'is-disconnected': badge.offline }"
+        >
+          <MarBusyIndicator v-if="badge.busy" class="composer-busy-indicator" />
+          <MarIcon v-else-if="badge.offline" name="connection-off" aria-hidden="true" />
+          <span role="status" aria-live="polite">{{ badge.label }}</span>
+          <span v-if="badge.elapsed" class="composer-elapsed">{{ badge.elapsed }}</span>
+        </span>
+      </Transition>
       <div
         :class="[
           'composer-shell',
@@ -435,7 +449,7 @@ const emit = defineEmits<{
   :global(.under-header + .composer-host > .composer:has(> .composer-working)) {
     background: transparent;
   }
-  .composer-shell.has-working {
+  .composer-working + .composer-shell {
     pointer-events: auto;
   }
 }
@@ -474,8 +488,10 @@ const emit = defineEmits<{
 .composer-working {
   position: relative;
   z-index: 2;
-  display: inline-flex;
-  min-height: 1.3rem;
+  --working-height: 1.3rem;
+  display: flex;
+  width: fit-content;
+  min-height: var(--working-height);
   max-width: min(18rem, calc(100% - 2.7rem));
   align-items: center;
   gap: 0.34rem;
@@ -495,6 +511,22 @@ const emit = defineEmits<{
   line-height: 1;
 }
 
+/* Keep the outgoing badge in the scroll overlap until it is transparent.
+   Submission, availability of controls and live announcements change immediately. */
+@media (prefers-reduced-motion: no-preference) {
+  .working-enter-active,
+  .working-leave-active {
+    transition:
+      opacity var(--mar-motion-duration-collapse) ease-out,
+      margin-block-start var(--mar-motion-duration-fast) ease-out;
+  }
+  .working-enter-from,
+  .working-leave-to {
+    /* The editor stays anchored; release the badge's space as it fades. */
+    margin-block-start: calc(1px - var(--working-height));
+    opacity: 0;
+  }
+}
 .composer-working.is-disconnected {
   color: var(--mar-text-secondary);
 }

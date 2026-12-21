@@ -12,6 +12,79 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Composer status fades without delaying controls or keeping an obsolete status live', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(fixture.url + 'visual-alignment.html?composer-widths');
+  const composer = page.getByTestId('width-composer-0');
+  const toggle = page.locator('#toggle-submitting');
+  const badge = composer.locator('.composer-working');
+  const height = () =>
+    composer.locator('.composer').evaluate((el) => el.getBoundingClientRect().height);
+  const idle = await height();
+  await toggle.click();
+  await expect(composer.getByRole('status')).toBeVisible();
+  await expect(badge).toHaveCSS('opacity', '1');
+  await badge.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished));
+  });
+  const running = await height();
+  expect(running).toBeGreaterThan(idle);
+  const leave = await toggle.evaluate(async (el) => {
+    (el as HTMLButtonElement).click();
+    await new Promise(requestAnimationFrame);
+    const outgoing = document.querySelector('.composer-working');
+    return [
+      outgoing?.getAttribute('aria-hidden'),
+      !!document.querySelector('.composer-shell.has-working')
+    ];
+  });
+  expect(leave).toEqual(['true', false]);
+  // The v-show leave must not start a second leave when the badge unmounts.
+  await expect(badge).toBeHidden();
+  expect(await badge.count()).toBe(0);
+  expect(await height()).toBe(idle);
+  await toggle.click();
+  await expect.poll(height).toBe(running);
+  const reversed = await toggle.evaluate(async (el) => {
+    const click = () => (el as HTMLButtonElement).click();
+    const frame = () => new Promise(requestAnimationFrame);
+    const badge = document.querySelector('.composer-working')!;
+    click();
+    await frame();
+    await frame();
+    await frame();
+    const transitions = badge.getAnimations();
+    for (const animation of transitions) {
+      animation.pause();
+      animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
+    }
+    const opacity = Number(getComputedStyle(badge).opacity);
+    click();
+    await Promise.resolve();
+    return {
+      retained: badge.isConnected,
+      opacity,
+      resumed: Number(getComputedStyle(badge).opacity)
+    };
+  });
+  expect(reversed.retained).toBe(true);
+  expect(reversed.opacity).toBeGreaterThan(0);
+  expect(reversed.opacity).toBeLessThan(1);
+  expect(reversed.resumed).toBeCloseTo(reversed.opacity, 2);
+  await expect(composer.getByRole('status')).toBeVisible();
+  await expect.poll(height).toBe(running);
+  await toggle.click();
+  await expect(badge).toHaveCount(0);
+  expect(await height()).toBe(idle);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await toggle.click();
+  await expect(badge).toHaveCSS('opacity', '1');
+  await toggle.click();
+  await expect(badge).toHaveCount(0);
+});
+
 test('Composer keyboard hint follows each container without hiding sending or controls', async ({
   page,
   browser

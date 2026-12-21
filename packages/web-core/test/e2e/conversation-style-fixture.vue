@@ -942,6 +942,25 @@ async function toggleTimeline() {
   initializing.value = false;
 }
 
+function appendCommand() {
+  const turn = turns.value[0]!;
+  turns.value = [
+    {
+      ...turn,
+      items: [
+        ...turn.items,
+        {
+          id: 'first-command',
+          kind: 'command_execution',
+          status: 'COMPLETED',
+          processGroup: { id: 'command-process', isStart: true },
+          payload: { command: 'pwd' }
+        }
+      ]
+    }
+  ];
+}
+
 function publishSummary() {
   const turn = turns.value[0]!;
   turns.value = [
@@ -1057,6 +1076,13 @@ function announceFixtureUpdate() {
         markdownPresentationFixture || streamingPreviewsFixture || mermaidStyleFixture
     }"
   >
+    <button
+      v-if="performanceFixture"
+      data-testid="latency-only"
+      @click="livePerformance = { runId: 'run', latencyMs: 300 }"
+    >
+      Latency
+    </button>
     <button
       v-if="performanceFixture"
       data-testid="update-performance"
@@ -1265,6 +1291,9 @@ function announceFixtureUpdate() {
         Switch cached session
       </button>
     </template>
+    <button v-if="previewFixture" data-testid="append-command" @click="appendCommand">
+      Append command
+    </button>
     <button v-if="previewFixture" data-testid="publish-reasoning-summary" @click="publishSummary">
       Publish summary
     </button>

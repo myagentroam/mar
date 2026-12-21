@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUpdated, ref, watch } from 'vue';
+import { animateContent, textReveal } from '@myagentroam/markdown-preview/reveal';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import ConversationProcessDuration from './ConversationProcessDuration.vue';
@@ -10,11 +11,12 @@ import {
   type ConversationProcessBlock
 } from '../../util/conversation-work-process.js';
 import type { RunPerformance } from '@myagentroam/protocol';
-import { sessionPerformanceDetails } from '../../util/session-performance-presentation.js';
+import { sessionTiming } from '../../util/session-performance-presentation.js';
 
 const props = defineProps<{
   block: ConversationProcessBlock;
   synchronized: boolean;
+  entering?: boolean;
   captureRenderAnchor?: (mode: 'window') => () => void;
   retainKnownActivity?: boolean;
   performance?: RunPerformance | undefined;
@@ -44,9 +46,32 @@ const observedPerformance = computed(() =>
     ? props.performance
     : undefined
 );
-const performanceDetails = computed(() =>
-  sessionPerformanceDetails(observedPerformance.value, true)
-);
+const performanceDetails = computed(() => sessionTiming(observedPerformance.value, true));
+const heading = ref<HTMLButtonElement>();
+// Reveal a new preview or metric once, not on text changes, ticks or history mount.
+let wasSynchronized = false;
+onUpdated(() => {
+  wasSynchronized = props.synchronized;
+});
+function revealText(node: HTMLElement) {
+  if (
+    !props.block.active ||
+    (!wasSynchronized && !props.entering) ||
+    document.hidden ||
+    matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+    return;
+  node.animate(
+    { opacity: [textReveal.opacity, 1] },
+    { id: 'mar-process-text', duration: textReveal.duration, easing: 'ease-out' }
+  );
+}
+// Decide before insertion, while synchronization still describes the previous render.
+const vProcessText = { beforeMount: revealText };
+onMounted(() => {
+  wasSynchronized = props.synchronized;
+  if (props.entering && heading.value) animateContent(heading.value, 'mar-process-heading');
+});
 watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previousHit]) => {
   if (isOpen === wasOpen || hit !== previousHit) return;
   const element = root.value;
@@ -63,12 +88,22 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
 
 <template>
   <section ref="root" class="conversation-process is-group" :data-process-id="block.groupId">
-    <p v-if="block.active && synchronized && block.preview" class="process-summary">
-      {{ block.preview.text }}
-    </p>
+    <Transition
+      name="process-summary"
+      @before-leave="(el) => el.setAttribute('aria-hidden', 'true')"
+    >
+      <p
+        v-if="block.active && synchronized && block.preview"
+        v-process-text
+        class="process-summary"
+      >
+        {{ block.preview.text }}
+      </p>
+    </Transition>
     <div class="process-heading-row">
       <button
         type="button"
+        ref="heading"
         class="process-heading"
         :aria-expanded="open"
         @click="manualOpen = !open"
@@ -82,6 +117,12 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
             v-if="block.active && showActiveProgress"
             class="process-activity-indicator"
           />
+          <MarIcon
+            v-else-if="block.status === 'completed'"
+            name="check"
+            class="process-complete"
+            aria-hidden="true"
+          />
           <span class="process-activity-label">{{ statusLabel }}</span>
         </span>
         <ConversationProcessDuration :block="block" :show-active-progress="showActiveProgress" />
@@ -90,11 +131,15 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
         }}</span>
       </button>
       <div
-        v-if="performanceDetails || observedPerformance?.usage || responseSince !== undefined"
+        v-if="
+          performanceDetails.length || observedPerformance?.usage || responseSince !== undefined
+        "
         class="process-metrics"
       >
-        <span v-if="performanceDetails" class="process-performance"
-          >· {{ performanceDetails }}</span
+        <span v-if="performanceDetails.length" class="process-performance"
+          ><span v-for="(field, i) in performanceDetails" :key="field.key" v-process-text
+            >{{ i ? ' · ' : '· ' }}{{ field.text }}</span
+          ></span
         >
         <SessionPerformanceInfo
           :performance="observedPerformance"
@@ -223,6 +268,26 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
   height: 10px;
   border-width: 1.5px;
   color: var(--mar-conversation-activity-fg);
+}
+.process-complete {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  color: var(--mar-text-secondary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .process-summary-leave-active {
+    height: 1.5em;
+    transition:
+      height var(--mar-motion-duration-fast),
+      margin-bottom var(--mar-motion-duration-fast),
+      opacity var(--mar-motion-duration-collapse);
+  }
+  .process-summary-leave-to {
+    height: 0;
+    margin-bottom: 0;
+    opacity: 0;
+  }
 }
 .process-activity-label {
   overflow: hidden;

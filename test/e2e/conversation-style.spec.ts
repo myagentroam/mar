@@ -178,6 +178,49 @@ for (const [width, columnWidth] of [
     expect(box.x + box.width).toBeLessThanOrEqual(container.x + container.width);
   });
 
+test('Live process reveals only the new heading and tool, and collapses the outgoing preview', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(fixture.url + 'conversation-style.html?reasoning-preview=1&live-performance=1');
+  const firstPaint = async (id: string) =>
+    page.getByTestId(id).evaluate(async (el) => {
+      (el as HTMLButtonElement).click();
+      await new Promise(requestAnimationFrame);
+      const animations = document
+        .querySelector('.process-performance')!
+        .getAnimations({ subtree: true });
+      const targets = animations.map((a) =>
+        (a.effect as KeyframeEffect).target?.textContent?.trim()
+      );
+      animations.forEach((a) => a.finish());
+      return targets;
+    });
+  expect(await firstPaint('latency-only')).toEqual(['· Latency: 300 ms']);
+  expect(await firstPaint('update-performance')).toEqual(['· TPS: 42.0']);
+  expect(await firstPaint('update-performance')).toEqual([]);
+  const sample = await page.getByTestId('append-command').evaluate(async (button) => {
+    (button as HTMLButtonElement).click();
+    await new Promise(requestAnimationFrame);
+    const group = document.querySelector('[data-process-id="command-process"]')!;
+    const motion = (selector: string) =>
+      group
+        .querySelector(selector)
+        ?.getAnimations()
+        .map((a) => [a.id, a.effect?.getTiming().delay]);
+    return [
+      motion('.process-heading'),
+      motion('.command_execution'),
+      document.querySelector('.process-summary')?.getAttribute('aria-hidden')
+    ];
+  });
+  expect(sample).toEqual([[['mar-process-heading', 0]], [['mar-process-entry', 24]], 'true']);
+  await expect(page.locator('.process-summary')).toHaveCount(0);
+  await expect(
+    page.locator('[data-process-id="command-process"] .process-heading')
+  ).toHaveAttribute('aria-expanded', 'true');
+});
+
 test('Process duration ticks do not reproject the conversation body', async ({ page }) => {
   await page.clock.install();
   await page.goto(
@@ -2639,6 +2682,11 @@ test('Initial layout and cached synchronization preserve complete process facts 
       await page.clock.runFor(1_500);
       await page.getByTestId('synchronize-history').click();
       await expect(cached.locator('.process-summary')).toHaveText('Current public progress');
+      expect(
+        await cached
+          .locator('.process-summary')
+          .evaluate((el) => el.getAnimations().map((a) => a.id))
+      ).not.toContain('mar-process-text');
       await expect(cached.locator('.command-group')).toHaveCount(1);
       await expect(cached.locator('.command-group > details > summary')).toContainText('64');
       await expect(cached.locator('.conversation-command-detail')).toHaveCount(0);

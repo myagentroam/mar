@@ -278,6 +278,163 @@ test('Assistant Markdown images use compact thumbnails and the conversation imag
   await expect(gifDialog.getByRole('button', { name: '查看原图' })).toHaveCount(0);
 });
 
+test('Live handoff follows the tail from idle through command and final reply', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => localStorage.setItem('mar.theme', 'dark'));
+  await mockConsoleApi(
+    page,
+    'MANAGED',
+    ['history.read', 'turn.start'],
+    [],
+    'DIRECTORY',
+    true,
+    'IDLE'
+  );
+  const history = watchedConversation([
+    {
+      id: 'prior:segment:0',
+      turnId: 'prior',
+      index: 0,
+      status: 'SUCCEEDED',
+      items: [
+        {
+          id: 'prior-output',
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: { text: 'Earlier reply.\n\n'.repeat(55) }
+        }
+      ]
+    }
+  ]);
+  const session = history.session;
+  await page.route('**/api/agent-sessions/session-1/watch*', (route) =>
+    fulfillMockSessionWatch(page, route, session, history)
+  );
+  const run = {
+    id: 'handoff',
+    sessionId: session.id,
+    workspaceId: session.workspaceId,
+    status: 'RUNNING',
+    startedAt: Date.now(),
+    recoveryState: 'ACTIVE'
+  };
+  await page.route('**/api/agent-sessions/session-1/messages', (route) =>
+    json(route, {
+      session: { ...session, activity: 'RUNNING' },
+      run: { ...run, clientMessageId: route.request().postDataJSON().clientMessageId },
+      delivery: 'STARTED'
+    })
+  );
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await page.getByRole('button', { name: '工作', exact: true }).click();
+  const tree = page.locator('.workspace-tree');
+  await tree.getByRole('button', { name: /node-1/ }).click();
+  await tree.getByRole('button', { name: 'project', exact: true }).click();
+  await page.locator('.session-list .session-link').first().click();
+  const scroll = page.locator('.conversation-scroll');
+  const gap = () =>
+    scroll.evaluate((el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop));
+  await expect(scroll).toContainText('Earlier reply.');
+  await expect.poll(gap).toBeLessThanOrEqual(1);
+  const input = page.getByRole('textbox', { name: '输入消息' });
+  await input.fill('检查文件树的交互测试结果。');
+  const sent = page.waitForResponse((res) => res.url().endsWith('/session-1/messages'));
+  await input.press('Enter');
+  const request = (await sent).request().postDataJSON();
+  await expect(page.getByRole('button', { name: '停止运行' })).toBeVisible();
+  const user = {
+    id: 'prompt',
+    kind: 'user_message',
+    status: 'COMPLETED',
+    payload: { text: request.content, clientMessageId: request.clientMessageId }
+  };
+  const reasoning = {
+    id: 'plan-read',
+    kind: 'reasoning',
+    status: 'COMPLETED',
+    startedAt: run.startedAt,
+    processGroup: { id: 'check', isStart: true },
+    payload: {
+      representation: 'summary',
+      sections: [{ index: 0, text: '正在核对目录展开和选中状态' }]
+    }
+  };
+  const command = {
+    id: 'test',
+    kind: 'command_execution',
+    processGroup: { id: 'check' },
+    payload: { command: 'pnpm test', exitCode: 0 },
+    startedAt: Date.now(),
+    status: 'IN_PROGRESS'
+  };
+  const publish = async (items: Record<string, unknown>[]) => {
+    const turn = {
+      id: 'answer',
+      sessionId: session.id,
+      runId: run.id,
+      status: 'RUNNING',
+      items: []
+    };
+    const segments = watchedConversation([
+      {
+        id: 'answer:segment:0',
+        turnId: turn.id,
+        index: 0,
+        runId: run.id,
+        status: turn.status,
+        items
+      }
+    ]).conversation.segments;
+    await emitMockSessionEvent(page, 'conversation', { sessionId: session.id, turn, segments });
+  };
+  await publish([user]);
+  await expect(scroll.locator('.user_message')).toBeVisible();
+  await publish([user, reasoning, command]);
+  const label = scroll.locator('.process-activity-label');
+  await expect(label).toContainText('命令');
+  await emitMockSessionEvent(page, 'conversation', {
+    sessionId: session.id,
+    performance: { runId: run.id, latencyMs: 3070, tokensPerSecond: 27.3 }
+  });
+  await expect(scroll.locator('.process-performance')).toContainText('27.3');
+  await expect.poll(gap).toBeLessThanOrEqual(1);
+  const x = (await label.boundingBox())!.x;
+  await expect(scroll.locator('.process-heading')).toHaveCSS('opacity', '1');
+  await expect(scroll.locator('.command_execution')).toHaveCSS('opacity', '1');
+  await page.screenshot({ path: testInfo.outputPath('handoff-live.png'), animations: 'allow' });
+  await publish([
+    user,
+    reasoning,
+    { ...command, status: 'COMPLETED', completedAt: Date.now() },
+    {
+      id: 'final',
+      kind: 'assistant_message',
+      status: 'COMPLETED',
+      payload: { text: '检查完成。展开目录时，原来的选中项保持不变。' }
+    }
+  ]);
+  await expect(label).toHaveText('已完成');
+  await emitMockSessionEvent(page, 'run', {
+    run: {
+      ...run,
+      status: 'SUCCEEDED',
+      completedAt: Date.now(),
+      clientMessageId: request.clientMessageId
+    }
+  });
+  await emitMockSessionEvent(page, 'session', { session });
+  await expect(scroll.locator('.process-content')).toHaveCount(0);
+  await expect(page.locator('.composer-working')).toHaveCount(0);
+  await expect.poll(gap).toBeLessThanOrEqual(1);
+  await expect(scroll.locator('[data-quote-message-id="final"] p')).toBeInViewport();
+  expect((await label.boundingBox())!.x).toBeCloseTo(x, 1);
+  await page.screenshot({ path: testInfo.outputPath('handoff-done.png') });
+});
+
 test('Sending an image in an idle session follows the latest message after its thumbnail loads', async ({
   page
 }) => {
@@ -1866,8 +2023,8 @@ test('Work processes preserve manual disclosure, static reasoning and authoritat
     Object.assign(window, { __entryAnimations: events });
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (...args: Parameters<Element['animate']>) {
-      const key = this.getAttribute('data-entry-key');
-      if (key) events.push(key);
+      const key = this.closest('[data-entry-key]')?.getAttribute('data-entry-key');
+      if (key) events.push(this.matches('[data-reply] p') ? 'prose:' + key : key);
       return animate.apply(this, args);
     };
   });
@@ -1886,7 +2043,8 @@ test('Work processes preserve manual disclosure, static reasoning and authoritat
   const entered = await page.evaluate(
     () => (window as unknown as { __entryAnimations: string[] }).__entryAnimations
   );
-  expect(entered).toContain('session-1:process-commentary');
+  expect(entered).toContain('prose:session-1:process-commentary');
+  expect(entered).not.toContain('session-1:process-commentary');
   expect(entered).not.toContain('session-1:reasoning-first');
   await expect(heading.locator('.process-duration')).toContainText('2s');
   const activeDuration = processes.last().locator('.process-duration');

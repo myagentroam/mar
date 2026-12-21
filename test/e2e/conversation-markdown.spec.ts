@@ -25,7 +25,7 @@ async function openTextStream(
 }
 
 // @test-covers packages/web-core/src/service/conversation-reply-reveal.ts
-test('Live prose reveals graphemes without repatching Markdown and finishes immediately', async ({
+test('Live prose reveals graphemes and releases hidden text without cutting off the final fade', async ({
   page
 }) => {
   const input = await openTextStream(page);
@@ -64,8 +64,40 @@ test('Live prose reveals graphemes without repatching Markdown and finishes imme
   expect(await hidden()).toBe('ast batch');
   await page.getByTestId('finish-text').click();
   expect(await hidden()).toBe('');
+  expect(await edge()).toContain('fast batch');
+  await page.clock.runFor(192);
   expect(await edge()).toBe('');
   await expect(reply).toHaveText(text + ' another sentence fast batch');
+});
+
+test('Live prose keeps the reading edge when the last delta and completion share a render', async ({
+  page
+}) => {
+  const input = await openTextStream(page);
+  await input.fill('Settled. ');
+  await page.clock.runFor(400);
+  await input.fill('Recent');
+  await page.clock.runFor(48);
+  await input.evaluate((node: HTMLTextAreaElement) => {
+    node.value = ' suffix';
+    node.dispatchEvent(new Event('input'));
+    document.querySelector<HTMLButtonElement>('[data-testid="finish-text"]')!.click();
+  });
+  await expect(page.locator('[data-reply]')).toHaveText('Settled. Recent suffix');
+  const paint = () =>
+    page.evaluate(() =>
+      Array.from(CSS.highlights)
+        .filter(([key]) => key.startsWith('mar-reply-'))
+        .flatMap(([key, h]) =>
+          Array.from(h, (r) => ({ key, offset: r.startOffset, text: r.toString() }))
+        )
+        .sort((a, b) => a.offset - b.offset)
+    );
+  const ranges = await paint();
+  expect(ranges.map((r) => r.key)).not.toContain('mar-reply-tail');
+  expect(ranges.map((r) => r.text).join('')).toBe('Recent suffix');
+  await page.clock.runFor(192);
+  expect(await paint()).toEqual([]);
 });
 
 // The page clock controls text rAFs, not the native animation timeline.
@@ -312,13 +344,16 @@ for (const [theme, gaps] of [
     await expect(reply.locator('pre')).toContainText('const x = 2;');
     await expect(reply.locator('p').last()).toHaveText('旅途愉快 👋🏽');
     await page.getByTestId('finish-text').click();
-    expect(
-      await page.evaluate(() =>
-        [...CSS.highlights.keys(), ...document.getAnimations().map((a) => a.id)].filter((k) =>
-          k.startsWith('mar-reply-')
+    await page.clock.runFor(320);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...CSS.highlights.keys(), ...document.getAnimations().map((a) => a.id)].filter((k) =>
+            k.startsWith('mar-reply-')
+          )
         )
       )
-    ).toEqual([]);
+      .toEqual([]);
     await expect(reply.locator('p').first()).toHaveText('先过桥，再沿河走。慢慢走。');
   });
 }
@@ -380,7 +415,12 @@ test('Live flow carries the same paragraph and row clocks across replaced DOM', 
     await append(delta);
     expect(await sample()).toEqual([...before, 0.35]);
   }
+  const ending = await sample();
   await page.getByTestId('finish-text').click();
+  expect(await sample()).toEqual(ending);
+  await nodes.evaluateAll((els) =>
+    els.forEach((el) => el.getAnimations().forEach((a) => a.finish()))
+  );
   expect((await sample()).every((x) => x === 1)).toBe(true);
 });
 
@@ -561,6 +601,8 @@ test('Live cells fade only added text even across inline markup and rapid batche
   await expect.poll(() => tableFade(page)).toBe('');
   await append('\n|one|more|');
   await page.getByTestId('finish-text').click();
+  expect(await tableFade(page)).toBe('onemore');
+  await settleRows(page);
   expect(await tableFade(page)).toBe('');
 });
 
@@ -802,7 +844,17 @@ test('Live final replies after a process appear without animating the message ro
   await page.goto(`${fixture.url}conversation-style.html?reasoning-preview=1`);
   await expect(page.locator('[data-reply]')).toContainText('I identified the files to review.');
   const starts = await trackContentReveals(page);
+  await holdBatch(page);
+  const label = page.locator('[data-process-id="preview-process"] .process-activity-label');
+  const x = await label.evaluate((el) => el.getBoundingClientRect().x);
   await page.getByTestId('finish-reasoning-process').click();
+  await expect(label).toHaveText('Completed');
+  expect(await label.evaluate((el) => el.getBoundingClientRect().x)).toBeCloseTo(x, 1);
+  expect(
+    await page
+      .locator('[data-reply] p')
+      .evaluateAll((nodes) => nodes.map((el) => el.getAnimations().map((a) => a.id)))
+  ).toEqual([[], ['mar-reply-final']]);
   await expect(page.getByText('Finished reviewing files.', { exact: true })).toBeVisible();
   expect(await starts.jsonValue()).toEqual([]);
 });

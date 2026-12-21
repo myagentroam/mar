@@ -3,6 +3,7 @@ import type { ObjectDirective } from 'vue';
 import {
   captureStructure,
   clearStructure,
+  revealFinalProse,
   revealStructure
 } from './conversation-structured-reveal.js';
 import type { liveReplyAppend } from './conversation-projection-service.js';
@@ -11,10 +12,10 @@ import type { liveReplyAppend } from './conversation-projection-service.js';
 // trailing suffix and its original reveal times, never stale DOM ranges.
 const { cadence, duration } = textReveal;
 type Edge = { text: string; times: number[]; offsets: number[] };
-const active = new WeakMap<HTMLElement, { finish: () => void; edge: Edge }>();
+const active = new WeakMap<HTMLElement, { finish: () => void; complete: () => void; edge: Edge }>();
 let segmenter: Intl.Segmenter | undefined;
 type Append = ReturnType<typeof liveReplyAppend>;
-type Reply = { text: string; append: Append };
+type Reply = { text: string; append: Append; final: boolean; entering: boolean };
 
 type Boundary = {
   structure: ReturnType<typeof captureStructure>;
@@ -50,7 +51,7 @@ function clear(body: HTMLElement) {
   active.get(body)?.finish();
 }
 
-// Completion stops the text sweep, but pending media still belong to the same
+// Completion releases the hidden tail, but pending media still belong to the same
 // reply. Only a replacement body should lose its first-frame eligibility.
 function markLive(
   body: HTMLElement,
@@ -89,7 +90,7 @@ function revealText(
   previous: Append | null | undefined,
   prior: Edge | undefined,
   reducedMotion: MediaQueryList,
-  before?: Boundary
+  context: Boundary | undefined | 'completion'
 ) {
   if (!append.text || !Intl.Segmenter) return;
   const last = proseTail(body);
@@ -97,7 +98,9 @@ function revealText(
   const tail = last.node;
   // A non-rendering Markdown append may end with the same word as the old
   // tail. An identical paragraph at a new position is still new content.
-  if (before?.tail?.text === last.text && before.tail.position === last.position) return;
+  const completing = context === 'completion';
+  if (!completing && context?.tail?.text === last.text && context.tail.position === last.position)
+    return;
   const parent = tail.parentElement!;
   // A reference destination can end in an existing label. Only treat a
   // link as literal prose when its visible text is itself the destination.
@@ -118,7 +121,7 @@ function revealText(
   }
   const now = append.at;
   const gap = previous ? Math.max(0, now - previous.at) : cadence;
-  const span = revealWindow(offsets.length, gap);
+  const span = completing ? 0 : revealWindow(offsets.length, gap);
   const times = offsets.map((_, i) => now + (span * i) / Math.max(1, offsets.length - 1));
   // Catch up pending glyphs at the lightest shade, not at full ink. Already
   // visible glyphs keep their age even if callbacks arrive faster than paint.
@@ -126,7 +129,9 @@ function revealText(
   // rendered prefix rather than subtracting the raw delta (which may include
   // either separator). Never carry across a new node with no matching prefix.
   const prefix = tail.data.slice(0, start).trimEnd();
-  if (prior && prefix.endsWith(prior.text)) {
+  const continues = prior && prefix.endsWith(prior.text);
+  if (completing && !continues) return;
+  if (continues) {
     const base = prefix.length - prior.text.length;
     const first = prior.times.findIndex((at) => now - at < duration);
     if (first >= 0) {
@@ -156,8 +161,9 @@ function revealText(
     ranges.forEach((_, i) => remove(i));
     active.delete(body);
   }
+  let floor = now;
   function tick(t: number) {
-    t = Math.max(now, t);
+    t = Math.max(floor, t);
     if (!tail.isConnected || t - times.at(-1)! >= duration) return finish();
     let end = times.length;
     for (let i = 0; i < edgeBands.length; i++) {
@@ -179,7 +185,15 @@ function revealText(
     }
     frame = requestAnimationFrame(tick);
   }
-  active.set(body, { finish, edge });
+  // Release pending glyphs together without resetting the age of visible ink.
+  function complete() {
+    // The next frame timestamp can predate this patch. Never hide a released glyph again.
+    floor = performance.now();
+    for (let i = times.length - 1; i >= 0 && times[i]! > floor; i--) times[i] = floor;
+    cancelAnimationFrame(frame);
+    tick(floor);
+  }
+  active.set(body, { finish, complete, edge });
   document.addEventListener('visibilitychange', finish);
   reducedMotion.addEventListener('change', finish);
   tick(now);
@@ -190,9 +204,34 @@ export const vReplyReveal: ObjectDirective<HTMLElement, Reply> = {
   beforeMount: markLive,
   beforeUpdate: markLive,
   mounted(body, { value }) {
+    if (value.entering && value.final) return revealFinalProse(body);
     reveal(body, value.append);
   },
   updated(body, { value, oldValue }) {
+    const prior = active.get(body);
+    if (value.final && oldValue && !oldValue.final) {
+      // Structural fades have no prose edge but must also survive completion.
+      if (value.text === oldValue.text) return prior?.complete();
+      // Vue can coalesce the last delta and completion. Only carry a live edge
+      // into a matching prose suffix, never replay a replacement snapshot.
+      if (prior && value.text.startsWith(oldValue.text)) {
+        const text = value.text.slice(oldValue.text.length);
+        if (!text.trim()) return prior.complete();
+        prior.finish();
+        const motion = matchMedia('(prefers-reduced-motion: reduce)');
+        if (!document.hidden && !motion.matches) {
+          revealText(
+            body,
+            { text, at: performance.now() },
+            oldValue.append,
+            prior.edge,
+            motion,
+            'completion'
+          );
+        }
+        return;
+      }
+    }
     if (value.append === oldValue?.append) return;
     // A whitespace-only delta can leave the rendered DOM untouched. Let the
     // existing reveal finish rather than clearing it on an invisible update.
@@ -204,7 +243,6 @@ export const vReplyReveal: ObjectDirective<HTMLElement, Reply> = {
       boundaries.delete(body);
       return;
     }
-    const prior = active.get(body);
     prior?.finish();
     reveal(body, value.append, oldValue?.append, prior?.edge);
   },
