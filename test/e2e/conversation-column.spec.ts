@@ -71,6 +71,7 @@ for (const width of [1280, 390]) {
           const style = getComputedStyle(el.parentElement!, pseudo);
           return (
             style.content !== 'none' &&
+            style.visibility === 'visible' &&
             parseFloat(style.height) > 0 &&
             style.backdropFilter === 'none' &&
             style.backgroundImage.includes('linear-gradient') &&

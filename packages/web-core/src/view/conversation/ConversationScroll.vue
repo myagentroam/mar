@@ -732,7 +732,7 @@ onBeforeUnmount(() => {
   }
   /* Hit-test the covered rows inside the scrollport so wheel and touch still scroll natively. */
   .fade-top .conversation-scroll::before,
-  .fade-bottom .conversation-scroll::after {
+  .under-header .conversation-scroll::after {
     content: '';
     display: block;
     position: sticky;
@@ -743,13 +743,13 @@ onBeforeUnmount(() => {
     height: var(--title-overlap, 0px);
     margin-bottom: calc(-1 * var(--title-overlap, 0px));
   }
-  .fade-bottom .conversation-scroll::after {
+  .under-header .conversation-scroll::after {
     bottom: 0;
     height: var(--working-overlap, 0px);
     margin-top: calc(-1 * var(--working-overlap, 0px));
   }
   .fade-top::before,
-  .fade-bottom::after {
+  .under-header::after {
     content: '';
     position: absolute;
     z-index: 1;
@@ -761,10 +761,15 @@ onBeforeUnmount(() => {
     height: var(--title-fade-height, 0px);
     background: linear-gradient(to bottom, var(--mar-conversation-canvas) 18px, transparent);
   }
-  .fade-bottom::after {
+  .under-header::after {
     background: linear-gradient(to top, var(--mar-conversation-canvas), transparent);
     bottom: 0;
     height: var(--working-overlap, min(28px, 12%));
+  }
+  /* Creating these boxes on the first upward scroll can interrupt a native wheel burst. */
+  .under-header:not(.fade-bottom)::after,
+  .under-header:not(.fade-bottom) .conversation-scroll::after {
+    visibility: hidden;
   }
   .conversation-scroll-region:has(.shows-focus-outline:focus)::before {
     clip-path: inset(2px 2px 0);

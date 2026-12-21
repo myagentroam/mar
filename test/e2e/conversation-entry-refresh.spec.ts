@@ -4607,3 +4607,158 @@ for (const width of [1280, 800, 390])
       await expect(second).toBeVisible();
     }
   });
+
+async function openIdleVirtualChat(page: Page) {
+  await page.setViewportSize({ width: 1920, height: 1032 });
+  // Collapsed work enables windowing even with just a few long replies.
+  const historyTurns = [8, 280, 30, 48].map((lines, n) => {
+    const turn = conversationHistoryTurn('session-1', 'Question ' + n);
+    const id = 'previous-' + n;
+    const user = { ...turn.items[0]!, id: 'prompt-' + n, turnId: id };
+    const work = Array.from({ length: n === 0 ? 82 : 1 }, (_, i) => ({
+      ...user,
+      id: `work-${n}-${i}`,
+      kind: 'reasoning' as const,
+      processGroup: { id: 'process-' + n, ...(i === 0 ? { isStart: true as const } : {}) },
+      payload: { representation: 'summary' as const, sections: [{ index: 0, text: 'Checking' }] }
+    }));
+    const text = Array.from({ length: lines }, (_, i) => `Answer ${n}, paragraph ${i}.`).join(
+      '\n\n'
+    );
+    return {
+      ...turn,
+      id,
+      userItemId: user.id,
+      items: [
+        user,
+        ...work,
+        {
+          ...user,
+          id: 'reply-' + n,
+          kind: 'assistant_message' as const,
+          payload: { text, format: 'markdown' as const, model: null }
+        }
+      ]
+    };
+  });
+  await openHostedSend(page, { historyTurns });
+  const region = page.locator('.conversation-timeline-scroll .conversation-scroll');
+  await expect(region.getByText('Answer 3, paragraph 47.', { exact: true })).toBeInViewport();
+  await expect(region.locator('[data-windowed]')).toHaveCount(1);
+  await region.hover();
+  return region;
+}
+
+for (const [edit, distance] of [
+  ['insertion', 120],
+  ['unrelated removal', 120],
+  ['unrelated removal', 1],
+  ['comment removal', 120],
+  ['fragment removal', 120],
+  ['fragment insertion', 120]
+] as const) {
+  test(`Idle hosted timeline respects a native ${distance}px scroll before a layout-neutral ${edit}`, async ({
+    page
+  }) => {
+    const region = await openIdleVirtualChat(page);
+    const travel = await region.evaluate(
+      async (el, { edit, distance }) => {
+        // Let the initial positioning finish before simulating native thumb movement.
+        for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+        const last = el.querySelector('[data-entry-key$=":reply-3"]')!;
+        // A separate update can also remove a placeholder in another row.
+        const marker =
+          edit === 'comment removal'
+            ? document.createComment('placeholder')
+            : edit === 'fragment removal'
+              ? document.createTextNode('')
+              : document.createElement('span');
+        if (edit === 'unrelated removal') last.parentElement!.append(marker);
+        else if (edit !== 'insertion') last.append(marker);
+        await Promise.resolve();
+        const before = el.scrollTop;
+        el.scrollTop -= distance;
+        marker.remove();
+        last.append(
+          edit === 'fragment insertion'
+            ? document.createTextNode('')
+            : document.createElement('span')
+        );
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        const moved = before - el.scrollTop;
+        if (distance === 1) el.scrollTop -= 119;
+        return moved;
+      },
+      { edit, distance }
+    );
+    expect(Math.abs(travel - distance)).toBeLessThan(1);
+    await expect(page.locator('.conversation-timeline-scroll .conversation-latest')).toBeVisible();
+  });
+}
+
+for (const step of [80, 1900, 2600, 4000, 6500, 6900, 10000]) {
+  test(`Idle hosted timeline preserves upward travel past a shorter remount: ${step}px`, async ({
+    page
+  }) => {
+    const region = await openIdleVirtualChat(page);
+    await region.evaluate((el) => {
+      el.style.overflowAnchor = 'none';
+    });
+    const tall = region.locator('[data-entry-key$=":reply-1"]');
+    await expect(tall).toHaveCount(1);
+    await page.mouse.wheel(0, -100);
+    await expect(tall).toHaveCount(0);
+    // The tall reply reflows while detached. A fast scroll can put the viewport
+    // center in its spacer, with only the next reply visible at the lower edge.
+    await page.addStyleTag({
+      content: `[data-entry-key$=":reply-1"] {height: ${step >= 6900 ? 4000 : 200}px; overflow:hidden}`
+    });
+    const selection = step === 1900;
+    if (selection)
+      await region
+        .locator('[data-entry-key$=":reply-3"] p')
+        .last()
+        .evaluate((el) => getSelection()!.selectAllChildren(el));
+    const result = await region.evaluate(async (el, step) => {
+      const gap = () => el.scrollHeight - el.clientHeight - el.scrollTop;
+      const initial = gap();
+      const height = el.scrollHeight;
+      const count = step === 80 ? 15 : 1;
+      let error = 0;
+      for (let i = 1; i <= count; i++) {
+        el.scrollTop -= step;
+        for (let j = 0; j < 4; j++) await new Promise(requestAnimationFrame);
+        error = Math.max(error, Math.abs(gap() - initial - step * i));
+      }
+      return { error, shrink: height - el.scrollHeight, travel: gap() - initial };
+    }, step);
+    expect(result.shrink).toBeGreaterThan(5000);
+    // The old offset can disappear or survive but point past the requested reply.
+    // If it still lands inside the reply, do not snap to the start of the row.
+    if (step >= 6900) expect(result.shrink).toBeLessThan(step);
+    if (step === 10000)
+      expect(Math.abs(result.travel + result.shrink - step)).toBeLessThanOrEqual(1);
+    if (step >= 4000) await expect(tall).toBeInViewport();
+    else expect(result.error).toBeLessThanOrEqual(1);
+    if (selection)
+      expect(await page.evaluate(() => getSelection()?.toString())).toBe('Answer 3, paragraph 47.');
+    await expect(page.locator('.conversation-timeline-scroll .conversation-latest')).toBeVisible();
+  });
+}
+
+test('Idle hosted timeline keeps rapid wheel travel and lets the reader reverse direction', async ({
+  page
+}) => {
+  const region = await openIdleVirtualChat(page);
+  const gap = () => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect.poll(gap).toBeLessThanOrEqual(1);
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -1400);
+  await expect.poll(gap).toBeGreaterThan(5000);
+  await expect(region.locator('[data-entry-key$=":reply-1"]')).toBeInViewport();
+  await page.mouse.wheel(0, 1800);
+  await expect.poll(gap).toBeLessThan(4400);
+  await expect(page.locator('.conversation-timeline-scroll .conversation-latest')).toBeVisible();
+  await page.mouse.wheel(0, -1800);
+  await expect.poll(gap).toBeGreaterThan(5000);
+});

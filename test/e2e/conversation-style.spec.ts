@@ -848,7 +848,14 @@ test('Sending in a long chat retains the measured history when virtualization st
   await expect(page.getByTestId('following')).toHaveText('true');
 });
 
-for (const mode of ['sync', 'microtask', 'interrupt', 'interrupt-microtask'] as const) {
+for (const mode of [
+  'sync',
+  'microtask',
+  'split-microtask',
+  'interrupt-split-microtask',
+  'interrupt',
+  'interrupt-microtask'
+] as const) {
   test(`Long chat keeps following across a same-height tail replacement: ${mode}`, async ({
     page
   }) => {
@@ -883,8 +890,17 @@ for (const mode of ['sync', 'microtask', 'interrupt', 'interrupt-microtask'] as 
       preview.remove();
       const clamped = scroll.scrollTop;
       if (mode.endsWith('microtask')) await Promise.resolve();
-      el.append(preview.cloneNode(true));
-      if (mode.startsWith('interrupt'))
+      const replacement = preview.cloneNode(true) as HTMLElement;
+      if (mode.endsWith('split-microtask')) {
+        // Two sections of the same preview finish in separate Vue flushes.
+        replacement.style.height = `${parseInt(replacement.style.height, 10) / 2}px`;
+        el.append(replacement.cloneNode(true));
+        await Promise.resolve();
+        if (mode === 'interrupt-split-microtask')
+          scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+      }
+      el.append(replacement);
+      if (mode === 'interrupt' || mode === 'interrupt-microtask')
         scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);

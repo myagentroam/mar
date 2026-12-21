@@ -149,7 +149,7 @@ const props = defineProps<{
   readonly rewindEnabled: boolean;
   readonly hosted?: boolean;
   readonly rollbackEnabled: boolean;
-  readonly captureRenderAnchor: (mode?: 'window') => () => void;
+  readonly captureRenderAnchor: (mode?: 'window', landingKey?: string) => () => void;
 }>();
 
 provide(CONVERSATION_MARKDOWN_CACHE_KEY, createConversationMarkdownCache());
@@ -709,7 +709,7 @@ const {
   expanded: (block) => disclosure.isOpen(block.id) === true,
   hit: () => hitEntry.value?.key,
   restoringEntry: () => props.restoringEntry,
-  capture: () => props.captureRenderAnchor('window')
+  capture: (landingKey) => props.captureRenderAnchor('window', landingKey)
 });
 
 // Process disclosure survives viewport eviction, not removal from the data window.

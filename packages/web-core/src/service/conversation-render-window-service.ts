@@ -39,7 +39,7 @@ export function createConversationRenderWindow(options: {
   expanded: (block: ConversationProcessBlock) => boolean;
   hit: () => string | undefined;
   restoringEntry: () => string | undefined;
-  capture: () => () => void;
+  capture: (landingKey?: string) => () => void;
 }) {
   const windowed = shallowRef(false);
   const trackStyle = shallowRef<Record<string, string>>();
@@ -168,7 +168,10 @@ export function createConversationRenderWindow(options: {
     const range = JSON.stringify([first, last, keep]);
     const travel = renderedTop - top;
     const reading = !following && !dragging;
-    const readingUp = reading && compensate && travel > 0 && travel < size && !keep.length;
+    const readingUp = reading && compensate && travel > 0 && (travel >= size || !keep.length);
+    // A large step can leave only the lower edge of the viewport mounted.
+    // Measure up to that edge before restoring, not just above the viewport.
+    const fast = readingUp && travel >= size;
     if (!force && lastRange === range && !(estimates.size && readingUp)) {
       renderedTop = top;
       return;
@@ -177,9 +180,13 @@ export function createConversationRenderWindow(options: {
     // during a live rebuild. Absorb fractional errors before scrollTop rounds them.
     const stationary = reading && travel === 0 && lastRange !== range && observed.size > 0;
     lastRange = range;
-    entering = readingUp || stationary ? { first, end: index.at(top), top, travel } : undefined;
+    entering =
+      readingUp || stationary
+        ? { first, end: index.at(fast ? top + size : top), top, travel }
+        : undefined;
     renderedTop = top;
-    const restore = compensate ? options.capture() : undefined;
+    const landingKey = fast ? index.rows[index.at(top)]!.key : undefined;
+    const restore = compensate ? options.capture(landingKey) : undefined;
     const { blocks, height, before, extent } = conversationRowWindow(
       index,
       first,
@@ -345,7 +352,7 @@ export function createConversationRenderWindow(options: {
         : viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
     // Do not wait another paint when the destination lies outside both overscan screens.
     if (dragging || Math.abs(top - renderedTop) > viewport.clientHeight * 2)
-      render(top, false, bottom);
+      render(top, false, bottom || (!dragging && !following && top < renderedTop));
     else schedule();
   }
   function schedule() {

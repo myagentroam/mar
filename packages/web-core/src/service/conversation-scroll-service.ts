@@ -16,6 +16,25 @@ export function hasWindowedTimeline(viewport: HTMLElement): boolean {
 const FOLLOW_RETENTION_PX = 28;
 const LOAD_OLDER_THRESHOLD_PX = 48;
 
+// Vue uses comments and empty text nodes as anchors. Neither can change the range.
+function hasContent(nodes: NodeList): boolean {
+  for (const node of nodes)
+    if (node.nodeType === Node.ELEMENT_NODE || (node.nodeType === Node.TEXT_NODE && node.nodeValue))
+      return true;
+  return false;
+}
+
+// Independent edits in different rows are not a replacement. Within a single
+// delivery only a removal followed by insertion in the same parent can qualify.
+function replacedContent(records: MutationRecord[]): boolean {
+  const removed = new Set<Node>();
+  for (const record of records) {
+    if (removed.has(record.target) && hasContent(record.addedNodes)) return true;
+    if (hasContent(record.removedNodes)) removed.add(record.target);
+  }
+  return false;
+}
+
 /** Owns conversation following, explicit navigation, and reading-anchor compensation. */
 export function createConversationScrollService() {
   const element = ref<HTMLElement>();
@@ -26,6 +45,7 @@ export function createConversationScrollService() {
   let scrollHeight: number | undefined;
   let lastScrollTop = 0;
   let replacements: MutationObserver | undefined;
+  let clampedTop: number | undefined;
   let latestScrollTarget: number | undefined;
   let historyReading = false;
   let readingAnchor: { readonly element: Element; readonly top: number } | undefined;
@@ -38,19 +58,26 @@ export function createConversationScrollService() {
           previous.removeEventListener('scrollend', handleScrollEnd);
         cancelLatestScroll(previous);
       }
+      clampedTop = undefined;
       replacements?.disconnect();
       replacements = undefined;
       if (next !== undefined && Reflect.has(next, 'onscrollend'))
         next.addEventListener('scrollend', handleScrollEnd);
-      // A preview can briefly shrink the scroll range during replacement. When
-      // its final size is unchanged ResizeObserver sees nothing, but the browser
-      // still queues a scroll for the temporary clamp. Check on insertion: removal
-      // can run in an earlier microtask while the range is still short.
+      // A preview can temporarily shorten the range and queue a native scroll.
+      // Record the clamp on removal; the preview may return in several batches
+      // before scroll delivery, with no net change for ResizeObserver to see.
       if (next && typeof MutationObserver !== 'undefined') {
         replacements = new MutationObserver((records) => {
-          if (!following.value || !records.some((record) => record.addedNodes.length)) return;
-          if (next.scrollTop < lastScrollTop && next.scrollHeight === scrollHeight)
-            scrollToLatest();
+          if (!following.value || !records.some((record) => record.removedNodes.length)) return;
+          const top = next.scrollTop;
+          if (top >= lastScrollTop) return;
+          // Proximity alone is not a clamp: a one-pixel native step is valid.
+          const shortened = scrollHeight !== undefined && next.scrollHeight < scrollHeight;
+          if (
+            (shortened && top + next.clientHeight >= next.scrollHeight - 1) ||
+            replacedContent(records)
+          )
+            clampedTop = top;
         });
         replacements.observe(next, { childList: true, subtree: true });
       }
@@ -74,12 +101,27 @@ export function createConversationScrollService() {
     return changed;
   }
 
+  function firstVisibleEntry(current: HTMLElement, viewport: DOMRect) {
+    return [...current.querySelectorAll<HTMLElement>('[data-entry-key]')].find((item) => {
+      const bounds = item.getBoundingClientRect();
+      return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+    });
+  }
+
   function visibleReadingAnchor(current: HTMLElement) {
     const bounds = current.getBoundingClientRect();
-    const candidate = current.ownerDocument.elementFromPoint(
+    let candidate = current.ownerDocument.elementFromPoint(
       bounds.left + bounds.width / 2,
       bounds.top + bounds.height / 2
     );
+    // A fast upward scroll can put the midpoint in a virtual spacer while
+    // the lower part of the viewport still contains a real reading position.
+    if (
+      candidate?.classList?.contains('conversation-timeline') &&
+      candidate.hasAttribute('data-windowed')
+    ) {
+      candidate = firstVisibleEntry(current, bounds) ?? null;
+    }
     return candidate !== null && candidate !== current && current.contains(candidate)
       ? { element: candidate, top: candidate.getBoundingClientRect().top }
       : undefined;
@@ -92,6 +134,8 @@ export function createConversationScrollService() {
   function handleScroll(onLoadOlder: () => void): void {
     const current = element.value;
     if (current === undefined || positioningInitialConversation.value) return;
+    const clamped = clampedTop === current.scrollTop;
+    clampedTop = undefined;
     const layoutChanged = updateLayout(current);
     if (latestScrollTarget !== undefined) {
       const bottom = current.scrollHeight - current.clientHeight;
@@ -101,7 +145,7 @@ export function createConversationScrollService() {
       return;
     }
     // Layout can also move scrollTop. Explicit upward intent stops following before the scroll event.
-    if (layoutChanged && following.value) {
+    if ((layoutChanged || clamped) && following.value) {
       scrollToLatest();
       return;
     }
@@ -148,6 +192,7 @@ export function createConversationScrollService() {
     const current = element.value;
     if (current === undefined) return;
     cancelLatestScroll(current);
+    clampedTop = undefined;
     following.value = false;
     positioningInitialConversation.value = false;
     updateLayout(current);
@@ -159,6 +204,7 @@ export function createConversationScrollService() {
     const current = element.value;
     if (current === undefined || historyReading) return;
     latestScrollTarget = undefined;
+    clampedTop = undefined;
     current.scrollTop = current.scrollHeight;
     lastScrollTop = current.scrollTop;
     following.value = true;
@@ -220,7 +266,10 @@ export function createConversationScrollService() {
     current.scrollTo({ top: bottom, behavior: 'smooth' });
   }
 
-  function captureAnchor(mode: 'progressive' | 'prepend' | 'window'): () => void {
+  function captureAnchor(
+    mode: 'progressive' | 'prepend' | 'window',
+    landingKey?: string
+  ): () => void {
     const target = element.value;
     if (target === undefined) return () => undefined;
     const previousHeight = target.scrollHeight;
@@ -244,12 +293,15 @@ export function createConversationScrollService() {
         : undefined;
     const pageAnchor = wasFollowing ? undefined : (stableReader ?? visibleReadingAnchor(target));
     return () => {
-      if (
-        element.value !== target ||
-        target.scrollTop !== previousTop ||
-        latestScrollTarget !== undefined
-      )
-        return;
+      if (element.value !== target || latestScrollTarget !== undefined) return;
+      const top = target.scrollTop;
+      // An upward step can remount a shorter row and clamp the old offset
+      // before prefix measurement finishes. The final bottom may already differ.
+      const clamped =
+        mode === 'window' &&
+        top < previousTop &&
+        previousTop + target.clientHeight > target.scrollHeight;
+      if (top !== previousTop && !clamped) return;
       if (historyEnd && historyReading) {
         target.scrollTop = target.scrollHeight - target.clientHeight;
         lastScrollTop = target.scrollTop;
@@ -264,25 +316,37 @@ export function createConversationScrollService() {
         }
         return;
       }
-      // Progressive mounting and page repair can coincide with tail growth. Only
-      // use total growth as a fallback when no reading anchor could be captured.
-      const displacement =
-        pageAnchor === undefined
-          ? mode === 'window'
-            ? 0
-            : target.scrollHeight - previousHeight
-          : target.contains(pageAnchor.element)
-            ? pageAnchor.element.getBoundingClientRect().top - pageAnchor.top
-            : 0;
-      if (displacement !== 0) target.scrollTop = previousTop + displacement;
+      // Progressive mounting and page repair can coincide with tail growth.
+      // A virtual swap must use a row, never total growth, for compensation.
+      let displacement = 0;
+      if (pageAnchor && target.contains(pageAnchor.element)) {
+        displacement = pageAnchor.element.getBoundingClientRect().top - pageAnchor.top;
+      } else if (landingKey && target.scrollHeight !== previousHeight) {
+        // A fast jump can land entirely in a spacer. After reflow the old
+        // offset may still fit but point at a different message.
+        const key = CSS.escape(landingKey);
+        const row = target.querySelector(`[data-window-block="${key}"],[data-entry-key="${key}"]`);
+        if (row) {
+          const bounds = row.getBoundingClientRect();
+          const viewport = target.getBoundingClientRect();
+          if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom)
+            displacement = bounds.top - viewport.top;
+        }
+      } else if (!pageAnchor && mode !== 'window') {
+        displacement = target.scrollHeight - previousHeight;
+      }
+      if (displacement !== 0) target.scrollTop = top + displacement;
       lastScrollTop = target.scrollTop;
       updateLayout(target);
       if (!following.value) captureReadingAnchor(target);
     };
   }
 
-  function captureRenderAnchor(mode: 'window' | 'progressive' = 'progressive'): () => void {
-    return captureAnchor(mode);
+  function captureRenderAnchor(
+    mode: 'window' | 'progressive' = 'progressive',
+    landingKey?: string
+  ): () => void {
+    return captureAnchor(mode, landingKey);
   }
 
   function capturePrependAnchor(): () => void {
@@ -302,10 +366,7 @@ export function createConversationScrollService() {
     // picker, but mounted entries still have their original viewport offsets.
     const visible =
       visibleReadingAnchor(current)?.element.closest<HTMLElement>('[data-entry-key]') ??
-      [...current.querySelectorAll<HTMLElement>('[data-entry-key]')].find((item) => {
-        const bounds = item.getBoundingClientRect();
-        return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
-      });
+      firstVisibleEntry(current, viewport);
     const scrollTop = current.scrollTop;
     const key = visible?.dataset['entryKey'];
     if (!visible || key === undefined) return { scrollTop };
