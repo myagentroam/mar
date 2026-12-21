@@ -185,6 +185,7 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
 
 /** Loads one Pane's session and initial conversation through its existing reader and Watch. */
 export function createWorkspaceSessionPaneLoader(options: {
+  readonly hostAvailable: () => boolean;
   readonly runs: Readonly<Ref<readonly AgentRun[]>>;
   readonly currentSession?: () => Session | undefined;
   readonly readSession: (
@@ -213,6 +214,9 @@ export function createWorkspaceSessionPaneLoader(options: {
   async function load(
     input: WorkspaceSessionPaneLoadInput
   ): Promise<{ readonly session: Session; readonly changed: boolean } | undefined> {
+    // Main and Aside restore their local projection before loading. Offline, neither a Watch
+    // nor its HTTP fallback may replace it; reconnect owns the next authoritative read.
+    if (!options.hostAvailable()) return undefined;
     const cached = input.useCachedSession ? options.currentSession?.() : undefined;
     if (
       cached?.id === input.sessionId &&

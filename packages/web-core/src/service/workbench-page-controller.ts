@@ -955,6 +955,7 @@ export function createWorkbenchPageController<
       onNodeConnected: handleNodeConnected
     },
     watchConnection: {
+      hostAvailable: () => workspaceContext.hostAvailable.value,
       waitReady: workbenchLiveConnection.waitForReady,
       connected: () => workbenchLiveConnection.connected.value
     }
@@ -1900,7 +1901,7 @@ export function createWorkbenchPageController<
     workspaceTarget,
     workspaces,
     heartbeatMs: WORKSPACE_WATCH_HEARTBEAT_MS,
-    enabled: () => true,
+    enabled: () => workspaceContext.hostAvailable.value,
     workbenchConnectionId: readyWorkbenchConnectionId,
     request,
     onSnapshot: workspaceWatchProjection.accept
@@ -1936,10 +1937,9 @@ export function createWorkbenchPageController<
     setDraftOpen: sessionSelection.setDraftOpen,
     profilesLoading: runnerProfilesLoading,
     isCacheActive: workspaceViewCacheService.isActive,
+    hasCache: workspaceViewCacheService.has,
     nodeListConfirmed,
-    hasNode: (nodeId) => nodes.value.some((node) => node.id === nodeId),
-    isHostAvailable: (nodeId) =>
-      nodes.value.some((node) => node.id === nodeId && node.connected && !node.disabled),
+    host: (nodeId) => nodes.value.find((node) => node.id === nodeId),
     isNetworkUnavailable: () => workbenchHttpService.networkUnavailable.value,
     cachedWorkspaces: workspaceTreeService.workspacesForNode,
     cacheWorkspaces: workspaceTreeService.cacheWorkspaces,

@@ -22,10 +22,13 @@ export function createWorkspaceEnvironment(options: WorkspaceEnvironmentOptions)
   const workspaceHost = computed(() =>
     options.nodes.value.find((node) => node.id === options.workspaceTarget.value?.nodeId)
   );
+  // Snapshot reads and Watches need a live host, not a completed Manifest refresh.
+  const hostAvailable = computed(
+    () => workspaceHost.value?.connected === true && !workspaceHost.value.disabled
+  );
   const nodeReady = computed(
     () =>
-      workspaceHost.value?.connected === true &&
-      workspaceHost.value.disabled !== true &&
+      hostAvailable.value &&
       options.nodeManifest.value?.manifestVersion === 1 &&
       options.nodeManifest.value.conversation.available
   );
@@ -38,7 +41,7 @@ export function createWorkspaceEnvironment(options: WorkspaceEnvironmentOptions)
       options.nodeManifest.value?.terminal?.available === true &&
       options.nodeManifest.value.terminal.supportsReplay === true
   );
-  return { workspaceHost, nodeReady, filesReady, terminalReady };
+  return { workspaceHost, hostAvailable, nodeReady, filesReady, terminalReady };
 }
 
 export function createWorkbenchWorkspaceContext(

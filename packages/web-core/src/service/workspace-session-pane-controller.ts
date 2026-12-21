@@ -147,6 +147,7 @@ export function createWorkspaceSessionPaneController(
     >;
     readonly view: Readonly<Ref<string>>;
     readonly watchConnection: {
+      readonly hostAvailable: () => boolean;
       readonly waitReady: () => Promise<boolean>;
       readonly connected: () => boolean;
       readonly coordinator: () =>
@@ -867,6 +868,7 @@ export function createWorkspaceSessionPaneController(
   }
   function createOpening(ports: PaneOpeningPorts) {
     const loader = state.createLoader({
+      hostAvailable: options.watchConnection.hostAvailable,
       request: common.request,
       sessionPathId: options.sessionPathId,
       currentSession: () => configuration.selectedSession.value,
@@ -936,6 +938,7 @@ export function createWorkspaceSessionPaneController(
         ports.maxDetails
       );
     const loader = state.createLoader({
+      hostAvailable: options.watchConnection.hostAvailable,
       request: common.request,
       sessionPathId: options.sessionPathId,
       currentSession: () => configuration.selectedSession.value,
@@ -1814,7 +1817,7 @@ export function createWorkspaceSessionPane(
       heartbeatMs: 15_000,
       requestTimeoutMs: 10_000,
       confirmationTimeoutMs: 45_000,
-      enabled: () => location.visible.value,
+      enabled: () => location.visible.value && services.watchConnection.hostAvailable(),
       workbenchConnectionId: services.connectionId,
       refreshSnapshot: location.refresh,
       openSession: location.open

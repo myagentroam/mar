@@ -500,6 +500,7 @@ describe('shared Workbench state composition', () => {
         })
     ) as never;
     const projection = () => ({
+      hostAvailable: () => true,
       request,
       sessionPathId: String,
       replaceSession: vi.fn(),

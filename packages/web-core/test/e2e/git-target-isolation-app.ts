@@ -76,9 +76,9 @@ const selection = createWorkbenchWorkspaceSelectionService({
   setDraftOpen: noop,
   profilesLoading: ref(false),
   isCacheActive: cache.isActive,
+  hasCache: cache.has,
   nodeListConfirmed: ref(true),
-  hasNode: () => true,
-  isHostAvailable: () => true,
+  host: () => ({ connected: true, disabled: false }),
   isNetworkUnavailable: () => false,
   cachedWorkspaces: (nodeId) =>
     workspaces.filter((_workspace, index) => targets[index]!.nodeId === nodeId),

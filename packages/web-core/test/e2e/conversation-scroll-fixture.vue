@@ -343,6 +343,7 @@ const cachedTurns: ConversationTurn[] = [
   }
 ];
 const loader = createWorkspaceSessionPaneLoader({
+  hostAvailable: () => true,
   runs: run.runs,
   readSession: (nodeId, sessionId) => reader.read(nodeId, sessionId, request, sessionPathId),
   readInitialHistory: (nodeId, sessionId) =>

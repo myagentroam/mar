@@ -23,7 +23,7 @@ function createSelectionRevision() {
     nextSelectionRevision: () => ++revision
   };
 }
-import type { Session, Workspace, WorkspaceTarget } from '../model/workbench.js';
+import type { NodeSummary, Session, Workspace, WorkspaceTarget } from '../model/workbench.js';
 import type { WorkspaceCacheView } from './workspace-view-cache-service.js';
 import { translate } from './locale-preference-service.js';
 import { errorCode } from '../util/api-error.js';
@@ -45,8 +45,7 @@ interface WorkbenchWorkspaceSelectionOptions {
   readonly setDraftOpen: (open: boolean) => void;
   readonly profilesLoading: Readonly<Ref<boolean>>;
   readonly nodeListConfirmed: Readonly<Ref<boolean>>;
-  readonly hasNode: (nodeId: string) => boolean;
-  readonly isHostAvailable: (nodeId: string) => boolean;
+  readonly host: (nodeId: string) => Pick<NodeSummary, 'connected' | 'disabled'> | undefined;
   readonly isNetworkUnavailable: () => boolean;
   readonly cachedWorkspaces: (nodeId: string) => readonly Workspace[];
   readonly cacheWorkspaces: (nodeId: string, values: readonly Workspace[]) => void;
@@ -67,6 +66,7 @@ interface WorkbenchWorkspaceSelectionOptions {
   readonly startWatch: (workspaceId: string) => Promise<unknown>;
   readonly saveCurrent: () => void;
   readonly activateCache: (nodeId: string, workspaceId: string) => void;
+  readonly hasCache: (nodeId: string, workspaceId: string) => boolean;
   readonly isCacheActive: (nodeId: string, workspaceId: string) => boolean;
   readonly restoreWorkspaceView: (nodeId: string, workspaceId: string) => void;
   readonly refreshVisibleTool: (nodeId: string, workspaceId: string) => void;
@@ -118,7 +118,8 @@ export function createWorkbenchWorkspaceSelectionService(
     target: WorkspaceTarget,
     restoreSession: WorkspaceSessionRestoration = true
   ): Promise<boolean> {
-    if (!options.hasNode(target.nodeId)) {
+    const host = options.host(target.nodeId);
+    if (host === undefined) {
       if (options.nodeListConfirmed.value) options.invalidateWorkspace(target);
       return false;
     }
@@ -151,7 +152,13 @@ export function createWorkbenchWorkspaceSelectionService(
     if (workspace === undefined) options.rememberTarget(target);
     else options.rememberWorkspace(target.nodeId, workspace);
 
-    if (!options.isHostAvailable(target.nodeId)) {
+    // Catalog metadata alone is not a loaded view. Leave cold targets pending for reconnect
+    // instead of creating an empty cache and consuming their persisted session selection.
+    if (
+      host.disabled ||
+      (!host.connected &&
+        (workspace === undefined || !options.hasCache(target.nodeId, target.workspaceId)))
+    ) {
       options.stopWatch();
       options.deactivateCache();
       options.replaceWorkspaces([]);
@@ -163,13 +170,12 @@ export function createWorkbenchWorkspaceSelectionService(
     }
 
     options.selectManifestNode(target.nodeId);
-    const cache = options.viewCache(target.nodeId, target.workspaceId);
     const restoreView = switching || !options.isCacheActive(target.nodeId, target.workspaceId);
+    if (!host.connected && !restoreView) return true;
+    const cache = options.viewCache(target.nodeId, target.workspaceId);
     if (restoreView) {
       options.activateCache(target.nodeId, target.workspaceId);
       options.restoreWorkspaceView(target.nodeId, target.workspaceId);
-      if (cache.files !== undefined || cache.git !== undefined)
-        options.refreshVisibleTool(target.nodeId, target.workspaceId);
       options.replaceSessions(cache.sessions);
       options.restoreDraft(cache);
     }
@@ -181,12 +187,15 @@ export function createWorkbenchWorkspaceSelectionService(
       options.selectedSessionId.value !== undefined &&
       (options.selectedSessionId.value === cachedSessionId ||
         options.sessions.value.some((session) => session.id === options.selectedSessionId.value));
-    const stored = options.takeRestoredSelection(target.nodeId, target.workspaceId);
+    const stored = host.connected
+      ? options.takeRestoredSelection(target.nodeId, target.workspaceId)
+      : undefined;
     if (!keepSelected) {
       // The cache retains only native selections, including details outside the list page.
       if (restoreSession && restoreView && cachedSessionId !== undefined) {
         void options.openSession(cachedSessionId, {
           skipSaveCurrent: true,
+          ...(!host.connected ? { skipMarkRead: true } : {}),
           ...(restoreSession === 'behind-aside' ? restoreBehindAside : {})
         });
       } else {
@@ -199,6 +208,9 @@ export function createWorkbenchWorkspaceSelectionService(
         }
       }
     }
+    if (!host.connected) return true;
+    if (restoreView && (cache.files !== undefined || cache.git !== undefined))
+      options.refreshVisibleTool(target.nodeId, target.workspaceId);
     if (workspace !== undefined) void options.startWatch(target.workspaceId);
     if (restoreView || (!options.hasProfiles(target.nodeId) && !options.profilesLoading.value))
       void options.loadProfiles(target.nodeId);
@@ -244,7 +256,10 @@ export function createWorkbenchWorkspaceSelectionService(
     } catch (error) {
       if (!current()) return;
       if (errorCode(error) === 'NETWORK_UNAVAILABLE' && options.isNetworkUnavailable()) return;
-      if (errorCode(error) === 'NODE_OFFLINE' && !options.isHostAvailable(target.nodeId)) return;
+      if (errorCode(error) === 'NODE_OFFLINE') {
+        const host = options.host(target.nodeId);
+        if (!host?.connected || host.disabled) return;
+      }
       if (
         !workspaceConfirmed &&
         [

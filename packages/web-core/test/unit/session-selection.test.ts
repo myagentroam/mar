@@ -100,6 +100,7 @@ function createSelection(
   reader = createWorkspaceSessionPaneReader()
 ) {
   const loader = createWorkspaceSessionPaneLoader({
+    hostAvailable: () => true,
     runs: options.runs,
     readSession: (nodeId, sessionId, workspaceId) =>
       reader.read(nodeId, sessionId, options.request, options.sessionPathId, workspaceId),

@@ -3028,6 +3028,7 @@ describe('Workbench controller composition behavior', () => {
         externalSessionId: 'native-a',
         activity: outcome === 'ready' ? 'RUNNING' : 'IDLE'
       };
+      await captured.seedNodes!([node]);
       captured.setTarget!({ nodeId: 'node-a', workspaceId: 'workspace-a' });
       captured.setSessions!(outcome === 'unlisted' ? [] : [session]);
       let resolveSession!: (response: Response) => void;

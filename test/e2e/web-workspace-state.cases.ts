@@ -457,6 +457,88 @@ for (const [surface, opener] of [
   });
 }
 
+test('Offline Workspace restores Main and Aside without renewing navigation or session watches', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await prepareNetwork(page);
+  const main = page.locator('.workspace-grid > .conversation-panel');
+  const aside = page.locator('.workspace-aside');
+  await main.getByRole('button', { name: '查看协作网络' }).click();
+  await chooseNetworkSession(page);
+  await expect(aside.getByText('正文 tree-2', { exact: true })).toBeVisible();
+  const input = main.locator('.composer-input');
+  await input.fill('project draft');
+  const other = {
+    id: 'other-session',
+    workspaceId: 'workspace-2',
+    runner: 'codex',
+    externalSessionId: 'native-other',
+    customTitle: 'Other session',
+    activity: 'IDLE',
+    control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] }
+  };
+  await mockEmptyWorkspaceFiles(page, ['workspace-2']);
+  await page.route('**/api/agent-sessions/other-session?**', (route) =>
+    json(route, { session: other })
+  );
+  await page.route('**/api/agent-sessions/other-session/watch', (route) =>
+    fulfillMockSessionWatch(page, route, other, sessionWatchSnapshot(other, 'Other history'))
+  );
+  await page.route('**/api/workspaces?nodeId=node-1', (route) =>
+    json(route, {
+      workspaces: [
+        { id: 'workspace-1', path: '/project', kind: 'DIRECTORY' },
+        { id: 'workspace-2', path: '/other', kind: 'DIRECTORY' }
+      ]
+    })
+  );
+  await page.route('**/api/workspaces/workspace-2/watch', (route) =>
+    fulfillMockWorkspaceWatch(page, route, other, 'DIRECTORY')
+  );
+  const tree = page.locator('.workspace-tree');
+  await tree.getByRole('button', { name: /node-1/ }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '刷新工作区' }).click();
+  await tree.getByRole('button', { name: 'other', exact: true }).click();
+  await page.locator('.session-link').filter({ hasText: 'Other session' }).click();
+  await expect(main.getByText('Other history', { exact: true })).toBeVisible();
+  await input.fill('other draft');
+  await setNodeConnection(page, false);
+  await expect(main.locator('.composer-working')).toHaveText('节点离线');
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== 'DELETE' && /^\/api\/(agent-sessions|workspaces)\b/.test(path))
+      reads.push(path);
+  });
+  await page.getByRole('tab', { name: /^project/ }).click();
+  await expect(main.getByText('正文 tree-1', { exact: true })).toBeVisible();
+  await expect(aside.getByText('正文 tree-2', { exact: true })).toBeVisible();
+  await expect(aside).toHaveAttribute('inert', '');
+  await expect(input).toHaveValue('project draft');
+  await expect(input).not.toBeEditable();
+  await expect(page.locator('.session-link').filter({ hasText: '树会话 1' })).toBeVisible();
+  await page.getByRole('tab', { name: /^other/ }).click();
+  await expect(main.getByText('Other history', { exact: true })).toBeVisible();
+  await expect(input).toHaveValue('other draft');
+  await expect(input).not.toBeEditable();
+  await page.getByRole('tab', { name: /^project/ }).click();
+  await expect(aside.getByText('正文 tree-2', { exact: true })).toBeVisible();
+  expect(reads).toEqual([]);
+  await setNodeConnection(page, true);
+  await expect
+    .poll(() => reads)
+    .toEqual(
+      expect.arrayContaining([
+        '/api/workspaces/workspace-1/watch',
+        '/api/agent-sessions/tree-1/watch',
+        '/api/agent-sessions/tree-2/watch'
+      ])
+    );
+  await expect(aside.locator('.composer-input')).toBeEditable();
+  await expect(main.locator('.composer-input')).toBeEditable();
+});
+
 test('Offline Workspace retains the open session and draft until the Node returns', async ({
   page
 }, testInfo) => {
@@ -1142,8 +1224,11 @@ test('live collaboration network uses Workspace Watch and routes nodes to Aside 
   const tools = header.locator('.conversation-header-tools');
   const asideToggle = tools.getByRole('button', { name: '收起辅助工作面' });
   const aside = page.locator('.workspace-aside');
-  await expect(tools.getByRole('button')).toHaveCount(2);
-  await expect(tools.getByRole('button').first()).toHaveAccessibleName('查看协作网络');
+  const buttons = tools.getByRole('button');
+  await expect(buttons).toHaveCount(3);
+  await expect(buttons.nth(0)).toHaveAccessibleName('在当前会话中查找');
+  await expect(buttons.nth(1)).toHaveAccessibleName('查看协作网络');
+  await expect(buttons.nth(2)).toHaveAccessibleName('收起辅助工作面');
   await expect(asideToggle).toHaveAttribute('aria-expanded', 'true');
   await expect(asideToggle).toHaveAttribute('aria-controls', (await aside.getAttribute('id'))!);
   await expect(header).not.toContainText('tree-1');
@@ -1155,11 +1240,11 @@ test('live collaboration network uses Workspace Watch and routes nodes to Aside 
       .locator('html')
       .evaluate((el) => `${parseFloat(getComputedStyle(el).fontSize) / 2}px`)
   );
-  await expect(header).toHaveCSS(
+  // The transparent title overlays the scroll area so the native scrollbar stays reachable.
+  await expect(header).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(main).toHaveCSS(
     'background-color',
-    await main
-      .locator('.conversation-scroll')
-      .evaluate((el) => getComputedStyle(el).backgroundColor)
+    await scroll.evaluate((el) => getComputedStyle(el).backgroundColor)
   );
   const [headerBox, titleBox, networkBox] = await Promise.all([
     header.boundingBox(),

@@ -71,9 +71,11 @@ function fixture(create = createWorkbenchWorkspaceSelectionService) {
   const refreshManifest = vi.fn(async () => undefined);
   const restoreManifest = vi.fn<() => NodeWorkbenchManifest | undefined>(() => undefined);
   const refreshTransport = vi.fn();
-  const isHostAvailable = vi.fn(() => true);
+  const host = vi.fn<() => { connected: boolean; disabled: boolean } | undefined>(() => ({
+    connected: true,
+    disabled: false
+  }));
   const isNetworkUnavailable = vi.fn(() => true);
-  const hasNode = vi.fn(() => true);
   const clearContent = vi.fn();
   const cacheWorkspaces = vi.fn((nodeId: string, values: readonly Workspace[]) => {
     cached.set(nodeId, values);
@@ -108,9 +110,9 @@ function fixture(create = createWorkbenchWorkspaceSelectionService) {
     },
     profilesLoading,
     isCacheActive: cache.isActive,
+    hasCache: cache.has,
     nodeListConfirmed: ref(true),
-    hasNode,
-    isHostAvailable,
+    host,
     isNetworkUnavailable,
     cachedWorkspaces: (nodeId) => cached.get(nodeId) ?? [],
     cacheWorkspaces,
@@ -175,9 +177,8 @@ function fixture(create = createWorkbenchWorkspaceSelectionService) {
     refreshManifest,
     restoreManifest,
     refreshTransport,
-    isHostAvailable,
+    host,
     isNetworkUnavailable,
-    hasNode,
     clearContent,
     cacheWorkspaces,
     rememberWorkspace,
@@ -406,7 +407,7 @@ describe('Workspace-only foreground selection', () => {
       const pending = deferred<{ workspaces: Workspace[] }>();
       f.request.mockReturnValue(pending.promise);
       await f.service.select(target());
-      f.isHostAvailable.mockReturnValue(available);
+      f.host.mockReturnValue({ connected: available, disabled: false });
       const error = new ApiError('NODE_OFFLINE', 'The Node is offline.');
       pending.reject(error);
       await vi.waitFor(() => expect(f.service.loading.value).toBe(false));
@@ -531,30 +532,61 @@ describe('Workspace-only foreground selection', () => {
     await expect(activation).resolves.toBe(true);
   });
 
-  it('activates an offline Workspace immediately without requests, then restores its cache after reconnection', async () => {
+  it('restores the cached Workspace offline and starts remote reads only on reconnection', async () => {
     const f = fixture();
-    f.isHostAvailable.mockReturnValue(false);
+    f.host.mockReturnValue({ connected: false, disabled: false });
     const sessions = [
       { id: 'saved', externalSessionId: 'saved', workspaceId: 'workspace-3' } as Session
     ];
     f.cache.activate('node-2', 'workspace-3');
-    f.cache.captureActive({ sessions }, 2);
+    f.cache.captureActive({ sessions, selectedSessionId: 'saved' }, 2);
     f.cache.deactivate();
     await f.service.select(target('node-2', 'workspace-3'));
     expect(f.workspaceTarget.value).toEqual(target('node-2', 'workspace-3'));
     expect(f.request).not.toHaveBeenCalled();
     expect(f.startWatch).not.toHaveBeenCalled();
-    expect(f.sessions.value).toEqual([]);
-    f.isHostAvailable.mockReturnValue(true);
+    expect(f.refreshManifest).not.toHaveBeenCalled();
+    expect(f.refreshTransport).not.toHaveBeenCalled();
+    expect(f.loadProfiles).not.toHaveBeenCalled();
+    expect(f.sessions.value).toEqual(sessions);
+    expect(f.selectedSessionId.value).toBe('saved');
+    f.host.mockReturnValue({ connected: true, disabled: false });
     await f.service.select(target('node-2', 'workspace-3'));
     expect(f.sessions.value).toEqual(sessions);
     expect(f.activateCache).toHaveBeenCalledWith('node-2', 'workspace-3');
     expect(f.startWatch).toHaveBeenCalledWith('workspace-3');
   });
 
+  it('defers a persisted session until reconnect when only the catalog is cached', async () => {
+    const f = fixture();
+    f.host.mockReturnValue({ connected: false, disabled: false });
+    f.takeRestoredSelection.mockReturnValueOnce({ selectedSessionId: 'saved' });
+    await f.service.select(target());
+    expect(f.workspaceTarget.value).toEqual(target());
+    expect(f.workspaces.value).toEqual([]);
+    expect(f.cache.hasActive()).toBe(false);
+    expect(f.restoreSession).not.toHaveBeenCalled();
+    f.host.mockReturnValue({ connected: true, disabled: false });
+    await f.service.select(target());
+    expect(f.restoreSession).toHaveBeenCalledWith('workspace-1', 'saved');
+  });
+
+  it('hides cached content when the host is disabled', async () => {
+    const f = fixture();
+    await f.service.select(target());
+    f.selectedSessionId.value = 'saved';
+    f.sessions.value = [{ id: 'saved', workspaceId: 'workspace-1' } as Session];
+    f.host.mockReturnValue({ connected: false, disabled: true });
+    await f.service.select(target());
+    expect(f.workspaces.value).toEqual([]);
+    expect(f.sessions.value).toEqual([]);
+    expect(f.selectedSessionId.value).toBeUndefined();
+    expect(f.cache.hasActive()).toBe(false);
+  });
+
   it('removes a target whose execution host is absent', async () => {
     const f = fixture();
-    f.hasNode.mockReturnValue(false);
+    f.host.mockReturnValue(undefined);
     await expect(f.service.select(target())).resolves.toBe(false);
     expect(f.invalidateWorkspace).toHaveBeenCalledWith(target());
     expect(f.request).not.toHaveBeenCalled();
