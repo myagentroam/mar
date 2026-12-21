@@ -111,7 +111,10 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
         <MarIcon name="chevron-right" class="process-chevron" :class="{ 'is-open': open }" />
         <span
           class="process-meta process-activity"
-          :class="{ 'is-active': block.active && showActiveProgress }"
+          :class="{
+            'is-active': block.active && showActiveProgress,
+            'is-completed': block.status === 'completed'
+          }"
         >
           <MarBusyIndicator
             v-if="block.active && showActiveProgress"
@@ -257,9 +260,17 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
 .process-activity.is-active {
   font-weight: 600;
 }
+/* Keep the label aligned when the ring disappears, without a completion icon. */
+.process-activity.is-completed::before {
+  content: '';
+}
+.process-activity.is-completed::before,
 .process-activity-indicator {
+  flex: none;
   width: 10px;
   height: 10px;
+}
+.process-activity-indicator {
   border-width: 1.5px;
   color: var(--mar-conversation-activity-fg);
 }
