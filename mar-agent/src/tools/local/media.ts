@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AgentError } from '../../error.js';
-import type { HostMediaSource, HostMediaPort } from '../../host/media.js';
+import type { HostMediaSource, HostMediaPort } from '../media-contract.js';
 import type { AgentModelConfiguration } from '../../model/configuration.js';
 import type { ModelMedia } from '../../model/media.js';
 import { mediaEnabled, type MediaToolName } from '../../model/tool-declarations.js';
@@ -12,7 +12,7 @@ import {
   assertInlineCost,
   MiB
 } from '../../model/inline-media-budget.js';
-import type { SessionStore } from '../../session/store/contracts.js';
+import type { SessionMediaResources } from '../../session/media-resources.js';
 import type { ClientToolDefinition, ToolExecutionResult } from '../contracts.js';
 import type { ToolRuntimeContext } from '../runtime-context.js';
 
@@ -166,7 +166,7 @@ export class ExecutionMedia {
   readonly #videos = new Map<string, HostMediaSource>();
   constructor(
     private host: HostMediaPort | undefined,
-    private store: Pick<SessionStore, 'persistMedia' | 'readMedia'>,
+    private store: SessionMediaResources,
     private sessionId: string,
     private readonly model: Pick<
       AgentModelConfiguration,

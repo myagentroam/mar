@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { open } from 'node:fs/promises';
-import { jsonLines } from '../../../shared/streams/json-lines.js';
+import { jsonLines } from '../../../storage/streams/json-lines.js';
 import { AgentError } from '../../../error.js';
 import {
   historySearchMessage,

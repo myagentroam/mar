@@ -1,5 +1,5 @@
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { jsonLines } from '../../shared/streams/json-lines.js';
+import { jsonLines } from '../../storage/streams/json-lines.js';
 import { loadQuickJS } from './quickjs-engine.js';
 
 // The transport thread stays interruptible during synchronous guest loops.

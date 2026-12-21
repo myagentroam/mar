@@ -4,12 +4,7 @@ import {
   inlineMediaLimit
 } from '../model/inline-media-budget.js';
 import { INLINE_MEDIA_POLICY as images } from '../model/inline-media-budget.js';
-import type { InlineMediaGcCheckpoint } from './inline-media-contract.js';
-export interface Cost {
-  encoded: number;
-  decoded: number;
-  mixed: number;
-}
+import type { InlineMediaGcCheckpoint, InlineMediaCost as Cost } from './inline-media-contract.js';
 export function emptyCost(): Cost {
   return { encoded: 0, decoded: 0, mixed: 0 };
 }

@@ -8,7 +8,7 @@ import { openAiInput } from '../../src/model/responses-request.js';
 import { anthropicMessages } from '../../src/model/anthropic-messages.js';
 import { ResourceInputProjection } from '../../src/sdk/resource-input.js';
 import type { ModelMessage } from '../../src/model/contracts.js';
-import type { MediaSelection } from '../../src/host/media.js';
+import type { MediaSelection } from '../../src/tools/media-contract.js';
 
 const frame = { mimeType: 'image/jpeg', timestampSeconds: 3.5, dataBase64: 'YWJj', byteSize: 3 };
 const audio = {

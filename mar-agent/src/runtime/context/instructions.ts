@@ -4,11 +4,8 @@ import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, parse, posix, relative, resolve } from 'node:path';
 import { CORE_SCHEMA, load } from 'js-yaml';
 import { AgentError } from '../../error.js';
-import {
-  HOST_CATALOG_SKILL_MAX_BYTES,
-  type HostSkillCatalog,
-  type HostSkill
-} from '../../host/skill-contract.js';
+import { HOST_CATALOG_SKILL_MAX_BYTES } from './contracts.js';
+import type { HostSkillCatalog, HostSkill } from '../../host/skill-contract.js';
 
 const MAX_FILE_BYTES = 64 * 1024;
 const MAX_PROJECT_BYTES = 32 * 1024;

@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
-import { jsonLines } from '../../src/shared/streams/json-lines.js';
+import { jsonLines } from '../../src/storage/streams/json-lines.js';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createSessionToolAnalysis } from './session-tool-analysis.mjs';
 

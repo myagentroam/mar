@@ -1,6 +1,6 @@
 // Render one bounded PNG from the streaming reduction. Both panels share
 // the same horizontal extent; labels use absolute playback seconds.
-import { loadSharp } from '../shared/sharp.js';
+import { loadSharp } from '../model/sharp.js';
 import { analyzeSpectrum, fftSize, sampleRate } from './spectrum-analysis.js';
 
 const width = 1536,

@@ -1,13 +1,7 @@
 import type { ContextualWorldState } from '../context/world-state.js';
-import type { SessionRecord } from '../../session/record-contract.js';
+import type { SessionRecord, CompactWorldTail } from '../../session/record-contract.js';
 
 type Entry = ContextualWorldState['entries'][number];
-
-/** The checkpoint carries only replay coordinates; private text stays in the world-state sidecar. */
-export interface CompactWorldTail {
-  readonly generation: string | null;
-  readonly entries: readonly { readonly deliveryId: string; readonly index: number }[];
-}
 
 export function captureCompactWorldBoundary(world: ContextualWorldState, cut: number): string[] {
   return world.entries.flatMap(({ index, deliveryId }) =>

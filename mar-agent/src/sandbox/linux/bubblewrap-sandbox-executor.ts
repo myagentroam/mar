@@ -1,8 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { dirname } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { bundledFfmpegPath } from '../../host/bundled-ffmpeg.js';
-import { quickjsWorkerAssets } from '../../tools/code-mode/worker-assets.js';
+import { sessionRuntimeDirectories } from '../../process/runtime-assets.js';
 import { SandboxSession } from './sandbox-session.js';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { LocalProcessExecutor, LocalProcessSpawnRequest } from '../../process/contracts.js';
@@ -42,10 +40,7 @@ export class BubblewrapSandboxExecutor implements LocalProcessExecutor {
       cwd,
       environment: {},
       detached: true,
-      runtimeDirectories: [
-        ...quickjsWorkerAssets().runtimeDirectories,
-        dirname(bundledFfmpegPath())
-      ],
+      runtimeDirectories: sessionRuntimeDirectories(),
       ...(signal ? { signal } : {})
     });
     const worker = await launchBubblewrap(spec);

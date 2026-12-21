@@ -1,4 +1,4 @@
-import { loadSharp } from '../../shared/sharp.js';
+import { loadSharp } from '../../model/sharp.js';
 import { AgentError } from '../../error.js';
 import type { ViewImageRegion, ViewImageResult } from '../contracts.js';
 import { TOOL_EXECUTION_LIMITS } from '../execution-limits.js';

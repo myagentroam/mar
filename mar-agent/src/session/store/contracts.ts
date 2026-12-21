@@ -1,3 +1,4 @@
+import type { SessionMediaResources } from '../media-resources.js';
 import type { SessionModelMessage as ModelMessage } from '../model-request.js';
 import type { ExtensionCheckpoint, ExtensionJsonValue } from '../extension-checkpoint.js';
 import type { ModelUsage } from '../../model/contracts.js';
@@ -86,7 +87,7 @@ export interface SessionStoreCompactInput {
   /** Write-only source locators for retained tools, indexed like retainedModelContext. */
   retainedGcSources?: readonly (number | null)[];
   retainedRolloutBoundaries?: readonly number[];
-  worldTail?: import('../../runtime/compaction/world-tail.js').CompactWorldTail;
+  worldTail?: import('../record-contract.js').CompactWorldTail;
   inlineMediaState?: import('../inline-media.js').InlineMediaState;
   pendingInputs?: readonly SessionRecord[];
   snapshotRecordId?: string;
@@ -121,7 +122,7 @@ export interface SessionAppendOptions {
  * visibility and the existing per-Session writer/checkpoint atomic boundaries.
  * Owned handles are closed by their creator; injected instances are borrowed.
  */
-export interface SessionStore {
+export interface SessionStore extends SessionMediaResources {
   createSession(input: {
     title?: string;
     workspace: string;
@@ -233,15 +234,6 @@ export interface SessionStore {
     sessionId: string,
     images: readonly SessionInputImage[]
   ): Promise<SessionInputImageMetadata[]>;
-  persistMedia?(
-    sessionId: string,
-    item: import('../../model/media.js').ModelMedia
-  ): Promise<import('../../model/media.js').ModelMedia>;
-  readMedia?(
-    sessionId: string,
-    resourceId: string,
-    kind: 'segment' | 'audio'
-  ): Promise<import('../../model/media.js').MediaAudio | undefined>;
   persistResource(
     sessionId: string,
     image: import('../../model/image.js').ModelImage

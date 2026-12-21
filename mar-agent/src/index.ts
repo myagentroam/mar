@@ -3,7 +3,7 @@ export type {
   HostMediaSource,
   MediaSelection,
   FrameSelection
-} from './host/media.js';
+} from './tools/media-contract.js';
 // Hosts can validate virtual documents without executing local file tools.
 export { applyPatchHunks } from './tools/local/apply-patch-lines.js';
 export { parsePatch } from './tools/local/apply-patch-parser.js';

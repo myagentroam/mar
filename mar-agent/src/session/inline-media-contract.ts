@@ -1,4 +1,8 @@
-import type { Cost } from './media-window.js';
+export interface InlineMediaCost {
+  encoded: number;
+  decoded: number;
+  mixed: number;
+}
 
 /** v1 counts images. v2 counts ordered payload groups (one slot per video segment). */
 export type InlineMediaCursor = { sourceId: string } & (
@@ -15,7 +19,7 @@ export interface InlineMediaState {
 export interface InlineMediaGcCheckpoint {
   readonly reason: 'SOFT_LIMIT' | 'HARD_LIMIT' | 'TEXT_GC';
   readonly state: InlineMediaState;
-  readonly budget?: { before: Cost; after: Cost; fresh: Cost };
+  readonly budget?: { before: InlineMediaCost; after: InlineMediaCost; fresh: InlineMediaCost };
   readonly beforeBytes: number;
   readonly afterBytes: number;
 }

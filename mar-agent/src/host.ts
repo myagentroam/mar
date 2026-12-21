@@ -1,16 +1,16 @@
-export { bundledFfmpegPath } from './host/bundled-ffmpeg.js';
+export { bundledFfmpegPath } from './process/runtime-assets.js';
 export type {
   HostMediaPort,
   HostMediaSource,
   MediaSelection,
   FrameSelection
-} from './host/media.js';
+} from './tools/media-contract.js';
 export type { ExtensionEnvironmentBackend } from './extensions/environment.js';
 export type { ExtensionFilesBackend } from './extensions/files.js';
 export type { ExtensionMcpBackend, ExtensionMcpConnectionBackend } from './extensions/mcp.js';
 export type { ExtensionNetworkBackend } from './extensions/network.js';
 export type { ExtensionProcessesBackend } from './extensions/processes.js';
-export { HOST_CATALOG_SKILL_MAX_BYTES } from './host/skill-contract.js';
+export { HOST_CATALOG_SKILL_MAX_BYTES } from './runtime/context/contracts.js';
 export { AGENT_HOST_API_VERSION, negotiateHost } from './host/contracts.js';
 export type {
   AgentHost,

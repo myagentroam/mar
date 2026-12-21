@@ -1,4 +1,4 @@
-import { quickjsWorkerAssets } from './worker-assets.js';
+import { quickjsWorkerAssets } from '../../process/runtime-assets.js';
 import type { ClientToolDefinition } from '../contracts.js';
 import { THOUGHT_TOOL_NAME } from '../../runtime/context/thought-contract.js';
 import { randomUUID } from 'node:crypto';

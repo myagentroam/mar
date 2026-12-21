@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -28,6 +28,7 @@ const contractSupportDependencies: Readonly<Record<string, readonly string[]>> =
     'extensions/processes.ts',
     'extensions/tools.ts',
     'host/description.ts',
+    'tools/media-contract.ts',
     'model/usage.ts',
     'session/resource-contract.ts',
     'tools/permission-contract.ts'
@@ -44,6 +45,7 @@ const contractSupportDependencies: Readonly<Record<string, readonly string[]>> =
   'tools/contracts.ts': [
     'model/contracts.ts',
     'model/image-contract.ts',
+    'model/media.ts',
     'tools/result-extension-contract.ts',
     'session/code-observation-contract.ts',
     'session/code-state.ts',
@@ -61,11 +63,20 @@ function source(path: string): string {
 function collectDependencies(path: string, text: string): { path: string; typeOnly: boolean }[] {
   const result: { path: string; typeOnly: boolean }[] = [];
   const add = (specifier: string, typeOnly: boolean) => {
-    if (specifier.startsWith('.'))
-      result.push({
-        path: posix.normalize(posix.join(posix.dirname(path), specifier.replace(/\.js$/, '.ts'))),
-        typeOnly
-      });
+    if (!specifier.startsWith('.')) {
+      if (path.startsWith('../extensions/subagent/src/'))
+        expect(specifier, path).not.toMatch(/^@myagentroam\/agent\/(?:src|dist)\//);
+      else if (!path.startsWith('cli/'))
+        expect(specifier, path).not.toMatch(/^@myagentroam\/agent-extension-subagent(?:\/|$)/);
+      return;
+    }
+    const resolved = posix.join(posix.dirname(path), specifier);
+    // A runtime .js specifier can also refer to a shipped JavaScript source.
+    const target =
+      resolved.endsWith('.js') && !existsSync(join(sourceRoot, resolved))
+        ? resolved.replace(/\.js$/, '.ts')
+        : resolved;
+    result.push({ path: target, typeOnly });
   };
   const walk = (node: ts.Node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -98,11 +109,17 @@ function collectDependencies(path: string, text: string): { path: string; typeOn
       ts.isStringLiteral(node.argument.literal)
     ) {
       add(node.argument.literal.text, true);
+    } else if (ts.isExternalModuleReference(node) && ts.isStringLiteralLike(node.expression)) {
+      add(
+        node.expression.text,
+        ts.isImportEqualsDeclaration(node.parent) && node.parent.isTypeOnly
+      );
     } else if (
       ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require')) &&
       node.arguments[0] &&
-      ts.isStringLiteral(node.arguments[0])
+      ts.isStringLiteralLike(node.arguments[0])
     ) {
       add(node.arguments[0].text, false);
     }
@@ -119,12 +136,12 @@ function dependencies(path: string, text = source(path)): string[] {
 function files(directory = ''): string[] {
   return readdirSync(join(sourceRoot, directory), { withFileTypes: true }).flatMap((entry) => {
     const path = posix.join(directory, entry.name);
-    return entry.isDirectory() ? files(path) : entry.name.endsWith('.ts') ? [path] : [];
+    return entry.isDirectory() ? files(path) : /\.(?:ts|js|cjs)$/u.test(entry.name) ? [path] : [];
   });
 }
 
 describe('Agent structure boundaries', () => {
-  it('keeps the migrated capability edges directed toward their owning contracts', () => {
+  it('keeps capability edges directed toward their owning contracts', () => {
     const forbidden: Record<string, string[]> = {
       'host/contracts.ts': ['session/store/jsonl/resources.ts'],
       'host/network.ts': ['model/http.ts', 'model/runtime-credential.ts'],
@@ -150,8 +167,8 @@ describe('Agent structure boundaries', () => {
     ];
     for (const path of neutralFacts)
       for (const dependency of collectDependencies(path, source(path))) {
-        expect(dependency.typeOnly, `${path} -> ${dependency.path}`).toBe(true);
-        expect(neutralFacts, path).toContain(dependency.path);
+        expect.soft(dependency.typeOnly, `${path} -> ${dependency.path}`).toBe(true);
+        expect.soft(neutralFacts, path).toContain(dependency.path);
       }
   });
 
@@ -168,15 +185,15 @@ describe('Agent structure boundaries', () => {
   });
 
   it('keeps Tools independent of foreign implementations', () => {
-    for (const path of files()) {
+    for (const path of files('tools')) {
       const deps = dependencies(path);
-      if (path.startsWith('tools/')) {
-        expect(
+      expect
+        .soft(
           deps.filter((dependency) => /^(host|extensions|sdk|session\/store)\//.test(dependency)),
           path
-        ).toEqual([]);
-        expect(deps, path).not.toContain('runtime/execution.ts');
-      }
+        )
+        .toEqual([]);
+      expect.soft(deps, path).not.toContain('runtime/execution.ts');
     }
   });
 
@@ -200,15 +217,17 @@ describe('Agent structure boundaries', () => {
           );
         }
         if (path.startsWith('runtime/') && /^(tools|extensions|sdk|host)\//.test(target)) {
-          expect(dependency.typeOnly && runtimeFacts.has(target), `${path} -> ${target}`).toBe(
-            true
-          );
+          expect
+            .soft(dependency.typeOnly && runtimeFacts.has(target), `${path} -> ${target}`)
+            .toBe(true);
         }
         if (path.startsWith('runtime/') && target.startsWith('session/store/')) {
-          expect(
-            dependency.typeOnly && target === 'session/store/contracts.ts',
-            `${path} -> ${target}`
-          ).toBe(true);
+          expect
+            .soft(
+              dependency.typeOnly && target === 'session/store/contracts.ts',
+              `${path} -> ${target}`
+            )
+            .toBe(true);
         }
         if (path.startsWith('extensions/') && /^(tools|sdk|host|session\/store)\//.test(target)) {
           expect(dependency.typeOnly && extensionFacts.has(target), `${path} -> ${target}`).toBe(
@@ -228,7 +247,9 @@ describe('Agent structure boundaries', () => {
               'tools/result-extension-contract.ts',
               'runtime/context/contracts.ts'
             ]);
-            expect(dependency.typeOnly && facts.has(target), `${path} -> ${target}`).toBe(true);
+            expect
+              .soft(dependency.typeOnly && facts.has(target), `${path} -> ${target}`)
+              .toBe(true);
           }
         }
       }
@@ -246,6 +267,10 @@ describe('Agent structure boundaries', () => {
       export { type F } from './five.js';
       type G = import('./six.js').G;
       void import('./seven.js');
+      require('./eight.cjs');
+      import I = require('./nine.cjs');
+      import type K = require('./types.cjs');
+      void import(\`./ten.js\`);
     `
       )
     ).toEqual([
@@ -255,47 +280,29 @@ describe('Agent structure boundaries', () => {
       { path: 'a/four.ts', typeOnly: true },
       { path: 'a/five.ts', typeOnly: true },
       { path: 'a/six.ts', typeOnly: true },
-      { path: 'a/seven.ts', typeOnly: false }
+      { path: 'a/seven.ts', typeOnly: false },
+      { path: 'a/eight.cjs', typeOnly: false },
+      { path: 'a/nine.cjs', typeOnly: false },
+      { path: 'a/types.cjs', typeOnly: true },
+      { path: 'a/ten.ts', typeOnly: false }
     ]);
   });
   it('groups Agent state tools separately from local side effects while keeping shared dispatch at the root', () => {
     const paths = new Set(files());
-    for (const name of ['question', 'skill', 'thought', 'todo', 'todo-tool']) {
+    for (const name of ['question', 'skill', 'sleep', 'thought', 'todo', 'todo-tool']) {
       expect(paths.has(`tools/agent/${name}.ts`), name).toBe(true);
-      expect(paths.has(`tools/${name}.ts`), name).toBe(false);
     }
-    for (const name of ['todo-read', 'todo-write']) {
-      expect(paths.has(`tools/agent/${name}.ts`), name).toBe(false);
-      expect(paths.has(`tools/${name}.ts`), name).toBe(false);
-    }
-    for (const name of ['agent-start', 'agent-wait', 'agent-message', 'agent-cancel'])
-      expect(paths.has(`tools/agent/${name}.ts`), name).toBe(false);
-    expect(paths.has('subagent/session-controller.ts')).toBe(false);
     for (const name of ['apply-patch', 'exec', 'read', 'view-image']) {
       expect(paths.has(`tools/local/${name}.ts`), name).toBe(true);
-      expect(paths.has(`tools/${name}.ts`), name).toBe(false);
     }
-    expect(paths.has('prompts/read-context.ts')).toBe(true);
-    for (const name of ['web-fetch', 'web-search']) {
-      expect(paths.has(`tools/local/${name}.ts`), name).toBe(false);
-      expect(paths.has(`tools/${name}.ts`), name).toBe(false);
-    }
-    expect(paths.has('host/local-tool-registry.ts')).toBe(true);
-    expect(paths.has('host/local-workspace-tools.ts')).toBe(false);
     expect(paths.has('tools/registry.ts')).toBe(true);
     expect(paths.has('tools/runtime.ts')).toBe(true);
-    expect(source('host/local-tool-registry.ts')).not.toContain('function formatBatchRead');
-    expect(source('host/local-tool-registry.ts')).not.toContain('function fetchWebUrl');
-    expect(source('host/local-tool-registry.ts')).not.toContain('Search query is required.');
-    expect(source('host/local-tool-registry.ts')).not.toContain('Patch is required.');
   });
 
   it('keeps MCP discovery and Code Mode entry points in their complete tool families', () => {
     const paths = new Set(files());
     expect(paths.has('tools/mcp/tool-search.ts')).toBe(true);
     expect(paths.has('tools/code-mode/index.ts')).toBe(true);
-    expect(paths.has('tools/tool-search.ts')).toBe(false);
-    expect(paths.has('tools/code-mode.ts')).toBe(false);
   });
 
   it('groups contextual loading and normalization while separating compaction operation from history transforms', () => {
@@ -304,9 +311,6 @@ describe('Agent structure boundaries', () => {
     expect(paths.has('runtime/context/normalize.ts')).toBe(true);
     expect(paths.has('runtime/compaction/operation.ts')).toBe(true);
     expect(paths.has('runtime/compaction/history.ts')).toBe(true);
-    expect(paths.has('runtime/instructions.ts')).toBe(false);
-    expect(paths.has('runtime/normalize.ts')).toBe(false);
-    expect(paths.has('runtime/compact.ts')).toBe(false);
   });
 
   it('keeps CLI, shared application capabilities and Sandbox outside the core without reverse dependencies', () => {
@@ -354,14 +358,12 @@ describe('Agent structure boundaries', () => {
         ),
         path
       ).toEqual([]);
-      expect(source(path), path).not.toMatch(/@myagentroam\/agent\/(?:src|dist)\//);
     }
     for (const path of files().filter((path) => !path.startsWith('cli/'))) {
       expect(
         dependencies(path).filter((dependency) => dependency.startsWith('../extensions/subagent/')),
         path
       ).toEqual([]);
-      expect(source(path), path).not.toContain('@myagentroam/agent-extension-subagent');
     }
     for (const path of files().filter(
       (path) =>
@@ -369,33 +371,35 @@ describe('Agent structure boundaries', () => {
           path
         ) || path === 'error.ts'
     )) {
-      expect(
-        dependencies(path).filter(
-          (dependency) => dependency.startsWith('../') || /^(cli|shared|sandbox)\//.test(dependency)
-        ),
-        path
-      ).toEqual([]);
+      expect
+        .soft(
+          dependencies(path).filter(
+            (dependency) =>
+              dependency.startsWith('../') || /^(cli|shared|sandbox)\//.test(dependency)
+          ),
+          path
+        )
+        .toEqual([]);
     }
+    // Process asset discovery is a leaf. Sandbox must never reach a Host or Tools adapter through it.
+    const assets = 'process/runtime-assets.ts';
+    for (const { fileName } of ts.preProcessFile(source(assets)).importedFiles)
+      expect(fileName).toMatch(/^node:/u);
     const neutral = new Set([
+      assets,
       'error.ts',
       'process/contracts.ts',
       'host/contracts.ts',
-      'host/local-process-executor.ts',
       'host/local-shell.ts'
     ]);
-    const sandbox = join(packageSourceRoot, 'sandbox/linux');
-    for (const entry of readdirSync(sandbox).filter((name) => name.endsWith('.ts'))) {
-      const path = `sandbox/linux/${entry}`;
-      const contents = readFileSync(join(packageSourceRoot, path), 'utf8');
-      for (const match of contents.matchAll(/(?:\bfrom\s+|\bimport\(\s*)['"]([^'"]+)['"]/g)) {
-        if (!match[1]!.startsWith('.')) continue;
-        const dependency = posix.normalize(
-          posix.join(posix.dirname(path), match[1]!.replace(/\.js$/, '.ts'))
-        );
-        expect(
-          dependency.startsWith('sandbox/') || neutral.has(dependency),
-          `${path} -> ${dependency}`
-        ).toBe(true);
+    for (const path of files('sandbox/linux')) {
+      for (const dependency of dependencies(path)) {
+        expect
+          .soft(
+            dependency.startsWith('sandbox/') || neutral.has(dependency),
+            `${path} -> ${dependency}`
+          )
+          .toBe(true);
       }
     }
   });

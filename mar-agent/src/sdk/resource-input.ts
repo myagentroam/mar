@@ -1,6 +1,7 @@
 import { historyMarkup } from '../session/context-gc-markup.js';
 import { mapMediaBytes, type ModelMedia } from '../model/media.js';
-import { planMedia, emptyCost, accumulate, type Cost } from '../session/media-window.js';
+import type { InlineMediaCost as Cost } from '../session/inline-media-contract.js';
+import { planMedia, emptyCost, accumulate } from '../session/media-window.js';
 import {
   mediaCost,
   mediaLimits,

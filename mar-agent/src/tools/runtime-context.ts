@@ -10,7 +10,7 @@ import type {
 } from './contracts.js';
 
 export interface ToolHost extends ResourcePublisher {
-  readonly media?: import('../host/media.js').HostMediaPort;
+  readonly media?: import('./media-contract.js').HostMediaPort;
   executeTool(call: ToolCall, context: ToolExecutionContext): Promise<ToolExecutionResult>;
   requestUserInput?(
     input: { requestId: string; questions: unknown[] },

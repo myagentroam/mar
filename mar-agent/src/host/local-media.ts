@@ -6,7 +6,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { AgentError } from '../error.js';
 import type { WorkspacePathResolver } from '../tools/shared/path-resolver.js';
 import type { LocalProcessExecutor } from '../process/contracts.js';
-import type { HostMediaPort, HostMediaSource, FrameSelection } from './media.js';
+import type { HostMediaPort, HostMediaSource, FrameSelection } from '../tools/media-contract.js';
 import { spectrogram, spectrumPixels } from './spectrogram.js';
 import { sampleRate as spectrumRate } from './spectrum-analysis.js';
 import type { MediaBytes, MediaFrame } from '../model/media.js';

@@ -1,6 +1,3 @@
-/** Leave bounded room for Host-generated frontmatter on a full 64 KiB source file. */
-export const HOST_CATALOG_SKILL_MAX_BYTES = 65 * 1024;
-
 /** Execution-only, revisioned file guidance. The Host owns layout and discovery text. */
 export interface HostSkillCatalog {
   readonly source: string;
