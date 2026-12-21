@@ -1,3 +1,5 @@
+import { closeTabKeys } from './console-shortcut-keys.js';
+
 export type ConsoleShortcutResult = 'HANDLED' | 'IGNORED';
 export type ConsoleShortcutScope =
   'global' | 'workspace' | 'pane' | 'file-preview' | 'terminal' | 'overlay';
@@ -30,17 +32,9 @@ export interface ConsoleShortcutRegion {
   readonly blocksOtherScopes: boolean;
 }
 
-export function invokeConsoleShortcut(
-  binding: ConsoleShortcutBinding,
-  event: KeyboardEvent
-): ConsoleShortcutResult {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return 'IGNORED';
-  if (binding.owner !== undefined) {
-    const target = event.target as Node | null;
-    if (typeof target?.nodeType !== 'number' || binding.owner()?.contains(target) !== true)
-      return 'IGNORED';
-  }
-  const matches = binding.keys.some(
+function matchesShortcut(keys: readonly ConsoleShortcutKey[], event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
+  return keys.some(
     (key) =>
       (event.key?.toLowerCase() === key.key.toLowerCase() ||
         (key.code !== undefined && event.code === key.code)) &&
@@ -49,7 +43,20 @@ export function invokeConsoleShortcut(
       (event.metaKey === true) === (key.meta === true) &&
       (event.shiftKey === true) === (key.shift === true)
   );
-  return matches && binding.when(event) ? binding.execute(event) : 'IGNORED';
+}
+
+export function invokeConsoleShortcut(
+  binding: ConsoleShortcutBinding,
+  event: KeyboardEvent
+): ConsoleShortcutResult {
+  if (binding.owner !== undefined) {
+    const target = event.target as Node | null;
+    if (typeof target?.nodeType !== 'number' || binding.owner()?.contains(target) !== true)
+      return 'IGNORED';
+  }
+  return matchesShortcut(binding.keys, event) && binding.when(event)
+    ? binding.execute(event)
+    : 'IGNORED';
 }
 
 export interface ConsoleKeyboardShortcutService {
@@ -150,6 +157,9 @@ export function createConsoleKeyboardShortcutService(): ConsoleKeyboardShortcutS
       event.stopPropagation();
       return;
     }
+    // Only cancel browser close after all surface commands have declined Ctrl+W.
+    // Keep propagation intact for local handlers such as terminal input.
+    if (event.ctrlKey && matchesShortcut(closeTabKeys, event)) event.preventDefault();
   }
 
   return { register, registerRegion, isWithin, invoke, handle };

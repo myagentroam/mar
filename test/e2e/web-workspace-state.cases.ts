@@ -4759,6 +4759,8 @@ test('Workspace Tabs support Alt switching and Alt+W closure while bulk close pr
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByText('快捷键', { exact: true }).last().click();
+  expect(await dispatchCtrlClose(false)).toBe(true);
+  expect(await dispatchCtrlClose(true)).toBe(false);
   await expect(page.getByText('工作区：切换到前一个或后一个标签（首尾循环）')).toBeVisible();
   await expect(page.getByText('工作区：切换到下一个或前一个标签（首尾循环）')).toBeVisible();
   await expect(page.getByText('工作区：按序号切换标签（0 表示第十个）')).toBeVisible();

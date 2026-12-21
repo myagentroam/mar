@@ -849,6 +849,10 @@ describe('Console keyboard shortcut service', () => {
     expect(accepted.preventDefault).toHaveBeenCalledOnce();
     for (const ignored of [
       event({ altKey: true }),
+      event({ ctrlKey: false, altKey: true }),
+      event({ shiftKey: true }),
+      event({ metaKey: true }),
+      event({ defaultPrevented: true }),
       event({ isComposing: true }),
       event({ keyCode: 229 })
     ]) {
@@ -856,7 +860,10 @@ describe('Console keyboard shortcut service', () => {
       expect(ignored.preventDefault).not.toHaveBeenCalled();
     }
     active = false;
-    service.handle(event());
+    const unclaimed = event();
+    service.handle(unclaimed);
+    expect(unclaimed.preventDefault).toHaveBeenCalledOnce();
+    expect(unclaimed.stopPropagation).not.toHaveBeenCalled();
     unregister();
     active = true;
     service.handle(event());
