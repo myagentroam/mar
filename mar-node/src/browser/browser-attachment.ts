@@ -448,13 +448,7 @@ export class BrowserAttachment {
             await this.dispatch(command);
           } catch (error) {
             if (command.type === 'input') await this.releaseInput();
-            this.commandFailed(
-              command.type === 'tab.open' &&
-                error instanceof Error &&
-                error.message === 'BROWSER_NAVIGATION_FAILED'
-                ? new Error('BROWSER_TAB_NAVIGATION_FAILED')
-                : error
-            );
+            this.commandFailed(error);
           }
         }
       })
@@ -472,7 +466,15 @@ export class BrowserAttachment {
       case 'viewport.resize':
         return tabs.resizeFor(this, { width: command.width, height: command.height });
       case 'tab.open':
-        return tabs.open(command.address);
+        return tabs.open(command.address, (commit) =>
+          this.trackNavigation(commit, (error) => {
+            this.commandFailed(
+              error instanceof Error && error.message === 'BROWSER_NAVIGATION_FAILED'
+                ? new Error('BROWSER_TAB_NAVIGATION_FAILED')
+                : error
+            );
+          })
+        );
       case 'tab.openHtml':
         return tabs.openHtml(command.path);
       case 'tab.select':
@@ -559,18 +561,20 @@ export class BrowserAttachment {
             // to the session: neither a later command nor detaching may wait for its server.
             const navigation =
               command.type === 'navigate' ? page.navigate(command.address) : page.reload();
-            this.pendingNavigations++;
-            void navigation
-              .catch((error: unknown) => {
-                if (revision === this.navigationRevision && tabs.activeView === page)
-                  this.commandFailed(error);
-              })
-              .finally(() => this.pendingNavigations--);
+            this.trackNavigation(navigation, (error) => {
+              if (revision === this.navigationRevision && tabs.activeView === page)
+                this.commandFailed(error);
+            });
           },
           () => !this.closed && tabs.navigationView(command.viewVersion) === page
         );
       }
     }
+  }
+
+  private trackNavigation(commit: Promise<void>, failed: (error: unknown) => void): void {
+    this.pendingNavigations++;
+    void commit.catch(failed).finally(() => this.pendingNavigations--);
   }
 
   private async clearFind(): Promise<void> {

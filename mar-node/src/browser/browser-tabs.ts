@@ -26,6 +26,7 @@ type Tab = {
   navigation: Request | undefined;
   errorUrl: string;
   revision: number;
+  restoreOnClose?: string;
 };
 
 const ERROR_PAGE = 'chrome-error://chromewebdata/';
@@ -314,8 +315,12 @@ export class BrowserTabs {
     return this.dialogs.respond(id, accept, text);
   }
 
-  async open(address?: string): Promise<void> {
-    return this.openTab(address === undefined ? undefined : (tab) => tab.view.navigate(address));
+  /** Interactive callers track the commit separately; otherwise wait for the final result. */
+  async open(address?: string, track?: (commit: Promise<void>) => void): Promise<void> {
+    return this.openTab(
+      address === undefined ? undefined : (tab) => tab.view.navigate(address),
+      track
+    );
   }
 
   async openHtml(path: string): Promise<void> {
@@ -328,22 +333,33 @@ export class BrowserTabs {
     );
   }
 
-  private async openTab(navigate?: (tab: Tab) => Promise<void>): Promise<void> {
+  private async openTab(
+    navigate?: (tab: Tab) => Promise<void>,
+    track?: (commit: Promise<void>) => void
+  ): Promise<void> {
     if (this.replacing) await this.replacing;
     if (this.tabs.size >= this.options.limit) throw new Error('BROWSER_TAB_LIMIT');
     const previous = this.activeId;
     const page = await this.context.newPage();
     if (!navigate) return;
     const opened = [...this.tabs.values()].find((tab) => tab.page === page);
-    try {
-      if (!opened) throw new Error('BROWSER_TAB_ENDED');
-      await this.navigateWithViewport(opened.view, () => navigate(opened));
-    } catch (error) {
-      const restore = this.activeId === opened?.id;
+    const rollback = async (error: unknown) => {
+      if (opened && previous) opened.restoreOnClose = previous;
       await page.close().catch(this.options.failed);
-      if (restore && page.isClosed() && previous && this.tabs.has(previous)) this.select(previous);
       throw error;
-    }
+    };
+    if (!opened) return rollback(new Error('BROWSER_TAB_ENDED'));
+    await this.navigateWithViewport(opened.view, async () => {
+      if (!track) return navigate(opened);
+      const commit = navigate(opened);
+      const revision = opened.view.navigationRevision;
+      track(
+        commit.catch((error: unknown) => {
+          if (opened.view.navigationRevision !== revision || page.isClosed()) return;
+          return rollback(error);
+        })
+      );
+    }).catch(rollback);
   }
 
   select(id: string): void {
@@ -357,7 +373,7 @@ export class BrowserTabs {
     return this.orderInput(async () => {
       const tab = this.get(id);
       const address = restorableAddress(tab.page.url());
-      await tab.page.close();
+      await tab.view.close();
       if (address && tab.page.isClosed()) {
         this.closedAddresses.push(address);
         if (this.closedAddresses.length > this.options.limit) this.closedAddresses.shift();
@@ -483,7 +499,11 @@ export class BrowserTabs {
     page.once('close', () => {
       this.tabs.delete(id);
       const wasActive = this.activeId === id;
-      if (wasActive) this.activeId = [...this.tabs.keys()].at(-1);
+      if (wasActive)
+        this.activeId =
+          tab.restoreOnClose && this.tabs.has(tab.restoreOnClose)
+            ? tab.restoreOnClose
+            : [...this.tabs.keys()].at(-1);
       if (this.tabs.size === 0 && !this.context.isClosed() && !this.replacing) {
         this.replacing = this.context
           .newPage()

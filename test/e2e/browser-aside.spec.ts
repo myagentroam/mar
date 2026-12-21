@@ -310,6 +310,7 @@ async function browserAsideJourney(
       <link rel="icon" href="/site-icon.png">
       <style>body{margin:0;background:${request.url === '/relay' ? 'rgb(200,0,0)' : request.url === '/ice' ? 'rgb(0,200,0)' : 'white'}}a{position:absolute;left:76%;top:20%;width:8%;height:10%;background:blue}</style>
       <a href="/clicked" aria-label="Click the Node page"></a>
+      <a style="left:55%" href="/pending-headers?link" aria-label="Slow link"></a>
       ${['/ice', '/relay'].includes(request.url ?? '') ? '<textarea aria-label="Context menu fixture" style="position:absolute;left:25%;top:65%;width:25%;height:8%"></textarea>' : ''}
       ${request.url === '/touch' ? `<input id="touch-field" style="position:absolute;left:24%;top:8%;width:18%;height:8%"><button id="touch-check" style="position:fixed;left:76%;top:8%;width:17%;height:8%">Check draft</button><input id="touch-slider" type="range" value="0" style="position:absolute;left:10%;top:60%;width:70%;height:8%;margin:0"><div style="height:200vh"></div>` : ''}
       <script>
@@ -905,6 +906,17 @@ async function browserAsideJourney(
     await expect(performancePanel).toBeHidden();
     const navigation = page.getByRole('group', { name: /^(Page navigation|网页导航)$/u });
     await expect(navigation.getByRole('button')).toHaveCount(3);
+    const slowLink = await canvasPoint(0.59, 0.25);
+    await page.mouse.click(slowLink.x, slowLink.y, { button: 'right' });
+    await page
+      .getByRole('menuitem', { name: /^(Open link in new tab|在新标签页中打开链接)$/u })
+      .click();
+    await expect.poll(() => requests.includes('/pending-headers?link')).toBe(true);
+    await expect(tabRow.getByRole('tab')).toHaveCount(3);
+    await longTab.click();
+    await expect(longTab).toHaveAttribute('aria-selected', 'true');
+    await tabRow.locator('.browser-web-tab-close').last().click();
+    await expect(tabRow.getByRole('tab')).toHaveCount(2);
     await address.fill(`${origin}/pending-headers`);
     await address.press('Enter');
     await expect.poll(() => requests.includes('/pending-headers')).toBe(true);

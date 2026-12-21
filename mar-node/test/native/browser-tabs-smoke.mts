@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BROWSER_CONTROL_MAX_BYTES, BROWSER_TAB_LIMIT } from '@myagentroam/protocol';
 import { NodeStream } from '@myagentroam/protocol/node-stream';
-import { chromium } from 'playwright';
+import { chromium, type Route } from 'playwright';
 import { BrowserTabs } from '../../src/browser/browser-tabs.js';
 
 const requests: string[] = [];
@@ -119,6 +119,48 @@ try {
     await assert.rejects(tabs.open('ftp://localhost'), /BROWSER_INVALID_ADDRESS/);
     assert.equal(tabs.snapshot().activeId, activeId);
     assert.equal(tabs.snapshot().tabs.length, 1);
+
+    // A failed link only rolls back its own tab, and only restores focus if it still owns it.
+    const linkContext = await browser.newContext();
+    linkContext.setDefaultNavigationTimeout(5_000);
+    await linkContext.newPage();
+    await linkContext.newPage();
+    const links = new BrowserTabs(linkContext, { limit: 3, failed: (error) => errors.push(error) });
+    const [source, other] = links.snapshot().tabs;
+    assert(source && other);
+    for (const action of ['stay', 'switch', 'replace', 'close']) {
+      links.select(source.id);
+      const url = `${base}/stall?${action}`;
+      const held = Promise.withResolvers<Route>();
+      await linkContext.route(url, (route) => held.resolve(route), { times: 1 });
+      let commit: Promise<void> | undefined;
+      await links.open(url, (result) => {
+        commit = result;
+      });
+      assert(commit);
+      const route = await held.promise;
+      const opened = links.snapshot().activeId;
+      assert(opened && opened !== source.id && opened !== other.id);
+      if (action === 'replace') {
+        await links.activeView!.navigate(`${base}/replacement`);
+        await commit;
+        assert.equal(links.snapshot().activeId, opened);
+        assert.equal(links.snapshot().tabs.at(-1)?.url, `${base}/replacement`);
+        await links.close(opened);
+      } else if (action === 'close') {
+        await links.close(opened);
+        await commit;
+        assert.equal(links.snapshot().activeId, other.id);
+      } else {
+        if (action === 'switch') links.select(other.id);
+        const rejected = assert.rejects(commit, /BROWSER_NAVIGATION_FAILED/);
+        await route.abort();
+        await rejected;
+        assert.equal(links.snapshot().activeId, action === 'switch' ? other.id : source.id);
+      }
+      assert.equal(links.snapshot().tabs.length, 2);
+    }
+    await linkContext.close();
 
     const viewer = {};
     await tabs.attach(viewer);

@@ -40,6 +40,7 @@ const CAPTURE_SETTLE_MS = 250;
 export class BrowserPageView {
   private pendingViewport: Promise<void> = Promise.resolve();
   private navigationSession: Promise<CDPSession> | undefined;
+  private loadRevision = 0;
   readonly contextMenu: BrowserContextMenu;
   readonly find: BrowserPageFind;
   private readonly layoutZoom = new BrowserPageZoom();
@@ -83,6 +84,16 @@ export class BrowserPageView {
 
   async stopLoading(): Promise<void> {
     await (await this.navigation()).send('Page.stopLoading');
+  }
+
+  get navigationRevision(): number {
+    return this.loadRevision;
+  }
+
+  close(): Promise<void> {
+    // The interrupted goto can reject before Playwright emits the close event.
+    this.loadRevision++;
+    return this.page.close();
   }
 
   get zoomPercent(): number {
@@ -130,6 +141,8 @@ export class BrowserPageView {
   }
 
   private async load(navigate: () => Promise<unknown>): Promise<void> {
+    // A new load takes ownership before Chromium reports its first request.
+    this.loadRevision++;
     try {
       await navigate();
     } catch (cause) {
