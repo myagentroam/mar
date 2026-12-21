@@ -315,7 +315,7 @@ async function saveCopy(): Promise<void> {
             <template #action>
               <button
                 v-tooltip="canAdd ? t('notes.add') : t('notes.limit')"
-                class="mar-icon-action mar-tab-action"
+                class="mar-icon-action mar-tab-action mar-workbench-tab-add"
                 type="button"
                 :aria-label="t('notes.add')"
                 :disabled="!canAdd || saving"
@@ -452,9 +452,6 @@ async function saveCopy(): Promise<void> {
 .notes-toolbar :deep(.mar-tab-strip) {
   padding: 0 4px 0 0;
   gap: 3px;
-}
-.notes-toolbar :deep(.mar-tab-strip-action) {
-  padding-block-start: 0;
 }
 .notes-toolbar :deep(.mar-tab-strip-item) {
   position: relative;

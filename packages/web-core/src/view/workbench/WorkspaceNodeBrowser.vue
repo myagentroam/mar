@@ -1239,15 +1239,16 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
           />
         </template>
         <template #action>
-          <MarButton
-            text
-            circle
-            icon="plus"
+          <button
+            class="mar-icon-action mar-tab-action mar-workbench-tab-add"
+            type="button"
             :aria-label="t('browser.tab')"
             v-tooltip="t('browser.tab')"
             :disabled="!hasCommands || tabs.length >= BROWSER_TAB_LIMIT"
             @click="browser.send({ type: 'tab.open' })"
-          />
+          >
+            <MarIcon name="plus" aria-hidden="true" />
+          </button>
         </template>
       </MarTabs>
     </div>

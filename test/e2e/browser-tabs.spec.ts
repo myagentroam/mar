@@ -51,6 +51,10 @@ test('Browser page tabs use the shared selection fill without highlighting the t
         firstClose.boundingBox()
       ]);
       expect(tabBox!.x + tabBox!.width - closeBox!.x - closeBox!.width).toBeGreaterThanOrEqual(2);
+      const add = (await page.getByRole('button', { name: 'New tab', exact: true }).boundingBox())!;
+      expect(add.y).toBeCloseTo(tabBox!.y, 1);
+      expect(add.height).toBe(tabBox!.height - 2);
+      expect(add.width).toBe(add.height);
       const cornerFills = await activeSurface.evaluate((element) =>
         ['::before', '::after'].map((corner) => getComputedStyle(element, corner).backgroundImage)
       );

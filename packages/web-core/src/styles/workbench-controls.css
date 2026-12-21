@@ -70,3 +70,20 @@
   padding: 0;
   border-radius: var(--mar-ui-radius-control);
 }
+
+.mar-tab--with-action > .mar-tab-strip-action:has(.mar-workbench-tab-add) {
+  align-items: flex-end;
+  padding: 0 2px 2px;
+}
+button.mar-workbench-tab-add {
+  position: relative;
+  width: calc(var(--mar-tab-strip-item-height, 28px) - 2px);
+  aspect-ratio: 1;
+  height: auto;
+}
+/* Keep the toolbar hit target without enlarging the tab action's hover surface. */
+button.mar-workbench-tab-add::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+}

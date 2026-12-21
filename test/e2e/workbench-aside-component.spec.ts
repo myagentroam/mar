@@ -459,6 +459,15 @@ for (const width of [1280, 390]) {
         const before = await tabs.evaluate((el) => el.scrollLeft);
         if (width >= 768) {
           await expect(controls.first()).toBeVisible();
+          // The add button's expanded hit area must not cover the scroll control.
+          expect(
+            await controls.last().evaluate((button) => {
+              const box = button.getBoundingClientRect();
+              return button.contains(
+                document.elementFromPoint(box.right - 1, box.y + box.height / 2)
+              );
+            })
+          ).toBe(true);
           await expect(controls.first()).toHaveAccessibleName(
             theme === 'custom' ? '向左浏览标签' : 'Browse previous tabs'
           );

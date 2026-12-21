@@ -26,6 +26,11 @@ async function expectNotesLayout(surface: Locator) {
   const tab = surface.getByRole('tab', { selected: true });
   const text = surface.getByRole('textbox', { name: 'Note text' });
   const [tabBounds, textBounds] = await Promise.all([tab.boundingBox(), text.boundingBox()]);
+  const item = (await tab.locator('..').boundingBox())!;
+  const add = (await surface.getByRole('button', { name: 'New note' }).boundingBox())!;
+  expect(add.y).toBeCloseTo(item.y, 1);
+  expect(add.height).toBe(item.height - 2);
+  expect(add.width).toBe(add.height);
   const gap = textBounds!.y - (tabBounds!.y + tabBounds!.height);
   expect(gap).toBeGreaterThanOrEqual(7);
   expect(gap).toBeLessThanOrEqual(9);
