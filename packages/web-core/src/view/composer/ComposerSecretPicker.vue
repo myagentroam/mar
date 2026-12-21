@@ -2,9 +2,8 @@
 import '@myagentroam/mar-ui/surface-chrome.css';
 import './composer-candidate-picker.css';
 import { computed, watch, ref, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { composerSendKeys, composerStopKeys } from '../../service/console-shortcut-keys.js';
 import { translate as t } from '../../service/locale-preference-service.js';
@@ -188,10 +187,10 @@ onBeforeUnmount(() => {
             >{{ remaining(option.expiresAt) }}</span
           >
         </button>
-        <MarButton
+        <button
           v-if="option.temporaryId || option.shadowedTemporaryId"
-          :icon="marIcon('close')"
-          text
+          type="button"
+          class="secret-remove mar-icon-button mar-icon-action mar-icon-action--inline"
           v-tooltip="
             option.shadowedTemporaryId
               ? t('composerSecret.deleteShadowed', { name: option.name })
@@ -207,7 +206,9 @@ onBeforeUnmount(() => {
           "
           @mousedown.prevent
           @click="remove(option)"
-        />
+        >
+          <MarIcon name="close" />
+        </button>
       </div>
     </template>
   </div>
@@ -216,13 +217,28 @@ onBeforeUnmount(() => {
 .secret-row {
   display: flex;
   align-items: center;
-  gap: var(--mar-ui-menu-row-gap);
+  border-radius: var(--mar-ui-menu-row-radius);
 }
-.secret-row > [role='option'] {
+@media (hover: hover) {
+  .secret-row:hover {
+    background: var(--mar-ui-overlay-row-hover, var(--mar-fill-row-hover));
+  }
+}
+.secret-row:has(> [aria-selected='true']) {
+  background: var(--mar-fill-selection);
+}
+.secret-picker .secret-row > [role='option'] {
   flex: 1;
+  background: transparent;
 }
-.secret-row > .mar-ui-button {
+.secret-remove {
+  display: inline-grid;
+  place-items: center;
   flex: none;
+  width: 24px;
+  height: 24px;
+  margin-inline-end: var(--mar-ui-menu-inset);
+  font-size: 14px;
 }
 .secret-picker {
   container-type: inline-size;
