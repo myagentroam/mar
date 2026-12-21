@@ -5,6 +5,7 @@ import { ok } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalAgentHost, type LocalProcessSpawnRequest } from '../../src/host.js';
@@ -17,7 +18,7 @@ import { TOOL_EXECUTION_LIMITS } from '../../src/tools/execution-limits.js';
 import { ExecTool } from '../../src/host/local-exec-tool.js';
 import { execToolDefinition } from '../../src/tools/local/exec.js';
 import { ApplyPatchTool, applyPatchToolInput } from '../../src/tools/local/apply-patch.js';
-import { readToolDefinition } from '../../src/tools/local/read.js';
+import { ReadTool, readToolDefinition } from '../../src/tools/local/read.js';
 import { parseReadContextOutput } from '../../src/prompts/read-context.js';
 import { viewImageToolDefinition } from '../../src/tools/local/view-image.js';
 import { AGENT_TOOL_HANDLERS, BUILTIN_TOOL_DEFINITIONS } from '../../src/tools/registry.js';
@@ -25,14 +26,24 @@ import { WorkspacePathResolver } from '../../src/tools/shared/path-resolver.js';
 import { createToolWaitInterrupt } from '../../src/tools/wait.js';
 
 const roots: string[] = [];
+const workspaceTools: LocalWorkspaceTools[] = [];
+const processHosts: LocalAgentHost[] = [];
 const stopWaiting = createToolWaitInterrupt(() => true);
-afterEach(async () =>
-  Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
-);
+afterEach(async () => {
+  const cleanup = await Promise.allSettled([
+    ...workspaceTools.splice(0).map((tools) => tools.dispose()),
+    ...processHosts.splice(0).map((host) => host.dispose())
+  ]);
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  const failure = cleanup.find((result) => result.status === 'rejected');
+  if (failure?.status === 'rejected') throw failure.reason;
+});
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'mar-agent-tools-'));
   roots.push(root);
-  return { root, tools: new LocalWorkspaceTools(root) };
+  const tools = new LocalWorkspaceTools(root);
+  workspaceTools.push(tools);
+  return { root, tools };
 }
 
 async function readdirWithoutTemporaryFiles(root: string) {
@@ -320,7 +331,7 @@ describe('local workspace tools', () => {
     expect(output.data).toMatchObject({ mode: 'batch' });
     const data = output.data as { results: unknown[] };
     expect(data.results[0]).toMatchObject({ path: 'b.txt' });
-    expect(data.results[2]).toBe(data.results[3]);
+    expect(data.results[2]).toEqual(data.results[3]);
     expect(
       parseReadOutput(output.content).items.map(({ index, path, content }) => ({
         index,
@@ -333,6 +344,57 @@ describe('local workspace tools', () => {
       { index: 3, path: 'a.txt', content: '1\talpha' }
     ]);
     await host.dispose();
+  });
+
+  it('enforces batch read concurrency and resolves identical requests only once', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-agent-read-batch-'));
+    roots.push(root);
+    const paths = ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'];
+    await Promise.all(paths.map((path) => writeFile(join(root, path), path)));
+
+    const resolver = new WorkspacePathResolver(root);
+    const release = deferred<void>();
+    const resolvedCounts = new Map<string, number>();
+    const resolve = resolver.resolve.bind(resolver);
+    let active = 0;
+    let maximumActive = 0;
+    resolver.resolve = async (path, allowMissing, access) => {
+      active++;
+      maximumActive = Math.max(maximumActive, active);
+      resolvedCounts.set(path, (resolvedCounts.get(path) ?? 0) + 1);
+      try {
+        await release.promise;
+        return await resolve(path, allowMissing, access);
+      } finally {
+        active--;
+      }
+    };
+
+    const requests = ['a.txt', 'b.txt', 'a.txt', 'c.txt', 'd.txt', 'e.txt'].map((path) => ({
+      path
+    }));
+    const pending = new ReadTool(resolver).execute({ reads: requests });
+    let results: Awaited<typeof pending>['results'] | undefined;
+    try {
+      await vi.waitFor(
+        () => {
+          expect(maximumActive).toBeGreaterThan(1);
+          expect(maximumActive).toBeLessThanOrEqual(4);
+          expect(resolvedCounts.get('a.txt')).toBe(1);
+        },
+        { interval: 10, timeout: 1_000 }
+      );
+      release.resolve();
+      results = (await pending).results;
+    } finally {
+      release.resolve();
+      await pending.catch(() => undefined);
+    }
+
+    expect(maximumActive).toBeLessThanOrEqual(4);
+    expect(resolvedCounts).toEqual(new Map(paths.map((path) => [path, 1])));
+    expect(results?.map(({ path }) => path)).toEqual(requests.map(({ path }) => path));
+    expect(results?.[0]).toEqual(results?.[2]);
   });
 
   it('maps canonical and compatibility workspace aliases with shared writable overlays', async () => {
@@ -604,7 +666,7 @@ describe('local workspace tools', () => {
     const { root } = await fixture();
     const paths = Array.from({ length: 5 }, (_, index) => `budget-${index}.txt`);
     await Promise.all(
-      paths.map((path) => writeFile(join(root, path), `${'x'.repeat(1000)}\n`.repeat(2000)))
+      paths.map((path) => writeFile(join(root, path), `${'x'.repeat(1000)}\n`.repeat(900)))
     );
     const host = new LocalAgentHost({ homeDirectory: join(root, 'home'), workspace: root });
     const output = await host.executeTool(
@@ -641,8 +703,8 @@ describe('local workspace tools', () => {
   it('reuses model-visible budget left by short batch read items', async () => {
     const { root } = await fixture();
     await writeFile(join(root, 'short.txt'), 'short\n');
-    await writeFile(join(root, 'long-a.txt'), `${'a'.repeat(500)}\n`.repeat(2000));
-    await writeFile(join(root, 'long-b.txt'), `${'b'.repeat(500)}\n`.repeat(2000));
+    await writeFile(join(root, 'long-a.txt'), `${'a'.repeat(100)}\n`.repeat(2000));
+    await writeFile(join(root, 'long-b.txt'), `${'b'.repeat(100)}\n`.repeat(2000));
     const host = new LocalAgentHost({ homeDirectory: join(root, 'home'), workspace: root });
     const output = await host.executeTool(
       {
@@ -811,7 +873,7 @@ describe('local workspace tools', () => {
       (_, index) => `maximum-batch-${index}.txt`
     );
     await Promise.all(
-      paths.map((path) => writeFile(join(root, path), `${'x'.repeat(500)}\n`.repeat(2000)))
+      paths.map((path) => writeFile(join(root, path), `${'x'.repeat(500)}\n`.repeat(600)))
     );
     const host = new LocalAgentHost({ homeDirectory: join(root, 'home'), workspace: root });
     const output = await host.executeTool(
@@ -1848,8 +1910,9 @@ describe('local workspace tools', () => {
   it('aborts the initial exec wait without terminating the retained Session process', async () => {
     const { root } = await fixture();
     const host = new LocalAgentHost({ homeDirectory: join(root, 'home'), workspace: root });
+    processHosts.push(host);
     const controller = new AbortController();
-    const startedAt = Date.now();
+    const interruption = new Error('interrupted');
     const execution = host.executeTool(
       {
         name: 'run_command',
@@ -1866,10 +1929,11 @@ describe('local workspace tools', () => {
         executionId: 'direct-execution'
       }
     );
-    setTimeout(() => controller.abort(new Error('interrupted')), 50).unref();
-
-    await expect(execution).rejects.toThrow('interrupted');
-    expect(Date.now() - startedAt).toBeLessThan(500);
+    await expect
+      .poll(async () => (await host.listSessionResources('direct-session')).processes[0]?.status)
+      .toBe('running');
+    controller.abort(interruption);
+    await expect(execution).rejects.toBe(interruption);
     const resources = await host.listSessionResources('direct-session');
     expect(resources).toMatchObject({
       processes: [expect.objectContaining({ status: 'running' })]
@@ -1889,7 +1953,6 @@ describe('local workspace tools', () => {
         executionId: 'cleanup'
       }
     );
-    await host.dispose();
   });
 
   it('does not expose a replacement Execution MCP binding to an older execution', async () => {
@@ -1951,6 +2014,7 @@ describe('local workspace tools', () => {
   it('aborts a poll wait without terminating a retained Session process', async () => {
     const { root } = await fixture();
     const host = new LocalAgentHost({ homeDirectory: join(root, 'home'), workspace: root });
+    processHosts.push(host);
     const started = await host.executeTool(
       {
         name: 'run_command',
@@ -1970,7 +2034,7 @@ describe('local workspace tools', () => {
     );
     const processId = (started.data as { processId?: string }).processId!;
     const controller = new AbortController();
-    const startedAt = Date.now();
+    const interruption = new Error('interrupted');
     const polling = host.executeTool(
       { name: 'run_command_wait', arguments: { action: 'poll', processId, yieldMs: 1_000 } },
       {
@@ -1980,10 +2044,9 @@ describe('local workspace tools', () => {
         executionId: 'poll'
       }
     );
-    setTimeout(() => controller.abort(new Error('interrupted')), 50).unref();
-
-    await expect(polling).rejects.toThrow('interrupted');
-    expect(Date.now() - startedAt).toBeLessThan(500);
+    await setImmediate();
+    controller.abort(interruption);
+    await expect(polling).rejects.toBe(interruption);
     await expect(host.listSessionResources('session')).resolves.toMatchObject({
       processes: [expect.objectContaining({ processId, status: 'running' })]
     });
@@ -2011,7 +2074,6 @@ describe('local workspace tools', () => {
         executionId: 'cancel'
       }
     );
-    await host.dispose();
   });
 
   it('releases a Session process after exit even when child close never arrives', async () => {

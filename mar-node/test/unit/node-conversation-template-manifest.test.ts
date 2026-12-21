@@ -21,7 +21,7 @@ const runtimeLink = manifest.entries[3]!;
 const mcp = manifest.mcpServers[0]!;
 
 describe('template version manifest format', () => {
-  it('preserves the original JSON and all three known hashes without sorting', () => {
+  it('preserves publisher hashes and invalidates them when content changes', () => {
     expect(manifest.draft.connectorIds).toEqual([]);
     expect(manifest.mcpServers).toHaveLength(1);
     expect(templateManifestHash(manifestText)).toBe(
@@ -37,11 +37,15 @@ describe('template version manifest format', () => {
     expect(templateManifestHash(`${manifestText}\n\n`)).not.toBe(
       templateManifestHash(manifestText)
     );
-    expect(templateContentHash(manifest.directories, [...manifest.entries].reverse())).not.toBe(
+    const changedEntries = manifest.entries.map((entry) =>
+      entry === file ? { ...file, size: file.size + 1 } : entry
+    );
+    expect(templateContentHash(manifest.directories, changedEntries)).not.toBe(
       manifest.contentHash
     );
-    const { id, ...remainingMcpFields } = mcp;
-    expect(templateMcpConfigHash([{ ...remainingMcpFields, id }])).not.toBe(manifest.mcpConfigHash);
+    expect(templateMcpConfigHash([{ ...mcp, id: `${mcp.id}-changed` }])).not.toBe(
+      manifest.mcpConfigHash
+    );
     expect(manifest.entries.map((entry) => entry.kind)).toEqual([
       'SYMLINK',
       'FILE',

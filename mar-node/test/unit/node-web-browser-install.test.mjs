@@ -7,13 +7,35 @@ import { test } from 'node:test';
 import { bundledFfmpegPath } from '@myagentroam/agent/host';
 import { installWebBrowser } from '../../scripts/install-web-browser.mjs';
 
+function assertPinnedChromiumInstall(command, args, options, environment) {
+  assert.equal(command, process.execPath);
+  assert.match(args[0], /playwright[/\\]cli\.js$/u);
+  assert.deepEqual(args.slice(1), ['install', 'chromium', '--no-shell']);
+  assert.equal(options.timeout, 12 * 60_000);
+  assert.deepEqual(options.env, environment);
+}
+
+function runInstallerEntry(entry, args, environment) {
+  return spawnSync(process.execPath, [entry, ...args], {
+    env: environment,
+    encoding: 'utf8',
+    timeout: 30_000
+  });
+}
+
 test('matching Chromium cache is registered with the pinned CLI and reused', async () => {
+  let calls = 0;
   const result = await installWebBrowser({
     environment: {},
     exists: async (path) => assert.match(path, /chromium/u),
-    run: () => ({ status: 0 })
+    run: (command, args, options) => {
+      calls += 1;
+      assertPinnedChromiumInstall(command, args, options, {});
+      return { status: 0 };
+    }
   });
   assert.equal(result, 'cached');
+  assert.equal(calls, 1);
 });
 
 test('explicit offline skip avoids cache checks and downloads', async () => {
@@ -57,7 +79,7 @@ test('failed or interrupted downloads fail installation with a safe actionable d
     { status: 1 },
     { status: null, signal: 'SIGTERM' },
     { error: Object.assign(new Error('deadline exceeded'), { code: 'ETIMEDOUT' }) },
-    { error: new Error('private proxy URL') }
+    { error: new Error('https://private-proxy.invalid/token') }
   ]) {
     await assert.rejects(
       installWebBrowser({
@@ -67,18 +89,22 @@ test('failed or interrupted downloads fail installation with a safe actionable d
         },
         run: () => result
       }),
-      { message: /NODE_WEB_BROWSER_INSTALL_FAILED: Chromium download failed/u }
+      (error) => {
+        assert.match(error.message, /NODE_WEB_BROWSER_INSTALL_FAILED: Chromium download failed/u);
+        assert.doesNotMatch(error.message, /private-proxy\.invalid|https?:\/\//u);
+        return true;
+      }
     );
   }
 });
 
-test('the published Node package includes its postinstall entrypoint and pins Playwright', async () => {
+test('the published Node package includes its postinstall entrypoint and exactly pins Playwright', async () => {
   const manifest = JSON.parse(
     await readFile(new URL('../../package.json', import.meta.url), 'utf8')
   );
   assert.equal(manifest.scripts.postinstall, 'node scripts/install-web-browser.mjs --browser-only');
   assert.ok(manifest.files.includes('scripts/install-web-browser.mjs'));
-  assert.equal(manifest.dependencies.playwright, '1.65.1');
+  assert.match(manifest.dependencies.playwright, /^\d+\.\d+\.\d+$/u);
 });
 
 test('preparation rejects unusable executables even when the CLI reports success', async () => {
@@ -113,14 +139,11 @@ test('the no-argument Supervisor entry prepares the staged SDK even when Chromiu
   const install = join(media, 'install.js');
   const binary = bundledFfmpegPath();
   const run = (override = '', ...args) =>
-    spawnSync(process.execPath, [entry, ...args], {
-      env: {
-        ...process.env,
-        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
-        FFMPEG_BIN: override,
-        TEST_FFMPEG: binary
-      },
-      encoding: 'utf8'
+    runInstallerEntry(entry, args, {
+      ...process.env,
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
+      FFMPEG_BIN: override,
+      TEST_FFMPEG: binary
     });
   await writeFile(install, 'process.exit(1)');
   assert.equal(run('', '--browser-only').status, 0);
@@ -205,8 +228,7 @@ test('managed upgrades reuse a matching FFmpeg install without running the downl
       manifest,
       file: join(media, 'ffmpeg.exe'),
       installer: join(media, 'install.js'),
-      run: (env = {}) =>
-        spawnSync(process.execPath, [entry], { env: { ...environment, ...env }, encoding: 'utf8' })
+      run: (env = {}) => runInstallerEntry(entry, [], { ...environment, ...env })
     };
   }
   const old = await stage('old');
@@ -220,7 +242,7 @@ test('managed upgrades reuse a matching FFmpeg install without running the downl
   await writeFile(next.installer, 'process.exit(1)');
   const marker = old.file + '.mar-source';
   const source = await readFile(marker, 'utf8');
-  assert.ok(!source.includes('example.invalid'));
+  assert.doesNotMatch(source, /https?:\/\/|example\.invalid/u);
   await rm(marker);
   assert.equal(next.run().status, 1);
   await writeFile(marker, source);

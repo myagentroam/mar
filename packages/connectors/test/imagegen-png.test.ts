@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { imageGenerationNetwork } from './support/image-generation-network.js';
+import { PNG_BASE64 } from './support/png-fixture.js';
 import { SecretValue } from '@myagentroam/agent';
 import {
   executeImageGeneration,
@@ -12,10 +13,7 @@ import {
 } from '../src/imagegen/lib/image-generation.js';
 
 const MODEL_ID = 'gpt-image-2.6-flare';
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-  'base64'
-);
+const PNG = Buffer.from(PNG_BASE64, 'base64');
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
 const directories: string[] = [];
 const servers: Server[] = [];

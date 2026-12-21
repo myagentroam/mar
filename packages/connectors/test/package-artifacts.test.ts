@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +9,7 @@ import {
   connectorPackageSchema
 } from '@myagentroam/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
+import { PNG_BASE64 } from './support/png-fixture.js';
 import {
   getBuiltInConnectorPackage,
   listBuiltInConnectorManifests,
@@ -102,7 +103,7 @@ describe('built-in connector artifacts', () => {
     expect(getBuiltInConnectorPackage('imagegen', '99.0.0')).toBeUndefined();
   });
 
-  it('loads the actual bundled ImageGen entry without runtime Agent package imports', async () => {
+  it('loads and executes the bundled ImageGen entry without runtime Agent package imports', async () => {
     const packaged = getBuiltInConnectorPackage(
       'imagegen',
       listBuiltInConnectorManifests().find((m) => m.id === 'imagegen')!.version
@@ -121,24 +122,74 @@ describe('built-in connector artifacts', () => {
     const entryPath = join(directory, 'entry.mjs');
     await writeFile(entryPath, source);
     const imported = await import(pathToFileURL(entryPath).href);
+    const credentialNames: string[] = [];
+    const requestedUrls: string[] = [];
+    let authorization: string | null = null;
+    let requestBody: string | undefined;
+    const imageBytes = Buffer.from(PNG_BASE64, 'base64');
     const activated = await imported.default({
       config: { provider: 'OPENAI', authType: 'API_KEY', modelId: 'gpt-image-1' },
-      credentials: { get: async () => ({ type: 'API_KEY', value: 'test-key' }) },
+      credentials: {
+        get: async (name: string) => {
+          credentialNames.push(name);
+          return { type: 'API_KEY', value: 'test-key' };
+        }
+      },
       host: {
         image: {
-          sessionDirectory: '/tmp/session',
-          readImage: async () => ({ mimeType: 'image/png', data: Buffer.from('x') })
+          sessionDirectory: directory,
+          readImage: async () => ({ mimeType: 'image/png', data: imageBytes })
         },
         network: {
-          requestHttp: async () => new Response('{}'),
+          requestHttp: async (
+            url: string,
+            createRequest: () => Promise<{ request: RequestInit }>
+          ) => {
+            requestedUrls.push(url);
+            const prepared = await createRequest();
+            authorization = new Headers(prepared.request.headers).get('authorization');
+            requestBody = String(prepared.request.body);
+            return Response.json({ data: [{ b64_json: PNG_BASE64 }] });
+          },
           acquireCredential: async () => {
             throw new Error('unexpected');
           },
-          appendCredentialHeaders: () => new Headers()
+          appendCredentialHeaders: () => undefined
         }
       }
     });
     expect(activated.tools?.map(({ name }: { name: string }) => name)).toEqual(['openai_imagegen']);
-    expect(typeof activated.executeTool).toBe('function');
+    expect(credentialNames).toEqual([]);
+
+    const result = await activated.executeTool(
+      {
+        name: 'openai_imagegen',
+        callId: 'packaged-entry-call',
+        arguments: {
+          prompt: 'Render a packaged-entry fixture.',
+          referenced_image_paths: null,
+          num_last_images_to_include: null
+        }
+      },
+      {
+        mode: 'normal',
+        signal: new AbortController().signal,
+        sessionId: 'packaged-entry-session',
+        executionId: 'packaged-entry-execution'
+      }
+    );
+    expect(credentialNames).toEqual(['apiKey']);
+    expect(requestedUrls).toEqual(['https://api.openai.com/v1/images/generations']);
+    expect(authorization).toBe('Bearer test-key');
+    expect(JSON.parse(requestBody!)).toMatchObject({
+      model: 'gpt-image-1',
+      prompt: 'Render a packaged-entry fixture.'
+    });
+    expect(result.artifacts).toMatchObject([
+      { kind: 'image', mimeType: 'image/png', byteSize: imageBytes.byteLength }
+    ]);
+    await expect(
+      readFile(join(directory, 'generated_images', result.artifacts[0].fileName))
+    ).resolves.toEqual(imageBytes);
   });
 });

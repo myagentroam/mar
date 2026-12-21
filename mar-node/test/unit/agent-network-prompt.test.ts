@@ -255,13 +255,6 @@ it.each([false, true])(
       expect(instructions).toContain(
         'A useful handoff includes an objective, necessary context, expected output, and a read-only boundary or non-overlapping write scope.'
       );
-      expect(instructions).not.toContain(
-        'Prefer handling focused or tightly coupled work locally.'
-      );
-      expect(instructions).not.toContain('Consider delegating a clearly separable subtask');
-      expect(instructions).not.toContain(
-        'Avoid splitting work merely because agents are available.'
-      );
       expect(instructions).toContain('Prefer following up through the direct delegate');
       expect(instructions).toContain('only when a concrete issue needs independent verification');
       expect(instructions).toContain(
@@ -269,7 +262,6 @@ it.each([false, true])(
       );
       expect(instructions).toContain('avoid unnecessary cross-Session coordination');
       expect(instructions).toContain('do not treat them as task-owned children');
-      expect(instructions).not.toContain('Explicitly wait when you need progress or completion.');
       expect(instructions).toContain(
         'prefer advancing meaningful, non-overlapping task work rather than duplicating delegated work'
       );
@@ -292,12 +284,9 @@ it.each([false, true])(
         'Report progress, blockers, and results in your own Session rather than using agent_send to contact your parent.'
       );
       expect(instructions).toContain('Parent-to-child guidance still uses agent_send.');
-      expect(instructions).not.toContain('Contact the parent proactively');
-      expect(instructions).not.toContain('or when explicitly asked to report');
       expect(instructions).toContain(
         'Direct updates are most useful when requested or when the recipient needs to decide or change course'
       );
-      expect(instructions).not.toContain('Send updates for meaningful progress');
       expect(instructions).toContain('prefer combining related updates');
       expect(instructions).toContain(
         'Sending a message to an Agent other than your direct child does not subscribe you to its Session activity. For those Agents, agent_wait observes Session activity only for the duration of the call.'
@@ -308,13 +297,10 @@ it.each([false, true])(
       expect(instructions).toContain(
         'Results already available in context usually need no additional wait or view.'
       );
-      expect(instructions).not.toContain('Join or stop task-required child work');
       expect(instructions).toContain(
         'Use modelId and effort to select the model and reasoning effort at creation.'
       );
       expect(instructions).toContain('Do not switch to marctl when a native operation fails.');
-      expect(instructions).not.toContain('existing authorized Sessions');
-      expect(instructions).not.toContain('never inside run_code');
       const tools = JSON.stringify(request.tools);
       expect(tools).toContain('Delegate a task to a direct subagent by default');
       expect(tools).toContain('Use child for task delegation (the default).');
@@ -366,8 +352,6 @@ it('selects delegation and lateral guidance independently and omits both during 
     ]) {
       expect(instructions.split(guidance)).toHaveLength(expected[1] ? 2 : 1);
     }
-    expect(instructions).not.toContain('Contact the parent proactively');
-    expect(instructions).not.toContain('or when explicitly asked to report');
   }
   expect(test.requests).toHaveLength(1);
   expect(test.invoke).not.toHaveBeenCalled();

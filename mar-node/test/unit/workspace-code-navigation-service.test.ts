@@ -554,11 +554,13 @@ describe('WorkspaceCodeNavigationService', () => {
     });
     const workspace = { id: 'workspace-1', path: root } as never;
     try {
-      const first = await Promise.race([
-        service.definition(workspace, { path: '.', symbol: 'foo', includeReferences: false }),
-        new Promise<undefined>((resolvePromise) => setTimeout(() => resolvePromise(undefined), 200))
-      ]);
-      expect(first?.state).toBe('BUILDING');
+      // The candidate barrier stays closed until both queries have returned.
+      const first = await service.definition(workspace, {
+        path: '.',
+        symbol: 'foo',
+        includeReferences: false
+      });
+      expect(first.state).toBe('BUILDING');
       await expect(
         service.definition(workspace, { path: '.', symbol: 'foo', includeReferences: false })
       ).resolves.toMatchObject({ state: 'BUILDING' });
@@ -1857,12 +1859,10 @@ describe('WorkspaceCodeNavigationService', () => {
       const manifest = JSON.parse(
         await readFile(resolve(directory, 'home', 'node_test', pathHash!, 'manifest.json'), 'utf8')
       ) as { generation: string; sourceFiles: Readonly<Record<string, string>> };
-      expect(Object.keys(manifest.sourceFiles).sort()).toEqual(
-        expect.arrayContaining(['sample.ts', 'page.html'])
-      );
-      expect(Object.keys(manifest.sourceFiles)).not.toEqual(
-        expect.arrayContaining(['component.tsx', 'docs/guide.md'])
-      );
+      const indexedSourcePaths = Object.keys(manifest.sourceFiles);
+      expect(indexedSourcePaths).toEqual(expect.arrayContaining(['sample.ts', 'page.html']));
+      expect(indexedSourcePaths).not.toContain('component.tsx');
+      expect(indexedSourcePaths).not.toContain('docs/guide.md');
       await expect(
         readFile(
           resolve(

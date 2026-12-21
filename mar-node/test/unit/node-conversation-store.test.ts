@@ -318,9 +318,10 @@ describe('Node hosted conversation store', () => {
 
   it('normalizes legacy directory fields in stored manifests without importing directory state', async () => {
     const fixture = await storeFixture();
-    expect(fixture.store.userStorageKey(42)).toMatch(/^[A-Za-z0-9_-]{8,160}$/u);
-    expect(fixture.store.userStorageKey(42)).not.toContain('42');
-    expect(fixture.store.userStorageKey(42)).toBe(fixture.store.userStorageKey(42));
+    const keyForAlice = fixture.store.userStorageKey(42);
+    expect(keyForAlice).toMatch(/^[A-Za-z0-9_-]{8,160}$/u);
+    expect(fixture.store.userStorageKey(43)).not.toBe(keyForAlice);
+    expect(fixture.store.userStorageKey(42)).toBe(keyForAlice);
 
     seedVersion(fixture.database);
     const environment = await fixture.store.prepareConversationEnvironment(42, 'conversation-1');

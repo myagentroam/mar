@@ -19,11 +19,10 @@ import {
 } from '../src/imagegen/lib/image-generation.js';
 import { createImageGenerationExtensions } from './support/image-generation-extensions.js';
 import { startSocks5Proxy, type CloseableServer } from './support/image-generation-servers.js';
+import { PNG_BASE64 } from './support/png-fixture.js';
 import { skillCatalog } from './support/skill-catalog.js';
 import { activeSessionDirectory } from '../../../mar-agent/test/support/jsonl-session-path.js';
 
-const PNG_BASE64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const homes: string[] = [];
 const servers: CloseableServer[] = [];
 
@@ -145,6 +144,38 @@ describe('openai_imagegen', () => {
     await expect(failed).rejects.not.toThrow('fixture key echoed');
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(credential.invalidate).not.toHaveBeenCalled();
+  });
+
+  it('does not refresh or replay a Codex image request after the single credential refresh', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () =>
+        Response.json({ error: { code: 'unauthorized', message: 'expired' } }, { status: 401 })
+      );
+    const credential = credentialProvider();
+    const base = imageModelConfiguration(443, credential).imageGeneration;
+
+    await expect(
+      executeImageGeneration(
+        { prompt: 'Generate once.' },
+        {
+          configuration: { imageGeneration: base },
+          sessionDirectory: tmpdir(),
+          callId: 'codex-refresh-exhausted',
+          signal: new AbortController().signal,
+          readImage: vi.fn(),
+          network: imageGenerationNetwork,
+          recentImages: []
+        }
+      )
+    ).rejects.toMatchObject({ code: 'unauthorized', details: { status: 401 } });
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(credential.acquire).toHaveBeenCalledTimes(2);
+    expect(credential.acquire).toHaveBeenNthCalledWith(1, 'REQUEST');
+    expect(credential.acquire).toHaveBeenNthCalledWith(2, 'UNAUTHORIZED');
+    expect(credential.invalidate).toHaveBeenCalledTimes(1);
+    expect(credential.invalidate).toHaveBeenCalledWith(1);
   });
 
   it.each([

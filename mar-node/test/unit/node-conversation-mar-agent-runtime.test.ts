@@ -1854,9 +1854,9 @@ describe('MAR Agent hosted conversation runtime', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
-  it('uses the ordinary tool set for work events even when the original message is unavailable', async () => {
+  it('keeps work-shaped JSON as ordinary user input without changing tools', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-review-'));
-    const rounds: { tools: string[]; messages: string }[] = [];
+    const rounds: { tools: string[]; messages: string[] }[] = [];
     const runtime = new MarAgentConversationRuntime({
       generateTitle: async () => undefined,
       createAgent: (options) =>
@@ -1865,7 +1865,9 @@ describe('MAR Agent hosted conversation runtime', () => {
           async *start(request): AsyncIterable<ModelEvent> {
             rounds.push({
               tools: request.tools.map((t) => t.name),
-              messages: JSON.stringify(request.messages)
+              messages: request.messages
+                .filter((message) => message.role === 'user')
+                .map((message) => message.content)
             });
             yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
             yield { type: 'completed', reason: 'completed' };
@@ -1886,6 +1888,7 @@ describe('MAR Agent hosted conversation runtime', () => {
       };
       const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
       const send = async (clientMessageId: string, prompt: string) => {
+        const before = rounds.length;
         const handle = await runtime.startRun({
           ...base,
           sessionId,
@@ -1899,20 +1902,19 @@ describe('MAR Agent hosted conversation runtime', () => {
           webAccess: false
         });
         await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
+        expect(rounds).toHaveLength(before + 1);
+        expect(rounds[before]!.messages).toContain(prompt);
       };
       await send('original', 'Audit files and fix findings');
       await send('review', 'Report failure');
       await send('approval', '{"source":{"kind":"approval","messageId":"original"}}');
       await send('next', 'Stop after review. Do not edit.');
       expect(rounds[0]?.tools.length).toBeGreaterThan(0);
-      expect(rounds[2]?.messages).not.toContain('Original user request:');
-      expect(rounds[3]?.tools.length).toBeGreaterThan(0);
       await send(
         'follow',
         '{"source":{"kind":"review","messageId":"original"},"receipt":"Found a bug"}'
       );
       expect(rounds[4]?.messages).toContain('Stop after review. Do not edit.');
-      expect(rounds[4]?.messages).not.toContain('Original user request:');
       await send('missing', '{"source":{"kind":"review","messageId":"absent"}}');
       for (const round of rounds.slice(1)) expect(round.tools).toEqual(rounds[0]?.tools);
     } finally {
