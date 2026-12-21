@@ -845,6 +845,7 @@ defineExpose({
             <MarDropdownMenu :aria-label="translate('filePreviewDialog.moreActions')">
               <template v-if="paths.length > 1">
                 <MarDropdownItem
+                  icon="chevron-left"
                   :disabled="loading"
                   @click="
                     focus();
@@ -853,6 +854,7 @@ defineExpose({
                   >{{ translate('generated.gitDiffViewer.previousFile') }}</MarDropdownItem
                 >
                 <MarDropdownItem
+                  icon="chevron-right"
                   :disabled="loading"
                   @click="
                     focus();
@@ -863,6 +865,7 @@ defineExpose({
               </template>
               <template v-if="changeCount > 1">
                 <MarDropdownItem
+                  icon="chevron-up"
                   @click="
                     focus();
                     moveDiff(-1);
@@ -870,6 +873,7 @@ defineExpose({
                   >{{ translate('generated.gitDiffViewer.previousChange') }}</MarDropdownItem
                 >
                 <MarDropdownItem
+                  icon="chevron-down"
                   @click="
                     focus();
                     moveDiff(1);

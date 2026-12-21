@@ -7,7 +7,6 @@ import {
   MarDropdownMenu,
   type MarDropdownInstance
 } from '@myagentroam/mar-ui/dropdown';
-import type { MarIconName } from '@myagentroam/mar-ui/icons';
 import type { BrowserContextOptions } from '@myagentroam/protocol';
 import { translate as t } from '../../service/locale-preference-service.js';
 
@@ -20,9 +19,7 @@ const props = defineProps<{
   canGoForward: boolean;
   canOpenTab: boolean;
   keyboard: boolean;
-  showIcons?: boolean;
 }>();
-const itemIcon = (icon: MarIconName) => (props.showIcons ? { icon } : {});
 const emit = defineEmits<{
   command: [command: Command];
   close: [];
@@ -51,14 +48,16 @@ onMounted(() => menu.value?.handleOpen());
     <template #dropdown>
       <MarDropdownMenu :aria-label="t('browser.contextMenu')">
         <template v-if="options.link">
-          <MarDropdownItem command="openLink" :disabled="!canOpenTab">{{
+          <MarDropdownItem command="openLink" icon="external-link" :disabled="!canOpenTab">{{
             t('browser.contextOpenLink')
           }}</MarDropdownItem>
-          <MarDropdownItem command="copyLink">{{ t('browser.contextCopyLink') }}</MarDropdownItem>
+          <MarDropdownItem command="copyLink" icon="link">{{
+            t('browser.contextCopyLink')
+          }}</MarDropdownItem>
         </template>
         <MarDropdownItem
           command="copy"
-          v-bind="itemIcon('copy')"
+          icon="copy"
           :disabled="!options.copy"
           :divided="!!options.link"
         >
@@ -67,28 +66,19 @@ onMounted(() => menu.value?.handleOpen());
         </MarDropdownItem>
         <MarDropdownItem
           command="paste"
-          v-bind="itemIcon('paste')"
+          icon="paste"
           :disabled="!options.paste || !clipboard?.readText"
         >
           <span>{{ t('browser.contextPaste') }}</span>
           <kbd aria-hidden="true">{{ modifier }}V</kbd>
         </MarDropdownItem>
-        <MarDropdownItem
-          command="back"
-          v-bind="itemIcon('chevron-left')"
-          divided
-          :disabled="!canGoBack"
-          >{{ t('browser.back') }}</MarDropdownItem
-        >
-        <MarDropdownItem
-          command="forward"
-          v-bind="itemIcon('chevron-right')"
-          :disabled="!canGoForward"
-          >{{ t('browser.forward') }}</MarDropdownItem
-        >
-        <MarDropdownItem command="reload" v-bind="itemIcon('refresh')">{{
-          t('browser.reload')
+        <MarDropdownItem command="back" icon="chevron-left" divided :disabled="!canGoBack">{{
+          t('browser.back')
         }}</MarDropdownItem>
+        <MarDropdownItem command="forward" icon="chevron-right" :disabled="!canGoForward">{{
+          t('browser.forward')
+        }}</MarDropdownItem>
+        <MarDropdownItem command="reload" icon="refresh">{{ t('browser.reload') }}</MarDropdownItem>
       </MarDropdownMenu>
     </template>
   </MarDropdown>

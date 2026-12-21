@@ -798,8 +798,9 @@ for (const width of [1280, 390]) {
       );
       await page.route('**/api/workspaces/workspace/changes/diff?*', (route) => {
         const path = new URL(route.request().url()).searchParams.get('path');
+        const extra = path === paths[0] ? '\n@@ -8 +8 @@\n-old\n+new' : '';
         return route.fulfill({
-          json: { diff: { binary: false, text: `@@ -1 +1 @@\n-before\n+${path}` } }
+          json: { diff: { binary: false, text: `@@ -1 +1 @@\n-before\n+${path}${extra}` } }
         });
       });
       await page.goto(`${fixture.url}file-tabs.html?diff-navigation=1`);
@@ -849,7 +850,19 @@ for (const width of [1280, 390]) {
         await page.keyboard.press(key);
         await expect(frame.locator('.unified-history-diff')).toContainText(path);
       }
-      if (width >= 768) await frame.getByRole('button', { name: 'More file actions' }).click();
+      if (width >= 768) {
+        await frame.getByRole('button', { name: 'More file actions' }).click();
+        for (const [name, icon] of [
+          ['Previous file', 'chevron-left'],
+          ['Next file', 'chevron-right'],
+          ['Previous change', 'chevron-up'],
+          ['Next change', 'chevron-down'],
+          ['Download diff', 'download']
+        ] as const) {
+          const item = frame.getByRole('menuitem', { name, exact: true });
+          await expect(item.locator(`[data-mar-icon="${icon}"]`)).toBeVisible();
+        }
+      }
       await frame
         .getByRole(width >= 768 ? 'menuitem' : 'button', { name: 'Next file', exact: true })
         .click();

@@ -257,7 +257,6 @@ void reload();
     <BrowserContextMenu
       v-if="menu"
       :key="menu.contextId"
-      show-icons
       :options="{ copy: !!menu.text, paste: menu.paste }"
       :anchor="menu.anchor"
       :keyboard="menu.keyboard"

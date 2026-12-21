@@ -1138,6 +1138,18 @@ test('Browser opens the context menu for text, fields, and links and preserves a
 
     await clickAt(110, 207);
     await expect(menu.getByRole('menuitem', { name: 'Open link in new tab' })).toBeEnabled();
+    for (const [name, icon] of [
+      ['Open link in new tab', 'external-link'],
+      ['Copy link address', 'link'],
+      ['Copy', 'copy'],
+      ['Paste', 'paste'],
+      ['Back', 'chevron-left'],
+      ['Forward', 'chevron-right'],
+      ['Reload', 'refresh']
+    ] as const) {
+      const item = menu.getByRole('menuitem', { name, exact: true });
+      await expect(item.locator(`[data-mar-icon="${icon}"]`)).toBeVisible();
+    }
     await menu.getByRole('menuitem', { name: 'Copy link address' }).click();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
