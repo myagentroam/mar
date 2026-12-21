@@ -205,6 +205,7 @@ export async function runSupervisor(
       continue;
     }
     const next = await installNodeVersion(
+      entrypoint,
       dataDirectory,
       requestPath,
       childResult.handoff,

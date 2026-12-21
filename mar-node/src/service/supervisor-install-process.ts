@@ -8,7 +8,8 @@ export async function runInstallProcess(
   inherit: boolean,
   deadlineAt: number,
   stopSignal: AbortSignal,
-  recordPid: (pid: number) => Promise<void>
+  recordPid: (pid: number) => Promise<void>,
+  env: NodeJS.ProcessEnv
 ): Promise<{
   readonly code: number | null;
   readonly signalled: boolean;
@@ -24,7 +25,7 @@ export async function runInstallProcess(
     const child = spawn(command, args, {
       windowsHide: true,
       stdio: inherit ? 'inherit' : 'ignore',
-      env: process.env,
+      env,
       detached: process.platform !== 'win32'
     });
     const recorded = child.pid === undefined ? Promise.resolve() : recordPid(child.pid);

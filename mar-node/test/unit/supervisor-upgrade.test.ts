@@ -191,6 +191,9 @@ describe('Supervisor upgrade recovery', () => {
         });
       await superviseNode('/test/config.json', '/old/main.js');
       expect(mocks.spawn).toHaveBeenCalledTimes(3);
+      expect(mocks.spawn.mock.calls[2]?.[2].env.MAR_NODE_PREVIOUS_ENTRYPOINT).toBe('/old/main.js');
+      expect(mocks.spawn.mock.calls[0]?.[2].env).toBe(process.env);
+      expect(mocks.spawn.mock.calls[1]?.[2].env).toBe(process.env);
       expect(mocks.child.mock.calls[1]?.[0]).toEqual(
         expect.stringMatching(
           /^\/test\/node-versions\/1\.2\.3\/local-[0-9a-f-]+\/node_modules\/@myagentroam\/node\/dist\/main.js$/u

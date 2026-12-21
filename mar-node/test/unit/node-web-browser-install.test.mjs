@@ -1,10 +1,10 @@
-import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, rm, writeFile, readFile, symlink } from 'node:fs/promises';
 import { test } from 'node:test';
+import { bundledFfmpegPath } from '@myagentroam/agent/host';
 import { installWebBrowser } from '../../scripts/install-web-browser.mjs';
 
 test('matching Chromium cache is registered with the pinned CLI and reused', async () => {
@@ -111,8 +111,7 @@ test('the no-argument Supervisor entry prepares the staged SDK even when Chromiu
     "module.exports = process.env.FFMPEG_BIN || require('node:path').join(__dirname,'ffmpeg.exe');"
   );
   const install = join(media, 'install.js');
-  const require = createRequire(import.meta.url);
-  const binary = createRequire(require.resolve('@myagentroam/agent'))('ffmpeg-static');
+  const binary = bundledFfmpegPath();
   const run = (override = '', ...args) =>
     spawnSync(process.execPath, [entry, ...args], {
       env: {
@@ -161,4 +160,117 @@ test('the no-argument Supervisor entry prepares the staged SDK even when Chromiu
   assert.equal(upgraded.status, 0, upgraded.stderr);
   await writeFile(install, 'process.exit(1)');
   assert.equal(run().status, 0);
+});
+
+test('managed upgrades reuse a matching FFmpeg install without running the downloader', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'node-media-upgrade-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const binary = bundledFfmpegPath();
+  const environment = {
+    ...process.env,
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
+    FFMPEG_BIN: '',
+    FFMPEG_BINARY_RELEASE: '',
+    FFMPEG_BINARIES_URL: 'https://example.invalid/media',
+    TEST_FFMPEG: binary,
+    MAR_NODE_PREVIOUS_ENTRYPOINT: ''
+  };
+  async function stage(name, nested = false) {
+    const dir = join(root, name);
+    const modules = join(dir, 'node_modules');
+    const sdk = join(modules, '@myagentroam', 'agent');
+    const media = join(nested ? join(sdk, 'node_modules') : modules, 'ffmpeg-static');
+    const entry = join(dir, 'install-web-browser.mjs');
+    await mkdir(sdk, { recursive: true });
+    await writeFile(join(sdk, 'index.js'), '');
+    await mkdir(join(modules, 'playwright'));
+    await writeFile(join(modules, 'playwright', 'index.js'), 'exports.chromium = {};');
+    await mkdir(media, { recursive: true });
+    await copyFile(new URL('../../scripts/install-web-browser.mjs', import.meta.url), entry);
+    await writeFile(
+      join(media, 'index.js'),
+      "module.exports = require('node:path').join(__dirname,'ffmpeg.exe');"
+    );
+    const manifest = join(media, 'package.json');
+    await writeFile(
+      manifest,
+      JSON.stringify({
+        name: 'ffmpeg-static',
+        version: '5.3.0',
+        'ffmpeg-static': { 'binary-release-tag': 'b6.1.1' }
+      })
+    );
+    return {
+      entry,
+      manifest,
+      file: join(media, 'ffmpeg.exe'),
+      installer: join(media, 'install.js'),
+      run: (env = {}) =>
+        spawnSync(process.execPath, [entry], { env: { ...environment, ...env }, encoding: 'utf8' })
+    };
+  }
+  const old = await stage('old');
+  const next = await stage('next', true);
+  const download = `const fs = require('node:fs'); const file = require('.');
+    fs.copyFileSync(process.env.TEST_FFMPEG, file);
+    fs.writeFileSync(file+'.LICENSE','license'); fs.writeFileSync(file+'.README','readme');`;
+  await writeFile(old.installer, download);
+  assert.equal(old.run().status, 0);
+  environment.MAR_NODE_PREVIOUS_ENTRYPOINT = old.entry;
+  await writeFile(next.installer, 'process.exit(1)');
+  const marker = old.file + '.mar-source';
+  const source = await readFile(marker, 'utf8');
+  assert.ok(!source.includes('example.invalid'));
+  await rm(marker);
+  assert.equal(next.run().status, 1);
+  await writeFile(marker, source);
+  assert.equal(next.run({ npm_config_arch: 'other' }).status, 1);
+  assert.equal(next.run({ npm_config_platform: 'other' }).status, 1);
+  assert.equal(next.run({ FFMPEG_BINARY_RELEASE: 'other' }).status, 1);
+  assert.equal(next.run({ FFMPEG_BINARIES_URL: 'https://other.invalid' }).status, 1);
+  const manifest = await readFile(next.manifest, 'utf8');
+  await writeFile(next.manifest, manifest.replace('5.3.0', '5.4.0'));
+  assert.equal(next.run().status, 1);
+  await writeFile(next.manifest, manifest);
+  const reused = next.run();
+  assert.equal(reused.status, 0, reused.stderr);
+  assert.equal(await readFile(next.file + '.LICENSE', 'utf8'), 'license');
+  assert.equal(await readFile(next.file + '.README', 'utf8'), 'readme');
+  // A reused installation must itself remain a source across npm layout changes.
+  const third = await stage('third');
+  await writeFile(third.installer, 'process.exit(1)');
+  const chained = third.run({ MAR_NODE_PREVIOUS_ENTRYPOINT: next.entry });
+  assert.equal(chained.status, 0, chained.stderr);
+  // The probe still succeeds after content changes; provenance alone is insufficient.
+  const changed = await stage('changed');
+  await writeFile(changed.installer, 'process.exit(1)');
+  await rm(old.file + '.LICENSE');
+  assert.equal(changed.run().status, 1);
+  await writeFile(old.file + '.LICENSE', 'license');
+  if (process.platform !== 'win32') {
+    const unsafe = await stage('unsafe');
+    await writeFile(unsafe.installer, download);
+    const outside = join(root, 'outside');
+    await symlink(outside, unsafe.file + '.LICENSE');
+    assert.equal(unsafe.run().status, 1);
+    await assert.rejects(readFile(outside), { code: 'ENOENT' });
+    await writeFile(old.file, '#!/bin/sh\nexit 0\n');
+    assert.equal(changed.run().status, 1);
+  }
+  await writeFile(old.file, 'broken');
+  assert.equal(next.run().status, 0);
+  const retry = await stage('retry');
+  await writeFile(
+    retry.installer,
+    `if (require('node:fs').existsSync(require('.'))) process.exit(1);\n${download}`
+  );
+  assert.equal(retry.run().status, 0);
+  assert.equal(await readFile(old.file, 'utf8'), 'broken');
+  if (process.platform !== 'win32') {
+    await rm(old.file);
+    await symlink(binary, old.file);
+    const linked = await stage('linked');
+    await writeFile(linked.installer, 'process.exit(1)');
+    assert.equal(linked.run().status, 1);
+  }
 });

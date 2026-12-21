@@ -9,6 +9,7 @@ import { loadSupervisorVersion, STABLE_VERSION, type Activation } from './superv
 
 /** Owns one isolated install and its commit point. Only the child loop may restart a Node. */
 export async function installNodeVersion(
+  currentEntrypoint: string,
   dataDirectory: string,
   requestPath: string,
   handoff: SupervisorHandoff | undefined,
@@ -70,7 +71,8 @@ export async function installNodeVersion(
       command: string,
       args: readonly string[],
       failure: string,
-      inherit = false
+      inherit = false,
+      env = process.env
     ) => {
       failureStage = stage;
       failureExitCode = undefined;
@@ -88,7 +90,8 @@ export async function installNodeVersion(
             pid,
             updatedAt: Date.now()
           }).catch(logWriteFailure);
-        }
+        },
+        env
       );
       failureExitCode = result.code;
       stopping = result.signalled || stopSignal.aborted;
@@ -137,7 +140,8 @@ export async function installNodeVersion(
         )
       ],
       'NODE_UPGRADE_BROWSER_INSTALL_FAILED',
-      true
+      true,
+      { ...process.env, MAR_NODE_PREVIOUS_ENTRYPOINT: currentEntrypoint }
     );
     failureStage = 'ENTRYPOINT_SWITCH';
     failureExitCode = undefined;
