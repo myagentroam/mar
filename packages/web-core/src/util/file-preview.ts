@@ -27,14 +27,6 @@ export function filePreviewRenderer(kind: FilePreviewKind) {
   return FILE_PREVIEW_RENDERERS[kind];
 }
 
-export type OfficePreviewKind = {
-  [Kind in FilePreviewKind]: (typeof FILE_PREVIEW_RENDERERS)[Kind] extends 'office' ? Kind : never;
-}[FilePreviewKind];
-
-export function isOfficePreviewKind(kind: FilePreviewKind): kind is OfficePreviewKind {
-  return filePreviewRenderer(kind) === 'office';
-}
-
 export interface WorkspaceFileTarget {
   readonly path: string;
   readonly line?: number;

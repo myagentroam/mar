@@ -16,7 +16,6 @@ import type { NodeControl } from '../../ee/server/src/node-control.js';
 import { registerConversationRoutes } from '../../ee/server/src/route/conversation-routes.js';
 import type { ConversationTemplateService } from '../../ee/server/src/service/conversation-template-service.js';
 import type { MarAgentModelService } from '../../ee/server/src/service/mar-agent-model-service.js';
-import type { MarAgentRuntimeModelService } from '../../ee/server/src/service/mar-agent-runtime-model-service.js';
 import {
   cleanupConversationRuntimeFixtures,
   createConversation,
@@ -34,6 +33,10 @@ const headers = {
 };
 
 afterEach(cleanupConversationRuntimeFixtures);
+
+type RuntimeModels = NonNullable<
+  Parameters<typeof registerConversationRoutes>[0]['marAgentRuntimeModels']
+>;
 
 describe('Server conversation routes', () => {
   it('binds only the logged-in user and refuses scope and revision injection', async () => {
@@ -416,7 +419,7 @@ describe('Server conversation routes', () => {
       database: fixture.database,
       templates: fixture.templates,
       models: fixture.models,
-      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
+      marAgentRuntimeModels: { prepare } as unknown as RuntimeModels,
       nodeControl: fixture.nodeControl,
       publicOrigin: undefined
     });
@@ -489,7 +492,7 @@ describe('Server conversation routes', () => {
       database: fixture.database,
       templates: fixture.templates,
       models: fixture.models,
-      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
+      marAgentRuntimeModels: { prepare } as unknown as RuntimeModels,
       nodeControl: fixture.nodeControl,
       publicOrigin: undefined
     });
@@ -583,7 +586,7 @@ describe('Server conversation routes', () => {
       database: fixture.database,
       templates: fixture.templates,
       models: fixture.models,
-      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
+      marAgentRuntimeModels: { prepare } as unknown as RuntimeModels,
       nodeControl: fixture.nodeControl,
       publicOrigin: undefined
     });
@@ -639,7 +642,7 @@ describe('Server conversation routes', () => {
       database: fixture.database,
       templates: fixture.templates,
       models: fixture.models,
-      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
+      marAgentRuntimeModels: { prepare } as unknown as RuntimeModels,
       nodeControl: fixture.nodeControl,
       publicOrigin: undefined
     });
@@ -715,7 +718,7 @@ describe('Server conversation routes', () => {
       database: fixture.database,
       templates: fixture.templates,
       models: fixture.models,
-      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
+      marAgentRuntimeModels: { prepare } as unknown as RuntimeModels,
       nodeControl: fixture.nodeControl,
       publicOrigin: undefined
     });
@@ -1202,7 +1205,7 @@ describe('Server conversation routes', () => {
       database: fixture.database,
       templates: fixture.templates,
       models: fixture.models,
-      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
+      marAgentRuntimeModels: { prepare } as unknown as RuntimeModels,
       nodeControl: fixture.nodeControl,
       publicOrigin: undefined
     });
@@ -1293,7 +1296,7 @@ describe('Server conversation routes', () => {
       database: fixture.database,
       templates: fixture.templates,
       models: fixture.models,
-      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
+      marAgentRuntimeModels: { prepare } as unknown as RuntimeModels,
       nodeControl: fixture.nodeControl,
       publicOrigin: undefined
     });

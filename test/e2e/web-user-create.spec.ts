@@ -4,7 +4,6 @@ import { startUserManagementFixture } from './support/user-management-vite.js';
 // @test-covers ee/web/src/composition/enterprise-management.ts
 // @test-covers ee/web/src/view/settings/EnterpriseUserManagementPage.vue
 // @test-covers ee/web/src/view/settings/OrganizationManagementPage.vue
-// @test-covers ee/web/src/view/settings/UserManagementPage.vue
 // @test-covers packages/web-core/src/view/settings/ManagementDetailButton.vue
 
 let fixture: Awaited<ReturnType<typeof startUserManagementFixture>>;
@@ -24,7 +23,6 @@ interface UserInput {
 }
 
 for (const [view, name, title, desktopWidth, actionCount] of [
-  ['personal', 'example-user', 'User details', 224, 2],
   ['users', 'example-user', 'User details', 320, 3],
   ['organizations', 'Example team', 'Organization details', 280, 3]
 ] as const) {
@@ -60,7 +58,7 @@ for (const [view, name, title, desktopWidth, actionCount] of [
         }
       })
     );
-    await page.route('**/api/*/users**', (route) =>
+    await page.route('**/api/enterprise/users**', (route) =>
       route.fulfill({ json: { users: [user], page: 1, pageSize: 20, total: 1, hasMore: false } })
     );
     await page.setViewportSize({ width: 1280, height: 844 });
@@ -272,8 +270,9 @@ test('User filters reflow as a group and clearing the role restores the unfilter
       expect(box.right).toBeLessThanOrEqual(width);
     }
     if (columns === 1) {
-      const group = (await filters.boundingBox())!;
-      expect(bounds[0]!.right).toBe(group.x + group.width);
+      // Firefox can accumulate a fractional rounding error across the label and control.
+      const groupRight = await filters.evaluate((el) => el.getBoundingClientRect().right);
+      expect(bounds[0]!.right).toBeCloseTo(groupRight, 4);
     }
   }
 
@@ -598,12 +597,11 @@ test('Registered users preserves both one-time credentials without overlapping c
 
 type ClipboardBehavior = 'missing' | 'non-callable' | 'throws' | 'rejects' | 'succeeds';
 
-async function preparePersonalCredentials(
-  page: import('@playwright/test').Page,
+async function prepareCredentials(
+  page: Page,
   locale: 'en-US' | 'zh-CN',
   clipboardBehavior: ClipboardBehavior
 ) {
-  const writes: Record<string, unknown>[] = [];
   let pageErrors = 0;
   page.on('pageerror', () => {
     pageErrors += 1;
@@ -633,43 +631,22 @@ async function preparePersonalCredentials(
       value: behavior === 'missing' ? undefined : { writeText }
     });
   }, clipboardBehavior);
-  await page.route('**/api/management/users**', async (route) => {
-    const method = route.request().method();
-    if (method === 'POST') {
-      writes.push(route.request().postDataJSON() as Record<string, unknown>);
-      return route.fulfill({
-        status: 201,
-        json: { temporaryPassword: 'fixture-temporary-password' }
-      });
-    }
-    if (method === 'GET')
-      return route.fulfill({
-        json: { users: [], page: 1, pageSize: 20, total: 0, hasMore: false }
-      });
-    throw new Error(`Unexpected user-management method: ${method}`);
-  });
-  await page.goto(`${fixture.url}?locale=${locale}&page=personal`);
-
+  const { create, dialog, writes } = await prepare(page, locale);
   const copy = locale === 'en-US' ? 'Copy username and password' : '复制用户名和密码';
-  const create = locale === 'en-US' ? 'Create user' : '创建用户';
-  const createTitle = locale === 'en-US' ? 'Create User' : '创建用户';
-  const createdTitle = locale === 'en-US' ? 'User Created' : '创建成功';
-  const usernameLabel = locale === 'en-US' ? 'Username' : '用户名';
-  const createTrigger = page.locator('.mar-table-actions').getByRole('button', {
-    name: create,
-    exact: true
-  });
-  await expect(createTrigger).toBeVisible();
-  await createTrigger.click();
-  const createDialog = page.getByRole('dialog', { name: createTitle, exact: true });
-  await createDialog.getByRole('textbox', { name: usernameLabel }).fill('fixture-user');
-  await createDialog.getByRole('button', { name: create, exact: true }).click();
+  const createdTitle = locale === 'en-US' ? 'User Created' : '用户已创建';
+  await create.click();
+  await dialog
+    .getByRole('textbox', { name: locale === 'en-US' ? 'Username' : '用户名' })
+    .fill('fixture-user');
+  await dialog
+    .getByRole('button', { name: locale === 'en-US' ? 'Create user' : '创建用户', exact: true })
+    .click();
 
   const credentials = page.getByRole('dialog', { name: createdTitle, exact: true });
   await expect(credentials).toBeVisible();
-  await expect(credentials.locator('.credential-result dd')).toHaveText([
+  await expect(credentials.locator('.credential-details code')).toHaveText([
     'fixture-user',
-    'fixture-temporary-password'
+    'fixture-password'
   ]);
   return {
     credentials,
@@ -699,42 +676,33 @@ const manualCopyMessage = {
 
 for (const locale of ['en-US', 'zh-CN'] as const) {
   for (const behavior of ['missing', 'non-callable', 'throws', 'rejects'] as const) {
-    test(`Personal user credentials show manual-copy feedback for ${behavior} clipboard API (${locale})`, async ({
+    test(`Registered user credentials show manual-copy feedback for ${behavior} clipboard API (${locale})`, async ({
       page
     }) => {
-      const ui = await preparePersonalCredentials(page, locale, behavior);
+      const ui = await prepareCredentials(page, locale, behavior);
       await ui.copy.click();
 
       const errorMessage = page.locator('.mar-message--error');
       await expect(errorMessage).toHaveCount(1);
       await expect(errorMessage.locator('.mar-message-text')).toHaveText(manualCopyMessage[locale]);
       await expect(ui.credentials).toBeVisible();
-      await expect(ui.credentials.locator('.credential-result dd')).toHaveText([
+      await expect(ui.credentials.locator('.credential-details code')).toHaveText([
         'fixture-user',
-        'fixture-temporary-password'
+        'fixture-password'
       ]);
-      const selections = await ui.credentials
-        .locator('.credential-result dd')
-        .evaluateAll((nodes) =>
-          nodes.map((node) => {
-            const selection = window.getSelection();
-            const range = document.createRange();
-            range.selectNodeContents(node);
-            selection?.removeAllRanges();
-            selection?.addRange(range);
-            return {
-              text: selection?.toString(),
-              userSelect: getComputedStyle(node).userSelect
-            };
-          })
+      for (const value of await ui.credentials.locator('.credential-details code').all()) {
+        const box = (await value.boundingBox())!;
+        const y = box.y + box.height / 2;
+        await page.mouse.move(box.x + 1, y);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width - 1, y, { steps: 5 });
+        await page.mouse.up();
+        expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+          await value.textContent()
         );
-      expect(selections.map((selection) => selection.text)).toEqual([
-        'fixture-user',
-        'fixture-temporary-password'
-      ]);
-      expect(selections.every((selection) => selection.userSelect !== 'none')).toBe(true);
+      }
       await expect(errorMessage).not.toContainText('fixture-user');
-      await expect(errorMessage).not.toContainText('fixture-temporary-password');
+      await expect(errorMessage).not.toContainText('fixture-password');
       expect(ui.writes).toHaveLength(1);
       const clipboard = await ui.clipboardFixture();
       expect(clipboard.calls).toBe(behavior === 'missing' || behavior === 'non-callable' ? 0 : 1);
@@ -743,31 +711,31 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     });
   }
 
-  test(`Personal user credentials copy the existing format on clipboard success (${locale})`, async ({
+  test(`Registered user credentials copy the existing format on clipboard success (${locale})`, async ({
     page
   }) => {
-    const ui = await preparePersonalCredentials(page, locale, 'succeeds');
-    await page.locator('html').evaluate((element) => {
-      element.style.setProperty('--mar-fill-muted', '#dde9f6');
-      element.style.setProperty('--mar-border-default', '#a6b7cc');
-    });
-    const values = ui.credentials.locator('.credential-result dd');
-    await expect(values).toHaveText(['fixture-user', 'fixture-temporary-password']);
-    for (const value of await values.all()) {
-      await expect(value).toHaveCSS('background-color', 'rgb(221, 233, 246)');
-      await expect(value).toHaveCSS('border-top-color', 'rgb(166, 183, 204)');
-    }
+    const ui = await prepareCredentials(page, locale, 'succeeds');
+    const details = ui.credentials.locator('.credential-details');
+    await expect(details.locator('input, textarea')).toHaveCount(0);
+    await details.evaluate((el) => el.style.setProperty('--mar-ui-border-subtle', '#a6b7cc'));
+    await expect(details.locator('.mar-ui-descriptions__item').last()).toHaveCSS(
+      'border-top-color',
+      'rgb(166, 183, 204)'
+    );
     await ui.copy.click();
     const expectedPayload =
       locale === 'en-US'
-        ? 'Username: fixture-user\nPassword: fixture-temporary-password'
-        : '用户名：fixture-user\n密码：fixture-temporary-password';
+        ? 'Username: fixture-user\nPassword: fixture-password'
+        : '用户名：fixture-user\n密码：fixture-password';
     const clipboard = await ui.clipboardFixture();
     expect(clipboard.calls).toBe(1);
     expect(clipboard.copiedText).toBe(expectedPayload);
     expect(clipboard.unhandledRejections).toBe(0);
     expect(ui.pageErrors()).toBe(0);
-    await expect(page.locator('.mar-ui-message')).toHaveCount(0);
+    await expect(page.locator('.mar-message--info .mar-message-text')).toHaveText(
+      locale === 'en-US' ? 'Username and password copied.' : '已复制用户名和密码。'
+    );
+    await expect(page.locator('.mar-message--error')).toHaveCount(0);
     await expect(ui.credentials).toBeVisible();
     expect(ui.writes).toHaveLength(1);
 

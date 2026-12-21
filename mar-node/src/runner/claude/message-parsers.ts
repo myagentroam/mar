@@ -1,5 +1,4 @@
-import type { NativeTranscriptToolCall } from '../../native-transcript-model.js';
-import { compactRunnerText, compactRunnerValue } from '../normalization.js';
+import { compactRunnerValue } from '../normalization.js';
 import { isPlainRecord } from '../../util/records.js';
 export function extractClaudeText(message: Record<string, unknown>): string {
   return claudeContentBlocks(message)
@@ -40,14 +39,4 @@ export function claudeContentBlocks(
   const content = message.message;
   if (!isPlainRecord(content) || !Array.isArray(content.content)) return [];
   return content.content.filter(isPlainRecord);
-}
-
-export function isClaudeCommandTool(name: string): boolean {
-  return name === 'Bash' || name === 'bash' || name === 'Shell';
-}
-
-export function nativeClaudeCommand(entry: NativeTranscriptToolCall): string {
-  if (isPlainRecord(entry.input) && typeof entry.input.command === 'string')
-    return compactRunnerText(entry.input.command, 10_000);
-  return entry.inputSummary ?? entry.toolName;
 }

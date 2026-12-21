@@ -1551,10 +1551,6 @@ export function codexCompactJson(value: unknown): string {
   }
 }
 
-export function codexToolOutputSummary(value: unknown): string {
-  return codexCompactJson(codexToolOutput(value));
-}
-
 /** App Server custom output is an array of text blocks, not JSON to show verbatim. */
 export function codexToolOutput(value: unknown): unknown {
   if (!Array.isArray(value)) return value;

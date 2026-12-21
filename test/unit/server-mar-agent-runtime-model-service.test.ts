@@ -3,7 +3,7 @@ import type {
   NodeCapabilities,
   MarAgentStoredModelConfiguration
 } from '../../packages/protocol/src/index.js';
-import { MarAgentRuntimeModelService } from '../../ee/server/src/service/mar-agent-runtime-model-service.js';
+import { MarAgentRuntimeModelService } from '../../packages/server-core/src/mar-agent-runtime-model-service.js';
 
 function model(
   id: string,

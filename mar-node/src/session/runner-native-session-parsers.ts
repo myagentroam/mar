@@ -11,13 +11,6 @@ import type {
 import { compactRunnerText, nativePageEnd } from '../runner/normalization.js';
 import { isPlainRecord } from '../util/records.js';
 
-export interface SessionContextUsage {
-  readonly model: string | null;
-  readonly usedTokens: number;
-  readonly maxTokens: number;
-  readonly percentage: number;
-}
-
 export type ConversationHistorySource = 'official' | 'native' | 'runtime';
 
 export interface ConversationHistoryPage {
@@ -68,14 +61,6 @@ export function isWithinWorkspace(cwd: string, workspacePath: string): boolean {
 
 export function latestNativeActivity(history: NativeSessionHistory): number {
   return history.lastActivityAt;
-}
-
-export function sameContextUsage(left: SessionContextUsage, right: SessionContextUsage): boolean {
-  return (
-    left.model === right.model &&
-    left.usedTokens === right.usedTokens &&
-    left.maxTokens === right.maxTokens
-  );
 }
 
 export function isNativeHistory(value: unknown): value is NativeSessionHistory {

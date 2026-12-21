@@ -12,7 +12,6 @@ export { conversationTitle } from './conversation-title.js';
 export { absoluteMessageTime } from './conversation-presentation.js';
 export { currentChangesBranch, fileSizeLabel } from './file-presentation.js';
 export { errorMessage } from './error-presentation.js';
-import { runnerLabel } from './runner-presentation.js';
 export { runnerLabel } from './runner-presentation.js';
 import { codexUsageLargeTokenFormat } from '../i18n/model-management.js';
 import type { NodeSummary, Session, Workspace } from '../model/workbench.js';
@@ -65,19 +64,6 @@ export function codexUsageTokenCountLabel(value: number | null): string {
 
 export function contextPercentageLabel(value: number): string {
   return `${Math.max(0, Math.round(value * 10) / 10)}%`;
-}
-
-export function runnerStatusLabel(node: NodeSummary): string {
-  const codex = node.capabilities.codex;
-  const claude = node.capabilities.claudeCode;
-  const openCode = node.capabilities.openCode;
-  const status = (available: boolean | undefined, version: string | undefined) =>
-    available ? (version ?? translate('common.ready')) : translate('common.unavailable');
-  return [
-    `${runnerLabel('codex')} ${status(codex?.available, codex?.version)}`,
-    `${runnerLabel('claude-code')} ${status(claude?.available, claude?.version)}`,
-    `${runnerLabel('opencode')} ${status(openCode?.available, openCode?.version)}`
-  ].join(' · ');
 }
 
 export function effortPresentation(value: string): string {

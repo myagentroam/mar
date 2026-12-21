@@ -14,7 +14,7 @@ import {
 import type { NodeConnector } from '../../mar-node/src/connector.js';
 import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
 import { FakeRunner } from '../../mar-node/src/fake-runner.js';
-import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.js';
+import type { CodexAppServerClient } from '../../mar-node/src/runner/codex/codex-app-server.js';
 
 // Real Web, MySQL, HTTP/WS and Connector; only the external model Runner is deterministic.
 test('Work session shares preserve the original conversation, readonly previews and revocation', async ({

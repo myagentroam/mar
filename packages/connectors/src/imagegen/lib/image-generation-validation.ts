@@ -1,4 +1,3 @@
-import { posix } from 'node:path';
 import { ConnectorError as AgentError } from './connector-error.js';
 
 export function validateImageGenerationConfiguration(configuration: {
@@ -36,24 +35,6 @@ export function validateImageGenerationConfiguration(configuration: {
     !isAllowedImageGenerationEndpoint(editEndpoint)
   )
     invalidImageGenerationConfiguration();
-}
-
-export function normalizeGeneratedImageDisplayDirectory(
-  value: string | undefined
-): string | undefined {
-  if (value === undefined) return undefined;
-  const normalized = posix.normalize(value.replaceAll('\\', '/')).replace(/\/+$/u, '');
-  if (
-    !normalized.startsWith('/') ||
-    normalized === '/' ||
-    normalized.length > 4096 ||
-    normalized.includes('\0')
-  )
-    throw new AgentError(
-      'MAR_AGENT_HOST_INCOMPATIBLE',
-      'Generated image display directory is invalid.'
-    );
-  return normalized;
 }
 
 function isAllowedImageGenerationEndpoint(endpoint: URL): boolean {

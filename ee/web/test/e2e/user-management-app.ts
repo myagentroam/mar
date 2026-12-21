@@ -1,7 +1,6 @@
 import { createApp } from 'vue';
 import '../../../../packages/web-core/src/styles.css';
 import { createEnterpriseManagementComposition } from '../../src/composition/enterprise-management.js';
-import UserManagementPage from '../../src/view/settings/UserManagementPage.vue';
 import type { ManagementPageContext } from '../../../../packages/web-core/src/service/management-composition.js';
 import { i18n } from '../../src/service/locale-preference-service.js';
 
@@ -16,8 +15,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 function createFixtureApp() {
-  if (params.get('page') === 'personal') return createApp(UserManagementPage, { request });
-
   const context: ManagementPageContext = {
     admin: {
       authenticated: true,

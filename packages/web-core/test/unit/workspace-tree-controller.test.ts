@@ -349,7 +349,12 @@ describe('Public Workspace tree controller', () => {
     const f = fixture();
     f.tabs.remember('node-1', f.nodes.value[0], workspace('workspace-1'));
     const tab = f.tabs.tabs.value[0]!;
+    f.activeTabId.value = tab.id;
+    const touch = vi.spyOn(f.tabs.collection, 'touch');
     await expect(f.controller.activateWorkspaceTab(tab)).resolves.toBe(true);
+    expect(touch).toHaveBeenCalledWith(tab.id);
+    expect(f.closeMobileSidebar).toHaveBeenCalledOnce();
+    expect(f.tree.revealTarget.value).toEqual({ nodeId: tab.nodeId, workspaceId: tab.workspaceId });
     await f.controller.openWorkspaceFromTree(tab.nodeId, tab.workspaceId);
 
     expect(f.activateWorkspace).not.toHaveBeenCalled();

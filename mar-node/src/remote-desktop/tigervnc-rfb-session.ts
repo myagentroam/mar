@@ -8,8 +8,7 @@ import type { TigerVncManagedProcess } from './tigervnc-managed-process.js';
 
 export interface TigerVncRfbSessionOptions {
   readonly frontend: Duplex;
-  readonly backend: Pick<TigerVncManagedProcess, 'connect'> &
-    Partial<Pick<TigerVncManagedProcess, 'cleanup'>>;
+  readonly backend: Pick<TigerVncManagedProcess, 'connect'>;
   readonly mode: 'VIEW' | 'CONTROL';
   readonly maxPixels: number;
   readonly isCurrentTopology: (width: number, height: number) => boolean;

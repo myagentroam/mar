@@ -10,7 +10,7 @@ import { createServerApp, type ServerApplication } from '../../ee/server/src/app
 import { NodeConnector } from '../../mar-node/src/connector.js';
 import { loadNodeConfig, nodeDatabasePath } from '../../mar-node/src/config.js';
 import { FakeRunner } from '../../mar-node/src/fake-runner.js';
-import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.js';
+import type { CodexAppServerClient } from '../../mar-node/src/runner/codex/codex-app-server.js';
 import nodePackage from '../../mar-node/package.json' with { type: 'json' };
 import {
   CORE_MYSQL_MIGRATIONS,

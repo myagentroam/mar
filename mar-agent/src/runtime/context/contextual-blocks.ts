@@ -1,4 +1,3 @@
-import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
 import { createHash } from 'node:crypto';
 import type { ModelContextualBlock, ModelTextBlock } from '../../model/contracts.js';
 import { resolveModelTextBlocks } from '../../model/text-blocks.js';
@@ -167,27 +166,4 @@ function renderContextualChange(block: ModelContextualBlock, content: string): s
       ? `Remove only the previous contextual instruction block with id ${id}. Other instructions and user requests remain in effect.`
       : `This is the current complete contextual instruction block with id ${id}. It replaces only earlier versions of the same block.`;
   return `# Contextual instruction ${id}\n${action}\n${content}`;
-}
-
-/** Compact reuses a sent prefix when possible, but fallback evidence excludes private state. */
-export function projectCompactPromptMessages(
-  messages: readonly ModelMessage[],
-  parts: readonly ContextualPart[],
-  previous: readonly ContextualPart[]
-): ModelMessage[] {
-  const baseline = messages.some((message) => message.contextualBlock?.authority === 'instruction')
-    ? previous
-    : [];
-  const additions: ModelMessage[] = contextualChanges(baseline, parts).map(
-    ({ content, block, textBlocks }) => ({
-      role: 'user',
-      content,
-      contextKind: 'contextual',
-      contextualBlock: block,
-      ...(textBlocks === undefined ? {} : { textBlocks })
-    })
-  );
-  const control = messages.findIndex((message) => message.contextKind === 'compact_control');
-  const index = control < 0 ? messages.length : control;
-  return [...messages.slice(0, index), ...additions, ...messages.slice(index)];
 }

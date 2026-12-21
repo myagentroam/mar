@@ -147,7 +147,15 @@ async function mount(
     request.mock.calls.filter(([path]) => path.startsWith('/api/enterprise/users?'));
   const edit = (index: number) => trigger(actions('Edit')[index]!, 'onClick');
   const save = () => trigger(action('Save'), 'onClick');
-  const cancel = () => trigger(action('Cancel'), 'onClick');
+  function expectLocked() {
+    expect(view.findAll('MarDialog')[0]!.props.doing).toBe(true);
+    expect(action('Cancel').props.disabled).toBe(true);
+    expect(inputs().map((input) => input.props.disabled)).toEqual([true, true, true]);
+  }
+  function unmount() {
+    view.unmount();
+    views.splice(views.indexOf(view), 1);
+  }
   return {
     view,
     request,
@@ -160,7 +168,8 @@ async function mount(
     reads,
     edit,
     save,
-    cancel,
+    expectLocked,
+    unmount,
     patches
   };
 }
@@ -260,95 +269,55 @@ describe('Registered enterprise users creation lifecycle', () => {
     expect(textContent(fixture.view.root)).toContain('retry-password');
   });
 
-  it('does not submit the new draft when an old validation finishes', async () => {
+  it('locks the draft during validation and skips the POST after unmount', async () => {
     const pending = deferred<boolean>();
-    const validate = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(true);
+    const validate = vi.fn(() => pending.promise);
     const fixture = await mount(undefined, validate);
     await fixture.open();
     await fixture.input(0, 'old');
     const first = fixture.submit();
     await flushComponent();
-    await trigger(fixture.action('Cancel'), 'onClick');
-    await fixture.open();
-    await fixture.input(0, 'new');
+    fixture.expectLocked();
+    await fixture.submit();
+    expect(validate).toHaveBeenCalledOnce();
+    fixture.unmount();
+    const next = await mount();
+    await next.open();
+    await next.input(0, 'new');
     pending.resolve(true);
     await first;
     expect(fixture.writes()).toHaveLength(0);
-    expect(fixture.values()).toEqual(['new', '', '']);
-    await fixture.submit();
-    expect(fixture.writes()).toHaveLength(1);
+    expect(next.values()).toEqual(['new', '', '']);
+    await next.submit();
+    expect(next.writes()).toHaveLength(1);
   });
 
-  it('delivers late success credentials and refreshes without closing the next draft', async () => {
+  it('delivers each receipt once and starts the next creation with an empty draft', async () => {
     const pending = deferred<CreatedUser>();
-    const fixture = await mount(() => pending.promise);
-    await fixture.open();
-    await fixture.input(0, 'submitted-user');
-    const first = fixture.submit();
-    await flushComponent();
-    await trigger(fixture.action('Cancel'), 'onClick');
-    await fixture.open();
-    await fixture.input(0, 'next-user');
-    pending.resolve(created('submitted-user', 'submitted-user-password'));
-    await first;
-    expect(fixture.values()).toEqual(['next-user', '', '']);
-    expect(textContent(fixture.view.root)).toContain('submitted-user-password');
-    expect(fixture.reads()).toHaveLength(2);
-  });
-
-  it('isolates old failure feedback and finally from the next pending write', async () => {
-    const old = deferred<CreatedUser>();
-    const current = deferred<CreatedUser>();
-    const write = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    const write = vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue(created('second', 'second-password'));
     const fixture = await mount(write);
     await fixture.open();
-    await fixture.input(0, 'old');
+    await fixture.input(0, 'first');
     const first = fixture.submit();
     await flushComponent();
-    await trigger(fixture.action('Cancel'), 'onClick');
-    await fixture.open();
-    await fixture.input(0, 'current');
-    const second = fixture.submit();
-    await flushComponent();
-    old.reject(new Error('stale failure'));
+    fixture.expectLocked();
+    pending.resolve(created('first', 'first-password'));
     await first;
-    expect(showMessage).not.toHaveBeenCalled();
-    expect(fixture.values()).toEqual(['current', '', '']);
-    expect(fixture.action('Create user').props['loading']).toBe(true);
+    expect(fixture.reads()).toHaveLength(2);
+    expect(textContent(fixture.view.root)).toContain('first-password');
+    await trigger(fixture.action('Done'), 'onClick');
+    await fixture.open();
+    expect(fixture.values()).toEqual(['', '', '']);
+    await fixture.input(0, 'second');
     await fixture.submit();
     expect(fixture.writes()).toHaveLength(2);
-    current.resolve(created('current', 'current-password'));
-    await second;
+    expect(fixture.reads()).toHaveLength(3);
+    expect(textContent(fixture.view.root)).not.toContain('first-password');
+    expect(textContent(fixture.view.root)).toContain('second-password');
   });
-
-  it.each(['old-first', 'new-first'] as const)(
-    'preserves both successful receipts arriving %s',
-    async (order) => {
-      const old = deferred<CreatedUser>();
-      const current = deferred<CreatedUser>();
-      let count = 0;
-      const fixture = await mount(() => (++count === 1 ? old.promise : current.promise));
-      await fixture.open();
-      await fixture.input(0, 'old');
-      const first = fixture.submit();
-      await flushComponent();
-      await trigger(fixture.action('Cancel'), 'onClick');
-      await fixture.open();
-      await fixture.input(0, 'current');
-      const second = fixture.submit();
-      await flushComponent();
-      const results = order === 'old-first' ? [old, current] : [current, old];
-      const completions = order === 'old-first' ? [first, second] : [second, first];
-      results[0]!.resolve(created('first-user', 'first-receipt-password'));
-      await completions[0];
-      results[1]!.resolve(created('second-user', 'second-receipt-password'));
-      await completions[1];
-      expect(textContent(fixture.view.root)).toContain('first-receipt-password');
-      expect(textContent(fixture.view.root)).not.toContain('second-receipt-password');
-      await trigger(fixture.action('Done'), 'onClick');
-      expect(textContent(fixture.view.root)).toContain('second-receipt-password');
-    }
-  );
 
   it.each(['success', 'failure'] as const)('ignores a late %s after unmount', async (outcome) => {
     const pending = deferred<CreatedUser>();
@@ -358,13 +327,26 @@ describe('Registered enterprise users creation lifecycle', () => {
     const first = fixture.submit();
     await flushComponent();
     const calls = fixture.request.mock.calls.length;
-    fixture.view.unmount();
-    views.splice(views.indexOf(fixture.view), 1);
+    fixture.unmount();
+    const current = deferred<CreatedUser>();
+    const next = await mount(() => current.promise);
+    await next.open();
+    await next.input(0, 'current');
+    const second = next.submit();
+    await flushComponent();
     if (outcome === 'success') pending.resolve(created('old-page', 'old-password'));
     else pending.reject(new Error('old-page failure'));
     await first;
     expect(fixture.request).toHaveBeenCalledTimes(calls);
     expect(showMessage).not.toHaveBeenCalled();
+    expect(next.values()).toEqual(['current', '', '']);
+    next.expectLocked();
+    await next.submit();
+    expect(next.writes()).toHaveLength(1);
+    current.resolve(created('current', 'current-password'));
+    await second;
+    expect(textContent(next.view.root)).toContain('current-password');
+    expect(textContent(next.view.root)).not.toContain('old-password');
   });
 });
 
@@ -410,17 +392,21 @@ describe('Registered enterprise users edit lifecycle', () => {
     await fixture.input(2, 'Alice draft');
     const first = fixture.save();
     expect(validate).toHaveBeenCalledOnce();
-    await fixture.cancel();
-    await fixture.edit(1);
-    await fixture.input(2, 'Bob draft');
+    await flushComponent();
+    fixture.expectLocked();
+    fixture.unmount();
+    const next = await mount(undefined, undefined, async () => {});
+    await next.edit(1);
+    await next.input(2, 'Bob draft');
     pending.resolve(true);
     await first;
     expect(fixture.patches()).toEqual([]);
-    expect(fixture.values()).toEqual(['bob', '', 'Bob draft']);
+    expect(next.patches()).toEqual([]);
+    expect(next.values()).toEqual(['bob', '', 'Bob draft']);
   });
 
   it.each([1, 0])(
-    'settles the old PATCH without closing edit opening for row %i',
+    'locks the pending PATCH before opening another edit for row %i',
     async (index) => {
       const pending = deferred<void>();
       const patch = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined);
@@ -443,19 +429,18 @@ describe('Registered enterprise users edit lifecycle', () => {
           }
         ]
       ]);
-      await trigger(fixture.view.findAll('MarDialog')[0]!, 'onUpdate:modelValue', false);
-      await fixture.edit(index);
-      await fixture.input(1, 'draft@example.test');
-      await fixture.input(2, 'Next draft');
+      fixture.expectLocked();
+      await fixture.save();
+      expect(patch).toHaveBeenCalledOnce();
       pending.resolve(undefined);
       await first;
       expect(fixture.reads()).toHaveLength(2);
-      expect(fixture.values()).toEqual([
-        users[index]!.username,
-        'draft@example.test',
-        'Next draft'
-      ]);
-      expect(showMessage).not.toHaveBeenCalled();
+      expect(fixture.view.findAll('MarForm')).toHaveLength(0);
+      expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'success');
+      await fixture.edit(index);
+      expect(fixture.values()).toEqual([users[index]!.username, '', '']);
+      await fixture.input(1, 'draft@example.test');
+      await fixture.input(2, 'Next draft');
 
       await fixture.save();
       expect(fixture.patches()[1]?.[0]).toBe(`/api/enterprise/users/${users[index]!.id}`);
@@ -474,17 +459,19 @@ describe('Registered enterprise users edit lifecycle', () => {
     const first = fixture.save();
     await flushComponent();
     expect(patch).toHaveBeenCalledOnce();
-    await fixture.cancel();
-    await fixture.edit(1);
-    await fixture.input(2, 'Bob draft');
+    fixture.expectLocked();
+    fixture.unmount();
+    const next = await mount(undefined, undefined, patch);
+    await next.edit(1);
+    await next.input(2, 'Bob draft');
     pending.reject(new Error('Old update failed'));
     await first;
     expect(showMessage).not.toHaveBeenCalled();
-    expect(fixture.values()).toEqual(['bob', '', 'Bob draft']);
+    expect(next.values()).toEqual(['bob', '', 'Bob draft']);
 
-    await fixture.save();
+    await next.save();
     expect(showMessage).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'error', failure);
-    expect(fixture.values()).toEqual(['bob', '', 'Bob draft']);
-    expect(fixture.reads()).toHaveLength(1);
+    expect(next.values()).toEqual(['bob', '', 'Bob draft']);
+    expect(next.reads()).toHaveLength(1);
   });
 });

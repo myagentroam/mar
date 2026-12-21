@@ -1,4 +1,3 @@
-import type { RunEvent } from '../model/workbench.js';
 import type { AgentRun, Session } from '../model/workbench.js';
 
 export function isAgentRun(value: unknown): value is AgentRun & { readonly sessionId: string } {
@@ -8,16 +7,6 @@ export function isAgentRun(value: unknown): value is AgentRun & { readonly sessi
     typeof (value as { readonly id?: unknown }).id === 'string' &&
     typeof (value as { readonly sessionId?: unknown }).sessionId === 'string' &&
     typeof (value as { readonly status?: unknown }).status === 'string'
-  );
-}
-
-export function isRunEvent(value: unknown): value is RunEvent & { readonly runId: string } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as { readonly runId?: unknown }).runId === 'string' &&
-    typeof (value as { readonly sequence?: unknown }).sequence === 'number' &&
-    typeof (value as { readonly eventType?: unknown }).eventType === 'string'
   );
 }
 

@@ -1,12 +1,11 @@
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, ref } from 'vue';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { defineComponent, h } from 'vue';
 import { consoleKeyboardShortcutService } from '../../packages/web-core/src/service/console-keyboard-shortcut-service.js';
 import { createWorkbenchPageController } from '../../packages/web-core/src/service/workbench-page-controller.js';
-import { createWorkbenchNavigationService } from '../../packages/web-core/src/service/workbench-navigation-service.js';
+import { createWorkbenchNavigationService } from '../../ee/web/src/service/workbench-navigation-service.js';
 import { renderComponent } from '../../packages/web-core/test/unit/support/component-renderer.js';
-import { createWorkbenchWorkspaceTreeController } from '../../ee/web/src/service/workbench-workspace-tree-controller.js';
 import {
   localePreferenceService,
   translate
@@ -135,9 +134,8 @@ describe('single shared Web implementation', () => {
     expect(read(`${root}/src/service/mcp-center-service.ts`)).not.toMatch(
       /ENTERPRISE|ORGANIZATION|PERSONAL/u
     );
-    expect(read('ee/web/src/service/mcp-center-service.ts')).toContain(
-      "from '@myagentroam/web-core/mcp-center'"
-    );
+    expectSharedEntry('ee/web/src/service/mcp-center-service.ts', 'mcp-center');
+    expectSharedEntry('ee/web/src/view/skill/McpCenterPanel.vue', 'McpCenterPanel.vue');
   });
 
   it('shares the Conversation client while keeping template management and Server admission private', () => {
@@ -502,7 +500,9 @@ describe('single shared Web implementation', () => {
     expect(read(`${root}/src/view/SystemInformationPage.vue`)).not.toMatch(/license|License/u);
   });
 
-  it('invalidates pending workbench requests when authentication is revoked', async () => {
+  async function mountAuthenticatedWorkbench(
+    nodes: { id: string; connected: boolean; disabled: boolean }[] = []
+  ) {
     let resolvePending!: (response: Response) => void;
     let resolveUnauthenticated!: (response: Response) => void;
     const pendingResponse = new Promise<Response>((resolve) => (resolvePending = resolve));
@@ -511,6 +511,7 @@ describe('single shared Web implementation', () => {
     );
     const fetchMock = vi.fn<typeof fetch>((input) => {
       const path = String(input);
+      if (path === '/api/nodes') return Promise.resolve(Response.json({ nodes }));
       if (path === '/api/pending') return pendingResponse;
       if (path === '/api/unauthenticated') return unauthenticatedResponse;
       if (path === '/api/auth/me')
@@ -567,66 +568,84 @@ describe('single shared Web implementation', () => {
 
     let page!: ReturnType<typeof createWorkbenchPageController>;
     let rendered: ReturnType<typeof renderComponent> | undefined;
-    try {
-      const navigation = createWorkbenchNavigationService({
-        initialView: 'nodes',
-        initialSettingsSection: 'account',
-        initialManagementSection: 'system',
-        opensMobileSidebar: () => false
-      });
-      rendered = renderComponent(
-        defineComponent({
-          setup() {
-            page = createWorkbenchPageController({
-              navigation,
-              management: { items: () => [] },
-              systemManagementSection: 'system',
-              nodeManagementSection: 'nodes',
-              webVersion: '0.10.1'
-            });
-            return () => h('div');
-          }
-        })
-      );
-
-      await vi.waitFor(() => expect(page.identity.admin.authenticated).toBe(true));
-      expect(page.identity.csrfToken).toBe('fixture-csrf');
-      expect(page.resources.nodes).toEqual([]);
-      // Conversations share the Work entry. Quick Open remains available without a Node.
-      const navigationIds = page.application.navigationItems.map((item) => item.id);
-      expect(navigationIds).toContain('nodes');
-      expect(navigationIds).not.toContain('conversations');
-      expect(page.conversation.conversationWorkspace).toBeDefined();
-      vi.stubGlobal('HTMLElement', class {});
-      const quickOpen = Object.assign(new Event('keydown', { cancelable: true }), {
-        key: 'o',
-        ctrlKey: true,
-        shiftKey: true
-      });
-      consoleKeyboardShortcutService.handle(quickOpen as KeyboardEvent);
-      expect(page.interactions.quickOpenVisible).toBe(true);
-
-      const pendingRejected = expect(page.identity.request('/api/pending')).rejects.toMatchObject({
-        name: 'AbortError'
-      });
-      const unauthenticatedRejected = expect(
-        page.identity.request('/api/unauthenticated')
-      ).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
-      expect(fetchMock).toHaveBeenCalledWith('/api/pending', expect.anything());
-      expect(fetchMock).toHaveBeenCalledWith('/api/unauthenticated', expect.anything());
-      resolveUnauthenticated(Response.json({ error: 'UNAUTHENTICATED' }, { status: 401 }));
-      await unauthenticatedRejected;
-      expect(page.identity.admin.authenticated).toBe(false);
-      expect(page.identity.csrfToken).toBe('');
-      expect(page.interactions.quickOpenVisible).toBe(false);
-
-      resolvePending(Response.json({ completed: true }));
-      await pendingRejected;
-      expect(page.identity.admin.authenticated).toBe(false);
-    } finally {
+    onTestFinished(() => {
       rendered?.unmount();
       vi.unstubAllGlobals();
-    }
+    });
+    const navigation = createWorkbenchNavigationService();
+    rendered = renderComponent(
+      defineComponent({
+        setup() {
+          page = createWorkbenchPageController({
+            navigation,
+            management: { items: () => [] },
+            systemManagementSection: 'system',
+            nodeManagementSection: 'resource-nodes',
+            webVersion: '0.10.1'
+          });
+          return () => h('div');
+        }
+      })
+    );
+
+    await vi.waitFor(() => expect(page.identity.admin.authenticated).toBe(true));
+    expect(page.identity.csrfToken).toBe('fixture-csrf');
+    await vi.waitFor(() => expect(page.resources.nodes).toEqual(nodes));
+    // Conversations share the Work entry. Quick Open remains available without a Node.
+    const navigationIds = page.application.navigationItems.map((item) => item.id);
+    expect(navigationIds).toContain('nodes');
+    expect(navigationIds).not.toContain('conversations');
+    expect(page.conversation.conversationWorkspace).toBeDefined();
+    return { page, navigation, fetchMock, resolvePending, resolveUnauthenticated };
+  }
+
+  it('returns to Work and reveals the selected Workspace through the page controller', async () => {
+    const target = { nodeId: 'node-1', workspaceId: 'workspace-1' };
+    const { page, navigation } = await mountAuthenticatedWorkbench([
+      { id: target.nodeId, connected: false, disabled: false }
+    ]);
+    await page.tree.openWorkspaceFromTree(target.nodeId, target.workspaceId);
+    expect(page.selection.workspaceTarget).toEqual(target);
+    const firstReveal = page.tree.workspaceTreeRevealTarget;
+    expect(firstReveal).toEqual(target);
+    navigation.selectView('conversations');
+    expect(navigation.view.value).toBe('conversations');
+    await page.tree.openWorkspaceFromTree(target.nodeId, target.workspaceId);
+    expect(navigation.view.value).toBe('nodes');
+    expect(page.tree.workspaceTreeRevealTarget).not.toBe(firstReveal);
+    expect(page.tree.workspaceTreeRevealTarget).toEqual(target);
+  });
+
+  it('invalidates pending workbench requests when authentication is revoked', async () => {
+    const { page, fetchMock, resolvePending, resolveUnauthenticated } =
+      await mountAuthenticatedWorkbench();
+
+    vi.stubGlobal('HTMLElement', class {});
+    const quickOpen = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: 'o',
+      ctrlKey: true,
+      shiftKey: true
+    });
+    consoleKeyboardShortcutService.handle(quickOpen as KeyboardEvent);
+    expect(page.interactions.quickOpenVisible).toBe(true);
+
+    const pendingRejected = expect(page.identity.request('/api/pending')).rejects.toMatchObject({
+      name: 'AbortError'
+    });
+    const unauthenticatedRejected = expect(
+      page.identity.request('/api/unauthenticated')
+    ).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/pending', expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith('/api/unauthenticated', expect.anything());
+    resolveUnauthenticated(Response.json({ error: 'UNAUTHENTICATED' }, { status: 401 }));
+    await unauthenticatedRejected;
+    expect(page.identity.admin.authenticated).toBe(false);
+    expect(page.identity.csrfToken).toBe('');
+    expect(page.interactions.quickOpenVisible).toBe(false);
+
+    resolvePending(Response.json({ completed: true }));
+    await pendingRejected;
+    expect(page.identity.admin.authenticated).toBe(false);
   });
 
   it('uses the shared shell, bootstrap and styles rather than a second application implementation', () => {
@@ -636,10 +655,6 @@ describe('single shared Web implementation', () => {
     expect(bootstrap).not.toMatch(/createApp|app\.mount|serviceWorker\.register/u);
     expectSharedEntry('ee/web/src/service/theme-preference-service.ts', 'theme');
     expect(existsSync('ee/web/src/styles.css')).toBe(false);
-    const enterpriseSurface = read('ee/web/src/view/workbench/WorkbenchSurface.vue');
-    expect(enterpriseSurface).toContain('.enterprise-frozen-banner');
-    expect(enterpriseSurface).not.toContain('--mar-bg-page');
-    expect(read(`${root}/src/styles.css`)).not.toContain('enterprise-frozen-banner');
     expect(read(`${root}/src/App.vue`)).not.toMatch(
       /MarketingHomePage|WorkbenchPage|StandaloneFilePreviewPage/u
     );
@@ -796,41 +811,11 @@ describe('single shared Web implementation', () => {
     expect(navigation).not.toContain("emit('selectNode'");
   });
 
-  it('maps the shared Workspace activation intent to the enterprise navigation identity', async () => {
-    const view = ref('conversations');
-    const closeMobileSidebar = vi.fn();
-    const revealWorkspace = vi.fn();
-    const touch = vi.fn();
-    const tree = createWorkbenchWorkspaceTreeController({
-      activeTabId: ref('node-1:workspace-1'),
-      tabs: { collection: { touch } },
-      workspaceTarget: ref({ nodeId: 'node-1', workspaceId: 'workspace-1' }),
-      nodes: ref([{ id: 'node-1', connected: true, disabled: false }]),
-      workspaces: ref([{ id: 'workspace-1' }]),
-      tree: { revealWorkspace },
-      view,
-      closeMobileSidebar,
-      activateWorkspace: async () => true
-    } as never);
-    await tree.activateWorkspaceTab({
-      id: 'node-1:workspace-1',
-      nodeId: 'node-1',
-      workspaceId: 'workspace-1',
-      label: 'Workspace',
-      lastActiveAt: 1
-    });
-    expect(view.value).toBe('nodes');
-    expect(touch).toHaveBeenCalledWith('node-1:workspace-1');
-    expect(closeMobileSidebar).toHaveBeenCalledOnce();
-    expect(revealWorkspace).toHaveBeenCalledWith(
-      expect.objectContaining({ nodeId: 'node-1', workspaceId: 'workspace-1' })
-    );
-  });
-
   it('keeps Workspace selection, tree and cache controllers public without product page identifiers', () => {
     for (const [name, entry] of [
       ['workspace-tab-service', 'workspace-tabs'],
       ['workspace-tree-service', 'workspace-tree'],
+      ['workbench-workspace-tree-controller', 'workspace-tree-controller'],
       ['workbench-workspace-selection-service', 'workspace-selection'],
       ['workbench-session-selection-service', 'session-selection'],
       ['workbench-workspace-cache-controller', 'workspace-cache-controller']

@@ -8,10 +8,10 @@ import {
   conversationHostingDisablementAvailability,
   conversationHostingEnablementAvailability,
   createConversationHostingEnablementService
-} from '../../ee/web/src/service/conversation-hosting-enablement-service.js';
+} from '@myagentroam/web-core/hosting-enablement';
 
 describe('Web conversation hosting maintenance service', () => {
-  it('gates one-way enablement on organization ownership, Linux, connection, and current state', () => {
+  it('gates one-way enablement on Linux, connection, and current state', () => {
     const disabled = {
       state: 'DISABLED',
       apiVersion: 1,
@@ -25,7 +25,6 @@ describe('Web conversation hosting maintenance service', () => {
         platform: 'linux',
         connected: true,
         disabled: false,
-        ownerType: 'ORGANIZATION',
         capability: disabled,
         writable: true
       })
@@ -35,21 +34,6 @@ describe('Web conversation hosting maintenance service', () => {
         platform: 'linux',
         connected: true,
         disabled: false,
-        ownerType: 'PERSONAL',
-        capability: disabled,
-        writable: true
-      })
-    ).toEqual({
-      enabled: false,
-      canEnable: false,
-      reasonCode: 'CONVERSATION_HOSTING_ENABLE_ORGANIZATION_NODE_REQUIRED'
-    });
-    expect(
-      conversationHostingEnablementAvailability({
-        platform: 'linux',
-        connected: true,
-        disabled: false,
-        ownerType: 'ORGANIZATION',
         capability: undefined,
         writable: true
       })
@@ -63,7 +47,6 @@ describe('Web conversation hosting maintenance service', () => {
         platform: 'windows',
         connected: true,
         disabled: false,
-        ownerType: 'ORGANIZATION',
         capability: disabled,
         writable: true
       })
@@ -77,7 +60,6 @@ describe('Web conversation hosting maintenance service', () => {
         platform: 'linux',
         connected: false,
         disabled: false,
-        ownerType: 'ORGANIZATION',
         capability: disabled,
         writable: true
       })
@@ -91,7 +73,6 @@ describe('Web conversation hosting maintenance service', () => {
         platform: 'linux',
         connected: true,
         disabled: true,
-        ownerType: 'ORGANIZATION',
         capability: disabled,
         writable: true
       })
@@ -105,7 +86,6 @@ describe('Web conversation hosting maintenance service', () => {
         platform: 'linux',
         connected: true,
         disabled: false,
-        ownerType: 'ORGANIZATION',
         capability: {
           ...disabled,
           state: 'UNAVAILABLE',

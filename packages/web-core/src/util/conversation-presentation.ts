@@ -365,14 +365,6 @@ export function aggregateConversationDisplayItems(
   }
   return result.filter((entry): entry is ConversationDisplayItem => entry !== undefined);
 }
-export function reasoningDisclosureOpen(
-  previousTurnActive: boolean | undefined,
-  _turnActive: boolean,
-  currentOpen: boolean | undefined
-): boolean {
-  if (previousTurnActive === undefined) return false;
-  return currentOpen ?? false;
-}
 
 export function conversationToolEntries(items: readonly ConversationItem[]): readonly {
   readonly id: string;

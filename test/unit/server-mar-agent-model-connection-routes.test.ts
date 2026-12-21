@@ -5,7 +5,6 @@ import type { MysqlServerDatabase } from '../../ee/server/src/mysql/server-datab
 import type { NodeControl } from '../../ee/server/src/node-control.js';
 import { registerMarAgentModelRoutes } from '../../ee/server/src/route/mar-agent-model-routes.js';
 import type { MarAgentModelService } from '../../ee/server/src/service/mar-agent-model-service.js';
-import type { MarAgentRuntimeModelService } from '../../ee/server/src/service/mar-agent-runtime-model-service.js';
 
 const csrfToken = 'csrf-token';
 const headers = { cookie: 'mar_user_session=session-id' };
@@ -94,7 +93,7 @@ function routeFixture() {
   } as unknown as MarAgentModelService & {
     connectionDetails: ReturnType<typeof vi.fn>;
   };
-  const runtimeModels = { prepareTest: vi.fn() } as unknown as MarAgentRuntimeModelService;
+  const runtimeModels = { prepareTest: vi.fn() };
   const nodeControl = { requestNode: vi.fn() } as unknown as NodeControl;
   return {
     database,

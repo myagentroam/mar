@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { NodeConnector } from '../../mar-node/src/connector.js';
 import { NodeDatabase } from '../../mar-node/src/database.js';
 import type { NodeRuntimeState } from '../../mar-node/src/runtime-state.js';
-import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.js';
+import type { CodexAppServerClient } from '../../mar-node/src/runner/codex/codex-app-server.js';
 import {
   capabilities,
   codexProfileClientFactory

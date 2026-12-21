@@ -10,12 +10,7 @@ import {
   browserSettingsSnapshotSchema,
   type BrowserSettingsSnapshot
 } from '@myagentroam/protocol';
-import type {
-  UserSession,
-  UserSessionSummary,
-  UserLocale,
-  AuthenticationAuditEvent
-} from './auth-contracts.js';
+import type { UserSession, UserSessionSummary, UserLocale } from './auth-contracts.js';
 
 export interface MysqlAuthenticationOptions {
   readonly now?: () => number;
@@ -545,29 +540,4 @@ export async function writeMysqlUserLocale(
     now(),
     userId
   ]);
-}
-
-/** Authentication-only audit: never accepts credentials or arbitrary metadata. */
-export async function recordMysqlAuthenticationAudit(
-  connection: Pick<PoolConnection, 'execute'>,
-  event: Omit<AuthenticationAuditEvent, 'ipAddress'> & { readonly ipAddress?: string },
-  now: () => number = Date.now
-): Promise<void> {
-  await connection.execute(
-    `INSERT INTO audit_events
-     (id,event_type,occurred_at,result,actor_user_id,actor_username,authentication_method,actor_ip)
-     VALUES (?,?,?,?,?,(SELECT username FROM users WHERE id=?),?,?)`,
-    [
-      randomUUID(),
-      event.eventType,
-      now(),
-      event.eventType === 'login_failed' || event.eventType === 'login_rate_limited'
-        ? 'FAILED'
-        : 'SUCCESS',
-      event.actorUserId ?? null,
-      event.actorUserId ?? null,
-      'PASSWORD',
-      event.ipAddress ?? null
-    ]
-  );
 }

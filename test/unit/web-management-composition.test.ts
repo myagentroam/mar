@@ -74,6 +74,7 @@ describe('Workbench management composition', () => {
         'skill-sources',
         'mcp-sources',
         'secrets',
+        'network-proxies',
         'mar-agent-models',
         'conversation-templates',
         'configuration',
@@ -81,7 +82,9 @@ describe('Workbench management composition', () => {
       ]);
       for (const item of composition.items(admin)) {
         expect(composition.resolve(item.id, admin).id).toBe(item.id);
-        expect(item.labelKey).toMatch(/^navigation\./u);
+        if (item.id === 'network-proxies')
+          expect(item.labelKey).toBe('networkProxyManagement.title');
+        else expect(item.labelKey).toMatch(/^navigation\./u);
       }
     }
   );
@@ -98,6 +101,7 @@ describe('Workbench management composition', () => {
         'skill-sources',
         'mcp-sources',
         'secrets',
+        'network-proxies',
         'mar-agent-models',
         'oauth',
         'conversation-templates',
@@ -117,6 +121,7 @@ describe('Workbench management composition', () => {
         'skill-sources',
         'mcp-sources',
         'secrets',
+        'network-proxies',
         'mar-agent-models',
         'audit',
         'system'
@@ -131,6 +136,7 @@ describe('Workbench management composition', () => {
         'skill-sources',
         'mcp-sources',
         'secrets',
+        'network-proxies',
         'mar-agent-models',
         'system'
       ]

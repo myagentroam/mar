@@ -4,7 +4,6 @@ import { LiveControl, cancelSession, withTimeout, isRecord } from './direct-cont
 import { bindDirectStreamPath } from './direct-stream-path.mjs';
 import { openDirectTerminalStream } from './direct-terminal-stream.mjs';
 
-export const DIRECT_PREPARE_TIMEOUT_MS = 5000;
 export const DIRECT_SETUP_TIMEOUT_MS = 15000;
 export const DIRECT_ICE_TIMEOUT_MS = 3000;
 export const DIRECT_HEARTBEAT_MS = 10000;

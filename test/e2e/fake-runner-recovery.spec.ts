@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import nodePackage from '../../mar-node/package.json' with { type: 'json' };
 import { expect, test } from '@playwright/test';
 import { NodeConnector } from '../../mar-node/src/connector.js';
-import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.js';
+import type { CodexAppServerClient } from '../../mar-node/src/runner/codex/codex-app-server.js';
 import { FakeRunner, type FakeRunnerStep } from '../../mar-node/src/fake-runner.js';
 import { createTestServerApp as createServerApp } from '../support/create-test-server-app.js';
 

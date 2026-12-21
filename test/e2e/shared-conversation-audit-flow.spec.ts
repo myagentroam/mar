@@ -13,7 +13,7 @@ import {
   type APIResponse
 } from '@playwright/test';
 import { NodeConnector } from '../../mar-node/src/connector.js';
-import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.js';
+import type { CodexAppServerClient } from '../../mar-node/src/runner/codex/codex-app-server.js';
 import { FakeRunner } from '../../mar-node/src/fake-runner.js';
 import { createPlaywrightTestLicenseDocument } from './support/playwright-test-license.js';
 import {

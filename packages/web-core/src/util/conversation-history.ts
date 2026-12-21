@@ -239,10 +239,6 @@ export function conversationPayload(payload: unknown): Record<string, unknown> |
     : undefined;
 }
 
-export function latestConversationVisibleAt(turns: readonly ConversationTurn[]): number {
-  return Math.max(0, ...turns.map((turn) => Math.max(turn.startedAt ?? 0, turn.completedAt ?? 0)));
-}
-
 /** A live message anchor is never a whole-turn or rollback boundary. */
 export function conversationRewindTarget(
   turn: ConversationTurn,

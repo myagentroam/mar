@@ -16,7 +16,6 @@ import { registerSessionRunRoutes } from '../../ee/server/src/route/session-run-
 import { MarAgentRunner } from '../../mar-node/src/runner/mar-agent-runner.js';
 import type { EnvironmentSecretService } from '../../ee/server/src/service/environment-secret-service.js';
 import type { MarAgentModelService } from '../../ee/server/src/service/mar-agent-model-service.js';
-import type { MarAgentRuntimeModelService } from '../../ee/server/src/service/mar-agent-runtime-model-service.js';
 import type { NodeUpgradeService } from '../../packages/server-core/src/node-upgrade-service.js';
 
 const csrfToken = 'csrf-token';
@@ -24,6 +23,10 @@ const headers = {
   cookie: 'mar_user_session=session-id',
   'x-csrf-token': csrfToken
 };
+
+type RuntimeModels = NonNullable<
+  Parameters<typeof registerSessionRunRoutes>[0]['marAgentRuntimeModels']
+>;
 
 describe('Server MAR Agent model authorization routes', () => {
   it('filters the Runner Profile model directory for the current user', async () => {
@@ -301,7 +304,7 @@ describe('Server MAR Agent model authorization routes', () => {
         },
         models: [runtimeModel('review-id')]
       }))
-    } as unknown as MarAgentRuntimeModelService & {
+    } as unknown as RuntimeModels & {
       prepare: ReturnType<typeof vi.fn>;
     };
     const app = Fastify();
