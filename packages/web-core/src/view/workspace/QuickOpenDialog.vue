@@ -381,6 +381,12 @@ function highlightedPath(
   const source = path.toLocaleLowerCase();
   const matched = new Set<number>();
   for (const term of terms) {
+    // Prefer a literal hit over scattered letters in an earlier directory.
+    const start = source.indexOf(term);
+    if (start !== -1) {
+      for (let i = start; i < start + term.length; i++) matched.add(i);
+      continue;
+    }
     let cursor = 0;
     const positions: number[] = [];
     for (const character of term) {
@@ -505,7 +511,8 @@ function onKeydown(event: KeyboardEvent): void {
                 entryContext(entry)
               }}</small>
             </span>
-            <code v-if="entry.kind === 'FILE' || entry.kind === 'WORKSPACE'" class="entry-path"
+            <code v-if="entry.kind === 'WORKSPACE'" class="entry-path">{{ entry.path }}</code>
+            <code v-else-if="entry.kind === 'FILE'" class="entry-path"
               ><span
                 v-for="(fragment, fragmentIndex) in highlightedPath(entry.path, entry.kind)"
                 :key="fragmentIndex"
@@ -711,9 +718,11 @@ function onKeydown(event: KeyboardEvent): void {
   font-family: var(--mar-font-mono);
 }
 .quick-open-match {
+  color: var(--mar-link-text);
+  font-weight: 600;
+}
+.entry-path .quick-open-match {
   color: var(--mar-text-primary);
-  text-decoration: underline;
-  text-underline-offset: 0.14em;
 }
 @media (forced-colors: active) {
   .quick-open-results

@@ -34,7 +34,7 @@ async function colors(page: Page) {
       hover: color('--mar-fill-row-hover'),
       actionHover: color('--mar-action-hover-overlay'),
       overlayHover: color('--mar-overlay-row-hover, var(--mar-fill-row-hover)'),
-      match: color('--mar-text-primary')
+      match: color('--mar-link-text')
     };
     probe.remove();
     return result;
@@ -859,6 +859,35 @@ for (const [view, tab, tableSelector, entry] of [
     }
   });
 }
+
+test('Quick Open prefers contiguous file hits before falling back to fuzzy fragments', async ({
+  page
+}) => {
+  const entries = ['docs/references/dnsd_logo.png', 'src/dns/resolver.ts', 'd-n-s.ts'].map(
+    (path) => ({ kind: 'FILE', path, name: path.split('/').pop() })
+  );
+  await page.route('**/api/workspaces/workspace/files/search?*', (route) =>
+    route.fulfill({ json: { files: { entries, nextCursor: null, truncated: false } } })
+  );
+  await page.goto(fixture.url + 'visual-alignment.html?list-hierarchy=quick&controlled-reads');
+  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Quick Open', exact: true }).fill('DNS');
+  const rows = page.locator('.quick-open-results li');
+  await expect(rows.locator('.entry-path .quick-open-match')).toHaveText([
+    'dns',
+    'dns',
+    'd',
+    'n',
+    's'
+  ]);
+  const match = rows.first().locator('.entry-name .quick-open-match');
+  await expect(match).toHaveCSS('text-decoration-line', 'none');
+  await expect(match).toHaveCSS('font-weight', '600');
+  await expect(rows.first().locator('.entry-path .quick-open-match')).toHaveCSS(
+    'color',
+    (await colors(page)).primary
+  );
+});
 
 for (const theme of ['daylight', 'dark']) {
   test(`Skill and MCP source management search fields stay compact in ${theme}`, async ({

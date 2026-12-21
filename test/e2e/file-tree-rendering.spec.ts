@@ -59,6 +59,15 @@ test('File tree anchors context menus to the pointer or the focused row', async 
     await expect(more).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(more).toBeFocused();
+    await expect(more).toHaveCSS('opacity', '1');
+
+    // Closing with a second pointer click leaves focus on the trigger, not the row.
+    await more.click();
+    await expect(menu).toBeVisible();
+    await more.click();
+    await expect(menu).toBeHidden();
+    await tree.locator('[data-file-path="dist"]').hover();
+    await expect(more).toHaveCSS('opacity', '0');
   } finally {
     await fixture.close();
   }
@@ -217,6 +226,42 @@ test('File tree distinguishes upload regions from internal move targets', async 
   }
 });
 
+test('File tree separates folder selection from expansion in both views', async ({ page }) => {
+  const fixture = await startCustomThemeFixture();
+  try {
+    for (const compact of [false, true]) {
+      await page.goto(fixture.url + 'file-tree.html' + (compact ? '?compact-folders' : ''));
+      const tree = page.getByRole('tree');
+      const other = tree.locator('[data-file-path="dist"]');
+      if (compact) {
+        // Opening the last segment folds its only child into the same row.
+        await tree.locator('[data-segment-path="src/nested"]').click();
+        await expect(tree.locator('[data-segment-path="src/nested"]')).toHaveClass(/is-selected/u);
+      }
+      const path = compact ? 'src/nested/deeper' : 'src';
+      const row = tree.locator(`[data-file-path="${path}"]`);
+      const name = row.locator(compact ? `[data-segment-path="${path}"]` : '.tree-name');
+      await other.locator('.tree-name').click();
+      await row.locator('.tree-chevron').click();
+      await expect(row).toHaveAttribute('aria-expanded', 'true');
+      await expect(other).toHaveAttribute('aria-selected', 'true');
+      await row.press('Enter');
+      await expect(row).toHaveAttribute('aria-expanded', 'false');
+      await expect(other).toHaveAttribute('aria-selected', 'true');
+      await row.press('Space');
+      await expect(row).toHaveAttribute('aria-selected', 'true');
+      await expect(row).toHaveAttribute('aria-expanded', 'false');
+      await other.click();
+      await name.click();
+      await expect(row).toHaveAttribute('aria-selected', 'true');
+      await expect(row).toHaveAttribute('aria-expanded', 'true');
+      if (compact) await expect(name).toHaveClass(/is-selected/u);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('File tree keeps keyboard focus on the same folder when a compact row splits', async ({
   page
 }) => {
@@ -330,8 +375,22 @@ test('File tree selects, moves, uploads and opens menus on individual compact se
 
     await parent.click();
     await expect(parent).toHaveClass(/is-selected/u);
-    await expect(parent).toHaveCSS('text-decoration-line', 'underline');
-    await expect(parent).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(parent).toHaveCSS('text-decoration-line', 'none');
+    const selection = await parent.evaluate((el) => {
+      const probe = document.createElement('span');
+      probe.style.backgroundColor = 'var(--mar-fill-selection)';
+      el.append(probe);
+      const result = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return result;
+    });
+    await expect(parent).toHaveCSS('background-color', selection);
+    await expect(last).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await file.hover();
+    await expect(row.locator('..').locator('button.file-tree-more')).toHaveCSS('opacity', '0');
+    await expect(file.locator('..').locator('button.file-tree-more')).toHaveCSS('opacity', '1');
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    await expect(file).toHaveAttribute('aria-selected', 'false');
     await expect(last).not.toHaveClass(/is-selected/u);
     await expect(last).toHaveCSS('text-decoration-line', 'none');
     await expect(row.locator('..')).not.toHaveClass(/\bselected\b/u);
@@ -339,6 +398,7 @@ test('File tree selects, moves, uploads and opens menus on individual compact se
     await expect(row).toHaveAccessibleName('src');
     // Enter keyboard focus mode before checking the segment's focus-visible outline.
     await page.keyboard.press('Tab');
+    await expect(row.locator('..').locator('button.file-tree-more')).toHaveCSS('opacity', '1');
     await page.keyboard.press('Shift+Tab');
     await expect(row).toBeFocused();
     await row.press('ArrowRight');

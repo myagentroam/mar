@@ -196,7 +196,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       node-id="node"
       workspace-id="workspace"
       session-group="MAIN"
-      :files-ready="false"
+      :files-ready="controlledReads"
       :nodes="[]"
       :sessions="quickSessions"
       :session-title="(session) => session.id"

@@ -135,12 +135,9 @@ const hasFilteredResult = computed(
   () => props.filter.trim().length === 0 || rows.value.some((row) => row.node.path !== '.')
 );
 
-function activate(node: WorkspaceFileTreeNode, event?: MouseEvent): void {
+function openFile(node: WorkspaceFileTreeNode, event?: MouseEvent): void {
   focusedPath.value = node.path;
-  if (node.kind === 'DIRECTORY') {
-    emit('select', node);
-    toggleFromControl(node);
-  } else if (event?.ctrlKey === true || event?.metaKey === true) emit('openExternal', node);
+  if (event?.ctrlKey || event?.metaKey) emit('openExternal', node);
   else emit('open', node);
 }
 
@@ -170,22 +167,23 @@ function menuSegment(row: WorkspaceFileTreeVisibleRow): WorkspaceFileTreeNode | 
   );
 }
 
-function selectSegment(node: WorkspaceFileTreeNode): void {
+function selectDirectory(node: WorkspaceFileTreeNode): void {
   focusedPath.value = node.path;
   revealName(node.path);
   emit('select', node);
 }
 
 function clickRow(event: MouseEvent, row: WorkspaceFileTreeVisibleRow): void {
-  const segment = segmentAt(row, event.target);
-  if (segment !== undefined) selectSegment(segment);
-  else if (
-    row.segments !== undefined &&
-    event.target instanceof Element &&
-    event.target.closest('.tree-chevron')
-  )
-    toggleFromControl(row.node);
-  else activate(row.node, event);
+  const { node } = row;
+  if (node.kind !== 'DIRECTORY') return openFile(node, event);
+  // Only the last folder owns the row's expansion, even when an ancestor is selected.
+  if (event.target instanceof Element && event.target.closest('.tree-chevron')) {
+    focusedPath.value = activeSegment(row).path;
+    return toggleFromControl(node);
+  }
+  const target = segmentAt(row, event.target) ?? node;
+  selectDirectory(target);
+  if (target.path === node.path) toggleFromControl(node);
 }
 
 function openRowMenu(event: MouseEvent | KeyboardEvent, row: WorkspaceFileTreeVisibleRow): void {
@@ -220,7 +218,7 @@ function onKeydown(event: KeyboardEvent, row: WorkspaceFileTreeVisibleRow): void
     const adjacent = row.segments[row.segments.indexOf(segment) + offset];
     if (adjacent) {
       event.preventDefault();
-      selectSegment(adjacent);
+      selectDirectory(adjacent);
       return;
     }
   }
@@ -232,10 +230,9 @@ function onKeydown(event: KeyboardEvent, row: WorkspaceFileTreeVisibleRow): void
     toggleFromControl(row.node);
   } else if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
-    if (row.segments) {
-      if (event.key === ' ') selectSegment(segment);
-      else toggleFromControl(row.node);
-    } else activate(row.node);
+    if (row.node.kind !== 'DIRECTORY') openFile(row.node);
+    else if (event.key === ' ') selectDirectory(segment);
+    else toggleFromControl(row.node);
   }
 }
 
@@ -1121,12 +1118,22 @@ defineExpose({ reveal });
 }
 
 .tree-segment {
-  border-radius: var(--mar-radius-selection);
+  padding: 1px 3px;
+  border-radius: var(--mar-radius-marker);
 }
 
-.tree-segment.is-selected {
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
+.tree-segment.is-selected:not(.drop-target, .is-upload-drop-target) {
+  background-color: var(--mar-fill-selection);
+  color: var(--mar-link-text);
+}
+
+/* Keep the action in the tab order after a pointer click, without a second visible trigger. */
+@media (hover: hover) and (not (any-pointer: coarse)) {
+  .file-tree-virtual-window:has(.file-tree-row-shell:hover)
+    .file-tree-row-shell:not(:hover):has(:focus:is(:not(:focus-visible), [data-mar-pointer-return]))
+    .file-tree-more[aria-expanded='false'] {
+    opacity: 0;
+  }
 }
 
 .file-tree-row:focus-visible:not(:where([data-mar-quiet-focus]))
