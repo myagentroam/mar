@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { NotificationAttentionRequest, ServerNotification } from '@myagentroam/protocol';
-import type { NotificationDeliveryContext } from './workbench-notification-service.js';
+import type { NotificationDeliveryContext } from './notification-contracts.js';
 
 export type AssistantBinding = {
   nodeId: string;

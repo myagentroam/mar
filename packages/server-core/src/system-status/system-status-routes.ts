@@ -1,15 +1,27 @@
 import { statusTimeZone } from './system-status-calendar.js';
 import type { FastifyInstance } from 'fastify';
-import { statusKeys } from '@myagentroam/protocol';
+import {
+  statusKeys,
+  type StatusKey,
+  type StatusSummary,
+  type StatusDetail,
+  type NodeStatusPage
+} from '@myagentroam/protocol';
 import { protectedManagementAdmin, type SessionLookup } from '../session.js';
 import { sendError } from '../http-errors.js';
-import type { SystemStatus } from './system-status.js';
+
+interface StatusQueries {
+  readonly enabled: boolean;
+  summary(days: number): Promise<StatusSummary>;
+  detail(days: number, key: StatusKey): Promise<StatusDetail>;
+  page(days: number, page: number): Promise<NodeStatusPage>;
+}
 
 const root = '/api/admin/system-status';
 export function registerSystemStatusRoutes(
   app: FastifyInstance,
   database: SessionLookup,
-  status?: SystemStatus
+  status?: StatusQueries
 ) {
   for (const section of ['', '/detail', '/nodes'] as const) {
     app.get<{ Querystring: Record<string, unknown> }>(root + section, async (request, reply) => {

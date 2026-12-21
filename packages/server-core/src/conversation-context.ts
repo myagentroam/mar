@@ -23,7 +23,10 @@ export interface ConversationProcessResources {
   readonly git?: Pick<PersonalGitService, 'getRuntime'>;
 }
 export interface ConversationContextDependencies extends ConversationProcessResources {
-  readonly personalAgentRevision?: import('./personal-agent-service.js').PersonalAgentService['revision'];
+  readonly personalAgentRevision?: (
+    userId: number,
+    target: { nodeId: string; conversationId: string }
+  ) => Promise<number | undefined>;
   readonly prepareMemory?: import('./memory/memory-runtime.js').MemoryRuntime['prepare'];
   readonly searchBackendAvailable?: () => boolean;
   readonly conversationInstructions?: (userId: number) => Promise<string>;

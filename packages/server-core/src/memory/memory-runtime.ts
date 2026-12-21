@@ -6,16 +6,43 @@ import {
   parseMemoryPart,
   memoryRecallSchema,
   memorySettlementSchema,
+  type MemoryConfiguration,
   type MemoryReady,
   type MemoryRead,
   type StatusKey
 } from '@myagentroam/protocol';
 import { cueLimit, rankCues, reviewCandidates } from './memory-cues.js';
-import type { MemoryService } from './memory-service.js';
 import { NodeRequestError } from '../node-request-error.js';
-import { memoryTaskTimeoutMs } from './memory-dreaming.js';
-import { memoryQuietMs, type MemoryOwner, type MemorySource } from './memory-store.js';
+import { memoryTaskTimeoutMs, type MemoryDreaming } from './memory-dreaming.js';
+import {
+  memoryQuietMs,
+  type MemoryStore,
+  type MemoryOwner,
+  type MemorySource
+} from './memory-store.js';
 import type { SystemStatusOutcome, SystemStatusSink } from '../system-status/system-status-sink.js';
+
+/** Background recall and learning consume user-scoped data, never administrative mutations. */
+interface MemoryRuntimePort {
+  readonly signal: AbortSignal;
+  userSignal(user: number): AbortSignal;
+  stop(): void;
+  configuration(): Promise<MemoryConfiguration>;
+  readonly store: Pick<
+    MemoryStore,
+    | 'read'
+    | 'prepareSource'
+    | 'reportSource'
+    | 'index'
+    | 'bodies'
+    | 'pendingSources'
+    | 'deferSource'
+    | 'claimSource'
+    | 'commit'
+    | 'saveBatch'
+  >;
+  readonly dream: Pick<MemoryDreaming, 'learn'>;
+}
 
 interface MemoryHistory {
   read: (s: MemoryOwner, input: MemoryRead) => Promise<unknown>;
@@ -34,7 +61,7 @@ export class MemoryRuntime {
   #scanOwner?: AbortSignal;
   #deferred = 0;
   constructor(
-    private readonly memory: MemoryService,
+    private readonly memory: MemoryRuntimePort,
     private readonly history: MemoryHistory,
     private readonly onFailure?: (failure: {
       stage: 'poll' | 'learn';
@@ -342,7 +369,7 @@ export class MemoryRuntime {
     s: MemorySource,
     model: string,
     signal: AbortSignal,
-    effort: import('@myagentroam/protocol').MemoryConfiguration['reasoningEffort']
+    effort: MemoryConfiguration['reasoningEffort']
   ): Promise<boolean> {
     const started = performance.now();
     const owner = signal;

@@ -9,7 +9,7 @@ import type { UserLocale } from './auth-contracts.js';
 import { readMysqlUserLocale, writeMysqlUserLocale } from './mysql-authentication.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import type { NotificationStore } from './notification-contracts.js';
+import type { NotificationStore, NotificationDeliveryContext } from './notification-contracts.js';
 import type { NodeRequestAuthorization } from './node-access-contracts.js';
 import { workbenchNotificationMessages } from './i18n/workbench-notifications.js';
 import {
@@ -17,8 +17,6 @@ import {
   agentNotificationLabelSchema,
   scheduledTaskNotificationPayloadSchema,
   serverNotificationSchema,
-  type NotificationAttentionRequest,
-  type SessionGroup,
   type NotificationTarget as StoredWorkbenchNotificationTarget,
   type ServerNotification as StoredWorkbenchNotification
 } from '@myagentroam/protocol';
@@ -33,14 +31,7 @@ const PREVIEW_DELAY_MS = 15_000;
 const TTL_MS = 24 * 60 * 60_000;
 const CLEANUP_INTERVAL_MS = 5 * 60_000;
 
-export interface NotificationDeliveryContext {
-  readonly runId: string;
-  readonly attention?: NotificationAttentionRequest;
-  readonly sessionGroup?: SessionGroup;
-  readonly templateId?: string;
-  readonly attentionExpiresAt?: number;
-  readonly previewDeadline?: number;
-}
+export type { NotificationDeliveryContext } from './notification-contracts.js';
 
 /** Persists authorized Workbench notifications and dispatches new ones after commit. */
 export class WorkbenchNotificationService {
