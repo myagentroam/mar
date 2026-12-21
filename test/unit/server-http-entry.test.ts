@@ -35,12 +35,14 @@ describe('HTTP product entry', () => {
     { origin: 'http://mar.example.test:5190', environmentOrigin: true, secure: false },
     { origin: 'https://mar.example.test', environmentOrigin: true, secure: true },
     { origin: 'https://mar.example.test', secure: true },
-    { origin: 'https://mar.example.test', override: false, secure: false }
+    { origin: 'http://mar.example.test:5190', envSecure: 'true', secure: true },
+    { origin: 'https://mar.example.test', envSecure: 'false', secure: false },
+    { origin: 'https://mar.example.test', envSecure: 'true', override: false, secure: false }
   ])(
-    'supports login and session recovery at $origin with Secure=$secure',
-    async ({ origin, override, secure, unsetOrigin, environmentOrigin }) => {
+    'supports login and session recovery at $origin with Secure=$secure (case %#)',
+    async ({ origin, envSecure, override, secure, unsetOrigin, environmentOrigin }) => {
       const directory = await mkdtemp(join(tmpdir(), 'mar-http-entry-'));
-      vi.stubEnv('MAR_SECURE_COOKIES', undefined);
+      vi.stubEnv('MAR_SECURE_COOKIES', envSecure);
       vi.stubEnv('MAR_PUBLIC_ORIGIN', environmentOrigin ? origin : undefined);
       vi.spyOn(MysqlServerDatabase.prototype, 'initialize').mockResolvedValue();
       vi.spyOn(MysqlServerDatabase.prototype, 'findUserForLogin').mockResolvedValue({

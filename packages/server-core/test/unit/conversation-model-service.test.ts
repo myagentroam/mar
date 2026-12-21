@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MarAgentModelService } from '../../src/mar-agent-model-service.js';
 
 describe('Conversation model directory', () => {
-  it('filters purpose before name deduplication without narrowing the auxiliary catalog', async () => {
+  function directory() {
     const base = {
       name: 'Shared name',
       protocol: 'ANTHROPIC_MESSAGES',
@@ -78,6 +78,11 @@ describe('Conversation model directory', () => {
       canUseModel,
       canManageModel: canUseModel
     });
+    return { service, execute, canUseModel };
+  }
+
+  it('filters purpose before name deduplication without narrowing the auxiliary catalog', async () => {
+    const { service, execute, canUseModel } = directory();
     const conversation = await service.listForUser(7);
     expect(conversation.map((model) => model.id)).toEqual(['conversation', 'legacy']);
     expect(execute).toHaveBeenCalledWith(
@@ -112,11 +117,11 @@ describe('Conversation model directory', () => {
   });
 
   it('refuses an explicitly selected auxiliary conversation model at the legacy delivery boundary', async () => {
-    const service = new MarAgentModelService({} as never);
-    vi.spyOn(service, 'runtime').mockResolvedValue({
+    const { service } = directory();
+    await expect(service.stored('auxiliary')).resolves.toMatchObject({
       enabled: true,
       conversationModel: false
-    } as never);
+    });
     await expect(service.runtimeForUser(7, 'auxiliary')).rejects.toThrow(
       'MAR_AGENT_MODEL_DISABLED'
     );

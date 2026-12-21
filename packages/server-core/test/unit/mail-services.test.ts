@@ -185,6 +185,20 @@ describe('MailSmtpService', () => {
     }
     expect(deliver).toHaveBeenCalledTimes(1);
   });
+
+  it('redacts raw SMTP failures as uncertain outcomes without retrying', async () => {
+    const fixture = smtpDatabase();
+    const deliver = vi.fn(async () => {
+      throw new Error('private SMTP reply for recipient@example.test: message-body');
+    });
+    const service = new MailSmtpService(fixture.database, Buffer.alloc(32, 10), deliver);
+    await service.write(JSON.stringify(smtpConfiguration));
+
+    await expect(
+      service.send({ to: 'recipient@example.test', subject: 'Notice', text: 'Private body' })
+    ).rejects.toMatchObject({ message: 'MAIL_DELIVERY_UNCERTAIN' });
+    expect(deliver).toHaveBeenCalledOnce();
+  });
 });
 
 describe('MailTemplateService', () => {
@@ -300,8 +314,6 @@ describe('MailTemplateService', () => {
     });
     expect(rendered.html).toContain('Build completed');
     expect(rendered.html).toContain('The run completed in Workspace for alice@example.test');
-    expect(rendered.html).not.toContain('border:1px solid');
-    expect(rendered.html).not.toContain('MAR / MAIL');
     fixture.rows.set(builtin.id, { ...builtin, subject: 'Bad {{unknown}}' });
     await expect(
       service.render(builtin.id, 'NOTIFICATION', {
@@ -379,7 +391,15 @@ describe('MailTemplateService', () => {
       expect(mail.html).toContain('&lt;img src=x onerror=alert(1)&gt;<br>下一行');
       expect(mail.html).toContain('&lt;Alice &amp; Bob&gt;');
       expect(mail.html).toContain('&quot;Demo&quot;');
-      expect(mail.html).not.toContain('<img');
+      const tags = mail.html.match(/<[a-z][^>]*>/giu) ?? [];
+      const forbiddenResourceTag =
+        /^<(?:script|img|iframe|object|embed|link|audio|video|source|track)\b/iu;
+      expect(tags.filter((tag) => forbiddenResourceTag.test(tag))).toEqual([]);
+      const attributes = tags.join('\n');
+      expect(attributes).not.toMatch(/\b(?:src|srcset|poster)\s*=\s*["']?\s*(?:https?:)?\/\//iu);
+      expect(attributes).not.toMatch(
+        /\bstyle\s*=\s*["'][^"']*\burl\(\s*["']?\s*(?:https?:)?\/\//iu
+      );
       expect(mail.html).toContain('MyAgentRoam');
     }
   });

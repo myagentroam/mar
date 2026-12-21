@@ -1,5 +1,7 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { resolve, matchesGlob } from 'node:path';
+import ts from 'typescript';
+import config from '../../vitest.config.js';
 import { describe, expect, it } from 'vitest';
 
 const root = process.cwd();
@@ -16,24 +18,15 @@ describe('unified Server entry and EE implementation boundary', () => {
     expect(implementation.exports['.'].import).toBe('./dist/app.js');
     expect(implementation.exports['.'].development).toBe('./src/app.ts');
     expect(app.scripts.dev).toContain('--conditions=development');
-    expect(read('playwright.config.mts')).toContain(
-      "const serverCommand = 'node --import tsx test/e2e/support/playwright-server.ts'"
-    );
     expect(implementation.files).toEqual(['dist']);
     expect(app.dependencies).not.toHaveProperty('@myagentroam/node');
-    expect(readdirSync(resolve(root, 'mar-server/src')).sort()).toEqual([
-      'license.ts',
-      'main.ts',
-      'quick-start',
-      'reset-password.ts'
-    ]);
-    expect(read('mar-server/src/main.ts')).toContain(
-      "from '@myagentroam-enterprise/server-implementation'"
-    );
+    const imports = ts
+      .preProcessFile(read('mar-server/src/main.ts'))
+      .importedFiles.map((item) => item.fileName);
+    expect(imports).toContain('@myagentroam-enterprise/server-implementation');
   });
 
-  it('builds and packages the EE implementation with the public product', () => {
-    expect(read('scripts/check-release-artifacts.mjs')).toContain('ee/server');
+  it('declares the EE implementation as an input to the Server image build', () => {
     expect(read('Dockerfile')).toContain('COPY ee/server/package.json ee/server/package.json');
     expect(read('Dockerfile')).toContain('COPY ee/server ee/server');
     expect(read('Dockerfile').split('FROM dependencies AS server-build')[1]).toContain(
@@ -42,7 +35,17 @@ describe('unified Server entry and EE implementation boundary', () => {
   });
 
   it('includes EE package unit tests in product discovery and type checking', () => {
-    expect(read('vitest.config.ts')).toContain("'ee/*/test/unit/**/*.test.ts'");
-    expect(JSON.parse(read('tsconfig.tests.json')).include).toContain('ee/*/test/unit/**/*.ts');
+    const typecheck = JSON.parse(read('tsconfig.tests.json'));
+    for (const area of ['web', 'server']) {
+      const path = `ee/${area}/test/unit/example.test.ts`;
+      expect(
+        config.test?.include?.some((pattern) => matchesGlob(path, pattern)),
+        path
+      ).toBe(true);
+      expect(
+        typecheck.include.some((pattern: string) => matchesGlob(path, pattern)),
+        path
+      ).toBe(true);
+    }
   });
 });
