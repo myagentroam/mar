@@ -87,7 +87,17 @@ export function createStaticFencePreviews(
     });
     if (holder.firstElementChild) overflow.unobserve(holder.firstElementChild);
     holder.replaceChildren(content);
-    if (kind === 'mermaid') applyReplyDiagramColors(holder);
+    if (kind === 'mermaid') {
+      applyReplyDiagramColors(holder);
+      const svg = holder.firstElementChild;
+      if (svg instanceof SVGSVGElement) {
+        const { width, height } = svg.viewBox.baseVal;
+        if (width > 0 && height > 0) {
+          svg.style.setProperty('--diagram-width', `${width}px`);
+          svg.style.setProperty('--diagram-ratio', String(width / height));
+        }
+      }
+    }
     overflow.observe(holder);
     if (holder.firstElementChild) overflow.observe(holder.firstElementChild);
   }

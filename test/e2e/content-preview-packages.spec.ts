@@ -872,8 +872,10 @@ test('React chart defaults follow the theme without overriding authored styles',
     const authored = view.locator('.recharts-bar-rectangle path[fill="#a06047"]').first();
     const reset = view.getByRole('button', { name: 'Reset' });
     await expect(bar).toHaveCSS('fill', primary, { timeout: 15_000 });
-    expect(await bar.getAttribute('d')).toMatch(/A\s*4[,\s]+4/);
+    // During entry the radius is capped at half the animated bar height.
+    await expect(bar).toHaveAttribute('d', /A\s*4[,\s]+4/);
     await expect(authored).toHaveCSS('fill', 'rgb(160, 96, 71)');
+    await expect(authored).toHaveAttribute('d', /\S/);
     expect(await authored.getAttribute('d')).not.toMatch(/A\s*4[,\s]+4/);
     await expect(reset).toHaveCSS('background-color', primary);
     await expect(reset).toHaveCSS('border-top-left-radius', '999px');

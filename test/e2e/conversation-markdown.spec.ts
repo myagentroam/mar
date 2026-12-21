@@ -1085,6 +1085,77 @@ test('Reduced motion, short deltas, bulk text and code render directly', async (
   }
 });
 
+// @test-covers packages/web-core/src/view/conversation/ConversationScroll.vue
+// @test-covers packages/markdown-preview/src/util/static-fence-previews.ts
+test('Timeline fits closed diagrams to the scroll area without shrinking React controls', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1080, height: 960 });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&no-older&fence-layout&theme=daylight`
+  );
+  const pane = page.locator('.scroll-fixture');
+  const diagrams = pane.locator('.markdown-mermaid > svg');
+  await expect(diagrams).toHaveCount(3);
+  const slider = pane.getByRole('slider', { name: 'Progress' });
+  await slider.press('ArrowRight');
+  for (const [width, height, working] of [
+    [1080, 920, true],
+    [1080, 920, false],
+    [1080, 510, false],
+    [390, 740, true]
+  ] as const) {
+    await page.setViewportSize({ width, height: 960 });
+    await pane
+      .locator('.composer-host > div')
+      .evaluate((el, active) => el.classList.toggle('composer-working', active), working);
+    await pane.evaluate((el, h) => (el.style.height = `${h}px`), height);
+    const available = await pane.locator('.conversation-scroll').evaluate((el) => {
+      const style = getComputedStyle(el);
+      const content = getComputedStyle(el.querySelector('.conversation-scroll-content')!);
+      return (
+        el.clientHeight -
+        parseFloat(style.paddingTop) -
+        parseFloat(style.paddingBottom) -
+        parseFloat(content.marginTop) -
+        parseFloat(content.marginBottom)
+      );
+    });
+    await expect
+      .poll(() =>
+        diagrams.evaluateAll(
+          (nodes, h) =>
+            nodes.length === 3 &&
+            nodes.every((node) => {
+              const box = (node as SVGSVGElement).viewBox.baseVal;
+              const drawn = node.getBoundingClientRect();
+              const parent = node.parentElement!.getBoundingClientRect();
+              const scale = Math.min(
+                1,
+                parent.width / box.width,
+                Math.max(0.8, (h * 0.65) / box.height)
+              );
+              return (
+                Math.abs(drawn.width - box.width * scale) < 1 &&
+                Math.abs(drawn.height - box.height * scale) < 1 &&
+                Math.abs(drawn.left + drawn.right - parent.left - parent.right) < 1
+              );
+            }),
+          available
+        )
+      )
+      .toBe(true);
+    const holder = pane.locator('.markdown-interactive');
+    const bounds = await holder.evaluate((el) => [
+      el.getBoundingClientRect().width,
+      el.parentElement!.getBoundingClientRect().width
+    ]);
+    expect(bounds[0]).toBeCloseTo(Math.min(720, bounds[1]!), 0);
+    await expect(holder.locator('#preview')).toHaveCSS('max-height', 'none');
+    await expect(slider).toHaveValue('61');
+  }
+});
+
 // @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
 test('History restores React and static fences immediately regardless of motion preference', async ({
   page
@@ -1358,6 +1429,25 @@ test('Mermaid defaults stay compact and readable in the conversation theme', asy
       });
     }
   }
+});
+
+test('Open Mermaid prefixes keep their scale until the closing fence', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 420 });
+  await page.goto(fixture.url + 'conversation-style.html?text-stream');
+  const append = streamBatch(page.getByTestId('stream-text'));
+  const svg = page.locator('[data-reply] .markdown-mermaid svg');
+  const scale = () =>
+    svg.evaluate(
+      (node: SVGSVGElement) => node.getBoundingClientRect().height / node.viewBox.baseVal.height
+    );
+  await append('~~~mermaid\nflowchart TD\n A --> B --> C --> D --> E --> F --> G\n');
+  await expect(svg).toBeVisible();
+  expect(await scale()).toBeCloseTo(1, 2);
+  await append(' G --> H\n');
+  await expect(svg).toContainText('H');
+  expect(await scale()).toBeCloseTo(1, 2);
+  await append('~~~\n');
+  await expect.poll(scale).toBeCloseTo(0.8, 2);
 });
 
 test('Dense diagram replies yield between batches and survive replacement', async ({ page }) => {

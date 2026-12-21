@@ -695,6 +695,7 @@ function onLinkClick(event: MouseEvent): void {
     class="agent-markdown mar-code-syntax"
     :style="contentRevealStyle"
     :data-fence-previews="previewFences ? '' : undefined"
+    :data-streaming-fences="streamingFences ? '' : undefined"
     :data-interactive-disabled="interactiveFences === false || readOnlyPreview ? '' : undefined"
     :data-fence-page-enabled="previewFences && !readOnlyPreview ? '' : undefined"
     v-bind="$attrs"
@@ -1154,6 +1155,26 @@ function onLinkClick(event: MouseEvent): void {
 .agent-markdown :deep(.markdown-mermaid > svg) {
   max-width: 100%;
   height: auto;
+}
+
+/* Open prefixes keep their natural scale. Closing the fence activates the soft
+   height budget; fitting the reading column always takes precedence. */
+.agent-markdown[data-reply]:not([data-streaming-fences]) :deep(.markdown-mermaid > svg),
+.agent-markdown[data-reply] :deep([data-fence-closed] > .markdown-mermaid > svg) {
+  width: min(
+    100%,
+    clamp(
+      var(--diagram-width) * 0.8,
+      var(--mar-reply-viewport-height, 100dvh) * 0.65 * var(--diagram-ratio),
+      var(--diagram-width)
+    )
+  );
+}
+
+.agent-markdown[data-reply] :deep(.markdown-interactive) {
+  max-inline-size: 720px;
+  margin-inline: auto;
+  --mar-interactive-max-height: none;
 }
 
 .agent-markdown :deep(.markdown-math > .katex-display) {

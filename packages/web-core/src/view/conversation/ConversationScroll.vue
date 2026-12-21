@@ -454,7 +454,12 @@ onMounted(() => {
   updateScrollRange();
   scheduleInitialHistoryCheck();
   if (content.value && typeof ResizeObserver !== 'undefined') {
-    contentObserver = new ResizeObserver(() => {
+    contentObserver = new ResizeObserver((entries) => {
+      // Only the scrollport, never its growing message content, sizes inline diagrams.
+      for (const { target, contentRect } of entries) {
+        if (target === element.value && contentRect.height > 0)
+          element.value.style.setProperty('--scroll-content-height', `${contentRect.height}px`);
+      }
       if (element.value) scrollbarGutter.value = scrollbarWidthOf(element.value);
       onScroll();
       scheduleInitialHistoryCheck();
@@ -690,6 +695,11 @@ onBeforeUnmount(() => {
 }
 
 .conversation-scroll {
+  /* Scroll gestures extend behind the header and working badge, but diagrams
+     should fit the unobscured reading area. */
+  --mar-reply-viewport-height: calc(
+    var(--scroll-content-height, 100dvh) - var(--title-overlap, 0px) - var(--working-overlap, 0px)
+  );
   height: 100%;
   min-width: 0;
   overflow: auto;

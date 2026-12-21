@@ -24,9 +24,44 @@ const history = ref<HTMLElement>();
 const parameters = new URL(location.href).searchParams;
 const timelineHistory = parameters.has('timeline-history');
 const renderingHistory = parameters.has('rendering-history');
+const fenceLayout = [
+  '~~~mermaid',
+  'flowchart TD',
+  ' A[提交申请] --> B[校验资料] --> C{审核通过？}',
+  ' C -->|是| D[生成订单] --> E[发送通知] --> F[归档记录] --> G[完成]',
+  ' C -->|否| H[退回修改] --> B',
+  '~~~',
+  '~~~mermaid',
+  'flowchart LR',
+  ' A[草稿] --> B[发布]',
+  '~~~',
+  '~~~mermaid',
+  'sequenceDiagram',
+  ' participant A as 客户端',
+  ' participant B as 接入网关',
+  ' participant C as 订单服务',
+  ' participant D as 库存服务',
+  ' participant E as 支付服务',
+  ' participant F as 消息服务',
+  ' participant G as 通知中心',
+  ' A->>B: 提交订单',
+  ' B->>C: 创建订单',
+  ' C->>D: 锁定库存',
+  ' D-->>C: 锁定成功',
+  ' C->>E: 发起支付',
+  ' E-->>C: 支付成功',
+  ' C->>F: 发布事件',
+  ' F->>G: 发送通知',
+  ' C-->>A: 返回订单状态',
+  '~~~',
+  '~~~ui/tsx',
+  'export default function App(){const [n,set]=React.useState(60);return <div><strong>完成进度</strong><output style={{float:"right"}}>{n}%</output><input aria-label="Progress" type="range" style={{display:"block",width:"100%"}} value={n} onChange={e=>set(+e.target.value)}/></div>}',
+  '~~~'
+].join('\n');
 function loadTimelineHistory(): void {
+  const layout = parameters.has('fence-layout');
   conversation.projection.restoreWindow(
-    Array.from({ length: 3 }, (_, index) => ({
+    Array.from({ length: layout ? 1 : 3 }, (_, index) => ({
       id: `current-${index}`,
       sessionId: selectedSessionId.value!,
       runId: null,
@@ -36,12 +71,14 @@ function loadTimelineHistory(): void {
         kind: 'assistant_message',
         status: 'COMPLETED',
         payload: {
-          text: renderingHistory
-            ? `Current message ${index}, item ${itemIndex}`
-            : Array.from(
-                { length: 24 },
-                (_, line) => `Current message ${index}, line ${line}`
-              ).join('\n\n')
+          text: layout
+            ? fenceLayout
+            : renderingHistory
+              ? `Current message ${index}, item ${itemIndex}`
+              : Array.from(
+                  { length: 24 },
+                  (_, line) => `Current message ${index}, line ${line}`
+                ).join('\n\n')
         }
       }))
     })),
@@ -541,8 +578,14 @@ onMounted(async () => {
     <output data-testid="older-requests">{{ olderRequests }}</output>
     <output data-testid="initial-requests">{{ initialRequests }}</output>
     <output data-testid="guarded-interruption">{{ guardedAtInterruption }}</output>
-    <section class="scroll-fixture">
+    <section class="scroll-fixture" :class="{ 'with-chrome': parameters.has('fence-layout') }">
+      <header
+        v-if="parameters.has('fence-layout')"
+        class="conversation-header"
+        style="height: 48px"
+      />
       <ConversationScroll
+        :fade-edges="parameters.has('fence-layout')"
         :context-key="String(contextKey)"
         :has-older="!parameters.has('no-older') && nextCursor !== null"
         :loading-initial="initialPending"
@@ -605,6 +648,9 @@ onMounted(async () => {
           <p>Latest cached message</p>
         </div>
       </ConversationScroll>
+      <div v-if="parameters.has('fence-layout')" class="composer-host" style="height: 48px">
+        <div class="composer-working" />
+      </div>
     </section>
   </main>
 </template>
@@ -613,6 +659,9 @@ onMounted(async () => {
 .scroll-fixture {
   display: flex;
   height: 500px;
+}
+.with-chrome {
+  flex-direction: column;
 }
 .history {
   display: flex;
