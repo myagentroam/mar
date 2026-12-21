@@ -92,3 +92,34 @@ it('can reissue the same file ticket without restarting upload controls', async 
   };
   expect(tickets).toEqual([expected, expected]);
 });
+
+it('adds acknowledged offsets across files including empty files', async () => {
+  const offsets: number[] = [];
+  await uploadBrowserFiles(
+    (async () => ({})) as WorkbenchHttpService['request'],
+    'workbench',
+    { attachmentId: randomUUID(), chooserId: randomUUID() },
+    [new File(['ab'], 'a'), new File([], 'empty'), new File(['xyz'], 'b')],
+    {
+      signal: new AbortController().signal,
+      progress: (sent) => offsets.push(sent),
+      finishing: () => expect(offsets.at(-1)).toBe(5),
+      async openStream() {
+        const stream = new NodeStream(
+          1,
+          async (frame) => {
+            if (frame.type === 'DATA') {
+              for (const offset of [1, frame.bytes.length])
+                stream.receive({ type: 'DATA', streamId: 1, bytes: encodeUploadOffset(offset) });
+            }
+            if (frame.type === 'FIN') stream.receive({ type: 'FIN', streamId: 1 });
+          },
+          () => undefined
+        );
+        stream.receive({ type: 'DATA', streamId: 1, bytes: encodeUploadOffset(0) });
+        return stream;
+      }
+    }
+  );
+  expect(offsets).toEqual([0, 1, 2, 2, 2, 3, 5]);
+});

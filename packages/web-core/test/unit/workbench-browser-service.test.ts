@@ -7,6 +7,7 @@ import type {
   BrowserUpload
 } from '@myagentroam/protocol';
 import { parseBrowserStreamGrant } from '@myagentroam/protocol/browser-stream';
+import { encodeUploadOffset } from '@myagentroam/protocol/file-upload-stream';
 import { NodeStream } from '@myagentroam/protocol/node-stream';
 import type { OpenWorkbenchNodeStream } from '../../src/service/workbench-node-connection-service.js';
 import { createWorkbenchBrowserService } from '../../src/service/workbench-browser-service.js';
@@ -310,6 +311,90 @@ it.each(['reopen', 'fallback', 'reopen during fallback'] as const)(
     }
     service.hide();
     reply(3);
+  }
+);
+
+it.each(['snapshot-first', 'response-first', 'replacement', 'failure'] as const)(
+  'keeps browser upload feedback scoped to the submitting chooser (%s)',
+  async (order) => {
+    const finish = Promise.withResolvers<unknown>();
+    const service = createWorkbenchBrowserService({
+      connectionId: () => 'workbench',
+      send({ requestId, request }) {
+        queueMicrotask(() =>
+          service.handle({
+            type: 'browser.response',
+            requestId,
+            ...(request.action === 'attach' && {
+              result: { type: 'OPEN', attachmentId: randomUUID(), ticket: 'A'.repeat(32) }
+            })
+          })
+        );
+        return true;
+      },
+      openStream: async (node, request, signal) => {
+        if (request.kind !== 'browser-file-upload')
+          return fixtureStream('transport')(node, request, signal);
+        const stream = new NodeStream(
+          1,
+          async (frame) => {
+            if (frame.type === 'DATA')
+              stream.receive({
+                type: 'DATA',
+                streamId: 1,
+                bytes: encodeUploadOffset(frame.bytes.length)
+              });
+            if (frame.type === 'FIN') stream.receive({ type: 'FIN', streamId: 1 });
+          },
+          () => undefined
+        );
+        stream.receive({ type: 'DATA', streamId: 1, bytes: encodeUploadOffset(0) });
+        return stream;
+      },
+      http: (async (_path, init) => {
+        const { command } = JSON.parse(String(init?.body)) as BrowserUpload;
+        return command.action === 'finish' ? finish.promise : {};
+      }) as WorkbenchHttpService['request']
+    });
+    await service.show(
+      { nodeId: 'node', workspaceId: 'workspace' },
+      { apiVersion: 1, vnc: true, ice: true, nodeGeneration: 'generation' },
+      {} as HTMLCanvasElement,
+      { action: 'resume', browserId: 'browser' },
+      {} as HTMLElement
+    );
+    const chooser = { id: randomUUID(), multiple: false };
+    const next = { id: randomUUID(), multiple: true };
+    const snapshot = { tabs: [], viewVersion: 1 };
+    mock.snapshot!({ ...snapshot, fileChooser: chooser });
+    const uploading = service.upload(chooser.id, [new File(['text'], 'upload.txt')]);
+    try {
+      await vi.waitFor(() => expect(service.uploadStatus.value).toBe('finishing'));
+      expect(service.uploadProgress.value).toEqual({ sent: 4, total: 4 });
+      if (order !== 'response-first') mock.snapshot!(snapshot);
+      expect(service.fileChooser.value).toEqual(chooser);
+      if (order === 'replacement') {
+        mock.snapshot!({ ...snapshot, fileChooser: next });
+        expect(service.uploadStatus.value).toBeUndefined();
+        expect(service.uploadProgress.value).toBeUndefined();
+      }
+      if (order === 'failure' || order === 'replacement')
+        finish.reject(new Error('BROWSER_UPLOAD_FAILED'));
+      else finish.resolve({});
+      await uploading;
+      if (order === 'response-first') mock.snapshot!({ ...snapshot, fileChooser: chooser });
+      expect(service.fileChooser.value).toEqual(order === 'replacement' ? next : undefined);
+      expect(service.error.value).toBe(order === 'failure' ? 'BROWSER_UPLOAD_FAILED' : undefined);
+      if (order === 'failure') {
+        mock.snapshot!({ ...snapshot, fileChooser: next });
+        expect(service.error.value).toBeUndefined();
+      }
+      expect(service.uploadProgress.value).toBeUndefined();
+    } finally {
+      finish.resolve({});
+      await uploading;
+      service.hide();
+    }
   }
 );
 

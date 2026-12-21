@@ -1,4 +1,4 @@
-import { shallowRef } from 'vue';
+import { computed, shallowRef } from 'vue';
 import {
   browserAttachmentOpenSchema,
   browserDownloadPageSchema,
@@ -73,7 +73,16 @@ export function createWorkbenchBrowserService(options: {
   const pictureQuality = shallowRef<BrowserPictureQuality>();
   const streamSample = shallowRef<BrowserStreamSample>();
   const status = shallowRef<'idle' | 'connecting' | 'ready' | 'failed'>('idle');
+  const uploadProgress = shallowRef<{ sent: number; total: number }>();
   const uploadStatus = shallowRef<'sending' | 'finishing' | 'canceling'>();
+  // The Node removes the chooser before setFiles settles. Keep the dialog through
+  // the response, and never reopen an acknowledged chooser from a lagging snapshot.
+  const uploadTarget = shallowRef<BrowserTabSnapshot['fileChooser']>();
+  const completedChooserId = shallowRef<string>();
+  const fileChooser = computed(() => {
+    const offered = snapshot.value?.fileChooser;
+    return uploadTarget.value ?? (offered?.id === completedChooserId.value ? undefined : offered);
+  });
   const visibleBrowserId = shallowRef<string>();
   const error = shallowRef<string>();
   const destination = shallowRef<{ scope: Scope; target: BrowserDestination }>();
@@ -112,6 +121,14 @@ export function createWorkbenchBrowserService(options: {
     return request({ action: 'release', attachmentId: id }).catch(() => undefined);
   }
 
+  function resetUpload(connection: Connection): void {
+    connection.upload?.abort();
+    delete connection.upload;
+    uploadTarget.value = undefined;
+    uploadProgress.value = undefined;
+    uploadStatus.value = undefined;
+  }
+
   function stop(connection: Connection): void {
     connection.attempt++;
     const { attachmentId } = connection;
@@ -120,8 +137,7 @@ export function createWorkbenchBrowserService(options: {
     connection.find?.finish();
     connection.pick?.finish();
     connection.contextMenu?.finish();
-    connection.upload?.abort();
-    uploadStatus.value = undefined;
+    resetUpload(connection);
     clearTimeout(connection.deadline);
     clearTimeout(connection.renew);
     connection.presence?.abort();
@@ -340,6 +356,14 @@ export function createWorkbenchBrowserService(options: {
           value.tabs.some((tab) => tab.id === id && tab.url === url && !tab.loading)
         );
         if (retained.length !== currentIcons.size) tabIcons.value = new Map(retained);
+        if (
+          uploadTarget.value &&
+          value.fileChooser?.id !== uploadTarget.value.id &&
+          (value.fileChooser || uploadStatus.value === 'sending')
+        )
+          resetUpload(connection);
+        if (value.fileChooser && value.fileChooser.id !== snapshot.value?.fileChooser?.id)
+          error.value = undefined;
         snapshot.value = value;
       },
       selection(id, text) {
@@ -536,6 +560,7 @@ export function createWorkbenchBrowserService(options: {
       !attachmentId ||
       !connection ||
       snapshot.value?.fileChooser?.id !== chooserId ||
+      completedChooserId.value === chooserId ||
       (files && connection.upload) ||
       uploadStatus.value === 'finishing' ||
       uploadStatus.value === 'canceling'
@@ -544,6 +569,9 @@ export function createWorkbenchBrowserService(options: {
     connection.upload?.abort();
     const controller = new AbortController();
     connection.upload = controller;
+    uploadTarget.value = snapshot.value.fileChooser;
+    const total = files?.reduce((sum, file) => sum + file.size, 0) ?? 0;
+    uploadProgress.value = files ? { sent: 0, total } : undefined;
     uploadStatus.value = files ? 'sending' : 'canceling';
     error.value = undefined;
     try {
@@ -557,11 +585,16 @@ export function createWorkbenchBrowserService(options: {
             signal
           );
         },
+        progress: (sent) => {
+          if (connection.upload === controller && !controller.signal.aborted)
+            uploadProgress.value = { sent, total };
+        },
         finishing: () => {
           if (connection.upload === controller && !controller.signal.aborted)
             uploadStatus.value = 'finishing';
         }
       });
+      if (connection.upload === controller) completedChooserId.value = chooserId;
     } catch (cause) {
       if (current === connection && !controller.signal.aborted)
         error.value =
@@ -573,7 +606,11 @@ export function createWorkbenchBrowserService(options: {
     } finally {
       if (connection.upload === controller) {
         delete connection.upload;
-        if (current === connection) uploadStatus.value = undefined;
+        if (current === connection) {
+          uploadTarget.value = undefined;
+          uploadProgress.value = undefined;
+          uploadStatus.value = undefined;
+        }
       }
     }
   }
@@ -675,7 +712,9 @@ export function createWorkbenchBrowserService(options: {
       current?.data?.send({ type: 'quality', mode });
     },
     status,
+    fileChooser,
     uploadStatus,
+    uploadProgress,
     error,
     destination,
     openDestination: (scope: Scope, target: BrowserDestination) => {

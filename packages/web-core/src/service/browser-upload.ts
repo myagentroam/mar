@@ -13,6 +13,7 @@ export async function uploadBrowserFiles(
   files: readonly File[] | undefined,
   lifecycle: {
     signal: AbortSignal;
+    progress?: (sent: number) => void;
     finishing: () => void;
     openStream: (
       issueTicket: (signal: AbortSignal) => Promise<string>,
@@ -34,6 +35,7 @@ export async function uploadBrowserFiles(
   }
   const transferId = createUuid();
   await send({ action: 'begin', transferId });
+  let completed = 0;
   for (const [index, file] of files.entries()) {
     await send({ action: 'file', transferId, index, name: file.name, size: file.size });
     const body: BrowserUploadStream = {
@@ -50,8 +52,10 @@ export async function uploadBrowserFiles(
     await sendFileUploadBody(
       await lifecycle.openStream(issueTicket, lifecycle.signal),
       file,
-      lifecycle.signal
+      lifecycle.signal,
+      (offset) => lifecycle.progress?.(completed + offset)
     );
+    completed += file.size;
   }
   lifecycle.finishing();
   try {

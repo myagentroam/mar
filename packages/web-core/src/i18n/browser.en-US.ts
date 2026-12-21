@@ -191,8 +191,14 @@ export const browserEnUS = {
     'Delete “{name}” from the Node? Any copy you saved to your device will be kept.',
   downloadDeleteFailed: 'Could not delete this download.',
   uploadTitle: 'Choose files for this page',
-  uploadChoose: 'Files from this device',
-  uploading: 'Sending files to the Node browser…',
+  uploadChoose: 'Choose files',
+  uploadHint:
+    'The current page will receive the files you choose only after you confirm the upload.',
+  uploadSelection: 'Selected: {count} · {total}',
+  uploadReselect: 'Choose again',
+  uploadConfirm: 'Confirm upload',
+  uploading: 'Uploading to the Node…',
+  uploadFinishing: 'Submitting files to the page…',
   cancelingUpload: 'Canceling file selection…',
   uploadFailed: 'Could not send these files. Cancel and reopen the page’s file picker to try again.'
 };

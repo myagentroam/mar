@@ -637,7 +637,7 @@ test('Closing the last browser page requests Aside closure only after the page i
   }
 });
 
-test('Browser page dialogs fit long prompts and native file inputs without horizontal scrolling', async ({
+test('Browser page dialogs fit long prompts and file selection actions without horizontal scrolling', async ({
   page
 }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html');
@@ -668,8 +668,45 @@ test('Browser page dialogs fit long prompts and native file inputs without horiz
     };
     await checkLayout('Page dialog', 'OK');
     await show({ tabs: [], viewVersion: 2, fileChooser: { id: 'files', multiple: true } });
-    await expect(page.getByLabel('Files from this device')).toBeVisible();
+    const picker = page.getByRole('button', { name: 'Choose files', exact: true });
+    await expect(page.locator('input[type=file]')).toBeHidden();
+    await expect(picker).toBeInViewport();
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), picker.press('Enter')]);
+    expect(chooser.isMultiple()).toBe(true);
+    await chooser.setFiles([]);
+    await expect(picker).toBeEnabled();
     await checkLayout('Choose files for this page', 'Cancel');
+    const [retry] = await Promise.all([page.waitForEvent('filechooser'), picker.press('Enter')]);
+    await retry.setFiles({ name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('ok') });
+    const confirm = page.getByRole('button', { name: 'Confirm upload' });
+    await expect(confirm).toBeFocused();
+    const sample = page.getByText('sample.txt', { exact: true });
+    await expect(sample).toBeVisible();
+    const [reselect] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.getByRole('button', { name: 'Choose again' }).click()
+    ]);
+    await reselect.setFiles([]);
+    await expect(sample).toBeVisible();
+    await expect(page.locator('body')).not.toHaveAttribute('data-file-selection');
+    await expect(confirm).toBeInViewport();
+    await confirm.click();
+    await expect(page.locator('body')).toHaveAttribute(
+      'data-file-selection',
+      JSON.stringify({ id: 'files', names: ['sample.txt'] })
+    );
+    await expect(confirm).toBeDisabled();
+    await page.evaluate(() =>
+      document.dispatchEvent(new CustomEvent('fixture-upload-offset', { detail: 1 }))
+    );
+    await expect(page.getByRole('progressbar')).toHaveAttribute('value', '50');
+    await expect(page.getByText('1 B / 2 B')).toBeVisible();
+    await page.keyboard.press('Escape');
+    const dialog = page.getByRole('dialog', { name: 'Choose files for this page' });
+    await expect(dialog.getByRole('status')).toHaveText('Canceling file selection…');
+    await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+    await show({ tabs: [], viewVersion: 3 });
+    await expect(dialog).toBeHidden();
   } finally {
     await fixture.close();
   }

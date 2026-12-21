@@ -1030,7 +1030,13 @@ async function browserAsideJourney(
         await writeFile(path, 'other');
         paths.push(path);
       }
-      await dialog.locator('input[type=file]').setInputFiles(paths);
+      const [picker] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        dialog.getByRole('button', { name: /^(Choose files|选择文件)$/u }).click()
+      ]);
+      await picker.setFiles(paths);
+      await expect(dialog.getByText('additional-15.txt', { exact: true })).toBeVisible();
+      await dialog.getByRole('button', { name: /^(Confirm upload|确认上传)$/u }).click();
       // Chromium receives the selection only after all files complete staging.
       await expect
         .poll(() => requests.filter((path) => path.startsWith(`/received?name=${label}.txt&`)), {

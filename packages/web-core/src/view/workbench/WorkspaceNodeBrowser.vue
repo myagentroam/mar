@@ -31,6 +31,7 @@ import type {
 import { browserAddress, isBrowserLoopback } from '../../service/browser-link-routing.js';
 import BrowserAddressInput from './BrowserAddressInput.vue';
 import BrowserFindBar from './BrowserFindBar.vue';
+import BrowserUploadDialog from './BrowserUploadDialog.vue';
 import BrowserDownloadsDialog from './BrowserDownloadsDialog.vue';
 import BrowserContextMenu from './BrowserContextMenu.vue';
 import BrowserPerformanceIndicator from './BrowserPerformanceIndicator.vue';
@@ -78,17 +79,8 @@ const invalid = ref(false);
 const answer = ref('');
 const downloadsOpen = ref(false);
 const commandsOpen = ref(false);
-const {
-  snapshot,
-  status,
-  frame,
-  path,
-  streamSample,
-  pictureMode,
-  pictureQuality,
-  error,
-  uploadStatus
-} = props.browser;
+const { snapshot, status, frame, path, streamSample, pictureMode, pictureQuality, error } =
+  props.browser;
 const closingTabs = new Set<string>();
 function closePageTab(id: string): void {
   if (!closingTabs.has(id) && props.browser.send({ type: 'tab.close', tabId: id }))
@@ -280,7 +272,7 @@ function closeFind(restore: boolean): void {
 }
 const blank = computed(() => active.value?.url === 'about:blank');
 const dialog = computed(() => snapshot.value?.dialog);
-const chooser = computed(() => snapshot.value?.fileChooser);
+const chooser = props.browser.fileChooser;
 const canPick = computed(() =>
   Boolean(
     props.capability.elementPick &&
@@ -366,21 +358,9 @@ const pickOverlay = computed(() => {
     height: rect.height * y
   };
 });
-const fileInputId = useId();
 watch([() => snapshot.value?.viewVersion, canFind], () => {
   if (!canFind.value || findVersion !== snapshot.value?.viewVersion) closeFind(false);
 });
-function chooseFiles(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  const files = Array.from(input.files ?? []);
-  input.value = '';
-  if (!chooser.value || files.length === 0) return;
-  void props.browser.upload(chooser.value.id, files);
-}
-
-function cancelFiles(): void {
-  if (chooser.value) void props.browser.upload(chooser.value.id);
-}
 const external = computed(() => {
   const url = active.value?.url;
   return url?.match(/^https?:\/\//iu) && !isBrowserWorkspacePreview(url) ? url : undefined;
@@ -1643,35 +1623,13 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
       :save-workspace="capability.downloadWorkspace === true"
       @close="downloadsOpen = false"
     />
-    <MarDialog
+    <BrowserUploadDialog
       v-if="chooser"
       :key="chooser.id"
-      :model-value="true"
-      :title="t('browser.uploadTitle')"
-      width="min(480px, calc(100vw - 32px))"
-      @update:model-value="(open) => !open && cancelFiles()"
-    >
-      <label :for="fileInputId">{{ t('browser.uploadChoose') }}</label>
-      <input
-        :id="fileInputId"
-        class="node-browser-file-input"
-        type="file"
-        :multiple="chooser.multiple"
-        :disabled="uploadStatus !== undefined"
-        @change="chooseFiles"
-      />
-      <p v-if="uploadStatus" role="status">
-        {{ t(uploadStatus === 'canceling' ? 'browser.cancelingUpload' : 'browser.uploading') }}
-      </p>
-      <p v-else-if="problem" role="alert">{{ problem }}</p>
-      <template #footer>
-        <MarButton
-          :disabled="uploadStatus === 'finishing' || uploadStatus === 'canceling'"
-          @click="cancelFiles"
-          >{{ t('browser.cancel') }}</MarButton
-        >
-      </template>
-    </MarDialog>
+      :chooser="chooser"
+      :browser="browser"
+      :problem="problem"
+    />
     <MarDialog
       v-if="dialog"
       :model-value="true"
@@ -1696,9 +1654,6 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
 </template>
 
 <style scoped>
-.node-browser-file-input {
-  max-inline-size: 100%;
-}
 .node-browser-dialog-message {
   overflow-wrap: anywhere;
 }

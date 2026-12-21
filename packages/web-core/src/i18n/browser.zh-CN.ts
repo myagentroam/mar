@@ -187,8 +187,13 @@ export const browserZhCN = {
   downloadDeleteConfirm: '从 Node 删除「{name}」？已保存到本机的副本不会被删除。',
   downloadDeleteFailed: '无法删除此下载。',
   uploadTitle: '为当前网页选择文件',
-  uploadChoose: '此设备上的文件',
-  uploading: '正在向 Node 浏览器发送文件…',
+  uploadChoose: '选择文件',
+  uploadHint: '确认上传后，当前网页将收到你选择的本机文件。',
+  uploadSelection: '已选 {count} 个文件，共 {total}',
+  uploadReselect: '重新选择',
+  uploadConfirm: '确认上传',
+  uploading: '正在上传到节点…',
+  uploadFinishing: '正在提交给网页…',
   cancelingUpload: '正在取消文件选择…',
   uploadFailed: '无法发送这些文件。请取消后重新打开网页的文件选择器。'
 };

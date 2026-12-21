@@ -195,6 +195,23 @@ document.addEventListener('fixture-browser-snapshot', (event) => {
 document.addEventListener('fixture-open-page', () => {
   requested.value = { url: 'https://example.test/' };
 });
+browser.upload = async (id, files) => {
+  document.body.dataset.fileSelection = JSON.stringify({
+    id,
+    names: files?.map((file) => file.name)
+  });
+  browser.uploadProgress.value = files
+    ? { sent: 0, total: files.reduce((sum, file) => sum + file.size, 0) }
+    : undefined;
+  browser.uploadStatus.value = files ? 'sending' : 'canceling';
+};
+document.addEventListener('fixture-upload-offset', (event) => {
+  const progress = browser.uploadProgress.value;
+  if (!progress) return;
+  const sent = (event as CustomEvent<number>).detail;
+  browser.uploadProgress.value = { ...progress, sent };
+  if (sent === progress.total) browser.uploadStatus.value = 'finishing';
+});
 browser.copySelection = () => fixtureCopy();
 browser.queryContextMenu = async (viewVersion, point) => {
   const id = crypto.randomUUID();
