@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
 import { consoleKeyboardShortcutService } from '../../packages/web-core/src/service/console-keyboard-shortcut-service.js';
+import { createConversationTemplateService } from '../../ee/web/src/service/conversation-template-service.js';
 import { createWorkbenchPageController } from '../../packages/web-core/src/service/workbench-page-controller.js';
 import { createWorkbenchNavigationService } from '../../ee/web/src/service/workbench-navigation-service.js';
 import { renderComponent } from '../../packages/web-core/test/unit/support/component-renderer.js';
@@ -166,20 +167,43 @@ describe('single shared Web implementation', () => {
     }
     const templateManagement = read('ee/web/src/service/conversation-template-service.ts');
     expect(templateManagement).toContain('@myagentroam/web-core/conversation-template-management');
-    expect(templateManagement).toContain('...createCore(request)');
-    expect(templateManagement).not.toContain("request<unknown>('/api/conversation-templates')");
-    expect(templateManagement).toContain('/api/resource-grants');
     const commonTemplateManagement = read(`${root}/src/service/conversation-template-service.ts`);
-    expect(commonTemplateManagement).toContain('listAvailableConversationTemplates(request)');
-    expect(commonTemplateManagement).toContain('/api/admin/conversation-templates');
     expect(commonTemplateManagement).not.toContain('/api/resource-grants');
     expect(read('packages/web-core/src/view/workbench/WorkbenchSurface.vue')).toContain(
       '../../view/conversation/ConversationWorkspacePage.vue'
     );
-    const nodeFeatures = read(`${root}/src/util/node-features.ts`);
-    expect(nodeFeatures).toContain("export const FEATURE_DEMO = '__feature-demo__';");
-    expect(nodeFeatures).toContain("[FEATURE_DEMO]: { introducedIn: '0.9.119' }");
-    expect(nodeFeatures).not.toContain("'conversation-rollback'");
+  });
+
+  it('routes template lists and enterprise grants through the supplied client', async () => {
+    const grant = {
+      id: 'grant-1',
+      resourceType: 'TEMPLATE',
+      templateId: 'template-1',
+      targetType: 'ORGANIZATION',
+      targetOrganizationId: 2,
+      grantScopeOrganizationId: 1,
+      createdByUserId: 3,
+      createdAt: 1
+    };
+    const requests: string[] = [];
+    const service = createConversationTemplateService(async (path) => {
+      const url = new URL(path, 'https://console.test');
+      requests.push(url.pathname);
+      if (url.pathname === '/api/resource-grants') {
+        expect(url.searchParams.getAll('resourceType')).toEqual(['TEMPLATE']);
+        expect(url.searchParams.getAll('templateId')).toEqual([grant.templateId]);
+        return { grants: [grant] } as never;
+      }
+      return { templates: [] } as never;
+    });
+    await expect(service.listAvailable()).resolves.toEqual([]);
+    await expect(service.listAdmin()).resolves.toEqual([]);
+    await expect(service.listGrants(grant.templateId)).resolves.toEqual([grant]);
+    expect(requests).toEqual([
+      '/api/conversation-templates',
+      '/api/admin/conversation-templates',
+      '/api/resource-grants'
+    ]);
   });
 
   it('shares Conversation views, rendering and scroll/image state without private implementation copies', () => {

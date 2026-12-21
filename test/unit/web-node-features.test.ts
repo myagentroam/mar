@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FEATURE_DEMO,
   NODE_FEATURES,
   isNodeVersionInFeatureRange,
   supportsNodeFeature
 } from '@myagentroam/web-core/node-features';
-import { FEATURE_DEMO } from '../../packages/web-core/src/util/node-features.js';
 
 describe('Web Node feature version gates', () => {
   it('keeps the example separate from baseline searches', () => {
+    expect(FEATURE_DEMO).toBe('__feature-demo__');
     expect(NODE_FEATURES[FEATURE_DEMO]).toEqual({ introducedIn: '0.9.119' });
+    expect(NODE_FEATURES).not.toHaveProperty('conversation-rollback');
     expect(supportsNodeFeature('0.9.118', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.119', FEATURE_DEMO)).toBe(true);
     expect(supportsNodeFeature('0.9.120', FEATURE_DEMO)).toBe(true);
