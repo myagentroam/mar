@@ -279,12 +279,13 @@ for (const [width, theme, locale] of [
             .getBoundingClientRect();
           const label = element.querySelector('.agent-markdown, .agent-list-title')!;
           const text = label.getBoundingClientRect();
+          const firstLineCenter = text.top + parseFloat(getComputedStyle(label).lineHeight) / 2;
           const status = element
             .querySelector('.mar-conversation-list-marker')!
             .getBoundingClientRect();
           return {
             precedesText: bullet.right <= text.left,
-            offset: Math.abs(bullet.y + bullet.height / 2 - text.y - text.height / 2),
+            offset: Math.abs(bullet.y + bullet.height / 2 - firstLineCenter),
             statusOffset: Math.abs(bullet.y + bullet.height / 2 - status.y - status.height / 2)
           };
         });
@@ -386,13 +387,13 @@ for (const [width, theme, locale] of [
             const marker = element
               .querySelector('.mar-conversation-list-marker')!
               .getBoundingClientRect();
-            const content = element
-              .querySelector('.mar-conversation-list-content')!
-              .getBoundingClientRect();
+            const body = element.querySelector('.mar-conversation-list-content')!;
+            const content = body.getBoundingClientRect();
+            const firstLineCenter = content.top + parseFloat(getComputedStyle(body).lineHeight) / 2;
             return {
               right: marker.right,
               followsContent: marker.left >= content.right,
-              center: Math.abs(marker.y + marker.height / 2 - content.y - content.height / 2)
+              center: Math.abs(marker.y + marker.height / 2 - firstLineCenter)
             };
           })
         );
