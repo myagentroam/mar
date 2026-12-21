@@ -32,17 +32,13 @@ for (const [width, theme] of [
       const browserCommand = menu.getByRole('menuitem', { name: 'Browser', exact: true });
       const terminalCommand = menu.getByRole('menuitem', { name: 'Terminal', exact: true });
       await expect(add).toBeInViewport();
-      await expect(add).toHaveCSS('padding', '0px');
-      await expect(add).toHaveCSS('width', width < 768 ? '32px' : '30px');
-      await expect(add).toHaveCSS('height', width < 768 ? '32px' : '30px');
-      const gutters = await add.evaluate((button) => {
-        const header = button.closest('header')!;
-        const rect = button.getBoundingClientRect();
-        const top = rect.top - header.getBoundingClientRect().top;
-        return { top, bottom: header.clientHeight - top - rect.height };
-      });
-      expect(gutters.top).toBeGreaterThan(0);
-      expect(gutters.bottom).toBeCloseTo(gutters.top, 1);
+      const tab = (await tabs.getByRole('tab', { selected: true }).locator('..').boundingBox())!;
+      const button = (await add.boundingBox())!;
+      expect(button.y).toBeCloseTo(tab.y, 1);
+      expect(tab.y + tab.height - button.y - button.height).toBeCloseTo(2, 1);
+      expect(button.width).toBe(button.height);
+      await expect(add).not.toHaveCSS('border-bottom-left-radius', '0px');
+      await expect(add.locator('svg')).toHaveCSS('width', '14px');
       await expect(add).toHaveAttribute('aria-haspopup', 'menu');
       await expect(tabs.getByRole('button', { name: addAsideLabel })).toHaveCount(0);
       await expect(add).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -51,7 +47,8 @@ for (const [width, theme] of [
         await add.hover();
         await expect(add).toHaveCSS('background-color', overlay);
       }
-      await add.click();
+      // The outer edge of the original toolbar target must still open the menu.
+      await page.mouse.click(button.x + button.width / 2, button.y + button.height + 1);
       await expect(add).toHaveAttribute('aria-expanded', 'true');
       await expect(menu.getByRole('menuitem')).toHaveText(['Terminal', 'Browser']);
       await expect(browserCommand).toBeVisible();

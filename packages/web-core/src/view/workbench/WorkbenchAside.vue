@@ -311,7 +311,7 @@ onBeforeUnmount(() => {
           <MarDropdown trigger="click" placement="bottom-end" @command="addTool">
             <button
               v-tooltip="t('browser.addAsideTab')"
-              class="mar-icon-button mar-icon-action mar-workbench-action"
+              class="workbench-aside-add mar-tab-action mar-icon-action"
               type="button"
               :aria-label="t('browser.addAsideTab')"
             >
@@ -405,7 +405,20 @@ onBeforeUnmount(() => {
   overscroll-behavior: contain;
 }
 .workbench-aside-tabs :deep(.mar-tab-strip-action) {
-  padding-block-start: 0;
+  align-items: flex-end;
+  padding-block-end: 2px;
+}
+.workbench-aside-add {
+  position: relative;
+  width: calc(var(--mar-tab-strip-item-height, 28px) - 2px);
+  aspect-ratio: 1;
+  height: auto;
+}
+/* Keep the toolbar hit target without enlarging the tab action's hover surface. */
+.workbench-aside-add::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
 }
 @media (max-width: 767px) {
   .workbench-aside-header {
