@@ -43,45 +43,22 @@ const emit = defineEmits<{
   idleUpgradeChanged: [change: { readonly nodeId: string; readonly enabled: boolean }];
 }>();
 
-const ownershipTypeLabel = computed(() =>
-  props.ownership?.ownerType === 'PERSONAL'
-    ? translate('generated.resourceSharingPage.personal2')
-    : translate('generated.resourceSharingPage.organization')
-);
-const ownershipTypeTag = computed<'info' | 'primary'>(() =>
-  props.ownership?.ownerType === 'PERSONAL' ? 'info' : 'primary'
-);
-
-const coreProps = computed(() => ({
-  nodeOpen: props.nodeOpen,
-  workspaceOpen: props.workspaceOpen,
-  usageOpen: props.usageOpen,
-  ...(props.node === undefined ? {} : { node: props.node }),
-  ...(props.workspace === undefined ? {} : { workspace: props.workspace }),
-  ...(props.workspaceNodeId === undefined ? {} : { workspaceNodeId: props.workspaceNodeId }),
-  ...(props.workspaceNodeLabel === undefined
-    ? {}
-    : { workspaceNodeLabel: props.workspaceNodeLabel }),
-  ...(props.workspaceSecretManageable === undefined
-    ? {}
-    : { workspaceSecretManageable: props.workspaceSecretManageable }),
-  ...(props.usage === undefined ? {} : { usage: props.usage }),
-  ...(props.usageLoading === undefined ? {} : { usageLoading: props.usageLoading }),
-  usageDisabledReason: props.usageDisabledReason,
-  ...(props.ownerLabel === undefined ? {} : { ownerLabel: props.ownerLabel }),
-  ...(props.secretWritable === undefined ? {} : { secretWritable: props.secretWritable }),
-  ...(props.upgrade === undefined ? {} : { upgrade: props.upgrade }),
-  ...(props.idleUpgradeAdmin === undefined ? {} : { idleUpgradeAdmin: props.idleUpgradeAdmin }),
-  ...(props.idleUpgradeFrozen === undefined ? {} : { idleUpgradeFrozen: props.idleUpgradeFrozen }),
-  request: props.request,
-  ...(props.ownership === undefined
-    ? {}
-    : { ownershipTypeLabel: ownershipTypeLabel.value, ownershipTypeTag: ownershipTypeTag.value })
-}));
+const coreProps = computed(() => {
+  const { ownership, ...details } = props;
+  if (!ownership) return details;
+  const personal = ownership.ownerType === 'PERSONAL';
+  return {
+    ...details,
+    ownershipTypeLabel: personal
+      ? translate('generated.resourceSharingPage.personal2')
+      : translate('generated.resourceSharingPage.organization'),
+    ownershipTypeTag: personal ? ('info' as const) : ('primary' as const)
+  };
+});
 </script>
 <template>
   <CoreDialogs
-    v-bind="{ ...props, ...coreProps }"
+    v-bind="coreProps"
     @update:node-open="emit('update:nodeOpen', $event)"
     @update:workspace-open="emit('update:workspaceOpen', $event)"
     @update:usage-open="emit('update:usageOpen', $event)"

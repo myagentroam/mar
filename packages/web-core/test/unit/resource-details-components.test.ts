@@ -1,9 +1,10 @@
-import { readFileSync } from 'node:fs';
+import type { ConversationHostingCapability } from '@myagentroam/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import RuntimeEnvironment from '../../src/view/settings/NodeRuntimeEnvironment.vue';
 import WorkspaceGitSettings from '../../src/view/settings/WorkspaceGitSettings.vue';
+import HostingDetails from '../../src/view/settings/HostingNodeDetailsDialogs.vue?unit-render';
 import UnitDetails from '../../src/view/settings/NodeDetailsDialogs.vue?unit-render';
 import UnitRuntimeEnvironment from '../../src/view/settings/NodeRuntimeEnvironment.vue?unit-render';
 import UnitWorkspaceGitSettings from '../../src/view/settings/WorkspaceGitSettings.vue?unit-render';
@@ -109,14 +110,60 @@ describe('Public resource details', () => {
       }
     }
   );
-  it('keeps ownership policies and hosted management in the enterprise extension', () => {
-    const source = readFileSync(
-      new URL('../../src/view/settings/NodeDetailsDialogs.vue', import.meta.url),
-      'utf8'
-    );
-    expect(source).not.toMatch(
-      /@\/|ORGANIZATION|ENTERPRISE|ownerOrganizationId|ConversationHostingMaintenanceCard|enableHosting|disableHosting/u
-    );
+  it('delegates hosting actions to the hosting extension', () => {
+    expect(UnitDetails).toHaveProperty('props.ownershipTypeLabel');
+    expect(UnitDetails).not.toHaveProperty('props.ownerOrganizationId');
+    expect(UnitDetails).toHaveProperty('emits', expect.arrayContaining(['refreshNode']));
+    for (const event of ['enableHosting', 'disableHosting']) {
+      expect(HostingDetails).toHaveProperty('emits', expect.arrayContaining([event]));
+      expect(UnitDetails).not.toHaveProperty('emits', expect.arrayContaining([event]));
+    }
+  });
+  it('renders hosting controls without leaking hosting props to the base dialog', async () => {
+    const warnings = vi.spyOn(console, 'warn');
+    const enable = vi.fn();
+    const view = renderComponent(HostingDetails, {
+      request: vi.fn(async () => ({ secrets: [] })),
+      nodeOpen: true,
+      workspaceOpen: false,
+      usageOpen: false,
+      node: {
+        id: 'node-1',
+        label: 'Fixture Node',
+        platform: 'linux',
+        connected: true,
+        disabled: false
+      },
+      usageDisabledReason: () => '',
+      hosting: {
+        enabled: false,
+        changing: false,
+        canEnable: true,
+        canDisable: false,
+        hint: 'Ready to host'
+      },
+      hostingCapability: {
+        state: 'DISABLED',
+        apiVersion: 1,
+        acceptsNewConversations: false,
+        supportsExistingConversations: false,
+        capacity: 'AVAILABLE'
+      } satisfies ConversationHostingCapability,
+      onEnableHosting: enable
+    });
+    try {
+      await flushComponent();
+      expect(textContent(view.root)).toContain('Ready to host');
+      const label = i18n.global.t('conversationHostingEnablement.enable');
+      await trigger(
+        view.findAll('MarButton').find((button) => textContent(button).trim() === label)!,
+        'onClick'
+      );
+      expect(enable).toHaveBeenCalledOnce();
+      expect(warnings).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
   });
   it('renders public detail extension slots and forwards capability refresh', async () => {
     vi.stubGlobal('HTMLElement', class {});
@@ -248,16 +295,25 @@ describe('Public resource details', () => {
       view.unmount();
     }
   });
-  it('explains the npm upgrade target and Server version ceiling in both locales', () => {
-    const zh =
-      commonMessages['zh-CN'].generated.resourceSharingPage.upgradeToLimitedByTheLatestStable;
-    const en =
-      commonMessages['en-US'].generated.resourceSharingPage.upgradeToLimitedByTheLatestStable;
-    expect(zh).toContain('npm 中不超过当前 Server 版本的最新稳定版本 {value0}');
-    expect(en).toContain(
-      'latest published stable npm version not exceeding the current Server version: {value0}'
-    );
-  });
+  it.each(['zh-CN', 'en-US'] as const)(
+    'interpolates an upgrade target and explains the Server version ceiling in %s',
+    (locale) => {
+      i18n.global.locale.value = locale;
+      const targetVersion = '1.2.3-fixture';
+      const message = i18n.global.t(
+        'generated.resourceSharingPage.upgradeToLimitedByTheLatestStable',
+        { value0: targetVersion }
+      );
+      expect(message).toContain(targetVersion);
+      expect(message).not.toContain('{value0}');
+      expect(message).toMatch(/Server/u);
+      expect(message).toMatch(/npm/u);
+      expect(message).toMatch(
+        locale === 'zh-CN' ? /不高于|不超过/u : /no newer than|not exceeding|at most/iu
+      );
+      expect(message).toMatch(locale === 'zh-CN' ? /稳定/u : /stable/iu);
+    }
+  );
   it('keeps Workspace Git settings concise without stale message keys', async () => {
     i18n.global.locale.value = 'en-US';
 

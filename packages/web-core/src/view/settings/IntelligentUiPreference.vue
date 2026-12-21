@@ -7,9 +7,10 @@ import {
   saveIntelligentUiPreference
 } from '../../service/intelligent-ui-preference-service.js';
 import { translate as t } from '../../service/locale-preference-service.js';
-import type { WorkbenchHttpService } from '../../service/workbench-http-service.js';
 
-const props = defineProps<{ request: WorkbenchHttpService['request'] }>();
+const props = defineProps<{
+  readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
+}>();
 const id = useId();
 const lifetime = new AbortController();
 const enabled = ref<boolean>();

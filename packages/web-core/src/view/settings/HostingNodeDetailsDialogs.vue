@@ -38,7 +38,10 @@ const emit = defineEmits<{
   idleUpgradeChanged: [change: { readonly nodeId: string; readonly enabled: boolean }];
 }>();
 
-const coreProps = computed(() => props);
+const coreProps = computed(() => {
+  const { hosting, hostingCapability, ...details } = props;
+  return details;
+});
 </script>
 <template>
   <CoreDialogs

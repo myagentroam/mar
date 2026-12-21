@@ -14,6 +14,7 @@ import EnterpriseUserManagementPage from '../../src/view/settings/EnterpriseUser
 import OrganizationManagementPage from '../../src/view/settings/OrganizationManagementPage.vue?unit-render';
 import EnterpriseModels from '../../src/view/settings/MarAgentModelManagementPage.vue?unit-render';
 import EnterpriseResources from '../../src/view/settings/ResourceManagementPanel.vue?unit-render';
+import EnterpriseSkillCenter from '../../src/view/skill/SkillCenterPage.vue?unit-render';
 import ResourceManagementFilters from '../../src/view/settings/ResourceManagementFilters.vue?unit-render';
 import WorkspaceRegistrationPicker from '../../src/view/workspace/WorkspaceRegistrationPicker.vue?unit-render';
 import { i18n } from '../../../../packages/web-core/src/service/locale-preference-service.js';
@@ -413,6 +414,7 @@ describe('Enterprise management components', () => {
       { method: 'POST', body: '{}' }
     );
 
+    const warnings = vi.spyOn(console, 'warn');
     const enableHosting = vi.fn();
     const enableView = renderComponent(
       defineComponent({
@@ -441,6 +443,9 @@ describe('Enterprise management components', () => {
       })
     );
     try {
+      expect(enableView.findAll('MarTag').map((tag) => textContent(tag).trim())).toContain(
+        translate('generated.resourceSharingPage.organization')
+      );
       const enable = button(enableView, 'Enable conversation hosting');
       expect(enable.props['type']).toBe('primary');
       expect(await renderToString(createSSRApp(enable.props['icon'] as Component))).toContain(
@@ -448,6 +453,7 @@ describe('Enterprise management components', () => {
       );
       await trigger(enable, 'onClick');
       expect(enableHosting).toHaveBeenCalledOnce();
+      expect(warnings).not.toHaveBeenCalled();
     } finally {
       enableView.unmount();
     }
@@ -1239,6 +1245,58 @@ describe('Enterprise management components', () => {
       const table = view.findAll('MarTable')[0]!;
       expect(table.props['aria-busy']).toBe(false);
       expect(table.props.data).toEqual([]);
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe('Enterprise Skill Center adapter', () => {
+  it('injects enterprise ownership labels into the shared Skill catalog', async () => {
+    const favorites = (id: string, scope: 'ENTERPRISE' | 'ORGANIZATION') => ({
+      id,
+      sourceId: 'source-1',
+      scope,
+      normalizedName: id,
+      featured: false,
+      tags: [],
+      description: 'Fixture skill',
+      repositoryIdentity: 'example/skills',
+      skillPath: `skills/${id}`,
+      commitSha: '0123456789abcdef',
+      currentVersionId: 'version-1',
+      tlsVerified: true,
+      updatedAt: 1,
+      manageable: true
+    });
+    const request = vi.fn(async <T>(path: string): Promise<T> => {
+      if (path.startsWith('/api/skill-favorites?'))
+        return {
+          favorites: [
+            favorites('enterprise-skill', 'ENTERPRISE'),
+            favorites('org-skill', 'ORGANIZATION')
+          ],
+          page: 1,
+          pageSize: 20,
+          total: 2,
+          hasMore: false
+        } as T;
+      if (path === '/api/resources') return { nodes: [], workspaces: [] } as T;
+      throw new Error(`Unexpected fixture request: ${path}`);
+    });
+    const view = renderComponent(EnterpriseSkillCenter, { request, nodes: [] });
+    try {
+      await flushComponent();
+      const text = textContent(view.root);
+      const enterpriseKey = 'generated.skillCenterPage.enterprise';
+      const organizationKey = 'generated.skillCenterPage.organization';
+      expect(i18n.global.te(enterpriseKey, 'en-US')).toBe(true);
+      expect(i18n.global.te(organizationKey, 'en-US')).toBe(true);
+      expect(text).toContain('enterprise-skill');
+      expect(text).toContain(translate(enterpriseKey));
+      expect(text).toContain('org-skill');
+      expect(text).toContain(translate(organizationKey));
+      expect(request).toHaveBeenCalledWith('/api/resources');
     } finally {
       view.unmount();
     }

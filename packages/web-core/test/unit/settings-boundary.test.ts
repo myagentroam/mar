@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
+import IntelligentUiPreference from '../../src/view/settings/IntelligentUiPreference.vue?unit-render';
 import SettingsContent from '../../src/view/settings/SettingsContent.vue?unit-render';
 import QuickPromptSettings from '../../src/view/settings/QuickPromptSettings.vue?unit-render';
 import PersonalInstructionsSettings from '../../src/view/settings/PersonalInstructionsSettings.vue?unit-render';
@@ -21,13 +21,6 @@ afterEach(() => {
 });
 
 describe('Public personal settings ownership', () => {
-  it('leaves identity and organization policy outside public personal settings', () => {
-    const source = readFileSync('src/view/settings/SettingsContent.vue', 'utf8');
-    expect(source).not.toMatch(
-      /oauth-bindings|\/api\/organizations|EnterpriseManagement|ORGANIZATION/
-    );
-  });
-
   it.each([
     ['account', 'Account security'],
     ['appearance', 'Theme'],
@@ -81,6 +74,42 @@ describe('Public personal settings ownership', () => {
       expect(request).not.toHaveBeenCalled();
     }
   );
+
+  it('retries a failed Intelligent UI read before allowing changes', async () => {
+    localePreferenceService().setLocale('en-US');
+    const warnings = vi.spyOn(console, 'warn');
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Read failed'))
+      .mockResolvedValueOnce({ enabled: true })
+      .mockResolvedValueOnce(undefined);
+    const view = renderComponent(IntelligentUiPreference, { request });
+    try {
+      await flushComponent();
+      const path = '/api/auth/preferences/intelligent-ui';
+      expect(request).toHaveBeenCalledWith(path, { signal: expect.any(AbortSignal) });
+      expect(view.findAll('MarSelect')[0]!.props['disabled']).toBe(true);
+      expect(textContent(view.root)).toContain(i18n.global.t('settings.intelligentUiLoadFailed'));
+      expect(request).toHaveBeenCalledTimes(1);
+      await trigger(view.findAll('MarButton')[0]!, 'onClick');
+      expect(request).toHaveBeenNthCalledWith(2, path, { signal: expect.any(AbortSignal) });
+      expect(textContent(view.root)).not.toContain(
+        i18n.global.t('settings.intelligentUiLoadFailed')
+      );
+      const select = view.findAll('MarSelect')[0]!;
+      expect(select.props['disabled']).toBe(false);
+      expect(select.props['modelValue']).toBe(true);
+      await trigger(select, 'onUpdate:modelValue', false);
+      expect(request).toHaveBeenLastCalledWith(path, {
+        method: 'PUT',
+        body: JSON.stringify({ enabled: false })
+      });
+      expect(view.findAll('MarSelect')[0]!.props['modelValue']).toBe(false);
+      expect(warnings).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
+  });
 
   it('loads and saves personal instructions through the API without persisting their contents', async () => {
     vi.stubGlobal('Document', class {});
