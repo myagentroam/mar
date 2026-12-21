@@ -717,6 +717,17 @@ onBeforeUnmount(() => {
   margin: 8px 16px;
   color: var(--mar-control-color-danger);
 }
+@media (min-width: 768px) {
+  .remote-desktop-actions {
+    flex: 0 1 auto;
+    margin-inline-start: auto;
+  }
+  .remote-desktop-selectors {
+    flex: none;
+    width: 18rem;
+    max-width: 100%;
+  }
+}
 @media (max-width: 767px) {
   .remote-desktop-toolbar {
     padding: 0.5rem 0.75rem;

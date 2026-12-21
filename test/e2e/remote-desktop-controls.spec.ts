@@ -49,7 +49,7 @@ test('switches a selected capture back to VIEW through the display selector', as
 });
 
 for (const locale of ['en-US', 'zh-CN']) {
-  test(`Remote desktop selectors share one row on a narrow phone and in landscape: ${locale}`, async ({
+  test(`Remote desktop selectors stay compact on desktop and share one row across viewport sizes: ${locale}`, async ({
     page
   }) => {
     await page.setViewportSize({ width: 320, height: 640 });
@@ -61,20 +61,29 @@ for (const locale of ['en-US', 'zh-CN']) {
     await expect.poll(() => page.evaluate(() => window.desktopControls.modes.length)).toBe(1);
     await page.evaluate(() => window.desktopControls.paint());
     await expect(page.getByTestId('desktop-control')).toBeEnabled();
+    const fields = page.locator('.remote-screen-select');
+    const qualityField = fields.filter({ has: quality });
+    const displayField = fields.filter({ has: screen });
     for (const viewport of [
       { width: 320, height: 640 },
       { width: 390, height: 844 },
       { width: 667, height: 375 },
-      { width: 1024, height: 768 }
+      { width: 1024, height: 768 },
+      { width: 1920, height: 1080 },
+      { width: 3840, height: 2160 }
     ]) {
       await page.setViewportSize(viewport);
-      const a = (await quality.boundingBox())!;
-      const b = (await screen.boundingBox())!;
+      const a = (await qualityField.boundingBox())!;
+      const b = (await displayField.boundingBox())!;
       expect(a.y).toBeCloseTo(b.y, 1);
       expect(a.x + a.width).toBeLessThan(b.x);
       expect(b.x + b.width).toBeLessThanOrEqual(viewport.width);
       const control = (await page.getByTestId('desktop-control').boundingBox())!;
       if (viewport.width >= 667) expect(control.y).toBeCloseTo(a.y, 1);
+      if (viewport.width >= 1024) {
+        expect(b.x + b.width - a.x).toBeLessThanOrEqual(320);
+        expect(control.x - b.x - b.width).toBeCloseTo(8, 1);
+      }
       const paste = (await page.getByTestId('desktop-paste').boundingBox())!;
       expect(control.y).toBeCloseTo(paste.y, 1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
@@ -82,11 +91,16 @@ for (const locale of ['en-US', 'zh-CN']) {
     await page.getByTestId('desktop-control').click();
     const keyboard = page.getByTestId('desktop-keyboard');
     await expect(keyboard).toBeVisible();
-    for (const width of [320, 390, 1024]) {
+    for (const width of [320, 390, 768, 900, 1024, 1920]) {
       await page.setViewportSize({ width, height: 640 });
       const view = (await page.getByTestId('desktop-view').boundingBox())!;
       const keys = (await keyboard.boundingBox())!;
       const paste = (await page.getByTestId('desktop-paste').boundingBox())!;
+      if (width >= 768) {
+        const display = (await displayField.boundingBox())!;
+        expect(display.y).toBeCloseTo(view.y, 1);
+        expect(view.x - display.x - display.width).toBeCloseTo(8, 1);
+      }
       expect(keys.y).toBeCloseTo(view.y, 1);
       expect(paste.y).toBeCloseTo(view.y, 1);
       expect(paste.x + paste.width).toBeLessThanOrEqual(width);
