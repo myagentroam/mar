@@ -1087,7 +1087,12 @@ for (const width of [1280, 390]) {
       const box = await preview.boundingBox();
       const anchor = await trigger.boundingBox();
       if (width >= 768) expect(box!.x).toBeGreaterThan(anchor!.x + anchor!.width);
-      else expect(box!.y).toBeGreaterThan(anchor!.y + anchor!.height);
+      else {
+        expect(box!.y).toBeGreaterThan(anchor!.y + anchor!.height);
+        const bar = await page.locator('.workbench-navigation-bar').boundingBox();
+        const surface = await popover.boundingBox();
+        expect(surface!.y - (bar!.y + bar!.height)).toBeGreaterThanOrEqual(8);
+      }
       await trigger.tap();
       await expect(preview).toHaveCount(0);
       const panel = page.locator('.workbench-activity-panel:visible');

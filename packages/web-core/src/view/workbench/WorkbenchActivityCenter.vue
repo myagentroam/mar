@@ -330,10 +330,15 @@ onBeforeUnmount(() => {
   width: 36px;
 }
 .mobile-mode .activity-reference {
+  /* Extend only the preview anchor past the header, not the button's hit area. */
+  --preview-gap: 8px;
   width: 100%;
-  margin: 0;
+  padding-bottom: var(--preview-gap);
+  margin: 0 0 calc(-1 * var(--preview-gap));
+  pointer-events: none;
 }
 .mobile-mode .activity-center-trigger {
+  pointer-events: auto;
   width: 36px;
   min-height: 0;
   height: 36px;
