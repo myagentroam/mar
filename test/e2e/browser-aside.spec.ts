@@ -243,6 +243,10 @@ async function browserAsideJourney(
         .end('<title>Retry fixture</title><body style="background:rgb(0,0,200)"></body>');
       return;
     }
+    if (request.url?.startsWith('/pending-headers')) {
+      // Keep the previous document visible until Chromium supersedes this navigation.
+      return;
+    }
     if (request.url === '/loading-page') {
       response.writeHead(200, { 'content-type': 'text/html' });
       response.write('<title>Loading fixture</title><p>Loading fixture</p>');
@@ -901,8 +905,17 @@ async function browserAsideJourney(
     await expect(performancePanel).toBeHidden();
     const navigation = page.getByRole('group', { name: /^(Page navigation|网页导航)$/u });
     await expect(navigation.getByRole('button')).toHaveCount(3);
+    await address.fill(`${origin}/pending-headers`);
+    await address.press('Enter');
+    await expect.poll(() => requests.includes('/pending-headers')).toBe(true);
+    const blankTab = tabRow.getByRole('tab').first();
+    await blankTab.click();
+    await expect(blankAddress).toBeVisible();
+    await longTab.click();
+    await expect(longTab).toHaveAttribute('aria-selected', 'true');
     await address.fill(`${origin}/loading-page`);
     await address.press('Enter');
+    await expect.poll(() => requests.includes('/loading-page')).toBe(true);
     const busy = page.getByRole('status', { name: /^(Loading page…|正在加载网页…)$/u });
     const addressRing = busy.locator('.mar-busy-indicator');
     const activeTab = tabRow.getByRole('tab', { selected: true });
@@ -1868,12 +1881,17 @@ async function browserAsideJourney(
     const runningBrowsers = async () =>
       (await readdir(runs)).filter((name) => name.startsWith('browser-'));
     expect(await runningBrowsers()).toHaveLength(1);
+    await address.fill(`${origin}/pending-headers?close`);
+    await address.press('Enter');
+    await expect.poll(() => requests.includes('/pending-headers?close')).toBe(true);
     await page.getByRole('button', { name: /^(Browser commands|浏览器命令)$/u }).click();
     await page.getByRole('menuitem', { name: /^(Close browser|关闭浏览器)$/u }).click();
     await expect(browserTab).toHaveCount(0);
     await expect.poll(runningBrowsers).toEqual([]);
   } finally {
     try {
+      // Release held responses even if a regression blocks attachment disposal.
+      site.closeAllConnections();
       await connector?.stop();
       if (headers) {
         await resetAdminPassword(

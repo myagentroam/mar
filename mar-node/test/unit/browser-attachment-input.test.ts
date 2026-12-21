@@ -38,6 +38,7 @@ async function fixture(navigation?: {
   const releaseInput = vi.fn(async () => {});
   const activity = vi.fn(() => true);
   const snapshot = vi.fn(() => ({ viewVersion, activeId, tabs: [] }));
+  const select = vi.fn();
   const input = vi.fn(async (action: BrowserPageInput) => {
     if (action.type === 'key' && action.edge === 'down') await blocked.promise;
   });
@@ -61,6 +62,7 @@ async function fixture(navigation?: {
       return viewport;
     },
     navigateWithViewport: BrowserTabs.prototype.navigateWithViewport,
+    select,
     navigationView: (version: number) => (version === viewVersion ? page : undefined),
     snapshot,
     canPickElement: (tabId: string) => tabId === activeId,
@@ -116,6 +118,7 @@ async function fixture(navigation?: {
   await vi.waitFor(() => expect(input).toHaveBeenCalledWith(key('down')));
   return {
     attachment,
+    select,
     send,
     input,
     pickElement,
@@ -256,6 +259,44 @@ it('stops a capture that finishes starting after its view was replaced', async (
     expect(f.failed).not.toHaveBeenCalled();
   } finally {
     late.resolve({ stop });
+    await f.attachment.close();
+  }
+});
+
+it('allows a new address and tab selection before navigation commits', async () => {
+  const pending = Promise.withResolvers<void>();
+  const navigate = vi.fn(async (_address: string) => {}).mockReturnValueOnce(pending.promise);
+  const f = await fixture({ resize: async () => {}, navigate });
+  const tabId = randomUUID();
+  try {
+    f.blocked.resolve();
+    for (const address of ['https://example.test/slow', 'https://example.test/next'])
+      f.attachment.receive({ type: 'navigate', address, viewVersion: 1 });
+    f.attachment.receive({ type: 'tab.select', tabId });
+    await vi.waitFor(() => expect(f.select).toHaveBeenCalledExactlyOnceWith(tabId));
+    expect(navigate.mock.calls.flat()).toEqual([
+      'https://example.test/slow',
+      'https://example.test/next'
+    ]);
+    pending.reject(new Error('BROWSER_NAVIGATION_FAILED'));
+    await pending.promise.catch(() => {});
+    expect(f.sendControl).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'command.failed' })
+    );
+    navigate.mockRejectedValueOnce(new Error('BROWSER_NAVIGATION_FAILED'));
+    f.attachment.receive({
+      type: 'navigate',
+      address: 'https://example.test/error',
+      viewVersion: 1
+    });
+    await vi.waitFor(() =>
+      expect(f.sendControl).toHaveBeenCalledWith({
+        type: 'command.failed',
+        code: 'BROWSER_NAVIGATION_FAILED'
+      })
+    );
+  } finally {
+    pending.resolve();
     await f.attachment.close();
   }
 });

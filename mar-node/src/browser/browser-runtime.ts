@@ -37,8 +37,8 @@ type LiveBrowser = {
 
 /** Composition of Node Browser owners, installed only with a deployment's
  * verified execution boundary. The boundary launches an isolated context with
- * an initial page. The runtime closes data
- * attachments before their borrowed browsing resource; it owns no transport,
+ * an initial page. The runtime revokes data attachments before closing their
+ * borrowed browsing resource; it owns no transport,
  * user authentication, network rules or Playwright command state. */
 export class BrowserRuntime {
   readonly attachments: BrowserAttachmentService;
@@ -122,9 +122,12 @@ export class BrowserRuntime {
           hasActiveDownloads: () => tabs.activeDownloadCount > 0,
           close: async () => {
             await access.close();
-            await this.attachments.revokeBrowser(id);
+            // Revocation fences every attachment synchronously. In-flight Playwright
+            // calls may only settle when Chromium exits, so drain them after close.
+            const revoked = this.attachments.revokeBrowser(id);
             await cache?.close();
             await browser.close();
+            await revoked;
             await profile?.release();
           }
         };

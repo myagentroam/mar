@@ -5,6 +5,7 @@ import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
 import { MarInput } from '@myagentroam/mar-ui/input';
+import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { MarTabs } from '@myagentroam/mar-ui/tabs';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import {
@@ -1537,13 +1538,13 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         @input="text"
         @paste.prevent="insertText($event.clipboardData?.getData('text/plain') ?? '')"
       />
-      <div
+      <MarRegionStatus
         v-if="status === 'connecting' || (status === 'idle' && connected)"
-        class="node-browser-loading"
+        placement="center"
         role="status"
       >
-        <MarBusyIndicator />{{ t('browser.connecting') }}
-      </div>
+        <MarIcon name="loading-action" />{{ t('browser.connecting') }}
+      </MarRegionStatus>
       <div v-else-if="status === 'failed'" class="node-browser-placeholder">
         <div class="node-browser-error" role="alert">
           <MarIcon name="connection-off" :size="32" aria-hidden="true" />
@@ -2003,12 +2004,6 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   padding: 1rem;
   gap: 0.75rem;
   max-inline-size: 26rem;
-}
-.node-browser-loading {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  color: var(--mar-ui-text-secondary);
 }
 .node-browser-error {
   display: grid;

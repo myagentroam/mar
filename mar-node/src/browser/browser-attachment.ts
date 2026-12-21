@@ -61,6 +61,8 @@ export class BrowserAttachment {
   private readonly unobserve: () => void;
   private readonly queue: Command[] = [];
   private queuedPointerCommands = 0;
+  private pendingNavigations = 0;
+  private navigationRevision = 0;
   private capture: BrowserPageCapture | undefined;
   private capturing: Promise<void> | undefined;
   private running: Promise<void> | undefined;
@@ -216,7 +218,8 @@ export class BrowserAttachment {
       if (
         pointer
           ? this.queuedPointerCommands >= POINTER_COMMAND_LIMIT
-          : this.queue.length - this.queuedPointerCommands >= COMMAND_LIMIT
+          : this.queue.length - this.queuedPointerCommands + this.pendingNavigations >=
+            COMMAND_LIMIT
       )
         return this.fail('BROWSER_COMMAND_QUEUE_FULL');
       this.queue.push(message);
@@ -545,10 +548,24 @@ export class BrowserAttachment {
         return tabs.navigateWithViewport(
           page,
           async () => {
-            if (command.type === 'navigate') return page.navigate(command.address);
-            if (command.action === 'reload') return page.reload();
-            if (command.action === 'back' || command.action === 'forward')
+            const revision = ++this.navigationRevision;
+            if (
+              command.type === 'navigation' &&
+              (command.action === 'back' || command.action === 'forward')
+            )
               return page.travel(command.action === 'back' ? -1 : 1);
+            if (command.type === 'navigation' && command.action !== 'reload') return;
+            // Order viewport changes and dispatch, not the network commit. The page belongs
+            // to the session: neither a later command nor detaching may wait for its server.
+            const navigation =
+              command.type === 'navigate' ? page.navigate(command.address) : page.reload();
+            this.pendingNavigations++;
+            void navigation
+              .catch((error: unknown) => {
+                if (revision === this.navigationRevision && tabs.activeView === page)
+                  this.commandFailed(error);
+              })
+              .finally(() => this.pendingNavigations--);
           },
           () => !this.closed && tabs.navigationView(command.viewVersion) === page
         );

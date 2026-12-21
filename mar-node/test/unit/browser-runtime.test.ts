@@ -8,6 +8,33 @@ import { BrowserRuntime } from '../../src/browser/browser-runtime.js';
 
 const scope = { workspaceId: 'workspace', userId: 1 };
 
+it('revokes access before closing Chromium without waiting for commands that need its exit', async () => {
+  const profileRoot = await mkdtemp(join(tmpdir(), 'mar-browser-drain-'));
+  const context = Object.assign(new EventEmitter(), { pages: () => [] });
+  const exited = Promise.withResolvers<void>();
+  const close = vi.fn(async () => exited.resolve());
+  const runtime = new BrowserRuntime({
+    maxBrowsers: 1,
+    profileRoot,
+    profileUnused: async () => true,
+    launch: async () => ({ context: context as unknown as BrowserContext, close }),
+    failed: vi.fn()
+  });
+  const revoke = vi.spyOn(runtime.attachments, 'revokeBrowser').mockReturnValueOnce(exited.promise);
+  try {
+    const id = await runtime.open(scope);
+    const closing = runtime.close(scope, id);
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(revoke).toHaveBeenCalledBefore(close);
+    await closing;
+    expect(await runtime.open(scope)).not.toBe(id);
+  } finally {
+    exited.resolve();
+    await runtime.shutdown();
+    await rm(profileRoot, { recursive: true, force: true });
+  }
+});
+
 it('keeps a detached browser alive only while a download receives new bytes', async () => {
   vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
   const profileRoot = await mkdtemp(join(tmpdir(), 'mar-browser-download-idle-'));

@@ -1,6 +1,51 @@
 import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
+test('Browser connection uses the Aside status text and matching starburst size', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-downloads.html');
+  try {
+    for (const [width, locale, label] of [
+      [1280, 'en-US', 'Connecting to the browser…'],
+      [390, 'zh-CN', '正在连接浏览器…']
+    ] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`${fixture.url}browser-downloads.html?locale=${locale}`);
+      await expect(page.locator('.node-browser canvas')).toBeVisible();
+      const setStatus = (status: string) =>
+        page.evaluate((status) => {
+          document.dispatchEvent(
+            new CustomEvent('fixture-download-update', { detail: { revision: 5, status } })
+          );
+        }, status);
+      await setStatus('connecting');
+      const loading = page
+        .locator('.node-browser-body')
+        .getByRole('status')
+        .filter({ hasText: label });
+      await expect(loading).toBeVisible();
+      const icon = loading.locator('[data-mar-icon="loading-action"]');
+      await expect(icon).toBeVisible();
+      const size = await loading.evaluate((element) => {
+        const probe = document.createElement('span');
+        probe.style.fontSize = 'var(--mar-ui-font-size-meta)';
+        element.append(probe);
+        const value = getComputedStyle(probe).fontSize;
+        probe.remove();
+        return value;
+      });
+      await expect(loading).toHaveCSS('font-size', size);
+      await expect(icon).toHaveCSS('width', size);
+      await expect(icon).toHaveCSS('height', size);
+      await setStatus('ready');
+      await expect(loading).toHaveCount(0);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Browser page tabs use the shared selection fill without highlighting the toolbar', async ({
   page
 }, testInfo) => {
