@@ -4831,3 +4831,66 @@ test('Idle hosted timeline keeps rapid wheel travel and lets the reader reverse 
   await page.mouse.wheel(0, -1800);
   await expect.poll(gap).toBeGreaterThan(5000);
 });
+
+test('Hosted Composer references environment and temporary secrets by name', async ({ page }) => {
+  await page.setViewportSize({ width: 1350, height: 760 });
+  const f = await openHostedSend(page);
+  const item = {
+    name: 'TEST_API_KEY',
+    temporaryId: 'c0030ed3-0742-454b-9aed-0567c07d8574',
+    expiresAt: Date.now() + 86400000
+  };
+  await page.route('**/api/composer-secrets', async (route) => {
+    const body = route.request().postDataJSON();
+    expect(body.target).toEqual({ nodeId: 'node-1', conversationId: 'conversation-1' });
+    return route.fulfill({
+      json: body.create
+        ? item
+        : [
+            { ...item, name: 'TMPKEY_79b02e48b31ad6ce', temporaryId: crypto.randomUUID() },
+            { name: 'DEPLOY_TOKEN' },
+            { name: 'GITHUB_TOKEN' }
+          ]
+    });
+  });
+  await expect(f.input).toBeEditable();
+  await f.input.fill('Check the test endpoint $');
+  await expect(page.getByRole('option', { name: 'GITHUB_TOKEN' })).toBeVisible();
+
+  await page.getByRole('option', { name: 'New temporary secret' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('input[type=password]').fill('fixture-only-value');
+  await dialog.locator('input').last().fill(item.name);
+
+  await dialog.getByRole('button', { name: 'Add to message' }).click();
+  await expect(f.input).toBeFocused();
+  await expect(f.input).toHaveValue('Check the test endpoint ');
+  await expect(f.composer.locator('.composer-reference-label')).toHaveText('TEST_API_KEY');
+  await f.send.click();
+  await expect.poll(() => f.requests.length).toBe(1);
+  const { prompt, clientMessageId } = f.requests[0]!;
+  expect(prompt).toContain('<reference type="secret" name="TEST_API_KEY"');
+  expect(prompt).not.toContain('fixture-only-value');
+  f.reply();
+  await expect(f.input).toHaveValue('');
+  await f.emit({ kind: 'run', run: f.run });
+  await f.emit({
+    kind: 'runtime',
+    runtimeEvent: {
+      kind: 'ITEM',
+      executionId: f.run.id,
+      turnId: 'turn-1',
+      sequence: 1,
+      createdAt: f.run.startedAt,
+      payload: {
+        item: {
+          itemId: 'user-1',
+          kind: 'user_message',
+          status: 'COMPLETED',
+          payload: { clientMessageId, text: prompt, contexts: [], delivery: 'ACCEPTED' }
+        }
+      }
+    }
+  });
+  await expect(page.locator('.message-reference-tag')).toHaveText('TEST_API_KEY');
+});

@@ -21,6 +21,7 @@ export const errorPresentationZhCN = {
     USER_API_KEY_NOT_FOUND: '此 Key 已不可用。',
     USER_API_KEY_INVALID: '请检查 Key 名称和有效期。',
     USER_API_KEY_FORBIDDEN: '此 Key 不允许该操作。',
+    SECRET_NOT_FOUND: '密钥已过期或不可用，请移除引用后重新选择或创建。',
     COMPOSER_TAG_INVALID: '所选引用无效或超过容量限制，请移除部分引用后重试。',
     COMPOSER_MESSAGE_TOO_LARGE: '消息及其上下文超过容量限制，请缩短正文或移除部分引用、技能。',
     COMPOSER_IMAGE_CONVERSION_FAILED: '无法将此 BMP 图片转换为 PNG，请另存为 PNG 后重试。',

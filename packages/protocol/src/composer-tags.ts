@@ -239,6 +239,11 @@ export const composerTagSchemas = {
                 label: name
               })
               .strict(),
+            z.strictObject({
+              type: z.literal('secret'),
+              name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/u),
+              temporaryId: z.string().uuid().optional()
+            }),
             composerQuoteSchema
           ])
         )

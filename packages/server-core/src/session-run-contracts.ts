@@ -14,6 +14,7 @@ export interface SessionRunStore extends SessionLookup {
   userDisplayName(userId: number): Promise<string | undefined>;
 }
 export interface ProcessSecretResolver {
+  readonly composerSecrets?: Pick<import('./composer-secrets.js').ComposerSecrets, 'resolve'>;
   resolve(
     userId: number,
     nodeId: string,

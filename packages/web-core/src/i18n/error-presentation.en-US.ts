@@ -25,6 +25,8 @@ export const errorPresentationEnUS = {
     USER_API_KEY_NOT_FOUND: 'This key is no longer available.',
     USER_API_KEY_INVALID: 'Check the key name and expiration.',
     USER_API_KEY_FORBIDDEN: 'This key does not permit this operation.',
+    SECRET_NOT_FOUND:
+      'Secret expired or unavailable. Remove the reference and choose or create another secret.',
     COMPOSER_TAG_INVALID:
       'The selected references are invalid or exceed the limit. Remove some references and try again.',
     COMPOSER_MESSAGE_TOO_LARGE:

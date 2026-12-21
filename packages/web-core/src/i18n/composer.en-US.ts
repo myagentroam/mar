@@ -1,4 +1,27 @@
 export const composerEnUS = {
+  composerSecret: {
+    picker: 'Reference a secret',
+    create: 'New temporary secret',
+    temporary: 'Temporary secrets',
+    environment: 'Environment secrets',
+    hours: '{count} h left',
+    minutes: '{count} min left',
+    expires: 'Expires {time}',
+    remove: 'Remove secret reference {name}',
+    loading: 'Loading secret names…',
+    loadFailed: 'Could not load names. Type $ again to retry.',
+    value: 'Secret value',
+    name: 'Name (optional)',
+    placeholder: 'Leave blank for TMPKEY_ plus 16 random characters',
+    hint: 'Temporary secrets expire after 24 hours or on server restart.',
+    add: 'Add to message',
+    cancel: 'Cancel',
+    required: 'Enter a secret value up to 16 KiB.',
+    invalid:
+      'Use a non-reserved variable name with letters, digits and underscores. Do not start with a digit.',
+    duplicate: 'This name is taken. Choose another.',
+    failed: 'Creation not confirmed. Reopen the list to check.'
+  },
   composerReference: {
     picker: 'Reference files or sessions',
     file: 'Files',

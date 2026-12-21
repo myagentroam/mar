@@ -32,3 +32,71 @@ describe('shared process secret environment', () => {
       expect(supportsSecretEnvironment(metadata)).toBe(false);
   });
 });
+
+import { ComposerSecrets } from '../../src/composer-secrets.js';
+import { serializeComposerTag } from '@myagentroam/protocol';
+describe('Composer secret admission', () => {
+  it('keeps values private and checks owner, target, selection, collisions and exact expiry', () => {
+    let now = 100;
+    const store = new ComposerSecrets(() => now);
+    const target = { nodeId: 'n', workspaceId: 'w' };
+    const base = { TOKEN: 'personal' };
+    const item = store.create(1, target, base, { value: 'fixture-only' });
+    expect(item.name).toMatch(/^TMPKEY_[a-f0-9]{16}$/);
+    const prompt = serializeComposerTag('mar_references', {
+      references: [{ type: 'secret', name: item.name, temporaryId: item.temporaryId }]
+    });
+    expect(JSON.stringify([store.list(1, target, base), prompt, item])).not.toContain(
+      'fixture-only'
+    );
+    expect(store.resolve(1, target, base, 'hi')).toBeUndefined();
+    expect(store.list(2, target, {})).toEqual([]);
+    expect(() => store.resolve(2, target, base, prompt)).toThrow('SECRET_NOT_FOUND');
+    expect(() => store.resolve(1, { ...target, workspaceId: 'other' }, base, prompt)).toThrow(
+      'SECRET_NOT_FOUND'
+    );
+    expect(() => store.create(1, target, base, { name: 'TOKEN', value: 'collision' })).toThrow(
+      'SECRET_ALREADY_EXISTS'
+    );
+    expect(() => store.create(1, target, base, { name: 'tmp-key', value: 'invalid' })).toThrow(
+      'SECRET_NAME_INVALID'
+    );
+    now += 86400000 - 1;
+    expect(store.resolve(1, target, base, prompt)).toEqual([
+      {
+        name: item.name,
+        value: 'fixture-only',
+        temporaryId: item.temporaryId,
+        expiresAt: item.expiresAt
+      }
+    ]);
+    now++;
+    expect(() => store.resolve(1, target, base, prompt)).toThrow('SECRET_NOT_FOUND');
+    expect(store.list(1, target, base)).toEqual([{ name: 'TOKEN' }]);
+  });
+  it('claims a new chat secret once and never exposes it to another conversation', () => {
+    const store = new ComposerSecrets();
+    const item = store.create(
+      1,
+      { draftId: 'draft' },
+      {},
+      { name: 'API_TOKEN', value: 'fixture-only' }
+    );
+    const prompt = serializeComposerTag('mar_references', {
+      references: [{ type: 'secret', name: item.name, temporaryId: item.temporaryId }]
+    });
+    const target = { nodeId: 'n', conversationId: 'first' };
+    expect(store.resolve(1, target, {}, prompt)).toEqual([
+      {
+        name: 'API_TOKEN',
+        value: 'fixture-only',
+        temporaryId: item.temporaryId,
+        expiresAt: item.expiresAt
+      }
+    ]);
+    expect(store.list(1, target, {})).toEqual([item]);
+    expect(() => store.resolve(1, { ...target, conversationId: 'second' }, {}, prompt)).toThrow(
+      'SECRET_NOT_FOUND'
+    );
+  });
+});

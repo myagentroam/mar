@@ -22,6 +22,16 @@ import type {
   CompletionTrigger
 } from '../../service/prompt-completion-service.js';
 
+import { serializeComposerMessage } from '../../service/composer-skill-token-service.js';
+import ComposerSecretPicker from './ComposerSecretPicker.vue';
+import {
+  withSecret,
+  secretAtCursor,
+  type SecretClient,
+  type SecretOption
+} from '../../service/composer-secret-service.js';
+const secretPicker = ref<InstanceType<typeof ComposerSecretPicker>>();
+const secretMatch = ref<ReturnType<typeof secretAtCursor>>();
 const editorElement = ref<HTMLTextAreaElement>();
 const completionEditor = ref<{
   restoreFocus(cursor?: number): void;
@@ -60,6 +70,8 @@ defineExpose({ editorElement, focusAt, focus, replaceRange });
 const props = withDefaults(
   defineProps<{
     input: string;
+    secretClient?: SecretClient | undefined;
+    secretContext?: string | undefined;
     attachmentTarget?: string | undefined;
     placeholder: string;
     working: boolean;
@@ -149,9 +161,61 @@ async function pasteTextAsAttachment(editor: HTMLTextAreaElement): Promise<void>
   emit('attachText', [createLongTextAttachment(text)]);
 }
 
+watch([() => props.secretClient?.key, () => props.secretContext, draftLocked], () => {
+  secretMatch.value = undefined;
+});
+watch(
+  () => props.input,
+  (body) => {
+    if (body !== secretMatch.value?.body) secretMatch.value = undefined;
+  }
+);
+async function closeSecret(option?: SecretOption) {
+  const match = secretMatch.value,
+    client = props.secretClient,
+    context = props.secretContext;
+  secretMatch.value = undefined;
+  await nextTick();
+  if (
+    !match ||
+    client?.key !== props.secretClient?.key ||
+    context !== props.secretContext ||
+    draftLocked.value ||
+    match.body !== props.input
+  )
+    return;
+  if (!option) {
+    focusAt(match.end);
+    return;
+  }
+  const next = withSecret(props.fileReferences, {
+    type: 'secret',
+    name: option.name,
+    ...(option.temporaryId ? { temporaryId: option.temporaryId } : {})
+  });
+  // Check the final encoded size before consuming the user's query.
+  try {
+    serializeComposerMessage(
+      props.skillTokens,
+      match.body.slice(0, match.start) + match.body.slice(match.end),
+      next
+    );
+  } catch {
+    showMessage(translate('errors.COMPOSER_TAG_INVALID'), 'warning');
+    focusAt(match.end);
+    return;
+  }
+  if (!replaceRange(match.start, match.end, '')) return;
+  emit('update:fileReferences', next);
+  focusAt(match.start);
+}
 function onKeydown(event: KeyboardEvent): void {
   // Standalone shares dispatch Escape through this event even while a send is pending.
   if (event.isComposing || (draftLocked.value && event.key !== 'Escape')) return;
+  if (!event.defaultPrevented && secretPicker.value?.handle(event)) {
+    event.preventDefault();
+    return;
+  }
   const editor = editorElement.value;
   if (
     editor &&
@@ -191,6 +255,8 @@ function onEditorInput(event?: InputEvent, source?: 'keyboard' | 'paste'): void 
   const inputSource = source ?? (event?.inputType === 'insertFromPaste' ? 'paste' : 'keyboard');
   emit('update:input', editor.value);
   if (event?.isComposing) return;
+  secretMatch.value =
+    props.secretClient && inputSource === 'keyboard' ? secretAtCursor(editor) : undefined;
   emit('input', editor.selectionStart, inputSource);
 }
 
@@ -214,6 +280,10 @@ watch(
   { flush: 'post' }
 );
 
+function dismissSelectedSecret() {
+  const editor = editorElement.value;
+  if (editor && editor.selectionStart !== editor.selectionEnd) secretMatch.value = undefined;
+}
 function onEditorCursor(event: MouseEvent | KeyboardEvent): void {
   if (draftLocked.value) return;
   if (event instanceof KeyboardEvent) {
@@ -222,6 +292,7 @@ function onEditorCursor(event: MouseEvent | KeyboardEvent): void {
       return;
   }
   const editor = editorElement.value;
+  if (editor && props.secretClient) secretMatch.value = secretAtCursor(editor);
   if (editor !== undefined)
     emit('cursor', editor.selectionStart, event instanceof KeyboardEvent ? event.key : undefined);
 }
@@ -270,6 +341,7 @@ const emit = defineEmits<{
   closeCommand: [state: RunnerCommandState];
   removeSkill: [name: string];
   removeReference: [key: string];
+  'update:fileReferences': [references: readonly ComposerReference[]];
 }>();
 </script>
 
@@ -364,15 +436,20 @@ const emit = defineEmits<{
               :disabled="draftLocked"
               :aria-label="
                 translate(
-                  reference.type === 'session'
-                    ? 'composer.removeSessionReference'
-                    : 'composer.removeFileReference',
-                  { name: reference.label }
+                  reference.type === 'secret'
+                    ? 'composerSecret.remove'
+                    : reference.type === 'session'
+                      ? 'composer.removeSessionReference'
+                      : 'composer.removeFileReference',
+                  { name: reference.type === 'secret' ? reference.name : reference.label }
                 )
               "
               @click="emit('removeReference', composerReferenceKey(reference))"
             >
-              <MarIcon v-if="reference.type === 'session'" name="recent-sessions" />
+              <MarIcon v-if="reference.type === 'secret'" name="secret" /><MarIcon
+                v-else-if="reference.type === 'session'"
+                name="recent-sessions"
+              />
               <FileTypeIcon
                 v-else
                 :name="reference.path"
@@ -386,7 +463,7 @@ const emit = defineEmits<{
         <PromptCompletionEditor
           ref="completionEditor"
           :enabled="completion?.enabled === true"
-          :blocked="readonly || busy || completionBlocked"
+          :blocked="readonly || busy || completionBlocked || !!secretMatch"
           :context-key="completion?.contextKey ?? ''"
           :automatic-key="completion?.automaticKey"
           :automatic-terminal-key="completion?.automaticTerminalKey"
@@ -404,12 +481,22 @@ const emit = defineEmits<{
             enterkeyhint="enter"
             @input="onEditorInput"
             @keydown="onKeydown"
+            @select="dismissSelectedSecret"
             @click="onEditorCursor"
             @keyup="onEditorCursor"
           />
         </PromptCompletionEditor>
         <slot name="toolbar" />
-        <slot v-if="!draftLocked" name="picker" />
+        <ComposerSecretPicker
+          v-if="!draftLocked && secretClient && secretMatch && editorElement"
+          ref="secretPicker"
+          :client="secretClient"
+          :editor="editorElement"
+          :query="secretMatch.query"
+          :mobile="mobileViewport"
+          @close="closeSecret"
+        />
+        <slot v-else-if="!draftLocked" name="picker" />
       </div>
     </div>
   </form>

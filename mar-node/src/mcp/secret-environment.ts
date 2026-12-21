@@ -1,3 +1,5 @@
+import { parseComposerTags, type PreparedExecution } from '@myagentroam/protocol';
+
 const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const MAX_SECRET_COUNT = 128;
 const MAX_SECRET_VALUE_BYTES = 16 * 1024;
@@ -21,4 +23,32 @@ export function parseSecretEnvironment(value: unknown): Readonly<Record<string, 
     environment[name] = secret;
   }
   return environment;
+}
+
+/** Queued inputs may outlive their leases. Never mutate a retained environment snapshot. */
+export function executionEnvironment(
+  base: Readonly<Record<string, string>>,
+  temporary: PreparedExecution['temporarySecrets'],
+  content: string,
+  now = Date.now()
+) {
+  if (!temporary?.length) return base;
+  // Queue edits may remove grants, never introduce or retarget them.
+  const selected = new Map(
+    parseComposerTags(content).flatMap((part) =>
+      part.kind === 'mar_references'
+        ? part.payload.references.flatMap((ref) =>
+            ref.type === 'secret' && ref.temporaryId ? [[ref.temporaryId, ref.name] as const] : []
+          )
+        : []
+    )
+  );
+  return parseSecretEnvironment({
+    ...base,
+    ...Object.fromEntries(
+      temporary
+        .filter((item) => item.expiresAt > now && selected.get(item.temporaryId) === item.name)
+        .map((item) => [item.name, item.value])
+    )
+  });
 }

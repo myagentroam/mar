@@ -234,6 +234,11 @@ describe('Composer product tag presentation', () => {
       { type: 'file' as const, path: 'src/main.ts', label: 'main.ts' },
       { type: 'session' as const, sessionId: 'session-42', label: 'Alpha & <review>' },
       {
+        type: 'secret' as const,
+        name: 'TEST_API_KEY',
+        temporaryId: '878642b7-170f-4b96-85a8-80ed3f7f53d3'
+      },
+      {
         type: 'quote' as const,
         id: 'quote-queue',
         source: 'assistant' as const,

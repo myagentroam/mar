@@ -11,7 +11,7 @@ import { automationPrompt } from '../service/automation-prompt.js';
 import { acquireSandboxMarpa } from '../service/sandbox-marpa.js';
 import { sandboxCommands, commandVersions } from '../bundled-commands.js';
 import { acquireSandboxGit } from '../service/sandbox-git.js';
-import { parseSecretEnvironment } from '../mcp/secret-environment.js';
+import { parseSecretEnvironment, executionEnvironment } from '../mcp/secret-environment.js';
 import { prepareConversationAttachments } from './conversation-attachments.js';
 import { TextDeltaBuffer } from '../service/text-delta-buffer.js';
 import { isPlainRecord } from '../util/records.js';
@@ -81,7 +81,7 @@ class HostedRunEvents {
 
 export type HostedProcessResources = Pick<
   import('@myagentroam/protocol').PreparedExecution,
-  'environment' | 'gitConfiguration'
+  'environment' | 'gitConfiguration' | 'temporarySecrets'
 >;
 
 interface HostedRunAdmission {
@@ -495,7 +495,15 @@ export class ConversationRuns {
               }
             }
           : {}),
-        executionEnvironment: { ...(git?.environment ?? environment), ...bundled.environment },
+        executionEnvironment: {
+          ...executionEnvironment(
+            environment,
+            payload.processResources?.temporarySecrets,
+            input.prompt
+          ),
+          ...(git?.environment ?? {}),
+          ...bundled.environment
+        },
         guaranteedCommands: commandVersions(bundled.commands),
         ...(payload.usageGrant === undefined || this.options.modelUsage === undefined
           ? {}

@@ -165,9 +165,13 @@ describe('Web Hosted Conversation Portal', () => {
     await expect(entry.submit(entry.selectedEffort.value)).rejects.toThrow('offline');
     entry.selectEffort('high');
     expect(entry.selectedEffort.value).toBe('high');
-    await entry.submit(entry.selectedEffort.value);
+    await entry.submit(entry.selectedEffort.value, [{ type: 'secret', name: 'TEST_TOKEN' }]);
     expect(sendMessage).toHaveBeenLastCalledWith(
-      expect.objectContaining({ reasoningEffort: 'high' })
+      expect.objectContaining({
+        reasoningEffort: 'high',
+        historyBody: 'first',
+        prompt: expect.stringContaining('<reference type="secret" name="TEST_TOKEN" />')
+      })
     );
     expect(entry.selectedEffort.value).toBe('low');
   });

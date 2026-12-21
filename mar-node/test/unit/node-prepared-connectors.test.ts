@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { preparedExecutionSchema, type PreparedExecution } from '@myagentroam/protocol';
+import {
+  serializeComposerTag,
+  preparedExecutionSchema,
+  type PreparedExecution
+} from '@myagentroam/protocol';
 import { projectPreparedExecution } from '../../src/service/node-prepared-execution.js';
 
 const connector = {
@@ -170,5 +174,48 @@ describe('prepared connector projection', () => {
     expect(
       projectPreparedExecution('agent.network', { action: 'list' }, prepared, { type: 'execution' })
     ).toEqual({ action: 'list' });
+  });
+});
+
+import { executionEnvironment } from '../../src/mcp/secret-environment.js';
+it('admits temporary secrets only from prepared inputs and drops expired leases at dispatch', () => {
+  const temporarySecrets = [
+    {
+      temporaryId: 'be421354-0754-4024-889b-42a3b8044db2',
+      name: 'API_TOKEN',
+      value: 'fixture',
+      expiresAt: 100
+    }
+  ];
+  const body = { __temporarySecrets: temporarySecrets };
+  for (const operation of ['session.start', 'session.message', 'conversation.runtime.message']) {
+    expect(projectPreparedExecution(operation, body, undefined, undefined)).toEqual({});
+    const result = projectPreparedExecution(
+      operation,
+      {},
+      preparedExecutionSchema.parse({ temporarySecrets }),
+      undefined
+    );
+    expect(
+      operation === 'conversation.runtime.message'
+        ? (result.__hostedProcess as PreparedExecution).temporarySecrets
+        : result.__temporarySecrets
+    ).toEqual(temporarySecrets);
+  }
+  const prompt = serializeComposerTag('mar_references', {
+    references: [
+      { type: 'secret', name: 'API_TOKEN', temporaryId: temporarySecrets[0]!.temporaryId }
+    ]
+  });
+  expect(executionEnvironment({}, temporarySecrets, 'edited', 99)).toEqual({});
+  expect(
+    executionEnvironment({}, temporarySecrets, prompt.replace('be421354', 'be421355'), 99)
+  ).toEqual({});
+  expect(executionEnvironment({ BASE: 'ok' }, temporarySecrets, prompt, 99)).toEqual({
+    BASE: 'ok',
+    API_TOKEN: 'fixture'
+  });
+  expect(executionEnvironment({ BASE: 'ok' }, temporarySecrets, prompt, 100)).toEqual({
+    BASE: 'ok'
   });
 });

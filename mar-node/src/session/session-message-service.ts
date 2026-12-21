@@ -706,6 +706,13 @@ export class SessionMessageService {
             access: (restoredConfiguration ?? currentSession).access,
             collaborationMode: planActive ? 'plan' : 'default',
             secretEnvironment,
+            ...(input.__temporarySecrets
+              ? {
+                  temporarySecrets: input.__temporarySecrets as NonNullable<
+                    import('@myagentroam/protocol').PreparedExecution['temporarySecrets']
+                  >
+                }
+              : {}),
             ...(personalInstructions === undefined ? {} : { personalInstructions }),
             ...(typeof input.__intelligentUi === 'boolean'
               ? { intelligentUi: input.__intelligentUi }

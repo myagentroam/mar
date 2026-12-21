@@ -6,6 +6,7 @@
  * Connect domain capabilities, then the shared Watch coordinator, before activating the page.
  * Do not add page-wide selection state, file HTTP protocols or a second Watch lifecycle here.
  */
+import { composerSecretClient } from './composer-secret-service.js';
 import { useMessageBoxSignal } from './message-box-lifetime.js';
 import {
   computed,
@@ -1414,6 +1415,15 @@ export function createWorkspaceSessionPaneController(
     clearGoal
   };
   const view = {
+    secretClient: computed(() => {
+      const target = state.workspaceTarget.value;
+      return target
+        ? composerSecretClient(common.request, {
+            nodeId: target.nodeId,
+            workspaceId: target.workspaceId
+          })
+        : undefined;
+    }),
     imageResourceUrl: computed(() => {
       const target = state.workspaceTarget.value;
       if (target === undefined) return undefined;

@@ -131,8 +131,8 @@ describe('shared Workbench state composition', () => {
     const asideReferences = aside.createReferences(search);
     main.draft.references.value = [{ type: 'file', path: 'main.txt', label: 'main.txt' }];
     aside.draft.references.value = [{ type: 'file', path: 'child.txt', label: 'child.txt' }];
-    expect(mainReferences.selected.value[0]?.label).toBe('main.txt');
-    expect(asideReferences.selected.value[0]?.label).toBe('child.txt');
+    expect(mainReferences.selected.value[0]).toMatchObject({ type: 'file', label: 'main.txt' });
+    expect(asideReferences.selected.value[0]).toMatchObject({ type: 'file', label: 'child.txt' });
     main.skillTokens.tokens.value = [
       { name: 'main', source: 'WORKSPACE', skillFilePath: 'main/SKILL.md', available: true }
     ];
@@ -222,10 +222,10 @@ describe('shared Workbench state composition', () => {
     expect(aside.conversation.historyPruned.value).toBe(false);
     expect(mainReferences.open.value).toBe(false);
     expect(asideReferences.open.value).toBe(true);
-    expect(mainReferences.selected.value[0]?.label).toBe('main.txt');
+    expect(mainReferences.selected.value[0]).toMatchObject({ type: 'file', label: 'main.txt' });
     expect(main.skillTokens.tokens.value[0]?.name).toBe('main');
     mainTarget.value = { ...mainTarget.value, sessionId: 'main' };
-    expect(mainReferences.selected.value[0]?.label).toBe('main.txt');
+    expect(mainReferences.selected.value[0]).toMatchObject({ type: 'file', label: 'main.txt' });
     expect(main.skillTokens.tokens.value[0]?.name).toBe('main');
     attachments.clearAll();
   });

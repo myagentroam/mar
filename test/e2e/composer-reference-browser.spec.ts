@@ -40,7 +40,10 @@ test('Open Composer pickers preserve native Shift+Arrow text selection', async (
   await page.goto(`${fixture.url}composer-reference-browser.html`);
   const editor = page.locator('textarea.composer-input');
   const list = page.getByRole('listbox');
-  for (const query of ['@alpha', '#review']) {
+  await page.route('**/api/composer-secrets', (route) =>
+    route.fulfill({ json: [{ name: 'TEST_KEY' }] })
+  );
+  for (const query of ['@alpha', '#review', '$TEST']) {
     const text = `First line of the draft\n${query}`;
     await editor.fill(text);
     await expect(list.getByRole('option', { selected: true })).toBeVisible();
@@ -56,6 +59,7 @@ test('Open Composer pickers preserve native Shift+Arrow text selection', async (
       )
       .toBeGreaterThan(0);
     await expect(editor).toHaveValue(text);
+    if (query === '$TEST') await expect(list).toHaveCount(0);
   }
   expect(
     await page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.sends)
@@ -553,4 +557,72 @@ test('long mixed candidate names stay bounded at mobile width', async ({ page },
   await expect(picker.locator('.session-candidate .entry-kind')).toHaveCount(0);
   await expect(picker).not.toContainText('other-12');
   await page.screenshot({ path: testInfo.outputPath('composer-reference-mobile-long-dark.png') });
+});
+
+test('Composer creates and recalls secrets without putting values into messages', async ({
+  page
+}) => {
+  const option = {
+    name: 'TMPKEY_0123456789abcdef',
+    temporaryId: crypto.randomUUID(),
+    expiresAt: Date.now() + 86400000
+  };
+  let created = false;
+  await page.route('**/api/composer-secrets', async (route) => {
+    const body = JSON.parse(route.request().postData()!);
+    expect(body.target).toEqual({ nodeId: 'node', workspaceId: 'workspace' });
+    if (body.create) {
+      expect(body.create).toEqual({ name: '', value: 'fixture-only' });
+      created = true;
+      return route.fulfill({ json: option });
+    }
+    await route.fulfill({ json: [...(created ? [option] : []), { name: 'TEST_API_KEY' }] });
+  });
+  await page.goto(`${fixture.url}composer-reference-browser.html`);
+  const editor = page.locator('textarea.composer-input');
+  await editor.fill('Use $');
+  await expect(page.getByRole('option', { name: 'TEST_API_KEY' })).toBeVisible();
+  await editor.press('Escape');
+  await expect(editor).toHaveValue('Use $');
+  await editor.fill('Use $TEST');
+  await expect(page.getByRole('option', { name: 'TEST_API_KEY' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await editor.press('Control+a');
+  await expect(page.locator('.secret-picker')).toHaveCount(0);
+  await editor.fill('Use $TEST');
+  await expect(page.getByRole('option', { name: 'TEST_API_KEY' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await editor.press('Meta+Enter');
+  await expect(editor).toHaveValue('Use ');
+  await editor.pressSequentially('$');
+  await page.getByRole('option', { name: 'New temporary secret' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('Use $');
+  await editor.press('Backspace');
+  await editor.pressSequentially('$');
+  await page.getByRole('option', { name: 'New temporary secret' }).click();
+  await expect(dialog.locator('.secret-hint')).toHaveText(
+    'Temporary secrets expire after 24 hours or on server restart.'
+  );
+  await dialog.locator('input[type=password]').fill('fixture-only');
+  await dialog.getByRole('button', { name: 'Add to message' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await page.getByRole('button', { name: `Remove secret reference ${option.name}` }).click();
+  await editor.fill('Use $');
+  await page.getByRole('option', { name: new RegExp(option.name) }).click();
+  await editor.press('Enter');
+  await expect(page.locator('.message-reference-tag')).toHaveText(['TEST_API_KEY', option.name]);
+  const messages = await page.evaluate(
+    () => (window as ReferenceHarnessWindow).__referenceHarness.messages
+  );
+  expect(messages).toHaveLength(1);
+  expect(messages[0]).not.toContain('fixture-only');
 });

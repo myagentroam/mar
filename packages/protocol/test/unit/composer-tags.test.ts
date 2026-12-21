@@ -10,6 +10,17 @@ import {
 } from '../../src/index.js';
 
 describe('Composer product tags', () => {
+  it('round-trips environment references without accepting inline values', () => {
+    const reference = { type: 'secret', name: 'TEST_API_KEY' } as const;
+    const raw = serializeComposerTag('mar_references', { references: [reference] });
+    expect(raw).toContain('<reference type="secret" name="TEST_API_KEY" />');
+    expect(parseComposerTags(raw)[0]).toMatchObject({ payload: { references: [reference] } });
+    for (const extra of [{ value: 'fixture' }, { name: 'tmpkey-invalid' }]) {
+      expect(() =>
+        serializeComposerTag('mar_references', { references: [{ ...reference, ...extra }] })
+      ).toThrow('COMPOSER_TAG_INVALID');
+    }
+  });
   it('round-trips a browser quote without admitting a live node or full URL', () => {
     const quote = {
       type: 'quote',

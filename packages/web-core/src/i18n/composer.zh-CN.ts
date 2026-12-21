@@ -1,4 +1,26 @@
 export const composerZhCN = {
+  composerSecret: {
+    picker: '引用密钥',
+    create: '新建临时密钥',
+    temporary: '临时密钥',
+    environment: '环境密钥',
+    hours: '剩余 {count} 小时',
+    minutes: '剩余 {count} 分钟',
+    expires: '{time} 到期',
+    remove: '移除密钥引用 {name}',
+    loading: '正在读取密钥名称…',
+    loadFailed: '无法读取密钥名称，请重新输入 $ 重试。',
+    value: '密钥值',
+    name: '名称（选填）',
+    placeholder: '留空自动生成 TMPKEY_ 加 16 位短码',
+    hint: '临时密钥有效期为 24 小时，服务重启后提前失效。',
+    add: '添加到消息',
+    cancel: '取消',
+    required: '请输入密钥值，最多 16 KiB。',
+    invalid: '请使用非保留的环境变量名，以字母或下划线开头，仅含字母、数字和下划线。',
+    duplicate: '名称已存在，请换一个名称。',
+    failed: '未能确认创建结果，请重新打开密钥列表核对。'
+  },
   composerReference: {
     picker: '引用文件或会话',
     file: '文件',

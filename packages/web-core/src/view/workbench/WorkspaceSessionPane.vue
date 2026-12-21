@@ -272,6 +272,11 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     submitting: submitting.value,
     skillTokens: state.draft.skillTokens.value,
     fileReferences: state.draft.references.value,
+    secretClient: controller.secretClient.value,
+    secretContext: sessionContextKey.value,
+    'onUpdate:fileReferences': (next) => {
+      state.draft.references.value = next;
+    },
     completion: controller.completion.value,
     completionBlocked:
       runner.commandPickerOpen ||

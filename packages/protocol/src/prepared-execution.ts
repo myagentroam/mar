@@ -28,6 +28,17 @@ export const preparedExecutionSchema = z.object({
   connectors: preparedConnectorsSchema.optional(),
   model: preparedModelSchema.optional(),
   environment: z.record(z.string(), z.string()).optional(),
+  temporarySecrets: z
+    .array(
+      z.object({
+        temporaryId: z.string().uuid(),
+        name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/u),
+        value: z.string().min(1).max(16384),
+        expiresAt: z.number().int().positive().safe()
+      })
+    )
+    .max(128)
+    .optional(),
   memory: preparedMemorySchema.optional(),
   personalInstructions: z.unknown().optional(),
   gitConfiguration: z.unknown().optional(),

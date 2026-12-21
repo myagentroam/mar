@@ -1,3 +1,4 @@
+import { serializeComposerTag } from '@myagentroam/protocol';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
@@ -466,6 +467,10 @@ describe('Node hosted conversation watch', () => {
       const conversationId = await createConversation(f);
       const ops = f.service.operations();
       const target = { conversationId, __requestUserId: 7 };
+      const temporaryId = randomUUID();
+      const tag = serializeComposerTag('mar_references', {
+        references: [{ type: 'secret', name: 'TEST_KEY', temporaryId }]
+      });
       const send = (prompt: string, hook = false) => {
         const clientMessageId = randomUUID();
         return ops['conversation.runtime.message']!({
@@ -475,6 +480,20 @@ describe('Node hosted conversation watch', () => {
           attachmentIds: [],
           __marAgentModel: model,
           __marAgentModels: [model],
+          ...(prompt.includes(tag)
+            ? {
+                __hostedProcess: {
+                  temporarySecrets: [
+                    {
+                      temporaryId,
+                      name: 'TEST_KEY',
+                      value: 'fixture-only',
+                      expiresAt: Date.now() + 60000
+                    }
+                  ]
+                }
+              }
+            : {}),
           ...(hook
             ? {
                 __automation: {
@@ -495,8 +514,8 @@ describe('Node hosted conversation watch', () => {
         ).queue!;
       try {
         await send('active');
-        await send('second');
-        await send('third');
+        await send('second\n' + tag);
+        await send('third\n' + tag);
         await send('remove');
         await ops['conversation.runtime.interrupt']!(target);
         const stopping = await read();
@@ -552,8 +571,15 @@ describe('Node hosted conversation watch', () => {
         expect(f.runtime.startRun.mock.calls[1]![0].prompt).toContain('new');
         expect(f.runtime.startRun.mock.calls.slice(2).map(([input]) => input.prompt)).toEqual([
           'edited',
-          'second'
+          'second\n' + tag
         ]);
+        expect(f.runtime.startRun.mock.calls[2]![0].executionEnvironment).not.toHaveProperty(
+          'TEST_KEY'
+        );
+        expect(f.runtime.startRun.mock.calls[3]![0].executionEnvironment).toHaveProperty(
+          'TEST_KEY',
+          'fixture-only'
+        );
       } finally {
         await f.service.dispose();
       }
@@ -846,6 +872,8 @@ describe('Node hosted conversation watch', () => {
         expect(
           await ops['conversation.runtime.get']!({ ...target, __marAgentModels: [model] })
         ).toMatchObject({
+          // A cleared Run can still be settling. IDLE confirms that the next start is admitted.
+          conversation: { activity: { status: 'IDLE' } },
           run: null,
           queue: { items: [{ queueItemId, failed: true, content: 'retry' }] }
         })

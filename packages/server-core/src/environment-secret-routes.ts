@@ -1,3 +1,7 @@
+import {
+  registerComposerSecretRoutes,
+  type ComposerSecretRoutes
+} from './composer-secret-routes.js';
 import { managementPageQuery, ManagementQueryError } from './management-pagination.js';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { isAllowedOrigin } from './auth.js';
@@ -10,6 +14,7 @@ import { protectedAdmin, validCsrf } from './session.js';
 import { sendError } from './http-errors.js';
 
 export function registerEnvironmentSecretRoutes(input: {
+  readonly composer?: ComposerSecretRoutes;
   readonly app: FastifyInstance;
   readonly databaseError: (reply: FastifyReply, error: unknown) => FastifyReply;
   readonly database: SessionLookup;
@@ -17,6 +22,7 @@ export function registerEnvironmentSecretRoutes(input: {
   readonly publicOrigin: string | undefined;
 }): void {
   const { app, database, secrets, publicOrigin, databaseError } = input;
+  if (input.composer) registerComposerSecretRoutes({ ...input, ...input.composer });
 
   app.get<{ Querystring: Record<string, unknown> & { nodeId?: string; workspaceId?: string } }>(
     '/api/environment-secrets',

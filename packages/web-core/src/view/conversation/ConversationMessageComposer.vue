@@ -111,6 +111,7 @@ const chatDraft = props.draft
     );
 const input = chatDraft?.text ?? props.entry!.prompt;
 const references = ref<readonly ComposerReference[]>([]);
+const secretDraftId = createUuid();
 const conversationWindow = ref<InstanceType<typeof ConversationWindow>>();
 const modelSelect = ref<InstanceType<typeof ComposerModelEffortSelect>>();
 const sentHistory = props.workspace.createHistoryNavigation?.();
@@ -654,7 +655,7 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
   sentHistory?.reset();
   if (props.draft && props.entry) {
     try {
-      if (await props.entry.submit(effortOverride.value)) emit('started');
+      if (await props.entry.submit(effortOverride.value, references.value)) emit('started');
     } catch (error) {
       if (errorCode(error) !== 'CONVERSATION_START_CANCELLED')
         showMessage(conversationErrorMessage(error), 'error', error);
@@ -842,6 +843,7 @@ function attachmentError(attachment: ConversationAttachment): string | undefined
 
 function conversationErrorMessage(error: unknown): string {
   switch (errorCode(error)) {
+    case 'SECRET_NOT_FOUND':
     case 'UPLOAD_CANCELLED':
     case 'COMPOSER_IMAGE_CONVERSION_FAILED':
     case 'COMPOSER_IMAGE_LIMIT_EXCEEDED':
@@ -924,6 +926,17 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     submitting: submitting.value,
     skillTokens: [],
     fileReferences: references.value,
+    secretClient: props.workspace.secretClient(
+      snapshot.value
+        ? {
+            nodeId: snapshot.value.conversation.nodeId,
+            conversationId: snapshot.value.conversation.id
+          }
+        : { draftId: secretDraftId }
+    ),
+    'onUpdate:fileReferences': (next) => {
+      references.value = next;
+    },
     onRemoveReference: (key) =>
       (references.value = references.value.filter(
         (reference) => composerReferenceKey(reference) !== key

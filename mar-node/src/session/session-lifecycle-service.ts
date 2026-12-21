@@ -563,6 +563,7 @@ export class SessionLifecycleService {
               __delegatedWork: input.__delegatedWork,
               clientMessageId: input.clientMessageId,
               content: input.content,
+              ...(input.__temporarySecrets ? { __temporarySecrets: input.__temporarySecrets } : {}),
               [ORCHESTRATION_INPUT_SOURCE]: (input as Record<PropertyKey, unknown>)[
                 ORCHESTRATION_INPUT_SOURCE
               ],

@@ -18,6 +18,13 @@ import type {
   RunnerProfile
 } from '../../../packages/web-core/src/model/workbench.js';
 
+import { composerSecretClient } from '../../../packages/web-core/src/service/composer-secret-service.js';
+import MessageReferenceTags from '../../../packages/web-core/src/view/composer/MessageReferenceTags.vue';
+import { composerMessagePresentation } from '../../../packages/web-core/src/util/composer-message.js';
+const client = composerSecretClient(async (path, init) => (await fetch(path, init)).json(), {
+  nodeId: 'node',
+  workspaceId: 'workspace'
+});
 const input = ref('');
 const mobile = ref(new URLSearchParams(location.search).get('mobile') === '1');
 const filesReady = ref(true);
@@ -223,7 +230,13 @@ function sendMessage() {
 
 <template>
   <main class="fixture">
+    <MessageReferenceTags
+      v-if="harness.messages.length"
+      :references="composerMessagePresentation({ text: harness.messages.at(-1) }).references"
+    />
     <ConversationComposer
+      :secret-client="client"
+      @update:file-references="references.selected.value = $event"
       ref="composer"
       :input="input"
       :readonly="false"

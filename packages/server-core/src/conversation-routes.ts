@@ -507,7 +507,8 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         { ...input, directoryBaseline },
         actor,
         request.params,
-        data.modelId
+        data.modelId,
+        data.prompt
       );
       return reply.send(
         await presentConversationResponse(

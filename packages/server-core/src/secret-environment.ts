@@ -24,3 +24,14 @@ export function supportsSecretEnvironment(metadata: string | undefined): boolean
     return false;
   }
 }
+
+const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const MAX_VALUE_BYTES = 16 * 1024;
+export function assertNameAndValue(name: string, value: string): void {
+  if (!ENVIRONMENT_NAME.test(name)) throw new Error('SECRET_NAME_INVALID');
+  assertValue(value);
+}
+export function assertValue(value: string): void {
+  if (!value || value.includes('\0') || Buffer.byteLength(value) > MAX_VALUE_BYTES)
+    throw new Error('SECRET_VALUE_INVALID');
+}

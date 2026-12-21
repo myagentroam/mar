@@ -1,13 +1,13 @@
 ---
 title: Sending and Queuing Messages
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-21
 ---
 
 <a id="messages-and-composer"></a>
 
 # Sending and Queuing Messages
 
-This page covers **Work**. Regular messages queue during a task. In [Chat](hosted-conversations.md), regular messages cannot queue.
+This page covers **Work**. Regular messages queue during a task. [Chat](hosted-conversations.md) also supports queuing.
 
 **Check the session, attachments, and references before sending.** When switching sessions in the same Workspace and pane, your draft and attachments can follow you. With [input prediction](#prompt-tab) enabled, drafts and authorized history can reach the prediction model before you send anything.
 
@@ -24,6 +24,16 @@ This page covers **Work**. Regular messages queue during a task. In [Chat](hoste
 - A selected skill appears as a tag above the message body; it is not sent immediately. When you send, selected skills are supplied as resource inputs in selection order and are not shown in the message. Select a tag's close button to remove it. With an empty body and the caret at the start, Backspace removes skills from last to first.
 - Create phrases in **Settings → Quick Prompts**, then type `#` to search. Suggestions follow the Settings list order, with case-insensitive alphabetical order for ties. Filtering ranks exact matches before prefixes, then substring matches. The first result is selected by default; press Enter on desktop to insert it. Selecting a suggestion replaces only the matching `#phrase`; it does not send the message or clear the rest of the draft or its attachments.
 - While a quick prompt is being saved or deleted, you can’t edit it or close the dialog. If saving fails, your draft stays open for correction. If the result is unclear or the list fails to refresh, reload the list and check the phrase before trying again.
+
+## Reference a secret
+
+Type `$` at the start of a message or after a space, then filter by name and select a secret. Work mode lists the organization, Node, Workspace, and personal secrets available to your session. If names overlap, only the effective entry appears. Chat mode offers your personal secrets and temporary secrets for that chat. **Never paste a secret value into the message.** The message shows a lock icon and the name only. Programs can read the value, so do not ask the Agent to print or log it.
+
+For temporary access, choose **New temporary secret**, enter the value, and select **Add to message**. Leave the name blank to generate `TMPKEY_` followed by 16 random characters. Removing a tag before sending does not delete the secret. Type `$` again to reuse it in your own sessions in the same Workspace or, in Chat mode, only in the same chat.
+
+**Editing a queued message keeps its secret references.** To withdraw a temporary secret, delete the queued message and resend it without that reference.
+
+Temporary secrets expire 24 hours after creation or when the server restarts, whichever comes first. Reference them when starting a new task. Steering an active task does not update its environment. Values that expire in the queue are not passed to new tasks. Existing processes keep their environment. If creation is unconfirmed, check the list before retrying. Remove expired references and create replacements.
 
 ## Resume a draft or continue a history session
 

@@ -12,6 +12,7 @@ function limitedText(text: string, limit: number): string {
 }
 
 export function composerReferenceLabel(reference: ComposerReference): string {
+  if (reference.type === 'secret') return reference.name;
   const text =
     reference.type === 'quote'
       ? reference.source === 'browser'
@@ -29,6 +30,7 @@ export function composerReferencePreview(text: string): string {
 }
 
 export function composerReferenceKey(reference: ComposerReference): string {
+  if (reference.type === 'secret') return 'secret:' + reference.name;
   return reference.type === 'quote'
     ? `quote:${reference.id}`
     : reference.type === 'session'
@@ -37,6 +39,7 @@ export function composerReferenceKey(reference: ComposerReference): string {
 }
 
 export function composerReferenceDescription(reference: ComposerReference): string {
+  if (reference.type === 'secret') return reference.name;
   if (reference.type !== 'quote')
     return composerReferencePreview(
       reference.type === 'session' ? reference.label : reference.path

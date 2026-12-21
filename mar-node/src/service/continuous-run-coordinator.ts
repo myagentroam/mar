@@ -1,3 +1,4 @@
+import { executionEnvironment } from '../mcp/secret-environment.js';
 import { hasMarctlContext } from '../marctl-guidance.js';
 import type { RunnerExecutionContext } from '../runner/execution-context.js';
 import type { OrchestrationInputSource } from '../orchestration/input-source.js';
@@ -52,6 +53,7 @@ export interface PreparedExecutionInput<TAttachment = unknown> {
   readonly collaborationMode: 'default' | 'plan';
   readonly serviceTier?: 'fast';
   readonly secretEnvironment: Readonly<Record<string, string>>;
+  readonly temporarySecrets?: PreparedExecution['temporarySecrets'];
   readonly marctl?: NonNullable<PreparedExecution['marctl']>;
   readonly personalInstructions?: string;
   readonly intelligentUi?: boolean;
@@ -1176,7 +1178,11 @@ export class ContinuousRunCoordinator<TAttachment> {
         pending.marctl?.token ?? mintCredential()
       ]);
       const secretEnvironment = {
-        ...runnerEnvironment,
+        ...executionEnvironment(
+          runnerEnvironment,
+          pending.temporarySecrets,
+          pending.restartMessage?.content ?? pending.input
+        ),
         ...(executionToken === undefined ? {} : { MAR_CTL_USER_TOKEN: executionToken }),
         MAR_CTL_NODE_ID: this.options.runtime.getAgentSession(pending.sessionId)?.nodeId ?? '',
         MAR_CTL_WORKSPACE_ID: pending.workspaceId,

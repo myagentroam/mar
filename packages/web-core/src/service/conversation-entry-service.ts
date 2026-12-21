@@ -1,3 +1,5 @@
+import type { ComposerReference } from '@myagentroam/protocol';
+import { serializeComposerMessage } from './composer-skill-token-service.js';
 import { createConversationDraftService } from './conversation-draft-service.js';
 import {
   createConversationAttachment,
@@ -82,7 +84,10 @@ export interface ConversationEntryService {
   addFiles(files: Iterable<File>): void;
   removeAttachment(id: string): void;
   retryAttachment(id: string): Promise<void>;
-  submit(reasoningEffort?: MarAgentReasoningEffort): Promise<boolean>;
+  submit(
+    reasoningEffort?: MarAgentReasoningEffort,
+    references?: readonly ComposerReference[]
+  ): Promise<boolean>;
   suspend(): void;
   resume(): void;
   dispose(): void;
@@ -233,11 +238,14 @@ export function createConversationEntryService(
     }
   }
 
-  async function submit(reasoningEffort?: MarAgentReasoningEffort): Promise<boolean> {
+  async function submit(
+    reasoningEffort?: MarAgentReasoningEffort,
+    references: readonly ComposerReference[] = []
+  ): Promise<boolean> {
     if (
       submitting.value ||
       disposed ||
-      (prompt.value.trim() === '' && attachments.value.length === 0)
+      (prompt.value.trim() === '' && attachments.value.length === 0 && !references.length)
     )
       return false;
     const submission = options.submission;
@@ -269,7 +277,9 @@ export function createConversationEntryService(
       const current = submission.workspace.snapshot.value!;
       if (current.models.length === 0) throw new Error('CONVERSATION_MODEL_REQUIRED');
       const input = {
-        prompt: submittedPrompt,
+        prompt: references.length
+          ? serializeComposerMessage([], submittedPrompt, references)
+          : submittedPrompt,
         attachmentIds: attachments.value.flatMap((attachment) =>
           attachment.fileId === undefined ? [] : [attachment.fileId]
         ),

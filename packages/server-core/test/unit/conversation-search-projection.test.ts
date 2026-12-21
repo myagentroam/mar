@@ -1,3 +1,5 @@
+import { ComposerSecrets } from '../../src/composer-secrets.js';
+import { serializeComposerTag } from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { conversationRuntimeSnapshotSchema } from '@myagentroam/protocol';
 import type { CurrentUserSession } from '../../src/session.js';
@@ -82,6 +84,35 @@ describe('hosted execution search projection', () => {
       intelligentUiEnabled
     };
   }
+  it('prepares temporary secrets separately from personal variables after chat authorization', async () => {
+    const { deps, actor, identifiers } = messageFixture();
+    const composerSecrets = new ComposerSecrets();
+    const item = composerSecrets.create(
+      actor.userId,
+      identifiers,
+      {},
+      { name: 'ACCESS_KEY', value: 'fixture-only' }
+    );
+    const prompt = serializeComposerTag('mar_references', {
+      references: [{ type: 'secret', name: item.name, temporaryId: item.temporaryId }]
+    });
+    const context = await prepareConversationMessageContext(
+      { ...deps, composerSecrets },
+      actor,
+      identifiers,
+      undefined,
+      prompt
+    );
+    expect(context.preparedExecution.environment).toEqual({ DEMO: 'fixture' });
+    expect(context.preparedExecution.temporarySecrets).toEqual([
+      {
+        name: 'ACCESS_KEY',
+        value: 'fixture-only',
+        temporaryId: item.temporaryId,
+        expiresAt: item.expiresAt
+      }
+    ]);
+  });
   it('prepares the owner-scoped directory cursor separately from the live template', async () => {
     const { deps, actor, identifiers } = messageFixture();
     const baseline = { templateId: 'previous', sourceVersion: 5 };

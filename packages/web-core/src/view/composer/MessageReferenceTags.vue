@@ -25,7 +25,10 @@ defineProps<{ readonly references: readonly ComposerReference[] }>();
         v-tooltip="composerReferenceDescription(reference)"
         class="message-reference-tag"
       >
-        <MarIcon v-if="reference.type === 'session'" name="recent-sessions" />
+        <MarIcon v-if="reference.type === 'secret'" name="secret" /><MarIcon
+          v-else-if="reference.type === 'session'"
+          name="recent-sessions"
+        />
         <FileTypeIcon
           v-else
           :name="reference.path"

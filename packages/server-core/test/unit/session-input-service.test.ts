@@ -1,3 +1,5 @@
+import { ComposerSecrets } from '../../src/composer-secrets.js';
+import { serializeComposerTag } from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { SessionInputService } from '../../src/session-input-service.js';
 import { NodeRequestAdmissionError, NodeRequestError } from '../../src/node-request-error.js';
@@ -23,9 +25,10 @@ function fixture(
   const resolve = vi.fn().mockResolvedValue({ TOKEN: 'private', MAR_USERNAME: 'forged' });
   const prepare = vi.fn().mockResolvedValue({ runtimeScopeId: 'scope', models: [] });
   const recordSharedConversation = vi.fn().mockResolvedValue(undefined);
+  const composerSecrets = new ComposerSecrets();
   const service = new SessionInputService({
     nodeControl: { requestNode },
-    secrets: { resolve },
+    secrets: { resolve, composerSecrets },
     publicOrigin: overrides.publicOrigin,
     ...(overrides.marctlServerUrlForNode === undefined
       ? {}
@@ -44,10 +47,53 @@ function fixture(
     workspaceId: 'workspace',
     user: { userId: 7, username: 'alice', sessionHash: 'fingerprint' }
   };
-  return { service, context, requestNode, resolve, prepare, recordSharedConversation };
+  return {
+    service,
+    context,
+    requestNode,
+    resolve,
+    prepare,
+    recordSharedConversation,
+    composerSecrets
+  };
 }
 
 describe('SessionInputService execution entry', () => {
+  it('sends temporary values only in the execution grant for new and resumed sessions', async () => {
+    const { service, context, requestNode, composerSecrets } = fixture();
+    const item = composerSecrets.create(
+      7,
+      { nodeId: 'node', workspaceId: 'workspace' },
+      {},
+      { name: 'BUILD_TOKEN', value: 'private-fixture' }
+    );
+    const content = serializeComposerTag('mar_references', {
+      references: [{ type: 'secret', name: item.name, temporaryId: item.temporaryId }]
+    });
+    await service.startSession(context, {
+      content,
+      runner: 'codex',
+      cwd: '/fixture',
+      clientMessageId: 'first'
+    });
+    await service.submitMessage(
+      { ...context, sessionId: 'session' },
+      { content, clientMessageId: 'next' }
+    );
+    expect(requestNode).toHaveBeenCalledTimes(2);
+    for (const call of requestNode.mock.calls) {
+      expect(JSON.stringify(call[2])).not.toContain('private-fixture');
+      expect(call[3].preparedExecution.temporarySecrets).toEqual([
+        {
+          name: item.name,
+          value: 'private-fixture',
+          temporaryId: item.temporaryId,
+          expiresAt: item.expiresAt
+        }
+      ]);
+      expect(call[3].preparedExecution.environment).not.toHaveProperty(item.name);
+    }
+  });
   it('takes an account snapshot on new and resumed Workspace inputs, without touching their content', async () => {
     const enabled = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const f = fixture({ intelligentUiEnabled: enabled });

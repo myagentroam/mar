@@ -929,6 +929,7 @@ export async function composeServerApplication(
       directoryBaseline: conversationDirectory.readBaseline.bind(conversationDirectory),
       personalAgentRevision: personalAgent.revision.bind(personalAgent),
       prepareMemory: memoryRuntime.prepare.bind(memoryRuntime),
+      composerSecrets: environmentSecrets.composerSecrets,
       personalEnvironment: (userId: number) => environmentSecrets.resolvePersonal(userId),
       git: personalGit,
       conversationInstructions: (userId: number) => personalInstructions.forConversation(userId),
@@ -1117,6 +1118,13 @@ export async function composeServerApplication(
       app,
       database,
       secrets: environmentSecrets,
+      composer: {
+        resolver: environmentSecrets,
+        authorizeChat: async (userId, nodeId, conversationId) => {
+          const item = await conversationDirectory.readItem(userId, nodeId, conversationId);
+          return !!item && authorizeConversation(userId, nodeId, item.templateId);
+        }
+      },
       publicOrigin
     });
     {

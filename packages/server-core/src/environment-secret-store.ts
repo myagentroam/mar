@@ -4,7 +4,8 @@ import {
   discardMysqlAudits,
   resourceAuditEvent
 } from './audit.js';
-import { secretEnvironment } from './secret-environment.js';
+import { ComposerSecrets } from './composer-secrets.js';
+import { secretEnvironment, assertValue, assertNameAndValue } from './secret-environment.js';
 import type { AuditObserver } from './audit.js';
 import type { ResourceOwnership } from '@myagentroam/protocol';
 
@@ -17,10 +18,9 @@ import type {
   EnvironmentSecretSummary,
   EnvironmentSecretInput
 } from './environment-secret-contracts.js';
-const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const MAX_VALUE_BYTES = 16 * 1024;
 const MAX_SCOPE_SECRETS = 128;
 export abstract class EnvironmentSecretStore {
+  readonly composerSecrets = new ComposerSecrets();
   constructor(protected readonly database: { readonly raw: Pool } & Partial<AuditObserver>) {}
   /** Hosted users have template access, not implicit access to the source Node's secrets. */
   async resolvePersonal(userId: number): Promise<Readonly<Record<string, string>>> {
@@ -285,14 +285,6 @@ function secretOwnerKey(
 ): string {
   if (scope === 'WORKSPACE') return `WORKSPACE:${workspaceId}`;
   return `${scope}:${userId ?? ''}:${organizationId ?? ''}:${nodeId ?? ''}`;
-}
-function assertNameAndValue(name: string, value: string): void {
-  if (!ENVIRONMENT_NAME.test(name)) throw new Error('SECRET_NAME_INVALID');
-  assertValue(value);
-}
-function assertValue(value: string): void {
-  if (!value || value.includes('\0') || Buffer.byteLength(value) > MAX_VALUE_BYTES)
-    throw new Error('SECRET_VALUE_INVALID');
 }
 export function secretSummary(row: RowDataPacket): EnvironmentSecretSummary {
   return {

@@ -1,3 +1,4 @@
+import { composerSecretClient, type SecretTarget } from './composer-secret-service.js';
 import { createUuid } from '../util/uuid.js';
 import { createConversationDraftService } from './conversation-draft-service.js';
 import {
@@ -1155,6 +1156,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   }
 
   return {
+    secretClient: (target: SecretTarget) => composerSecretClient(options.request, target),
     composerDraft,
     createHistoryNavigation: options.composerSendHistory?.createNavigation,
     clear: () => {

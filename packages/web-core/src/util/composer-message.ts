@@ -32,6 +32,7 @@ export function composerMessageCopyText(payload: unknown): string {
     if (part.kind === 'mar_references')
       return part.payload.references
         .map((reference) => {
+          if (reference.type === 'secret') return reference.name;
           if (reference.type === 'quote') return `${reference.label}\n${reference.text}`;
           return reference.type === 'session' ? reference.label : reference.path;
         })
