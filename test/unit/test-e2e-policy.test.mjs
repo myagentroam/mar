@@ -161,13 +161,35 @@ test('smoke requires every fixed journey once and rejects skipped, flaky, missin
   }
 });
 
+test('development API proxies preserve the browser Host for preview resources', () => {
+  execFileSync(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '--input-type=module',
+      '-e',
+      `
+    import assert from 'node:assert/strict';
+    import configure from './mar-web-console/vite.config.ts';
+    const {server} = await configure({command:'serve',mode:'development'});
+    for (const route of ['/api','/api/node/connect']) {
+      assert.equal(server.proxy[route].changeOrigin,false);
+    }
+  `
+    ],
+    { cwd: resolve(import.meta.dirname, '../..'), timeout: 30000 }
+  );
+});
+
 test('browser modes select the correct Web host and report the release Web build', () => {
   const root = resolve(import.meta.dirname, '../..');
   const workspace = mkdtempSync(resolve(tmpdir(), 'mar-smoke-server-config-'));
   const env = { ...process.env };
   for (const name of Object.keys(env))
     if (name.startsWith('MAR_TEST_') || name.startsWith('MAR_E2E_')) delete env[name];
-  function inspect(mode, { packageRoot, prebuiltWeb } = {}) {
+  function inspect(mode, { packageRoot, prebuiltWeb, defaultPorts } = {}) {
+    const runId = `server-policy-${randomUUID()}`;
     const output = execFileSync(
       process.execPath,
       [
@@ -176,6 +198,23 @@ test('browser modes select the correct Web host and report the release Web build
         '--input-type=module',
         '-e',
         `import config from ${JSON.stringify(new URL('../../playwright.config.mts', import.meta.url).href)};
+       import assert from 'node:assert/strict';
+       import {resolvePlaywrightTestDatabase} from ${JSON.stringify(new URL('../e2e/support/playwright-test-database.ts', import.meta.url).href)};
+       const run = ${JSON.stringify(runId)};
+       assert.equal(process.env.MAR_TEST_RUN_ID,run);
+       const [server,web] = config.webServer;
+       assert.equal(config.outputDir, './test/runs/playwright-' + run);
+       assert.equal(config.reporter.find(([name]) => name === 'json')[1].outputFile, './test/runs/playwright-results-' + run + '.json');
+       assert.equal(server.env.MAR_DATA_DIR, 'test/runs/playwright-server-' + run);
+       assert.equal(server.env.MAR_SECURE_COOKIES, 'false');
+       assert.equal(server.env.MAR_PUBLIC_ORIGIN, config.use.baseURL);
+       if (web) assert.equal(web.env.MAR_DEV_WEB_EXTERNAL_ORIGIN, config.use.baseURL);
+       assert.ok(server.env.MAR_DATABASE_URL === resolvePlaywrightTestDatabase(run).databaseUrl);
+       assert.ok(server.env.MAR_LICENSE_PUBLIC_KEY && server.env.MAR_LICENSE_PUBLIC_KEY === process.env.MAR_TEST_LICENSE_PUBLIC_KEY);
+       for (const {command} of config.webServer) {
+         assert.ok(!command.includes(server.env.MAR_DATABASE_URL));
+         assert.ok(!command.includes(server.env.MAR_LICENSE_PUBLIC_KEY));
+       }
        console.log(JSON.stringify({baseURL: config.use.baseURL, nodePort: process.env.MAR_E2E_SERVER_PORT,
        webSource: config.metadata?.marWebSource,
        servers: config.webServer.map(({ command, url, reuseExistingServer, env }) =>
@@ -186,10 +225,9 @@ test('browser modes select the correct Web host and report the release Web build
         env: {
           ...env,
           MAR_E2E_MODE: mode,
-          MAR_TEST_RUN_ID: `server-policy-${randomUUID()}`,
+          MAR_TEST_RUN_ID: runId,
           MAR_TEST_DATABASE_ADMIN_URL: 'mysql://fixture:fixture@127.0.0.1:1',
-          MAR_E2E_WEB_PORT: '50001',
-          MAR_E2E_SERVER_PORT: '50002',
+          ...(!defaultPorts && { MAR_E2E_WEB_PORT: '50001', MAR_E2E_SERVER_PORT: '50002' }),
           ...(prebuiltWeb ? { MAR_E2E_PREBUILT_WEB: '1' } : {}),
           ...(packageRoot ? { MAR_E2E_PRODUCTION_PACKAGE: packageRoot } : {})
         },
@@ -200,6 +238,10 @@ test('browser modes select the correct Web host and report the release Web build
     return JSON.parse(output);
   }
   try {
+    const isolated = inspect('full', { defaultPorts: true });
+    const ports = isolated.servers.map(({ url }) => new URL(url).port);
+    assert.equal(new Set(ports).size, 2);
+    for (const port of ports) assert.ok(port && !['5090', '5093'].includes(port));
     const smoke = inspect('smoke');
     assert.equal(smoke.nodePort, '50001');
     assert.equal(smoke.baseURL, 'http://127.0.0.1:50001');

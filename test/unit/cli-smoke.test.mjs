@@ -15,7 +15,10 @@ function runCli(entrypoint, args) {
 }
 
 test('compiled Node CLI reports health on the current platform without configuration', () => {
-  assert.deepEqual(JSON.parse(runCli('mar-node/dist/main.js', ['status'])), {
+  const { bin } = JSON.parse(readFileSync(new URL('mar-node/package.json', root), 'utf8'));
+  const entry = `mar-node/${bin['mar-node']}`;
+  assert.match(readFileSync(new URL(entry, root), 'utf8'), /^#!\/usr\/bin\/env node\n/u);
+  assert.deepEqual(JSON.parse(runCli(entry, ['status'])), {
     status: 'ok',
     platform: process.platform
   });

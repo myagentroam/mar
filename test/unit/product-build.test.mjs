@@ -65,23 +65,26 @@ test('release build checks reject private repository tooling references without 
   }
 });
 
-test('release build checks reject copied private tooling even when its contents have no private references', async (context) => {
+test('release build checks reject forbidden files independently of their contents', async (context) => {
   const directory = await mkdtemp(join(tmpdir(), 'mar-release-build-'));
   context.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'index.js'), 'export {};\n');
   await mkdir(join(directory, 'repo'));
   await writeFile(join(directory, 'repo', 'issues.json'), '{}');
   await checkBuildDirectory(directory);
-  for (const [parent, name] of [
-    ['repo', 'routes.json'],
-    ['assets/repo', 'benchmarks.json'],
-    ['assets/scripts/repo', 'context.mjs'],
-    ['docs/guides', 'REPO_ENGINEERING.md']
+  const tooling = /private tooling files/u;
+  for (const [parent, name, reason] of [
+    ['repo', 'routes.json', tooling],
+    ['assets/repo', 'benchmarks.json', tooling],
+    ['assets/scripts/repo', 'context.mjs', tooling],
+    ['docs/guides', 'REPO_ENGINEERING.md', tooling],
+    ['assets', 'index.js.map', /source maps/u],
+    ['assets', 'private.ts', /TypeScript source/u]
   ]) {
     await mkdir(join(directory, parent), { recursive: true });
     const file = join(directory, parent, name);
     await writeFile(file, '');
-    await assert.rejects(checkBuildDirectory(directory), /contains private tooling files/u);
+    await assert.rejects(checkBuildDirectory(directory), reason);
     await rm(file);
   }
 });

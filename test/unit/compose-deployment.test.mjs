@@ -1,53 +1,67 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
-test('unified Compose mounts Server SSH configuration read-only without creating host paths', async () => {
-  const compose = await readFile(resolve(root, 'compose.yaml'), 'utf8');
+// Parse the unexpanded deployment document using the Server workspace's YAML dependency.
+const { load } = createRequire(resolve(root, 'packages/server-core/package.json'))('js-yaml');
+const { services } = load(await readFile(resolve(root, 'compose.yaml'), 'utf8'));
 
-  assert.match(compose, /source: \$\{MAR_SERVER_SSH_DIR:\?MAR_SERVER_SSH_DIR is required\}/u);
-  assert.match(compose, /target: \/home\/node\/\.ssh/u);
-  assert.match(compose, /read_only: true/u);
-  assert.match(compose, /create_host_path: false/u);
+test('unified Compose mounts Server SSH configuration read-only without creating host paths', async () => {
+  const ssh = services.server.volumes.find((volume) => volume.target === '/home/node/.ssh');
+  assert.equal(ssh.type, 'bind');
+  assert.match(ssh.source, /^\$\{MAR_SERVER_SSH_DIR:\?[^}]*\}$/u);
+  assert.equal(ssh.read_only, true);
+  assert.equal(ssh.bind.create_host_path, false);
+  const entrypoint = await readFile(resolve(root, 'docker/server-entrypoint.sh'), 'utf8');
+  assert.match(entrypoint, /^export\s+HOME=["']?\/home\/node["']?$/mu);
 });
 
 test('unified Compose and Dockerfile pin upstream images while reusing internal build stages', async () => {
-  const [compose, dockerfile] = await Promise.all([
-    readFile(resolve(root, 'compose.yaml'), 'utf8'),
-    readFile(resolve(root, 'Dockerfile'), 'utf8')
-  ]);
-  const composeImages = [...compose.matchAll(/^\s*image:\s*(\S+)/gmu)].map((match) => match[1]);
+  const dockerfile = await readFile(resolve(root, 'Dockerfile'), 'utf8');
+  const composeImages = Object.values(services)
+    .map((service) => service.image)
+    .filter(Boolean);
   const stages = new Set();
   const baseImages = [];
-  for (const [, image, stage] of dockerfile.matchAll(/^FROM\s+(\S+)\s+AS\s+(\S+)/gmu)) {
-    if (!stages.has(image)) baseImages.push(image);
-    stages.add(stage);
+  for (const [, image, stage] of dockerfile.matchAll(
+    /^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?(\S+)(?:[ \t]+AS[ \t]+(\S+))?/gimu
+  )) {
+    if (!stages.has(image.toLowerCase())) baseImages.push(image);
+    if (stage) stages.add(stage.toLowerCase());
   }
   const syntaxImage = dockerfile.match(/^# syntax=(\S+)/mu)?.[1];
 
-  assert.equal(composeImages.length, 2);
-  assert.equal(baseImages.length, 2);
+  assert.ok(services.mysql.image && services.searxng.image);
+  assert.ok(baseImages.length > 0);
   assert.ok(syntaxImage);
   for (const image of [...composeImages, ...baseImages, syntaxImage])
     assert.match(image, /^[^\s@]+@sha256:[0-9a-f]{64}$/u);
 });
 
 test('unified Server serves Web directly while preserving the site port', async () => {
-  const compose = await readFile(resolve(root, 'compose.yaml'), 'utf8');
+  assert.equal(services.web, undefined);
+  assert.deepEqual(services.server.ports, [
+    '${MAR_SERVER_BIND_ADDRESS:-127.0.0.1}:${MAR_SERVER_PUBLIC_PORT:-5190}:5190'
+  ]);
+  assert.deepEqual(services.searxng.ports, ['127.0.0.1:5192:8080']);
+  const manifest = JSON.parse(await readFile(resolve(root, 'mar-server/package.json'), 'utf8'));
+  assert.ok(manifest.files.includes('web'));
+  const dockerfile = await readFile(resolve(root, 'Dockerfile'), 'utf8');
+  const runtime = dockerfile.split(/^FROM .* AS server$/mu)[1];
+  assert.match(runtime, /^ENV\s+MAR_SERVER_PORT=5190$/mu);
+  assert.match(runtime, /^EXPOSE\s+5190$/mu);
   assert.match(
-    compose,
-    /\$\{MAR_SERVER_BIND_ADDRESS:-127\.0\.0\.1\}:\$\{MAR_SERVER_PUBLIC_PORT:-5190\}:5190/u
+    dockerfile,
+    /^COPY\s+--from=web-build\s+\/workspace\/mar-web-console\/dist\s+mar-web-console\/dist$/mu
   );
-  assert.doesNotMatch(compose, /5191/u);
-  assert.doesNotMatch(compose, /^ {2}web:/mu);
 });
 
-test('Server installation and image do not bundle a Node execution domain', async () => {
-  // Built-in connectors use Agent types at build time, not as a runtime dependency.
+test('Server Core uses the Agent SDK for memory without bundling the Node execution domain', async () => {
   for (const directory of [
     'mar-server',
     'ee/server',
@@ -57,7 +71,12 @@ test('Server installation and image do not bundle a Node execution domain', asyn
   ]) {
     const manifest = JSON.parse(await readFile(resolve(root, directory, 'package.json'), 'utf8'));
     for (const name of ['@myagentroam/node', '@myagentroam/agent', '@myagentroam/marctl']) {
-      assert.equal(manifest.dependencies?.[name], undefined, `${directory} depends on ${name}`);
+      const memorySdk = directory === 'packages/server-core' && name === '@myagentroam/agent';
+      assert.equal(
+        manifest.dependencies?.[name],
+        memorySdk ? 'workspace:*' : undefined,
+        `${directory}: ${name}`
+      );
       assert.equal(
         manifest.optionalDependencies?.[name],
         undefined,
