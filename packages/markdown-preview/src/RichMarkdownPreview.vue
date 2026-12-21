@@ -14,7 +14,9 @@ import {
   createMarkdownRenderer,
   isLocalMarkdownReference,
   openMarkdownHeadingLink,
-  renderMarkdown
+  renderMarkdown,
+  renderStreamingMarkdown,
+  type MarkdownFrame
 } from './util/markdown-renderer.js';
 import type {
   MarkdownFencePreview,
@@ -377,33 +379,37 @@ onBeforeUnmount(() => {
   copyResetTimers.clear();
 });
 
-const html = computed(() => {
-  const render = () =>
-    renderMarkdown(
+const attributes = [
+  'data-code-block',
+  'data-code-copy',
+  'data-code-preview',
+  'data-fence-preview',
+  'data-fence-key',
+  'data-fence-closed',
+  'data-fence-pending',
+  'data-custom-fence',
+  'data-image-preview',
+  'data-image-source',
+  'data-image-direct',
+  'data-image-deferred',
+  'data-workspace-file',
+  'data-workspace-line',
+  'data-workspace-column',
+  'data-workspace-heading'
+];
+const frame = computed<MarkdownFrame>((previous) => {
+  if (props.streamingFences)
+    return renderStreamingMarkdown(
       renderer,
       props.content,
-      [
-        'data-code-block',
-        'data-code-copy',
-        'data-code-preview',
-        'data-fence-preview',
-        'data-fence-key',
-        'data-fence-closed',
-        'data-fence-pending',
-        'data-custom-fence',
-        'data-image-preview',
-        'data-image-source',
-        'data-image-direct',
-        'data-image-deferred',
-        'data-workspace-file',
-        'data-workspace-line',
-        'data-workspace-column',
-        'data-workspace-heading'
-      ],
-      !props.readOnlyPreview
+      attributes,
+      !props.readOnlyPreview,
+      previous
     );
-  return props.renderCached ? props.renderCached(render) : render();
+  const render = () => renderMarkdown(renderer, props.content, attributes, !props.readOnlyPreview);
+  return { html: props.renderCached ? props.renderCached(render) : render() };
 });
+const html = computed(() => frame.value.html);
 
 const diagrams = createStaticFencePreviews(
   'mermaid',
@@ -692,7 +698,7 @@ function onLinkClick(event: MouseEvent): void {
     :data-interactive-disabled="interactiveFences === false || readOnlyPreview ? '' : undefined"
     :data-fence-page-enabled="previewFences && !readOnlyPreview ? '' : undefined"
     v-bind="$attrs"
-    v-markdown="html"
+    v-markdown="frame"
     @load.capture="imageStatus"
     @error.capture="imageStatus"
     @click="onMarkdownClick"

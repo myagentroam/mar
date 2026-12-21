@@ -24,6 +24,30 @@ async function openTextStream(
   return input;
 }
 
+// @test-covers packages/markdown-preview/src/util/markdown-patch.ts
+// @test-covers packages/markdown-preview/src/util/markdown-renderer.ts
+test('Live Markdown keeps completed blocks mounted but revisits late references', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  const reply = page.locator('[data-reply]');
+  await append('### Start\n\n[guide][ref]\n\n~~~text\n<img data-image-source="demo">\n~~~\n\nTail');
+  await expect(reply.locator('img')).toHaveCount(0);
+  const heading = await reply.locator('h3').elementHandle();
+  const copy = await reply.locator('[data-code-copy]').elementHandle();
+  await copy!.focus();
+  await append(' grows\n\nMore');
+  await expect(reply.locator('p').last()).toHaveText('More');
+  expect(await copy!.evaluate((node) => node === document.activeElement)).toBe(true);
+  await append('\n\n[ref]: https://example.org/guide\n');
+  await expect(reply.locator('a')).toHaveAttribute('href', 'https://example.org/guide');
+  await expect(reply.locator('pre code')).toHaveCount(1);
+  expect(await heading!.evaluate((node) => node.isConnected)).toBe(true);
+  await append('\nFinal <script>alert(1)</script>');
+  await expect(reply.locator('script')).toHaveCount(0);
+  await expect(reply.locator('p').last()).toHaveText('Final <script>alert(1)</script>');
+});
+
 // @test-covers packages/web-core/src/service/conversation-reply-reveal.ts
 test('Live prose reveals graphemes and releases hidden text without cutting off the final fade', async ({
   page
@@ -39,6 +63,9 @@ test('Live prose reveals graphemes and releases hidden text without cutting off 
   await input.fill(text);
   await expect(reply).toHaveText(text);
   expect(await hidden()).toBe('自然流畅的文字输出');
+  const tailColor = () =>
+    reply.locator('p').evaluate((p) => getComputedStyle(p, '::highlight(mar-reply-tail)').color);
+  expect(await tailColor()).toBe('rgba(0, 0, 0, 0)');
   const paragraph = await reply.locator('p').elementHandle();
   await page.clock.runFor(96);
   const middle = await hidden();
@@ -67,6 +94,7 @@ test('Live prose reveals graphemes and releases hidden text without cutting off 
   expect(await edge()).toContain('fast batch');
   await page.clock.runFor(192);
   expect(await edge()).toBe('');
+  expect(await tailColor()).not.toBe('rgba(0, 0, 0, 0)');
   await expect(reply).toHaveText(text + ' another sentence fast batch');
 });
 

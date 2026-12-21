@@ -91,6 +91,8 @@ for (const width of [390, 1280]) {
       return { height, samples };
     });
     expect(result.samples[0]!.count).toBeLessThan(8);
+    expect(result.samples[1]!.count).toBeGreaterThan(result.samples[0]!.count);
+    expect(result.samples[2]!.count).toBeLessThan(16);
     expect(result.samples.at(-1)!.count).toBe(16);
     for (const sample of result.samples) {
       expect(Math.abs(sample.height - result.height)).toBeLessThanOrEqual(1);

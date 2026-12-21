@@ -498,6 +498,32 @@ describe('Web session scrolling status', () => {
     expect(loadOlder).not.toHaveBeenCalled();
   });
 
+  it('retargets a jump interrupted by measuring the virtual tail', () => {
+    const state = createConversationScrollService();
+    const element = scrollElement({ scrollHeight: 1000, scrollTop: 20, clientHeight: 200 });
+    const scrollTo = vi.fn();
+    let end!: () => void;
+    Object.assign(element, {
+      scrollTo,
+      onscrollend: null,
+      dispatchEvent: vi.fn(),
+      querySelector: () => ({}),
+      addEventListener: (_: string, fn: () => void) => {
+        end = fn;
+      }
+    });
+    state.setElement(element);
+    state.stopFollowing();
+    state.jumpToLatest();
+    element.scrollTop = 340;
+    Object.defineProperty(element, 'scrollHeight', { value: 950 });
+    end();
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 750, behavior: 'smooth' });
+    state.stopFollowing();
+    end();
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 340, behavior: 'instant' });
+  });
+
   it('cancels smooth navigation when the reader scrolls up again', () => {
     const state = createConversationScrollService();
     const element = scrollElement({ scrollHeight: 1000, scrollTop: 20, clientHeight: 200 });

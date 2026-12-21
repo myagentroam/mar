@@ -316,8 +316,12 @@ let resizeObserver: ResizeObserver | undefined;
 let unregisterMenuShortcut: (() => void) | undefined;
 onMounted(() => {
   touchQuery?.addEventListener('change', updateTouchInput);
-  updateViewport();
-  if (props.selectedPath !== undefined) void reveal(props.selectedPath);
+  // ResizeObserver supplies the initial viewport after layout. Only an explicit
+  // reveal needs the full window synchronously during workspace restoration.
+  if (props.selectedPath !== undefined) {
+    updateViewport();
+    void reveal(props.selectedPath);
+  }
   resizeObserver = new ResizeObserver(updateViewport);
   if (container.value !== undefined) resizeObserver.observe(container.value);
   if (readState.value !== undefined) resizeObserver.observe(readState.value);

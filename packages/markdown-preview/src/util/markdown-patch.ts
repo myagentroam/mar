@@ -1,3 +1,4 @@
+import type { MarkdownFrame } from './markdown-renderer.js';
 import morphdom from 'morphdom';
 
 // Match repeated references independently, without retaining URLs outside this patch.
@@ -64,14 +65,48 @@ function patchMarkdown(element: HTMLElement, value: string): void {
   });
 }
 
+// The renderer emits one root element per visible block. Keep intervening
+// whitespace with its preceding block and replace only the changed suffix.
+function patchTail(element: HTMLElement, frame: MarkdownFrame, old: MarkdownFrame) {
+  const { blocks } = frame;
+  if (!blocks || !old.blocks || element.childElementCount !== old.blocks.length) return false;
+  let keep = 0;
+  while (keep < blocks.length && blocks[keep] === old.blocks[keep]) keep++;
+  if (!keep) return false;
+  // Only mounted media and cards need the full patcher's lifecycle handling.
+  // The same attribute names inside escaped code samples are just text.
+  if (element.querySelector('img[data-image-source], [data-fence-key], [data-custom-fence]'))
+    return false;
+  const first = element.children[keep];
+  if (first) {
+    const range = document.createRange();
+    range.setStartBefore(first);
+    range.setEnd(element, element.childNodes.length);
+    range.deleteContents();
+  }
+  element.insertAdjacentHTML(
+    'beforeend',
+    blocks
+      .slice(keep)
+      .map((block) => block.html)
+      .join('')
+  );
+  return true;
+}
+
 export const vMarkdown = {
-  getSSRProps({ value }: { value: string }) {
-    return { innerHTML: value };
+  getSSRProps({ value }: { value: MarkdownFrame }) {
+    return { innerHTML: value.html };
   },
-  mounted(element: HTMLElement, { value }: { value: string }) {
-    patchMarkdown(element, value);
+  // Populate the detached root before parent mount hooks measure the scroll range.
+  beforeMount(element: HTMLElement, { value }: { value: MarkdownFrame }) {
+    patchMarkdown(element, value.html);
   },
-  beforeUpdate(element: HTMLElement, { value, oldValue }: { value: string; oldValue: string }) {
-    if (value !== oldValue) patchMarkdown(element, value);
+  beforeUpdate(
+    element: HTMLElement,
+    { value, oldValue }: { value: MarkdownFrame; oldValue: MarkdownFrame }
+  ) {
+    if (value.html !== oldValue.html && !patchTail(element, value, oldValue))
+      patchMarkdown(element, value.html);
   }
 };

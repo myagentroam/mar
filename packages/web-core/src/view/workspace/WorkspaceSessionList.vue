@@ -120,6 +120,29 @@ function updateSessionActions(visible: boolean, session: Session): void {
     };
 }
 const sessionListElement = ref<HTMLElement>();
+// Restore cached rows in paint-sized batches. Only the workspace switch owns
+// this limit: paging, live reorders and search results are not new restores.
+const restoreBatch = 8;
+const restoredCount = ref(Infinity);
+const restoredSessions = computed(() =>
+  restoredCount.value < props.sessions.length
+    ? props.sessions.slice(0, restoredCount.value)
+    : props.sessions
+);
+watch([() => props.nodeId, () => props.workspaceId], (_, __, onCleanup) => {
+  const total = props.sessions.length;
+  restoredCount.value = total > restoreBatch ? restoreBatch : Infinity;
+  if (total <= restoreBatch) return;
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(fill);
+  });
+  function fill() {
+    const next = restoredCount.value + restoreBatch;
+    restoredCount.value = next >= total ? Infinity : next;
+    if (next < total) frame = requestAnimationFrame(fill);
+  }
+  onCleanup(() => cancelAnimationFrame(frame));
+});
 const appendMarker = ref<HTMLElement>();
 const retryingAppend = ref(false);
 const hasListContent = computed(
@@ -191,6 +214,7 @@ onBeforeUnmount(() => appendObserver?.disconnect());
 const sessionReorderSnapshot = computed(() => ({
   context: JSON.stringify([props.nodeId, props.workspaceId, props.searchQuery]),
   ready:
+    restoredCount.value >= props.sessions.length &&
     props.watchStatus === 'ready' &&
     !props.loading &&
     !props.searching &&
@@ -518,9 +542,10 @@ function submitSessionSearch(): void {
       class="session-list"
     >
       <WorkspaceSessionRow
-        v-for="session in sessions"
+        v-for="session in restoredSessions"
         :key="session.id"
-        v-slot="{ showActions }"
+        v-slot="{ showActions, selected }"
+        :selected="selectedSessionId === session.id"
         :keep-actions="keepSessionActions(session.id)"
         :class="{
           'dragging-pinned': draggingPinnedSessionId === session.id,
@@ -541,7 +566,7 @@ function submitSessionSearch(): void {
             'session-row mar-session-list-row',
             {
               pinned: pinned(session),
-              selected: selectedSessionId === session.id
+              selected
             }
           ]"
           @contextmenu="openSessionMenu(session, $event)"
@@ -549,9 +574,9 @@ function submitSessionSearch(): void {
         >
           <button
             v-tooltip="title(session)"
-            :class="['session-link', { selected: selectedSessionId === session.id }]"
+            :class="['session-link', { selected }]"
             type="button"
-            :aria-current="selectedSessionId === session.id ? 'page' : undefined"
+            :aria-current="selected ? 'page' : undefined"
             @click="openSession(session.id)"
           >
             <span class="session-link-content">
@@ -657,7 +682,7 @@ function submitSessionSearch(): void {
         </div>
       </WorkspaceSessionRow>
       <li
-        v-if="canLoadMore || loadMoreError !== undefined"
+        v-if="restoredCount >= sessions.length && (canLoadMore || loadMoreError !== undefined)"
         ref="appendMarker"
         class="mar-list-append-state"
         :aria-busy="loadingMore"

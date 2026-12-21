@@ -15,7 +15,7 @@ export const CONVERSATION_RECENT_SEGMENT_LIMIT = 15;
 export const CONVERSATION_RECENT_SEGMENT_BUFFER_LIMIT = 30;
 export const CONVERSATION_INITIAL_RENDER_CHARACTERS = 48 * 1024;
 export const CONVERSATION_INITIAL_RENDER_ITEMS = 40;
-export const CONVERSATION_RENDER_BATCH_ITEMS = 8;
+export const CONVERSATION_RENDER_BATCH_ITEMS = 4;
 
 export function conversationItemCount(turns: readonly ConversationTurn[]): number {
   return turns.reduce((total, turn) => total + turn.items.length, 0);

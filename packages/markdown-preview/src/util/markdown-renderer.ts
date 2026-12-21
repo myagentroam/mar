@@ -30,12 +30,54 @@ export function renderMarkdown(
   attributes: readonly string[],
   headingLinks = false
 ) {
+  const { tokens, environment } = parseMarkdown(renderer, text, headingLinks);
+  return sanitize(renderer.renderer.render(tokens, renderer.options, environment), attributes);
+}
+
+function parseMarkdown(renderer: MarkdownRenderer, text: string, headingLinks: boolean) {
   const environment = {};
   const tokens = renderer.parse(text, environment);
   if (headingLinks) bindHeadingLinks(renderer, tokens, environment);
-  return DOMPurify.sanitize(renderer.renderer.render(tokens, renderer.options, environment), {
+  return { tokens, environment };
+}
+
+function sanitize(html: string, attributes: readonly string[]) {
+  return DOMPurify.sanitize(html, {
     ADD_ATTR: ['target', 'rel', 'checked', 'disabled', ...attributes]
   });
+}
+
+type Block = { rendered: string; html: string };
+export type MarkdownFrame = { html: string; blocks?: readonly Block[] };
+
+// Parse the whole document: later definitions can change earlier links and headings.
+// Only complete top-level blocks with identical renderer output can reuse sanitized HTML.
+export function renderStreamingMarkdown(
+  renderer: MarkdownRenderer,
+  text: string,
+  attributes: readonly string[],
+  headingLinks: boolean,
+  previous?: MarkdownFrame
+): MarkdownFrame {
+  const { tokens, environment } = parseMarkdown(renderer, text, headingLinks);
+  const blocks: Block[] = [];
+  let start = 0;
+  for (const [index, token] of tokens.entries()) {
+    if (token.level !== 0 || token.nesting === 1) continue;
+    const rendered = renderer.renderer.render(
+      tokens.slice(start, index + 1),
+      renderer.options,
+      environment
+    );
+    start = index + 1;
+    if (!rendered) continue;
+    const old = previous?.blocks?.[blocks.length];
+    blocks.push(
+      old?.rendered === rendered ? old : { rendered, html: sanitize(rendered, attributes) }
+    );
+  }
+  const html = blocks.map((block) => block.html).join('');
+  return { html, blocks };
 }
 
 /** Keep rendered fragments and source-line navigation on the same heading identities. */

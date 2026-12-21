@@ -30,6 +30,7 @@ const completionEditor = ref<{
 }>();
 const composerElement = ref<HTMLElement>();
 const mobileComposerHeight = ref(0);
+let heightFrame: number | undefined;
 let composerResizeObserver: ResizeObserver | undefined;
 
 function focusEditor(cursor?: number): void {
@@ -232,7 +233,15 @@ function syncMobileComposerHeight(): void {
 }
 
 onMounted(() => {
-  composerResizeObserver = new ResizeObserver(syncMobileComposerHeight);
+  // Resizing the host also resizes the observed conversation viewport. Commit
+  // outside the observer delivery so the two boxes settle in separate passes.
+  composerResizeObserver = new ResizeObserver(() => {
+    if (!props.mobileViewport || heightFrame !== undefined) return;
+    heightFrame = requestAnimationFrame(() => {
+      heightFrame = undefined;
+      syncMobileComposerHeight();
+    });
+  });
   if (composerElement.value !== undefined) composerResizeObserver.observe(composerElement.value);
   syncMobileComposerHeight();
 });
@@ -242,7 +251,10 @@ watch(
   () => void nextTick(syncMobileComposerHeight)
 );
 
-onBeforeUnmount(() => composerResizeObserver?.disconnect());
+onBeforeUnmount(() => {
+  composerResizeObserver?.disconnect();
+  if (heightFrame !== undefined) cancelAnimationFrame(heightFrame);
+});
 
 const emit = defineEmits<{
   'update:input': [value: string];

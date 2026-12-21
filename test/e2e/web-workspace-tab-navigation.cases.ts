@@ -526,13 +526,14 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         await tree.getByRole('button', { name: 'project', exact: true }).click();
         const tab = page.locator('.workspace-tab[data-tab-id="node-1:workspace-1"]');
         await expect(tab.locator('.workspace-tab-unread')).toBeVisible();
+        const reconnecting = page.locator('.workspace-offline-placeholder[role="status"]');
         await tab.getByRole('tab').click();
-        await expect(page.locator('.conversation-loading-initial')).toBeVisible();
+        await expect(reconnecting).toHaveText(english ? 'Reconnecting' : '正在重新连接');
         expect(watchPosts).toBe(0);
         expect(readPosts).toEqual([]);
         await expect(page.getByText('Gap recovery history', { exact: true })).toHaveCount(0);
         await tab.getByRole('tab').click();
-        await expect(page.locator('.conversation-loading-initial')).toBeVisible();
+        await expect(reconnecting).toHaveText(english ? 'Reconnecting' : '正在重新连接');
         expect(watchPosts).toBe(0);
         expect(readPosts).toEqual([]);
         await expect(tab.locator('.workspace-tab-unread')).toBeVisible();
@@ -556,10 +557,12 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           gap.ready.socket.dispatchEvent(gap.ready.event);
         });
         await expect.poll(() => watchPosts).toBe(1);
+        await expect(reconnecting).toHaveText(english ? 'Reconnecting' : '正在重新连接');
         expect(readPosts).toEqual([]);
         await expect(tab.locator('.workspace-tab-unread')).toBeVisible();
         release();
         await expect(page.getByText('Gap recovery history', { exact: true })).toBeVisible();
+        await expect(reconnecting).toHaveCount(0);
         await expect(page.locator('.conversation-loading-initial')).toHaveCount(0);
         expect(readPosts).toEqual([]);
         await expect(tab.locator('.workspace-tab-unread')).toBeVisible();
@@ -574,3 +577,71 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     }
   );
 }
+test('Workspace Tab restores a cached session list across paints and cancels stale rows', async ({
+  page
+}) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await mockEmptyWorkspaceFiles(page, ['workspace-2']);
+  await page.route('**/api/workspaces/workspace-2/changes?*', (route) =>
+    json(route, { changes: [] })
+  );
+  await page.route('**/api/workspaces?nodeId=node-1', (route) =>
+    json(route, {
+      workspaces: [1, 2].map((n) => ({
+        id: `workspace-${n}`,
+        path: `/project-${n}`,
+        kind: 'DIRECTORY'
+      }))
+    })
+  );
+  await page.route('**/api/agent-sessions?*', (route) => {
+    const workspaceId = new URL(route.request().url()).searchParams.get('workspaceId');
+    return json(route, {
+      sessions: Array.from({ length: workspaceId === 'workspace-1' ? 30 : 1 }, (_, i) => ({
+        id: `${workspaceId}-${i}`,
+        workspaceId,
+        runner: 'codex',
+        externalSessionId: `native-${workspaceId}-${i}`,
+        customTitle: `Row ${i}`,
+        lastActivityAt: 100 - i,
+        activity: 'IDLE',
+        control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] }
+      })),
+      nextCursor: null
+    });
+  });
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await page.getByRole('button', { name: '工作', exact: true }).click();
+  const tree = page.locator('.workspace-tree');
+  await tree.getByRole('button', { name: /node-1/ }).click();
+  const rows = page.locator('.session-row[data-session-id]');
+  await tree.getByRole('button', { name: 'project-1', exact: true }).click();
+  await expect(rows).toHaveCount(30);
+  await tree.getByRole('button', { name: 'project-2', exact: true }).click();
+  await expect(rows).toHaveCount(1);
+  const first = page.locator('.workspace-tab[data-tab-id="node-1:workspace-1"] [role="tab"]');
+  const second = page.locator('.workspace-tab[data-tab-id="node-1:workspace-2"] [role="tab"]');
+  const sample = () =>
+    first.evaluate(async (el) => {
+      (el as HTMLElement).click();
+      const counts = new Set<number>();
+      for (let i = 0; i < 6; i++) {
+        await new Promise(requestAnimationFrame);
+        const count = document.querySelectorAll('.session-row[data-session-id]').length;
+        if (count > 1 && count < 30) counts.add(count);
+        if (counts.size === 2) break;
+      }
+      return [...counts];
+    });
+  const counts = await sample();
+  expect(counts).toHaveLength(2);
+  expect(counts[1]).toBeGreaterThan(counts[0]!);
+  await expect(rows).toHaveCount(30);
+  await second.click();
+  await expect(rows).toHaveCount(1);
+  await sample();
+  await second.evaluate((el) => (el as HTMLElement).click());
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveAttribute('data-session-id', 'workspace-2-0');
+});

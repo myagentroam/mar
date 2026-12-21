@@ -939,7 +939,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     const { view, update } = await livePreview(page);
     const start =
-      'export default function App(){const [n,set]=React.useState("A");return <main><button onClick={()=>set(n+"B")}>{n}</button><p>First';
+      'export default function App(){const [n,set]=React.useState("A");return <main><button onClick={()=>set(n+"B")}>{n}</button><p data-mar-batch="authored">First';
     await update(start);
     await page.locator('#rich [data-fence-ready] .markdown-interactive').waitFor();
     const p = view.locator('p');
@@ -974,6 +974,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
         )
       )
       .toEqual([]);
+    await expect(p).toHaveAttribute('data-mar-batch', 'authored');
   });
   test('React reveals only new streaming groups in a live dashboard', async ({ page }, info) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });

@@ -1747,6 +1747,10 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       const scroller = button.parentElement!.querySelector<HTMLElement>('.conversation-scroll')!;
       const before = scroller.scrollTop;
       const bottom = scroller.scrollHeight - scroller.clientHeight;
+      // Embedded content does not opt an ordinary conversation into virtual jumps.
+      const child = document.createElement('span');
+      child.dataset.windowed = 'true';
+      scroller.querySelector('.conversation-scroll-content')!.append(child);
       (button as HTMLButtonElement).click();
       const immediate = scroller.scrollTop;
       let intermediate = false;
@@ -1762,6 +1766,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     });
     expect(bottom - before).toBeGreaterThan(500);
     expect(intermediate).toBe(reducedMotion === 'no-preference');
+    if (reducedMotion === 'no-preference') expect(immediate).toBe(before);
     if (reducedMotion === 'reduce') expect(immediate).toBeCloseTo(bottom, 0);
     else
       await expect
@@ -1775,41 +1780,44 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   });
 }
 
-test('An interrupted Jump to latest does not swallow the next manual scroll near the bottom', async ({
-  page
-}) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.goto(`${fixture.url}conversation-style.html?cached-scroll=1&no-older=1`);
-  const region = page.locator('.conversation-scroll');
-  await expect.poll(() => region.evaluate((el) => el.scrollTop)).toBeGreaterThan(3000);
-  await region.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
-  await page.getByRole('button', { name: 'Jump to latest' }).click();
-  const interruptedAt = await region.evaluate(async (el) => {
-    for (let frame = 0; frame < 60 && el.scrollTop === 0; frame++)
-      await new Promise(requestAnimationFrame);
-    const inMotion = el.scrollTop > 0 && el.scrollTop < el.scrollHeight - el.clientHeight;
-    if (!inMotion) return null;
-    el.addEventListener('scrollend', () => el.setAttribute('data-scroll-ended', 'true'), {
-      once: true
-    });
-    el.scrollTo({ top: 120, behavior: 'instant' });
-    return el.scrollTop;
+for (const growth of [false, true]) {
+  test(`An interrupted Jump to latest respects manual scrolling: growth=${growth}`, async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(`${fixture.url}conversation-style.html?cached-scroll=1&no-older=1`);
+    const region = page.locator('.conversation-scroll');
+    await expect.poll(() => region.evaluate((el) => el.scrollTop)).toBeGreaterThan(3000);
+    await region.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+    await page.getByRole('button', { name: 'Jump to latest' }).click();
+    const interruptedAt = await region.evaluate(async (el, growth) => {
+      for (let frame = 0; frame < 60 && el.scrollTop === 0; frame++)
+        await new Promise(requestAnimationFrame);
+      const inMotion = el.scrollTop > 0 && el.scrollTop < el.scrollHeight - el.clientHeight;
+      if (!inMotion) return null;
+      el.addEventListener('scrollend', () => el.setAttribute('data-scroll-ended', 'true'), {
+        once: true
+      });
+      if (growth)
+        document.querySelector<HTMLButtonElement>('[data-testid="grow-content"]')!.click();
+      el.scrollTo({ top: 120, behavior: 'instant' });
+      return el.scrollTop;
+    }, growth);
+    expect(interruptedAt).toBe(120);
+    await expect(region).toHaveAttribute('data-scroll-ended', 'true');
+    await expect(page.getByTestId('following')).toHaveText('false');
+    await region.evaluate((el) =>
+      el.scrollTo({ top: el.scrollHeight - el.clientHeight - 15, behavior: 'instant' })
+    );
+    await expect
+      .poll(() => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeCloseTo(15, 0);
+    await expect(page.getByTestId('following')).toHaveText('false');
+    await region.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+    await expect(page.getByTestId('following')).toHaveText('true');
+    await expect(page.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0);
   });
-  expect(interruptedAt).toBe(120);
-  await expect(region).toHaveAttribute('data-scroll-ended', 'true');
-  await expect(page.getByTestId('following')).toHaveText('false');
-  await region.evaluate((el) =>
-    el.scrollTo({ top: el.scrollHeight - el.clientHeight - 15, behavior: 'instant' })
-  );
-  await expect
-    .poll(() => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
-    .toBeCloseTo(15, 0);
-  await expect(page.getByTestId('following')).toHaveText('false');
-  await region.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
-  await expect(page.getByTestId('following')).toHaveText('true');
-  await expect(page.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0);
-});
-
+}
 test('Wheel gestures on a complete short conversation neither leave following nor show Jump to latest', async ({
   page
 }) => {

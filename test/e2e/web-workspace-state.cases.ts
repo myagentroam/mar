@@ -2451,7 +2451,7 @@ test('Workspace tab direct Link icon preserves hover and compact status layout',
           theme
         );
         const badge = first.locator('.workspace-tab-unread');
-        await expect(badge).toHaveCSS('font-size', width === 1440 ? '10px' : '9px');
+        await expect(badge).toHaveCSS('font-size', '10px');
         await expect(badge).toHaveCSS('font-weight', '500');
         await expect(badge).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(badge).toHaveCSS('border-top-width', '1px');
@@ -4818,7 +4818,11 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       .getByRole('menuitem', { name: labels.unpin, exact: true })
       .locator('svg');
     await expect(unpinMenuIcon).toBeVisible();
-    expect(await unpinMenuIcon.innerHTML()).toBe(pinIconMarkup);
+    await expect(
+      page
+        .getByRole('menuitem', { name: labels.unpin, exact: true })
+        .locator('[data-mar-icon="pin-off"]')
+    ).toBeVisible();
     await expect(close).toHaveAttribute('aria-disabled', 'true');
     await page.keyboard.press('Escape');
     await dragTab(2, 3, true);
@@ -5853,6 +5857,8 @@ test('Three Workspace Tabs use the same activation flow to restore their session
   await tree.getByRole('button', { name: /node-1/ }).click();
   await tree.getByRole('button', { name: 'project-1' }).click();
   await expect(page.getByText('会话 1', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
+  await expect(page.getByRole('treeitem', { name: 'src/main.ts', exact: true })).toBeVisible();
   await tree.getByRole('button', { name: 'project-3' }).click();
   await expect(page.getByText('会话 3', { exact: true })).toBeVisible();
   await tree.getByRole('button', { name: /node-2/ }).click();

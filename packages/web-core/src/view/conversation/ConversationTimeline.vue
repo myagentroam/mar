@@ -308,7 +308,7 @@ function cancelProgressiveRender(): void {
   renderFrame = undefined;
 }
 
-function scheduleProgressiveRender(): void {
+function scheduleProgressiveRender(switching = false): void {
   cancelProgressiveRender();
   const generation = renderGeneration;
   const total = conversationItemCount(props.turns);
@@ -318,11 +318,18 @@ function scheduleProgressiveRender(): void {
     return;
   }
   progressiveRenderPending = true;
-  renderFrame = requestAnimationFrame(async () => {
+  // The first rAF is still part of the input frame. Leave it to the visible
+  // slice on a cached switch; subsequent batches already start on a new frame.
+  renderFrame = switching
+    ? requestAnimationFrame(() => {
+        renderFrame = requestAnimationFrame(fill);
+      })
+    : requestAnimationFrame(fill);
+  async function fill() {
     if (generation !== renderGeneration) return;
     renderFrame = undefined;
     const restoreAnchor = props.captureRenderAnchor();
-    // The virtual window bounds DOM work; do not re-project a long history every eight items.
+    // The virtual window bounds DOM work; do not re-project a long history for each small batch.
     renderedItemCount.value =
       total > WINDOW_THRESHOLD && timelineElement.value?.closest('.conversation-scroll')
         ? total
@@ -337,7 +344,7 @@ function scheduleProgressiveRender(): void {
     if (generation !== renderGeneration) return;
     restoreAnchor();
     scheduleProgressiveRender();
-  });
+  }
 }
 
 async function prepareInitialRender(version: number, turns: readonly ConversationTurn[]) {
@@ -381,7 +388,7 @@ watch(
       return;
     }
     if (switching) {
-      scheduleProgressiveRender();
+      scheduleProgressiveRender(true);
       return;
     }
     const previousFirstTurn = previous?.[1]?.[0];
@@ -1864,33 +1871,34 @@ function stepDuration(item: ConversationItem): string | undefined {
 </template>
 
 <style scoped>
-:global(::highlight(mar-reply-tail)) {
+/* Only active text parents need highlight styles, not the entire restored timeline. */
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-tail)) {
   color: transparent;
 }
 
 /* Paint the text range without changing the line box or the message's keyboard focus. */
-:global(::highlight(mar-reply-edge)) {
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge)) {
   color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-1), transparent);
 }
-:global(::highlight(mar-reply-edge2)) {
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge2)) {
   color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-2), transparent);
 }
-:global(::highlight(mar-reply-edge3)) {
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge3)) {
   color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-3), transparent);
 }
-:global(::highlight(mar-reply-edge4)) {
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge4)) {
   color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-4), transparent);
 }
-:global(::highlight(mar-reply-edge5)) {
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge5)) {
   color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-5), transparent);
 }
-:global(::highlight(mar-reply-edge6)) {
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge6)) {
   color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-6), transparent);
 }
-:global(::highlight(mar-reply-edge7)) {
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge7)) {
   color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-7), transparent);
 }
-:global(::highlight(mar-reply-edge8)) {
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge8)) {
   color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-8), transparent);
 }
 :global(::highlight(mar-history-match)) {

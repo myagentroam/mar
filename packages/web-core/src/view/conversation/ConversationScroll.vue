@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { translate } from '../../service/locale-preference-service.js';
+import { hasWindowedTimeline } from '../../service/conversation-scroll-service.js';
 import { conversationViewportKey } from '../../service/conversation-render-window-service.js';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import {
@@ -238,8 +239,24 @@ function onScrollKeydown(event: KeyboardEvent): void {
     (scrollsUp || ['ArrowDown', 'PageDown', 'End', ' '].includes(event.key))
   )
     showFocusOutline.value = true;
-  if (scrollsUp) onUpwardIntent();
-  else if (
+  if (scrollsUp) {
+    onUpwardIntent();
+    // Native smooth Home can stop at an intermediate estimate when measuring
+    // virtual rows changes the range. Resolve the boundary in one scroll.
+    if (
+      event.key === 'Home' &&
+      target === event.currentTarget &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      element.value &&
+      hasWindowedTimeline(element.value)
+    ) {
+      event.preventDefault();
+      element.value.scrollTop = 0;
+    }
+  } else if (
     ['ArrowDown', 'PageDown', 'End', ' '].includes(event.key) &&
     (target === event.currentTarget ||
       (target instanceof HTMLElement && target.hasAttribute('data-history-item')))
@@ -284,7 +301,7 @@ function onScrollPointerdown(event: PointerEvent): void {
   }
   if (event.clientX >= right - scrollbarWidth && event.clientX < right) {
     scrollbarPointerY = event.clientY;
-    if (current.querySelector('[data-windowed]')) {
+    if (hasWindowedTimeline(current)) {
       dragging.value = true;
       window.addEventListener('pointerup', releaseScrollbar, true);
       window.addEventListener('pointercancel', releaseScrollbar, true);

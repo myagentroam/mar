@@ -736,13 +736,15 @@ test('Mobile Work mode mounts Workspace Tabs only above the main content', async
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '展开侧栏', exact: true }).click();
   await expect(page.locator('.workspace-tab-strip-header')).toHaveCount(0);
-  await expect(page.locator('.session-layout > .workspace-tab-strip-body')).toHaveCount(0);
+  const strip = page.locator('.workspace-tab-strip-body');
+  await expect(strip).toHaveCount(0);
   await page.getByRole('button', { name: '展开工作区' }).click();
   await page.locator('.workspace-branch-button').first().click();
 
   await expect(page.locator('.workbench-header')).toHaveCount(0);
-  await expect(page.locator('.session-layout > .workspace-tab-strip-body')).toHaveCount(1);
-  const workspaceTabs = page.locator('.session-layout > .workspace-tab-strip-body .workspace-tab');
+  await expect(strip).toHaveCount(1);
+  await expect(page.locator('.workspace-tab-strip-body ~ .session-layout')).toBeVisible();
+  const workspaceTabs = strip.locator('.workspace-tab');
   await expect(workspaceTabs).toHaveCount(1);
   await expect(workspaceTabs.first()).toContainText('project');
   await expect(workspaceTabs.first()).toContainText('node-1');

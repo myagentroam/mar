@@ -4,6 +4,15 @@ import { firstHistoryMatch } from './conversation-history-highlight-service.js';
 
 export const conversationJumpEvent = 'conversation-jump';
 
+// Nested previews may use the same attribute without owning this scroll range.
+export function hasWindowedTimeline(viewport: HTMLElement): boolean {
+  return (
+    viewport.querySelector(
+      ':scope > .conversation-scroll-content > .conversation-timeline[data-windowed]'
+    ) !== null
+  );
+}
+
 const FOLLOW_RETENTION_PX = 28;
 const LOAD_OLDER_THRESHOLD_PX = 48;
 
@@ -171,8 +180,13 @@ export function createConversationScrollService() {
       current.scrollTop === lastScrollTop
     )
       return;
-    if (current.scrollTop >= latestScrollTarget - 1) {
-      // Streaming content may have moved the bottom while heading to the previous destination.
+    // Measuring virtual rows can interrupt native smooth scrolling before it
+    // reaches the estimate. Ordinary content growth must not restart a stopped jump.
+    if (
+      current.scrollTop >= latestScrollTarget - 1 ||
+      (current.scrollHeight - current.clientHeight !== latestScrollTarget &&
+        hasWindowedTimeline(current))
+    ) {
       jumpToLatest();
       return;
     }
@@ -195,10 +209,7 @@ export function createConversationScrollService() {
     // Traversing thousands of estimates would retarget native smooth scrolling
     // on every measurement. Approach the tail first, then animate the last two
     // screens with the usual cancellation and following semantics.
-    if (
-      bottom - current.scrollTop > current.clientHeight * 3 &&
-      current.querySelector('[data-windowed]')
-    ) {
+    if (bottom - current.scrollTop > current.clientHeight * 3 && hasWindowedTimeline(current)) {
       current.scrollTop = bottom - current.clientHeight * 2;
       // The smooth leg starts before following resumes. Mount its starting
       // viewport now rather than waiting for the next native scroll event.
