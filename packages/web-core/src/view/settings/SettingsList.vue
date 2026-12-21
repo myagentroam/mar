@@ -22,28 +22,27 @@ const emit = defineEmits<{ refresh: []; create: [] }>();
     <header>
       <div class="mar-settings-heading">
         <h2 class="mar-settings-page-title">{{ title }}</h2>
-
-        <div class="mar-settings-list-toolbar mar-settings-actions">
-          <MarButton
-            :icon="marIcon('refresh')"
-            :disabled="disabled"
-            :loading="refreshing"
-            @click="emit('refresh')"
-          >
-            {{ translate('settings.refresh') }}
-          </MarButton>
-          <MarButton
-            type="primary"
-            :icon="marIcon('plus')"
-            :disabled="disabled"
-            @click="emit('create')"
-          >
-            {{ createLabel }}
-          </MarButton>
-        </div>
       </div>
       <p class="mar-settings-page-summary">{{ summary }}</p>
     </header>
+    <div class="mar-settings-list-toolbar mar-settings-actions">
+      <MarButton
+        :icon="marIcon('refresh')"
+        :disabled="disabled"
+        :loading="refreshing"
+        @click="emit('refresh')"
+      >
+        {{ translate('settings.refresh') }}
+      </MarButton>
+      <MarButton
+        type="primary"
+        :icon="marIcon('plus')"
+        :disabled="disabled"
+        @click="emit('create')"
+      >
+        {{ createLabel }}
+      </MarButton>
+    </div>
     <div v-if="$slots.tools" class="mar-settings-list-tools"><slot name="tools" /></div>
     <slot name="status" />
     <ul v-if="count" :aria-label="title" role="list">
@@ -56,6 +55,9 @@ const emit = defineEmits<{ refresh: []; create: [] }>();
 <style scoped>
 .mar-settings-list > header {
   margin-bottom: 12px;
+}
+.mar-settings-list-toolbar {
+  margin-bottom: 8px;
 }
 .mar-settings-list-tools {
   text-align: end;

@@ -363,13 +363,14 @@ for (const theme of ['daylight', 'dark']) {
             const left = (await refresh.boundingBox())!;
             const right = (await add.boundingBox())!;
             const label = (await title.boundingBox())!;
-            if (width > 767) {
-              expect(left.y + left.height / 2).toBeCloseTo(label.y + label.height / 2, 0);
-              expect(right.x + right.width).toBeCloseTo(headerBox.x + headerBox.width - inset, 0);
-            } else if (left.y >= label.y + label.height) {
-              expect(left.x).toBeCloseTo(label.x, 0);
+            const summary = (await panel.locator('.mar-settings-page-summary').boundingBox())!;
+            expect(left.x).toBeCloseTo(label.x, 0);
+            expect(left.y).toBeGreaterThan(summary.y + summary.height);
+            expect(left.y + left.height).toBeLessThan(bodyBox.y);
+            for (const button of [refresh, add]) {
+              await expect(button).toHaveCSS('height', width < 768 ? '32px' : '30px');
+              await expect(button).toHaveCSS('font-size', '13px');
             }
-            expect(left.y + left.height).toBeLessThan(headerBox.y + headerBox.height);
             expect(left.y).toBeCloseTo(right.y, 0);
             expect(right.x - left.x - left.width).toBeCloseTo(8, 0);
             await expect(panel.getByRole('listitem').first()).toBeVisible();
