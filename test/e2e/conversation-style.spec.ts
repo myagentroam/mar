@@ -2588,6 +2588,8 @@ for (const theme of ['daylight', 'dark']) {
       await expect(
         page.locator('[data-process-id="follow-up-process"] .process-heading')
       ).toBeVisible();
+      // Firefox can report fractional rounding noise when subtracting viewport coordinates.
+      const expectedGaps = { before: expect.closeTo(8, 3), after: expect.closeTo(8, 3) };
       const replyGaps = () =>
         summaryReply.evaluate((element) => {
           const block = element.closest('.conversation-turn')!;
@@ -2601,11 +2603,11 @@ for (const theme of ['daylight', 'dark']) {
                 .getBoundingClientRect().top - block.getBoundingClientRect().bottom
           };
         });
-      await expect.poll(replyGaps).toEqual({ before: 8, after: 8 });
+      await expect.poll(replyGaps).toEqual(expectedGaps);
       await heading.click();
       await expect(heading).toHaveAttribute('aria-expanded', 'false');
       await expect(preview).toHaveCount(0);
-      await expect.poll(replyGaps).toEqual({ before: 8, after: 8 });
+      await expect.poll(replyGaps).toEqual(expectedGaps);
       const spacing = await page.locator('.conversation-run-duration').evaluate((footer) => {
         const block = footer.parentElement!;
         const reply = block.previousElementSibling!.querySelector('article')!;
@@ -2630,7 +2632,7 @@ for (const theme of ['daylight', 'dark']) {
       });
       expect(spacing).toEqual({
         withoutFooter: 12,
-        sameTurn: 8,
+        sameTurn: expect.closeTo(8, 3),
         actions: 4,
         duration: 0,
         indent: 0,

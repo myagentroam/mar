@@ -117,12 +117,6 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
             v-if="block.active && showActiveProgress"
             class="process-activity-indicator"
           />
-          <MarIcon
-            v-else-if="block.status === 'completed'"
-            name="check"
-            class="process-complete"
-            aria-hidden="true"
-          />
           <span class="process-activity-label">{{ statusLabel }}</span>
         </span>
         <ConversationProcessDuration :block="block" :show-active-progress="showActiveProgress" />
@@ -268,12 +262,6 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
   height: 10px;
   border-width: 1.5px;
   color: var(--mar-conversation-activity-fg);
-}
-.process-complete {
-  width: 10px;
-  height: 10px;
-  flex: none;
-  color: var(--mar-text-secondary);
 }
 @media (prefers-reduced-motion: no-preference) {
   .process-summary-leave-active {
