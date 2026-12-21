@@ -339,7 +339,7 @@ for (const width of [1280, 390]) {
     await button.click();
     await expect(button).toBeDisabled();
     await expect(button.locator('[data-mar-icon="refresh"]')).toBeVisible();
-    await expect(table.locator('tbody').getByRole('progressbar')).toBeVisible();
+    await expect(table.locator('.mar-ui-table').getByRole('progressbar')).toBeVisible();
     await expect(noData).toHaveCount(0);
     await capture(page, info, 'oauth-refreshing');
     refresh.resolve();
@@ -352,7 +352,7 @@ for (const width of [1280, 390]) {
     const row = table.getByRole('row').filter({ hasText: provider.name });
     await expect(row).toBeVisible();
     await button.click();
-    await expect(table.locator('tbody').getByRole('progressbar')).toBeVisible();
+    await expect(table.locator('.mar-ui-table').getByRole('progressbar')).toBeVisible();
     await expect(row).toBeVisible();
     await expect(button.locator('[data-mar-icon="refresh"]')).toBeVisible();
     await capture(page, info, 'oauth-refreshing-with-rows');
@@ -410,7 +410,7 @@ for (const width of [1280, 390]) {
     const panel = page.getByTestId('usage-statistics');
     const button = panel.getByRole('button', { name: 'Refresh', exact: true });
     const records = panel.locator('.records');
-    const loading = records.locator('tbody').getByRole('progressbar');
+    const loading = records.getByRole('progressbar');
     await expect(panel.locator('.mar-ui-loading[data-variant=page]')).toBeVisible();
     await expect(loading).toHaveCount(0);
     await capture(page, info, 'usage-loading');

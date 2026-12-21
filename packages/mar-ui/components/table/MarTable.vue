@@ -26,6 +26,7 @@ import {
   type TableRow,
   type TableSortChange
 } from './table-columns.js';
+import { useTableLoading } from './use-table-loading.js';
 import { useTableOverflowHint } from './use-table-overflow-hint.js';
 
 /** Owns column layout and row presentation, not the caller's data, queries or row actions. */
@@ -54,6 +55,7 @@ const attrs = useAttrs();
 const locale = useMarUiLocale();
 const tableId = useId();
 const viewport = shallowRef<HTMLElement>();
+const { layer: loadingLayer, head: tableHead, place: placeLoading } = useTableLoading(viewport);
 const viewportWidth = shallowRef(0);
 const overflows = shallowRef(false);
 const hint = useTableOverflowHint();
@@ -184,6 +186,7 @@ function changeSort(column: TableColumn, requested?: Exclude<TableOrder, null>):
 function measure(): void {
   if (!viewport.value || typeof viewport.value.clientWidth !== 'number') return;
   viewportWidth.value = viewport.value.clientWidth;
+  placeLoading();
   overflows.value =
     viewport.value.scrollWidth > viewportWidth.value + 1 ||
     viewport.value.scrollHeight > viewport.value.clientHeight + 1;
@@ -336,7 +339,7 @@ function header(column: TableColumn, index: number): VNode {
 
 // Forward conditional slots explicitly: slot presence is not reactive in the child render.
 const ColumnView: FunctionalComponent<{
-  loading: typeof slots.loading;
+  loading: boolean;
   empty: typeof slots.empty;
 }> = ({ loading, empty }) => {
   const columns = readColumns(slots.default?.() ?? []);
@@ -347,10 +350,10 @@ const ColumnView: FunctionalComponent<{
   const currentSort = columns.find((column) => column.key === sort.value?.key);
   const rows = flatten(sortRows(props.data, currentSort, sort.value?.order ?? null));
   const rowNodes: VNode[] = [];
-  if (loading || rows.length === 0) {
-    const statusContent = loading?.() ?? empty?.();
+  if (rows.length === 0) {
+    const statusContent = loading ? [] : empty?.();
     rowNodes.push(
-      h('tr', { class: loading ? 'mar-ui-table__loading' : 'mar-ui-table__empty' }, [
+      h('tr', { class: 'mar-ui-table__empty' }, [
         h('td', { colspan: Math.max(1, columns.length) }, [
           h(
             'div',
@@ -420,7 +423,7 @@ const ColumnView: FunctionalComponent<{
           })
         )
       ),
-      h('thead', {}, [h('tr', {}, columns.map(header))]),
+      h('thead', { ref: tableHead }, [h('tr', {}, columns.map(header))]),
       h('tbody', {}, rowNodes)
     ]
   );
@@ -448,7 +451,17 @@ ColumnView.props = ['loading', 'empty'];
       @focusout="hint.onFocusOut"
       @scroll="hint.reset"
     >
-      <ColumnView :loading="slots.loading" :empty="slots.empty" />
+      <ColumnView :loading="!!slots.loading" :empty="slots.empty" />
+    </div>
+    <!-- Keep feedback outside the scrolling grid so it never adds a row or moves with the cells. -->
+    <div
+      v-if="slots.loading"
+      ref="loadingLayer"
+      class="mar-ui-table__loading"
+      :class="{ 'has-rows': props.data.length > 0 }"
+      :style="{ width: viewportWidth + 'px' }"
+    >
+      <slot name="loading" />
     </div>
     <div
       :id="hint.id"
@@ -534,8 +547,22 @@ ColumnView.props = ['loading', 'empty'];
   padding: 12px 16px;
   border-block-end: 1px solid var(--mar-ui-border-subtle);
 }
-.mar-ui-table__viewport :deep(.mar-ui-table__empty > td),
-.mar-ui-table__viewport :deep(.mar-ui-table__loading > td) {
+.mar-ui-table__loading {
+  position: absolute;
+  inset-inline-start: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--mar-ui-text-secondary);
+}
+.mar-ui-table__loading.has-rows {
+  background: color-mix(in srgb, var(--mar-ui-table-bg) 55%, transparent);
+}
+.mar-ui-table__loading :slotted([role='progressbar'] > *) {
+  vertical-align: middle;
+}
+.mar-ui-table__viewport :deep(.mar-ui-table__empty > td) {
   block-size: calc(2 * var(--mar-ui-compact-control-size, 24px));
   padding: 0;
   text-align: center;

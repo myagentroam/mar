@@ -52,13 +52,22 @@ test('Forced colors mark only the accepted page after focus leaves', async ({ pa
 test('Table updates conditional status slots without replacing the data', async ({ page }) => {
   const table = page.getByRole('table', { name: 'Empty table' });
   const empty = table.getByText('Nothing here', { exact: true });
-  const loading = table.getByRole('progressbar', { name: 'Loading records' });
+  const loading = page.getByRole('progressbar', { name: 'Loading records' });
   const retry = table.getByRole('button', { name: 'Retry loading records' });
   await expect(empty).toBeVisible();
+  const emptyBody = (await table.locator('tbody').boundingBox())!;
 
   await page.getByRole('button', { name: 'Show table loading' }).click();
   await expect(loading).toBeVisible();
   await expect(empty).toHaveCount(0);
+  await expect(page.locator('.mar-ui-table__loading').filter({ has: loading })).toHaveCSS(
+    'background-color',
+    'rgba(0, 0, 0, 0)'
+  );
+  const loadingBody = (await table.locator('tbody').boundingBox())!;
+  expect(loadingBody.height).toBe(emptyBody.height);
+  const ring = (await loading.boundingBox())!;
+  expect(ring.y + ring.height / 2).toBeCloseTo(loadingBody.y + loadingBody.height / 2, 0);
 
   await page.getByRole('button', { name: 'Show custom empty state' }).click();
   await expect(retry).toBeVisible();
@@ -67,6 +76,35 @@ test('Table updates conditional status slots without replacing the data', async 
   await page.getByRole('button', { name: 'Show default empty state' }).click();
   await expect(empty).toBeVisible();
   await expect(retry).toHaveCount(0);
+});
+
+test('Table refresh preserves rows and centers feedback in the scrolled body', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.goto(fixture.url + 'mar-table-pagination.html?limited');
+  const table = page.getByRole('table', { name: 'Records' });
+  const viewport = page.locator('.mar-ui-table__viewport').filter({ has: table });
+  const loading = page.getByRole('progressbar', { name: 'Refreshing records' });
+  const layout = () =>
+    viewport.evaluate((el) => [el.scrollLeft, el.scrollTop, el.scrollHeight, el.clientHeight]);
+  await viewport.evaluate((el) => el.scrollTo(el.scrollWidth, el.scrollHeight));
+  const before = await layout();
+  expect(before[0]).toBeGreaterThan(0);
+  expect(before[1]).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Show table loading' }).click();
+  await expect(loading).toBeVisible();
+  await expect(table.locator('tbody tr')).toHaveCount(2);
+  expect(await layout()).toEqual(before);
+  const center = await viewport.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const top = el.querySelector('th')!.getBoundingClientRect().bottom;
+    return { x: box.left + el.clientWidth / 2, y: (top + box.top + el.clientHeight) / 2 };
+  });
+  const ring = (await loading.boundingBox())!;
+  expect(Math.abs(ring.x + ring.width / 2 - center.x)).toBeLessThan(1);
+  expect(Math.abs(ring.y + ring.height / 2 - center.y)).toBeLessThan(1);
+  await page.getByRole('button', { name: 'Show default empty state' }).click();
+  await expect(loading).toHaveCount(0);
+  expect(await layout()).toEqual(before);
 });
 
 for (const [width, compact, headerFont, bodyFont] of [

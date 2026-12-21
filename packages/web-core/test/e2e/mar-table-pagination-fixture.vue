@@ -34,6 +34,7 @@ const sorts = ref('');
 const page = ref(1);
 const requested = ref(1);
 const plain = new URLSearchParams(location.search).has('plain');
+const limited = new URLSearchParams(location.search).has('limited');
 const total = ref(plain ? 50 : 200);
 const disabled = ref(false);
 const pageChanges = ref<number[]>([]);
@@ -65,6 +66,7 @@ function filterOrganizations(): void {
     <MarTable
       class="clickable-rows"
       aria-label="Records"
+      :max-height="limited ? 98 : undefined"
       :data="rows"
       row-key="id"
       :expand-row-keys="expanded"
@@ -72,6 +74,9 @@ function filterOrganizations(): void {
       @sort-change="recordSort"
       @row-click="(row) => (clicks = row.name)"
     >
+      <template v-if="tableStatus === 'loading'" #loading>
+        <span role="progressbar" aria-label="Refreshing records">Loading…</span>
+      </template>
       <MarTableColumn type="expand">
         <template #default="{ row }">Details for {{ row.name }}</template>
       </MarTableColumn>

@@ -273,7 +273,7 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
     expect(Math.max(...filterWidths) - Math.min(...filterWidths)).toBeLessThanOrEqual(1);
     expect(new Set(filterBounds.map(({ top }) => top)).size).toBe(mobile ? 2 : 1);
     const recordsTable = panel.locator('.records');
-    const tableLoading = recordsTable.locator('tbody').getByRole('progressbar');
+    const tableLoading = recordsTable.getByRole('progressbar');
     const loadingMask = panel.locator('.mar-ui-loading');
     await expect(recordsTable).toHaveAttribute('aria-busy', 'true');
     await expect(tableLoading).toHaveCount(0);

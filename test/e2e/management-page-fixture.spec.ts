@@ -802,6 +802,18 @@ test('Audit retains rows during a full refresh but clears them after a failed re
   await expect(indicator).toBeVisible();
   await expect(rows).toHaveCount(20);
   await expect(refresh).toBeDisabled();
+  const centerOffset = async () => {
+    const body = (await table.locator('tbody').boundingBox())!;
+    const panel = (await section.boundingBox())!;
+    const ring = (await indicator.boundingBox())!;
+    const top = Math.max(body.y, panel.y);
+    const bottom = Math.min(body.y + body.height, panel.y + panel.height);
+    return Math.abs(ring.y + ring.height / 2 - (top + bottom) / 2);
+  };
+  await expect.poll(centerOffset).toBeLessThan(1);
+  await section.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  expect(await section.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(centerOffset).toBeLessThan(1);
   await page.evaluate(() => window.managementPageFixture.settle(1, false));
   await expect(rows).toHaveCount(0);
   await expect(table.getByText('No data', { exact: true })).toBeVisible();
