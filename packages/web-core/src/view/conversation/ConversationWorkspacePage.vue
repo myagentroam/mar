@@ -1818,14 +1818,6 @@ watch(
   }
 );
 watch(
-  () => props.workspace.snapshot.value,
-  () => {
-    if (conversationScrollService.following.value)
-      void conversationScrollService.scrollToLatestAfterLayout();
-  },
-  { flush: 'post' }
-);
-watch(
   () => props.mobileHistoryOpen,
   (open) => {
     if (open) mobileFilesOpen.value = false;

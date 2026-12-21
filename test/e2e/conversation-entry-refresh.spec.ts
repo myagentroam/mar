@@ -2003,6 +2003,76 @@ test('Hosted timeline shows Running and recovers the final reply without reloadi
   }
 });
 
+for (const reducedMotion of ['reduce', 'no-preference'] as const) {
+  test(`Hosted streaming Markdown keeps a pending native scroll through an equal-height tail edit: ${reducedMotion}`, async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion });
+    const f = await openHostedSend(page);
+    await f.input.fill(f.prompt);
+    await f.send.click();
+    await expect.poll(() => f.requests.length).toBe(1);
+    await f.emitRun();
+    f.reply();
+    await expect(f.message).toBeVisible();
+    const update = (sequence: number, tail: string) =>
+      f.emit({
+        kind: 'runtime',
+        runtimeEvent: {
+          kind: 'ITEM',
+          executionId: f.run.id,
+          turnId: 'turn-1',
+          sequence,
+          createdAt: Date.now(),
+          payload: {
+            item: {
+              itemId: 'final-1',
+              kind: 'assistant_message',
+              status: 'IN_PROGRESS',
+              payload: {
+                text: 'Opening.\n\n' + 'Long reply. '.repeat(500) + '\n\n' + tail,
+                format: 'markdown',
+                model: null,
+                phase: 'final_answer'
+              }
+            }
+          }
+        }
+      });
+    await update(2, 'Tail');
+    const region = page.locator('.conversation-timeline-scroll .conversation-scroll');
+    await expect(region.getByText('Tail', { exact: true })).toBeInViewport();
+    const gap = () => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    await expect.poll(gap).toBeLessThanOrEqual(1);
+    const pending = await region.evaluateHandle((el) => {
+      // Move the native viewport in the same task as the update, before scroll delivery.
+      const position = { height: el.scrollHeight, top: 0 };
+      window.addEventListener(
+        'fixture-hosted-watch',
+        () => {
+          el.scrollTop -= 120;
+          position.top = el.scrollTop;
+        },
+        { once: true, capture: true }
+      );
+      return position;
+    });
+    await update(3, 'Tail grows');
+    await expect(region.getByText('Tail grows', { exact: true })).toBeVisible();
+    await expect(page.locator('.conversation-timeline-scroll .conversation-latest')).toBeVisible();
+    const before = await pending.jsonValue();
+    await pending.dispose();
+    expect(await region.evaluate((el) => el.scrollHeight)).toBe(before.height);
+    if (reducedMotion === 'reduce') expect(Math.abs((await gap()) - 120)).toBeLessThanOrEqual(1);
+    const top = await region.evaluate((el) => el.scrollTop);
+    expect(top).toBe(before.top);
+    await update(4, 'Tail grows\n\nMore output');
+    await expect(region.getByText('More output', { exact: true })).toBeVisible();
+    await expect.poll(gap).toBeGreaterThan(120);
+    expect(await region.evaluate((el) => el.scrollTop)).toBe(top);
+  });
+}
+
 test('Hosted long replies keep their prefix across reloads and continue exactly once after steer', async ({
   page
 }) => {
@@ -2233,19 +2303,18 @@ for (const prune of [false, true]) {
     const latest = page.locator('.conversation-timeline-scroll .conversation-latest');
     await expect(region.getByText('Reading line 109.', { exact: true })).toBeInViewport();
     await region.hover();
-    // Capture the reading anchor after the wheel gesture, not mid-scroll on WebKit.
-    const wheel = await region.evaluateHandle((el) => ({
-      finished: new Promise<void>((resolve) =>
-        el.addEventListener('scrollend', () => resolve(), { once: true })
-      )
-    }));
     await page.mouse.wheel(0, -1000);
-    await wheel.evaluate((state) => state.finished);
-    await wheel.dispose();
     await expect(latest).toBeVisible();
-    // The pruning notice adds height above the viewport. Track the text being read.
+    // Firefox can finish the synthetic wheel without scrollend. Wait for the
+    // reading position to settle before measuring text across history pruning.
     await expect
-      .poll(() => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .poll(() =>
+        region.evaluate(async (el) => {
+          const top = el.scrollTop;
+          await new Promise(requestAnimationFrame);
+          return top === el.scrollTop ? el.scrollHeight - el.clientHeight - top : 0;
+        })
+      )
       .toBeGreaterThan(800);
     const reading = await region.evaluate((el) => {
       const middle = el.getBoundingClientRect().top + el.clientHeight / 2;

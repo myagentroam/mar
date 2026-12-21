@@ -91,14 +91,19 @@ export function createConversationScrollService() {
   }
 
   function updateLayout(current: HTMLElement): boolean {
-    const changed =
-      current.clientWidth !== clientWidth ||
-      current.clientHeight !== clientHeight ||
-      current.scrollHeight !== scrollHeight;
+    const reflow = current.clientWidth !== clientWidth || current.scrollHeight !== scrollHeight;
+    const resized = current.clientHeight !== clientHeight;
     clientWidth = current.clientWidth;
     clientHeight = current.clientHeight;
     scrollHeight = current.scrollHeight;
-    return changed;
+    if (reflow || !resized) return reflow;
+    // A height-only resize can clamp the viewport to its new bottom, but it
+    // cannot explain an upward move that leaves space below the reader.
+    const pendingUp =
+      following.value &&
+      current.scrollTop <= lastScrollTop - 1 &&
+      current.scrollTop + clientHeight < scrollHeight - 1;
+    return !pendingUp;
   }
 
   function firstVisibleEntry(current: HTMLElement, viewport: DOMRect) {

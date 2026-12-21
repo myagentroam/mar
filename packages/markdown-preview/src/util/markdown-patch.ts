@@ -78,19 +78,19 @@ function patchTail(element: HTMLElement, frame: MarkdownFrame, old: MarkdownFram
   if (element.querySelector('img[data-image-source], [data-fence-key], [data-custom-fence]'))
     return false;
   const first = element.children[keep];
+  const suffix = blocks
+    .slice(keep)
+    .map((block) => block.html)
+    .join('');
   if (first) {
+    // Install the new suffix before removing the old one. An intermediate
+    // shorter scroll range can otherwise displace a reader during a live edit.
+    first.insertAdjacentHTML('beforebegin', suffix);
     const range = document.createRange();
     range.setStartBefore(first);
     range.setEnd(element, element.childNodes.length);
     range.deleteContents();
-  }
-  element.insertAdjacentHTML(
-    'beforeend',
-    blocks
-      .slice(keep)
-      .map((block) => block.html)
-      .join('')
-  );
+  } else element.insertAdjacentHTML('beforeend', suffix);
   return true;
 }
 

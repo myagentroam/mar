@@ -300,6 +300,20 @@ describe('Web session scrolling status', () => {
     }
   );
 
+  it.each(['scroll', 'resize'] as const)(
+    'keeps pending upward travel during a height-only resize with %s delivered first',
+    (first) => {
+      const element = scrollElement({ scrollHeight: 1000, scrollTop: 800, clientHeight: 200 });
+      const state = createConversationScrollService();
+      state.setElement(element);
+      Object.assign(element, { scrollTop: 680, clientHeight: 210 });
+      if (first === 'resize') state.handleResize();
+      state.handleScroll(vi.fn());
+      expect(element.scrollTop).toBe(680);
+      expect(state.following.value).toBe(false);
+    }
+  );
+
   it('does not override explicit upward intent when a shrinking range also reaches the bottom', () => {
     const element = scrollElement({ scrollHeight: 1000, scrollTop: 800, clientHeight: 200 });
     const state = createConversationScrollService();
