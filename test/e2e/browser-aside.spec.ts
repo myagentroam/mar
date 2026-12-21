@@ -1552,7 +1552,13 @@ async function browserAsideJourney(
     await expect(address).toHaveValue(`${origin}/relay`);
 
     const keyboard = page.locator('[data-node-browser-input]');
-    await keyboard.focus();
+    // On both returns the address can precede the current viewport's first painted picture.
+    async function focusRemoteKeyboard() {
+      await expectViewportFits();
+      await keyboard.focus();
+      await expect(keyboard).toBeFocused();
+    }
+    await focusRemoteKeyboard();
     await keyboard.press('Alt+Shift+w');
     await expect(browserTab).toBeVisible();
     await keyboard.press('ArrowRight');
@@ -1561,10 +1567,7 @@ async function browserAsideJourney(
     await expect(browserTab).toHaveCount(0);
     await openWorkspaceBrowser();
     await expect(address).toHaveValue(`${origin}/relay`);
-    // A restored address can precede the current viewport's first painted picture.
-    await expectViewportFits();
-    await keyboard.focus();
-    await expect(keyboard).toBeFocused();
+    await focusRemoteKeyboard();
     await keyboard.press('ArrowRight');
     await expect.poll(() => requests.filter((path) => path === '/key-next').length).toBe(2);
     expect(requests).not.toContain('/unexpected-close');
@@ -1599,6 +1602,8 @@ async function browserAsideJourney(
     await expect(aside.getByRole('tab', { name: 'Workspace preview fixture' })).toBeVisible();
     await expect(aside.locator('iframe')).toHaveCount(0);
     const touch = await page.context().newCDPSession(page);
+    // Report a missing mobile control at its action, leaving time for account cleanup.
+    page.setDefaultTimeout(15_000);
     await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     await page.setViewportSize({ width: 390, height: 750 });
     await openWorkspaceBrowser();

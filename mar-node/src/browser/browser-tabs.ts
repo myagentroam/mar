@@ -356,6 +356,9 @@ export class BrowserTabs {
       track(
         commit.catch((error: unknown) => {
           if (opened.view.navigationRevision !== revision || page.isClosed()) return;
+          // Stop and navigation from a shared Playwright client can interrupt the
+          // initial request without going through this view's load revision.
+          if (error instanceof Error && error.message === 'BROWSER_NAVIGATION_ABORTED') return;
           return rollback(error);
         })
       );

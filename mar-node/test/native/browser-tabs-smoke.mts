@@ -128,7 +128,7 @@ try {
     const links = new BrowserTabs(linkContext, { limit: 3, failed: (error) => errors.push(error) });
     const [source, other] = links.snapshot().tabs;
     assert(source && other);
-    for (const action of ['stay', 'switch', 'replace', 'close']) {
+    for (const action of ['stay', 'switch', 'replace', 'close', 'shared', 'stop']) {
       links.select(source.id);
       const url = `${base}/stall?${action}`;
       const held = Promise.withResolvers<Route>();
@@ -138,12 +138,24 @@ try {
         commit = result;
       });
       assert(commit);
-      const route = await held.promise;
+      // The context navigation deadline also bounds the wait if interception fails.
+      const route = await Promise.race([held.promise, commit]);
+      assert(route, `Navigation completed before interception: ${action}`);
       const opened = links.snapshot().activeId;
       assert(opened && opened !== source.id && opened !== other.id);
-      if (action === 'replace') {
-        await links.activeView!.navigate(`${base}/replacement`);
-        await commit;
+      if (action === 'stop') {
+        await Promise.all([commit, links.stopLoading(links.snapshot().viewVersion)]);
+        assert.equal(links.snapshot().activeId, opened);
+        assert.equal(links.snapshot().tabs.at(-1)?.loading, false);
+        await links.close(opened);
+      } else if (action === 'replace' || action === 'shared') {
+        const destination = `${base}/replacement`;
+        await Promise.all([
+          commit,
+          action === 'shared'
+            ? linkContext.pages().at(-1)!.goto(destination)
+            : links.activeView!.navigate(destination)
+        ]);
         assert.equal(links.snapshot().activeId, opened);
         assert.equal(links.snapshot().tabs.at(-1)?.url, `${base}/replacement`);
         await links.close(opened);
