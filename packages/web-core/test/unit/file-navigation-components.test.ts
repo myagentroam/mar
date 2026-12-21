@@ -435,14 +435,7 @@ describe('public file navigation components', () => {
       expect(html.indexOf('Session name')).toBeLessThan(html.indexOf('guide.md'));
     });
 
-    it('preserves file-only reference feedback in the shared conversation', async () => {
-      const source = readFileSync(
-        new URL('../../src/view/conversation/SessionShareConversation.vue', import.meta.url),
-        'utf8'
-      );
-      expect(source).toContain(':file-error="fileReferences.fileError.value"');
-      expect(source).toContain(':file-more="fileReferences.fileMore.value"');
-
+    it('renders failure and truncation feedback for file-only references', async () => {
       const props = {
         open: true,
         candidates: [],

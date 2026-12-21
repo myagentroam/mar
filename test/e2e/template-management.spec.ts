@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 // @test-covers packages/web-core/src/view/settings/ConversationTemplateManagementPage.vue
@@ -37,10 +37,15 @@ const draft = {
   networkMode: 'NONE',
   quotas: { maxStorageBytes: 10485760, maxUploadBytes: 1048576 }
 };
+const apiRequestsByPage = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => {
+  const apiRequests: string[] = [];
+  apiRequestsByPage.set(page, apiRequests);
   await page.route('**/api/**', (route) => {
     const { pathname } = new URL(route.request().url());
-    if (route.request().method() !== 'GET') return route.fulfill({ status: 405 });
+    const method = route.request().method();
+    apiRequests.push(`${method} ${pathname}`);
+    if (method !== 'GET') return route.fulfill({ status: 405 });
     switch (pathname) {
       case path:
         return route.fulfill({
@@ -317,11 +322,15 @@ test('Template grants serialize creation and revocation through the list refresh
   const created = Promise.withResolvers<void>();
   const refreshed = Promise.withResolvers<void>();
   const writes: string[] = [];
+  const grantBodies: unknown[] = [];
   await page.route('**/api/resource-grants**', async (route) => {
     const method = route.request().method();
     if (method !== 'GET') {
       writes.push(method);
-      if (method === 'POST') await created.promise;
+      if (method === 'POST') {
+        grantBodies.push(route.request().postDataJSON());
+        await created.promise;
+      }
       return route.fulfill({ json: { id: 'new-grant' } });
     }
     if (writes.length === 2) await refreshed.promise;
@@ -358,6 +367,18 @@ test('Template grants serialize creation and revocation through the list refresh
     refreshed.resolve();
     await expect(revoke).toHaveCount(1);
     await expect(add).toBeEnabled();
+    expect(grantBodies).toHaveLength(1);
+    expect(grantBodies).toEqual([
+      {
+        resourceType: 'TEMPLATE',
+        templateId: 'review',
+        targetType: 'ORGANIZATION',
+        targetOrganizationId: 7
+      }
+    ]);
+    const apiRequests = apiRequestsByPage.get(page) ?? [];
+    expect(apiRequests).toContain(`GET ${path}`);
+    expect(apiRequests.some((request) => request.endsWith(' /api/enterprise/users'))).toBe(false);
   } finally {
     created.resolve();
     refreshed.resolve();

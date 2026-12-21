@@ -1,47 +1,26 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { commonMessages } from '../../src/i18n/messages.js';
+import { i18n } from '../../src/service/locale-preference-service.js';
 
-const components = [
-  'skill/SkillCenterPage',
-  'skill/McpCenterPanel',
-  'skill/SkillDetailsDialog',
-  'skill/McpDetailsDialog',
-  'settings/ManagementPagination'
-];
+const controls = [
+  ['skill/SkillCenterPage', 'generated.skillCenterPage.theSkillOperationDidNotCompleteTry'],
+  ['skill/McpCenterPanel', 'generated.mcpCenterPanel.selectANode'],
+  ['skill/SkillDetailsDialog', 'generated.skillDetailsDialog.skillDetails'],
+  ['skill/McpDetailsDialog', 'generated.mcpDetailsDialog.mCPDetails'],
+  ['settings/ManagementPagination', 'common.loadFailedRetry']
+] as const;
 
 describe('public Skill and MCP configuration', () => {
-  it('keeps catalog display and installation independent of organization policy', () => {
-    for (const component of components) {
-      const source = readFileSync(
-        new URL(`../../src/view/${component}.vue`, import.meta.url),
-        'utf8'
-      );
-      expect(source).not.toMatch(/@\/|ORGANIZATION|ENTERPRISE|\/api\/organizations/u);
-    }
-    const service = readFileSync(
-      new URL('../../src/service/skill-center-service.ts', import.meta.url),
+  it.each(controls)('resolves fixed messages in both locales for %s', (component, required) => {
+    const source = readFileSync(
+      new URL(`../../src/view/${component}.vue`, import.meta.url),
       'utf8'
     );
-    expect(service).not.toMatch(/organizationId|ORGANIZATION|ENTERPRISE|\/api\/organizations/u);
-  });
-
-  it.each(['en-US', 'zh-CN'] as const)('owns fixed configuration messages in %s', (locale) => {
-    for (const component of components) {
-      const source = readFileSync(
-        new URL(`../../src/view/${component}.vue`, import.meta.url),
-        'utf8'
-      );
-      for (const match of source.matchAll(/translate\(\s*['"]([^'"]+)['"]/gu)) {
-        let value: unknown = commonMessages[locale];
-        for (const part of match[1]!.split('.')) {
-          value =
-            typeof value === 'object' && value !== null
-              ? (value as Record<string, unknown>)[part]
-              : undefined;
-        }
-        expect(value, `${component}: ${match[1]}`).toBeTypeOf('string');
-      }
-    }
+    const keys = new Set(
+      Array.from(source.matchAll(/translate\(\s*['"]([^'"]+)['"]/gu), (match) => match[1]!)
+    );
+    expect(keys).toContain(required);
+    for (const locale of ['en-US', 'zh-CN'] as const)
+      for (const key of keys) expect(i18n.global.te(key, locale), `${locale}: ${key}`).toBe(true);
   });
 });

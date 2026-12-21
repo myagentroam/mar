@@ -57,17 +57,6 @@ describe('Public source discovery and catalog management', () => {
     }
   });
 
-  it('keeps organization policy outside both complete source pages', () => {
-    for (const name of ['SkillSourceManagementPage', 'McpSourceManagementPage']) {
-      const source = readFileSync(
-        new URL(`../../src/view/skill/${name}.vue`, import.meta.url),
-        'utf8'
-      );
-      expect(source).not.toMatch(
-        /@\/|ORGANIZATION|ENTERPRISE|organizationId|\/api\/organizations/u
-      );
-    }
-  });
   it.each(['en-US', 'zh-CN'] as const)(
     'renders both public entry points with complete messages in %s',
     async (locale) => {

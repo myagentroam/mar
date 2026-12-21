@@ -963,7 +963,7 @@ test('Cascader keeps label wrapping stable when a check appears', async ({ page 
   const measure = () =>
     leaf.evaluate((button) => {
       button.firstChild!.textContent = 'Engineering';
-      return button.offsetHeight;
+      return button.getBoundingClientRect().height;
     });
   await owner.press('ArrowDown');
   await page.keyboard.press('ArrowRight');

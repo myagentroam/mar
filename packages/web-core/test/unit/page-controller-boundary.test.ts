@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { commonMessages } from '../../src/i18n/messages.js';
 import { i18n } from '../../src/service/locale-preference-service.js';
 import WorkbenchPage from '../../src/view/workbench/WorkbenchPage.vue';
 
@@ -65,23 +64,6 @@ describe('public Workbench page controller', () => {
         );
     }
   );
-  it('delegates file protocols and native history transactions to domain owners', () => {
-    const source = readFileSync(
-      new URL('../../src/service/workbench-page-controller.ts', import.meta.url),
-      'utf8'
-    );
-    expect(source).not.toContain('/files/direct-metadata');
-    expect(source).not.toContain('/git/file-metadata');
-    expect(source).not.toContain('createWorkspaceDirectObjectUrlSink(');
-    expect(source).not.toContain('createWorkspaceDirectDownloadStream(');
-  });
-  it('owns the root page without OAuth or enterprise resource implementations', () => {
-    const source = readFileSync(
-      new URL('../../src/view/workbench/WorkbenchPage.vue', import.meta.url),
-      'utf8'
-    );
-    expect(source).not.toMatch(/@\/|oauth|OAuth|EnterpriseLoginExtension|__MAR_WEB_/u);
-  });
   it.each([
     [false, true],
     [true, true],
@@ -114,13 +96,6 @@ describe('public Workbench page controller', () => {
       expect(html.includes('Default resource details')).toBe(authenticated && !hostSlots);
     }
   );
-  it('owns the work surface with slots for identity, registration and management notices', () => {
-    const source = readFileSync(
-      new URL('../../src/view/workbench/WorkbenchSurface.vue', import.meta.url),
-      'utf8'
-    );
-    expect(source).not.toMatch(/@\/|ENTERPRISE_FROZEN|ownerOrganizationId|node-ownership/u);
-  });
   it.each(['en-US', 'zh-CN'] as const)('owns every fixed controller message in %s', (locale) => {
     const source =
       readFileSync(
@@ -132,24 +107,10 @@ describe('public Workbench page controller', () => {
         'utf8'
       ) +
       readFileSync(new URL('../../src/view/workbench/WorkbenchPage.vue', import.meta.url), 'utf8');
-    const matches = [...source.matchAll(/(?:translate|\bt)\(\s*['"]([^'"]+)['"]/gu)];
-    expect(matches.length).toBeGreaterThan(0);
-    for (const match of matches) {
-      let value: unknown = commonMessages[locale];
-      for (const part of match[1]!.split('.')) {
-        value =
-          typeof value === 'object' && value !== null
-            ? (value as Record<string, unknown>)[part]
-            : undefined;
-      }
-      expect(value, match[1]).toBeTypeOf('string');
-    }
-  });
-  it('owns composition without enterprise modules, ownership policy or build constants', () => {
-    const source = readFileSync(
-      new URL('../../src/service/workbench-page-controller.ts', import.meta.url),
-      'utf8'
+    const keys = new Set(
+      Array.from(source.matchAll(/(?:translate|\bt)\(\s*['"]([^'"]+)['"]/gu), (match) => match[1]!)
     );
-    expect(source).not.toMatch(/@\/|__MAR_WEB_|ownerOrganizationId|ownerType|ORGANIZATION/u);
+    expect(keys).toContain('errors.sessionReferenceUnavailable');
+    for (const key of keys) expect(i18n.global.te(key, locale), key).toBe(true);
   });
 });

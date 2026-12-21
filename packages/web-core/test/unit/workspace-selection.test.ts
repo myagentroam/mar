@@ -437,37 +437,61 @@ describe('Workspace-only foreground selection', () => {
     await vi.waitFor(() => expect(f.invalidateWorkspace).toHaveBeenCalledWith(target()));
   });
 
-  it('ignores stale success and failure after a newer Workspace selection', async () => {
-    const f = fixture();
-    const old = deferred<{ workspaces: Workspace[] }>();
-    f.request.mockReturnValueOnce(old.promise);
-    await f.service.select(target());
-    await f.service.select(target('node-1', 'workspace-2'));
-    old.resolve({ workspaces: [] });
-    await Promise.resolve();
-    expect(f.workspaceTarget.value).toEqual(target('node-1', 'workspace-2'));
-    expect(f.invalidateWorkspace).not.toHaveBeenCalled();
-    expect(f.cacheWorkspaces).not.toHaveBeenCalled();
-  });
+  it.each([target('node-1', 'workspace-2'), target('node-2', 'workspace-1')])(
+    'ignores stale metadata after selecting $nodeId/$workspaceId',
+    async (next) => {
+      const f = fixture();
+      const old = deferred<{ workspaces: Workspace[] }>();
+      const current = deferred<{ workspaces: Workspace[] }>();
+      f.request.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+      await f.service.select(target());
+      await f.service.select(next);
+      expect(f.request).toHaveBeenCalledTimes(2);
+      const values = [workspace(next.workspaceId)];
+      try {
+        current.resolve({ workspaces: values });
+        await vi.waitFor(() => expect(f.service.loading.value).toBe(false));
+        expect(f.cacheWorkspaces).toHaveBeenCalledWith(next.nodeId, values);
+      } finally {
+        old.resolve({ workspaces: [] });
+        await old.promise;
+      }
+      expect(f.workspaces.value).toEqual(values);
+      expect(f.notice).not.toHaveBeenCalled();
+      expect(f.workspaceTarget.value).toEqual(next);
+      expect(f.activateCache).toHaveBeenLastCalledWith(next.nodeId, next.workspaceId);
+      expect(f.invalidateWorkspace).not.toHaveBeenCalled();
+      expect(f.cacheWorkspaces).toHaveBeenCalledExactlyOnceWith(next.nodeId, values);
+    }
+  );
 
   it('rejects first-generation A responses after A to B to A', async () => {
     const f = fixture();
     const first = deferred<{ workspaces: Workspace[] }>();
+    const middle = deferred<{ workspaces: Workspace[] }>();
     const final = deferred<{ workspaces: Workspace[] }>();
     f.request
       .mockReturnValueOnce(first.promise)
-      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockReturnValueOnce(middle.promise)
       .mockReturnValueOnce(final.promise);
     await f.service.select(target());
     await f.service.select(target('node-1', 'workspace-2'));
     await f.service.select(target());
-    first.reject(new ApiError('FORBIDDEN', 'Stale access failure'));
-    await Promise.resolve();
-    expect(f.workspaceTarget.value).toEqual(target());
-    expect(f.invalidateWorkspace).not.toHaveBeenCalled();
-    expect(f.service.loading.value).toBe(true);
-    final.resolve({ workspaces: [workspace('workspace-1')] });
-    await vi.waitFor(() => expect(f.service.loading.value).toBe(false));
+    const values = [workspace('workspace-1')];
+    try {
+      first.reject(new ApiError('FORBIDDEN', 'Stale access failure'));
+      middle.resolve({ workspaces: [workspace('workspace-2')] });
+      await Promise.allSettled([first.promise, middle.promise]);
+      expect(f.cacheWorkspaces).not.toHaveBeenCalled();
+      expect(f.workspaceTarget.value).toEqual(target());
+      expect(f.invalidateWorkspace).not.toHaveBeenCalled();
+      expect(f.notice).not.toHaveBeenCalled();
+      expect(f.service.loading.value).toBe(true);
+    } finally {
+      final.resolve({ workspaces: values });
+      await vi.waitFor(() => expect(f.service.loading.value).toBe(false));
+    }
+    expect(f.cacheWorkspaces).toHaveBeenCalledExactlyOnceWith('node-1', values);
   });
 
   it('invalidates requests when selection clears without retaining a host context', async () => {

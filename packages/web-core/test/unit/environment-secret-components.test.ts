@@ -407,14 +407,6 @@ describe('Public environment secret management', () => {
       }
     }
   );
-  it('does not import enterprise ownership policy', () => {
-    const source = readFileSync(
-      new URL('../../src/view/settings/EnvironmentSecretManager.vue', import.meta.url),
-      'utf8'
-    );
-    expect(source).not.toMatch(/@\/|ORGANIZATION|ENTERPRISE|organizationId/u);
-  });
-
   it('passes host form context, saves through the API, and reports failures without browser persistence', async () => {
     i18n.global.locale.value = 'en-US';
     const replaceState = vi.fn();

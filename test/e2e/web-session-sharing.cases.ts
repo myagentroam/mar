@@ -52,6 +52,36 @@ for (const trigger of ['button', 'Escape'])
     await expect(composer).toHaveValue('Keep this draft');
   });
 
+test('Shared reference search reports failure and recovers with truncated file results', async ({
+  page
+}) => {
+  await mockSharedConversation(page, 'en-US');
+  await page.route('**/api/session-shares/participants-test/files/search?*', async (route) => {
+    const query = new URL(route.request().url()).searchParams.get('q');
+    if (query === 'doc') return route.fulfill({ status: 503, json: { error: 'NODE_UNAVAILABLE' } });
+    expect(query).toBe('docs');
+    return json(route, {
+      files: {
+        entries: [{ path: 'docs/guide.md', name: 'guide.md', kind: 'FILE' }],
+        truncated: true
+      }
+    });
+  });
+  await page.goto('/share/participants-test');
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  await expect(composer).toBeEditable();
+  await composer.fill('@doc');
+  const failure = page.getByText('File search failed. Change the query to try again.', {
+    exact: true
+  });
+  await expect(failure).toBeVisible();
+  await composer.fill('@docs');
+  await expect(
+    page.getByText('Results are limited. Refine your search.', { exact: true })
+  ).toBeVisible();
+  await expect(failure).toBeHidden();
+});
+
 test('Shared file previews keep the conversation visible and reuse its Watch', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   let watches = 0;

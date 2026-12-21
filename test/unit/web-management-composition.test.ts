@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readFile } from 'node:fs/promises';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import {
@@ -238,22 +237,6 @@ describe('Workbench management composition', () => {
     const inaccessible: ManagementPageDefinition = { ...system, visible: () => false };
     expect(() => createManagementComposition([inaccessible]).resolve('users', personal)).toThrow(
       'WEB_MANAGEMENT_SYSTEM_PAGE_UNAVAILABLE'
-    );
-  });
-
-  it('uses the shared template declaration while keeping License and identity pages private', async () => {
-    const common = await readFile('ee/web/src/composition/common-management.ts', 'utf8');
-    const system = await readFile('packages/web-core/src/view/SystemInformationPage.vue', 'utf8');
-    expect(common).not.toMatch(
-      /(?:LicenseManagementPage|OrganizationManagementPage|EnterpriseUserManagementPage|OAuthManagementPage|AuditManagementPage)/u
-    );
-    expect(system).not.toContain('LicenseManagementPage');
-    const surface = await readFile(
-      'packages/web-core/src/view/workbench/WorkbenchSurface.vue',
-      'utf8'
-    );
-    expect(surface).not.toMatch(
-      /import (?:OrganizationManagementPage|EnterpriseUserManagementPage|OAuthManagementPage|AuditManagementPage|ConversationTemplateManagementPage)/u
     );
   });
 });

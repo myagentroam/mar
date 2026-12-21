@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
@@ -7,7 +7,7 @@ import {
   NODE_FEATURES,
   isNodeVersionInFeatureRange,
   supportsNodeFeature
-} from '../../src/util/node-features.js';
+} from '@myagentroam/web-core/node-features';
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -22,18 +22,21 @@ function sourceFiles(directory: string): string[] {
 
 describe('Public Node Feature Gating', () => {
   it('keeps the reserved example separate from real features', () => {
+    expect(FEATURE_DEMO).toBe('__feature-demo__');
     expect(NODE_FEATURES[FEATURE_DEMO]).toEqual({ introducedIn: '0.9.119' });
     expect(supportsNodeFeature('0.9.118', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.119', FEATURE_DEMO)).toBe(true);
+    expect(supportsNodeFeature('0.9.120', FEATURE_DEMO)).toBe(true);
     expect(supportsNodeFeature('unknown', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.120-beta.1', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.119', 'unknown-feature')).toBe(false);
   });
 
   it('keeps baseline capabilities out of the version catalog', () => {
-    expect(NODE_FEATURES).not.toHaveProperty('sessionAside');
-    expect(NODE_FEATURES).not.toHaveProperty('browserElementPick');
     for (const key of [
+      'sessionAside',
+      'browserElementPick',
+      'conversation-rollback',
       'quickOpenSessionSearch',
       'sessionHistorySearch',
       'scopedSessionHistorySearch'
@@ -44,7 +47,17 @@ describe('Public Node Feature Gating', () => {
   });
   it('Rejects unknown, invalid, prerelease, and out-of-range versions conservatively', () => {
     const range = { introducedIn: '0.9.119', removedIn: '0.9.122' };
-    for (const version of ['', 'unknown', '01.9.119', '0.9.119-beta', '0.9', '0.9.122']) {
+    for (const version of [
+      '',
+      'unknown',
+      '01.9.119',
+      '0.9.119-beta',
+      '0.9',
+      '0.9.119.1',
+      '0.9.118',
+      '0.9.122',
+      '1.0.0'
+    ]) {
       expect(isNodeVersionInFeatureRange(version, range)).toBe(false);
     }
     expect(isNodeVersionInFeatureRange('0.9.119', range)).toBe(true);
@@ -64,7 +77,7 @@ describe('Public Node Feature Gating', () => {
       new URL('../../src/util/node-features.ts', import.meta.url)
     );
     for (const path of sourceFiles(sourceDirectory)) {
-      if (path === featureDefinition || basename(path) === 'node-features.ts') continue;
+      if (path === featureDefinition) continue;
       const source = readFileSync(path, 'utf8');
       expect(source, path).not.toContain('FEATURE_DEMO');
       expect(source, path).not.toContain('__feature-demo__');

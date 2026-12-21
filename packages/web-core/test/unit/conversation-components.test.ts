@@ -1330,30 +1330,41 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(separate.match(/class="[^"]*subagent-group/gu)).toHaveLength(2);
   });
 
-  it('resolves every fixed view message from the public bilingual catalog', () => {
-    const sources = [
-      'ConversationHeader.vue',
-      'ConversationScroll.vue',
-      'ConversationTimeline.vue',
-      'ConversationWorkProcess.vue',
-      'ImagePreviewDialogs.vue'
-    ].map((name) =>
-      readFileSync(new URL(`../../src/view/conversation/${name}`, import.meta.url), 'utf8')
-    );
-    const keys = [
-      ...new Set(
-        sources.flatMap((source) =>
-          [
-            ...source.matchAll(
-              /'((?:generated|presentation|nodeMessages|conversationProcess|conversationActivity)\.[\w.-]+)'/gu
-            )
-          ].map((match) => match[1]!)
+  it('resolves required conversation control messages', () => {
+    const components = [
+      {
+        name: 'ConversationHeader.vue',
+        requiredKeys: ['generated.conversationHeader.openSessionList']
+      },
+      {
+        name: 'ConversationScroll.vue',
+        requiredKeys: ['generated.conversationScroll.loadEarlierMessages']
+      },
+      {
+        name: 'ConversationTimeline.vue',
+        requiredKeys: ['generated.conversationTimeline.copiedMessage']
+      },
+      { name: 'ConversationWorkProcess.vue', requiredKeys: ['conversationProcess.partial'] },
+      {
+        name: 'ImagePreviewDialogs.vue',
+        requiredKeys: ['generated.imagePreviewDialogs.imagePreview']
+      }
+    ] as const;
+    for (const { name, requiredKeys } of components) {
+      const source = readFileSync(
+        new URL(`../../src/view/conversation/${name}`, import.meta.url),
+        'utf8'
+      );
+      const keys = [
+        ...source.matchAll(
+          /'((?:generated|presentation|nodeMessages|conversationProcess|conversationActivity)\.[\w.-]+)'/gu
         )
-      )
-    ];
-
-    expect(keys.length).toBeGreaterThan(30);
-    for (const key of keys) expect(i18n.global.te(key, locale), key).toBe(true);
+      ].map((match) => match[1]!);
+      for (const key of requiredKeys) expect(keys, `${name}: ${key}`).toContain(key);
+      for (const key of keys) {
+        expect(i18n.global.te(key, locale), `${locale}: ${key}`).toBe(true);
+      }
+    }
   });
 
   it('provides one shared public-record copy button inside task-list details', async () => {

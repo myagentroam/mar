@@ -536,14 +536,21 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
     expect(html).not.toContain('mar_steer');
   });
 
-  it('owns all fixed messages without installing an enterprise catalog', () => {
-    for (const name of [
-      'ConversationComposer',
-      'ComposerToolbar',
-      'ComposerQueue',
-      'ComposerAttachments',
-      'ComposerCommandPicker'
-    ]) {
+  it('resolves required composer control messages', () => {
+    const components = [
+      { name: 'ConversationComposer', requiredKeys: ['generated.conversationComposer.message'] },
+      { name: 'ComposerToolbar', requiredKeys: ['generated.composerToolbar.addAttachment'] },
+      { name: 'ComposerQueue', requiredKeys: ['generated.composerQueue.edit'] },
+      {
+        name: 'ComposerAttachments',
+        requiredKeys: ['generated.composerAttachments.directTransport']
+      },
+      {
+        name: 'ComposerCommandPicker',
+        requiredKeys: ['generated.composerCommandPicker.commandsAndSkills']
+      }
+    ] as const;
+    for (const { name, requiredKeys } of components) {
       const source = readFileSync(
         new URL(`../../src/view/composer/${name}.vue`, import.meta.url),
         'utf8'
@@ -551,8 +558,10 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       const keys = [
         ...source.matchAll(/'((?:generated|common|goal|composer|quickPrompts)\.[\w.-]+)'/gu)
       ].map((match) => match[1]!);
-      expect(keys.length).toBeGreaterThan(0);
-      for (const key of keys) expect(i18n.global.te(key, locale), key).toBe(true);
+      for (const key of requiredKeys) expect(keys, `${name}: ${key}`).toContain(key);
+      for (const key of keys) {
+        expect(i18n.global.te(key, locale), `${locale}: ${key}`).toBe(true);
+      }
     }
   });
 

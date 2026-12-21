@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSSRApp, defineComponent, h, provide } from 'vue';
 import { renderToString } from 'vue/server-renderer';
+import ResourcePanel from '../../src/view/settings/ResourceManagementPanel.vue?unit-render';
 import NodePage from '../../src/view/settings/NodeManagementPage.vue?unit-render';
 import WorkspacePage from '../../src/view/settings/WorkspaceManagementPage.vue?unit-render';
 import { i18n } from '../../src/service/locale-preference-service.js';
@@ -14,7 +15,11 @@ import {
   trigger
 } from './support/component-renderer.js';
 
-afterEach(() => vi.unstubAllGlobals());
+const originalLocale = i18n.global.locale.value;
+afterEach(() => {
+  vi.unstubAllGlobals();
+  i18n.global.locale.value = originalLocale;
+});
 
 function resourcePage(nodes: readonly object[]) {
   return {
@@ -100,14 +105,11 @@ describe('Public resource management', () => {
       }
     }
   );
-  it('owns resource and hosting flows without enterprise ownership policy', () => {
-    const source = readFileSync(
-      new URL('../../src/view/settings/ResourceManagementPanel.vue', import.meta.url),
-      'utf8'
-    );
-    expect(source).not.toMatch(
-      /@\/|props\.role|props\.edition|ORGANIZATION|ENTERPRISE|ownerOrganizationId|\/api\/resource-grants|enableConversationHosting/u
-    );
+  it('accepts resource extensions without requiring enterprise identity', () => {
+    expect(ResourcePanel).toHaveProperty('props.registrationBody');
+    expect(ResourcePanel).toHaveProperty('props.detailsExtension');
+    for (const field of ['role', 'edition', 'ownerOrganizationId'])
+      expect(ResourcePanel).not.toHaveProperty(['props', field]);
   });
   it.each([false, true])(
     'shows a busy registration form and a key receipt with documentation=%s',
@@ -149,16 +151,19 @@ describe('Public resource management', () => {
         expect(view.findAll('MarLink')).toHaveLength(0);
         const submit = buttons('Create registration key');
         const saving = trigger(submit, 'onClick');
-        await flushComponent();
-        expect(submit.props['loading']).toBe(true);
-        expect(form.props['disabled']).toBe(true);
-        expect(view.findAll('MarDialog')[0]!.props['doing']).toBe(true);
-        expect(request).toHaveBeenCalledWith('/api/node-registration-tokens', {
-          method: 'POST',
-          body: JSON.stringify({ displayName: 'Fixture Node' })
-        });
-        complete({ token: 'fixture-registration-key' });
-        await saving;
+        try {
+          await flushComponent();
+          expect(submit.props['loading']).toBe(true);
+          expect(form.props['disabled']).toBe(true);
+          expect(view.findAll('MarDialog')[0]!.props['doing']).toBe(true);
+          expect(request).toHaveBeenCalledWith('/api/node-registration-tokens', {
+            method: 'POST',
+            body: JSON.stringify({ displayName: 'Fixture Node' })
+          });
+        } finally {
+          complete({ token: 'fixture-registration-key' });
+          await saving;
+        }
         expect(view.findAll('MarForm')).toHaveLength(0);
         expect(textContent(view.root)).toContain('fixture-registration-key');
         expect(textContent(view.root)).toContain(
@@ -173,7 +178,6 @@ describe('Public resource management', () => {
         expect(view.findAll('MarDialog')).toHaveLength(0);
         expect(textContent(view.root)).not.toContain('fixture-registration-key');
       } finally {
-        complete({ token: 'fixture-registration-key' });
         view.unmount();
       }
     }
@@ -236,23 +240,29 @@ describe('Public resource management', () => {
         location: { search: '', href: 'http://localhost/console' }
       });
       i18n.global.locale.value = locale;
-      for (const name of ['ResourceManagementPanel', 'ResourceManagementFilters']) {
+      for (const [name, required] of [
+        ['ResourceManagementPanel', 'generated.resourceSharingPage.registerNode'],
+        ['ResourceManagementFilters', 'generated.resourceSharingPage.keyword']
+      ] as const) {
         const source = readFileSync(
           new URL(`../../src/view/settings/${name}.vue`, import.meta.url),
           'utf8'
         );
-        for (const match of source.matchAll(/translate\(\s*['"]([^'"]+)['"]/gu)) {
-          let value: unknown = commonMessages[locale];
-          for (const key of match[1]!.split('.')) value = (value as Record<string, unknown>)?.[key];
-          expect(value, match[1]).toBeTypeOf('string');
-        }
+        const keys = new Set(
+          Array.from(source.matchAll(/translate\(\s*['"]([^'"]+)['"]/gu), (match) => match[1]!)
+        );
+        expect(keys, name).toContain(required);
+        for (const key of keys) expect(i18n.global.te(key, locale), key).toBe(true);
       }
       for (const component of [NodePage, WorkspacePage]) {
         const request = vi.fn(async <T>() => ({}) as T);
         const app = createSSRApp({ render: () => h(component, { request, writable: true }) });
         app.use(i18n);
+        app.directive('tooltip', { getSSRProps: () => ({}) });
         const html = await renderToString(app);
-        expect(html).toContain('resource-management-panel');
+        const labels = commonMessages[locale].generated.resourceSharingPage;
+        expect(html).toContain(labels.keyword);
+        expect(html.includes(labels.registerNode)).toBe(component === NodePage);
         expect(html).not.toMatch(/organization|enterprise|组织|企业|授权/u);
         expect(request).not.toHaveBeenCalled();
       }

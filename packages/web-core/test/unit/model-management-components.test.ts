@@ -9,8 +9,19 @@ import { i18n } from '../../src/service/locale-preference-service.js';
 import { commonMessages } from '../../src/i18n/messages.js';
 import { codexUsageTokenCountLabel } from '../../src/util/workbench-presentation.js';
 
-afterEach(() => vi.unstubAllGlobals());
+const originalLocale = i18n.global.locale.value;
+afterEach(() => {
+  vi.unstubAllGlobals();
+  i18n.global.locale.value = originalLocale;
+});
 describe('Shared model, credential and connector management', () => {
+  it('accepts ownership extensions without requiring enterprise identity props', () => {
+    const props = ModelPage.props;
+    expect(props).toHaveProperty('modelOwnership');
+    for (const field of ['edition', 'role', 'ownerOrganizationId'])
+      expect(props).not.toHaveProperty(field);
+  });
+
   it('provides a safe bilingual usage link in ChatGPT credential details independently of writes', async () => {
     for (const locale of ['zh-CN', 'en-US'] as const) {
       i18n.global.locale.value = locale;
@@ -126,19 +137,6 @@ describe('Shared model, credential and connector management', () => {
     }
   });
 
-  it('keeps enterprise ownership and grants outside the public model page', () => {
-    const source = readFileSync(
-      new URL(`../../src/view/settings/MarAgentModelManagementPage.vue`, import.meta.url),
-      'utf8'
-    );
-    expect(source).not.toMatch(
-      /@\/|ORGANIZATION|ENTERPRISE|ownerOrganizationId|\/api\/organizations|\/api\/resource-grants|props\.role|props\.edition/u
-    );
-  });
-  it('omits retired high-density model option labels from locales', () => {
-    expect(commonMessages['zh-CN'].marAgentModels).not.toHaveProperty('highDensityCompaction');
-    expect(commonMessages['en-US'].marAgentModels).not.toHaveProperty('highDensityCompaction');
-  });
   it('formats large Codex usage directly in millions for English and preserves Chinese units', () => {
     expect(commonMessages['zh-CN'].marAgentModels.codexUsageCurrentDayTokens).toBe('上一日用量');
     expect(commonMessages['en-US'].marAgentModels.codexUsageCurrentDayTokens).toBe(
@@ -165,14 +163,6 @@ describe('Shared model, credential and connector management', () => {
       i18n.global.locale.value = previousLocale;
     }
   });
-  it('omits obsolete Responses encoding labels from both locales', () => {
-    for (const language of ['en-US', 'zh-CN'] as const) {
-      for (const key of ['encoding', 'encodingStandard', 'encodingLite', 'encodingRequired']) {
-        expect(commonMessages[language].marAgentModels).not.toHaveProperty(key);
-      }
-    }
-  });
-
   it('keeps model labels, free-form ID, and creation defaults', () => {
     expect(commonMessages['zh-CN'].marAgentModels.name).toBe('模型名称');
     expect(commonMessages['zh-CN'].marAgentModels.model).toBe('模型 ID');

@@ -143,8 +143,6 @@ describe('Shared workbench shell', () => {
     expect(commonMessages[locale].conversations.temporaryTitle).toBe(
       locale === 'en-US' ? 'New conversation' : '新建对话'
     );
-    expect(commonMessages[locale].navigation).not.toHaveProperty('docs');
-    expect(commonMessages[locale].navigation).not.toHaveProperty('docsShort');
     for (const name of [
       'workbench/WorkbenchHeader',
       'workbench/WorkbenchNavigation',

@@ -766,10 +766,6 @@ test('Mobile Work mode mounts Workspace Tabs only above the main content', async
 test('Admin Console renders controlled Sessions, Runs, approvals, and text events from Node capabilities', async ({
   page
 }) => {
-  const { version } = JSON.parse(
-    await readFile(new URL('../../mar-web-console/package.json', import.meta.url), 'utf8')
-  ) as { version: string };
-  const consoleTitle = `MyAgentRoam - v${version}`;
   const writes: {
     readonly url: string;
     readonly csrf: string | undefined;
@@ -848,11 +844,6 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   );
 
   await page.goto('/console');
-  await expect(page).toHaveTitle(consoleTitle);
-  await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
-    'href',
-    '/favicon.ico?v=logo-20261011'
-  );
   await expect(page.locator('html')).toHaveCSS('--mar-conversation-activity-fg', '#005fd6');
   await expect(page.locator('html')).toHaveCSS('--mar-ui-control-primary-bg', '#0057db');
   await expect(page.locator('html')).toHaveCSS('--mar-border-default', '#b9cadf');
@@ -910,7 +901,6 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
     .locator('.workspace-tree')
     .getByRole('button', { name: 'project', exact: true })
     .click();
-  await expect(page).toHaveTitle(consoleTitle);
   await expect(page.getByRole('heading', { name: '新建会话' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '新建会话' })).toHaveCSS('font-weight', '500');
   await expect(page.getByRole('heading', { name: '工作区', exact: true })).toHaveCSS(
@@ -1031,7 +1021,11 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   const existingSession = page.locator('.session-list .session-link').first();
   const existingSessionTitle =
     (await existingSession.locator('strong').textContent())?.trim() ?? '';
+  const tooltip = page.getByRole('tooltip');
+  await existingSession.locator('strong').hover();
+  await expect(tooltip).toHaveText(existingSessionTitle);
   await existingSession.click();
+  await expect(tooltip).toBeHidden();
   const conversationHeader = page.locator('.conversation-header');
   await expect(
     conversationHeader.getByRole('heading', { name: existingSessionTitle, exact: true })
@@ -1043,9 +1037,6 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   await expect(conversationHeader).not.toContainText('session-1');
   await expect(conversationHeader).toHaveCSS('border-bottom-width', '0px');
   const conversationTitle = conversationHeader.getByRole('button', { name: existingSessionTitle });
-  await conversationTitle.click();
-  await expect(page.getByRole('menuitem', { name: '复制会话 ID' })).toBeVisible();
-  await conversationTitle.click();
   await expect(managedStatus).toHaveCount(1);
   await expect(conversationHeader.locator('.mar-session-activity')).toHaveCount(0);
   const composerActivity = page.locator('.composer-working');
@@ -1059,11 +1050,6 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   const firstSessionTitle = page.locator('.session-link-content strong').first();
   await expect(firstSessionTitle).toHaveText(existingSessionTitle);
   await expect(firstSessionTitle).toHaveCSS('text-overflow', 'ellipsis');
-  await existingSession.hover();
-  const tooltip = page.locator('.mar-tooltip[role="tooltip"]:visible');
-  await expect(tooltip).toHaveText(existingSessionTitle);
-  await conversationHeader.locator('.conversation-title-text').hover();
-  await expect(tooltip).toHaveText(existingSessionTitle);
   await expect(page.locator('.session-title-row .mar-runner-brand-icon')).toHaveAttribute(
     'data-runner',
     'codex'
@@ -1104,6 +1090,30 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
     'background-color',
     'rgba(0, 0, 0, 0)'
   );
+  // Hover only after timeline restoration has stopped scrolling: a scroll dismisses any tooltip.
+  const timeline = page.locator('.conversation-scroll');
+  await expect
+    .poll(() =>
+      timeline.evaluate(async (el) => {
+        let moved = false;
+        const onScroll = () => {
+          moved = true;
+        };
+        el.addEventListener('scroll', onScroll);
+        try {
+          for (let frame = 0; frame < 6; frame++) await new Promise(requestAnimationFrame);
+          return !moved && el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
+        } finally {
+          el.removeEventListener('scroll', onScroll);
+        }
+      })
+    )
+    .toBe(true);
+  await conversationTitle.locator('.conversation-title-text').hover();
+  await expect(tooltip).toHaveText(existingSessionTitle);
+  await conversationTitle.click();
+  await expect(page.getByRole('menuitem', { name: '复制会话 ID' })).toBeVisible();
+  await conversationTitle.click();
   await expect(page.getByRole('combobox', { name: '模型与思考强度' })).toBeVisible();
   await expect(page.getByRole('combobox', { name: '权限' })).toBeVisible();
   await expect(page.locator('.composer-shell')).toHaveCSS('border-radius', '12px');

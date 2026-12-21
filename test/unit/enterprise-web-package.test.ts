@@ -1,9 +1,13 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import ts from 'typescript';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
+const defaultBackground = JSON.parse(
+  read('mar-web-console/public/manifest.webmanifest')
+).background_color;
 
 describe('enterprise Web package boundary', () => {
   it.each(['mar-web-console/index.html'] as const)(
@@ -34,13 +38,13 @@ describe('enterprise Web package boundary', () => {
           const dark = stored !== 'daylight';
           expect(attributes.get('data-theme')).toBe(dark ? 'dark' : undefined);
           expect(classes.has('dark')).toBe(dark);
-          expect(themeColor.content).toBe(dark ? '#1a1a1a' : '#f8f8f8');
+          expect(themeColor.content).toBe(dark ? defaultBackground : '#f8fbff');
         }
       }
     }
   );
 
-  it('uses the default page background for PWA launch colors', () => {
+  it('keeps the PWA launch and browser theme colors aligned', () => {
     const manifest = JSON.parse(read('mar-web-console/public/manifest.webmanifest'));
     expect(manifest.theme_color).toBe('#1a1a1a');
     expect(manifest.background_color).toBe(manifest.theme_color);
@@ -53,9 +57,9 @@ describe('enterprise Web package boundary', () => {
     expect(implementation.private).toBe(true);
     expect(implementation.version).toBe(app.version);
     expect(implementation.exports['.']).toBe('./src/bootstrap.ts');
-    expect(readdirSync(resolve('mar-web-console/src'))).toEqual(['main.ts']);
-    expect(read('mar-web-console/src/main.ts')).toBe(
-      "import '@myagentroam-enterprise/web-implementation';\n"
-    );
+    const entry = ts.preProcessFile(read('mar-web-console/src/main.ts'));
+    expect(entry.importedFiles.map(({ fileName }) => fileName)).toEqual([
+      '@myagentroam-enterprise/web-implementation'
+    ]);
   });
 });

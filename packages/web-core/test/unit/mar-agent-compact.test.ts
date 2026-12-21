@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createSSRApp, h, reactive } from 'vue';
 import { renderToString } from 'vue/server-renderer';
@@ -322,15 +321,6 @@ describe('MAR Agent compact settings form', () => {
     } finally {
       view.unmount();
     }
-  });
-
-  it('keeps compact model policy outside system configuration', () => {
-    const systemPage = readFileSync(
-      new URL('../../src/view/settings/SystemConfigurationPage.vue', import.meta.url),
-      'utf8'
-    );
-    expect(systemPage).not.toContain('MarAgentCompact');
-    expect(systemPage).not.toContain('compactTab');
   });
 });
 

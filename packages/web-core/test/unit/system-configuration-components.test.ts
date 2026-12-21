@@ -19,15 +19,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe('Public system configuration page', () => {
-  it('has no audit or enterprise policy in the default catalog or page', () => {
-    for (const file of [
-      'service/system-configuration-service.ts',
-      'view/settings/SystemConfigurationPage.vue'
-    ]) {
-      expect(readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8')).not.toMatch(
-        /audit-retention|auditRetention|ENTERPRISE|ORGANIZATION|@\/|manageEnterprise/u
-      );
-    }
+  it('exposes only the supported public system settings', () => {
     const service = createSystemConfigurationService(vi.fn() as never);
     expect(service.settings.map(({ key }) => key)).toEqual([
       'mar-agent-resource-input',

@@ -19,9 +19,12 @@ describe('Shared workbench routes', () => {
   });
 
   it('does not interpret product management identifiers', () => {
-    expect(parseWorkbenchRoute({ search: '?view=management&management=users' })).toEqual({
-      view: 'management'
-    });
+    for (const section of ['users', 'organizations', 'oauth', 'audit', 'conversation-templates']) {
+      expect(parseWorkbenchRoute({ search: `?view=management&management=${section}` })).toEqual({
+        view: 'management'
+      });
+      expect(parseWorkbenchRoute({ search: `?view=${section}` }).view).toBeUndefined();
+    }
     expect(parseWorkbenchRoute({ search: '?node=n&workspace=w&session=s' })).toEqual({
       nodeId: 'n',
       workspaceId: 'w',

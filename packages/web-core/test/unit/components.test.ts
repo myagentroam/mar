@@ -1,12 +1,21 @@
-import { createSSRApp, defineComponent, h } from 'vue';
-import { renderToString } from 'vue/server-renderer';
+import { defineComponent, h } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
-import LoginPage from '../../src/view/LoginPage.vue';
-import PasswordGate from '../../src/view/PasswordGate.vue';
-import SystemInformationPage from '../../src/view/SystemInformationPage.vue';
+import { localePreferenceService } from '../../src/service/locale-preference-service.js';
+import LoginPage from '../../src/view/LoginPage.vue?unit-render';
+import PasswordGate from '../../src/view/PasswordGate.vue?unit-render';
+import SystemInformationPage from '../../src/view/SystemInformationPage.vue?unit-render';
+import {
+  flushComponent,
+  renderComponent,
+  textContent,
+  trigger
+} from './support/component-renderer.js';
 
-afterEach(() => vi.unstubAllGlobals());
+const originalLocale = localePreferenceService().locale.value;
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localePreferenceService().setLocale(originalLocale);
+});
 
 describe('independently composed public pages', () => {
   it.each(['zh-CN', 'en-US'] as const)(
@@ -15,63 +24,78 @@ describe('independently composed public pages', () => {
       const fetchMock = vi.fn();
       vi.stubGlobal('fetch', fetchMock);
       localePreferenceService().setLocale(locale);
-      const app = createSSRApp({
-        render: () =>
-          h('main', [
-            h(LoginPage, { loading: false, logoUrl: '/logo.png' }),
-            h(PasswordGate, { loading: false, password: '', validationError: '' })
-          ])
-      });
-      app.use(i18n);
-      const html = await renderToString(app);
-      expect(html).toContain('autocomplete="username"');
-      expect(html).toContain('autocomplete="new-password"');
-      expect(html).not.toMatch(/OAuth|License|auth\.title|passwordGate\.title/u);
-      expect(fetchMock).not.toHaveBeenCalled();
+      const view = renderComponent(
+        defineComponent({
+          render: () =>
+            h('main', [
+              h(LoginPage, { loading: false, logoUrl: '/logo.png' }),
+              h(PasswordGate, { loading: false, password: '', validationError: '' })
+            ])
+        })
+      );
+      try {
+        await flushComponent();
+        const fields = view.findAll('MarInput').map((field) => field.props['autocomplete']);
+        expect(fields).toEqual(
+          expect.arrayContaining(['username', 'current-password', 'new-password'])
+        );
+        expect(textContent(view.root)).not.toMatch(
+          /OAuth|License|auth\.title|passwordGate\.title/u
+        );
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        view.unmount();
+      }
     }
   );
 
-  it('renders both system-information tabs and keeps the license extension lazy', async () => {
-    const request = vi.fn();
-    localePreferenceService().setLocale('en-US');
-    const app = createSSRApp(SystemInformationPage, {
-      authenticated: true,
-      isAdmin: false,
-      canReadSystemStatus: false,
-      logoUrl: '/logo.png',
-      onlineNodeCount: 1,
-      nodeCount: 2,
-      serverVersion: '0.9.63',
-      request
-    });
-    const html = await renderToString(app);
-    expect(html).toContain('Runtime status');
-    expect(html).not.toContain('class="system-status"');
-    expect(html).toContain('Version and license');
-    expect(html).toContain('0.9.63');
-    expect(html).toContain('1/2');
-    expect(html).not.toContain('License');
-    expect(request).not.toHaveBeenCalled();
-  });
-
-  it('does not mount the license extension before opening the version tab', async () => {
-    const extension = defineComponent({
-      setup: () => () => h('div', { 'data-extension': 'fixture' })
-    });
-    for (const isAdmin of [true, false]) {
-      const app = createSSRApp(SystemInformationPage, {
+  it.each([true, false])(
+    'gates status requests and mounts the license extension on demand (admin=%s)',
+    async (isAdmin) => {
+      localePreferenceService().setLocale('en-US');
+      const request = vi.fn().mockRejectedValue(new Error('Status unavailable'));
+      const mounted = vi.fn();
+      const extension = defineComponent({
+        setup() {
+          mounted();
+          return () => h('div', 'Fixture license');
+        }
+      });
+      const view = renderComponent(SystemInformationPage, {
         authenticated: true,
         isAdmin,
         canReadSystemStatus: isAdmin,
         logoUrl: '/logo.png',
-        onlineNodeCount: 0,
-        nodeCount: 0,
-        request: vi.fn(),
+        onlineNodeCount: 1,
+        nodeCount: 2,
+        serverVersion: '0.9.63',
+        request,
         extension
       });
-      const html = await renderToString(app);
-      expect(html.includes('class="system-status"')).toBe(isAdmin);
-      expect(html.includes('data-extension="fixture"')).toBe(false);
+      try {
+        await flushComponent();
+        const tabs = view.findAll('button').filter((node) => node.props['role'] === 'tab');
+        expect(tabs.map((tab) => textContent(tab).trim())).toEqual([
+          'Runtime status',
+          'Version and license'
+        ]);
+        expect(tabs[0]!.props['aria-selected']).toBe(true);
+        expect(mounted).not.toHaveBeenCalled();
+        if (isAdmin) {
+          expect(request).toHaveBeenCalledExactlyOnceWith('/api/admin/system-status?days=30', {
+            signal: expect.any(AbortSignal)
+          });
+        } else {
+          expect(textContent(view.root)).toContain('1/2');
+        }
+        await trigger(tabs[1]!, 'onClick');
+        expect(tabs[1]!.props['aria-selected']).toBe(true);
+        expect(textContent(view.root)).toContain('0.9.63');
+        expect(mounted).toHaveBeenCalledTimes(isAdmin ? 1 : 0);
+        expect(request).toHaveBeenCalledTimes(isAdmin ? 1 : 0);
+      } finally {
+        view.unmount();
+      }
     }
-  });
+  );
 });

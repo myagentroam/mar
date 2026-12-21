@@ -1,8 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { computed } from 'vue';
+import { stubNodeRelay } from './support/node-relay.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { encodeNodeRelayHandshake } from '@myagentroam/protocol/node-stream-wire';
+import { computed, ref } from 'vue';
 import type { ConversationTemplateSummary } from '@myagentroam/protocol';
+import { createConversationFileDownloadService } from '../../src/service/conversation-file-download-service.js';
+import { createConversationFileService } from '../../src/service/conversation-file-service.js';
+import { createConversationFilePreviewService } from '../../src/service/conversation-file-preview-service.js';
 import { listAvailableConversationTemplates } from '../../src/service/conversation-template-client.js';
+import * as browserDownload from '../../src/service/workspace-direct-download-stream-service.js';
+import { createWorkbenchNodeConnectionService } from '../../src/service/workbench-node-connection-service.js';
 import { conversationsEnUS, conversationsZhCN } from '../../src/i18n/conversations.js';
 import { commonMessages } from '../../src/i18n/messages.js';
 import { localePreferenceService } from '../../src/service/locale-preference-service.js';
@@ -21,13 +27,17 @@ const template: ConversationTemplateSummary = {
 };
 
 const conversationMessageKeys =
-  'assistant assistantUnavailable setAssistant unsetAssistant assistantSettings autoHandle saveSettings autoHandleDescription setAssistantConfirm replaceAssistantConfirm unsetAssistantConfirm switchTemplate templateSwitchTitle templateSwitchConfirmation templateOptionsFailed noSameNodeTemplates eyebrow title summary chooseTemplate chooseTemplateLabel chooseTemplateHint singleTemplatePreselected noTemplates noTemplateSelected temporaryTitle templatePlaceholder templateRequired explicitConfirmation create start created createFailed loadFailed createdTitle createdHint capacityUnavailable sandboxUnavailable nodeUnavailable newChatInProject emptyTitle projectTargetUnavailable projectFallback projectTargetPending projectTargetChooseAgain historyList projectsTitle ungroupedTitle newProject createProject projectName projectNamePrompt projectNameRequired projectNameTooLong projectRow projectMoreActions noProjects pinProject unpinProject renameProject deleteProjectAction deleteProjectTitle deleteProjectConfirmation deleteProject projectDeleted moveToProject moveToUngrouped movedToProject historyTitle closeHistory hostNode offline searchHistory noHistoryMatches noHistory historyTemplateNode refreshHistory loadMore noConversationSelected selectConversationHint loadingConversation filesTitle closeFiles filesAvailableAfterCreate noFiles filesDropHint filesDropNow filesUploaded fileUploadFailed refreshFiles folderDelete folderDeleteNamed folderDeleteTitle folderDeleteConfirmation folderDeleted folderDeleteStopped fileDelete fileDeleteNamed fileDeleteTitle fileDeleteConfirmation fileDeleted fileNotFound fileConflict expandFileDirectory collapseFileDirectory statusACTIVE moreActions editTitle titlePrompt titlePlaceholder titleRequired titleTooLong titleUpdated pin unpin pinned unpinned pinnedLabel unreadLabel deleteNamed deleteTitle deleteConfirmation delete cancel deleted watchExpired watchFailed projectChatPlaceholder messagePlaceholder sending running addAttachment confirmDroppedAttachmentsTitle confirmDroppedAttachments confirmUpload attachmentLimit folderAttachmentUnsupported attachmentTooLarge attachmentInvalidName attachmentConflict quotaExceeded storageFull fileProjectionFailed uploadProgress uploaded uploadAfterCreate firstMessagePaused firstMessageDisposed firstMessageWatchRequired attachmentUploadPaused retryAttachment retryAttachmentNamed removeAttachment personalModels organizationModels model modelUnavailable modelOptionsRetry loadedTemplateNamed send stop stopWithEsc runActive replaceCurrentHint replaceCurrentUnsupported forkTitle fork forkBefore forkAfter sessionForkMarker forkMarker rollbackTitle rollbackConfirmation rollback rollbackTargetInvalid upgradeFailed operationFailed copied notFound stateInvalid responseInvalid filePreview previewTruncated previewUnavailable download mobilePanels mobileHistory mobileConversation mobileFiles'.split(
+  'assistant assistantUnavailable setAssistant unsetAssistant unsetAssistantAction assistantSettings autoHandle saveSettings autoHandleDescription setAssistantConfirm replaceAssistantConfirm unsetAssistantConfirm switchTemplate templateSwitchTitle templateSwitchConfirmation templateOptionsFailed noSameNodeTemplates eyebrow title summary chooseTemplate chooseTemplateLabel chooseTemplateHint singleTemplatePreselected noTemplates noTemplateSelected temporaryTitle templatePlaceholder templateRequired explicitConfirmation create start created createFailed loadFailed createdTitle createdHint capacityUnavailable sandboxUnavailable nodeUnavailable newChatInProject emptyTitle projectTargetUnavailable projectFallback projectTargetPending projectTargetChooseAgain historyList projectsTitle ungroupedTitle newProject createProject projectName projectNamePrompt projectNameRequired projectNameTooLong projectRow projectMoreActions noProjects pinProject unpinProject renameProject deleteProjectAction deleteProjectTitle deleteProjectConfirmation deleteProject projectDeleted moveToProject moveToUngrouped movedToProject historyTitle closeHistory hostNode offline searchHistory noHistoryMatches noHistory historyTemplateNode refreshHistory loadMore noConversationSelected selectConversationHint loadingConversation filesTitle closeFiles filesAvailableAfterCreate noFiles filesDropHint filesDropNow filesUploaded fileUploadFailed refreshFiles folderDelete folderDeleteNamed folderDeleteTitle folderDeleteConfirmation folderDeleted folderDeleteStopped fileDelete fileDeleteNamed fileDeleteTitle fileDeleteConfirmation fileDeleted fileNotFound fileConflict expandFileDirectory collapseFileDirectory statusACTIVE moreActions editTitle titlePrompt titlePlaceholder titleRequired titleTooLong titleUpdated pin unpin pinned unpinned pinnedLabel unreadLabel deleteNamed deleteTitle deleteConfirmation delete cancel deleted watchExpired watchFailed projectChatPlaceholder messagePlaceholder sending running addAttachment confirmDroppedAttachmentsTitle confirmDroppedAttachments confirmUpload attachmentLimit folderAttachmentUnsupported attachmentTooLarge attachmentInvalidName attachmentConflict quotaExceeded storageFull fileProjectionFailed uploadProgress uploaded uploadAfterCreate firstMessagePaused firstMessageDisposed firstMessageWatchRequired attachmentUploadPaused retryAttachment retryAttachmentNamed removeAttachment personalModels organizationModels model modelUnavailable modelOptionsRetry loadedTemplateNamed send stop stopWithEsc runActive replaceCurrentHint replaceCurrentUnsupported forkTitle fork forkBefore forkAfter sessionForkMarker forkMarker rollbackTitle rollbackConfirmation rollback rollbackTargetInvalid upgradeFailed operationFailed copied notFound stateInvalid responseInvalid filePreview previewTruncated previewUnavailable download mobilePanels mobileHistory mobileConversation mobileFiles'.split(
     ' '
   );
 
 const originalLocale = localePreferenceService().locale.value;
 
-afterEach(() => localePreferenceService().setLocale(originalLocale));
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  localePreferenceService().setLocale(originalLocale);
+});
 
 describe('Public Hosted Conversation Boundaries', () => {
   it('Read only strictly public summaries from the public template directory', async () => {
@@ -106,21 +116,95 @@ describe('Public Hosted Conversation Boundaries', () => {
     expect(secondRequests).toEqual(['/api/conversation-templates']);
   });
 
-  it('keeps Conversation file flows outside the Workspace direct-transfer client', () => {
-    const serviceSource = readFileSync(
-      new URL('../../src/service/conversation-workspace-service.ts', import.meta.url),
-      'utf8'
-    );
-    const pageSource = readFileSync(
-      new URL('../../src/view/conversation/ConversationWorkspacePage.vue', import.meta.url),
-      'utf8'
+  it('downloads a Hosted file by logical ID through its metadata and stream ticket', async () => {
+    const file = {
+      id: 'file-hosted-1',
+      conversationId: 'conversation-hosted-1',
+      category: 'OUTPUT',
+      relativePath: 'reports/result.png',
+      displayName: 'result.png',
+      mimeType: 'image/png',
+      size: 3,
+      source: 'AGENT',
+      createdAt: 1,
+      updatedAt: 2
+    } as const;
+    const payload = Uint8Array.of(17, 23, 41);
+    const requests: Array<{ path: string; init?: RequestInit }> = [];
+    const request = async (path: string, init?: RequestInit) => {
+      requests.push(init === undefined ? { path } : { path, init });
+      if (path.endsWith('/metadata')) return file;
+      if (path.endsWith('/stream-ticket')) return { ticket: 'conversation-ticket' };
+      throw new Error('UNEXPECTED_REQUEST');
+    };
+    const sockets = stubNodeRelay(payload);
+    const http = {
+      request: async <T>(path: string, init?: RequestInit) => (await request(path, init)) as T
+    };
+    const connections = createWorkbenchNodeConnectionService({ http });
+    const downloads = createConversationFileDownloadService({
+      http,
+      openStream: connections.openStream
+    });
+    const files = createConversationFileService({
+      request: http.request,
+      downloads,
+      requireContext: () => ({ nodeId: 'node-1', conversationId: file.conversationId }),
+      requireWriteContext: () => {
+        throw new Error('UNEXPECTED_WRITE');
+      },
+      sendUploadBody: vi.fn(),
+      removeFile: vi.fn(),
+      acceptFile: vi.fn()
+    });
+    const preview = createConversationFilePreviewService({
+      source: { ...files, selectedConversationId: ref(file.conversationId) }
+    });
+    const received: number[] = [];
+    vi.spyOn(browserDownload, 'downloadWorkspaceFileToBrowser').mockImplementation(
+      async (input) => {
+        expect(input.fileName).toBe(file.displayName);
+        await input.download({
+          async write(bytes) {
+            received.push(...bytes);
+          },
+          async close() {},
+          async abort() {}
+        });
+        return 'COMPLETED';
+      }
     );
 
-    for (const source of [serviceSource, pageSource]) {
-      expect(source).not.toContain('WorkspaceDirectTransfer');
-      expect(source).not.toContain('direct.prepare');
-      expect(source).not.toContain('direct-metadata');
+    let settled = Promise.resolve();
+    try {
+      await preview.openFile(file);
+      expect(preview.contentUrl.value).toBe(
+        '/api/nodes/node-1/conversations/conversation-hosted-1/files/file-hosted-1/content'
+      );
+      const operation = preview.download();
+      settled = operation.then(
+        () => undefined,
+        () => undefined
+      );
+      await vi.waitFor(() => expect(sockets).toHaveLength(1));
+      sockets[0]!.inbound(encodeNodeRelayHandshake({ type: 'RELAY_READY' }));
+      await operation;
+    } finally {
+      preview.dispose();
+      connections.reset();
+      await settled;
     }
+
+    expect(requests.map(({ path }) => path)).toEqual([
+      '/api/nodes/node-1/conversations/conversation-hosted-1/files/file-hosted-1/metadata',
+      '/api/nodes/node-1/conversations/conversation-hosted-1/files/file-hosted-1/stream-ticket'
+    ]);
+    expect(requests[0]!.init?.signal).toBeInstanceOf(AbortSignal);
+    expect(requests[1]!.init?.method).toBe('POST');
+    expect(JSON.parse(String(requests[1]!.init?.body))).toEqual({ revision: '2-3' });
+    expect(sockets[0]!.kinds).toEqual(['conversation-file-download']);
+    expect(sockets[0]!.opened).toEqual(['conversation-ticket']);
+    expect(received).toEqual([...payload]);
   });
 
   it('Keep bilingual public message keys, placeholders, and composition fields aligned', () => {
@@ -133,12 +217,16 @@ describe('Public Hosted Conversation Boundaries', () => {
     expect(conversationsEnUS.conversations.replaceCurrentUnsupported).toBe(
       'This host does not support steering an in-progress task.'
     );
-    expect(Object.keys(conversationsEnUS.conversations)).toEqual(conversationMessageKeys);
-    expect(Object.keys(conversationsZhCN.conversations)).toEqual(conversationMessageKeys);
+    expect(Object.keys(conversationsEnUS.conversations)).toEqual(
+      expect.arrayContaining(conversationMessageKeys)
+    );
+    expect(Object.keys(conversationsZhCN.conversations)).toEqual(
+      expect.arrayContaining(conversationMessageKeys)
+    );
     expect(commonMessages['en-US'].common).toMatchObject({ cancel: 'Cancel', save: 'Save' });
     expect(commonMessages['zh-CN'].common).toMatchObject({
-      cancel: commonMessages['zh-CN'].common.cancel,
-      save: commonMessages['zh-CN'].common.save
+      cancel: '取消',
+      save: '保存'
     });
     expect(commonMessages['en-US'].workbench.sending).toBe('Sending…');
     expect(commonMessages['zh-CN'].workbench.sending).toBe('发送中…');

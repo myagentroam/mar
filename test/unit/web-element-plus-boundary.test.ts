@@ -10,7 +10,7 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
-describe('Element Plus retirement boundary', () => {
+describe('MAR UI control boundary', () => {
   it('keeps the product sources on MAR controls and tokens', () => {
     for (const root of [
       'packages/mar-ui',
@@ -27,12 +27,15 @@ describe('Element Plus retirement boundary', () => {
     }
   });
 
-  it('keeps Element Plus out of runtime and development dependencies', () => {
+  it('keeps Element Plus packages and resolvers out of the product', () => {
     for (const pkg of ['packages/mar-ui', 'packages/web-core', 'ee/web', 'mar-web-console']) {
-      const { dependencies = {}, devDependencies = {} } = JSON.parse(
-        readFileSync(`${pkg}/package.json`, 'utf8')
-      );
-      const names = [...Object.keys(dependencies), ...Object.keys(devDependencies)];
+      const manifest = JSON.parse(readFileSync(`${pkg}/package.json`, 'utf8'));
+      const names = [
+        'dependencies',
+        'devDependencies',
+        'optionalDependencies',
+        'peerDependencies'
+      ].flatMap((section) => Object.keys(manifest[section] ?? {}));
       expect(names, pkg).not.toContain('element-plus');
       expect(names, pkg).not.toContain('@element-plus/icons-vue');
     }

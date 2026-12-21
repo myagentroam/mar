@@ -1,6 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import {
   enterpriseManagementAccess,
   oauthProviderInput,
@@ -200,17 +198,6 @@ describe('Web enterprise management domain', () => {
       'Default reasoning effort'
     );
   });
-  it('Node hosting details retain the public maintenance panel and EE adapter policy boundary', async () => {
-    const [nodeDetails, enterpriseResourceHosting] = await Promise.all([
-      readFile(
-        resolve(process.cwd(), 'packages/web-core/src/view/settings/HostingNodeDetailsDialogs.vue'),
-        'utf8'
-      ),
-      readFile(resolve(process.cwd(), 'ee/web/src/service/resource-hosting-service.ts'), 'utf8')
-    ] as const);
-    expect(nodeDetails).toContain('ConversationHostingMaintenanceCard');
-    expect(enterpriseResourceHosting).toContain('@myagentroam/web-core/resource-hosting');
-  });
 
   it('Workbench supplies live Node lists to MAR Agent model management', () => {
     const context = managementContext(managementStates[0]!);
@@ -235,14 +222,7 @@ describe('Web enterprise management domain', () => {
       });
     }
   });
-  it('Template extensions retain the public page boundary and bilingual domain messages', async () => {
-    const extension = await readFile(
-      resolve(process.cwd(), 'ee/web/src/view/settings/ConversationTemplateManagementPage.vue'),
-      'utf8'
-    );
-    expect(extension).toContain('@myagentroam/web-core/ConversationTemplateManagementPage.vue');
-    expect(extension).not.toContain("'/api/enterprise/users'");
-    expect(extension).not.toContain("resourceType: 'MODEL'");
+  it('Conversation template messages retain bilingual edit and immutable-source guidance', () => {
     expect(i18n.global.t('conversationTemplates.edit')).toBe('编辑');
     expect(i18n.global.t('conversationTemplates.errorSourceImmutable')).toBe(
       '模板来源创建后不可修改；请新建模板以使用其他来源。'

@@ -1,8 +1,8 @@
+import { stubNodeRelay } from './support/node-relay.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   decodeNodeStreamFrame,
-  encodeNodeRelayHandshake,
-  encodeNodeStreamFrame
+  encodeNodeRelayHandshake
 } from '@myagentroam/protocol/node-stream-wire';
 import { NodeStream } from '@myagentroam/protocol/node-stream';
 import { NodeStreamMux } from '@myagentroam/protocol/node-stream-mux';
@@ -22,36 +22,7 @@ afterEach(() => {
 });
 
 function fixture(options?: Partial<Parameters<typeof createWorkbenchNodeConnectionService>[0]>) {
-  const sockets: RelaySocket[] = [];
-  class RelaySocket extends EventTarget {
-    static readonly OPEN = 1;
-    readyState = RelaySocket.OPEN;
-    readonly opened: string[] = [];
-
-    constructor(readonly url: URL) {
-      super();
-      sockets.push(this);
-    }
-
-    inbound(bytes: Uint8Array) {
-      this.dispatchEvent(new MessageEvent('message', { data: bytes }));
-    }
-
-    send(bytes: Uint8Array) {
-      const frame = decodeNodeStreamFrame(bytes);
-      if (frame.type !== 'OPEN') return;
-      this.opened.push(frame.grant);
-      this.inbound(encodeNodeStreamFrame({ type: 'OPENED', streamId: frame.streamId }));
-    }
-
-    close(code = 1000) {
-      if (this.readyState === 3) return;
-      this.readyState = 3;
-      this.dispatchEvent(Object.assign(new Event('close'), { code }));
-    }
-  }
-  vi.stubGlobal('window', { location: { origin: 'http://localhost' } });
-  vi.stubGlobal('WebSocket', RelaySocket);
+  const sockets = stubNodeRelay();
   const service = createWorkbenchNodeConnectionService({
     http: {
       async request<T>(path: string): Promise<T> {
