@@ -12,6 +12,23 @@
   overflow-wrap: anywhere;
 }
 
+/* Only the heading reserves space for the record action, outside the collapsible list. */
+.conversation-list-detail {
+  position: relative;
+  padding-top: 0.5rem;
+}
+
+.conversation-list-heading {
+  display: flex;
+  align-items: center;
+  min-height: var(--mar-utility-control-size);
+  padding-inline-end: var(--mar-utility-control-size);
+  margin-bottom: 0.375rem;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-detail);
+  font-weight: 400;
+}
+
 .mar-conversation-detail-list {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

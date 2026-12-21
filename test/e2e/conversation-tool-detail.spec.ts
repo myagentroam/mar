@@ -231,7 +231,28 @@ for (const [width, theme, locale] of [
     await expect(agents).toContainText('Review native tool details');
     await expect(agents.locator('a, button')).toHaveCount(0);
     await expect(tasks.locator('li')).toHaveCount(3);
-    for (const list of [tasks, agents]) {
+    for (const [list, title] of [
+      [tasks, locale === 'en-US' ? 'Tasks' : '任务列表'],
+      [agents, locale === 'en-US' ? 'Agents' : 'Agent 列表']
+    ] as const) {
+      const layout = await list.evaluate((listElement) => {
+        const element = listElement.closest('.mar-conversation-detail-body')!;
+        const label = element.querySelector('.conversation-list-heading')!;
+        const frame = element.getBoundingClientRect();
+        const heading = label.getBoundingClientRect();
+        const copy = element.querySelector('.tool-detail-copy')!.getBoundingClientRect();
+        const rows = listElement.getBoundingClientRect();
+        return {
+          title: label.textContent?.trim(),
+          centerOffset: Math.abs(heading.y + heading.height / 2 - copy.y - copy.height / 2),
+          belowHeader: rows.top >= Math.max(copy.bottom, heading.bottom),
+          insetDifference: Math.abs(rows.left - frame.left - (frame.right - rows.right))
+        };
+      });
+      expect(layout.title).toBe(title);
+      expect(layout.centerOffset).toBeLessThan(1);
+      expect(layout.belowHeader).toBe(true);
+      expect(layout.insetDifference).toBeLessThan(1);
       await expect(list.getByRole('checkbox')).toHaveCount(0);
       const muted = await list.evaluate((element) => {
         const probe = document.createElement('span');

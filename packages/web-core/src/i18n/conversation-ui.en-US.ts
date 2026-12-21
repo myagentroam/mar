@@ -378,6 +378,8 @@ export const conversationUiEnUS = {
       other: 'another session'
     },
     subagentCallFailed: 'Call failed',
+    taskListHeading: 'Tasks',
+    agentListHeading: 'Agents',
     noAgentSessions: 'No sessions',
     agentGoal: 'Goal',
     approvalPending: 'Awaiting confirmation',

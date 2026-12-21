@@ -117,6 +117,10 @@ const selection = computed(() => {
   if (detailOnly !== undefined) return { kind: 'text' as const, value: detailOnly };
   return { kind: 'fallback' as const };
 });
+const showAgentListHeading = computed(
+  () =>
+    showPreview.value && selection.value.kind === 'agent' && selection.value.value.action === 'LIST'
+);
 const detailText = computed(() => {
   if (props.item.kind === 'tool_call')
     return conversationItemDetail(props.item.kind, props.item.payload);
@@ -141,11 +145,15 @@ const detailText = computed(() => {
   <section
     class="tool-detail"
     :class="{
+      'conversation-list-detail': showAgentListHeading,
       'mar-conversation-detail-body':
         showPreview && (selection.kind !== 'fallback' || detailText || $slots.default)
     }"
     :aria-label="translate('toolPresentation.detail.output')"
   >
+    <div v-if="showAgentListHeading" class="conversation-list-heading">
+      {{ translate('presentation.agentListHeading') }}
+    </div>
     <ConversationRecordCopy
       :key="item.id"
       :record="skillItems && skillItems.length > 1 ? skillItems : item"
@@ -272,7 +280,7 @@ const detailText = computed(() => {
   --conversation-copy-end: 0px;
   padding: 0.5rem calc(var(--mar-utility-control-size) + 0.5rem) 0.5rem 0;
 }
-.tool-detail.mar-conversation-detail-body {
+.tool-detail.mar-conversation-detail-body:not(.conversation-list-detail) {
   --conversation-copy-end: 0.5rem;
   --mar-conversation-detail-end: calc(var(--mar-utility-control-size) + 1rem);
 }

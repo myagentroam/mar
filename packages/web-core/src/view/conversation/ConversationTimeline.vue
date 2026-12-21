@@ -1616,6 +1616,9 @@ function stepDuration(item: ConversationItem): string | undefined {
                 v-if="groupedItemDisclosure[displayItem.id] !== false"
                 class="mar-conversation-detail-body conversation-content-detail conversation-list-detail"
               >
+                <div class="conversation-list-heading">
+                  {{ translate('presentation.taskListHeading') }}
+                </div>
                 <ConversationRecordCopy
                   :key="displayItem.item.id"
                   :record="displayItem.item"
@@ -1905,10 +1908,6 @@ function stepDuration(item: ConversationItem): string | undefined {
 :global(::highlight(mar-history-match)) {
   color: var(--mar-color-warning-text);
   background-color: var(--mar-color-warning-bg);
-}
-.conversation-list-detail {
-  position: relative;
-  --mar-conversation-detail-end: calc(var(--mar-utility-control-size) + 1rem);
 }
 
 .conversation-run-duration,

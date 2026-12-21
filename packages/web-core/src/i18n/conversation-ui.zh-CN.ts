@@ -367,6 +367,8 @@ export const conversationUiZhCN = {
       other: '其他会话'
     },
     subagentCallFailed: '调用失败',
+    taskListHeading: '任务列表',
+    agentListHeading: 'Agent 列表',
     noAgentSessions: '没有会话',
     agentGoal: '目标',
     approvalPending: '等待确认',
