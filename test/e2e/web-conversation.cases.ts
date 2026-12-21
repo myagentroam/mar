@@ -402,7 +402,8 @@ test('Live handoff follows the tail from idle through command and final reply', 
   });
   await expect(scroll.locator('.process-performance')).toContainText('27.3');
   await expect.poll(gap).toBeLessThanOrEqual(1);
-  const x = (await label.boundingBox())!.x;
+  await expect(scroll.locator('.process-activity-indicator')).toBeVisible();
+  const activityStart = (await scroll.locator('.process-activity').boundingBox())!.x;
   await expect(scroll.locator('.process-heading')).toHaveCSS('opacity', '1');
   await expect(scroll.locator('.command_execution')).toHaveCSS('opacity', '1');
   await page.screenshot({ path: testInfo.outputPath('handoff-live.png'), animations: 'allow' });
@@ -431,7 +432,7 @@ test('Live handoff follows the tail from idle through command and final reply', 
   await expect(page.locator('.composer-working')).toHaveCount(0);
   await expect.poll(gap).toBeLessThanOrEqual(1);
   await expect(scroll.locator('[data-quote-message-id="final"] p')).toBeInViewport();
-  expect((await label.boundingBox())!.x).toBeCloseTo(x, 1);
+  expect((await label.boundingBox())!.x).toBeCloseTo(activityStart, 1);
   await page.screenshot({ path: testInfo.outputPath('handoff-done.png') });
 });
 

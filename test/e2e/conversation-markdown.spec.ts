@@ -873,11 +873,13 @@ test('Live final replies after a process appear without animating the message ro
   await expect(page.locator('[data-reply]')).toContainText('I identified the files to review.');
   const starts = await trackContentReveals(page);
   await holdBatch(page);
-  const label = page.locator('[data-process-id="preview-process"] .process-activity-label');
-  const x = await label.evaluate((el) => el.getBoundingClientRect().x);
+  const activity = page.locator('[data-process-id="preview-process"] .process-activity');
+  const label = activity.locator('.process-activity-label');
+  await expect(activity.locator('.process-activity-indicator')).toBeVisible();
+  const start = await activity.evaluate((el) => el.getBoundingClientRect().x);
   await page.getByTestId('finish-reasoning-process').click();
   await expect(label).toHaveText('Completed');
-  expect(await label.evaluate((el) => el.getBoundingClientRect().x)).toBeCloseTo(x, 1);
+  expect(await label.evaluate((el) => el.getBoundingClientRect().x)).toBeCloseTo(start, 1);
   expect(
     await page
       .locator('[data-reply] p')
