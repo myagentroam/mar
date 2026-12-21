@@ -102,29 +102,32 @@ export function createConversationScrollService() {
   }
 
   function firstVisibleEntry(current: HTMLElement, viewport: DOMRect) {
-    return [...current.querySelectorAll<HTMLElement>('[data-entry-key]')].find((item) => {
+    for (const item of current.querySelectorAll<HTMLElement>('[data-entry-key]')) {
       const bounds = item.getBoundingClientRect();
-      return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
-    });
+      if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) return item;
+    }
+  }
+
+  function centerElement(current: HTMLElement, bounds: DOMRect) {
+    const hit = current.ownerDocument.elementFromPoint(
+      bounds.left + bounds.width / 2,
+      bounds.top + bounds.height / 2
+    );
+    return hit && hit !== current && current.contains(hit) ? hit : undefined;
   }
 
   function visibleReadingAnchor(current: HTMLElement) {
     const bounds = current.getBoundingClientRect();
-    let candidate = current.ownerDocument.elementFromPoint(
-      bounds.left + bounds.width / 2,
-      bounds.top + bounds.height / 2
-    );
+    let candidate = centerElement(current, bounds);
     // A fast upward scroll can put the midpoint in a virtual spacer while
     // the lower part of the viewport still contains a real reading position.
     if (
       candidate?.classList?.contains('conversation-timeline') &&
       candidate.hasAttribute('data-windowed')
     ) {
-      candidate = firstVisibleEntry(current, bounds) ?? null;
+      candidate = firstVisibleEntry(current, bounds);
     }
-    return candidate !== null && candidate !== current && current.contains(candidate)
-      ? { element: candidate, top: candidate.getBoundingClientRect().top }
-      : undefined;
+    return candidate && { element: candidate, top: candidate.getBoundingClientRect().top };
   }
 
   function captureReadingAnchor(current: HTMLElement): void {
@@ -365,7 +368,7 @@ export function createConversationScrollService() {
     // The tab picker can cover the reader. In that case hit testing sees the
     // picker, but mounted entries still have their original viewport offsets.
     const visible =
-      visibleReadingAnchor(current)?.element.closest<HTMLElement>('[data-entry-key]') ??
+      centerElement(current, viewport)?.closest<HTMLElement>('[data-entry-key]') ??
       firstVisibleEntry(current, viewport);
     const scrollTop = current.scrollTop;
     const key = visible?.dataset['entryKey'];

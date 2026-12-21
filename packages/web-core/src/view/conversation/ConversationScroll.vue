@@ -482,7 +482,7 @@ onBeforeUnmount(() => {
     :class="{
       'under-header': fadeEdges && hasTurns,
       'fade-top': fadeEdges && hasTurns && canScrollUp,
-      'fade-bottom': fadeEdges && hasTurns && canScrollDown,
+      'fade-bottom': canScrollDown,
       'is-empty': showEmptyPrompt,
       'is-workspace-welcome': showEmptyPrompt && emptyPrompt === 'workspace'
     }"

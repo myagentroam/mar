@@ -33,6 +33,25 @@ function readingAnchor(element: HTMLElement): { shiftContent: (delta: number) =>
 }
 
 describe('Web session scrolling status', () => {
+  it('scans mounted entries once when saving a history position over a virtual gap', () => {
+    const element = scrollElement({ scrollHeight: 1000, scrollTop: 500, clientHeight: 200 });
+    const gap = {
+      classList: { contains: () => true },
+      hasAttribute: () => true,
+      closest: () => null
+    };
+    const querySelectorAll = vi.fn(() => []);
+    Object.assign(element, {
+      ownerDocument: { elementFromPoint: () => gap },
+      contains: () => true,
+      querySelectorAll
+    });
+    const state = createConversationScrollService();
+    state.setElement(element);
+    expect(state.captureHistoryPosition()).toEqual({ scrollTop: 500 });
+    expect(querySelectorAll).toHaveBeenCalledTimes(1);
+  });
+
   it('never treats the bottom of a history window as the latest tail', () => {
     const element = scrollElement({ scrollHeight: 1000, scrollTop: 500, clientHeight: 200 });
     const state = createConversationScrollService();
