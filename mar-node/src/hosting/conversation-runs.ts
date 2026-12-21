@@ -492,11 +492,6 @@ export class ConversationRuns {
               }
             }
           : {}),
-        executionEnvironment: {
-          ...environment,
-          ...(git?.environment ?? {}),
-          ...bundled.environment
-        },
         guaranteedCommands: commandVersions(bundled.commands),
         ...(payload.usageGrant === undefined || this.options.modelUsage === undefined
           ? {}
@@ -580,7 +575,12 @@ export class ConversationRuns {
       this.assertRuntimeAdmission(conversation.id);
       const dispatchInput = {
         ...runInput,
-        executionEnvironment: executionEnvironment(runInput.executionEnvironment ?? {}, temporary)
+        // Only user secrets share the quota. Host bindings take precedence afterwards.
+        executionEnvironment: {
+          ...executionEnvironment(environment, temporary),
+          ...(git?.environment ?? {}),
+          ...bundled.environment
+        }
       };
       // Stop can arrive as soon as the activity is published, before the SDK owns an Execution.
       this.startingRuns.set(conversation.id, startup);

@@ -1,3 +1,4 @@
+import * as bundledCommands from '../../src/bundled-commands.js';
 import { serializeComposerTag } from '@myagentroam/protocol';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -37,6 +38,96 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation watch', () => {
+  it.each([
+    [128, 0],
+    [127, 1],
+    [128, 1]
+  ])(
+    'counts only user secrets with %i regular and %i temporary variables',
+    async (count, extra) => {
+      const temporary: Record<string, string> = extra ? { LATE_KEY: 'fixture' } : {};
+      const f = await watchFixture(undefined, undefined, async () => temporary);
+      const commands = vi
+        .spyOn(bundledCommands, 'sandboxCommands')
+        .mockReturnValue({ commands: [], mounts: [], environment: { HOST_TOOL: 'available' } });
+      try {
+        const conversationId = await createConversation(f);
+        const environment = Object.fromEntries(
+          Array.from({ length: count }, (_, i) => ['KEY_' + i, 'x'])
+        );
+        const sent = f.service.operations()['conversation.runtime.message']!({
+          conversationId,
+          __requestUserId: 7,
+          __marAgentModels: [model],
+          __hostedProcess: { environment },
+          attachmentIds: [],
+          prompt: 'Run',
+          clientMessageId: randomUUID()
+        });
+        if (count + extra > 128) {
+          await expect(sent).rejects.toThrow('SECRET_ENVIRONMENT_LIMIT_EXCEEDED');
+          expect(f.runtime.startRun).not.toHaveBeenCalled();
+          return;
+        }
+        await sent;
+        expect(f.runtime.startRun.mock.calls[0]![0].executionEnvironment).toMatchObject({
+          ...environment,
+          ...temporary,
+          HOST_TOOL: 'available'
+        });
+      } finally {
+        commands.mockRestore();
+        f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+        await f.service.dispose();
+        f.database.close();
+      }
+    }
+  );
+  it('preserves the launch environment when steering with a newly created secret', async () => {
+    let secrets: Record<string, string> = {};
+    const read = vi.fn(async () => secrets);
+    const f = await watchFixture(undefined, undefined, read);
+    const completion = Promise.withResolvers<{ status: 'SUCCEEDED'; completedAt: number }>();
+    try {
+      const conversationId = await createConversation(f);
+      const steer = vi.fn(async () => ({ status: 'handled' as const }));
+      f.runtime.startRun.mockImplementationOnce(async () => ({
+        run: { id: 'running', status: 'RUNNING', startedAt: 2000, completedAt: null },
+        completion: completion.promise,
+        steer,
+        cancel: () => false
+      }));
+      const send = f.service.operations()['conversation.runtime.message']!;
+      const request = {
+        conversationId,
+        __requestUserId: 7,
+        __marAgentModels: [model],
+        attachmentIds: []
+      };
+      await send({ ...request, clientMessageId: 'first', prompt: 'Run' });
+      secrets = { LATE_KEY: 'fixture' };
+      await send({
+        ...request,
+        clientMessageId: 'second',
+        prompt:
+          'Use this ' +
+          serializeComposerTag('mar_references', {
+            references: [{ type: 'secret', name: 'LATE_KEY', temporaryId: randomUUID() }]
+          }),
+        deliveryIntent: 'REPLACE_CURRENT'
+      });
+      expect(steer).toHaveBeenCalledOnce();
+      expect(read).toHaveBeenCalledOnce();
+      expect(f.runtime.startRun).toHaveBeenCalledOnce();
+      expect(f.runtime.startRun.mock.calls[0]![0].executionEnvironment).not.toHaveProperty(
+        'LATE_KEY'
+      );
+    } finally {
+      completion.resolve({ status: 'SUCCEEDED', completedAt: 2300 });
+      await f.service.dispose();
+      f.database.close();
+    }
+  });
   it('replays a missing directory binding before scheduling in an older chat', async () => {
     const f = await watchFixture();
     try {

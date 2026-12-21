@@ -114,6 +114,7 @@ describe('Web Hosted Conversation Portal', () => {
     expect(service.selectedTemplateId.value).toBe(template.id);
     expect(requests).toHaveLength(0);
 
+    const secretDraftId = service.secretDraftId.value;
     await expect(service.create('request-1')).resolves.toMatchObject({
       conversation: { id: 'conversation-1', titleSource: 'DEFAULT' }
     });
@@ -122,16 +123,39 @@ describe('Web Hosted Conversation Portal', () => {
         path: '/api/nodes/node-1/conversations',
         init: {
           method: 'POST',
-          body: JSON.stringify({ templateId: template.id, clientRequestId: 'request-1' })
+          body: JSON.stringify({
+            templateId: template.id,
+            clientRequestId: 'request-1',
+            secretDraftId
+          })
         }
       }
     ]);
   });
 
+  it('keeps draft secrets across a rejected creation and a new template intent', async () => {
+    const bodies: Array<{ secretDraftId: string; clientRequestId: string }> = [];
+    const entry = createConversationEntryService(async (_, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      if (bodies.length === 1) throw new ApiError('CONVERSATION_PROJECT_NOT_FOUND', 'Deleted');
+      return snapshot as never;
+    });
+    entry.setTemplates([template, { ...template, id: 'other' }]);
+    entry.setProjectTarget('deleted');
+    const draft = entry.secretDraftId.value;
+    await expect(entry.create()).rejects.toThrow();
+    entry.setProjectTarget(null);
+    entry.selectTemplate('other');
+    expect(entry.secretDraftId.value).toBe(draft);
+    await entry.create();
+    expect(bodies[0]!.clientRequestId).not.toBe(bodies[1]!.clientRequestId);
+    expect(bodies.map((b) => b.secretDraftId)).toEqual([draft, draft]);
+    expect(entry.secretDraftId.value).not.toBe(draft);
+  });
   it('binds the entire draft to the create intent without needing a reference', async () => {
     const calls: string[] = [];
     const entry = createConversationEntryService(async (_, init) => {
-      calls.push(JSON.parse(String(init?.body)).clientRequestId);
+      calls.push(JSON.parse(String(init?.body)).secretDraftId);
       return snapshot as never;
     });
     entry.setTemplates([template]);
@@ -247,6 +271,7 @@ describe('Web Hosted Conversation Portal', () => {
     expect(service.modelOptionsLoaded.value).toBe(true);
     expect(service.selectedModelId.value).toBe('model-1');
     service.selectModel('model-2');
+    const secretDraftId = service.secretDraftId.value;
     await service.create('request-1');
 
     expect(requests[0]?.path).toBe(
@@ -255,6 +280,7 @@ describe('Web Hosted Conversation Portal', () => {
     expect(JSON.parse(String(requests[1]?.init?.body))).toEqual({
       templateId: template.id,
       clientRequestId: 'request-1',
+      secretDraftId,
       modelId: 'model-2'
     });
   });
@@ -476,6 +502,7 @@ describe('Web Hosted Conversation Portal', () => {
     });
     service.setTemplates([template]);
     service.setProjectTarget('p');
+    const secretDraftId = service.secretDraftId.value;
     await expect(service.create('original')).rejects.toThrow('Response lost');
     expect(() => service.setProjectTarget(null)).toThrow('CONVERSATION_CREATE_INTENT_CONFLICT');
     await expect(service.create('other')).resolves.toMatchObject({
@@ -484,6 +511,7 @@ describe('Web Hosted Conversation Portal', () => {
     expect(bodies[0]).toEqual({
       templateId: template.id,
       clientRequestId: 'original',
+      secretDraftId,
       projectId: 'p'
     });
     expect(bodies[1]).toEqual(bodies[0]);

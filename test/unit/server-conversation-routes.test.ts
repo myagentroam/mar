@@ -265,6 +265,37 @@ describe('Server conversation routes', () => {
     await app.close();
   });
 
+  it('binds the draft independently of the retry ID without forwarding it to Node', async () => {
+    const fixture = routeFixture();
+    const app = Fastify();
+    const bindDraft = vi.fn();
+    const secretDraftId = '878642b7-170f-4b96-85a8-80ed3f7f53d3';
+    registerConversationRoutes({
+      app,
+      ...fixture,
+      directory: directoryFixture(),
+      publicOrigin: undefined,
+      composerSecrets: { bindDraft }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/nodes/node-1/conversations',
+        headers,
+        payload: { templateId: 'template-1', clientRequestId: 'retry-2', secretDraftId }
+      });
+      expect(response.statusCode).toBe(201);
+      expect(bindDraft).toHaveBeenCalledExactlyOnceWith(7, secretDraftId, {
+        nodeId: 'node-1',
+        conversationId: response.json().conversation.id
+      });
+      expect(fixture.nodeControl.requestConversationNode.mock.calls[0]![2]).not.toHaveProperty(
+        'secretDraftId'
+      );
+    } finally {
+      await app.close();
+    }
+  });
   it('injects the authorized template snapshot and model runtime catalog when creating', async () => {
     const fixture = routeFixture();
     const app = Fastify();

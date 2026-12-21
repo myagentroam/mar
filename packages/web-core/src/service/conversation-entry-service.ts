@@ -336,7 +336,6 @@ export function createConversationEntryService(
   }
 
   function resetCreationIntent(): void {
-    if (creationClientRequestId !== undefined) secretDraftId.value = createUuid();
     creationClientRequestId = undefined;
     creationModelId = undefined;
     creationProjectId = undefined;
@@ -474,7 +473,7 @@ export function createConversationEntryService(
     if (template === undefined || !template.available)
       throw new Error('CONVERSATION_TEMPLATE_NOT_AVAILABLE');
     if (creationClientRequestId === undefined) {
-      creationClientRequestId = clientRequestId ?? secretDraftId.value;
+      creationClientRequestId = clientRequestId ?? createUuid();
       creationModelId = selectedModelId.value;
       creationProjectId = projectId.value;
       projectTargetLocked.value = true;
@@ -489,6 +488,7 @@ export function createConversationEntryService(
           body: JSON.stringify({
             templateId,
             clientRequestId: creationClientRequestId,
+            secretDraftId: secretDraftId.value,
             modelId: creationModelId,
             ...(creationProjectId === null ? {} : { projectId: creationProjectId })
           })
@@ -507,7 +507,10 @@ export function createConversationEntryService(
     }
     try {
       const snapshot = conversationSnapshotSchema.parse(response);
-      if (creationIntentRevision === creationRevision) resetCreationIntent();
+      if (creationIntentRevision === creationRevision) {
+        resetCreationIntent();
+        secretDraftId.value = createUuid();
+      }
       return snapshot;
     } catch {
       throw new Error('CONVERSATION_RESPONSE_INVALID');

@@ -86,8 +86,8 @@ export class ComposerSecrets {
       );
       if (Number(count[0]!.total) >= 128) throw new Error('SECRET_SCOPE_LIMIT_EXCEEDED');
       secretEnvironment([
-        ...Object.entries(base),
         ...rows.map((row) => [String(row.name), String(row.secret_value)] as const),
+        ...Object.entries(base),
         [name, input.value]
       ]);
       const temporaryId = randomUUID(),

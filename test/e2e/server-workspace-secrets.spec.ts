@@ -555,6 +555,26 @@ test('Workspace secret writes reject ownership changes or deletion after authori
   });
 });
 
+test('Temporary secret creation counts only the effective value of shadowed names', async () => {
+  await withWorkspaceDatabase('effective-quota', {}, async (pool) => {
+    const store = createPersonalService(pool).composerSecrets;
+    const target = { nodeId: 'personal-node', workspaceId: 'personal-ws-a' };
+    const block = 'x'.repeat(16 * 1024);
+    // Three full values and five single-byte names leave 16 KiB minus five bytes for A and E.
+    const base = { B: block, C: block, D: block };
+    const next = { name: 'E', value: 'x' };
+    const small = await store.create(1, target, {}, { name: 'A', value: 'x' });
+    await expect(store.create(1, target, { ...base, A: block.slice(0, -5) }, next)).rejects.toThrow(
+      'SECRET_ENVIRONMENT_LIMIT_EXCEEDED'
+    );
+    await store.remove(1, target, small.temporaryId);
+    await store.create(1, target, {}, { name: 'A', value: block });
+    const effective = { ...base, A: block.slice(0, -6) };
+    await store.create(1, target, effective, next);
+    expect(await store.resolve(1, target, effective)).toEqual({ E: 'x' });
+  });
+});
+
 test('Temporary environment survives service recreation, respects targets and expires without references', async () => {
   await withWorkspaceDatabase('temporary', {}, async (pool) => {
     const service = createPersonalService(pool);

@@ -1,6 +1,6 @@
 ---
 title: Sending and Queuing Messages
-lastUpdated: 2026-12-21
+lastUpdated: 2026-12-22
 ---
 
 <a id="messages-and-composer"></a>
@@ -32,6 +32,8 @@ Type `$` at the start of a message or after a space, then filter by name and sel
 **Temporary secrets take effect as soon as you create them, even if you never send the message.** Your new tasks and [terminals](terminal.md) in the same Workspace receive them automatically. In Chat mode, they apply only to this chat. They expire 24 hours after creation. Reusing a secret does not extend its lifetime.
 
 Choose **New temporary secret**, enter the value, then select **Add to message**. Leave the name blank to generate `TMPKEY_` followed by 16 random characters.
+
+A secret created during a task isn’t available to that task. Use regular Send to queue a message so the next task can use the new secret.
 
 To revoke a secret early, type `$`, select **×** beside its name and confirm deletion. If an environment secret later takes precedence under the same name, **×** removes only the temporary secret. Removing a message tag or editing the queue does not revoke access. Tasks still waiting to start won’t receive deleted or expired secrets. Running processes and open terminals keep their environment. If creation or deletion is unconfirmed, reopen the list to check before retrying.
 

@@ -801,7 +801,12 @@ async function openEntry(
   availableModels = models
 ) {
   const state = { failCatalog: false, modelAvailable: true, alternateAvailable: false };
-  const creations: Array<{ templateId: string; modelId: string; clientRequestId: string }> = [];
+  const creations: Array<{
+    templateId: string;
+    modelId: string;
+    clientRequestId: string;
+    secretDraftId: string;
+  }> = [];
   let catalogReads = 0;
   let modelReads = 0;
   await page.route('**/api/conversation-templates', async (route) => {
@@ -3909,6 +3914,8 @@ test('Menu refresh falls back for an unavailable model and a real template switc
   await expect(f.modelControl).toHaveText('Model One High');
   await sendDraft(page, f);
   expect(f.creations[2]).toMatchObject({ templateId: alternate.id, modelId: 'model-1' });
+  expect(f.creations[0]?.secretDraftId).toBeTruthy();
+  expect(new Set(f.creations.map((body) => body.secretDraftId)).size).toBe(1);
 });
 
 for (const width of [1280, 390]) {

@@ -275,8 +275,9 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
     const actor = writableActor(database, request, reply, publicOrigin);
     if (actor === undefined) return;
     try {
-      const { projectId, ...data } = parsePublic(
+      const { projectId, secretDraftId, ...data } = parsePublic(
         conversationCreateInputSchema.extend({
+          secretDraftId: z.string().uuid().optional(),
           projectId: conversationIdInputSchema.shape.conversationId.optional()
         }),
         request.body
@@ -343,7 +344,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         templateName: conversation.templateName,
         createdAt: conversation.createdAt
       });
-      await input.composerSecrets?.bindDraft(actor.userId, data.clientRequestId, {
+      await input.composerSecrets?.bindDraft(actor.userId, secretDraftId ?? data.clientRequestId, {
         nodeId,
         conversationId: conversation.id
       });
