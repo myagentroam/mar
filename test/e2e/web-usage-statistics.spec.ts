@@ -338,7 +338,7 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
         return size && Math.abs(size.width - size.height);
       })
       .toBe(0);
-    const selectionIndicator = categories.locator('.mar-segmented-indicator');
+    const selectionIndicator = categories.locator('.is-selected .mar-segmented-indicator');
     for (const theme of ['vscode-light-2026', 'dark']) {
       await page.evaluate(
         (value) => document.documentElement.setAttribute('data-theme', value),

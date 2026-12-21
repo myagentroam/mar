@@ -456,7 +456,7 @@ for (const [theme, width] of [
     await expect(period).toHaveCSS('height', width < 768 ? '32px' : '26px');
     await expect(period).toHaveCSS('font-size', width < 768 ? '13px' : '12px');
     await expect(day).toBeChecked();
-    await expect(period.locator('.mar-segmented-indicator')).toBeVisible();
+    await expect(period.locator('.is-selected .mar-segmented-indicator')).toBeVisible();
     await day.press('ArrowRight');
     await expect(week).toBeFocused();
     await expect(week).toBeChecked();
@@ -467,6 +467,18 @@ for (const [theme, width] of [
     await expect(week).toBeFocused();
     await expect(options.last()).toHaveCSS('outline-style', 'solid');
     await expect(options.last()).toHaveCSS('outline-color', focusColor);
+    // A selected fill can obscure the inset focus ring even when its CSS is correct.
+    const focused = await options.last().screenshot({ animations: 'disabled', scale: 'css' });
+    const ring = await page.evaluate(async (png) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const context = document.createElement('canvas').getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const [r, g, b] = context.getImageData(Math.floor(image.width / 2), 1, 1, 1).data;
+      return `rgb(${r}, ${g}, ${b})`;
+    }, focused.toString('base64'));
+    expect(ring).toBe(focusColor);
     await day.click();
     await expect(options.first()).toHaveCSS('outline-style', 'none');
     await expect
@@ -527,7 +539,7 @@ test('Narrow choices wrap text inside each target without breaking joined button
 });
 
 for (const [reducedMotion, title] of [
-  ['no-preference', 'Segmented fades the hover surface as the indicator starts sliding'],
+  ['no-preference', 'Segmented fades the hover surface as the selection expands in place'],
   ['reduce', 'Segmented switches immediately with reduced motion']
 ] as const) {
   test(title, async ({ page }) => {
@@ -535,57 +547,81 @@ for (const [reducedMotion, title] of [
     await page.goto(`${fixture.url}mar-controls.html?theme=dark`);
     const period = page.getByRole('radiogroup', { name: 'Period' });
     const week = period.getByRole('radio', { name: 'Week' });
-    await expect(period.locator('.mar-segmented-indicator')).toBeVisible();
+    await expect(period.locator('.is-selected .mar-segmented-indicator')).toBeVisible();
     await week.hover();
 
-    const { before, start, middle, end, targetX } = await week.evaluate(async (element) => {
+    const { before, start, middle, end } = await week.evaluate(async (element) => {
       const radio = element as HTMLInputElement;
       const option = radio.labels![0]!;
-      const indicator = radio
-        .closest('[role="radiogroup"]')!
-        .querySelector('.mar-segmented-indicator')!;
-      const background = () => getComputedStyle(option).backgroundColor;
-      const sample = () => ({ background: background(), x: indicator.getBoundingClientRect().x });
+      const group = option.parentElement!;
+      const indicator = option.querySelector('.mar-segmented-indicator')!;
+      const previous = group.querySelector('.is-selected .mar-segmented-indicator')!;
+      // Browsers may serialize the same color as sRGB at rest and OKLab in transition.
+      const pixel = document.createElement('canvas').getContext('2d')!;
+      pixel.globalCompositeOperation = 'copy';
+      const sample = () => {
+        pixel.fillStyle = getComputedStyle(option).backgroundColor;
+        pixel.fillRect(0, 0, 1, 1);
+        const fill = indicator.getBoundingClientRect();
+        const target = option.getBoundingClientRect();
+        return {
+          background: pixel.getImageData(0, 0, 1, 1).data[3],
+          opacity: Number(getComputedStyle(indicator).opacity),
+          previous: Number(getComputedStyle(previous).opacity),
+          scale: fill.width / target.width,
+          offset: fill.x + fill.width / 2 - target.x - target.width / 2,
+          textWidth: option.querySelector('.mar-segmented-label')!.getBoundingClientRect().width
+        };
+      };
       await Promise.all(option.getAnimations().map((animation) => animation.finished));
       const before = sample();
-
       radio.click();
-      await new Promise(requestAnimationFrame);
-      const hover = option.getAnimations();
-      const animations = [...hover, ...indicator.getAnimations()];
-      // Sample the first frame without depending on browser or host frame timing.
+      await Promise.resolve();
+      const animations = group.getAnimations({ subtree: true });
       for (const animation of animations) {
         animation.pause();
         animation.currentTime = 0;
       }
       const start = sample();
-      for (const animation of hover)
-        animation.currentTime = Number(animation.effect!.getComputedTiming().endTime) / 2;
-      const middle = background();
+      for (const animation of animations) animation.currentTime = 50;
+      const middle = sample();
       for (const animation of animations) animation.finish();
-      return { before, start, middle, end: sample(), targetX: option.getBoundingClientRect().x };
+      return { before, start, middle, end: sample() };
     });
 
     await expect(week).toBeChecked();
-    expect(end.x).toBeCloseTo(targetX, 0);
-    expect(end.background).toBe('rgba(0, 0, 0, 0)');
+    expect(end).toMatchObject({
+      background: 0,
+      opacity: 1,
+      previous: 0,
+      scale: 1
+    });
     expect(before.background).not.toBe(end.background);
+    expect(middle.offset).toBeCloseTo(0, 2);
+    expect(middle.textWidth).toBe(before.textWidth);
     if (reducedMotion === 'reduce') {
       expect(start).toEqual(end);
     } else {
       expect(start).toEqual(before);
-      expect(middle).not.toBe(before.background);
-      expect(middle).not.toBe(end.background);
+      expect(start.scale).toBeCloseTo(0.96, 2);
+      expect(middle.scale).toBeGreaterThan(start.scale);
+      expect(middle.scale).toBeLessThan(1);
+      for (const opacity of [middle.opacity, middle.previous]) {
+        expect(opacity).toBeGreaterThan(0);
+        expect(opacity).toBeLessThan(1);
+      }
+      expect(middle.background).not.toBe(before.background);
+      expect(middle.background).not.toBe(end.background);
     }
   });
 }
 
-test('Segmented keeps the hover surface continuous when a slide reverses', async ({ page }) => {
+test('Segmented keeps the hover surface continuous when selection reverses', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto(`${fixture.url}mar-controls.html?theme=dark`);
   const period = page.getByRole('radiogroup', { name: 'Period' });
   const week = period.getByRole('radio', { name: 'Week' });
-  await expect(period.locator('.mar-segmented-indicator')).toBeVisible();
+  await expect(period.locator('.is-selected .mar-segmented-indicator')).toBeVisible();
   await week.hover();
 
   const { resting, fading, reversed, settled } = await week.evaluate(async (element) => {
@@ -594,7 +630,13 @@ test('Segmented keeps the hover surface continuous when a slide reverses', async
     const previous = radio
       .closest('[role="radiogroup"]')!
       .querySelector<HTMLInputElement>('input:checked')!;
-    const background = () => getComputedStyle(option).backgroundColor;
+    const pixel = document.createElement('canvas').getContext('2d')!;
+    pixel.globalCompositeOperation = 'copy';
+    const background = () => {
+      pixel.fillStyle = getComputedStyle(option).backgroundColor;
+      pixel.fillRect(0, 0, 1, 1);
+      return pixel.getImageData(0, 0, 1, 1).data[3];
+    };
     await Promise.all(option.getAnimations().map((animation) => animation.finished));
     const resting = background();
 
@@ -624,7 +666,7 @@ test('Segmented keeps the hover surface continuous when a slide reverses', async
   await expect(period.getByRole('radio', { name: 'Day' })).toBeChecked();
   for (const intermediate of [fading, reversed]) {
     expect(intermediate).not.toBe(resting);
-    expect(intermediate).not.toBe('rgba(0, 0, 0, 0)');
+    expect(intermediate).toBeGreaterThan(0);
   }
   expect(settled).toBe(resting);
 });

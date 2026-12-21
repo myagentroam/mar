@@ -191,7 +191,7 @@ for (const [theme, mobile] of [
         `${fixture.url}workbench-navigation.html?theme=${theme}&locale=zh-CN${mobile ? '&mobile' : ''}`
       );
       const groups = page.locator('.session-group-tabs').getByRole('radiogroup');
-      const indicator = groups.locator('.mar-segmented-indicator');
+      const indicator = groups.locator('.is-selected .mar-segmented-indicator');
       await expect(groups).toHaveCSS('height', mobile ? '32px' : '30px');
 
       for (const selection of ['MAIN', 'CHILD']) {

@@ -15,7 +15,7 @@
 .mar-segmented.mar-workbench-control {
   --mar-ui-bg-subtle: transparent;
   --mar-ui-border-default: color-mix(in srgb, var(--mar-text-primary) 8%, var(--mar-bg-panel));
-  --mar-ui-fill-selection: color-mix(in srgb, var(--mar-fill-selection) 50%, var(--mar-bg-panel));
+  --mar-ui-fill-selection: color-mix(in srgb, var(--mar-fill-selection) 85%, var(--mar-bg-panel));
   --mar-ui-fill-row-hover: color-mix(in srgb, var(--mar-fill-row-hover) 50%, var(--mar-bg-panel));
   --mar-ui-text-secondary: var(--mar-text-muted);
 }

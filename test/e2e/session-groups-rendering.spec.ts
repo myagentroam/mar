@@ -169,7 +169,7 @@ for (const [width, theme, locale] of [
       const categories = chats.getByRole('radiogroup');
       const radios = categories.getByRole('radio');
       const options = categories.locator('.mar-segmented-option');
-      const indicator = categories.locator('.mar-segmented-indicator');
+      const indicator = categories.locator('.is-selected .mar-segmented-indicator');
       await expect(radios.nth(0)).toBeChecked();
       await expect(options.nth(0)).toHaveText(locale === 'zh-CN' ? '主会话' : 'Main');
       await expect(options.nth(1)).toHaveText(locale === 'zh-CN' ? '子会话' : 'Child');
@@ -190,6 +190,8 @@ for (const [width, theme, locale] of [
           probe.style.color = `var(${token})`;
           return getComputedStyle(probe).color;
         };
+        probe.style.backgroundColor =
+          'color-mix(in srgb, var(--mar-ui-fill-row-hover) 45%, transparent)';
         const result = {
           running: color('--mar-control-color-success'),
           runningText: color('--mar-color-success-text'),
@@ -197,7 +199,7 @@ for (const [width, theme, locale] of [
           border: color('--mar-ui-border-default'),
           selected: color('--mar-ui-fill-selection'),
           currentRow: color('--mar-fill-selection'),
-          hover: color('--mar-ui-fill-row-hover'),
+          hover: getComputedStyle(probe).backgroundColor,
           primary: color('--mar-text-primary')
         };
         probe.remove();
@@ -231,7 +233,7 @@ for (const [width, theme, locale] of [
       await expect(options.nth(1)).toHaveCSS('background-color', colors.hover);
       for (const option of await options.all()) {
         const bounds = (await option.boundingBox())!;
-        const text = (await option.locator('span').boundingBox())!;
+        const text = (await option.locator('.mar-segmented-label').boundingBox())!;
         expect(bounds.height).toBeCloseTo(width < 768 ? 28 : 26, 1);
         expect(text.x + text.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0);
         await expect(option).toHaveCSS('font-size', '13px');
@@ -272,14 +274,17 @@ for (const [width, theme, locale] of [
       await expect(radios.nth(0)).toBeChecked();
       await expectIndicatorAt(0);
       await page.emulateMedia({ reducedMotion: 'no-preference' });
-      await indicator.evaluate((element) => {
-        element.addEventListener('transitionrun', (event) => {
-          if ((event as TransitionEvent).propertyName === 'transform')
-            element.dataset.slid = 'true';
+      await options
+        .nth(1)
+        .locator('.mar-segmented-indicator')
+        .evaluate((element) => {
+          element.addEventListener('transitionrun', (event) => {
+            if ((event as TransitionEvent).propertyName === 'transform')
+              element.dataset.expanded = 'true';
+          });
         });
-      });
       await radios.nth(1).click();
-      await expect(indicator).toHaveAttribute('data-slid', 'true');
+      await expect(indicator).toHaveAttribute('data-expanded', 'true');
       await expectIndicatorAt(1);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await expect(page.locator('.conversation > p').first()).toHaveText('main');

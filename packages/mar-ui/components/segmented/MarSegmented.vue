@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="Value extends string">
-import { shallowRef, useId, useTemplateRef, watch, watchPostEffect } from 'vue';
+import { shallowRef, useId, useTemplateRef } from 'vue';
 
 const props = defineProps<{
   options: readonly { value: Value; label: string; accessibleLabel?: string }[];
@@ -13,34 +13,6 @@ const name = useId();
 const track = useTemplateRef('track');
 // WebKit can move native radio focus without matching :focus-visible after a click.
 const keyboardFocus = shallowRef(false);
-const position = shallowRef<{ x: number; width: number }>();
-
-function placeIndicator(): void {
-  const element = track.value;
-  if (!element?.clientWidth) return;
-  const selected = element.querySelector('.is-selected')?.getBoundingClientRect();
-  if (!selected?.width) {
-    position.value = undefined;
-    return;
-  }
-  // Preserve fractional flex widths so the indicator stays flush with either option.
-  const { width } = selected;
-  const borderLeft = parseFloat(getComputedStyle(element).borderLeftWidth);
-  const x = selected.left - element.getBoundingClientRect().left - borderLeft;
-  if (position.value?.x !== x || position.value.width !== width) position.value = { x, width };
-}
-
-// Keep the indicator aligned when the available width, labels, or fonts change.
-watchPostEffect((onCleanup) => {
-  const element = track.value;
-  const options = props.options;
-  if (!element || typeof ResizeObserver === 'undefined' || !options.length) return;
-  const observer = new ResizeObserver(placeIndicator);
-  observer.observe(element);
-  for (const label of element.querySelectorAll('label')) observer.observe(label);
-  onCleanup(() => observer.disconnect());
-});
-watch(model, placeIndicator, { flush: 'post' });
 
 function select(value: Value): void {
   if (value === model.value) return;
@@ -63,10 +35,7 @@ function navigateToEdge(event: KeyboardEvent): void {
   <div
     ref="track"
     class="mar-segmented"
-    :class="{ 'is-block': block, 'is-compact': compact, 'has-indicator': position }"
-    :style="
-      position && { '--segment-x': `${position.x}px`, '--segment-width': `${position.width}px` }
-    "
+    :class="{ 'is-block': block, 'is-compact': compact }"
     role="radiogroup"
     :aria-label="label"
     :data-keyboard-focus="keyboardFocus || undefined"
@@ -79,13 +48,13 @@ function navigateToEdge(event: KeyboardEvent): void {
       }
     "
   >
-    <span v-if="position" class="mar-segmented-indicator" aria-hidden="true"></span>
     <label
       v-for="option in options"
       :key="option.value"
       class="mar-segmented-option"
       :class="{ 'is-selected': model === option.value }"
     >
+      <span class="mar-segmented-indicator" aria-hidden="true"></span>
       <input
         type="radio"
         :name="name"
@@ -133,6 +102,8 @@ function navigateToEdge(event: KeyboardEvent): void {
 }
 .mar-segmented-option {
   position: relative;
+  /* Keep the animated fill above the hover surface but below the inset focus ring. */
+  isolation: isolate;
   display: grid;
   place-items: center;
   min-width: 0;
@@ -173,17 +144,17 @@ function navigateToEdge(event: KeyboardEvent): void {
 .mar-segmented-option.is-selected {
   color: var(--mar-ui-text-primary);
 }
-.mar-segmented-option:not(.is-selected):has(> input:enabled:active) {
-  background: var(--mar-ui-fill-row-hover);
-  color: var(--mar-ui-text-primary);
-}
 @media (hover: hover) {
   .mar-segmented-option:has(> input:enabled):hover {
     color: var(--mar-ui-text-primary);
   }
   .mar-segmented-option:has(> input:enabled):not(.is-selected):hover {
-    background: var(--mar-ui-fill-row-hover);
+    background: color-mix(in srgb, var(--mar-ui-fill-row-hover) 45%, transparent);
   }
+}
+.mar-segmented-option:not(.is-selected):has(> input:enabled:active) {
+  background: var(--mar-ui-fill-row-hover);
+  color: var(--mar-ui-text-primary);
 }
 .mar-segmented-option:has(> input:disabled) {
   color: var(--mar-ui-text-disabled);
@@ -196,27 +167,30 @@ function navigateToEdge(event: KeyboardEvent): void {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: -2px;
 }
-.mar-segmented:not(.has-indicator) .mar-segmented-option.is-selected,
-.mar-segmented-indicator {
-  background: var(--mar-ui-fill-selection);
-}
 .mar-segmented-indicator {
   position: absolute;
-  inset-block: var(--mar-segmented-inset);
-  left: 0;
-  width: var(--segment-width, 0px);
-  transform: translateX(var(--segment-x, 0px));
+  inset: 0;
+  z-index: -1;
+  background: var(--mar-ui-fill-selection);
   pointer-events: none;
+  opacity: 0;
+  transform: scale(0.96);
+}
+.is-selected > .mar-segmented-indicator {
+  opacity: 1;
+  transform: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .has-indicator .mar-segmented-option {
-    /* Keep the hover fill continuous as the selection indicator slides or reverses. */
+  .mar-segmented-option {
     transition: background-color 100ms ease-out;
   }
-  .has-indicator .mar-segmented-indicator {
+  .mar-segmented-indicator {
     transition:
-      transform 160ms ease-out,
-      width 160ms ease-out;
+      opacity 100ms ease-out,
+      transform 100ms ease-out;
+  }
+  .is-selected > .mar-segmented-indicator {
+    transition-duration: 140ms;
   }
 }
 @media (forced-colors: active) {
