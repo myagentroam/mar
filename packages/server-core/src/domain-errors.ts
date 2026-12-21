@@ -84,7 +84,6 @@ export function domainErrorStatus(code: string): number {
         code === 'CONNECTOR_ALREADY_CONFIGURED' ||
         code === 'CONNECTOR_REVISION_CONFLICT' ||
         code === 'SECRET_ALREADY_EXISTS' ||
-        code === 'SECRET_SCOPE_LIMIT_EXCEEDED' ||
         code === 'SKILL_SOURCE_IN_USE' ||
         code === 'NODE_IN_USE' ||
         code === 'USER_IN_USE' ||

@@ -18,7 +18,6 @@ import type {
   EnvironmentSecretSummary,
   EnvironmentSecretInput
 } from './environment-secret-contracts.js';
-const MAX_SCOPE_SECRETS = 128;
 export abstract class EnvironmentSecretStore {
   readonly composerSecrets: ComposerSecrets;
   constructor(protected readonly database: { readonly raw: Pool } & Partial<AuditObserver>) {
@@ -84,12 +83,6 @@ export abstract class EnvironmentSecretStore {
       await lockMysqlUsers(connection, [ownerUserId]);
       if (nodeId !== null) await lockMysqlNode(connection, nodeId);
       if (workspaceId !== null) await lockMysqlWorkspace(connection, workspaceId, nodeId!);
-      const [countRows] = await connection.execute<RowDataPacket[]>(
-        'SELECT COUNT(*) AS count FROM environment_secrets WHERE owner_key=? FOR UPDATE',
-        [ownerKey]
-      );
-      if (Number(countRows[0]?.['count']) >= MAX_SCOPE_SECRETS)
-        throw new Error('SECRET_SCOPE_LIMIT_EXCEEDED');
       const id = randomUUID();
       const now = Date.now();
       await connection.execute(

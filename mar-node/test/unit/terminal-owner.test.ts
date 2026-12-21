@@ -5,6 +5,39 @@ import type { TerminalManager } from '../../src/terminal.js';
 import { TerminalService } from '../../src/service/terminal-service.js';
 
 describe('Terminal ownership', () => {
+  it('opens workspace shells with large user environments and server bindings', () => {
+    const manager = { onSummary: vi.fn(), open: vi.fn(() => ({ id: 'shell', state: 'RUNNING' })) };
+    const open = new TerminalService(
+      () => ({ getWorkspace: () => ({ path: '/workspace' }) }) as unknown as NodeDatabase,
+      manager as unknown as TerminalManager
+    ).operations()['terminal.open']!;
+    const start = (values: Record<string, string>) =>
+      open({
+        workspaceId: 'workspace',
+        __requestUserId: 7,
+        secretEnvironment: {
+          ...values,
+          MAR_USERNAME: 'alice',
+          MAR_CTL_CONTEXT_REQUIRED: '1',
+          MAR_CTL_SERVER_URL: 'https://example.test',
+          MAR_CTL_USER_TOKEN: 'test-only'
+        }
+      });
+    const full = Object.fromEntries(Array.from({ length: 128 }, (_, i) => ['KEY_' + i, 'x']));
+    const chunk = 'x'.repeat(16383);
+    const bytes = { A: chunk, B: chunk, C: chunk, D: chunk };
+    start(full);
+    start(bytes);
+    expect(manager.open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environment: expect.objectContaining({ KEY_127: 'x', MAR_USERNAME: 'alice' })
+      })
+    );
+    start({ ...full, EXTRA: 'x' });
+    start({ ...bytes, D: chunk + 'x' });
+    expect(() => start({ 'BAD-NAME': 'x' })).toThrow('SECRET_ENVIRONMENT_INVALID');
+    expect(manager.open).toHaveBeenCalledTimes(4);
+  });
   it.each([
     {
       scope: 'Workspace',

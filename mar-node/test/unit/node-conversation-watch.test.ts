@@ -43,7 +43,7 @@ describe('Node hosted conversation watch', () => {
     [127, 1],
     [128, 1]
   ])(
-    'counts only user secrets with %i regular and %i temporary variables',
+    'launches with host bindings alongside %i regular and %i temporary variables',
     async (count, extra) => {
       const temporary: Record<string, string> = extra ? { LATE_KEY: 'fixture' } : {};
       const f = await watchFixture(undefined, undefined, async () => temporary);
@@ -64,11 +64,6 @@ describe('Node hosted conversation watch', () => {
           prompt: 'Run',
           clientMessageId: randomUUID()
         });
-        if (count + extra > 128) {
-          await expect(sent).rejects.toThrow('SECRET_ENVIRONMENT_LIMIT_EXCEEDED');
-          expect(f.runtime.startRun).not.toHaveBeenCalled();
-          return;
-        }
         await sent;
         expect(f.runtime.startRun.mock.calls[0]![0].executionEnvironment).toMatchObject({
           ...environment,

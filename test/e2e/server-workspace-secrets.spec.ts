@@ -370,7 +370,7 @@ test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissio
   });
 });
 
-test('Workspace secrets enforce 16KiB per entry, 128 entries per scope, and 64KiB for the effective environment', async ({
+test('Workspace secrets enforce 16 KiB per value without aggregate count or byte limits', async ({
   browserName
 }) => {
   test.skip(browserName !== 'chromium', 'Chromium-only MySQL schema coverage');
@@ -393,23 +393,17 @@ test('Workspace secrets enforce 16KiB per entry, 128 entries per scope, and 64Ki
         value: `${exact}x`
       })
     ).rejects.toThrow('SECRET_VALUE_INVALID');
-    for (let index = 0; index < 127; index++)
+    for (let index = 0; index < 128; index++)
       await personal.create(admin, {
         scope: 'WORKSPACE',
         nodeId: 'personal-node',
         workspaceId: 'personal-ws-a',
-        name: `LIMIT_${index}`,
+        name: 'LIMIT_' + index,
         value: 'x'
       });
-    await expect(
-      personal.create(admin, {
-        scope: 'WORKSPACE',
-        nodeId: 'personal-node',
-        workspaceId: 'personal-ws-a',
-        name: 'LIMIT_127',
-        value: 'x'
-      })
-    ).rejects.toThrow('SECRET_SCOPE_LIMIT_EXCEEDED');
+    expect(Object.keys(await personal.resolve(1, 'personal-node', 'personal-ws-a'))).toHaveLength(
+      129
+    );
   });
 
   await withWorkspaceDatabase('capacity-effective', {}, async (pool) => {
@@ -433,8 +427,8 @@ test('Workspace secrets enforce 16KiB per entry, 128 entries per scope, and 64Ki
       name: 'BYTE_4',
       value: 'x'
     });
-    await expect(personal.resolve(1, 'personal-node', 'personal-ws-a')).rejects.toThrow(
-      'SECRET_ENVIRONMENT_LIMIT_EXCEEDED'
+    expect(Object.keys(await personal.resolve(1, 'personal-node', 'personal-ws-a'))).toHaveLength(
+      5
     );
   });
 });
@@ -555,22 +549,17 @@ test('Workspace secret writes reject ownership changes or deletion after authori
   });
 });
 
-test('Temporary secret creation counts only the effective value of shadowed names', async () => {
+test('Temporary secrets keep configured precedence without an aggregate quota', async () => {
   await withWorkspaceDatabase('effective-quota', {}, async (pool) => {
     const store = createPersonalService(pool).composerSecrets;
     const target = { nodeId: 'personal-node', workspaceId: 'personal-ws-a' };
     const block = 'x'.repeat(16 * 1024);
-    // Three full values and five single-byte names leave 16 KiB minus five bytes for A and E.
-    const base = { B: block, C: block, D: block };
-    const next = { name: 'E', value: 'x' };
-    const small = await store.create(1, target, {}, { name: 'A', value: 'x' });
-    await expect(store.create(1, target, { ...base, A: block.slice(0, -5) }, next)).rejects.toThrow(
-      'SECRET_ENVIRONMENT_LIMIT_EXCEEDED'
-    );
-    await store.remove(1, target, small.temporaryId);
-    await store.create(1, target, {}, { name: 'A', value: block });
-    const effective = { ...base, A: block.slice(0, -6) };
-    await store.create(1, target, effective, next);
+    const effective = { A: block, B: block, C: block, D: block };
+    await store.create(1, target, {}, { name: 'A', value: 'short' });
+    await store.create(1, target, effective, { name: 'E', value: 'x' });
+    await expect(
+      store.create(1, target, effective, { name: 'OVER', value: block + 'x' })
+    ).rejects.toThrow('SECRET_VALUE_INVALID');
     expect(await store.resolve(1, target, effective)).toEqual({ E: 'x' });
   });
 });

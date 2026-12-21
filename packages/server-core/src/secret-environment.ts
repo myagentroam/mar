@@ -1,15 +1,7 @@
 export function secretEnvironment(
   values: Iterable<readonly [string, string]>
 ): Readonly<Record<string, string>> {
-  const environment: Record<string, string> = Object.fromEntries(values);
-  const entries = Object.entries(environment);
-  const bytes = entries.reduce(
-    (total, [name, value]) => total + Buffer.byteLength(name) + Buffer.byteLength(value),
-    0
-  );
-  if (entries.length > 128 || bytes > 64 * 1024)
-    throw new Error('SECRET_ENVIRONMENT_LIMIT_EXCEEDED');
-  return environment;
+  return Object.fromEntries(values);
 }
 
 export function supportsSecretEnvironment(metadata: string | undefined): boolean {

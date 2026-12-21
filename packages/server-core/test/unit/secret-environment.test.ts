@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { secretEnvironment, supportsSecretEnvironment } from '../../src/secret-environment.js';
 
 describe('shared process secret environment', () => {
-  it('applies ordered overrides and checks final effective limits', () => {
+  it('applies ordered overrides without limiting the aggregate environment', () => {
     expect(
       secretEnvironment([
         ['TOKEN', 'node'],
@@ -12,12 +12,8 @@ describe('shared process secret environment', () => {
     expect(Object.hasOwn(secretEnvironment([['__proto__', 'literal-value']]), '__proto__')).toBe(
       true
     );
-    expect(() =>
-      secretEnvironment(Array.from({ length: 129 }, (_, i) => [`KEY_${i}`, 'value'] as const))
-    ).toThrow('SECRET_ENVIRONMENT_LIMIT_EXCEEDED');
-    expect(() => secretEnvironment([['KEY', 'x'.repeat(65536)]])).toThrow(
-      'SECRET_ENVIRONMENT_LIMIT_EXCEEDED'
-    );
+    const entries = Array.from({ length: 129 }, (_, i) => ['KEY_' + i, 'x'.repeat(512)] as const);
+    expect(Object.entries(secretEnvironment(entries))).toEqual(entries);
   });
   it('requires a known stable Node version supporting environment injection', () => {
     for (const version of ['0.1.4', '0.9.63', '1.0.0'])

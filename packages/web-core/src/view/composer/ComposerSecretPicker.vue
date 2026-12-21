@@ -41,19 +41,18 @@ function remaining(expiresAt: number) {
 }
 watch([() => props.query, options], () => {
   active.value = props.query && visible.value.length ? 1 : 0;
+  revealActive();
 });
 function refreshExpiry() {
   const selected = visible.value[active.value - 1];
   now.value = Date.now();
   if (selected) active.value = visible.value.indexOf(selected) + 1;
 }
-watch(
-  active,
-  () =>
-    void nextTick(() =>
-      picker.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
-    )
-);
+function revealActive() {
+  void nextTick(() =>
+    picker.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  );
+}
 async function remove(option: SecretOption) {
   const id = option.temporaryId ?? option.shadowedTemporaryId;
   if (!id) return;
@@ -109,6 +108,7 @@ function handle(event: KeyboardEvent) {
   ) {
     const n = visible.value.length + 1;
     active.value = (active.value + n + (event.key === 'ArrowUp' ? -1 : 1)) % n;
+    revealActive();
   } else return false;
   return true;
 }
@@ -155,6 +155,7 @@ onBeforeUnmount(() => {
       type="button"
       role="option"
       :aria-selected="active === 0"
+      @mousemove="active = 0"
       @mousedown.prevent
       @click="choose(0)"
     >
@@ -169,7 +170,7 @@ onBeforeUnmount(() => {
       >
         {{ t(option.temporaryId ? 'composerSecret.temporary' : 'composerSecret.environment') }}
       </p>
-      <div class="secret-row" role="presentation">
+      <div class="secret-row" role="presentation" @mousemove="active = index + 1">
         <button
           type="button"
           role="option"
@@ -219,10 +220,8 @@ onBeforeUnmount(() => {
   align-items: center;
   border-radius: var(--mar-ui-menu-row-radius);
 }
-@media (hover: hover) {
-  .secret-row:hover {
-    background: var(--mar-ui-overlay-row-hover, var(--mar-fill-row-hover));
-  }
+.secret-picker > [role='option'][aria-selected='false'] {
+  background: transparent;
 }
 .secret-row:has(> [aria-selected='true']) {
   background: var(--mar-fill-selection);

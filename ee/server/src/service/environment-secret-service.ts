@@ -15,9 +15,6 @@ type SecretRow = Record<string, string | number | bigint | Uint8Array | null>;
 
 const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const MAX_SECRET_VALUE_BYTES = 16 * 1024;
-const MAX_STORED_SECRETS_PER_SCOPE = 128;
-const MAX_EFFECTIVE_SECRETS = 128;
-const MAX_EFFECTIVE_BYTES = 64 * 1024;
 
 export class EnvironmentSecretService {
   constructor(private readonly database: ServerDatabase) {}
@@ -52,7 +49,6 @@ export class EnvironmentSecretService {
   ): EnvironmentSecretSummary {
     this.assertWrite(user, input.scope, input.nodeId);
     assertNameAndValue(input.name, input.value);
-    this.assertStoredLimit(user.userId, input.scope, input.nodeId);
     const id = randomUUID();
     if (input.scope === 'ORGANIZATION') throw new Error('SECRET_SCOPE_INVALID');
     const ownerUserId = user.userId;
@@ -152,33 +148,9 @@ export class EnvironmentSecretService {
       .all(nodeId, userId) as SecretRow[];
     if (rows.length > 0 && !supportsSecretEnvironment(this.database, nodeId))
       throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
-    const environment: Record<string, string> = {};
-    for (const row of rows) {
-      const name = stringValue(row, 'name');
-      const value = stringValue(row, 'value');
-      environment[name] = value;
-    }
-    const entries = Object.entries(environment);
-    if (entries.length > MAX_EFFECTIVE_SECRETS)
-      throw new Error('SECRET_ENVIRONMENT_LIMIT_EXCEEDED');
-    const bytes = entries.reduce(
-      (total, [name, value]) => total + Buffer.byteLength(name) + Buffer.byteLength(value),
-      0
+    return Object.fromEntries(
+      rows.map((row) => [stringValue(row, 'name'), stringValue(row, 'value')])
     );
-    if (bytes > MAX_EFFECTIVE_BYTES) throw new Error('SECRET_ENVIRONMENT_LIMIT_EXCEEDED');
-    return environment;
-  }
-
-  private assertStoredLimit(userId: number, scope: EnvironmentSecretScope, nodeId?: string): void {
-    const row = this.database.raw
-      .prepare(
-        `SELECT COUNT(*) AS count FROM environment_secrets
-         WHERE scope = ? AND
-           ((? = 'PERSONAL' AND owner_user_id = ?) OR (? = 'NODE' AND node_id = ?))`
-      )
-      .get(scope, scope, userId, scope, nodeId ?? null) as SecretRow;
-    if (numberValue(row, 'count') >= MAX_STORED_SECRETS_PER_SCOPE)
-      throw new Error('SECRET_SCOPE_LIMIT_EXCEEDED');
   }
 
   private assertWrite(

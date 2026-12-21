@@ -586,6 +586,7 @@ test('Composer creates and recalls secrets without putting values into messages'
     await route.fulfill({
       json: [
         ...(created ? [option] : []),
+        ...Array.from({ length: 12 }, (_, i) => ({ name: 'EXTRA_' + i })),
         { name: 'TEST_API_KEY', ...(shadowed ? { shadowedTemporaryId: option.temporaryId } : {}) }
       ]
     });
@@ -653,10 +654,35 @@ test('Composer creates and recalls secrets without putting values into messages'
   await expect(item).toHaveAttribute('aria-selected', 'false');
   await item.hover();
   await expect(row).not.toHaveCSS('background-color', transparent);
-  const hoverFill = await row.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await expect(row).toHaveCSS('background-color', selection);
+  await expect(create).toHaveCSS('background-color', transparent);
+  await expect(item).toHaveAttribute('aria-selected', 'true');
+  await create.hover();
+  await expect(create).toHaveCSS('background-color', selection);
+  await expect(row).toHaveCSS('background-color', transparent);
+  // Keyboard navigation must clear the highlight under a stationary pointer.
+  await editor.press('ArrowDown');
+  await expect(row).toHaveCSS('background-color', selection);
+  await expect(create).toHaveCSS('background-color', transparent);
+  await create.hover({ position: { x: 12, y: 12 } });
+  await expect(create).toHaveAttribute('aria-selected', 'true');
+  const picker = page.locator('.secret-picker');
+  const pos = await item.evaluate((el) => {
+    const list = el.closest('.secret-picker')!;
+    list.scrollTop = el.getBoundingClientRect().top - list.getBoundingClientRect().top + 8;
+    const rect = el.getBoundingClientRect();
+    return { x: rect.left + 20, y: rect.bottom - 5, scroll: list.scrollTop };
+  });
+  await page.mouse.move(pos.x, pos.y);
+  await expect(item).toHaveAttribute('aria-selected', 'true');
+  expect(await picker.evaluate((el) => el.scrollTop)).toBe(pos.scroll);
+  await editor.press('ArrowUp');
+  await expect(create).toBeInViewport({ ratio: 1 });
+  await expect(row).toHaveCSS('background-color', transparent);
+  await item.hover();
   await expect(item).toHaveCSS('background-color', transparent);
   await remove.hover();
-  await expect(row).toHaveCSS('background-color', hoverFill);
+  await expect(row).toHaveCSS('background-color', selection);
   await expect(remove).toHaveCSS('background-color', transparent);
   await expect(remove).toHaveCSS('padding', '2px');
   const bounds = await remove.boundingBox();

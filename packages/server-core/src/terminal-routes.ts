@@ -1,4 +1,3 @@
-import { secretEnvironment } from './secret-environment.js';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { isAllowedOrigin } from './auth.js';
 import { protectedAdmin, validCsrf, type SessionLookup } from './session.js';
@@ -63,10 +62,6 @@ export function registerTerminalRoutes(input: {
             base
           )
         : undefined;
-      const environment = secretEnvironment([
-        ...Object.entries(base),
-        ...Object.entries(temporary ?? {})
-      ]);
       return reply.code(201).send(
         await requestUserNode(nodeControl, admin, body.nodeId, 'terminal.open', {
           ...(typeof body.profileId === 'string' ? { profileId: body.profileId } : {}),
@@ -74,7 +69,8 @@ export function registerTerminalRoutes(input: {
           ...(typeof body.rows === 'number' ? { rows: body.rows } : {}),
           ...(typeof body.cols === 'number' ? { cols: body.cols } : {}),
           secretEnvironment: {
-            ...environment,
+            ...temporary,
+            ...base,
             MAR_USERNAME: admin.username,
             ...(await input.userCredentials?.environment(
               admin,

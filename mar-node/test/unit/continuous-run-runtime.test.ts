@@ -1,3 +1,4 @@
+import { parseSecretEnvironment } from '../../src/mcp/secret-environment.js';
 import { withNonImageAttachmentPrompt } from '../../src/session/attachments.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -53,6 +54,56 @@ function fixture(runner: RunnerName = 'codex') {
 }
 
 describe('Node Runtime history boundaries', () => {
+  it.each(['count', 'bytes'])(
+    'passes large workspace environments through dispatch with host bindings (%s)',
+    async (boundary) => {
+      const chunk = 'x'.repeat(16383);
+      const regular =
+        boundary === 'count'
+          ? Object.fromEntries(Array.from({ length: 128 }, (_, i) => ['KEY_' + i, 'x']))
+          : { A: chunk, B: chunk, C: chunk, E: chunk };
+      const { runtime, session } = fixture();
+      const control = vi.fn();
+      const emitRun = vi.fn();
+      const coordinator = new ContinuousRunCoordinator({
+        runtime,
+        control,
+        emitRun,
+        temporaryEnvironment: async () => ({ D: chunk }),
+        executionTerminating: () => undefined,
+        keepRunActive: () => false,
+        emitQueue: vi.fn(),
+        emitConversation: vi.fn(),
+        clearImages: vi.fn(),
+        cleanupAttachments: vi.fn(),
+        migrateAssets: vi.fn(),
+        stopped: () => false,
+        markInterrupted: vi.fn(),
+        mcps: () => []
+      });
+      const run = runtime.createMessageRun({
+        sessionId: session.id,
+        initiatedByUserId: 7,
+        clientMessageId: 'message',
+        content: 'work'
+      }).run;
+      coordinator.prepare(run.id, {
+        ...prepared(run.id, session.id),
+        secretEnvironment: { ...regular, MAR_USERNAME: 'alice' }
+      });
+      try {
+        await coordinator.dispatch(session.id);
+        const start = control.mock.calls.find(([action]) => action === 'run.start')?.[1];
+        expect(start).toBeDefined();
+        const environment = parseSecretEnvironment(start.secretEnvironment);
+        expect(environment.MAR_USERNAME).toBe('alice');
+        expect(environment.MAR_CTL_RUN_ID).toBe(run.id);
+        expect(environment.D === chunk).toBe(true);
+      } finally {
+        coordinator.clear();
+      }
+    }
+  );
   it('exchanges the Node-held credential for the admitted Execution before process start', async () => {
     const { runtime, session } = fixture();
     const parentToken = `marctl_user_${'a'.repeat(43)}`;

@@ -10,14 +10,18 @@ import { NodeDatabase } from '../../src/database.js';
 import { capabilities, eventually } from './support/codex-connector.js';
 
 describe('Node secret environment', () => {
-  it('accepts only bounded string environment-variable maps', () => {
+  it('checks process environment syntax without imposing a second storage quota', () => {
     expect(parseSecretEnvironment({ API_KEY: 'secret' })).toEqual({ API_KEY: 'secret' });
     expect(() => parseSecretEnvironment({ 'BAD-NAME': 'secret' })).toThrow(
       'SECRET_ENVIRONMENT_INVALID'
     );
-    expect(() => parseSecretEnvironment({ API_KEY: 'x'.repeat(16 * 1024 + 1) })).toThrow(
-      'SECRET_ENVIRONMENT_LIMIT_EXCEEDED'
+    expect(() => parseSecretEnvironment({ API_KEY: 'bad\0value' })).toThrow(
+      'SECRET_ENVIRONMENT_INVALID'
     );
+    expect(() => parseSecretEnvironment({ API_KEY: 1 })).toThrow('SECRET_ENVIRONMENT_INVALID');
+    expect(
+      parseSecretEnvironment({ HOST_VALUE: 'x'.repeat(16 * 1024 + 1) }).HOST_VALUE
+    ).toHaveLength(16 * 1024 + 1);
   });
 
   it('merges the secret environment when creating a terminal without exposing values in the terminal summary', async () => {

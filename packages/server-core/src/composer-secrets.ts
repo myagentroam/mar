@@ -1,11 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
 import {
   lockMysqlUsers,
   lockMysqlWorkspace,
   withMysqlTransaction
 } from './mysql-reference-store.js';
-import { secretEnvironment, assertNameAndValue } from './secret-environment.js';
+import { assertNameAndValue } from './secret-environment.js';
 
 const LIFETIME_MS = 24 * 60 * 60 * 1000;
 export type SecretTarget =
@@ -29,13 +29,8 @@ export class ComposerSecrets {
   async cleanup() {
     await this.pool.execute('DELETE FROM temporary_secrets WHERE expires_at<=?', [this.now()]);
   }
-  private async rows(
-    userId: number,
-    target: SecretTarget,
-    values: boolean,
-    db: Pool | PoolConnection = this.pool
-  ) {
-    const [rows] = await db.execute<RowDataPacket[]>(
+  private async rows(userId: number, target: SecretTarget, values: boolean) {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT id,name,expires_at${values ? ',secret_value' : ''} FROM temporary_secrets WHERE ${predicate} AND expires_at>? ORDER BY expires_at DESC,id`,
       [userId, ...scope(target), this.now()]
     );
@@ -77,19 +72,11 @@ export class ComposerSecrets {
         userId,
         this.now()
       ]);
-      const rows = await this.rows(userId, target, true, connection);
-      if (Object.hasOwn(base, name) || rows.some((row) => row.name === name))
-        throw new Error('SECRET_ALREADY_EXISTS');
-      const [count] = await connection.execute<RowDataPacket[]>(
-        'SELECT COUNT(*) AS total FROM temporary_secrets WHERE user_id=?',
-        [userId]
+      const [existing] = await connection.execute<RowDataPacket[]>(
+        `SELECT id FROM temporary_secrets WHERE ${predicate} AND name=?`,
+        [userId, ...scope(target), name]
       );
-      if (Number(count[0]!.total) >= 128) throw new Error('SECRET_SCOPE_LIMIT_EXCEEDED');
-      secretEnvironment([
-        ...rows.map((row) => [String(row.name), String(row.secret_value)] as const),
-        ...Object.entries(base),
-        [name, input.value]
-      ]);
+      if (Object.hasOwn(base, name) || existing.length) throw new Error('SECRET_ALREADY_EXISTS');
       const temporaryId = randomUUID(),
         expiresAt = this.now() + LIFETIME_MS;
       await connection.execute(
