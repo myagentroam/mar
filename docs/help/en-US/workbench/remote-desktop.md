@@ -1,6 +1,6 @@
 ---
 title: View a Node Remote Desktop
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-21
 ---
 
 # View a Node Remote Desktop
@@ -32,7 +32,7 @@ On a mobile device, open **Text keyboard** in control mode, compose text locally
 
 5. Losing window focus returns this tab to view-only mode while keeping the picture connected. Hiding the tab ends its active picture in either mode. Reconnect explicitly after returning. Closing or disconnecting this tab cleans up only its own connection; it does not revoke credentials or affect desktop connections to other Nodes or Agent work. Losing Node access ends the affected desktop connections when authorization is rechecked.
 
-The bar below the picture shows the connection path (Direct or Server relay), Server RTT, frame rate, and receive/send rates. Unmeasured values show “-”; FPS can be 0 on a static desktop.
+The bar below the picture shows the connection path (Direct or Server relay), round-trip latency, frame rate, and receive/send rates. Even with a direct connection, latency measures the heartbeat round trip between your browser and the server, not the time it takes to display a frame. Unmeasured values show “-”; FPS can be 0 on a static desktop.
 
 Browsers may reserve some system shortcuts. If a shortcut cannot reach the page, use the target application's controls instead. Available input methods on mobile also depend on the browser and device.
 

@@ -58,6 +58,11 @@ export function createStandaloneRemoteDesktopService() {
     },
     async select(input: { mode: string }) {
       modes.push(input.mode);
+      if (settings.has('holdSelection')) {
+        await new Promise<void>((resolve) => {
+          window.addEventListener('resume-selection', () => resolve(), { once: true });
+        });
+      }
       const selectedChannel = settings.has('realRfb')
         ? (inputPeer = createDesktopInputPeer()).channel
         : (activeChannel = channel());

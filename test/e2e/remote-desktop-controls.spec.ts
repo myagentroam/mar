@@ -129,9 +129,15 @@ for (const viewport of [
       .toEqual(['CONTROL']);
     const prompt = page.getByTestId('desktop-control-prompt');
     await expect(prompt).toBeHidden();
-    await expect(
-      page.locator('.remote-desktop-overlay [data-mar-icon="loading-action"]')
-    ).toBeVisible();
+    const line = page.locator('.remote-desktop-status-line');
+    const spinner = line.locator('[data-mar-icon="loading-action"]');
+    await expect(spinner).toBeVisible();
+    await expect(page.getByTestId('desktop-statistics')).toBeHidden();
+    const loading = (await line.boundingBox())!;
+    const foreground = await line.evaluate((element) => getComputedStyle(element).color);
+    const icon = (await spinner.boundingBox())!;
+    const text = (await line.locator('span').last().boundingBox())!;
+    expect(icon.y + icon.height / 2).toBeCloseTo(text.y + text.height / 2, 0);
     await page.evaluate(() => window.desktopControls.paint());
     await expect(prompt).toBeVisible();
     const mode = page.locator('.remote-desktop-title').getByRole('status');
@@ -140,7 +146,7 @@ for (const viewport of [
     await expect(page.getByTestId('desktop-node-name')).toHaveText('Fixture Node');
     const buttonStyle = (element: HTMLElement) => {
       const style = getComputedStyle(element);
-      return [style.height, style.fontSize, style.color, style.backgroundColor, style.borderColor];
+      return [style.height, style.fontSize, style.borderColor];
     };
     await expect(async () => {
       expect(await prompt.evaluate(buttonStyle)).toEqual(
@@ -149,6 +155,19 @@ for (const viewport of [
     }).toPass({ timeout: 5000 });
     const stage = await page.locator('.remote-desktop-stage').boundingBox();
     const button = await prompt.boundingBox();
+    expect(loading.x + loading.width / 2).toBeCloseTo(button!.x + button!.width / 2, 0);
+    expect(loading.y + loading.height / 2).toBeCloseTo(button!.y + button!.height / 2, 0);
+    expect(loading.height).toBeCloseTo(button!.height, 0);
+    const alpha = await prompt.evaluate((element) => {
+      const context = document.createElement('canvas').getContext('2d')!;
+      context.fillStyle = getComputedStyle(element).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      return context.getImageData(0, 0, 1, 1).data[3]!;
+    });
+    expect(alpha).toBeGreaterThan(0);
+    expect(alpha).toBeLessThan(255);
+    await expect(prompt).toHaveCSS('opacity', '1');
+    await expect(prompt).toHaveCSS('color', foreground);
     expect(Math.abs(button!.x + button!.width / 2 - stage!.x - stage!.width / 2)).toBeLessThan(1);
     expect(Math.abs(button!.y + button!.height / 2 - stage!.y - stage!.height / 2)).toBeLessThan(1);
     expect(
@@ -159,6 +178,9 @@ for (const viewport of [
     const statistics = page.getByTestId('desktop-statistics');
     await expect(statistics).not.toHaveAttribute('title');
     await expect(statistics).toContainText(/Server (中继|relay)/u);
+    await expect(statistics).toContainText(
+      viewport.width === 390 ? '往返延迟:' : 'Round-trip latency:'
+    );
     await expect(statistics).toContainText('FPS');
     await expect(statistics).toContainText(' -');
     await expect(statistics).not.toContainText('—');
@@ -182,6 +204,7 @@ for (const viewport of [
     await expect(screens).toBeHidden();
     await page.clock.runFor(1000);
     await expect(statistics).toContainText('24 ms');
+    expect((await prompt.boundingBox())!.y).toBeCloseTo(button!.y, 0);
     if (viewport.width === 1280) {
       await statistics.hover();
       await page.clock.runFor(600);
@@ -202,13 +225,32 @@ for (const viewport of [
   });
 }
 
+test('the stage stays centered when a direct connection replaces the pending path', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 500, height: 640 });
+  await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'zh-CN'));
+  await page.goto(`${server.url}remote-desktop-controls.html?holdSelection`);
+  await expect.poll(() => page.evaluate(() => window.desktopControls?.modes.length)).toBe(1);
+  const line = page.locator('.remote-desktop-status-line');
+  const pending = (await line.boundingBox())!;
+  await page.evaluate(() => window.dispatchEvent(new Event('resume-selection')));
+  await expect(page.getByTestId('desktop-statistics')).toContainText('直连');
+  await page.evaluate(() => window.desktopControls.paint());
+  const button = (await page.getByTestId('desktop-control-prompt').boundingBox())!;
+  expect(button.y + button.height / 2).toBeCloseTo(pending.y + pending.height / 2, 0);
+});
+
 test('a viewing-only Node never offers a control prompt', async ({ page }) => {
   await page.goto(`${server.url}remote-desktop-controls.html?viewOnly`);
   await expect.poll(() => page.evaluate(() => window.desktopControls?.modes)).toEqual(['VIEW']);
   await page.evaluate(() => window.desktopControls.paint());
   await expect(page.getByTestId('desktop-control-prompt')).toBeHidden();
   await expect(page.getByTestId('desktop-control')).toBeDisabled();
-  await expect(page.getByTestId('desktop-statistics')).toContainText(/直连|Direct/u);
+  const statistics = page.getByTestId('desktop-statistics');
+  await expect(statistics).toContainText(/直连|Direct/u);
+  await expect(statistics).toContainText(/往返延迟|Round-trip latency/u);
+  await expect(statistics).not.toContainText('Server');
 });
 
 test('real noVNC leaves the local mouse free in VIEW and accepts input only after Control desktop', async ({

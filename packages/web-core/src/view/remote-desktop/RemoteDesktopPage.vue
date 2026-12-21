@@ -477,7 +477,7 @@ onBeforeUnmount(() => {
         }}</MarButton>
       </div>
       <div v-if="state !== 'ready'" class="remote-desktop-overlay" role="status">
-        <p class="remote-desktop-status-line">
+        <p class="remote-desktop-status-line" :class="{ 'is-connecting': state === 'connecting' }">
           <MarIcon v-if="state === 'connecting'" name="loading-action" />
           <span :class="{ 'remote-desktop-error-text': state === 'error' }">{{
             state === 'connecting'
@@ -496,7 +496,8 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <footer
-      v-if="state === 'ready' && metrics"
+      v-if="state === 'connecting' || (state === 'ready' && metrics)"
+      :class="{ 'is-pending': state === 'connecting' }"
       v-tooltip="translate('remoteDesktop.statisticsHint')"
       class="remote-desktop-statistics"
       :aria-label="translate('remoteDesktop.statistics')"
@@ -504,29 +505,31 @@ onBeforeUnmount(() => {
     >
       <span
         >{{ translate('remoteDesktop.connection') }}:
-        <strong>{{
-          translate(metrics.path === 'direct' ? 'remoteDesktop.direct' : 'remoteDesktop.relay')
+        <strong class="remote-desktop-path">{{
+          translate(metrics?.path === 'direct' ? 'remoteDesktop.direct' : 'remoteDesktop.relay')
         }}</strong>
       </span>
       <span
         >{{ translate('remoteDesktop.latency') }}:
-        <strong>{{
-          metrics.controlRoundTripMs === undefined
+        <strong class="remote-desktop-latency">{{
+          metrics?.controlRoundTripMs === undefined
             ? '-'
             : `${Math.round(metrics.controlRoundTripMs)} ms`
         }}</strong>
       </span>
       <span
         >{{ translate('remoteDesktop.frameRate') }}:
-        <strong>{{ metrics.framesPerSecond?.toFixed(1) ?? '-' }} FPS</strong>
+        <strong class="remote-desktop-fps"
+          >{{ metrics?.framesPerSecond?.toFixed(1) ?? '-' }} FPS</strong
+        >
       </span>
       <span
         >{{ translate('remoteDesktop.receiving') }}:
-        <strong>{{ dataRate(metrics.receivedBytesPerSecond) }}</strong>
+        <strong class="remote-desktop-rate">{{ dataRate(metrics?.receivedBytesPerSecond) }}</strong>
       </span>
       <span
         >{{ translate('remoteDesktop.sending') }}:
-        <strong>{{ dataRate(metrics.sentBytesPerSecond) }}</strong>
+        <strong class="remote-desktop-rate">{{ dataRate(metrics?.sentBytesPerSecond) }}</strong>
       </span>
     </footer>
     <p v-if="pasteError" class="remote-desktop-message" role="alert">
@@ -566,12 +569,27 @@ onBeforeUnmount(() => {
   font-size: var(--mar-font-size-meta);
   font-variant-numeric: tabular-nums;
 }
+/* Reserve the wrapped footer before the first frame so the stage center stays put. */
+.remote-desktop-statistics.is-pending {
+  visibility: hidden;
+}
 .remote-desktop-statistics span {
   white-space: nowrap;
 }
 .remote-desktop-statistics strong {
   color: var(--mar-text-primary);
   font-weight: 500;
+  display: inline-block;
+}
+.remote-desktop-latency {
+  min-width: 6ch;
+}
+.remote-desktop-fps {
+  min-width: 8ch;
+}
+.remote-desktop-path,
+.remote-desktop-rate {
+  min-width: 10ch;
 }
 .remote-desktop-title {
   display: flex;
@@ -682,6 +700,19 @@ onBeforeUnmount(() => {
   background: var(--mar-overlay-surface);
   color: var(--mar-text-primary);
 }
+.remote-desktop-status-line.is-connecting {
+  box-sizing: border-box;
+  min-height: var(--mar-compact-control-size);
+  padding: 0.125rem 0.625rem;
+  gap: 0.375rem;
+  font-size: var(--mar-font-size-control);
+  font-weight: 500;
+  line-height: 1.35;
+}
+.remote-desktop-status-line.is-connecting .mar-icon {
+  flex: none;
+  display: block;
+}
 .remote-desktop-error-text {
   min-width: 0;
   max-width: 100%;
@@ -699,6 +730,15 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 .remote-desktop-control-prompt :deep(.mar-ui-button) {
+  --mar-ui-button-bg: color-mix(in srgb, var(--mar-bg-panel) 70%, transparent);
+  --mar-ui-button-fg: var(--mar-text-primary);
+  --mar-ui-button-hover-bg: var(--mar-overlay-surface);
+  --mar-ui-button-active-bg: color-mix(
+    in srgb,
+    var(--mar-overlay-surface) 88%,
+    var(--mar-text-primary)
+  );
+  box-shadow: 0 2px 6px var(--mar-shadow-soft);
   pointer-events: auto;
 }
 .remote-desktop-overlay {
