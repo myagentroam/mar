@@ -473,6 +473,64 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
     await expect(tabs.getByRole('tab')).toHaveCount(2);
   });
 
+  test('React preview controls preserve vertical tabs and equivalent native control states', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    await update(
+      `export default function App(){return <>
+      <div role="tablist" aria-orientation="vertical">
+        <button role="tab" aria-selected="true">First</button>
+        <button role="tab" aria-selected="false">Second</button>
+      </div>
+      <input type="checkbox" switch="" aria-label="Native"/>
+      <input type="checkbox" role="switch" aria-label="ARIA"/>
+      <button type="submit">Submit</button><input type="submit" value="Send"/>
+      <input aria-label="Amount" aria-invalid="true"/>
+    </>}`,
+      true
+    );
+    const first = view.getByRole('tab', { name: 'First' });
+    const second = view.getByRole('tab', { name: 'Second' });
+    await expect(first).toBeVisible();
+    const bottom = await first.evaluate((el) => el.getBoundingClientRect().bottom);
+    expect(await second.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
+      bottom
+    );
+    await first.hover();
+    const background = await second.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await second.hover();
+    await expect(second).not.toHaveCSS('background-color', background);
+    const native = view.getByLabel('Native');
+    const aria = view.getByLabel('ARIA');
+    await expect(native).toHaveCSS(
+      'width',
+      await aria.evaluate((el) => getComputedStyle(el).width)
+    );
+    await native.press('Space');
+    await expect(native).toBeChecked();
+    const submit = view.getByRole('button', { name: 'Submit' });
+    const send = view.getByRole('button', { name: 'Send' });
+    const right = await submit.evaluate((el) => el.getBoundingClientRect().right);
+    expect(await send.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(right);
+    for (const property of ['border-radius', 'background-color', 'color']) {
+      await expect(send).toHaveCSS(
+        property,
+        await submit.evaluate((el, prop) => getComputedStyle(el).getPropertyValue(prop), property)
+      );
+    }
+    await expect(view.getByLabel('Amount')).toHaveCSS('border-width', '1px');
+    await page.setViewportSize({ width: 320, height: 720 });
+    await send.evaluate((el: HTMLInputElement) => {
+      el.value = 'Submit the revised document and send a copy to everyone on the review team';
+    });
+    expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(
+      await view.locator('input[type="submit"]').evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).toBeLessThanOrEqual(1);
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(aria).not.toHaveCSS('appearance', 'none');
+  });
   test('React preview controls keep wide numbers reachable at narrow widths and forced colors', async ({
     page
   }, info) => {
@@ -1501,7 +1559,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
         window.updateLiveInteractiveFixture(
           [
             '~~~ui/tsx',
-            'export default function App(){return <form><fieldset><legend>Delivery preferences</legend><label>Recipient<input required /></label><label>Method<select><option>Standard</option><option>Express</option></select></label><label>Notes<textarea defaultValue="Call before delivery"/></label><label><input type="checkbox"/> Email updates</label></fieldset><details><summary>Progress</summary><progress max={10} value={3}/><meter min={0} max={5} value={3}/></details><button type="button" onClick={e=>e.currentTarget.nextSibling.showModal()}>Review</button><dialog><button formMethod="dialog">Close</button></dialog><button disabled>Submit</button></form>}',
+            'export default function App(){return <form><fieldset><legend>Delivery preferences</legend><label>Recipient<input required /></label><label>Method<select><option>Standard</option><option>Express</option></select></label><label>Notes<textarea defaultValue="Call before delivery"/></label><label><input type="checkbox"/> Email updates</label><label><input type="checkbox" role="switch"/> Reminder</label><label>Level<input type="range" defaultValue={40}/></label></fieldset><details><summary>Progress</summary><progress max={10} value={3}/><meter min={0} max={5} value={3}/></details><button type="button" onClick={e=>e.currentTarget.nextSibling.showModal()}>Review</button><dialog><button formMethod="dialog">Close</button></dialog><button disabled>Submit</button></form>}',
             '~~~'
           ].join('\n'),
           false
@@ -1517,6 +1575,15 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
       );
       await field.press('Tab');
       await expect(root.getByRole('combobox')).toBeFocused();
+      const reminder = root.getByRole('switch', { name: 'Reminder' });
+      await reminder.press('Space');
+      await expect(reminder).toBeChecked();
+      await page.keyboard.press('Tab');
+      const level = root.getByRole('slider', { name: 'Level' });
+      await expect(level).toBeFocused();
+      await expect(level).toHaveCSS('outline-style', 'solid');
+      await level.press('ArrowRight');
+      await expect(level).toHaveValue('41');
       await root.getByText('Progress').click();
       await expect(root.locator('progress')).toBeVisible();
       await root.getByText('Review').click();

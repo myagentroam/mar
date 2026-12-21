@@ -876,7 +876,7 @@ test('React chart defaults follow the theme without overriding authored styles',
     await expect(authored).toHaveCSS('fill', 'rgb(160, 96, 71)');
     expect(await authored.getAttribute('d')).not.toMatch(/A\s*4[,\s]+4/);
     await expect(reset).toHaveCSS('background-color', primary);
-    await expect(reset).toHaveCSS('border-top-left-radius', width < 768 ? '8px' : '6px');
+    await expect(reset).toHaveCSS('border-top-left-radius', '999px');
     await expect(view.getByText('Estimate', { exact: true })).toHaveCSS(
       'border-top-left-radius',
       '4px'

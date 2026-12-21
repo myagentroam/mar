@@ -1,6 +1,6 @@
 @layer preview {
   :where(#preview) {
-    color: var(--mar-text-primary, CanvasText);
+    color: var(--fg);
     font:
       var(--mar-font-size-body, 0.875rem) / 1.55 var(--mar-font-sans, system-ui),
       sans-serif;
@@ -11,7 +11,28 @@
     --surface-2: var(--mar-bg-subtle, Canvas);
     --surface-3: var(--mar-fill-row-hover, Canvas);
     --border: var(--mar-border-default, GrayText);
-    --accent: var(--mar-control-primary-bg, AccentColor);
+    --accent: var(--fg);
+    /* Keep host lightness and contrast without tinting controls with the
+       workspace palette. Charts retain their independent series colors. */
+    @supports (color: oklch(from currentColor l 0 h)) {
+      --accent: oklch(from var(--mar-text-primary, CanvasText) l 0 h);
+    }
+    --control-face: var(--accent);
+    --control-ink: var(--surface);
+    --control-fill: var(--accent);
+    --control-shadow: 0 0 transparent;
+    @supports (color: light-dark(white, black)) {
+      --control-face: light-dark(var(--surface), var(--accent));
+      --control-ink: light-dark(var(--accent), var(--surface));
+      --control-fill: light-dark(
+        color-mix(in srgb, var(--accent) 64%, var(--surface)),
+        var(--accent)
+      );
+      --control-shadow:
+        0 0 0 1px light-dark(var(--control-line), transparent),
+        0 2px 5px light-dark(var(--mar-shadow-medium, #0002), transparent);
+    }
+    --control-line: color-mix(in srgb, var(--accent) 14%, transparent);
     --success: var(--mar-color-success-text, var(--fg));
     --success-bg: var(--mar-color-success-bg, var(--surface-2));
     --success-border: var(--success);
@@ -54,7 +75,7 @@
   }
 
   :where(small, label, legend) {
-    color: var(--mar-text-secondary, CanvasText);
+    color: var(--muted);
   }
 
   /* Keep unstyled label/control pairs together when an inline form wraps. */
@@ -70,6 +91,7 @@
   :where(label:not([hidden]):has(> input:is([type='checkbox'], [type='radio'], [type='range']))) {
     display: inline-flex;
     align-items: center;
+    gap: 0.45rem;
     vertical-align: middle;
   }
 
@@ -78,14 +100,14 @@
     max-inline-size: calc(100% - 0.4rem);
   }
 
-  :where(button + button, progress + meter, label + output, small + button) {
+  :where(label + output) {
     margin-inline-start: 0.4rem;
   }
 
   :where(fieldset) {
     min-inline-size: 0;
     padding: 0.65rem 0.85rem;
-    border: 1px solid var(--mar-border-default, GrayText);
+    border: 1px solid var(--control-line);
     border-radius: var(--mar-radius-surface, 0.75rem);
   }
 
@@ -96,18 +118,33 @@
   }
 
   :where(input:not([type='range'], [type='checkbox'], [type='radio']), select, textarea, button) {
-    min-block-size: 2rem;
-    padding: 0.25rem 0.55rem;
+    min-block-size: 2.25rem;
+    padding: 0.35rem 0.75rem;
     color: inherit;
-    background: var(--mar-bg-panel, Canvas);
-    border: 1px solid var(--mar-border-default, GrayText);
-    border-radius: var(--mar-radius-control, 0.375rem);
+    background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+    border: 1px solid transparent;
+    border-radius: var(--mar-radius-surface, 0.75rem);
+  }
+
+  :where(input[type='file'])::file-selector-button {
+    font: inherit;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--control-line);
+    border-radius: 999px;
+    padding: 0.1em 0.75em;
+    margin-inline-end: 0.6em;
+    cursor: inherit;
+  }
+
+  :where(button > svg) {
+    vertical-align: middle;
   }
 
   :where(input:not([type='range'], [type='checkbox'], [type='radio']), select, textarea) {
     color: var(--fg);
     font-weight: 400;
-    border-color: var(--mar-input-border, var(--border));
+    border-color: var(--control-line);
   }
 
   :where(input[type='number']) {
@@ -117,37 +154,210 @@
 
   @media (hover: hover) {
     :where(input, select, textarea):where(:enabled:hover) {
-      border-color: var(--mar-input-border-hover, var(--border));
+      border-color: color-mix(in srgb, var(--accent) 36%, transparent);
     }
   }
 
   :where(input, select, textarea):where(:focus) {
-    border-color: var(--mar-input-border-focus, var(--accent));
+    border-color: var(--fg);
+  }
+
+  :where(button, input:is([type='button'], [type='submit'], [type='reset'])) {
+    border-color: transparent;
+    padding-inline: 1.1em;
+    white-space: normal;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    font-weight: 500;
+  }
+
+  :where(:is(button, input)[type='submit']) {
+    color: var(--control-ink);
+    background: var(--control-face);
+    box-shadow: var(--control-shadow);
+    font-weight: 600;
   }
 
   :where(input, textarea)::placeholder {
     color: var(--mar-text-muted, var(--muted));
   }
 
+  :where(input[type='checkbox'], input[type='radio']) {
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    margin: 0;
+    vertical-align: middle;
+  }
+
   :where(input[type='range']) {
-    margin-inline: 0;
+    margin: 0;
+    block-size: 2rem;
+  }
+
+  @media (forced-colors: none) {
+    :where(input[type='checkbox']:not([role='switch'], [switch]), input[type='radio']) {
+      appearance: none;
+      flex: none;
+      border: 1.5px solid var(--muted);
+      border-radius: 36%;
+    }
+
+    :where(input[type='radio']) {
+      border-radius: 50%;
+    }
+
+    :where(
+      input[type='radio']:checked,
+      input[type='checkbox']:not([role='switch'], [switch]):is(:checked, :indeterminate)
+    ) {
+      background: var(--control-face);
+      border-color: var(--control-fill);
+    }
+
+    :where(
+      input[type='radio']:checked,
+      input[type='checkbox']:not([role='switch'], [switch]):is(:checked, :indeterminate)
+    )::before {
+      content: '';
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: var(--control-ink);
+      clip-path: polygon(10% 51%, 20% 41%, 41% 61%, 79% 19%, 90% 29%, 41% 82%);
+    }
+
+    :where(input[type='checkbox']:indeterminate)::before {
+      clip-path: inset(43% 14% round 2px);
+    }
+
+    :where(input[type='radio']:checked)::before {
+      clip-path: circle(26%);
+    }
+
+    :where(progress[value], meter) {
+      appearance: none;
+      height: 0.375rem;
+      border: 0;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--accent) 18%, transparent);
+      overflow: hidden;
+    }
+
+    :where(meter)::-webkit-meter-bar {
+      border: 0;
+      background: transparent;
+      height: 100%;
+    }
+
+    :where(meter)::-webkit-meter-optimum-value {
+      background: var(--control-fill);
+      border-radius: 999px;
+    }
+
+    :where(progress[value])::-webkit-progress-bar {
+      background: transparent;
+    }
+
+    :where(progress[value])::-webkit-progress-value {
+      border-radius: inherit;
+      background: var(--control-fill);
+    }
+
+    :where(progress[value])::-moz-progress-bar {
+      border-radius: inherit;
+      background: var(--control-fill);
+    }
+
+    :where(input[type='checkbox']:is([role='switch'], [switch])) {
+      appearance: none;
+      inline-size: 2.375rem;
+      block-size: 1.375rem;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--accent) 48%, var(--surface));
+      background: light-dark(
+        color-mix(in srgb, var(--accent) 21%, var(--surface)),
+        color-mix(in srgb, var(--accent) 48%, var(--surface))
+      );
+      padding: 2px;
+      flex: none;
+    }
+
+    :where(input[type='checkbox']:is([role='switch'], [switch]))::before {
+      content: '';
+      display: block;
+      block-size: 100%;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: var(--surface);
+      box-shadow: 0 1px 3px #0003;
+    }
+
+    :where(input[type='checkbox']:is([role='switch'], [switch]):checked) {
+      background: var(--control-fill);
+    }
+
+    :where(input[type='checkbox']:is([role='switch'], [switch]):checked)::before {
+      margin-inline-start: auto;
+    }
+
+    /* A single diameter keeps the thumb flush with both ends of the rail.
+       The native input retains its larger pointer target and value handling. */
+    :where(input[type='range']) {
+      --rail-size: 1rem;
+      --thumb-edge: light-dark(var(--control-fill), transparent);
+      --rail: color-mix(in srgb, var(--accent) 16%, var(--surface));
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+    }
+
+    :where(input[type='range'])::-webkit-slider-runnable-track {
+      height: var(--rail-size);
+      border-radius: 999px;
+      background: var(--rail);
+    }
+
+    :where(input[type='range'])::-webkit-slider-thumb {
+      appearance: none;
+      width: var(--rail-size);
+      height: var(--rail-size);
+      border-radius: 50%;
+      background: var(--control-face);
+      box-shadow:
+        inset 0 0 0 1px var(--thumb-edge, transparent),
+        var(--control-shadow);
+    }
+
+    :where(input[type='range'])::-moz-range-track {
+      height: var(--rail-size);
+      border-radius: 999px;
+      background: var(--rail);
+    }
+
+    :where(input[type='range'])::-moz-range-thumb {
+      width: var(--rail-size);
+      height: var(--rail-size);
+      border: 0;
+      border-radius: 50%;
+      background: var(--control-face);
+      box-shadow:
+        inset 0 0 0 1px var(--thumb-edge, transparent),
+        var(--control-shadow);
+    }
   }
 
   :where(
     button,
+    input:is([type='button'], [type='submit'], [type='reset']),
     select,
     summary,
     input[type='range'],
+    input[type='file'],
     input[type='checkbox'],
     input[type='radio']
   ) {
     cursor: pointer;
-  }
-
-  @media (hover: hover) {
-    :where(button:hover:not(:disabled)) {
-      background: var(--mar-fill-row-hover, Canvas);
-    }
   }
 
   :where(:disabled) {
@@ -156,13 +366,29 @@
   }
 
   :where(:focus-visible) {
-    outline: 2px solid var(--mar-control-focus, Highlight);
+    outline: 2px solid var(--fg);
     outline-offset: 2px;
   }
 
   :where(progress, meter, input[type='range']) {
     max-inline-size: 100%;
     vertical-align: middle;
+  }
+
+  :where(hr) {
+    border: 0;
+    border-block-start: 1px solid var(--control-line);
+    margin-block: 0.85rem;
+  }
+
+  :where(
+    :is(button, input[type='button'], input[type='submit'], input[type='reset'])
+      + :is(button, input[type='button'], input[type='submit'], input[type='reset']),
+    progress + meter,
+    small + button
+  ) {
+    margin-inline-start: 0.4rem;
+    max-inline-size: calc(100% - 0.4rem);
   }
 
   :where(output) {
@@ -180,7 +406,7 @@
 
   :where(th, td) {
     padding: 0.3rem 0.55rem;
-    border-block-end: 1px solid var(--mar-border-default, GrayText);
+    border-block-end: 1px solid var(--control-line);
     text-align: start;
   }
 
@@ -193,13 +419,50 @@
   :where(dialog) {
     color: var(--fg);
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--mar-radius-surface, 0.75rem);
+    border: 1px solid var(--control-line);
+    border-radius: var(--mar-radius-dialog, 1rem);
+    box-shadow: var(--mar-compact-overlay-shadow);
     max-inline-size: calc(100% - 2rem);
   }
 
+  :where([role='tablist']:not([hidden])) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    max-inline-size: 100%;
+    padding: 3px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+  }
+
+  :where([role='tablist'][aria-orientation='vertical']) {
+    flex-direction: column;
+    border-radius: var(--mar-radius-surface, 0.75rem);
+  }
+
+  :where([role='tablist'] > [role='tab']) {
+    margin: 0;
+    max-inline-size: 100%;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+  }
+
+  @media (hover: hover) {
+    :where(button, input:is([type='button'], [type='submit'], [type='reset'])):where(
+      :enabled:hover
+    ) {
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+    }
+
+    :where(:is(button, input)[type='submit']:enabled:hover) {
+      background: color-mix(in srgb, var(--control-face) 90%, var(--control-ink));
+    }
+  }
+
   :where(button[aria-pressed='true'], [role='tab'][aria-selected='true']) {
-    background: var(--mar-fill-selection, var(--surface-2));
+    background: var(--control-face);
+    color: var(--control-ink);
+    box-shadow: var(--control-shadow);
     font-weight: 600;
   }
 
@@ -210,11 +473,12 @@
 
   :where(input, select, textarea):where(:user-invalid, [aria-invalid='true']) {
     border-color: var(--danger);
-    border-inline-start-width: 0.2rem;
   }
 
-  :where(button:enabled:active) {
-    box-shadow: inset 0 0 0 1px currentColor;
+  :where(button, input:is([type='button'], [type='submit'], [type='reset'])):where(
+    :enabled:active
+  ) {
+    opacity: 0.75;
   }
 
   @media (forced-colors: active) {
