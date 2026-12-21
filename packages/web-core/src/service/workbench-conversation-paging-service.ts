@@ -17,6 +17,7 @@ export function createWorkbenchConversationPagingService(options: {
   readonly capturePrependAnchor: () => () => void;
   readonly pageSize: number;
   readonly recentSegmentWindowSize: number;
+  readonly onPrunedHistory?: (pruned: boolean) => void;
   readonly replaceRecent: (page: ConversationTurnPage) => boolean | void;
   readonly mergeOlderPage: (page: ConversationTurnPage) => void;
   readonly recoverWindow: (page: ConversationTurnPage) => ConversationCursorRecovery;
@@ -29,6 +30,9 @@ export function createWorkbenchConversationPagingService(options: {
   let refreshQueued = false;
   let windowRevision = 0;
   const olderHistoryError = ref('');
+  function acceptPageMetadata(page: ConversationTurnPage, revision: number): void {
+    if (revision === windowRevision && page.pruned === true) options.onPrunedHistory?.(true);
+  }
   function resetWindow(): void {
     windowRevision += 1;
     refreshingRecent = false;
@@ -82,6 +86,7 @@ export function createWorkbenchConversationPagingService(options: {
             'The recovered history window is out of date.'
           );
         if (!current()) return;
+        acceptPageMetadata(recovery, revision);
         [expectedCursor, expectedHead] = boundary();
         if (result.outcome === 'retry') retry = result;
         await nextTick();
@@ -93,6 +98,7 @@ export function createWorkbenchConversationPagingService(options: {
       if (!matchesBoundary()) return;
       const restoreAnchor = options.capturePrependAnchor();
       (retry?.applyPage ?? options.mergeOlderPage)(page);
+      acceptPageMetadata(page, revision);
       await nextTick();
       if (current()) restoreAnchor();
     } catch (error) {
@@ -146,7 +152,8 @@ export function createWorkbenchConversationPagingService(options: {
         olderHistoryError.value = '';
         const page = await requestRecentPage(nodeId, sessionId);
         if (windowRevision !== revision) return;
-        if (!refreshQueued) options.replaceRecent(page);
+        if (!refreshQueued && options.replaceRecent(page) !== false)
+          acceptPageMetadata(page, revision);
       } while (refreshQueued);
     } catch {
       // Keep the expanded window and its cursor intact; retry on a later new Turn or session open.

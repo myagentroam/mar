@@ -47,7 +47,8 @@ function segmentPage(turns: ReturnType<typeof turn>[], nextCursor: string | null
   };
 }
 
-function cursorRecoveryFixture() {
+function cursorRecoveryFixture(prunedAt?: 'recovery' | 'retry') {
+  const onPrunedHistory = vi.fn();
   const workspaceTarget = ref({ nodeId: 'node-1', workspaceId: 'workspace-1' });
   const selectedSessionId = ref('session-1');
   const loadingOlder = ref(false);
@@ -75,13 +76,14 @@ function cursorRecoveryFixture() {
     snapshotSequence: 10
   });
   const recoveryPage = {
+    ...(prunedAt === 'recovery' ? { pruned: true } : {}),
     unit: 'SEGMENT',
     segments: [
       { ...earlier, index: 0, startedAt: 1000 },
       { ...earlier, id: 'recovery-only', index: 1 },
       { ...reply('one'), index: 2 }
     ],
-    nextCursor: 'recovered',
+    nextCursor: prunedAt === 'recovery' ? null : 'recovered',
     snapshotSequence: 10
   };
   const recoveryStarted = Promise.withResolvers<void>();
@@ -93,7 +95,13 @@ function cursorRecoveryFixture() {
       recoveryStarted.resolve();
       return recovery.promise;
     }
-    return segmentPage([turn('retry-earlier'), turn('cached-earlier')], 'more');
+    return {
+      ...segmentPage(
+        [turn('retry-earlier'), turn('cached-earlier')],
+        prunedAt === 'retry' ? null : 'more'
+      ),
+      ...(prunedAt === 'retry' ? { pruned: true } : {})
+    };
   });
   const scrollElement = {
     scrollTop: 45,
@@ -117,6 +125,7 @@ function cursorRecoveryFixture() {
     capturePrependAnchor,
     pageSize: 3,
     recentSegmentWindowSize: 6,
+    onPrunedHistory,
     commitCached: vi.fn(),
     request: async (path) => (await request(path)) as never,
     sessionPathId: (value) => value,
@@ -125,6 +134,7 @@ function cursorRecoveryFixture() {
   });
   return {
     ...composition,
+    onPrunedHistory,
     workspaceTarget,
     selectedSessionId,
     turns,
@@ -592,10 +602,38 @@ describe('Conversation History Pagination', () => {
     }
   );
 
+  it.each([9, 11])(
+    'applies pruning only with an accepted recent snapshot (%i)',
+    async (sequence) => {
+      const fixture = cursorRecoveryFixture('recovery');
+      const pending = fixture.paging.refreshRecentConversationTurns();
+      await fixture.recoveryStarted;
+      fixture.finishRecovery(sequence);
+      await pending;
+      expect(fixture.nextCursor.value).toBe(sequence === 9 ? 'expired' : null);
+      expect(fixture.onPrunedHistory.mock.calls).toEqual(sequence === 9 ? [] : [[true]]);
+    }
+  );
+
+  it.each(['recovery', 'retry'] as const)(
+    'records pruning from an accepted %s page after cursor expiry',
+    async (page) => {
+      const fixture = cursorRecoveryFixture(page);
+      const pending = fixture.paging.loadOlderConversationTurns();
+      await fixture.recoveryStarted;
+      fixture.finishRecovery();
+      await pending;
+      expect(fixture.onPrunedHistory).toHaveBeenCalledExactlyOnceWith(true);
+      expect(fixture.nextCursor.value).toBeNull();
+      await fixture.paging.loadOlderConversationTurns();
+      expect(fixture.request).toHaveBeenCalledTimes(page === 'recovery' ? 2 : 3);
+    }
+  );
+
   it.each(['Workspace', 'Session', 'window'] as const)(
     'rejects a late cursor recovery after a %s change even when the cursor matches again',
     async (changed) => {
-      const fixture = cursorRecoveryFixture();
+      const fixture = cursorRecoveryFixture('recovery');
       const pending = fixture.paging.loadOlderConversationTurns();
       await fixture.recoveryStarted;
       switch (changed) {
@@ -616,6 +654,7 @@ describe('Conversation History Pagination', () => {
       fixture.finishRecovery();
       await pending;
 
+      expect(fixture.onPrunedHistory).not.toHaveBeenCalledWith(true);
       expect(fixture.request).toHaveBeenCalledTimes(2);
       expect(fixture.turns.value.map(({ id }) => id)).toEqual(['new-window']);
       expect(fixture.nextCursor.value).toBe('expired');

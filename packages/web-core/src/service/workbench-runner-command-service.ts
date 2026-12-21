@@ -39,6 +39,7 @@ export function createWorkbenchRunnerCommandService(options: {
     applyToSelected: boolean
   ) => void;
   readonly configure: (session: Session) => void;
+  readonly markHistoryPruned?: () => void;
   readonly resetHistory: (nodeId: string, session: Session) => Promise<void>;
   readonly openRun: (runId: string) => void;
   readonly notifyGoalAlreadyActive: () => void;
@@ -67,12 +68,6 @@ export function createWorkbenchRunnerCommandService(options: {
         })
       }
     );
-    if (
-      commandId === 'prune' &&
-      (result.session === undefined ||
-        !sessionHistoryPruneResultSchema.safeParse(result.prune).success)
-    )
-      throw new Error('SESSION_HISTORY_PRUNE_RESULT_INVALID');
     let selectedIdentity = session.id;
     const stillSelected = () =>
       nodeId !== undefined &&
@@ -82,6 +77,19 @@ export function createWorkbenchRunnerCommandService(options: {
       options.workspaceTarget.value?.nodeId === nodeId &&
       options.workspaceTarget.value.workspaceId === session.workspaceId &&
       options.selectedSessionId.value === selectedIdentity;
+    if (commandId === 'prune') {
+      if (
+        result.session === undefined ||
+        !sessionHistoryPruneResultSchema.safeParse(result.prune).success
+      )
+        throw new Error('SESSION_HISTORY_PRUNE_RESULT_INVALID');
+      // The receipt describes storage maintenance, not a replacement Session or timeline.
+      if (result.prune?.pruned === true) {
+        if (stillSelected()) options.markHistoryPruned?.();
+        else cache?.clearReadingHistory(session.id);
+      }
+      return result;
+    }
     if (result.session !== undefined && nodeId !== undefined) {
       const wasSelected = stillSelected();
       cache?.replaceSession(session.id, result.session);
@@ -92,8 +100,7 @@ export function createWorkbenchRunnerCommandService(options: {
         if (stillSelected()) options.configure(result.session);
       }
     }
-    const refreshHistory = commandId === 'prune' ? result.prune?.pruned === true : destructive;
-    if (refreshHistory && nodeId !== undefined && stillSelected()) {
+    if (destructive && nodeId !== undefined && stillSelected()) {
       const reset = options.resetHistory(nodeId, session);
       const afterReset = options.currentSelectionRevision();
       // The synchronous reset may reopen this Session once. Any additional revision means the
@@ -101,7 +108,7 @@ export function createWorkbenchRunnerCommandService(options: {
       if (afterReset === selectionRevision || afterReset === selectionRevision + 1)
         selectionRevision = afterReset;
       await reset;
-    } else if (refreshHistory) {
+    } else if (destructive) {
       // The source Watch may already be gone. Invalidate its snapshot without reloading another Pane.
       cache?.clearReadingHistory(session.id);
     }

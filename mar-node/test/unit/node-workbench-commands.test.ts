@@ -146,6 +146,42 @@ describe('Node Workbench Manifest and command control', () => {
     }
   });
 
+  it('invalidates the session list once when automation pins a session and not on replay', async () => {
+    const database = new NodeDatabase(':memory:', 'automation-pin-events');
+    const workspace = database.saveWorkspace({
+      path: '/workspace/automation-pin',
+      kind: 'DIRECTORY',
+      gitSummary: null
+    });
+    const connector = new NodeConnector({ reconnect: false, database });
+    const internals = connector as unknown as {
+      runtime: { createAgentSession(input: unknown): NodeAgentSession };
+      sessionLifecycleService: {
+        pinForAutomation(input: { workspaceId: string; sessionId: string }): Promise<void>;
+      };
+      workspaceWorkbenchService: {
+        invalidateTopic(workspaceId: string, topic: 'sessions'): Promise<void>;
+      };
+    };
+    try {
+      const session = internals.runtime.createAgentSession({
+        workspaceId: workspace.id,
+        runner: 'mar-agent',
+        cwd: workspace.path,
+        externalSessionId: 'automation-native'
+      });
+      const invalidate = vi.spyOn(internals.workspaceWorkbenchService, 'invalidateTopic');
+      const input = { workspaceId: workspace.id, sessionId: session.id };
+      await internals.sessionLifecycleService.pinForAutomation(input);
+      expect(invalidate).toHaveBeenCalledExactlyOnceWith(workspace.id, 'sessions');
+      invalidate.mockClear();
+      await internals.sessionLifecycleService.pinForAutomation(input);
+      expect(invalidate).not.toHaveBeenCalled();
+    } finally {
+      await connector.stop();
+    }
+  });
+
   it('publishes metadata changes and invalidates Workspace projections without requiring a prompt update', async () => {
     const database = new NodeDatabase(':memory:', 'session-metadata-events');
     const workspace = database.saveWorkspace({
@@ -2003,6 +2039,9 @@ describe('Node Workbench Manifest and command control', () => {
           reason?: 'below_threshold' | 'no_eligible_boundary';
         }>;
       };
+      workspaceWorkbenchService: {
+        invalidateTopic(workspaceId: string, topic: 'sessions'): Promise<void>;
+      };
       nativeSessionWatchService: { invalidate(sessionId: string): void };
       workspaceSessionService: { invalidateCache(workspaceId: string): void };
       runtime: {
@@ -2060,6 +2099,7 @@ describe('Node Workbench Manifest and command control', () => {
         removedResourceCount: 2
       });
     const invalidateHistory = vi.spyOn(internals.nativeSessionWatchService, 'invalidate');
+    const invalidateTopic = vi.spyOn(internals.workspaceWorkbenchService, 'invalidateTopic');
     const invalidateWorkspace = vi.spyOn(internals.workspaceSessionService, 'invalidateCache');
 
     try {
@@ -2103,10 +2143,9 @@ describe('Node Workbench Manifest and command control', () => {
       expect(pruneNativeHistory).toHaveBeenCalledOnce();
       expect(dropTurns).toHaveBeenCalledExactlyOnceWith(pruneSession.id);
       expect(clearNative).not.toHaveBeenCalled();
-      const invalidationsAfterPrune = {
-        history: invalidateHistory.mock.calls.length,
-        workspace: invalidateWorkspace.mock.calls.length
-      };
+      expect(invalidateHistory).not.toHaveBeenCalled();
+      expect(invalidateWorkspace).not.toHaveBeenCalled();
+      expect(invalidateTopic).not.toHaveBeenCalledWith(workspace.id, 'sessions');
       pruneNativeHistory.mockResolvedValueOnce({
         pruned: false,
         previousBytes: 100,
@@ -2121,9 +2160,10 @@ describe('Node Workbench Manifest and command control', () => {
           input: '/prune'
         })
       ).resolves.toMatchObject({ prune: { pruned: false, reason: 'below_threshold' } });
-      expect(invalidateHistory).not.toHaveBeenCalledWith(pruneNoopSession.id);
-      expect(invalidateHistory).toHaveBeenCalledTimes(invalidationsAfterPrune.history);
-      expect(invalidateWorkspace).toHaveBeenCalledTimes(invalidationsAfterPrune.workspace);
+      expect(invalidateHistory).not.toHaveBeenCalled();
+      expect(invalidateWorkspace).not.toHaveBeenCalled();
+      expect(invalidateTopic).not.toHaveBeenCalledWith(workspace.id, 'sessions');
+      expect(dropTurns).toHaveBeenCalledOnce();
 
       const pending = operation(connector, 'session.command.execute', {
         sessionId: source.id,
@@ -2146,7 +2186,8 @@ describe('Node Workbench Manifest and command control', () => {
       });
       expect(internals.runtime.listConversationTurns({ sessionId: source.id }).turns).toEqual([]);
       expect(invalidateHistory).toHaveBeenCalledWith(source.id);
-      expect(invalidateWorkspace).toHaveBeenCalledWith(workspace.id);
+      expect(invalidateWorkspace).not.toHaveBeenCalled();
+      expect(invalidateTopic).not.toHaveBeenCalledWith(workspace.id, 'sessions');
       expect(() =>
         internals.runtime.createMessageRun({
           sessionId: source.id,

@@ -22,8 +22,6 @@ interface SessionCommandServiceOptions {
   readonly present: (session: NodeAgentSession) => unknown;
   readonly resumeQueueAfterCommandRun: (sessionId: string) => void;
   readonly invalidateHistory: (sessionId: string) => void;
-  readonly invalidateWorkspaceSessions: (workspaceId: string) => void;
-  readonly emitSession: (session: NodeAgentSession) => void;
   readonly goal: (input: {
     readonly session: NodeAgentSession;
     readonly objective: string;
@@ -137,11 +135,8 @@ export class SessionCommandService {
         if (command.id === 'prune') {
           if (session.runner !== 'mar-agent') throw new Error('RUNNER_COMMAND_UNAVAILABLE');
           const prune = await runner.pruneNativeHistory(session, MAR_AGENT_HISTORY_PRUNE_POLICY);
-          if (prune.pruned) {
-            this.options.runtime.invalidateSessionTurns(session.id);
-            this.options.invalidateHistory(session.id);
-            this.options.invalidateWorkspaceSessions(session.workspaceId);
-          }
+          // Pruning drops older storage, not the session summary or the watched live tail.
+          if (prune.pruned) this.options.runtime.invalidateSessionTurns(session.id);
           return { prune, session: this.options.present(session) };
         }
         if (command.id !== 'clear') throw new Error('RUNNER_COMMAND_UNAVAILABLE');
@@ -152,9 +147,8 @@ export class SessionCommandService {
             ? { ...session, lastActivityAt }
             : this.options.runtime.resetAgentSessionHistory(runtimeSession.id, lastActivityAt);
         this.options.projection.remember([cleared]);
+        // As with rollback, the receipt and Session Watch carry the updated summary.
         this.options.invalidateHistory(cleared.id);
-        this.options.invalidateWorkspaceSessions(cleared.workspaceId);
-        this.options.emitSession(cleared);
         return {
           command: command.id,
           session: this.options.present(cleared)

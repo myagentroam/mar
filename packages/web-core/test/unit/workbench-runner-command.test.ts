@@ -11,16 +11,21 @@ import { createRunService } from '../../src/service/run-service.js';
 import { createWorkspaceViewCacheService } from '../../src/service/workspace-view-cache-service.js';
 
 describe('Workbench runner command', () => {
-  it.each([true, false])(
-    'refreshes history after prune only when history changed (%s)',
-    async (pruned) => {
+  it.each([
+    { pruned: true, switched: false },
+    { pruned: false, switched: false },
+    { pruned: true, switched: true },
+    { pruned: false, switched: true }
+  ])(
+    'keeps the current view and scopes pruning to the original session ($pruned, $switched)',
+    async ({ pruned, switched }) => {
       const workspaceTarget = ref({ nodeId: 'node-1', workspaceId: 'workspace-1' });
       const selectedSessionId = ref<string | undefined>('session-1');
       const cache = createWorkspaceViewCacheService((node, workspace) => `${node}:${workspace}`);
       const session: Session = {
         id: 'session-1',
         workspaceId: 'workspace-1',
-        runner: 'codex',
+        runner: 'mar-agent',
         externalSessionId: 'native'
       };
       const readingHistory: ConversationHistoryReadingSnapshot = {
@@ -46,6 +51,9 @@ describe('Workbench runner command', () => {
         5
       );
       const resetHistory = vi.fn();
+      const markHistoryPruned = vi.fn();
+      const acceptSession = vi.fn();
+      const configure = vi.fn();
       const service = createWorkbenchRunnerCommandService({
         workspaceTarget,
         selectedSessionId,
@@ -63,18 +71,24 @@ describe('Workbench runner command', () => {
           }
         })) as never,
         sessionPathId: (id) => id,
-        acceptSession: vi.fn(),
-        configure: vi.fn(),
+        acceptSession,
+        configure,
+        markHistoryPruned,
         resetHistory,
         openRun: vi.fn(),
         notifyGoalAlreadyActive: vi.fn()
       });
 
-      await service.execute(session, 'prune', '/prune');
+      const pending = service.execute(session, 'prune', '/prune', true);
+      if (switched) selectedSessionId.value = 'session-2';
+      await pending;
 
-      expect(resetHistory).toHaveBeenCalledTimes(pruned ? 1 : 0);
+      expect(resetHistory).not.toHaveBeenCalled();
+      expect(acceptSession).not.toHaveBeenCalled();
+      expect(configure).not.toHaveBeenCalled();
+      expect(markHistoryPruned).toHaveBeenCalledTimes(pruned && !switched ? 1 : 0);
       expect(cache.detail('node-1', session.workspaceId, session.id)?.readingHistory).toBe(
-        readingHistory
+        switched && pruned ? undefined : readingHistory
       );
     }
   );

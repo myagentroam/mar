@@ -1349,7 +1349,7 @@ test('Confirmed MAR Agent /clear empties the session and recreates observation',
   await verifyHistoryCommand(page, 'clear');
 });
 
-test('Confirmed MAR Agent /prune retains recent history and recreates observation', async ({
+test('Confirmed MAR Agent /prune preserves the session list, timeline and observation', async ({
   page
 }) => {
   await verifyHistoryCommand(page, 'prune');
@@ -1443,11 +1443,13 @@ async function verifyHistoryCommand(
     }
   });
   let cleared = false;
+  let listReads = 0;
   let watchReads = 0;
   let watchDeletes = 0;
-  await page.route(/\/api\/agent-sessions\?nodeId=node-1(?:&.*)?$/, (route) =>
-    json(route, { sessions: [session], nextCursor: null })
-  );
+  await page.route(/\/api\/agent-sessions\?nodeId=node-1(?:&.*)?$/, (route) => {
+    listReads += 1;
+    return json(route, { sessions: [session], nextCursor: null });
+  });
   await page.route('**/api/agent-sessions/session-1?nodeId=node-1', (route) =>
     json(route, { session })
   );
@@ -1523,13 +1525,16 @@ async function verifyHistoryCommand(
   await composer.fill(`/${command}`);
   await page.getByRole('option', { name: `/${command}` }).click();
   const confirmation = page.getByRole('dialog', { name: title });
-  await expect(confirmation).toContainText(prune ? '永久移除' : '永久清空当前会话');
+  await expect(confirmation).toContainText(
+    prune ? '永久移除' : '当前会话的全部对话历史和上下文将被永久清除。会话标题与配置会保留。'
+  );
   await confirmation.getByRole('button', { name: '取消', exact: true }).click();
   expect(writes.filter((entry) => entry.url.includes('/commands'))).toHaveLength(0);
   await expect(page.getByText('会被清空的历史', { exact: true })).toBeVisible();
 
   await composer.fill(`/${command}`);
   await page.getByRole('option', { name: `/${command}` }).click();
+  const initialListReads = listReads;
   const commandResponse = page.waitForResponse((response) => response.url().includes('/commands'));
   await page
     .getByRole('dialog', { name: title })
@@ -1541,7 +1546,7 @@ async function verifyHistoryCommand(
     await expect(page.getByText('会被清空的历史', { exact: true })).toBeVisible();
   } else await expect(page.getByText('会被清空的历史', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /上下文窗口：156k \/ 258k tokens/ })).toHaveCount(
-    0
+    prune ? 1 : 0
   );
   expect(JSON.parse(writes.find((entry) => entry.url.includes('/commands'))!.body)).toEqual({
     nodeId: 'node-1',
@@ -1549,8 +1554,9 @@ async function verifyHistoryCommand(
     commandId: command,
     input: `/${command}`
   });
-  expect(watchDeletes).toBe(1);
-  expect(watchReads).toBe(2);
+  expect(listReads).toBe(initialListReads);
+  expect(watchDeletes).toBe(prune ? 0 : 1);
+  expect(watchReads).toBe(prune ? 1 : 2);
 }
 
 test('Selecting a Slash skill adds a tag and submits hidden XML input', async ({ page }) => {

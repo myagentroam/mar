@@ -213,7 +213,13 @@ describe('shared Workbench state composition', () => {
     asideReferences.update();
     expect(mainReferences.open.value).toBe(true);
     expect(asideReferences.open.value).toBe(true);
+    main.conversation.historyPruned.value = true;
+    aside.conversation.historyPruned.value = true;
     mainTarget.value = { ...asideTarget.value };
+    expect(main.conversation.historyPruned.value).toBe(false);
+    expect(aside.conversation.historyPruned.value).toBe(true);
+    aside.restoreDetail(undefined);
+    expect(aside.conversation.historyPruned.value).toBe(false);
     expect(mainReferences.open.value).toBe(false);
     expect(asideReferences.open.value).toBe(true);
     expect(mainReferences.selected.value[0]?.label).toBe('main.txt');

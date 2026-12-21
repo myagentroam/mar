@@ -1030,15 +1030,24 @@ describe('Node Workbench history projection and pagination', () => {
       const before = await rewind('native-0');
       const after = await rewind('native-1');
       const empty = await rewind(null);
-      expect(
-        (await store.read(before.session.externalSessionId!)).map((record) => record.turnId)
-      ).toEqual([undefined, 'native-0']);
-      expect(
-        (await store.read(after.session.externalSessionId!)).map((record) => record.turnId)
-      ).toEqual([undefined, 'native-0', 'native-1']);
-      expect(
-        (await store.read(empty.session.externalSessionId!)).map((record) => record.type)
-      ).toEqual(['session.created']);
+      for (const [branch, retained] of [
+        [before, ['native-0']],
+        [after, ['native-0', 'native-1']],
+        [empty, []]
+      ] as const) {
+        const records = await store.read(branch.session.externalSessionId!);
+        expect(records.map(({ type }) => type)).toEqual([
+          'session.created',
+          ...retained.map(() => 'turn.user'),
+          'model.context'
+        ]);
+        expect(records.map(({ turnId }) => turnId)).toEqual([
+          undefined,
+          ...retained,
+          retained.at(-1)
+        ]);
+        expect(records.at(-1)?.payload).toMatchObject({ role: 'user', forkBoundary: true });
+      }
       expect(await store.read(native.id)).toHaveLength(106);
       const release = await store.acquireSessionLease(native.id);
       try {

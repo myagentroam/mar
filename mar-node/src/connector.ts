@@ -1535,14 +1535,6 @@ export class NodeConnector {
       resumeQueueAfterCommandRun: (sessionId) =>
         this.workspaceQueueWorkbenchService.resumeAfterCommandRun(sessionId),
       invalidateHistory: (sessionId) => this.nativeSessionWatchService.invalidate(sessionId),
-      invalidateWorkspaceSessions: (workspaceId) => {
-        this.workspaceSessionService.invalidateCache(workspaceId);
-        void this.workspaceWorkbenchService?.invalidateTopic(workspaceId, 'sessions');
-      },
-      emitSession: (session) =>
-        this.emitSessionWorkbenchEvent({
-          session: this.sessionPresentationService.present(session)
-        }),
       beginGoal: (session) => this.goalCoordinator.begin(session),
       goal: (input) => this.goalCoordinator.start(input),
       clearGoal: (session) => this.goalCoordinator.clear(session)

@@ -176,6 +176,7 @@ export function createWorkspaceSessionPaneState(options: {
     detail: Readonly<CachedSessionDetail> | undefined,
     emptyContext: null | undefined = undefined
   ): void {
+    if (detail === undefined) conversation.historyPruned.value = false;
     run.replaceRuns(detail?.runs ?? []);
     conversation.projection.restoreWindow(detail?.turns ?? [], detail?.nextCursor ?? null);
     acceptedHistorySessionId.value = detail?.sessionId;
@@ -301,6 +302,7 @@ export function createWorkspaceSessionPaneState(options: {
     ],
     () => {
       conversation.nextDetailRequest();
+      conversation.historyPruned.value = false;
       resolvedSession.value = undefined;
       releasePending();
     },

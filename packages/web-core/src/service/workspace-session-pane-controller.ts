@@ -1036,6 +1036,9 @@ export function createWorkspaceSessionPaneController(
       else options.identity.transfer(nodeId, workspaceId, previousId, session.id);
     },
     configure: composer.applyConfiguration,
+    markHistoryPruned: () => {
+      state.conversation.historyPruned.value = true;
+    },
     resetHistory: async (nodeId, session) => {
       // Reopening the same Aside target does not cancel pre-mutation anchor lookups.
       anchoredHistory.discard();

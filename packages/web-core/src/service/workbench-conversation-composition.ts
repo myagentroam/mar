@@ -24,11 +24,11 @@ export function createWorkbenchConversationComposition(
     | 'sessionPathId'
     | 'notice'
     | 'errorMessage'
+    | 'onPrunedHistory'
   > & {
     readonly turns: Readonly<Ref<readonly ConversationTurn[]>>;
     readonly projection: ReturnType<typeof createConversationProjectionService>;
     readonly commitCached: (sessionId: string, window: ConversationWindow) => void;
-    readonly onPrunedHistory?: (pruned: boolean) => void;
   }
 ) {
   const { projection, turns, commitCached, ...pagingOptions } = options;
@@ -61,14 +61,8 @@ export function createWorkbenchConversationComposition(
   }
   const paging = createWorkbenchConversationPagingService({
     ...pagingOptions,
-    replaceRecent: (page) => {
-      if (page.pruned === true) options.onPrunedHistory?.(true);
-      return projection.replaceRecent(page);
-    },
-    mergeOlderPage: (page) => {
-      if (page.pruned === true) options.onPrunedHistory?.(true);
-      projection.mergeOlderPage(page);
-    },
+    replaceRecent: projection.replaceRecent,
+    mergeOlderPage: projection.mergeOlderPage,
     recoverWindow: projection.recoverWindow,
     oldestSegmentId: () => turns.value[0]?.id
   });

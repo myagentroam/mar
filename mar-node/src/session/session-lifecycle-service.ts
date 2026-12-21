@@ -119,7 +119,6 @@ export class SessionLifecycleService {
         pinned: true
       });
       this.options.emitSession(updated);
-      this.options.invalidateWorkspaceSessions(workspaceId);
     });
   }
 
@@ -237,7 +236,6 @@ export class SessionLifecycleService {
       input.pinned !== undefined
     )
       this.options.emitSession(next);
-    if (input.pinned !== undefined) this.options.invalidateWorkspaceSessions(current.workspaceId);
     return { session: this.options.present(next) };
   }
 
@@ -260,6 +258,7 @@ export class SessionLifecycleService {
     const workspaceId = this.options
       .database()
       .movePinnedSession(input.sessionId, input.direction, target);
+    // Reordering has no single Session event to invalidate the directory for us.
     this.options.invalidateWorkspaceSessions(workspaceId);
     return { moved: true };
   }
