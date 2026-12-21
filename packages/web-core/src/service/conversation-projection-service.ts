@@ -44,9 +44,9 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-// A work-process boundary from Compact does not end the streaming reply.
-function affectsStreamingReply(item: ConversationItem): boolean {
-  return item.kind !== 'context_compaction' && (item.kind !== 'user_message' || !item.processGroup);
+// Steer, collaboration and Compact can arrive while the same reply is still streaming.
+function affectsStreamingReply({ kind }: { kind: string }): boolean {
+  return kind !== 'context_compaction' && kind !== 'user_message';
 }
 
 /** Compare immutable JSON projections without serializing unrelated history or large text. */
@@ -620,11 +620,11 @@ export function createConversationProjectionService(options: {
     )
       return false;
     const eventAt = validConversationTime(createdAt) ? createdAt : Date.now();
-    const collaboration = kind === 'user_message' && event.processGroup !== undefined;
+    // A final body updates its own reply; non-text events still delimit streaming segments.
     const trailingItem =
-      collaboration || kind === 'context_compaction'
-        ? undefined
-        : turn.items.findLast(affectsStreamingReply);
+      affectsStreamingReply({ kind }) && (kind !== 'assistant_message' || current === undefined)
+        ? turn.items.findLast(affectsStreamingReply)
+        : undefined;
     const items = turn.items.map((item) =>
       item === trailingItem && item.kind === 'assistant_message' && item.status === 'IN_PROGRESS'
         ? { ...item, status: 'COMPLETED', completedAt: eventAt }

@@ -2078,6 +2078,90 @@ for (const reducedMotion of ['reduce', 'no-preference'] as const) {
   });
 }
 
+test('Hosted live steer keeps streaming into the same interactive reply before completion', async ({
+  page
+}) => {
+  const f = await openHostedSend(page);
+  let sequence = 1;
+  const emit = (kind: 'ITEM' | 'DELTA', payload: object) =>
+    f.emit({
+      kind: 'runtime',
+      runtimeEvent: {
+        kind,
+        executionId: f.run.id,
+        turnId: 'turn-1',
+        sequence: ++sequence,
+        createdAt: Date.now(),
+        payload
+      }
+    });
+  const itemId = 'live-reply';
+  const reply = page.locator('[data-quote-message-id="live-reply"]');
+  const prefix = [
+    '```ui/tsx',
+    'import { useState } from "react";',
+    'export default function App() { const [n,setN] = useState(0); return <button onClick={() => setN(n+1)}>Orbit {n}</button>; }',
+    '```',
+    '',
+    ''
+  ].join('\n');
+  const assistant = (status: string, text: string) =>
+    emit('ITEM', {
+      item: {
+        itemId,
+        kind: 'assistant_message',
+        status,
+        payload: { text, format: 'markdown', model: null, phase: 'final_answer' }
+      }
+    });
+  try {
+    await f.input.fill(f.prompt);
+    await f.send.click();
+    await expect.poll(() => f.requests.length).toBe(1);
+    await f.emitRun();
+    f.reply();
+    await expect(f.message).toBeVisible();
+    await assistant('IN_PROGRESS', '');
+    await emit('DELTA', { itemId, text: prefix });
+    await reply.getByRole('button', { name: 'Orbit 0' }).click();
+    const counter = reply.getByRole('button', { name: 'Orbit 1' });
+    await expect(counter).toBeVisible();
+    const text = 'Add another orbit';
+    await f.input.fill(text);
+    await f.input.press('Control+Enter');
+    await expect
+      .poll(() => f.requests[1])
+      .toMatchObject({ prompt: text, deliveryIntent: 'REPLACE_CURRENT' });
+    await emit('ITEM', {
+      item: {
+        itemId: 'steer',
+        kind: 'user_message',
+        status: 'COMPLETED',
+        payload: {
+          text,
+          clientMessageId: f.requests[1]!.clientMessageId,
+          contexts: [],
+          delivery: 'ACCEPTED'
+        }
+      }
+    });
+    f.reply();
+    await expect(
+      page.locator('.conversation-timeline-scroll').getByText(text, { exact: true })
+    ).toBeVisible();
+    await emit('DELTA', { itemId, text: 'Still streaming.' });
+    await expect(reply).toContainText('Still streaming.');
+    await expect(reply).toHaveAttribute('data-quote-streaming', 'true');
+    await expect(counter).toBeVisible();
+    await assistant('COMPLETED', prefix + 'Still streaming. Done.');
+    await expect(reply).toContainText('Still streaming. Done.');
+    await expect(reply).toHaveAttribute('data-quote-streaming', 'false');
+    await expect(counter).toBeVisible();
+  } finally {
+    f.release();
+  }
+});
+
 test('Hosted long replies keep their prefix across reloads and continue exactly once after steer', async ({
   page
 }) => {

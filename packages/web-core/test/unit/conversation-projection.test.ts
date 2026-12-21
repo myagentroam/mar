@@ -1250,6 +1250,84 @@ describe('Web Conversation Projection State', () => {
     expect(controller.mergeTextDelta('run-1', { itemId: 'reply', text: 'late' }, 3)).toBe(false);
   });
 
+  it.each([{ itemId: 'reply' }, {}])('keeps streaming across a live user steer (%j)', (target) => {
+    const { turns, controller } = state();
+    controller.mergeTextDelta('run-1', { ...target, text: 'One' }, 2);
+    controller.mergeItem(
+      'run-1',
+      {
+        itemId: 'steer',
+        kind: 'user_message',
+        status: 'COMPLETED',
+        payload: { text: 'Continue' }
+      },
+      3
+    );
+    expect(controller.mergeTextDelta('run-1', { ...target, text: ' two' }, 4)).toBe(true);
+    controller.flushPendingTextDeltas();
+    expect(turns.value[0]?.items).toMatchObject([
+      {
+        kind: 'assistant_message',
+        status: 'IN_PROGRESS',
+        completedAt: null,
+        payload: { text: 'One two' }
+      },
+      { id: 'steer', status: 'COMPLETED' }
+    ]);
+    controller.mergeItem(
+      'run-1',
+      { itemId: 'tool', kind: 'tool_call', status: 'IN_PROGRESS', payload: {} },
+      5
+    );
+    expect(turns.value[0]?.items[0]?.status).toBe('COMPLETED');
+  });
+
+  it('keeps a post-steer reply open when the previous reply receives its final body', () => {
+    const { turns, controller } = state();
+    const target = { sessionId: 'session-1', turnId: 'turn-1', runId: 'run-1' };
+    const emit = (sequence: number, change: Parameters<typeof controller.applyTurnEvent>[1]) =>
+      controller.applyTurnEvent({ ...target, sequence, createdAt: sequence }, change);
+    const delta = (sequence: number, itemId: string, text: string) =>
+      emit(sequence, { delta: { itemId, text } });
+    delta(2, 'first', 'Draft');
+    for (const sequence of [3, 4]) {
+      emit(sequence, {
+        item: {
+          itemId: `steer-${sequence}`,
+          kind: 'user_message',
+          status: 'COMPLETED',
+          payload: { text: 'Continue' }
+        }
+      });
+    }
+    emit(5, {
+      item: {
+        itemId: 'second',
+        kind: 'assistant_message',
+        status: 'IN_PROGRESS',
+        payload: { text: '' }
+      }
+    });
+    delta(6, 'second', 'New');
+    emit(7, {
+      item: {
+        itemId: 'first',
+        kind: 'assistant_message',
+        status: 'COMPLETED',
+        payload: { text: 'Final' }
+      }
+    });
+    expect(delta(8, 'first', ' stale')).toBe(false);
+    expect(delta(9, 'second', ' reply')).toBe(true);
+    controller.flushPendingTextDeltas();
+    expect(turns.value[0]?.items).toMatchObject([
+      { id: 'first', status: 'COMPLETED', payload: { text: 'Final' } },
+      { id: 'steer-3' },
+      { id: 'steer-4' },
+      { id: 'second', status: 'IN_PROGRESS', payload: { text: 'New reply' } }
+    ]);
+  });
+
   it('keeps a streaming reply continuous when a projected collaboration message arrives', () => {
     const { turns, controller } = state();
     controller.mergeTextDelta('run-1', { text: 'One' }, 2);
@@ -1334,7 +1412,12 @@ describe('Web Conversation Projection State', () => {
 
   it('Preserves Run event times for live user and Agent Items', () => {
     const { turns, controller } = state();
-    controller.mergeTextDelta('run-1', { text: 'Live reply' }, 2, 1_700_000_000_100);
+    controller.mergeTextDelta(
+      'run-1',
+      { itemId: 'reply', text: 'Live reply' },
+      2,
+      1_700_000_000_100
+    );
     controller.mergeItem(
       'run-1',
       {
@@ -1349,11 +1432,24 @@ describe('Web Conversation Projection State', () => {
       1_700_000_000_200
     );
 
+    expect(turns.value[0]?.items[0]?.completedAt).toBeNull();
+    controller.mergeItem(
+      'run-1',
+      {
+        itemId: 'reply',
+        kind: 'assistant_message',
+        status: 'COMPLETED',
+        payload: { text: 'Live reply completed' }
+      },
+      4,
+      1_700_000_000_300
+    );
+
     expect(turns.value[0]?.items).toEqual([
       expect.objectContaining({
         kind: 'assistant_message',
         startedAt: 1_700_000_000_100,
-        completedAt: 1_700_000_000_200
+        completedAt: 1_700_000_000_300
       }),
       expect.objectContaining({
         kind: 'user_message',
