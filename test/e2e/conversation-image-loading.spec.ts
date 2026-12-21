@@ -168,7 +168,7 @@ test('message images fade once after loading and keep a stable failure placehold
   for (const node of [image, attachment]) {
     await expect(node).toHaveAttribute('data-image-state', 'ready');
     await expect(node).toHaveCSS('transition-property', 'opacity');
-    await expect(node).toHaveCSS('transition-duration', '0.1s');
+    await expect(node).toHaveCSS('transition-duration', '0.2s');
     await expect(node).toHaveCSS('opacity', '1');
   }
   await input.fill('![Different label](picture.png) after loading');
@@ -243,7 +243,7 @@ test('a pending thumbnail survives streaming and fades only on its first load', 
     expect(await pending.evaluate(({ element }) => element.isConnected)).toBe(true);
     await expect(image).toHaveCSS('filter', 'opacity(0)');
     await expect(page.getByRole('img', { name: 'Waiting', exact: true })).toHaveCount(1);
-    await expect(image).toHaveCSS('opacity', '0.65');
+    await expect(image).toHaveCSS('opacity', '0.35');
     gate.resolve();
     await expect(image).toHaveCSS('opacity', '1');
     await expect.poll(() => pending.evaluate(({ fades }) => fades)).toBe(1);

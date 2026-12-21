@@ -1,8 +1,8 @@
-import { contentReveal } from '@myagentroam/markdown-preview/reveal';
+import { animateContent, textReveal, revealBatchLimit } from '@myagentroam/markdown-preview/reveal';
 
 // Bound work by painted text runs, not rows or bytes: syntax highlighting
 // can split a short code block into many independently colored nodes.
-const rangeBudget = 256;
+const rangeBudget = textReveal.limit;
 const name = 'mar-reply-batch';
 const ink = '--mar-batch-ink';
 const active = new WeakMap<HTMLElement, () => void>();
@@ -34,16 +34,18 @@ export function captureStructure(body: HTMLElement) {
   const blocks = structures(body);
   const last = blocks[blocks.length - 1];
   const header = trailingParagraph(body);
+  const children = body.querySelector('[data-reply]')?.childElementCount ?? 0;
   if (last instanceof HTMLTableElement) {
     const row = last.rows[last.rows.length - 1];
     return {
       count: blocks.length,
+      children,
       header,
       rows: last.rows.length,
       cells: row ? Array.from(row.cells, (cell) => cell.textContent) : []
     };
   }
-  return { count: blocks.length, header, code: last?.textContent };
+  return { count: blocks.length, children, header, code: last?.textContent };
 }
 
 type Boundary = ReturnType<typeof captureStructure>;
@@ -87,9 +89,36 @@ export function clearStructure(body: HTMLElement) {
   active.get(body)?.();
 }
 
-export function revealStructure(body: HTMLElement, before?: Boundary) {
+// A callback can contain whole paragraphs before the trailing text. Only
+// group newly appended siblings, never a rewritten block or a media owner.
+function addedBlocks(body: HTMLElement, before: Boundary | undefined, tail: Text | undefined) {
+  const reply = body.querySelector('[data-reply]');
+  const added: HTMLElement[] = [];
+  const start = before?.children ?? 0;
+  if (!reply || reply.childElementCount - start > revealBatchLimit) return added;
+  for (let i = start; i < reply.childElementCount; i++) {
+    const child = reply.children[i]!;
+    if (
+      child instanceof HTMLElement &&
+      child.matches('p,h1,h2,h3,h4,h5,h6,blockquote,ul,ol') &&
+      !(tail && child.contains(tail)) &&
+      !child.querySelector('pre,table,img,svg,button,input,[data-fence-key]')
+    )
+      added.push(child);
+  }
+  return added;
+}
+
+export function revealStructure(
+  body: HTMLElement,
+  before?: Boundary,
+  tail?: Text,
+  allowBlocks = true
+) {
   const blocks = structures(body);
-  if (!blocks.length || typeof CSS.registerProperty !== 'function') return;
+  const added = allowBlocks ? addedBlocks(body, before, tail) : [];
+  if ((!blocks.length && !added.length) || typeof CSS.registerProperty !== 'function') return;
+  const rowsToFade = new Set<HTMLTableRowElement>();
   const runs: { node: Text; start: number; end: number }[] = [];
   function collect(element: HTMLElement, previous = ''): boolean {
     // Markdown adds a newline even to an unfinished code line.
@@ -141,40 +170,76 @@ export function revealStructure(body: HTMLElement, before?: Boundary) {
           : i === count && j === 0
             ? retainedLabels(block, before?.header)
             : undefined;
-      for (const cell of block.rows[j]!.cells) {
+      const row = block.rows[j]!;
+      // Keep existing labels and independently loaded media out of a group fade.
+      if (
+        j >= rows &&
+        !previous?.some(Boolean) &&
+        rowsToFade.size <= revealBatchLimit &&
+        !row.querySelector('img,svg,button,[data-fence-key]')
+      )
+        rowsToFade.add(row);
+      for (const cell of row.cells) {
         if (!collect(cell, previous?.[cell.cellIndex])) return;
       }
     }
   }
   // No live ranges, computed style reads or mutations until the whole batch fits.
-  if (!runs.length) return;
+  if (!runs.length && !added.length) return;
+  if (rowsToFade.size + added.length > revealBatchLimit) rowsToFade.clear();
   const colors = new Map<HTMLElement, string>();
-  const ranges = runs.map(({ node, start, end }) => {
+  const ranges: Range[] = [];
+  for (const { node, start, end } of runs) {
+    if (rowsToFade.size && rowsToFade.has(node.parentElement!.closest('tr')!)) continue;
     const parent = node.parentElement!;
     // Highlight currentColor does not inherit the syntax token's original color.
     if (!colors.has(parent)) colors.set(parent, getComputedStyle(parent).color);
     const range = new Range();
     range.setStart(node, start);
     range.setEnd(node, end);
-    return range;
-  });
-  const highlight = CSS.highlights.get(name) ?? new Highlight();
-  for (const range of ranges) highlight.add(range);
-  CSS.highlights.set(name, highlight);
-  for (const [element, color] of colors) element.style.setProperty(ink, color);
-  const { opacity, duration, easing } = contentReveal;
-  const animation = body.animate(
-    { '--mar-batch-progress': [String(opacity * 100) + '%', '100%'] },
-    { id: name, duration, easing }
+    ranges.push(range);
+  }
+  // A table can precede or follow a new paragraph in the same append.
+  const groups = [...added, ...rowsToFade];
+  if (added.length && rowsToFade.size)
+    groups.sort((a, b) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+    );
+  const effects = groups.map((el, i) =>
+    animateContent(el, el instanceof HTMLTableRowElement ? 'mar-reply-row' : 'mar-reply-block', i)
   );
+  const highlight = CSS.highlights.get(name) ?? new Highlight();
+  if (ranges.length) {
+    for (const range of ranges) highlight.add(range);
+    CSS.highlights.set(name, highlight);
+    for (const [element, color] of colors) element.style.setProperty(ink, color);
+    const { opacity, duration, easing } = textReveal;
+    effects.push(
+      body.animate(
+        { '--mar-batch-progress': [String(opacity * 100) + '%', '100%'] },
+        { id: name, duration, easing }
+      )
+    );
+  }
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
   function finish() {
-    animation.onfinish = animation.oncancel = null;
-    animation.cancel();
+    motion.removeEventListener('change', finish);
+    document.removeEventListener('visibilitychange', finish);
+    for (const animation of effects) {
+      animation.onfinish = animation.oncancel = null;
+      animation.cancel();
+    }
     for (const range of ranges) highlight.delete(range);
-    if (!highlight.size) CSS.highlights.delete(name);
+    if (!highlight.size && CSS.highlights.get(name) === highlight) CSS.highlights.delete(name);
     for (const element of colors.keys()) element.style.removeProperty(ink);
     active.delete(body);
   }
   active.set(body, finish);
-  animation.onfinish = animation.oncancel = finish;
+  motion.addEventListener('change', finish);
+  document.addEventListener('visibilitychange', finish);
+  let remaining = effects.length;
+  for (const animation of effects)
+    animation.onfinish = animation.oncancel = () => {
+      if (!--remaining) finish();
+    };
 }

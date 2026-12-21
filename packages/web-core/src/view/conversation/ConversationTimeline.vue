@@ -1872,9 +1872,29 @@ function stepDuration(item: ConversationItem): string | undefined {
 
 /* Paint the text range without changing the line box or the message's keyboard focus. */
 :global(::highlight(mar-reply-edge)) {
-  color: color-mix(in srgb, currentColor 65%, transparent);
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-1), transparent);
 }
-
+:global(::highlight(mar-reply-edge2)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-2), transparent);
+}
+:global(::highlight(mar-reply-edge3)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-3), transparent);
+}
+:global(::highlight(mar-reply-edge4)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-4), transparent);
+}
+:global(::highlight(mar-reply-edge5)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-5), transparent);
+}
+:global(::highlight(mar-reply-edge6)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-6), transparent);
+}
+:global(::highlight(mar-reply-edge7)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-7), transparent);
+}
+:global(::highlight(mar-reply-edge8)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-8), transparent);
+}
 :global(::highlight(mar-history-match)) {
   color: var(--mar-color-warning-text);
   background-color: var(--mar-color-warning-bg);

@@ -11,12 +11,13 @@ test.afterAll(async () => fixture?.close());
 
 async function openTextStream(
   page: Page,
-  reducedMotion: 'reduce' | 'no-preference' = 'no-preference'
+  reducedMotion: 'reduce' | 'no-preference' = 'no-preference',
+  theme = 'daylight'
 ) {
   await page.emulateMedia({ reducedMotion });
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
-  await page.goto(`${fixture.url}conversation-style.html?text-stream`);
+  await page.goto(`${fixture.url}conversation-style.html?text-stream&theme=${theme}`);
   const input = page.getByTestId('stream-text');
   await input.waitFor();
   await page.clock.runFor(48);
@@ -44,8 +45,11 @@ test('Live prose reveals graphemes without repatching Markdown and finishes imme
   expect(middle.length).toBeGreaterThan(0);
   expect(middle.length).toBeLessThan('自然流畅的文字输出'.length);
   const edge = () =>
-    page.evaluate(
-      () => CSS.highlights.get('mar-reply-edge')?.values().next().value?.toString() ?? ''
+    page.evaluate(() =>
+      Array.from(CSS.highlights.keys())
+        .filter((k) => k.startsWith('mar-reply-edge'))
+        .map((k) => CSS.highlights.get(k)?.values().next().value?.toString())
+        .join('')
     );
   expect(await edge()).not.toBe('');
   await page.clock.runFor(104);
@@ -54,7 +58,8 @@ test('Live prose reveals graphemes without repatching Markdown and finishes imme
   expect(await paragraph!.evaluate((node) => node.isConnected)).toBe(true);
   await input.fill(' another sentence');
   expect(await hidden()).toBe('nother sentence');
-  expect(await edge()).not.toContain('出');
+  expect(await edge()).toContain('出');
+  expect(await edge()).not.toContain('自然');
   await input.fill(' fast batch');
   expect(await hidden()).toBe('ast batch');
   await page.getByTestId('finish-text').click();
@@ -70,7 +75,7 @@ async function holdBatch(page: Page) {
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (...args) {
       const effect = animate.apply(this, args);
-      if (effect.id === 'mar-reply-batch') effect.pause();
+      if (effect.id.startsWith('mar-reply-')) effect.pause();
       return effect;
     };
   });
@@ -91,6 +96,296 @@ function batchText(page: Page) {
   );
 }
 
+test('Live flow uses grapheme budgets and keeps literal URL continuations', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  const tail = () =>
+    page.evaluate(
+      () => CSS.highlights.get('mar-reply-tail')?.values().next().value?.toString() ?? ''
+    );
+  await append('Visit https://example.org');
+  await append('/guide');
+  expect(await tail()).toBe('guide');
+  const glyph = '👩🏽‍💻';
+  await append('\n\n' + glyph.repeat(40));
+  expect(await tail()).toBe(glyph.repeat(39));
+  await append('\n\n' + '文'.repeat(256));
+  expect(await tail()).toBe('文'.repeat(255));
+  await append('\n\n' + '文'.repeat(257));
+  expect(await tail()).toBe('');
+  await expect(page.locator('[data-reply] p').last()).toHaveText('文'.repeat(257));
+});
+
+test('Live flow ignores non-rendering appends without suppressing identical new paragraphs', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  const highlights = () =>
+    page.evaluate(() =>
+      Array.from(CSS.highlights.keys()).filter((key) => key.startsWith('mar-reply-'))
+    );
+  for (const [id, source] of [
+    ['plain', 'guide'],
+    ['bold', 'See **guide**'],
+    ['heading', '## guide']
+  ] as const) {
+    await append('\n\n' + source);
+    await page.clock.runFor(400);
+    await append('\n\n[' + id + ']: https://example.org/guide');
+    expect(await highlights()).toEqual([]);
+    await append('\n\nguide');
+    expect(await highlights()).toContain('mar-reply-tail');
+  }
+});
+
+test('Live flow recognizes repeated text at new positions inside the same block', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  for (const [initial, repeat] of [
+    ['- Repeat', '\n- Repeat'],
+    ['> Repeat', '\n>\n> Repeat'],
+    ['Repeat\nRepeat', '\nRepeat']
+  ] as const) {
+    await append('\n\n' + initial);
+    await page.clock.runFor(400);
+    await append(repeat);
+    const pending = await page.evaluate(() => {
+      const range = CSS.highlights.get('mar-reply-tail')?.values().next().value;
+      const block = document.querySelector('[data-reply]')!.lastElementChild!;
+      const last = block.lastElementChild?.lastChild ?? block.lastChild;
+      return [range?.toString(), range?.startContainer === last];
+    });
+    expect(pending, initial).toEqual(['epeat', true]);
+  }
+});
+
+test('Live flow starts with a visible glyph after inline formatting', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await append('A **bold** ending');
+  const ink = await page.evaluate(() =>
+    ['mar-reply-edge', 'mar-reply-tail'].map((key) =>
+      CSS.highlights.get(key)?.values().next().value?.toString()
+    )
+  );
+  expect(ink).toEqual(['e', 'nding']);
+});
+
+test('Live flow never hides a settled label when a reference URL ends with the same word', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await append('See [guide]');
+  await page.clock.runFor(400);
+  await append('\n\n[guide]: https://example.org/guide');
+  await expect(page.locator('[data-reply] a')).toHaveText('guide');
+  expect(
+    await page.evaluate(() =>
+      Array.from(CSS.highlights.keys()).filter((k) => k.startsWith('mar-reply-'))
+    )
+  ).toEqual([]);
+  await append('\n\nFollow the steps');
+  expect(
+    await page.evaluate(() =>
+      CSS.highlights.get('mar-reply-tail')?.values().next().value?.toString()
+    )
+  ).toBe('ollow the steps');
+});
+
+test('Live flow preserves the reading edge across word separators without transferring it to a new paragraph', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  const edge = () =>
+    page.evaluate(() =>
+      Array.from(CSS.highlights)
+        .filter(([key]) => key.startsWith('mar-reply-edge'))
+        .flatMap(([, ranges]) => Array.from(ranges, (r) => r.toString()))
+        .join('')
+    );
+  await append('Today we ');
+  await page.clock.runFor(48);
+  await append('visit');
+  expect(await edge()).toContain('T');
+  await page.clock.runFor(32);
+  const before = await edge();
+  await append('  ');
+  expect(await edge()).toBe(before);
+  await append('the ');
+  expect(await edge()).toContain('T');
+  await append('park');
+  expect(await edge()).toContain('T');
+  await append('\n');
+  expect(await edge()).toContain('T');
+  await append('\nToday we visit  the park');
+  expect(await edge()).toBe('T');
+  await expect(page.locator('[data-reply] p')).toHaveText([
+    'Today we visit  the park',
+    'Today we visit  the park'
+  ]);
+});
+
+test('Live flow carries the reading edge through a burst and softens short replies', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  const fading = () =>
+    page.evaluate(() =>
+      Array.from(CSS.highlights.keys())
+        .filter((k) => k.startsWith('mar-reply-edge'))
+        .flatMap((k) => Array.from(CSS.highlights.get(k)!, (r) => r.toString()))
+        .join('')
+    );
+  await append('春天来了，山谷里的积雪渐渐消融。');
+  // The last rAF can precede the callback by 16ms. Keep both inside
+  // the same 60–80ms shade so the assertion cannot straddle a boundary.
+  await page.clock.runFor(77);
+  const shade = () =>
+    page.evaluate(() =>
+      Array.from(CSS.highlights.keys()).find((key) =>
+        Array.from(CSS.highlights.get(key)!, (r) => r.toString())
+          .join('')
+          .includes('春')
+      )
+    );
+  const before = await shade();
+  expect(before).toBe('mar-reply-edge4');
+  await append('溪水流过石桥。');
+  expect(await shade()).toBe(before);
+  expect(await fading()).toContain('春');
+  await page.clock.runFor(320);
+  expect(await fading()).toBe('');
+  await append('好');
+  expect(await fading()).toBe('好');
+  await page.clock.runFor(176);
+  expect(await fading()).toBe('');
+  await append('\n\n第一段。\n\n第二段。');
+  expect(await fading()).toContain('第');
+  await page.clock.runFor(400);
+  await expect(page.locator('[data-reply] p')).toHaveCount(3);
+});
+
+for (const [theme, gaps] of [
+  ['daylight', [200, 64, 16, 140]],
+  ['dark', [32, 16, 48, 200]]
+] as const) {
+  test('Live flow keeps mixed paragraphs readable through bursts in ' + theme, async ({ page }) => {
+    const input = await openTextStream(page, 'no-preference', theme);
+    const append = streamBatch(input);
+    const reply = page.locator('[data-reply]');
+    await append('## 路线\n\n先过桥，再沿河走。');
+    const alpha = () =>
+      reply
+        .locator('p')
+        .last()
+        .evaluate((p) => {
+          const ctx = document.createElement('canvas').getContext('2d')!;
+          ctx.fillStyle = getComputedStyle(p, '::highlight(mar-reply-edge)').color;
+          ctx.fillRect(0, 0, 1, 1);
+          return ctx.getImageData(0, 0, 1, 1).data[3]! / 255;
+        });
+    expect(await alpha()).toBeCloseTo(0.3);
+    await page.clock.runFor(gaps[0]);
+    await append('慢慢走。');
+    await page.clock.runFor(gaps[1]);
+    await append(
+      '\n\n注意**安全**与[路线](https://example.com)。\n\n> 午后有雨。\n\n下一站是茶馆。'
+    );
+    expect(
+      await reply
+        .locator('p,blockquote')
+        .evaluateAll((nodes) =>
+          nodes
+            .filter((n) => n.getAnimations().some((a) => a.id === 'mar-reply-block'))
+            .map((n) => n.textContent?.trim())
+        )
+    ).toEqual(['注意安全与路线。', '午后有雨。']);
+    await page.clock.runFor(gaps[2]);
+    await append('\n\n- 雨伞\n- 茶杯\n\nA | B\n---|---\n1 | 2');
+    await page.clock.runFor(gaps[3]);
+    await append('\n\n~~~ts\nconst x = 2;\n~~~\n\n旅途愉快 👋🏽');
+    await expect(reply.locator('a')).toHaveAttribute('href', 'https://example.com');
+    await expect(reply.locator('li')).toHaveCount(2);
+    await expect(reply.locator('tr')).toHaveCount(2);
+    await expect(reply.locator('pre')).toContainText('const x = 2;');
+    await expect(reply.locator('p').last()).toHaveText('旅途愉快 👋🏽');
+    await page.getByTestId('finish-text').click();
+    expect(
+      await page.evaluate(() =>
+        [...CSS.highlights.keys(), ...document.getAnimations().map((a) => a.id)].filter((k) =>
+          k.startsWith('mar-reply-')
+        )
+      )
+    ).toEqual([]);
+    await expect(reply.locator('p').first()).toHaveText('先过桥，再沿河走。慢慢走。');
+  });
+}
+
+test('Live flow keeps row and paragraph order and caps the stagger without delaying layout', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('Intro\n\nA|B\n---|---\n1|2\n3|4\n\nAfter\n\nFinal sentence');
+  const samples = await page.locator('[data-reply] p,[data-reply] tr').evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const a = node.getAnimations()[0];
+      if (!a) return null;
+      const { delay, duration } = a.effect!.getTiming();
+      a.currentTime = 0;
+      const from = Number(getComputedStyle(node).opacity);
+      a.currentTime = Number(delay) + 100;
+      return {
+        delay,
+        duration,
+        from,
+        middle: Number(getComputedStyle(node).opacity),
+        visible: node.getBoundingClientRect().height > 0
+      };
+    })
+  );
+  expect(samples.map((x) => x?.delay ?? null)).toEqual([0, 24, 48, 72, 72, null]);
+  for (const sample of samples.slice(0, -1)) {
+    expect(sample).toMatchObject({ duration: 200, from: 0.35, visible: true });
+    expect(sample!.middle).toBeGreaterThan(0.75);
+    expect(sample!.middle).toBeLessThan(1);
+  }
+});
+
+test('Live flow staggers only fresh rows, never stacking a text fade', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('| A | B |\n|---|---|\n|old|row|');
+  await append('\n|new|row|\n|one|more|');
+  expect(
+    await page
+      .locator('[data-reply] tr')
+      .evaluateAll((rows) =>
+        rows.map((row) => row.getAnimations().map((a) => a.effect!.getTiming().delay))
+      )
+  ).toEqual([[], [], [0], [24]]);
+  expect(await batchText(page)).toBe('');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect
+    .poll(() =>
+      page
+        .locator('[data-reply] tr')
+        .evaluateAll((rows) => rows.flatMap((row) => row.getAnimations()).length)
+    )
+    .toBe(0);
+});
+
+// Include only rows that actually animate; a retained header can still
+// have a text-only suffix alongside fully new body rows.
+async function tableFade(page: Page) {
+  const rows = await page.locator('[data-reply] tr').evaluateAll((rows) =>
+    rows
+      .filter((row) => row.getAnimations().some((a) => a.id === 'mar-reply-row'))
+      .map((row) => Array.from((row as HTMLTableRowElement).cells, (c) => c.textContent).join(''))
+      .join('')
+  );
+  return (await batchText(page)) + rows;
+}
+
 test('Live code fades only appended glyphs after syntax retokenization', async ({ page }) => {
   const append = streamBatch(await openTextStream(page));
   await holdBatch(page);
@@ -102,29 +397,28 @@ test('Live code fades only appended glyphs after syntax retokenization', async (
   expect(await code.textContent()).toContain('const n = 123;\n  return n;');
   const sample = await code.locator('.hljs-number').evaluate((el) => {
     const effect = document.getAnimations().find((a) => a.id === 'mar-reply-batch')!;
-    const context = document.createElement('canvas').getContext('2d')!;
-    const rgba = (color: string) => {
-      context.clearRect(0, 0, 1, 1);
-      context.fillStyle = color;
-      context.fillRect(0, 0, 1, 1);
-      return Array.from(context.getImageData(0, 0, 1, 1).data);
-    };
+    // Compare unpremultiplied computed colors. An 8-bit canvas round trip
+    // loses RGB precision when unpremultiplying a low-alpha pixel.
     const read = (time: number) => {
       effect.currentTime = time;
-      return rgba(getComputedStyle(el, '::highlight(mar-reply-batch)').color);
+      return getComputedStyle(el, '::highlight(mar-reply-batch)').color;
     };
     return {
-      color: rgba(getComputedStyle(el).color),
+      color: getComputedStyle(el).color,
       start: read(0),
-      middle: read(50),
+      middle: read(80),
       timing: effect.effect!.getTiming()
     };
   });
-  expect(sample.timing).toMatchObject({ duration: 100, easing: 'ease-out' });
-  for (let i = 0; i < 3; i++)
-    expect(Math.abs(sample.start[i]! - sample.color[i]!)).toBeLessThanOrEqual(1);
-  expect(sample.start[3]! / 255).toBeCloseTo(0.65);
-  expect(sample.middle[3]! / 255).toBeCloseTo(0.89);
+  expect(sample.timing).toMatchObject({ duration: 160, easing: 'ease-out' });
+  for (const [value, alpha] of [
+    [sample.start, 0.3],
+    [sample.middle, 0.78]
+  ] as const) {
+    const color = resolvedColorToHex(value);
+    expect(color.slice(0, 7)).toBe(resolvedColorToHex(sample.color));
+    expect(parseInt(color.slice(7), 16) / 255).toBeCloseTo(alpha);
+  }
   await append('\n~~~');
   expect(await batchText(page)).toBe('');
 });
@@ -153,22 +447,22 @@ test('Live cells fade only added text even across inline markup and rapid batche
   await holdBatch(page);
   const starts = await trackContentReveals(page);
   await append('| A | B |\n|---|---|\n|old|new');
-  expect(await batchText(page)).toBe('ABoldnew');
+  expect(await tableFade(page)).toBe('ABoldnew');
   await append('er **bold**|\n|next|cell|');
-  expect(await batchText(page)).toBe('er boldnextcell');
+  expect(await tableFade(page)).toBe('er boldnextcell');
   await append('\n|last|row|');
-  expect(await batchText(page)).toBe('lastrow');
-  expect(await starts.jsonValue()).toEqual([]);
+  expect(await tableFade(page)).toBe('lastrow');
+  expect(await starts.jsonValue()).toEqual(['TR', 'TR', 'TR', 'TR']);
   await page.evaluate(() =>
     document
       .getAnimations()
-      .find((a) => a.id === 'mar-reply-batch')!
+      .find((a) => a.id === 'mar-reply-row')!
       .finish()
   );
-  await expect.poll(() => batchText(page)).toBe('');
+  await expect.poll(() => tableFade(page)).toBe('');
   await append('\n|one|more|');
   await page.getByTestId('finish-text').click();
-  expect(await batchText(page)).toBe('');
+  expect(await tableFade(page)).toBe('');
 });
 
 test('Live cells keep the old prefix when a later batch completes inline Markdown', async ({
@@ -178,9 +472,9 @@ test('Live cells keep the old prefix when a later batch completes inline Markdow
   await holdBatch(page);
   await append('| A | B |\n|---|---|\n|old|start **bo');
   await append('ld** and [lin');
-  expect(await batchText(page)).toBe('ld and [lin');
+  expect(await tableFade(page)).toBe('ld and [lin');
   await append('k](https://example.com) end|');
-  expect(await batchText(page)).toBe('k end');
+  expect(await tableFade(page)).toBe('k end');
   await expect(page.locator('[data-reply] td').last()).toHaveText('start bold and link end');
 });
 
@@ -192,7 +486,7 @@ test('Live cell text matching a previously visible link destination still fades'
   await append('| Label | Value |\n|---|---|\n|old|[docs](https://example.com/path');
   await append(')path|');
   await expect(page.locator('[data-reply] td').last()).toHaveText('docspath');
-  expect(await batchText(page)).toBe('path');
+  expect(await tableFade(page)).toBe('path');
 });
 
 test('Live table headers can start before the first pipe', async ({ page }) => {
@@ -200,7 +494,7 @@ test('Live table headers can start before the first pipe', async ({ page }) => {
   await holdBatch(page);
   await append('名称');
   await append(' | 数量\n--- | ---\n苹果 | 3');
-  expect(await batchText(page)).toBe('数量苹果3');
+  expect(await tableFade(page)).toBe('数量苹果3');
 });
 
 test('Live table headers do not inherit labels from an unrelated outer paragraph', async ({
@@ -211,7 +505,7 @@ test('Live table headers do not inherit labels from an unrelated outer paragraph
   await append('Name');
   await append('\n\n> Name | Count\n> --- | ---\n> Apple | 3');
   await expect(page.locator('[data-reply] blockquote table')).toHaveCount(1);
-  expect(await batchText(page)).toBe('NameCountApple3');
+  expect(await tableFade(page)).toBe('NameCountApple3');
 });
 
 test('Live table headers retain a label split off the last line of prose', async ({ page }) => {
@@ -220,7 +514,7 @@ test('Live table headers retain a label split off the last line of prose', async
   await append('Report\nName');
   await append(' | Count\n--- | ---\nApple | 3');
   await expect(page.locator('[data-reply] table')).toHaveCount(1);
-  expect(await batchText(page)).toBe('CountApple3');
+  expect(await tableFade(page)).toBe('CountApple3');
 });
 
 test('Live table headers after an intact multiline paragraph are new content', async ({ page }) => {
@@ -228,7 +522,7 @@ test('Live table headers after an intact multiline paragraph are new content', a
   await holdBatch(page);
   await append('Report\nName');
   await append('\n\nName | Count\n--- | ---\nApple | 3');
-  expect(await batchText(page)).toBe('NameCountApple3');
+  expect(await tableFade(page)).toBe('NameCountApple3');
 });
 
 test('Live table headers in the same quote keep old labels without suppressing a sibling quote', async ({
@@ -238,10 +532,10 @@ test('Live table headers in the same quote keep old labels without suppressing a
   await holdBatch(page);
   await append('> Name');
   await append(' | Count\n> --- | ---\n> Apple | 3');
-  expect(await batchText(page)).toBe('CountApple3');
+  expect(await tableFade(page)).toBe('CountApple3');
   await append('\n\n> Name');
   await append('\n\n> Name | Count\n> --- | ---\n> Pear | 2');
-  expect(await batchText(page)).toBe('NameCountPear2');
+  expect(await tableFade(page)).toBe('NameCountPear2');
 });
 
 test('Live table header recognition never fades previously displayed labels', async ({ page }) => {
@@ -249,7 +543,7 @@ test('Live table header recognition never fades previously displayed labels', as
   await holdBatch(page);
   await append('| Old | Names |');
   await append('\n|---|---|\n|new|value|');
-  expect(await batchText(page)).toBe('newvalue');
+  expect(await tableFade(page)).toBe('newvalue');
 });
 
 test('Live table headers retain escaped pipes without suppressing a separate table', async ({
@@ -259,10 +553,10 @@ test('Live table headers retain escaped pipes without suppressing a separate tab
   await holdBatch(page);
   await append('| Foo \\| Bar | Names |');
   await append('\n|---|---|\n|new|value|');
-  expect(await batchText(page)).toBe('newvalue');
+  expect(await tableFade(page)).toBe('newvalue');
   await append('\n\nFoo | Names');
   await append('\n\n| Foo | Names |\n|---|---|\n|new|value|');
-  expect(await batchText(page)).toBe('FooNamesnewvalue');
+  expect(await tableFade(page)).toBe('FooNamesnewvalue');
 });
 
 test('Live partial headers consume each visible label only once', async ({ page }) => {
@@ -270,7 +564,7 @@ test('Live partial headers consume each visible label only once', async ({ page 
   await holdBatch(page);
   await append('| Same | Same');
   await append(' name | Same |\n|---|---|---|');
-  expect(await batchText(page)).toBe(' nameSame');
+  expect(await tableFade(page)).toBe(' nameSame');
 });
 
 test('Live mixed batches fade code while only the following prose advances by grapheme', async ({
@@ -333,12 +627,12 @@ for (const phase of ['completion', 'history restore']) {
         await expect(image).toHaveCount(0);
         await toggle.click();
       }
-      await expect(image).toHaveCSS('opacity', '0.65');
+      await expect(image).toHaveCSS('opacity', '0.35');
     } finally {
       gate.resolve();
     }
     await expect(image).toHaveAttribute('data-image-state', 'ready');
-    await expect(image).toHaveCSS('transition-duration', '0.1s');
+    await expect(image).toHaveCSS('transition-duration', '0.2s');
     await expect.poll(() => fades.jsonValue()).toEqual(['Delayed']);
   });
 }
@@ -436,9 +730,10 @@ test('Live table thumbnails own their fade without a second table or row fade', 
   await expect(images.first()).toHaveAttribute('data-image-state', 'ready');
   await append('\n|B|![B](cell.svg)|');
   await expect(images.nth(1)).toHaveAttribute('data-image-state', 'ready');
-  await expect(images.nth(1)).toHaveCSS('transition-duration', '0.1s');
+  await expect(images.nth(1)).toHaveCSS('transition-duration', '0.2s');
+  expect(await starts.jsonValue()).toEqual(['TR']);
   await append('\n|C|No image|');
-  expect(await starts.jsonValue()).toEqual([]);
+  expect(await starts.jsonValue()).toEqual(['TR', 'TR']);
 });
 
 test('Dense live batches apply the text range budget to the entire append', async ({ page }) => {
@@ -464,7 +759,7 @@ test('Dense live backfill skips all effects and resumes for the next small appen
   await expect(reply.locator('tr')).toHaveCount(501);
   expect(await batchText(page)).toBe('');
   await append('|next|row|');
-  expect(await batchText(page)).toBe('nextrow');
+  expect(await tableFade(page)).toBe('nextrow');
   await append('\n\n~~~ts\n' + 'const item = "value";\n'.repeat(500));
   await expect(reply.locator('pre .hljs-keyword')).toHaveCount(500);
   expect(await batchText(page)).toBe('');
@@ -496,12 +791,12 @@ test('Live rich blocks and appended rows render immediately without replay on re
   await append('\nconst y = 2;\n~~~\n\n| A | B |\n|---|---|\n|1|2|');
   await append('\n|3|4|');
   await expect(reply.locator('tr')).toHaveCount(3);
-  expect(await starts.jsonValue()).toEqual([]);
+  expect(await starts.jsonValue()).toEqual(['TR', 'TR', 'TR']);
   await page.getByTestId('toggle-stream').click();
   await page.getByTestId('toggle-stream').click();
   await expect(reply.locator('tr')).toHaveCount(3);
   expect(await batchText(page)).toBe('');
-  expect(await starts.jsonValue()).toEqual([]);
+  expect(await starts.jsonValue()).toEqual(['TR', 'TR', 'TR']);
 });
 
 test('A delta continuing a grapheme displays in full without suppressing later batches', async ({

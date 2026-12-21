@@ -434,7 +434,7 @@ test('Sending an image in an idle session follows the latest message after its t
     await expect.poll(bottomGap).toBeLessThanOrEqual(1);
     await expect(thumbnail).toBeInViewport();
     await expect(thumbnail).toHaveCSS('filter', 'none');
-    await expect(thumbnail).toHaveCSS('transition-duration', '0.1s');
+    await expect(thumbnail).toHaveCSS('transition-duration', '0.2s');
   } finally {
     thumbnailPending.resolve();
   }
@@ -3722,7 +3722,7 @@ test('Admin workspaces render replies, plans, and streaming updates as safe Mark
     .route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
       json(route, { preparation: { state: 'UNAVAILABLE' } })
     );
-  await page.context().route('**/api/workspaces/workspace-1/files/content**', (route) => {
+  await page.context().route(/\/api\/workspaces\/workspace-1\/files\/content\?/, (route) => {
     const requestUrl = new URL(route.request().url());
     previewContentPaths.push(requestUrl.searchParams.get('path') ?? '');
     return route.fulfill({
@@ -3950,9 +3950,17 @@ test('Admin workspaces render replies, plans, and streaming updates as safe Mark
   ] as const) {
     const image = assistantMarkdown.getByRole('img', { name });
     await expect(image).toHaveAttribute('src', /\/api\/workspaces\/workspace-1\/files\/content\?/u);
+    await image.scrollIntoViewIfNeeded();
     await expect
-      .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
-      .toBe(1);
+      .poll(
+        () =>
+          image.evaluate((element: HTMLImageElement) => ({
+            width: element.naturalWidth,
+            loaded: element.complete
+          })),
+        { message: name }
+      )
+      .toEqual({ width: 1, loaded: true });
     const src = await image.getAttribute('src');
     if (src === null) throw new Error('Image source is missing.');
     expect(new URL(src, page.url()).searchParams.get('path')).toBe(path);

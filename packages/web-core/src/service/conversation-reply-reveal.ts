@@ -1,3 +1,4 @@
+import { textReveal, revealWindow, edgeBands } from '@myagentroam/markdown-preview/reveal';
 import type { ObjectDirective } from 'vue';
 import {
   captureStructure,
@@ -6,26 +7,47 @@ import {
 } from './conversation-structured-reveal.js';
 import type { liveReplyAppend } from './conversation-projection-service.js';
 
-// Own only transient live paint. Markdown, selection, copy and scroll always see the
-// complete batch. A new patch supersedes the previous range rather than queuing animation.
-const name = 'mar-reply-tail';
-// Spread each batch across the callback interval. Only the soft leading edge
-// may outlive it; a new batch never has to wait for invisible characters.
-const cadence = 200;
-const edgeDuration = 48;
-// Leave a paint opportunity before the next callback even for short bursts.
-const stepInterval = 16;
-const edgeName = 'mar-reply-edge';
-const active = new WeakMap<HTMLElement, () => void>();
+// Markdown can replace even an unchanged paragraph. Carry only the bounded
+// trailing suffix and its original reveal times, never stale DOM ranges.
+const { cadence, duration } = textReveal;
+type Edge = { text: string; times: number[]; offsets: number[] };
+const active = new WeakMap<HTMLElement, { finish: () => void; edge: Edge }>();
 let segmenter: Intl.Segmenter | undefined;
 type Append = ReturnType<typeof liveReplyAppend>;
 type Reply = { text: string; append: Append };
 
-const boundaries = new WeakMap<HTMLElement, ReturnType<typeof captureStructure>>();
+type Boundary = {
+  structure: ReturnType<typeof captureStructure>;
+  tail: ReturnType<typeof proseTail>;
+};
+const boundaries = new WeakMap<HTMLElement, Boundary>();
+
+function proseTail(body: HTMLElement) {
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  let last = walker.lastChild() as Text | null;
+  while (last && !last.data.trim()) last = walker.previousNode() as Text | null;
+  if (
+    !last?.parentElement?.matches('p,li,strong,em,a,h1,h2,h3,h4,h5,h6') ||
+    last.parentElement.closest('pre, table, [data-fence-key]')
+  )
+    return;
+  // The tail follows the last branch. Snapshot its sibling counts, not DOM
+  // identity: a repeated line or list item can change only an inner level.
+  const path: number[] = [];
+  for (
+    let parent: Element | null = last.parentElement;
+    parent && parent !== body;
+    parent = parent.parentElement
+  ) {
+    path.push(parent.childNodes.length);
+    if (parent.hasAttribute('data-reply')) break;
+  }
+  return { node: last, text: last.data, position: path.join('/') };
+}
 
 function clear(body: HTMLElement) {
   clearStructure(body);
-  active.get(body)?.();
+  active.get(body)?.finish();
 }
 
 // Completion stops the text sweep, but pending media still belong to the same
@@ -40,12 +62,13 @@ function markLive(
     performance.now() - value.append.at < cadence
   ) {
     body.dataset.contentReveal = 'on';
-    if (oldValue && !document.hidden) boundaries.set(body, captureStructure(body));
+    if (oldValue && !document.hidden)
+      boundaries.set(body, { structure: captureStructure(body), tail: proseTail(body) });
   } else if (oldValue && value.text !== oldValue.text) body.dataset.contentReveal = 'off';
 }
 
-function reveal(body: HTMLElement, append: Append, previous?: Append | null) {
-  const structure = boundaries.get(body);
+function reveal(body: HTMLElement, append: Append, previous?: Append | null, prior?: Edge) {
+  const before = boundaries.get(body);
   boundaries.delete(body);
   if (
     !append ||
@@ -56,92 +79,111 @@ function reveal(body: HTMLElement, append: Append, previous?: Append | null) {
     return;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   if (reducedMotion.matches) return;
-  revealStructure(body, structure);
-  if (append.text.length < 3 || append.text.length > 256 || !Intl.Segmenter) return;
-  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-  let last = walker.lastChild() as Text | null;
-  while (last && !last.data.trim()) last = walker.previousNode() as Text | null;
-  if (!last) return;
-  const tail = last;
-  if (
-    !tail.parentElement?.matches('p, li, strong, em') ||
-    tail.parentElement.closest('pre, table, [data-fence-key]')
-  )
-    return;
+  const tail = revealText(body, append, previous, prior, reducedMotion, before);
+  revealStructure(body, before?.structure, tail, append.text.length <= textReveal.limit);
+}
 
-  // Markdown may have consumed delimiters or trailing whitespace. Never hide old prose
-  // when the appended source is not the suffix of the last rendered text node.
-  // Leading spaces are already laid out and must not consume the first visible step.
-  const text = append.text.trim().slice(-tail.length);
+function revealText(
+  body: HTMLElement,
+  append: NonNullable<Append>,
+  previous: Append | null | undefined,
+  prior: Edge | undefined,
+  reducedMotion: MediaQueryList,
+  before?: Boundary
+) {
+  if (!append.text || !Intl.Segmenter) return;
+  const last = proseTail(body);
+  if (!last) return;
+  const tail = last.node;
+  // A non-rendering Markdown append may end with the same word as the old
+  // tail. An identical paragraph at a new position is still new content.
+  if (before?.tail?.text === last.text && before.tail.position === last.position) return;
+  const parent = tail.parentElement!;
+  // A reference destination can end in an existing label. Only treat a
+  // link as literal prose when its visible text is itself the destination.
+  const link = parent.closest('a');
+  if (link && link.textContent !== link.getAttribute('href')) return;
+  const delta = append.text.trim();
+  const text = delta.slice(-tail.length).trimStart();
   if (!text || !tail.data.endsWith(text)) return;
   const start = tail.length - text.length;
-  const started = append.at;
-  // A burst can arrive faster than the normal callback. Reuse the measured
-  // gap for this reply only; a pause must never lengthen the next reveal.
-  const duration =
-    previous && started > previous.at ? Math.min(cadence, started - previous.at) : cadence;
   segmenter ??= new Intl.Segmenter();
-  // A delta can complete the preceding grapheme. Check the join in context without
-  // enumerating the old prose; never paint a partial emoji or combining sequence.
   if (start > 0 && segmenter.segment(tail.data).containing(start)?.index !== start) return;
-  const offsets = Array.from(segmenter.segment(text), (part) => start + part.index);
-  if (offsets.length < 3) return;
-
-  // Distribute complete graphemes evenly, with the first visible immediately.
-  const steps = Math.min(Math.floor(duration / stepInterval), offsets.length);
-  if (steps < 2) return;
-  const boundary = (elapsed: number) => {
-    if (elapsed < 0) return start;
-    if (elapsed >= duration) return tail.length;
-    const step = Math.floor((elapsed * steps) / duration);
-    return offsets[1 + Math.floor((step * (offsets.length - 1)) / (steps - 1))] ?? tail.length;
-  };
-  const range = new Range();
-  range.setStart(tail, offsets[1]!);
-  range.setEnd(tail, tail.length);
-  const edge = new Range();
-  edge.setStart(tail, start);
-  edge.setEnd(tail, offsets[1]!);
-  const highlight = CSS.highlights.get(name) ?? new Highlight();
-  const soft = CSS.highlights.get(edgeName) ?? new Highlight();
-  highlight.add(range);
-  soft.add(edge);
-  CSS.highlights.set(name, highlight);
-  CSS.highlights.set(edgeName, soft);
-  let frame = requestAnimationFrame(tick);
-  // Hidden pages can suspend frames, so release the range on the transition itself.
-  active.set(body, finish);
-  document.addEventListener('visibilitychange', finish);
-  reducedMotion.addEventListener('change', finish);
-
-  function releaseTail() {
-    if (highlight.delete(range) && !highlight.size) CSS.highlights.delete(name);
+  // Count visible graphemes, not UTF-16 units or surrounding Markdown.
+  // Stop before building a schedule for a bulk append.
+  const offsets: number[] = [];
+  for (const part of segmenter.segment(text)) {
+    if (offsets.length === textReveal.limit) return;
+    offsets.push(start + part.index);
   }
-
+  const now = append.at;
+  const gap = previous ? Math.max(0, now - previous.at) : cadence;
+  const span = revealWindow(offsets.length, gap);
+  const times = offsets.map((_, i) => now + (span * i) / Math.max(1, offsets.length - 1));
+  // Catch up pending glyphs at the lightest shade, not at full ink. Already
+  // visible glyphs keep their age even if callbacks arrive faster than paint.
+  // Markdown drops trailing spaces until the next word arrives. Match the
+  // rendered prefix rather than subtracting the raw delta (which may include
+  // either separator). Never carry across a new node with no matching prefix.
+  const prefix = tail.data.slice(0, start).trimEnd();
+  if (prior && prefix.endsWith(prior.text)) {
+    const base = prefix.length - prior.text.length;
+    const first = prior.times.findIndex((at) => now - at < duration);
+    if (first >= 0) {
+      const keep = Math.max(first, prior.times.length + times.length - textReveal.limit);
+      offsets.unshift(...prior.offsets.slice(keep).map((offset) => base + offset));
+      times.unshift(...prior.times.slice(keep).map((at) => Math.min(now, at)));
+    }
+  }
+  const first = offsets[0]!;
+  const edge = { text: tail.data.slice(first), times, offsets: offsets.map((x) => x - first) };
+  // Highlight currentColor inherits the parent highlight, which would compound
+  // opacity on nested emphasis and links. Preserve the actual foreground once.
+  parent.style.setProperty('--mar-edge-ink', getComputedStyle(parent).color);
+  // Use a fixed number of adjacent ranges, not one animation per character.
+  const ranges = edgeBands.map(() => new Range());
+  let frame = 0;
+  function remove(i: number) {
+    const key = edgeBands[i]!;
+    const h = CSS.highlights.get(key);
+    if (h?.delete(ranges[i]!) && !h.size) CSS.highlights.delete(key);
+  }
   function finish() {
     document.removeEventListener('visibilitychange', finish);
     reducedMotion.removeEventListener('change', finish);
     cancelAnimationFrame(frame);
-    releaseTail();
-    soft.delete(edge);
-    if (!soft.size) CSS.highlights.delete(edgeName);
+    parent.style.removeProperty('--mar-edge-ink');
+    ranges.forEach((_, i) => remove(i));
     active.delete(body);
   }
-
-  function tick(now: number) {
-    const elapsed = Math.max(0, now - started);
-    if (!tail.isConnected) return finish();
-    const shown = boundary(elapsed);
-    const solid = boundary(elapsed - edgeDuration);
-    if (solid === tail.length) return finish();
-    if (range.startOffset !== shown) {
-      range.setStart(tail, shown);
-      edge.setEnd(tail, shown);
-      if (shown === tail.length) releaseTail();
+  function tick(t: number) {
+    t = Math.max(now, t);
+    if (!tail.isConnected || t - times.at(-1)! >= duration) return finish();
+    let end = times.length;
+    for (let i = 0; i < edgeBands.length; i++) {
+      const right = end;
+      while (end > 0 && t - times[end - 1]! < (i * duration) / (edgeBands.length - 1)) end--;
+      if (end === right) {
+        remove(i);
+        continue;
+      }
+      const range = ranges[i]!;
+      const from = offsets[end]!,
+        to = offsets[right] ?? tail.length;
+      if (range.startContainer !== tail || range.startOffset !== from) range.setStart(tail, from);
+      if (range.endOffset !== to) range.setEnd(tail, to);
+      const key = edgeBands[i]!;
+      const h = CSS.highlights.get(key);
+      if (!h) CSS.highlights.set(key, new Highlight(range));
+      else if (!h.has(range)) h.add(range);
     }
-    if (edge.startOffset !== solid) edge.setStart(tail, solid);
     frame = requestAnimationFrame(tick);
   }
+  active.set(body, { finish, edge });
+  document.addEventListener('visibilitychange', finish);
+  reducedMotion.addEventListener('change', finish);
+  tick(now);
+  return tail;
 }
 
 export const vReplyReveal: ObjectDirective<HTMLElement, Reply> = {
@@ -152,8 +194,19 @@ export const vReplyReveal: ObjectDirective<HTMLElement, Reply> = {
   },
   updated(body, { value, oldValue }) {
     if (value.append === oldValue?.append) return;
+    // A whitespace-only delta can leave the rendered DOM untouched. Let the
+    // existing reveal finish rather than clearing it on an invisible update.
+    if (
+      value.append &&
+      !value.append.text.trim() &&
+      value.text.trimEnd() === oldValue?.text.trimEnd()
+    ) {
+      boundaries.delete(body);
+      return;
+    }
+    const prior = active.get(body)?.edge;
     clear(body);
-    reveal(body, value.append, oldValue?.append);
+    reveal(body, value.append, oldValue?.append, prior);
   },
   beforeUnmount: clear
 };

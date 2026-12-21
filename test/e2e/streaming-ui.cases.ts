@@ -947,7 +947,8 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await holder.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
     await expect(holder).toHaveCSS('opacity', '1');
     const events = await view.evaluateHandle((root) => {
-      const calls: { tag: string; id: string; duration: number; from: string }[] = [];
+      const calls: { tag: string; id: string; duration: number; delay: number; from: string }[] =
+        [];
       const original = Element.prototype.animate;
       Element.prototype.animate = function (...args) {
         const animation = original.apply(this, args);
@@ -957,6 +958,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
             tag: this.localName,
             id: this.id,
             duration: Number(effect.getTiming().duration),
+            delay: Number(effect.getTiming().delay),
             from: String(effect.getKeyframes()[0]?.opacity)
           });
         return animation;
@@ -980,8 +982,9 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
       ['metrics', 'note'].map((id, i) => ({
         tag: i ? 'p' : 'section',
         id,
-        duration: 100,
-        from: '0.65'
+        duration: 200,
+        delay: 24 * i,
+        from: '0.35'
       }))
     );
     const chart =
@@ -999,6 +1002,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     expect(added.length).toBeGreaterThan(0);
     expect(added.length).toBeLessThanOrEqual(12);
     expect(added.every((x) => x.tag === 'tr')).toBe(true);
+    expect(added.every((x, i) => x.delay === Math.min(72, 24 * i))).toBe(true);
     await expect(field).toBeFocused();
     await expect(field).toHaveValue('active');
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1076,7 +1080,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
             return;
           }
           anim.pause();
-          const positions = [0, 50, 100].map((time) => {
+          const positions = [0, 100, 200].map((time) => {
             anim.currentTime = time;
             return Number(getComputedStyle(section).opacity);
           });
@@ -1094,7 +1098,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await expect(view.getByText('Added')).toBeVisible();
     const values = (await sample.evaluate((s) => s.result)) as number[];
     expect(values[0]).toBe(1);
-    expect(values[1]).toBeCloseTo(0.65);
+    expect(values[1]).toBeCloseTo(0.35);
     expect(values[2]).toBeGreaterThan(0.75);
     expect(values[2]).toBeLessThan(1);
     expect(values[3]).toBe(1);
@@ -1121,7 +1125,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
       await field.fill('draft');
       const holder = page.locator('#rich .markdown-interactive');
       await holder.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-      const expected = initial === 'reduce' ? [] : [100];
+      const expected = initial === 'reduce' ? [] : [200];
       expect(await starts.jsonValue()).toEqual(expected);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await expect(holder).toHaveCSS('animation-name', 'none');
@@ -1145,7 +1149,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await update(prefix);
     await view.scrollIntoViewIfNeeded();
     const holder = page.locator('#rich .markdown-interactive');
-    await expect(holder).toHaveCSS('opacity', '0.65');
+    await expect(holder).toHaveCSS('opacity', '0.35');
     const count = await view.evaluateHandle((root) => {
       const calls: string[] = [];
       const animate = Element.prototype.animate;
@@ -1196,7 +1200,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await update(start);
     await view.getByRole('button').click();
     const holder = page.locator('#rich .markdown-interactive');
-    await expect(holder).toHaveCSS('opacity', '0.65');
+    await expect(holder).toHaveCSS('opacity', '0.35');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(holder).toHaveCSS('opacity', '1');
     await page.emulateMedia({ reducedMotion: 'no-preference' });

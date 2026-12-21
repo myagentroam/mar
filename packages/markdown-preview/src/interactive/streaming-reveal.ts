@@ -94,8 +94,8 @@ export function observeStreamingReveal(surface: HTMLElement, holder: HTMLElement
       );
     });
     if (targets.length && !active.size) motion.addEventListener('change', cancel);
-    for (const node of targets) {
-      const animation = animateContent(node, 'mar-stream-reveal');
+    for (const [order, node] of targets.entries()) {
+      const animation = animateContent(node, 'mar-stream-reveal', order);
       active.set(node, animation);
       animation.onfinish = animation.oncancel = () => {
         if (active.get(node) === animation) active.delete(node);
