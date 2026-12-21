@@ -172,7 +172,7 @@ defineExpose({ openModelMenu });
   .composer-model-effort-popper
     .mar-ui-option.composer-model-effort-option-selected:not([aria-disabled='true'])
 ) {
-  background: var(--mar-fill-selection);
+  background-color: var(--mar-fill-selection);
 }
 
 :global(.composer-model-effort-popper) {

@@ -73,6 +73,9 @@ if (unregister) onBeforeUnmount(unregister);
   align-items: center;
   gap: var(--mar-ui-menu-row-gap);
   min-height: var(--mar-ui-menu-row-height, var(--mar-ui-compact-control-size));
+  /* Inset the painted state without opening gaps between pointer targets. */
+  border-block: var(--mar-ui-select-option-inset-block, 0) solid transparent;
+  background-clip: padding-box;
   border-radius: var(--mar-ui-menu-row-radius);
   padding-inline: var(--mar-ui-compact-option-padding-inline);
   color: var(--mar-ui-text-primary);
@@ -86,6 +89,8 @@ if (unregister) onBeforeUnmount(unregister);
 .mar-ui-option__content {
   flex: 1;
   min-width: 0;
+  /* Wrapped labels must keep their intrinsic row height including the transparent edges. */
+  margin-block: calc(-1 * var(--mar-ui-select-option-inset-block, 0px));
   overflow-wrap: anywhere;
 }
 .mar-ui-option__check {
@@ -103,11 +108,11 @@ if (unregister) onBeforeUnmount(unregister);
   }
 }
 .mar-ui-option[aria-selected='true'] {
-  background: var(--mar-ui-fill-selection);
+  background-color: var(--mar-ui-fill-selection);
 }
 @media (hover: hover) {
   .mar-ui-option:not([aria-disabled='true'], [aria-selected='true']):hover {
-    background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
+    background-color: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
   }
 }
 .mar-ui-option--active:not([aria-disabled='true']) {
