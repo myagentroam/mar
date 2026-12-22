@@ -262,6 +262,13 @@ describe('Connector routes', () => {
     expect(connectorPackageStatus(descriptor, {}).syncStatus).toBe('INCOMPATIBLE');
     const previous = { ...descriptor, version: '0.9.0' };
     expect(
+      connectorPackageStatus(descriptor, { connectors: { apiVersion: 1, packages: [previous] } })
+    ).toEqual({
+      syncStatus: 'READY',
+      installedVersion: previous.version,
+      targetVersion: descriptor.version
+    });
+    expect(
       connectorPackageStatus(descriptor, {
         connectors: {
           apiVersion: 1,

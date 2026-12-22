@@ -204,7 +204,7 @@ export class ConnectorSyncService {
           continue;
         }
         const installed = this.requireStore().get(descriptor.contentHash);
-        if (installed && !samePackage(installed.package, descriptor)) {
+        if (installed && installed.package.id !== descriptor.id) {
           nextFailures.set(descriptor.id, 'CONNECTOR_MANIFEST_MISMATCH');
           continue;
         }
@@ -223,7 +223,8 @@ export class ConnectorSyncService {
             if (!this.isCurrent(generation, signal)) return;
             await this.requireStore().install(descriptor, archive);
           }
-          nextActive.set(descriptor.id, descriptor);
+          // A catalog label is not an update. Keep references aligned with the verified manifest.
+          nextActive.set(descriptor.id, installed?.package ?? descriptor);
         } catch (error) {
           if (signal.aborted || !this.isCurrent(generation, signal)) return;
           nextFailures.set(descriptor.id, errorCode(error));
@@ -292,17 +293,6 @@ function serverKey(serverUrl: string, nodeId: string): string {
 function errorCode(error: unknown): string {
   if (error instanceof Error && /^[A-Z][A-Z0-9_]{1,80}$/u.test(error.message)) return error.message;
   return 'SYNC_FAILED';
-}
-
-function samePackage(left: ConnectorPackage, right: ConnectorPackage): boolean {
-  return (
-    left.id === right.id &&
-    left.version === right.version &&
-    left.contentHash === right.contentHash &&
-    left.size === right.size &&
-    left.configVersion === right.configVersion &&
-    left.runtimeApiVersion === right.runtimeApiVersion
-  );
 }
 
 // A closed stream without a terminal frame is not a removal signal. Validate the

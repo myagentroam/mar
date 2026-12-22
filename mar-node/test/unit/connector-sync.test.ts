@@ -223,6 +223,35 @@ describe('ConnectorSyncService', () => {
     await restarted.stop();
   });
 
+  it('reuses verified content under its installed version when only the catalog label changes', async () => {
+    const artifact = makePackage('1.0.0');
+    let descriptor = artifact.descriptor;
+    let downloads = 0;
+    const service = await createService(await temporaryRoot(), async (url) => {
+      if (String(url).endsWith('/packages')) return json({ packages: [descriptor] });
+      downloads++;
+      return new Response(artifact.archive);
+    });
+    try {
+      await refresh(service);
+      descriptor = { ...descriptor, version: '2.0.0' };
+      await refresh(service);
+      expect(downloads).toBe(1);
+      expect(service.capability()).toEqual({ apiVersion: 1, packages: [artifact.descriptor] });
+      const pin = await service.acquire('imagegen', '1.0.0');
+      expect(pin.manifest.version).toBe('1.0.0');
+      await pin.release();
+      descriptor = { ...descriptor, id: 'another' };
+      await refresh(service);
+      expect(service.capability()).toMatchObject({
+        packages: [],
+        failures: [{ id: 'another', code: 'CONNECTOR_MANIFEST_MISMATCH' }]
+      });
+    } finally {
+      await service.stop();
+    }
+  });
+
   it('restores only the last active version before the first successful sync after restart', async () => {
     const root = await temporaryRoot();
     const first = makePackage('1.0.0');

@@ -18,7 +18,7 @@ export function connectorPackageStatus(
       ...versions,
       syncStatus: failure.code === 'RUNTIME_API_INCOMPATIBLE' ? 'INCOMPATIBLE' : 'FAILED'
     };
-  if (installed?.version !== targetVersion || installed.contentHash !== descriptor.contentHash)
+  if (installed?.contentHash !== descriptor.contentHash)
     return { ...versions, syncStatus: 'PENDING' };
   if (
     installed.runtimeApiVersion !== descriptor.runtimeApiVersion ||
