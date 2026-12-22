@@ -292,7 +292,6 @@ function runBlankMenuCommand(command: string): void {
         v-if="mobileViewport"
         :persistent="false"
         placement="bottom-start"
-        popper-class="brand-mode-menu"
         @command="runBrandCommand"
       >
         <button
@@ -914,22 +913,12 @@ function runBlankMenuCommand(command: string): void {
     --mobile-nav-button-size: 36px;
   }
 
-  :global(.mar-ui-dropdown__popup.brand-mode-menu) {
-    --mar-ui-font-size-control: 1rem;
-  }
-
-  .brand-mode-item {
-    min-width: 184px;
-  }
-
-  .brand-mode-item:enabled[aria-checked='true'] {
-    color: var(--mar-control-focus);
-    background: color-mix(in srgb, var(--mar-palette-blue-activity) 21%, transparent);
+  .brand-mode-item[aria-checked='true'] {
+    font-weight: 600;
   }
 
   .brand-mode-item :deep([data-mar-icon='check']) {
-    order: 1;
-    margin-inline-start: auto;
+    display: none;
   }
 
   .brand-menu-trigger {

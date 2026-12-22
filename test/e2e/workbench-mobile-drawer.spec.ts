@@ -42,13 +42,21 @@ for (const theme of ['daylight', 'dark']) {
       await expect(brand).toHaveAttribute('aria-expanded', 'true');
       await expect(menu.getByRole('menuitem')).toHaveText(['版本 v0.10.1', 'Web性能', '帮助']);
       await expect(menu.getByRole('menuitemradio')).toHaveText(['工作', '自动化', '管理', '设置']);
-      await expect(menu.getByRole('menuitemradio', { checked: true })).toHaveText('工作');
+      const current = menu.getByRole('menuitemradio', { checked: true });
+      await expect(current).toHaveText('工作');
+      await expect(menu.locator('[data-mar-icon=check]:visible')).toHaveCount(0);
+      await expect(current).toHaveCSS('font-weight', '600');
       await expect(brand).toHaveCSS('font-size', '15px');
-      for (const item of await menu
-        .getByRole('menuitem')
-        .or(menu.getByRole('menuitemradio'))
-        .all()) {
-        await expect(item).toHaveCSS('font-size', '16px');
+      const items = menu.getByRole('menuitem').or(menu.getByRole('menuitemradio'));
+      for (const column of ['svg.mar-icon:visible', '.mar-ui-dropdown-item__label']) {
+        const starts = await items
+          .locator(column)
+          .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left));
+        expect(starts).toHaveLength(7);
+        expect(new Set(starts).size).toBe(1);
+      }
+      for (const item of await items.all()) {
+        await expect(item).toHaveCSS('font-size', '13px');
       }
       const version = menu.getByRole('menuitem', { name: '版本 v0.10.1，刷新当前页面' });
       const icons = menu.getByRole('menuitem').locator('svg.mar-icon');
