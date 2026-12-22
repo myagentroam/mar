@@ -43,7 +43,7 @@ interface ConversationFilePreviewOptions {
     readonly previewObjectUrl: (
       reference: ConversationFileReference,
       signal: AbortSignal
-    ) => Promise<string | undefined>;
+    ) => Promise<{ url: string | undefined; size: number }>;
   };
   readonly onDownloadError?: (error: unknown) => void;
 }
@@ -139,7 +139,7 @@ export function createConversationFilePreviewService(options: ConversationFilePr
         content.value.encoding === 'base64' &&
         filePreviewKind(path, 'base64') !== 'unsupported'
       ) {
-        const url = await options.source.previewObjectUrl(
+        const { url, size } = await options.source.previewObjectUrl(
           fileReference(nextFile),
           controller.signal
         );
@@ -147,6 +147,7 @@ export function createConversationFilePreviewService(options: ConversationFilePr
           if (url !== undefined) revokeWorkspaceDirectObjectUrl(url);
           return;
         }
+        content.value = { ...content.value, size };
         previewObject = url;
         contentUrl.value = url;
       }

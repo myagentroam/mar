@@ -119,19 +119,22 @@ describe('Public Hosted Conversation Boundaries', () => {
     expect(secondRequests).toEqual(['/api/conversation-templates']);
   });
 
-  it.each(['growth', 'shrink', 'over budget'])(
+  it.each(['growth', 'shrink', 'empty', 'over budget'])(
     'bounds binary previews by received bytes rather than the previous length: %s',
     async (change) => {
       const over = change === 'over budget';
-      const payload = over ? new Uint8Array(MAX_BINARY_PREVIEW_BYTES) : Uint8Array.of(1, 2, 3);
+      const chunks = over
+        ? [new Uint8Array(MAX_BINARY_PREVIEW_BYTES), Uint8Array.of(4)]
+        : change === 'empty'
+          ? []
+          : [Uint8Array.of(1), Uint8Array.of(2, 3)];
       const stream = new NodeStream(
         1,
         async () => {},
         () => {}
       );
       vi.spyOn(stream, Symbol.asyncIterator).mockImplementation(async function* () {
-        yield payload;
-        if (over) yield Uint8Array.of(4);
+        yield* chunks;
       });
       vi.spyOn(stream, 'endWrite').mockResolvedValue(undefined);
       vi.spyOn(stream, 'close').mockImplementation(() => {});
@@ -162,15 +165,30 @@ describe('Public Hosted Conversation Boundaries', () => {
       const signal = new AbortController().signal;
       expect(
         await downloads.objectUrl('node', { ...file, size: MAX_BINARY_PREVIEW_BYTES + 1 }, signal)
-      ).toBeUndefined();
-      const url = downloads.objectUrl('node', file, signal);
+      ).toEqual({ size: MAX_BINARY_PREVIEW_BYTES + 1, url: undefined });
+      const result = downloads.objectUrl('node', file, signal);
       if (over) {
-        await expect(url).rejects.toThrow('CONVERSATION_FILE_TOO_LARGE');
+        await expect(result).rejects.toThrow('CONVERSATION_FILE_TOO_LARGE');
         expect(abort).toHaveBeenCalledOnce();
         expect(stream.close).toHaveBeenCalledOnce();
-      } else await expect(url).resolves.toBe('blob:preview');
-      expect(write).toHaveBeenCalledOnce();
-      expect(write.mock.calls[0]![0]).toBe(payload);
+      } else {
+        const preview = createConversationFilePreviewService({
+          source: {
+            selectedConversationId: ref(file.conversationId),
+            readFile: vi.fn(),
+            downloadFile: vi.fn(),
+            contentUrl: vi.fn(),
+            previewObjectUrl: () => result
+          }
+        });
+        await preview.openFile(file);
+        expect(preview.contentUrl.value).toBe('blob:preview');
+        expect(preview.content.value?.size).toBe(change === 'empty' ? 0 : 3);
+        preview.dispose();
+      }
+      const expected = over ? chunks.slice(0, 1) : chunks;
+      expect(write).toHaveBeenCalledTimes(expected.length);
+      expected.forEach((chunk, index) => expect(write.mock.calls[index]![0]).toBe(chunk));
     }
   );
 

@@ -111,28 +111,25 @@ export function createConversationFileDownloadService(options: {
     });
   }
 
-  function objectUrl(
-    nodeId: string,
-    file: ConversationFileProjection,
-    signal: AbortSignal
-  ): Promise<string | undefined> {
-    if (file.size > MAX_BINARY_PREVIEW_BYTES) return Promise.resolve(undefined);
-    return readWorkspaceFileObjectUrl(file.displayName, signal, (sink) => {
-      // Enforce the preview budget on the live stream, not equality with an earlier size.
-      let remaining = MAX_BINARY_PREVIEW_BYTES;
+  async function objectUrl(nodeId: string, file: ConversationFileProjection, signal: AbortSignal) {
+    if (file.size > MAX_BINARY_PREVIEW_BYTES) return { size: file.size, url: undefined };
+    let size = 0;
+    const url = await readWorkspaceFileObjectUrl(file.displayName, signal, (sink) => {
+      // Use the same byte count for the preview budget and the displayed size.
       return receive(
         fileTarget({ nodeId, conversationId: file.conversationId }, fileReference(file)),
         {
           ...sink,
           write(chunk) {
-            remaining -= chunk.byteLength;
-            if (remaining < 0) throw new Error('CONVERSATION_FILE_TOO_LARGE');
+            size += chunk.byteLength;
+            if (size > MAX_BINARY_PREVIEW_BYTES) throw new Error('CONVERSATION_FILE_TOO_LARGE');
             return sink.write(chunk);
           }
         },
         signal
       );
     });
+    return { url, size };
   }
 
   return { describe, readRange, download, objectUrl };

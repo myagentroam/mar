@@ -442,8 +442,8 @@ function conversationTarget(nodeId: string): ConversationFileTarget | undefined 
 async function loadConversationFile(nodeId: string, path: string): Promise<void> {
   const target = conversationTarget(nodeId);
   const mimeType = query.get('mimeType') ?? '';
-  const size = Number(query.get('size'));
-  if (!target || !Number.isSafeInteger(size) || size < 0) {
+  const size = query.has('size') ? Number(query.get('size')) : undefined;
+  if (!target || (size !== undefined && (!Number.isSafeInteger(size) || size < 0))) {
     errorKey.value = 'generated.standaloneFilePreviewPage.theFilePreviewURLIsInvalid';
     loading.value = false;
     return;
@@ -452,7 +452,7 @@ async function loadConversationFile(nodeId: string, path: string): Promise<void>
   const textPreview = shouldReadTextFilePreview(path, mimeType);
   file.value = {
     path,
-    size,
+    ...(size === undefined ? {} : { size }),
     encoding: textPreview ? 'utf-8' : 'base64',
     content: '',
     truncated: false,
@@ -469,9 +469,9 @@ async function loadConversationFile(nodeId: string, path: string): Promise<void>
     if (!textPreview) {
       const snapshot = await conversationFiles.describe(target, signal);
       signal.throwIfAborted();
-      file.value = { ...file.value, size: snapshot.size };
-      objectUrl.value = await conversationFiles.objectUrl(nodeId, snapshot, signal);
-      contentUrl.value = objectUrl.value;
+      const preview = await conversationFiles.objectUrl(nodeId, snapshot, signal);
+      file.value = { ...file.value, size: preview.size };
+      objectUrl.value = contentUrl.value = preview.url;
       return;
     }
     file.value = await readFilePreview(

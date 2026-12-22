@@ -127,12 +127,12 @@ test('Standalone Hosted image keeps the logical path when switching to the origi
     workspaceId: 'conversation',
     conversationId: 'conversation',
     logicalPath: path,
-    path,
-    size: '300'
+    path
   });
   await page.goto(`${fixture.url}standalone-preview.html?${params}`);
   const image = page.locator('img.file-binary-preview');
   await expect(image).toHaveJSProperty('naturalWidth', 24);
+  await expect(page.locator('.mar-file-preview-eyebrow')).toHaveCount(0);
   const original = page.getByRole('button', { name: /View original|查看原图/u });
   await original.click();
   await expect(original).toHaveCount(0);
