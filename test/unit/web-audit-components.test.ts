@@ -104,6 +104,92 @@ function detail(index: number, message: string) {
 }
 
 describe('Audit management behavior', () => {
+  it.each([
+    [
+      'user.api_key.revoked',
+      'USER_API_KEY',
+      '用户 API Key',
+      'User API key',
+      '用户 API Key: 撤销',
+      'User API key: Revoke'
+    ],
+    [
+      'network_proxy_created',
+      'NETWORK_PROXY',
+      '网络代理',
+      'Network proxy',
+      '网络代理: 创建',
+      'Network proxy: Create'
+    ],
+    [
+      'connector.override',
+      'CONNECTOR',
+      '连接器',
+      'Connector',
+      '连接器: 修改目标设置',
+      'Connector: Update target settings'
+    ],
+    [
+      'automation.webhook.secret.reveal',
+      'automation_webhook_secret',
+      'Webhook 密钥',
+      'Webhook secret',
+      'Webhook 密钥: 查看',
+      'Webhook secret: View'
+    ],
+    [
+      'schedule.task.resolveproposal',
+      'AUTOMATION_TASK',
+      '自动化任务',
+      'Automation task',
+      'Session: 处理调度建议',
+      'Session: Resolve schedule proposal'
+    ],
+    [
+      'oauth_provider.updated',
+      'OAUTH_PROVIDER',
+      'OAuth 提供方',
+      'OAuth provider',
+      'OAuth: 修改',
+      'OAuth: Update'
+    ]
+  ] as const)(
+    'localizes the target of %s and retains the event code',
+    async (eventType, targetType, zh, en, zhAction, enAction) => {
+      const fixture = detailFixture();
+      try {
+        await flushComponent();
+        const opened = fixture.open(0);
+        fixture.pending[0]!.resolve({
+          ...events[0],
+          eventType,
+          targetType,
+          targetId: 'target-1',
+          hasConversationPayload: false
+        });
+        await opened;
+        for (const [locale, target, action] of [
+          ['zh-CN', zh, zhAction],
+          ['en-US', en, enAction]
+        ] as const) {
+          i18n.global.locale.value = locale;
+          await flushComponent();
+          const fields = fixture.view.findAll('MarDescriptionsItem');
+          const expectField = (label: string, value: string) => {
+            const field = fields.find((item) => item.props.label === label);
+            expect(field && textContent(field)).toBe(label + value);
+          };
+          expectField(i18n.global.t('audit.eventCode'), eventType);
+          expectField(i18n.global.t('generated.auditManagementPage.targetType'), target);
+          expectField(target, 'target-1');
+          expectField(i18n.global.t('generated.auditManagementPage.event2'), action);
+        }
+      } finally {
+        fixture.view.unmount();
+      }
+    }
+  );
+
   it('keeps B when detail requests succeed in reverse order', async () => {
     const fixture = detailFixture();
     try {

@@ -99,6 +99,12 @@ const resultLabels = computed(() => ({
 }));
 const targetTypeLabels = computed<Record<string, string>>(() => ({
   USER: translate('generated.auditManagementPage.user2'),
+  USER_API_KEY: translate('audit.business.userApiKey'),
+  NETWORK_PROXY: translate('audit.business.networkProxy'),
+  CONNECTOR: translate('audit.business.connector'),
+  automation_webhook_secret: translate('audit.business.webhookSecret'),
+  AUTOMATION_TASK: translate('audit.targets.automationTask'),
+  OAUTH_PROVIDER: translate('audit.targets.oauthProvider'),
   ORGANIZATION: translate('generated.auditManagementPage.organization2'),
   ENTERPRISE: translate('generated.auditManagementPage.enterprise'),
   NODE: translate('audit.business.node'),

@@ -21,6 +21,21 @@ const eventClasses: Readonly<Record<string, readonly [string, string]>> = {
   'user.created.by.admin': ['user', 'create'],
   'user.deleted.by.admin': ['user', 'delete'],
   'user.session.revoked': ['userSession', 'revoke'],
+  'user.api.key.created': ['userApiKey', 'create'],
+  'user.api.key.rotated': ['userApiKey', 'rotate'],
+  'user.api.key.revoked': ['userApiKey', 'revoke'],
+  'network.proxy.created': ['networkProxy', 'create'],
+  'network.proxy.updated': ['networkProxy', 'update'],
+  'network.proxy.deleted': ['networkProxy', 'delete'],
+  'connector.created': ['connector', 'create'],
+  'connector.updated': ['connector', 'update'],
+  'connector.deleted': ['connector', 'delete'],
+  'connector.uploaded': ['connector', 'upload'],
+  'connector.published': ['connector', 'publish'],
+  'connector.override': ['connector', 'override'],
+  'automation.webhook.secret.create': ['webhookSecret', 'create'],
+  'automation.webhook.secret.revoke': ['webhookSecret', 'revoke'],
+  'automation.webhook.secret.reveal': ['webhookSecret', 'reveal'],
   'node.registration.token.created': ['node', 'registrationToken'],
   'conversation.hosting.enable': ['node', 'hostingEnable'],
   'conversation.hosting.disable': ['node', 'hostingDisable'],
@@ -66,13 +81,15 @@ const eventClasses: Readonly<Record<string, readonly [string, string]>> = {
   'schedule.task.update': ['session', 'scheduleSave'],
   'schedule.task.propose': ['session', 'schedulePropose'],
   'schedule.task.remove': ['session', 'scheduleRemove'],
-  'schedule.task.resolveProposal': ['session', 'scheduleResolve'],
+  'schedule.task.resolveproposal': ['session', 'scheduleResolve'],
   'session.schedule.save': ['session', 'scheduleSave'],
   'session.schedule.remove': ['session', 'scheduleRemove'],
   'session.schedule.proposal.resolve': ['session', 'scheduleResolve'],
   'node.upgrade.request': ['node', 'upgradeRequest'],
   'node.upgrade.cancel': ['node', 'upgradeCancel'],
+  'node.idle.upgrade.updated': ['node', 'idleUpgrade'],
   'computer.use.enable': ['node', 'computerEnable'],
+  'computer.use.open': ['node', 'computerOpen'],
   'computer.use.disable': ['node', 'computerDisable'],
   // Historical route-level duplicates of the relay audits above.
   'computer.use.enabled': ['node', 'computerEnable'],
@@ -87,6 +104,7 @@ const eventClasses: Readonly<Record<string, readonly [string, string]>> = {
   'workspace.skills.git-exclude-repair': ['workspace', 'repairSkill'],
   'terminal.open': ['workspace', 'terminalOpen'],
   'terminal.command.open': ['workspace', 'terminalOpen'],
+  'terminal.copy.open': ['workspace', 'terminalCopy'],
   'terminal.close': ['workspace', 'terminalClose'],
   // Historical phases of the same terminal open; new records only emit terminal.open.
   'terminal.attach.authorize': ['workspace', 'terminalOpen'],
@@ -143,6 +161,7 @@ const eventClasses: Readonly<Record<string, readonly [string, string]>> = {
   'conversation.template.updated': ['template', 'update'],
   'conversation.template.published': ['template', 'publish'],
   'conversation.template.archived': ['template', 'archive'],
+  'conversation.template.disabled': ['template', 'disable'],
   'conversation.template.deleted': ['template', 'delete'],
   'conversation.template.tested': ['template', 'test'],
   'oauth.provider.created': ['oauth', 'create'],
@@ -171,7 +190,7 @@ const eventClasses: Readonly<Record<string, readonly [string, string]>> = {
 };
 /** Classify domain events, never HTTP paths or translated strings. */
 export function classifyAuditEvent(event: AuditPresentationEvent): readonly [string, string] {
-  const type = event.eventType.replaceAll('_', '.');
+  const type = event.eventType.toLowerCase().replaceAll('_', '.');
   const exact = Object.hasOwn(eventClasses, type) ? eventClasses[type] : undefined;
   if (exact) {
     if (type === 'workspace.files.mutate') {
