@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 ---
 
 # Conversations, Tools, and Notifications
@@ -20,6 +20,8 @@ The `mermaid`, `math`, and `ui/tsx` fences in replies can show previews. If rend
 ## Read the conversation and tool results
 
 The conversation shows your messages, Agent replies, plans, tools and commands, file changes, approvals, questions, and errors in order. Expand an item to see input or results supplied by its source; details may be limited by the source or display length. File-read details show only the lines and text supplied by the source. Expanding or copying does not reread a file or webpage. Select **Show more** for collapsed text; `[Truncated]` means the returned content itself is incomplete.
+
+Within a work process, **Web search** and **Web content** appear in separate groups. The number next to each group counts calls, not search results. Expand a group to see the status of each call, then expand a call to see the sources or page content it returned.
 
 Scroll up to load earlier history. If an individual text field exceeds its display limit, a notice explains that only its end is shown. When a tool or Agent request fails, check the error card. The queue may pause; review the cause before resuming or resending to avoid duplicate actions.
 

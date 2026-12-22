@@ -1150,7 +1150,12 @@ test('remeasures on resize and reveals a keyboard-focused link below the preview
   await expect(link).toBeInViewport();
 });
 
-test('mounts independent details only while open and releases them with the process', async ({
+async function openWebCall(group: Locator) {
+  await group.locator('> summary').click();
+  await group.locator('.conversation-tool-detail > summary').click();
+}
+
+test('mounts grouped web details only while open and releases them with the process', async ({
   page
 }) => {
   await page.goto(`${fixture.url}conversation-tool-detail.html?timeline=1&unified=1&web-layout`);
@@ -1160,9 +1165,9 @@ test('mounts independent details only while open and releases them with the proc
   const fetch = page.locator('[data-tool-presentation="WEB_FETCH"]');
   await expect(search.locator('.tool-detail, .conversation-tool-sources a')).toHaveCount(0);
   await expect(fetch.locator('.tool-detail')).toHaveCount(0);
-  await search.locator('> summary').click();
+  await openWebCall(search);
   await expect(search).toHaveJSProperty('open', true);
-  await fetch.locator('> summary').click();
+  await openWebCall(fetch);
   await expect(fetch).toHaveJSProperty('open', true);
   await expect(search.locator('.conversation-tool-sources a')).toHaveCount(7);
   await expect(search.locator('.conversation-tool-sources a').first()).toHaveAttribute(
@@ -1613,8 +1618,8 @@ for (const [width, theme] of [
       if ((await process.getAttribute('aria-expanded')) === 'false') await process.click();
       const search = page.locator('[data-tool-presentation="WEB_SEARCH"]');
       const fetch = page.locator('[data-tool-presentation="WEB_FETCH"]');
-      await search.locator('> summary').click();
-      await fetch.locator('> summary').click();
+      await openWebCall(search);
+      await openWebCall(fetch);
       await expect(search.locator('.web-query')).toHaveText('Documentation and release notes');
       await expect(search.locator('.web-output')).toHaveCount(0);
       await expect(search.locator('.tool-detail')).not.toContainText('copy-only input');
@@ -1680,7 +1685,7 @@ for (const [width, theme] of [
       );
       await search.locator('> summary').click();
       await expect(search.locator('.web-detail')).toHaveCount(0);
-      await search.locator('> summary').click();
+      await openWebCall(search);
       await expect(search.locator('.detail-preview-toggle')).toHaveAttribute(
         'aria-expanded',
         'false'
@@ -1758,7 +1763,7 @@ for (const [width, theme] of [
       const read = page.locator('[data-tool-presentation="READ"]');
       await read.locator('> summary').click();
       await read.locator('.conversation-tool-detail > summary').click();
-      await page.locator('[data-tool-presentation="WEB_SEARCH"] > summary').click();
+      await openWebCall(page.locator('[data-tool-presentation="WEB_SEARCH"]'));
       for (const group of await page
         .locator('details.conversation-record-group:not([data-tool-presentation])')
         .all())
@@ -1802,7 +1807,7 @@ test('specialized tool details replace live output with the authoritative result
     { useInnerText: false }
   );
   for (const kind of ['WEB_SEARCH', 'WEB_FETCH'])
-    await page.locator(`[data-tool-presentation="${kind}"] > summary`).click();
+    await openWebCall(page.locator(`[data-tool-presentation="${kind}"]`));
   const child = page.locator('.subagent-group');
   await child.locator('.conversation-record-group > summary').click();
   await child.locator('.conversation-tool-detail > summary').click();
@@ -2082,7 +2087,7 @@ for (const width of [1280, 390]) {
         await read.locator(':scope > summary').click();
         await read.locator('.conversation-tool-detail > summary').click();
         for (const kind of ['WEB_SEARCH', 'WEB_FETCH'])
-          await page.locator(`[data-tool-presentation="${kind}"] > summary`).click();
+          await openWebCall(page.locator(`[data-tool-presentation="${kind}"]`));
         await expect(
           page.locator('.conversation-tool-sources .mar-conversation-detail-text')
         ).toHaveCSS('font-size', thinkingStyle.fontSize);
@@ -2093,7 +2098,7 @@ for (const width of [1280, 390]) {
         const subagent = page.locator('.subagent-group');
         await subagent.locator('.conversation-record-group > summary').click();
         await subagent.locator('.conversation-tool-detail > summary').click();
-        const generic = page.locator('.tool-group:not(:has([data-tool-presentation="READ"]))');
+        const generic = page.locator('.tool-group:not(:has([data-tool-presentation]))');
         await generic.locator('.conversation-record-group > summary').click();
         await generic.locator('.conversation-tool-detail > summary').click();
         await expectGenericDetail(generic.locator('.generic-detail'));

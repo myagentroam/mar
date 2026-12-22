@@ -1018,20 +1018,28 @@ function stepDuration(item: ConversationItem): string | undefined {
           >
             <details
               class="conversation-record-group"
-              :data-tool-presentation="displayItem.type === 'read_group' ? 'READ' : undefined"
+              :data-tool-presentation="
+                displayItem.type === 'read_group' ? 'READ' : displayItem.webKind
+              "
               :open="groupedItemDisclosure[`group:${displayItem.id}`] === true"
               @toggle="updateGroupedItemDisclosure(`group:${displayItem.id}`, $event)"
             >
               <summary class="mar-disclosure-summary conversation-record-heading">
                 <MarIcon class="mar-disclosure-icon" name="chevron-right" />
                 <ConversationRecordIcon
-                  :kind="displayItem.type === 'read_group' ? 'READ' : 'tool_call'"
+                  :kind="
+                    displayItem.type === 'read_group'
+                      ? 'READ'
+                      : (displayItem.webKind ?? 'tool_call')
+                  "
                   class="conversation-record-icon"
                 />
                 <strong>{{
                   displayItem.type === 'read_group'
                     ? translate('toolPresentation.title.READ')
-                    : conversationItemLabel('tool_call')
+                    : displayItem.webKind
+                      ? translate(`toolPresentation.title.${displayItem.webKind}`)
+                      : conversationItemLabel('tool_call')
                 }}</strong>
                 <span
                   v-if="

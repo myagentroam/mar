@@ -932,6 +932,8 @@ describe('Conversation Show Aggregation', () => {
     const inFirstProcess = (id: string, kind: string, payload: unknown) =>
       item(id, kind, payload, 'COMPLETED', firstProcess);
     const displayItems = conversationDisplayItems([
+      inFirstProcess('search-1', 'tool_call', { toolPresentation: { kind: 'WEB_SEARCH' } }),
+      inFirstProcess('fetch-1', 'tool_call', { toolPresentation: { kind: 'WEB_FETCH' } }),
       tool('tool-1', firstProcess),
       inFirstProcess('command-1', 'command_execution', { command: 'one' }),
       read('read-1'),
@@ -949,6 +951,8 @@ describe('Conversation Show Aggregation', () => {
       tool('tool-2', firstProcess),
       inFirstProcess('command-2', 'command_execution', { command: 'two' }),
       read('read-2'),
+      inFirstProcess('fetch-2', 'tool_call', { toolPresentation: { kind: 'WEB_FETCH' } }),
+      inFirstProcess('search-2', 'tool_call', { toolPresentation: { kind: 'WEB_SEARCH' } }),
       inFirstProcess('summary-2', 'reasoning', {
         representation: 'summary',
         sections: [{ text: 'Summary two' }]
@@ -970,6 +974,8 @@ describe('Conversation Show Aggregation', () => {
       ['tool-1', 'tool_group'],
       ['command-1', 'command_group'],
       ['read-1', 'read_group'],
+      ['fetch-1', 'tool_group'],
+      ['search-1', 'tool_group'],
       ['summary-1', 'reasoning_group'],
       ['file-1', 'file_change_group'],
       ['other-process-1', 'tool_group'],
@@ -982,6 +988,8 @@ describe('Conversation Show Aggregation', () => {
       ['tool-1', 'tool-2'],
       ['command-1', 'command-2'],
       ['read-1', 'read-2'],
+      ['fetch-1', 'fetch-2'],
+      ['search-1', 'search-2'],
       ['summary-1', 'thinking-1', 'summary-2', 'thinking-2'],
       ['file-1', 'file-2'],
       ['other-process-1', 'other-process-2'],
@@ -1001,6 +1009,8 @@ describe('Conversation Show Aggregation', () => {
     ['command', 'command_execution', { command: 'verify' }],
     ['tool', 'tool_call', { toolName: 'inspect' }],
     ['read', 'tool_call', { toolPresentation: { kind: 'READ', paths: ['src/main.ts'] } }],
+    ['web search', 'tool_call', { toolPresentation: { kind: 'WEB_SEARCH' } }],
+    ['web fetch', 'tool_call', { toolPresentation: { kind: 'WEB_FETCH' } }],
     ['subagent', 'tool_call', { subagentOperation: 'STATUS', subagentId: 'child-1' }],
     ['file change', 'file_change', { changes: [{ path: 'src/main.ts', change: 'MODIFIED' }] }]
   ])('keeps %s aggregation across an in-process task list', (_category, kind, payload) => {
@@ -1246,10 +1256,10 @@ describe('Conversation Show Aggregation', () => {
           )
         ];
         const display = conversationDisplayItems(records);
-        if (kind === 'SKILL') {
+        if (kind !== 'SLEEP') {
           expect(display.map(({ id }) => id)).toEqual(['reasoning-1', 'command-1', 'call-1']);
           expect(display[2]).toMatchObject({
-            type: 'skill_group',
+            ...(kind === 'SKILL' ? { type: 'skill_group' } : { type: 'tool_group', webKind: kind }),
             items: [records[2], records[5]]
           });
         } else {

@@ -138,6 +138,9 @@ test('records a reproducible conversation detail performance sample', async ({ p
       click('[data-tool-presentation="WEB_SEARCH"] > summary');
       click('[data-tool-presentation="WEB_FETCH"] > summary');
       await frame();
+      click('[data-tool-presentation="WEB_SEARCH"] .conversation-tool-detail > summary');
+      click('[data-tool-presentation="WEB_FETCH"] .conversation-tool-detail > summary');
+      await frame();
       const expandMs = performance.now() - start;
       const expandedDom = document.querySelectorAll('main *').length;
       const switchStart = performance.now();

@@ -61,6 +61,7 @@ export type ConversationDisplayItem =
     }
   | {
       readonly type: 'tool_group';
+      readonly webKind?: 'WEB_SEARCH' | 'WEB_FETCH';
       readonly id: string;
       readonly items: readonly ConversationItem[];
     }
@@ -169,6 +170,8 @@ function groupType(
 ):
   | 'reasoning_group'
   | 'tool_group'
+  | 'WEB_SEARCH'
+  | 'WEB_FETCH'
   | 'read_group'
   | 'skill_group'
   | 'subagent_group'
@@ -186,7 +189,12 @@ function groupType(
     if (isSubagentToolCall(payload) || whiteboardOperation(payload)) return 'subagent_group';
     const presentation = toolPresentation(item.payload);
     if (presentation?.kind === 'READ') return 'read_group';
-    // Only Node-assigned processes can merge skill loads. Keep standalone records independent.
+    // Only process members gain a grouped heading. Detail-only facts stay in ordinary tools.
+    if (
+      item.processGroup?.id &&
+      (presentation?.kind === 'WEB_SEARCH' || presentation?.kind === 'WEB_FETCH')
+    )
+      return presentation.kind;
     if (presentation?.kind === 'SKILL' && item.processGroup?.id) return 'skill_group';
     if (!presentation && !isImageGenerationItem(item)) return 'tool_group';
   }
@@ -250,6 +258,8 @@ export function conversationProcessItemFacts(
     executing:
       item.status === 'IN_PROGRESS' &&
       (type === 'tool_group' ||
+        type === 'WEB_SEARCH' ||
+        type === 'WEB_FETCH' ||
         type === 'read_group' ||
         type === 'command_group' ||
         type === 'subagent_group' ||
@@ -281,6 +291,8 @@ export function conversationDisplayItems(
         ? [{ type, id: item.id, items: [item], text, preview, completed: true }]
         : [];
     }
+    if (type === 'WEB_SEARCH' || type === 'WEB_FETCH')
+      return [{ type: 'tool_group', webKind: type, id: item.id, items: [item] }];
     if (type !== undefined) return [{ type, id: item.id, items: [item] }];
     return [
       {
@@ -335,7 +347,7 @@ export function aggregateConversationDisplayItems(
       continue;
     }
     // Representation describes the source text, not a separate timeline category.
-    const key = entry.type;
+    const key = entry.type === 'tool_group' ? (entry.webKind ?? entry.type) : entry.type;
     // Standalone display rows can interrupt other categories, but not Agent collaboration.
     const index = entry.type === 'subagent_group' ? collaborationAnchor : anchors.get(key);
     const previous = index === undefined ? undefined : result[index];
