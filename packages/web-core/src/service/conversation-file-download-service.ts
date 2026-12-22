@@ -10,8 +10,7 @@ import {
   type WorkspaceDownloadSink
 } from './workspace-download-stream.js';
 import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stream-service.js';
-import { readWorkspaceFileObjectUrl } from './workspace-direct-object-url-service.js';
-import { MAX_BINARY_PREVIEW_BYTES } from '../util/file-preview.js';
+import { readBinaryPreview } from './workspace-binary-preview-service.js';
 import {
   conversationFileUrl,
   fileTarget,
@@ -99,37 +98,23 @@ export function createConversationFileDownloadService(options: {
     signal.throwIfAborted();
     await downloadWorkspaceFileToBrowser({
       fileName,
+      signal,
       // Full downloads follow the live stream, not a size observed before opening it.
       size: null,
       ...(options.activeWorker === undefined ? {} : { activeWorker: options.activeWorker }),
-      download: (sink, sinkSignal) =>
-        receive(
-          target,
-          sink,
-          sinkSignal === undefined ? signal : AbortSignal.any([signal, sinkSignal])
-        )
+      download: (sink, sinkSignal) => receive(target, sink, sinkSignal ?? signal)
     });
   }
 
   async function objectUrl(nodeId: string, file: ConversationFileProjection, signal: AbortSignal) {
-    if (file.size > MAX_BINARY_PREVIEW_BYTES) return { size: file.size, url: undefined };
-    let size = 0;
-    const url = await readWorkspaceFileObjectUrl(file.displayName, signal, (sink) => {
-      // Use the same byte count for the preview budget and the displayed size.
-      return receive(
-        fileTarget({ nodeId, conversationId: file.conversationId }, fileReference(file)),
-        {
-          ...sink,
-          write(chunk) {
-            size += chunk.byteLength;
-            if (size > MAX_BINARY_PREVIEW_BYTES) throw new Error('CONVERSATION_FILE_TOO_LARGE');
-            return sink.write(chunk);
-          }
-        },
-        signal
-      );
-    });
-    return { url, size };
+    const target = fileTarget({ nodeId, conversationId: file.conversationId }, fileReference(file));
+    return readBinaryPreview(
+      file.displayName,
+      file.size,
+      signal,
+      (sink) => receive(target, sink, signal),
+      'CONVERSATION_FILE_TOO_LARGE'
+    );
   }
 
   return { describe, readRange, download, objectUrl };

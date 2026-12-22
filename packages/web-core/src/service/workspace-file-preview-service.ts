@@ -14,7 +14,7 @@ import {
   shouldReadTextFilePreview,
   usesRawFilePreview
 } from '../util/file-preview.js';
-import { apiErrorFromResponse, errorCode } from '../util/api-error.js';
+import { errorCode } from '../util/api-error.js';
 
 type WorkspaceFileAccess = ReturnType<
   ReturnType<typeof createWorkspaceFileAccessService>['forWorkspace']
@@ -182,32 +182,34 @@ export function createWorkspaceFilePreviewService(input: {
         return state.fileContent.value;
       }
       if (target.history !== undefined && !textPreview) return state.fileContent.value;
+      const live = target.history === undefined && !isComposerAttachmentResourcePath(target.path);
       let identity: WorkspaceDirectFileIdentity | undefined;
-      const result = await readFilePreview(async (limit) => {
-        const range = await transfers.readPreviewRange(
-          fixedTarget,
-          limit,
-          identity,
-          readController.signal
-        );
-        readController.signal.throwIfAborted();
-        identity = { revision: range.revision, size: range.size };
-        const decoded = decodeFilePreviewContent(
-          range.bytes,
-          target.path,
-          range.nextOffset === null
-        );
-        const revision =
-          target.history === undefined && !isComposerAttachmentResourcePath(target.path)
-            ? await directFileContentRevision(range)
-            : undefined;
-        return {
-          ...decoded,
-          size: range.size,
-          nextOffset: range.nextOffset,
-          ...(revision === undefined ? {} : { revision })
-        };
-      }, current);
+      const result = await readFilePreview(
+        async (limit) => {
+          const range = await transfers.readPreviewRange(
+            fixedTarget,
+            limit,
+            identity,
+            readController.signal
+          );
+          readController.signal.throwIfAborted();
+          if (!live) identity = { revision: range.revision, size: range.size };
+          const decoded = decodeFilePreviewContent(
+            range.bytes,
+            target.path,
+            range.nextOffset === null
+          );
+          const revision = live ? await directFileContentRevision(range) : undefined;
+          return {
+            ...decoded,
+            size: range.size,
+            nextOffset: range.nextOffset,
+            ...(revision === undefined ? {} : { revision })
+          };
+        },
+        current,
+        live ? 'live' : 'snapshot'
+      );
       if (!current()) return;
       state.fileContent.value = previewContent(target.path, result);
       return state.fileContent.value;

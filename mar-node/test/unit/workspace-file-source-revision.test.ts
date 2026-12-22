@@ -154,8 +154,40 @@ it.each(['workspace', 'absolute', 'save'] as const)(
   }
 );
 
+it.each(['', 'ab', 'abcdef'])(
+  'streams the current file to EOF after replacement with %j',
+  async (content) => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-live-'));
+    try {
+      const target = join(root, filename);
+      await writeFile(target, 'abc');
+      const chunks = streamFileContent(filename, root, null);
+      await writeFile(target, content);
+      inspectPath.mockClear();
+      const received: Uint8Array[] = [];
+      const size = await sendFileDownload(
+        {
+          async write(chunk) {
+            received.push(chunk);
+          },
+          async endWrite() {},
+          async *[Symbol.asyncIterator]() {}
+        },
+        chunks,
+        null,
+        new AbortController().signal
+      );
+      expect(Buffer.concat(received).toString()).toBe(content);
+      expect(size).toBe(Buffer.byteLength(content));
+      expect(inspectPath).toHaveBeenCalledTimes(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);
+
 it.each(['shorter', 'longer'])(
-  'fails a full Workspace download if the file becomes %s',
+  'rejects a length-bound Workspace download if the file becomes %s',
   async (change) => {
     const root = await mkdtemp(join(tmpdir(), 'mar-file-revision-'));
     try {

@@ -196,9 +196,9 @@ export class BrowserRuntime {
       browserId,
       command: { id, size }
     } = input;
-    return this.sessions.use({ userId, workspaceId }, browserId, ({ tabs }) =>
-      sendFileDownload(stream, tabs.readDownloadStream(id, size, signal), size, signal)
-    );
+    return this.sessions.use({ userId, workspaceId }, browserId, async ({ tabs }) => {
+      await sendFileDownload(stream, tabs.readDownloadStream(id, size, signal), size, signal);
+    });
   }
 
   async agentAction(

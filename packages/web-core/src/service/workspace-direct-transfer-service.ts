@@ -382,7 +382,7 @@ export function createWorkspaceDirectTransferService(
         await receiveWorkspaceDownload(
           stream,
           input.sink,
-          transferredSize(input.descriptor),
+          input.descriptor.range?.length ?? input.descriptor.size,
           signal,
           input.onProgress
         );
@@ -1093,11 +1093,6 @@ async function applySignal(peer: RTCPeerConnection, signal: DirectSignal): Promi
   }
 }
 
-function transferredSize(descriptor: DirectTransferDescriptor): number {
-  return descriptor.direction === 'DOWNLOAD'
-    ? (descriptor.range?.length ?? descriptor.size)
-    : descriptor.size;
-}
 function fingerprint(sdp: string | undefined): string | undefined {
   return sdp?.match(/^a=fingerprint:(sha-256 [A-F0-9:]+)\r?$/imu)?.[1];
 }

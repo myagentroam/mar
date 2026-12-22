@@ -1,4 +1,11 @@
-import type { DirectTransferDescriptor, DirectTransferResource } from '@myagentroam/protocol';
+import {
+  isComposerAttachmentResourcePath,
+  type DirectTransferDescriptor,
+  type DirectTransferResource
+} from '@myagentroam/protocol';
+import type { createWorkspaceFileStreamClient } from './workspace-file-stream-client.js';
+import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stream-service.js';
+import { readBinaryPreview } from './workspace-binary-preview-service.js';
 import { sha256 } from '../util/sha256.js';
 import type { createWorkspaceDirectTransferService } from './workspace-direct-transfer-service.js';
 import type { WorkspaceDownloadSink } from './workspace-download-stream.js';
@@ -69,6 +76,65 @@ export async function directFileContentRevision(
   if (file.offset !== 0 || file.nextOffset !== null || file.bytes.byteLength !== file.size)
     return undefined;
   return sha256(file.bytes);
+}
+
+/** Full live reads carry only the authorized target. Git and private attachments stay bound. */
+export function workspaceFileReader(options: {
+  nodeId: string;
+  files: Pick<ReturnType<typeof createWorkspaceFileStreamClient>, 'download'>;
+  activeWorker?: (() => Promise<ServiceWorker | undefined>) | undefined;
+}) {
+  type Source = {
+    resource: DirectTransferResource;
+    metadata: () => Promise<WorkspaceDirectFileIdentity | undefined>;
+    signal: AbortSignal;
+  };
+  async function requiredMetadata(source: Source) {
+    const identity = await source.metadata();
+    source.signal.throwIfAborted();
+    if (!identity) throw new Error('NODE_RESPONSE_INVALID');
+    return identity;
+  }
+  async function fullFile(source: Source, known?: WorkspaceDirectFileIdentity) {
+    const { resource } = source;
+    const fileName = resource.path.split('/').at(-1) ?? 'file';
+    if (resource.kind === 'WORKSPACE_FILE' && !isComposerAttachmentResourcePath(resource.path))
+      return { direction: 'DOWNLOAD', resource, fileName, size: null } as const;
+    const identity = known ?? (await requiredMetadata(source));
+    return { direction: 'DOWNLOAD', resource, fileName, ...identity } as const;
+  }
+  async function preview(source: Source) {
+    const identity = await requiredMetadata(source);
+    const { signal } = source;
+    const descriptor = await fullFile(source, identity);
+    const result = await readBinaryPreview(
+      descriptor.fileName,
+      identity.size,
+      signal,
+      (sink) => options.files.download({ nodeId: options.nodeId, descriptor, sink, signal }),
+      'FILE_TOO_LARGE'
+    );
+    return { ...identity, ...result };
+  }
+  async function download(source: Source) {
+    const { signal } = source;
+    signal.throwIfAborted();
+    const descriptor = await fullFile(source);
+    return downloadWorkspaceFileToBrowser({
+      fileName: descriptor.fileName,
+      signal,
+      size: descriptor.size,
+      ...(options.activeWorker ? { activeWorker: options.activeWorker } : {}),
+      download: (sink, cancel) =>
+        options.files.download({
+          nodeId: options.nodeId,
+          descriptor,
+          sink,
+          signal: cancel ?? signal
+        })
+    });
+  }
+  return { preview, download };
 }
 
 type FileRangeInput = {

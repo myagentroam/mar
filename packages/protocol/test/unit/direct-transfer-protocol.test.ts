@@ -209,6 +209,30 @@ describe('workspace direct transfer protocol', () => {
     expect(sessionGroups).toEqual({ apiVersion: 1 });
   });
 
+  it('accepts a live whole Workspace file but not an unbounded range or Git snapshot', () => {
+    const descriptor = {
+      direction: 'DOWNLOAD',
+      resource: { kind: 'WORKSPACE_FILE', workspaceId: 'w', path: 'a.txt' },
+      fileName: 'a.txt',
+      size: null
+    };
+    expect(directTransferDescriptorSchema.parse(descriptor)).toEqual(descriptor);
+    for (const change of [
+      { range: { offset: 0, length: 2 } },
+      { revision: 'rev' },
+      {
+        resource: {
+          ...descriptor.resource,
+          path: 'mar-attachment://00000000-0000-4000-8000-000000000001/a.txt'
+        }
+      },
+      { resource: { ...descriptor.resource, kind: 'GIT_COMMIT_BLOB', commit: 'abc' } }
+    ])
+      expect(directTransferDescriptorSchema.safeParse({ ...descriptor, ...change }).success).toBe(
+        false
+      );
+  });
+
   it('accepts Workspace upload and bound Range download descriptors', () => {
     expect(
       directTransferDescriptorSchema.parse({

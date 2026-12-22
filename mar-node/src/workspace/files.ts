@@ -465,7 +465,7 @@ export async function readWorkspaceFileContentRange(
 export async function* streamFileContent(
   requestedPath: string,
   workspaceRoot: string | undefined,
-  size: number,
+  size: number | null,
   range?: { readonly offset: number; readonly length: number }
 ): AsyncIterable<Uint8Array> {
   const { path } = await resolveFileContentSource(requestedPath, workspaceRoot);
@@ -473,11 +473,11 @@ export async function* streamFileContent(
   try {
     // Use actual byte counts, not filesystem identity, to detect length mismatches.
     let offset = range?.offset ?? 0;
-    let remaining = range?.length ?? size;
+    let remaining = range?.length ?? size ?? Infinity;
     while (remaining > 0) {
       const bytes = Buffer.allocUnsafe(Math.min(remaining, FILE_READ_LIMIT));
       const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
-      if (bytesRead === 0) return; // The download sender rejects a short response.
+      if (bytesRead === 0) return; // Fixed transfers also check the count in the sender.
       offset += bytesRead;
       remaining -= bytesRead;
       yield bytes.subarray(0, bytesRead);

@@ -333,6 +333,70 @@ describe('Standalone Workspace direct transfer', () => {
     }
   });
 
+  it.each(['worker readiness', 'browser demand'])(
+    'releases a live download blocked on %s when the window closes',
+    async (phase) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          response({
+            manifest: {
+              nodeGeneration: 'generation-1',
+              directTransfer: { apiVersion: 3, transport: true, download: true }
+            }
+          })
+        )
+      );
+      const started = Promise.withResolvers<void>();
+      const stopped = vi.fn();
+      let port: MessagePort | undefined;
+      mocks.workerPost.mockImplementationOnce((_value, ports) => {
+        port = ports[0]!;
+        port.onmessage = (e) => stopped(e.data.type);
+        if (phase === 'worker readiness') started.resolve();
+        else port.postMessage({ type: 'created' });
+      });
+      const anchor = { style: {}, remove: vi.fn(), click: () => started.resolve() };
+      vi.spyOn(document, 'createElement').mockReturnValue(anchor as unknown as HTMLElement);
+      const service = createStandaloneWorkspaceDirectTransferService({
+        nodeId: 'node-1',
+        workspaceId: 'workspace-1',
+        activeDownloadWorker: async () => navigator.serviceWorker.controller ?? undefined
+      });
+      const pending = service.download('current.bin').catch((error) => error);
+      try {
+        await started.promise;
+        service.close();
+        await vi.waitFor(() => expect(stopped).toHaveBeenCalledWith('abort'));
+        expect(await pending).toMatchObject({ name: 'AbortError' });
+        if (phase === 'worker readiness')
+          expect(mocks.direct.openFileStream).not.toHaveBeenCalled();
+      } finally {
+        if (phase === 'worker readiness') port?.postMessage({ type: 'created' });
+        else port?.postMessage({ type: 'pull' });
+        await pending;
+        port?.close();
+        service.close();
+      }
+    }
+  );
+
+  it('does not start a live download if the window closes before dispatch', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => response({}))
+    );
+    const service = createStandaloneWorkspaceDirectTransferService({
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1'
+    });
+    const pending = service.download('current.bin');
+    service.close();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mocks.workerPost).not.toHaveBeenCalled();
+    expect(mocks.direct.openFileStream).not.toHaveBeenCalled();
+  });
+
   it('does not open an explicit download after the window closes during metadata lookup', async () => {
     const metadata = Promise.withResolvers<Response>();
     const fetchMock = vi.fn(async (url: string) =>
@@ -343,7 +407,9 @@ describe('Standalone Workspace direct transfer', () => {
       nodeId: 'node-1',
       workspaceId: 'workspace-1'
     });
-    const pending = service.download('late.bin');
+    const pending = service.download(
+      'mar-attachment://00000000-0000-4000-8000-000000000001/late.bin'
+    );
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     service.close();
     metadata.resolve(response({ file: { size: 3, revision: 'a'.repeat(64) } }));
@@ -403,9 +469,9 @@ describe('Standalone Workspace direct transfer', () => {
     downloadOrder.length = 0;
     mocks.direct.openFileStream.mockClear();
     await expect(service.download('assets/image.bin')).resolves.toBe('COMPLETED');
-    expect(downloadOrder).toEqual(['metadata']);
+    expect(downloadOrder).toEqual([]);
     expect(mocks.workerPost).toHaveBeenCalledWith(
-      expect.objectContaining({ fileName: 'image.bin', size: 3 }),
+      expect.objectContaining({ fileName: 'image.bin', size: null }),
       expect.any(Array)
     );
     expect(mocks.direct.openFileStream).toHaveBeenCalledExactlyOnceWith(
@@ -419,8 +485,7 @@ describe('Standalone Workspace direct transfer', () => {
           path: 'assets/image.bin',
           ...target
         },
-        size: 3,
-        revision: 'a'.repeat(64)
+        size: null
       }),
       expect.any(AbortSignal)
     );

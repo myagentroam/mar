@@ -38,6 +38,23 @@ async function mockWorkspaceFileStream(
   return () => ({ ...snapshot(), oldBodyRequests });
 }
 
+test('Standalone Workspace reads a replaced text file independently of its probe', async ({
+  page
+}) => {
+  let reads = 0;
+  const snapshot = await mockWorkspaceFileRelay(page, 'node', 'workspace', () =>
+    ++reads <= 2 ? Buffer.alloc(8192, 65) : Buffer.from('new content')
+  );
+  await page.goto(
+    `${fixture.url}standalone-preview.html?standaloneFile=1&nodeId=node&workspaceId=workspace&path=file.txt&write=1`
+  );
+  await expect(page.locator('.cm-content')).toHaveText('new content');
+  expect(snapshot().descriptors.map((d) => d.range)).toEqual([
+    { offset: 0, length: 4096 },
+    { offset: 0, length: 11 }
+  ]);
+});
+
 downloadTest(
   'Standalone Workspace image uses only HTTP until the user downloads it',
   async ({ page }) => {

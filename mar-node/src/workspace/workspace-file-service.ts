@@ -213,7 +213,7 @@ export class WorkspaceFileService {
     workspace: NodeWorkspace,
     input: {
       readonly path: string;
-      readonly size: number;
+      readonly size: number | null;
       readonly range?: {
         readonly offset: number;
         readonly length: number;

@@ -172,8 +172,11 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
         try {
           const status = await service.ensureTransport(nodeId, generation);
           if (status !== 'DIRECT_AVAILABLE') throw new Error(`Direct connection failed: ${status}`);
-          const download = async (range: (typeof ranges)[number], revokeOnFirstByte = false) => {
-            const destination = new Uint8Array(range.length);
+          const download = async (
+            range: (typeof ranges)[number] | undefined,
+            revokeOnFirstByte = false
+          ) => {
+            const destination = new Uint8Array(range?.length ?? size);
             let received = 0;
             let writes = 0;
             await service.download({
@@ -187,9 +190,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
                   path: 'sample.bin'
                 },
                 fileName: 'sample.bin',
-                revision,
-                size,
-                range
+                ...(range ? { revision, size, range } : { size: null })
               },
               signal: AbortSignal.timeout(8_000),
               sink: {
@@ -200,7 +201,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
                   if (revokeOnFirstByte && writes === 1) await host.revokeWorkspace();
                 },
                 async close() {
-                  if (received !== range.length) throw new Error('Truncated destination');
+                  if (received !== destination.length) throw new Error('Truncated destination');
                 },
                 async abort() {}
               }
@@ -214,6 +215,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
           };
           // The first business operation on the ready carrier is a file read, without a retry.
           const firstRead = await download(ranges[1]!);
+          const whole = await download(undefined);
           const uploadBytes = Uint8Array.from({ length: 520 * 1024 + 7 }, (_, i) => i % 241);
           const uploadHash = await crypto.subtle.digest('SHA-256', uploadBytes);
           const upload = service.upload({
@@ -245,7 +247,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
             () => null,
             (error: Error) => error.message
           );
-          return { channels, adaptive, firstRead, output, afterRevocation, newOpenError };
+          return { channels, adaptive, firstRead, whole, output, afterRevocation, newOpenError };
         } finally {
           service.close();
         }
@@ -262,6 +264,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
     );
     expect(actual.channels).toEqual(['mar-node-stream']);
     expect(actual.adaptive).toBe(true);
+    expect(actual.whole.checksum).toEqual([...createHash('sha256').update(bytes).digest()]);
     expect(perFileControl).toEqual([]);
     expect(actual.firstRead.checksum).toEqual(actual.output[1]?.checksum);
     expect(actual.afterRevocation.checksum).toEqual(actual.output[0]?.checksum);

@@ -105,7 +105,7 @@ describe('Workspace file preview service', () => {
       privateAttachment: true
     }
   ])(
-    'keeps one stream snapshot and does not retry a failed range over HTTP ($path)',
+    'pins only private attachment metadata and does not retry a failed range over HTTP ($path)',
     async ({ path, privateAttachment }) => {
       const failure = new Error('DIRECT_FILE_REVISION_CHANGED');
       const readPreviewRange = vi
@@ -122,7 +122,9 @@ describe('Workspace file preview service', () => {
       await preview.open(1, fileTarget({ path }));
       expect(readPreviewRange).toHaveBeenCalledTimes(2);
       expect(readPreviewRange.mock.calls[0]?.[2]).toBeUndefined();
-      expect(readPreviewRange.mock.calls[1]?.[2]).toEqual({ revision: 'snapshot', size: 100 });
+      expect(readPreviewRange.mock.calls[1]?.[2]).toEqual(
+        privateAttachment ? { revision: 'snapshot', size: 100 } : undefined
+      );
       expect(page.error.value).toBe(failure);
       expect(page.fileContent.value?.content).toBe('');
       if (privateAttachment) {
@@ -417,6 +419,20 @@ describe('Workspace file preview service', () => {
     });
   });
 
+  it('uses the replacement text and its edit revision when probe and preview differ', async () => {
+    const readPreviewRange = vi
+      .fn()
+      .mockResolvedValueOnce(directRange('p'.repeat(4096), 9000, 4096))
+      .mockResolvedValueOnce(directRange('new', 3, null));
+    const { preview } = createHarness({ transfers: { readPreviewRange } });
+    await preview.open(1, defaultTarget);
+    expect(preview.page(1).fileContent.value).toMatchObject({
+      size: 3,
+      content: 'new',
+      revision: contentRevision('new')
+    });
+  });
+
   it('surfaces a failed expanded stream read without switching resources or retrying over HTTP', async () => {
     const target = fileTarget({
       path: 'src/file.txt',
@@ -435,7 +451,7 @@ describe('Workspace file preview service', () => {
     const signal = expect.any(AbortSignal);
     expect(readPreviewRange.mock.calls).toEqual([
       [target, 4096, undefined, signal],
-      [target, 512 * 1024, { revision: 'stream-revision', size: 9000 }, signal]
+      [target, 512 * 1024, undefined, signal]
     ]);
     expect(preview.page(1).error.value).toBe(failure);
     expect(preview.page(1).fileContent.value?.content).toBe('');

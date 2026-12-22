@@ -247,64 +247,86 @@ describe('Workspace direct file operations', () => {
     }
   );
 
-  it.each(['before-start', 'after-start', 'cancel', 'success'] as const)(
-    'does not replay the browser download at %s',
-    async (phase) => {
-      const ports: MessagePort[] = [];
-      const messages: unknown[] = [];
-      const click = vi.fn();
-      vi.stubGlobal('navigator', {
-        serviceWorker: {
-          controller: {
-            postMessage(_value: unknown, transferred: MessagePort[]) {
-              const port = transferred[0]!;
-              ports.push(port);
-              port.onmessage = (event) => messages.push(event.data);
-              port.postMessage({ type: 'created' });
-              port.postMessage({ type: 'pull' });
-            }
+  it.each([
+    'before-start',
+    'after-start',
+    'cancel',
+    'cancel-at-close',
+    'window-close',
+    'not-started',
+    'success'
+  ] as const)('does not replay the browser download at %s', async (phase) => {
+    const ports: MessagePort[] = [];
+    const owner = new AbortController();
+    const click = vi.fn();
+    vi.stubGlobal('navigator', {
+      serviceWorker: {
+        controller: {
+          postMessage(_value: unknown, transferred: MessagePort[]) {
+            const port = transferred[0]!;
+            ports.push(port);
+            port.onmessage = (event) => {
+              if (event.data.type !== 'close') return;
+              if (phase === 'window-close') return owner.abort();
+              if (phase === 'success') port.postMessage({ type: 'finished' });
+              else
+                port.postMessage({
+                  type: 'cancel',
+                  reason:
+                    phase === 'not-started'
+                      ? 'DIRECT_DOWNLOAD_NOT_STARTED'
+                      : 'DIRECT_DOWNLOAD_CANCELLED'
+                });
+            };
+            port.postMessage({ type: 'created' });
+            port.postMessage({ type: 'pull' });
           }
         }
-      });
-      vi.stubGlobal('document', {
-        body: { append: vi.fn() },
-        createElement: () => ({
-          style: {},
-          click,
-          remove: vi.fn()
-        })
-      });
-      const download = vi.fn<Parameters<typeof downloadWorkspaceFileToBrowser>[0]['download']>(
-        async (sink, signal) => {
-          if (phase === 'before-start') throw new Error('PREPARE_FAILED');
-          if (phase === 'cancel') {
-            const cancelled = new Promise<void>((resolve) =>
-              signal!.addEventListener('abort', () => resolve(), { once: true })
-            );
-            ports[0]!.postMessage({ type: 'cancel', reason: 'DIRECT_DOWNLOAD_CANCELLED' });
-            await cancelled;
-            throw new Error('CANCELLED');
-          }
-          await sink.write(new Uint8Array([1, 2, 3]));
-          if (phase === 'after-start') throw new Error('CONSUMER_FAILED');
-          await sink.close();
-        }
-      );
-      try {
-        const result = downloadWorkspaceFileToBrowser({
-          fileName: 'image.bin',
-          size: identity.size,
-          activeWorker: async () => navigator.serviceWorker.controller ?? undefined,
-          download
-        });
-        if (phase === 'before-start') await expect(result).rejects.toThrow('PREPARE_FAILED');
-        else if (phase === 'after-start') await expect(result).rejects.toThrow('CONSUMER_FAILED');
-        else await expect(result).resolves.toBe(phase === 'success' ? 'COMPLETED' : 'CANCELLED');
-        expect(click).toHaveBeenCalledTimes(phase === 'after-start' || phase === 'success' ? 1 : 0);
-        expect(download).toHaveBeenCalledOnce();
-      } finally {
-        for (const port of ports) port.close();
       }
+    });
+    vi.stubGlobal('document', {
+      body: { append: vi.fn() },
+      createElement: () => ({
+        style: {},
+        click,
+        remove: vi.fn()
+      })
+    });
+    const download = vi.fn<Parameters<typeof downloadWorkspaceFileToBrowser>[0]['download']>(
+      async (sink, signal) => {
+        if (phase === 'before-start') throw new Error('PREPARE_FAILED');
+        if (phase === 'cancel') {
+          const cancelled = new Promise<void>((resolve) =>
+            signal!.addEventListener('abort', () => resolve(), { once: true })
+          );
+          ports[0]!.postMessage({ type: 'cancel', reason: 'DIRECT_DOWNLOAD_CANCELLED' });
+          await cancelled;
+          throw new Error('CANCELLED');
+        }
+        if (phase !== 'not-started') await sink.write(new Uint8Array([1, 2, 3]));
+        if (phase === 'after-start') throw new Error('CONSUMER_FAILED');
+        await sink.close();
+      }
+    );
+    try {
+      const result = downloadWorkspaceFileToBrowser({
+        fileName: 'image.bin',
+        signal: owner.signal,
+        size: phase === 'success' ? identity.size : null,
+        activeWorker: async () => navigator.serviceWorker.controller ?? undefined,
+        download
+      });
+      if (phase === 'before-start') await expect(result).rejects.toThrow('PREPARE_FAILED');
+      else if (phase === 'after-start') await expect(result).rejects.toThrow('CONSUMER_FAILED');
+      else if (phase === 'window-close')
+        await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+      else if (phase === 'not-started')
+        await expect(result).rejects.toThrow('DIRECT_DOWNLOAD_NOT_STARTED');
+      else await expect(result).resolves.toBe(phase === 'success' ? 'COMPLETED' : 'CANCELLED');
+      expect(click).toHaveBeenCalledTimes(phase === 'before-start' || phase === 'cancel' ? 0 : 1);
+      expect(download).toHaveBeenCalledOnce();
+    } finally {
+      for (const port of ports) port.close();
     }
-  );
+  });
 });

@@ -9,6 +9,8 @@ import { directDownloadServiceWorkerPlugin } from '../../packages/web-core/scrip
 // @test-covers packages/web-core/src/service/workspace-direct-download-stream-service.ts
 for (const [fileName, content] of [
   ['empty.bin', ''],
+  ['live-empty.bin', ''],
+  ['live.bin', 'direct download'],
   ['nonempty.bin', 'direct download']
 ] as const) {
   test(`Service Worker completes the browser download and cleans up ${fileName}`, async ({

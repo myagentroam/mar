@@ -2,13 +2,11 @@ import type { WorkspaceDirectFileIdentity } from '../model/workspace-direct-file
 import type { NodeWorkbenchManifest } from '../model/workbench.js';
 import { createWorkbenchLiveService } from './workbench-live-service.js';
 import { createWorkspaceDirectTransferService } from './workspace-direct-transfer-service.js';
-import { readWorkspaceFileObjectUrl } from './workspace-direct-object-url-service.js';
-import { MAX_BINARY_PREVIEW_BYTES } from '../util/file-preview.js';
-import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stream-service.js';
 import type { ScopedHttpService } from './scoped-http-service.js';
 import { createWorkbenchNodeConnectionService } from './workbench-node-connection-service.js';
 import { createWorkspaceFileStreamClient } from './workspace-file-stream-client.js';
 import {
+  workspaceFileReader,
   readWorkspaceDirectFileMetadata,
   readWorkspaceFileRange
 } from './workspace-direct-file-read-service.js';
@@ -162,21 +160,17 @@ export function createStandaloneWorkspaceDirectTransferService(input: {
     );
   }
 
-  async function objectUrl(path: string) {
+  const reader = workspaceFileReader({
+    nodeId: input.nodeId,
+    files,
+    activeWorker: input.activeDownloadWorker
+  });
+  function source(path: string) {
     const resource = fileResource(path);
-    const identity = await metadata(resource);
-    if (identity.size > MAX_BINARY_PREVIEW_BYTES) return { ...identity, url: undefined };
-    const signal = lifetime.signal;
-    const fileName = path.split('/').at(-1) ?? 'file';
-    const url = await readWorkspaceFileObjectUrl(fileName, signal, (sink) =>
-      files.download({
-        nodeId: input.nodeId,
-        descriptor: { direction: 'DOWNLOAD', resource, fileName, ...identity },
-        sink,
-        signal
-      })
-    );
-    return { url, ...identity };
+    return { resource, signal: lifetime.signal, metadata: () => metadata(resource) };
+  }
+  function objectUrl(path: string) {
+    return reader.preview(source(path));
   }
 
   async function metadata(resource: ReturnType<typeof fileResource>) {
@@ -193,25 +187,8 @@ export function createStandaloneWorkspaceDirectTransferService(input: {
     return identity;
   }
 
-  async function download(path: string): Promise<'COMPLETED' | 'CANCELLED'> {
-    const signal = lifetime.signal;
-    const resource = fileResource(path);
-    const identity = await metadata(resource);
-    const fileName = path.split('/').at(-1) ?? 'download';
-    return downloadWorkspaceFileToBrowser({
-      fileName,
-      size: identity.size,
-      ...(input.activeDownloadWorker === undefined
-        ? {}
-        : { activeWorker: input.activeDownloadWorker }),
-      download: (sink, cancellation) =>
-        files.download({
-          nodeId: input.nodeId,
-          descriptor: { direction: 'DOWNLOAD', resource, fileName, ...identity },
-          sink,
-          signal: cancellation === undefined ? signal : AbortSignal.any([signal, cancellation])
-        })
-    });
+  function download(path: string) {
+    return reader.download(source(path));
   }
 
   function networkChanged(): void {

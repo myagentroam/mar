@@ -1,7 +1,7 @@
 import { createUuid } from '../util/uuid.js';
 import type { WorkspaceDownloadSink } from './workspace-download-stream.js';
 import {
-  createWorkspaceDirectObjectUrlSink,
+  readWorkspaceFileObjectUrl,
   revokeWorkspaceDirectObjectUrl,
   triggerBrowserFileDownload
 } from './workspace-direct-object-url-service.js';
@@ -10,17 +10,21 @@ import {
 export async function downloadWorkspaceFileToBrowser(input: {
   readonly fileName: string;
   readonly size: number | null;
+  readonly signal?: AbortSignal;
   readonly activeWorker?: () => Promise<ServiceWorker | undefined>;
   readonly download: (sink: WorkspaceDownloadSink, signal?: AbortSignal) => Promise<void>;
 }): Promise<'COMPLETED' | 'CANCELLED'> {
   const worker = await input.activeWorker?.();
+  input.signal?.throwIfAborted();
   if (worker !== undefined) {
     const target = await createWorkspaceDirectDownloadStream(
       input.fileName,
       input.size,
-      async () => worker
+      async () => worker,
+      input.signal
     );
     try {
+      target.signal.throwIfAborted();
       await input.download(target.sink, target.signal);
       return 'COMPLETED';
     } catch (error) {
@@ -30,16 +34,17 @@ export async function downloadWorkspaceFileToBrowser(input: {
     }
   }
 
-  const target = await createWorkspaceDirectObjectUrlSink(input.fileName);
+  const url = await readWorkspaceFileObjectUrl(input.fileName, input.signal, (sink) =>
+    input.download(sink, input.signal)
+  );
   try {
-    await input.download(target.sink);
-    const url = await target.objectUrl();
+    input.signal?.throwIfAborted();
     triggerBrowserFileDownload(url, input.fileName);
     // The browser may resolve the object URL after the anchor's click task.
     setTimeout(() => revokeWorkspaceDirectObjectUrl(url), 60_000);
     return 'COMPLETED';
   } catch (error) {
-    await target.sink.abort().catch(() => undefined);
+    revokeWorkspaceDirectObjectUrl(url);
     throw error;
   }
 }
@@ -61,54 +66,77 @@ const BACKPRESSURE_TIMEOUT_MS = 30_000;
 export async function createWorkspaceDirectDownloadStream(
   fileName: string,
   size: number | null,
-  activeWorker: () => Promise<ServiceWorker | undefined>
+  activeWorker: () => Promise<ServiceWorker | undefined>,
+  owner?: AbortSignal
 ): Promise<WorkspaceDirectDownloadStream> {
   const worker = await activeWorker();
   if (worker === undefined) throw new Error('DIRECT_DOWNLOAD_STREAM_UNAVAILABLE');
+  owner?.throwIfAborted();
   const channel = new MessageChannel();
   const id = createUuid().replaceAll('-', '');
   const abortController = new AbortController();
-  let created = false;
+  // A blocked write belongs to both the browser download and the owning view.
+  const signal = owner ? AbortSignal.any([owner, abortController.signal]) : abortController.signal;
   let downloadStarted = false;
   let streamClosed = false;
   let wasCancelled = false;
   let downloadFrame: HTMLIFrameElement | undefined;
-  let credits = 0;
-  const creditWaiters: Array<() => void> = [];
-
-  const createdPromise = new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      channel.port1.postMessage({ type: 'abort' });
-      channel.port1.close();
-      reject(new Error('DIRECT_DOWNLOAD_STREAM_TIMEOUT'));
-    }, CONTROL_TIMEOUT_MS);
-    channel.port1.onmessage = (event: MessageEvent<unknown>) => {
-      const value = event.data as { readonly type?: unknown; readonly reason?: unknown };
-      if (value.type === 'created') {
-        created = true;
+  // The transfer writes serially. Pull credit can arrive before a write, but
+  // only the worker can confirm that it accepted the final close (even for zero bytes).
+  let credit = false;
+  type Reply = 'created' | 'pull' | 'finished';
+  let pending: { type: Reply; resolve: () => void } | undefined;
+  function waitFor(type: Reply): Promise<void> {
+    signal.throwIfAborted();
+    if (type === 'pull' && credit) {
+      credit = false;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () =>
+          abortController.abort(
+            new Error(
+              type === 'pull'
+                ? 'DIRECT_DOWNLOAD_BACKPRESSURE_TIMEOUT'
+                : 'DIRECT_DOWNLOAD_STREAM_TIMEOUT'
+            )
+          ),
+        type === 'created' ? CONTROL_TIMEOUT_MS : BACKPRESSURE_TIMEOUT_MS
+      );
+      const cleanup = () => {
         clearTimeout(timeout);
-        resolve();
-        return;
-      }
-      if (value.type === 'pull') {
-        credits += 1;
-        creditWaiters.shift()?.();
-        return;
-      }
-      if (value.type === 'cancel') {
-        wasCancelled = value.reason === 'DIRECT_DOWNLOAD_CANCELLED';
-        abortController.abort(
-          new DOMException(
-            typeof value.reason === 'string' ? value.reason : 'Direct download cancelled',
-            'AbortError'
-          )
-        );
-        removeDownloadFrame();
-        return;
-      }
-      if (value.type === 'finished') removeDownloadFrame(1_000);
-    };
-  });
+        signal.removeEventListener('abort', onAbort);
+        pending = undefined;
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(signal.reason);
+      };
+      pending = {
+        type,
+        resolve: () => {
+          cleanup();
+          resolve();
+        }
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+  channel.port1.onmessage = (event: MessageEvent<unknown>) => {
+    const value = event.data as { type?: unknown; reason?: unknown };
+    if (value.type === 'cancel') {
+      wasCancelled = value.reason === 'DIRECT_DOWNLOAD_CANCELLED';
+      abortController.abort(
+        new DOMException(
+          typeof value.reason === 'string' ? value.reason : 'Direct download cancelled',
+          'AbortError'
+        )
+      );
+      removeDownloadFrame();
+    } else if (pending && pending.type === value.type) pending.resolve();
+    else if (value.type === 'pull') credit = true;
+  };
   worker.postMessage(
     {
       type: 'direct-download.create',
@@ -118,7 +146,12 @@ export async function createWorkspaceDirectDownloadStream(
     },
     [channel.port2]
   );
-  await createdPromise;
+  try {
+    await waitFor('created');
+  } catch (error) {
+    abort();
+    throw error;
+  }
 
   function startDownload(): void {
     if (downloadStarted) return;
@@ -144,45 +177,24 @@ export async function createWorkspaceDirectDownloadStream(
     if (frame !== undefined) setTimeout(() => frame.remove(), delay);
   }
 
-  async function waitForCredit(): Promise<void> {
-    if (credits > 0) {
-      credits -= 1;
-      return;
-    }
-    await new Promise<void>((resolve, reject) => {
-      let waiter: () => void;
-      const timeout = setTimeout(() => {
-        const index = creditWaiters.indexOf(waiter);
-        if (index >= 0) creditWaiters.splice(index, 1);
-        const error = new Error('DIRECT_DOWNLOAD_BACKPRESSURE_TIMEOUT');
-        abortController.abort(error);
-        reject(error);
-      }, BACKPRESSURE_TIMEOUT_MS);
-      const onAbort = () => {
-        const index = creditWaiters.indexOf(waiter);
-        if (index >= 0) creditWaiters.splice(index, 1);
-        clearTimeout(timeout);
-        reject(abortController.signal.reason);
-      };
-      abortController.signal.addEventListener('abort', onAbort, { once: true });
-      waiter = () => {
-        clearTimeout(timeout);
-        abortController.signal.removeEventListener('abort', onAbort);
-        resolve();
-      };
-      creditWaiters.push(waiter);
-    });
-    credits -= 1;
+  function abort() {
+    if (streamClosed) return;
+    streamClosed = true;
+    abortController.abort();
+    channel.port1.postMessage({ type: 'abort' });
+    channel.port1.close();
+    removeDownloadFrame();
   }
 
   return {
-    signal: abortController.signal,
+    signal,
     cancelled: () => wasCancelled,
     sink: {
       async write(bytes) {
-        if (streamClosed || !created) throw new Error('DIRECT_DOWNLOAD_STREAM_CLOSED');
+        if (streamClosed) throw new Error('DIRECT_DOWNLOAD_STREAM_CLOSED');
         startDownload();
-        await waitForCredit();
+        await waitFor('pull');
+        signal.throwIfAborted();
         const buffer = bytes.buffer.slice(
           bytes.byteOffset,
           bytes.byteOffset + bytes.byteLength
@@ -191,16 +203,15 @@ export async function createWorkspaceDirectDownloadStream(
       },
       async close() {
         if (streamClosed) return;
-        streamClosed = true;
         startDownload();
         channel.port1.postMessage({ type: 'close' });
+        await waitFor('finished');
+        streamClosed = true;
+        channel.port1.close();
+        removeDownloadFrame(1000);
       },
       async abort() {
-        if (streamClosed) return;
-        streamClosed = true;
-        channel.port1.postMessage({ type: 'abort' });
-        channel.port1.close();
-        removeDownloadFrame();
+        abort();
       }
     }
   };

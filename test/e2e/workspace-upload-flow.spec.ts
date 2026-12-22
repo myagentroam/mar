@@ -336,6 +336,30 @@ test('Workspace streams preserve direct upload recovery and reuse the Relay carr
       const saved = await fileDownload;
       expect(saved.suggestedFilename()).toBe('resumed.bin');
       expect(await readFile((await saved.path())!)).toEqual(bytes);
+      // Replace an existing live file after Server admission and before Node OPEN.
+      for (const replacement of [Buffer.from('new version'), Buffer.alloc(0)]) {
+        const name = 'live.bin';
+        await writeFile(join(directory, name), 'old');
+        await page.route(
+          '**/file-stream-ticket',
+          async (route) => {
+            const response = await route.fetch();
+            expect(response.status()).toBe(201);
+            const { descriptor } = route.request().postDataJSON();
+            expect(descriptor).toMatchObject({ resource: { path: name }, size: null });
+            expect(descriptor).not.toHaveProperty('revision');
+            await writeFile(join(directory, name), replacement);
+            await route.fulfill({ response });
+          },
+          { times: 1 }
+        );
+        const event = page.waitForEvent('download');
+        await expect(
+          page.evaluate((path) => window.uploadFlow.downloadToBrowser(path), name)
+        ).resolves.toBe('COMPLETED');
+        const current = await event;
+        expect(await readFile(await current.path())).toEqual(replacement);
+      }
       const gitDownload = page.waitForEvent('download');
       await expect(
         page.evaluate((sha) => window.uploadFlow.downloadToBrowser('history.bin', sha), commit)

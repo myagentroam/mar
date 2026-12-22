@@ -1147,6 +1147,38 @@ describe('Workspace direct download stream', () => {
     expect(remove).toHaveBeenCalledOnce();
   });
 
+  it.each(['write', 'close'] as const)(
+    'settles a blocked %s when the sink is aborted',
+    async (phase) => {
+      let port: MessagePort | undefined;
+      const worker = {
+        postMessage(_value: unknown, ports: MessagePort[]) {
+          port = ports[0]!;
+          port.postMessage({ type: 'created' });
+        }
+      };
+      vi.stubGlobal('document', {
+        body: { append: vi.fn() },
+        createElement: () => ({ style: {}, click: vi.fn(), remove: vi.fn() })
+      });
+      const stream = await createWorkspaceDirectDownloadStream(
+        'current.bin',
+        null,
+        async () => worker as unknown as ServiceWorker
+      );
+      try {
+        const result = (
+          phase === 'write' ? stream.sink.write(new Uint8Array([1])) : stream.sink.close()
+        ).catch((error) => error);
+        await stream.sink.abort();
+        expect(stream.signal.aborted).toBe(true);
+        expect(await result).toMatchObject({ name: 'AbortError' });
+      } finally {
+        port?.close();
+      }
+    }
+  );
+
   it('aborts the direct transfer when the browser cancels the download', async () => {
     let workerPort: MessagePort | undefined;
     const worker = {

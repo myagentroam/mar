@@ -1418,9 +1418,9 @@ export class ConversationNodeService {
         try {
           if (this.disablePrepared) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
           const { path } = await this.fileLocation(payload, target);
-          await withConversationFileRange(path, target.range, (chunks, length) =>
-            sendFileDownload(stream, chunks, length, signal)
-          );
+          await withConversationFileRange(path, target.range, async (chunks, length) => {
+            await sendFileDownload(stream, chunks, length, signal);
+          });
         } catch (error) {
           if (!signal.aborted) {
             const code = safeErrorCode(error, 'FILE_STREAM_FAILED');

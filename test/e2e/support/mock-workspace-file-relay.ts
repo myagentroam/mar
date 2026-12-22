@@ -4,7 +4,8 @@ import { encodeNodeRelayHandshake } from '../../../packages/protocol/src/node-st
 
 type Descriptor = {
   resource: { path: string };
-  revision: string;
+  revision?: string;
+  size: number | null;
   range?: { offset: number; length: number };
 };
 
@@ -43,7 +44,12 @@ async function mockFileRelay(
   });
   await target.route(`${base}/file-stream-ticket`, async (route) => {
     const { descriptor } = route.request().postDataJSON() as { descriptor: Descriptor };
-    if (descriptor.revision !== 'r1') return route.fulfill({ status: 409 });
+    if (
+      descriptor.size === null
+        ? descriptor.revision !== undefined || descriptor.range !== undefined
+        : descriptor.revision !== 'r1'
+    )
+      return route.fulfill({ status: 409 });
     descriptors.push(descriptor);
     return route.fulfill({ json: { ticket: String(descriptors.length - 1) } });
   });

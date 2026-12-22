@@ -404,7 +404,11 @@ async function loadFile(): Promise<void> {
       };
       return;
     }
-    const first = await readFilePreview((limit) => readRange(path, limit));
+    const first = await readFilePreview(
+      (limit) => readRange(path, limit),
+      undefined,
+      isComposerAttachmentResourcePath(path) ? 'snapshot' : 'live'
+    );
     if (first.encoding === 'base64') {
       if (objectUrl.value !== undefined) revokeWorkspaceDirectObjectUrl(objectUrl.value);
       file.value = { ...first, content: '', truncated: false, nextOffset: null };
@@ -592,10 +596,11 @@ function handleNetworkChange(): void {
 
 async function readRange(path: string, limit: number): Promise<FileRead> {
   const direct = await workspaceTransfer().readRange(path, 0, limit, directIdentity);
-  directIdentity = {
-    revision: direct.revision,
-    size: direct.size
-  };
+  if (isComposerAttachmentResourcePath(path))
+    directIdentity = {
+      revision: direct.revision,
+      size: direct.size
+    };
   const decoded = decodeFilePreviewContent(direct.bytes, path, direct.nextOffset === null);
   const revision =
     writeEnabled && decoded.encoding === 'utf-8' && decoded.previewEncoding === undefined

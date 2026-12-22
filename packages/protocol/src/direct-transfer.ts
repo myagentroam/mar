@@ -1,3 +1,4 @@
+import { isComposerAttachmentResourcePath } from './composer-tags.js';
 import { z } from 'zod';
 import { NODE_STREAM_GRANT_MAX } from './node-stream-wire.js';
 
@@ -146,9 +147,20 @@ const directDownloadDescriptorSchema = directTransferDescriptorBaseSchema
         message: 'download range must be non-empty and fit within the file size'
       });
   });
+// Only a whole live Workspace file has no length or revision at admission.
+const liveWorkspaceDownloadSchema = directTransferDescriptorBaseSchema.extend({
+  direction: z.literal('DOWNLOAD'),
+  resource: workspaceFileResourceSchema.refine(
+    (resource) => !isComposerAttachmentResourcePath(resource.path)
+  ),
+  size: z.null(),
+  revision: z.never().optional(),
+  range: z.never().optional()
+});
 export const directTransferDescriptorSchema = z.union([
   directUploadDescriptorSchema,
-  directDownloadDescriptorSchema
+  directDownloadDescriptorSchema,
+  liveWorkspaceDownloadSchema
 ]);
 export type DirectTransferDescriptor = z.infer<typeof directTransferDescriptorSchema>;
 

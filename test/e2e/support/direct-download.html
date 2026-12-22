@@ -7,6 +7,8 @@
   <body>
     <button disabled>empty.bin</button>
     <button disabled>nonempty.bin</button>
+    <button disabled>live-empty.bin</button>
+    <button disabled>live.bin</button>
     <output>ready</output>
     <script type="module">
       import { createWorkspaceDirectDownloadStream } from '/packages/web-core/src/service/workspace-direct-download-stream-service.ts';
@@ -23,11 +25,11 @@
           try {
             const fileName = button.textContent;
             const bytes = new TextEncoder().encode(
-              fileName === 'empty.bin' ? '' : 'direct download'
+              fileName === 'empty.bin' || fileName === 'live-empty.bin' ? '' : 'direct download'
             );
             const stream = await createWorkspaceDirectDownloadStream(
               fileName,
-              bytes.length,
+              fileName.startsWith('live') ? null : bytes.length,
               async () => workers.controller ?? undefined
             );
             if (bytes.length > 0) await stream.sink.write(bytes);

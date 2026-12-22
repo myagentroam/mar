@@ -532,7 +532,7 @@ export class DirectTransferService {
       transfer.stream = stream;
       const signal = AbortSignal.any([streamSignal, transfer.controller.signal]);
       const descriptor = transfer.command.transfer;
-      const size = transferredSize(descriptor);
+      let size: number;
       try {
         signal.throwIfAborted();
         // Report the active transfer; authoritative upload offsets stay in the stream.
@@ -541,7 +541,8 @@ export class DirectTransferService {
           directSessionId: transfer.command.directSessionId,
           offset: 0
         });
-        if (direction === 'UPLOAD' && openUpload !== undefined) {
+        if (descriptor.direction === 'UPLOAD' && openUpload !== undefined) {
+          size = descriptor.size;
           const upload = await openUpload(descriptor);
           transfer.upload = upload;
           if (!this.current(transfer)) {
@@ -551,10 +552,15 @@ export class DirectTransferService {
           await receiveWorkspaceUpload(stream, upload, size, signal);
           transfer.uploadCommitted = true;
           await stream.endWrite();
-        } else if (openDownload !== undefined) {
+        } else if (descriptor.direction === 'DOWNLOAD' && openDownload !== undefined) {
           const source = await openDownload(descriptor);
-          await sendFileDownload(stream, source.chunks, size, signal);
-        }
+          size = await sendFileDownload(
+            stream,
+            source.chunks,
+            descriptor.range?.length ?? descriptor.size,
+            signal
+          );
+        } else throw new Error('DIRECT_RESOURCE_UNSUPPORTED');
         if (!this.current(transfer)) return;
         this.emit(transfer.command.directSessionId, {
           type: 'direct.complete',
@@ -661,12 +667,6 @@ export class DirectTransferService {
     });
     await transfer.cleanup;
   }
-}
-
-function transferredSize(descriptor: DirectTransferDescriptor): number {
-  return descriptor.direction === 'DOWNLOAD' && descriptor.range !== undefined
-    ? descriptor.range.length
-    : descriptor.size;
 }
 
 export function loopbackHostCandidate(candidate: string): string | undefined {
