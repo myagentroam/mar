@@ -22,7 +22,8 @@ const long = computed(() => preview.value.length > 400 || preview.value.split('\
 <template>
   <blockquote class="quote-excerpt">
     <div class="quote-excerpt-source">
-      <MarIcon name="quote" /><span>{{ composerReferenceDescription(reference) }}</span>
+      <span class="quote-excerpt-icon"><MarIcon name="quote" /></span>
+      <span>{{ composerReferenceDescription(reference) }}</span>
     </div>
     <div class="quote-excerpt-text" :class="{ collapsed: collapsible && long && !expanded }">
       {{ preview }}
@@ -51,10 +52,14 @@ const long = computed(() => preview.value.length > 400 || preview.value.split('\
   gap: 0.35rem;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.quote-excerpt-source > svg {
-  flex-shrink: 0;
+.quote-excerpt-icon {
+  display: grid;
+  flex: none;
+  block-size: 1lh;
+  place-items: center;
 }
 .quote-excerpt-text {
   margin-top: 0.35rem;
