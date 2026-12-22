@@ -2061,6 +2061,38 @@ test('Session search clear and busy guards preserve their behavior', async ({ pa
 });
 
 for (const theme of ['dark', 'light']) {
+  test(`Node connection markers follow the state color in ${theme}`, async ({ page }, info) => {
+    for (const state of ['offline', 'ready']) {
+      const url = `${fixture.url}icon-system.html?remote-desktop-icons=1&theme=${theme}`;
+      await page.mouse.move(0, 0);
+      await page.goto(state === 'offline' ? `${url}&offline` : url);
+      const tree = page.getByTestId('resource-tree');
+      const dot = tree.locator(`.state-dot.${state}`);
+      await expect(dot).toBeVisible();
+      await expect(dot).toHaveCSS('outline-style', 'none');
+      await expect(dot).not.toHaveCSS('background-image', 'none');
+      await expect(dot).not.toHaveCSS('box-shadow', 'none');
+      const token =
+        state === 'offline' ? '--mar-color-warning-text' : '--mar-control-color-success';
+      const colors = await dot.evaluate((el, key) => {
+        const style = getComputedStyle(el);
+        return {
+          base: style.backgroundColor,
+          edge: style.boxShadow,
+          expected: style.getPropertyValue(key).trim()
+        };
+      }, token);
+      expect(resolvedColorToHex(colors.base)).toBe(colors.expected);
+      const panel = await tree.evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(colors.edge).toBe(`${panel} 0px 0px 0px 1.5px`);
+      const row = tree.locator('.tree-node-row');
+      await row.hover();
+      const hover = await row.evaluate((el) => getComputedStyle(el).backgroundColor);
+      await expect(dot).toHaveCSS('box-shadow', `${hover} 0px 0px 0px 1.5px`);
+      await tree.locator('.tree-node').screenshot({ path: info.outputPath(`${state}.png`) });
+    }
+  });
+
   for (const width of [390, 1280]) {
     test(`Node and remote desktop icons keep distinct monitor semantics in ${theme} at ${width}px`, async ({
       page

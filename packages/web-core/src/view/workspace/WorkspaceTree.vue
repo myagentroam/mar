@@ -1100,7 +1100,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 }
 
 .state-dot.offline {
-  background: var(--mar-color-warning-text);
+  background-color: var(--mar-color-warning-text);
 }
 
 .workspace-branches {

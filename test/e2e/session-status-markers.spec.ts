@@ -75,6 +75,7 @@ for (const theme of ['daylight', 'dark', 'custom']) {
         const style = getComputedStyle(element);
         return {
           color: style.backgroundColor,
+          highlight: style.backgroundImage,
           width: style.width,
           height: style.height,
           radius: style.borderRadius,
@@ -84,12 +85,16 @@ for (const theme of ['daylight', 'dark', 'custom']) {
       expect(badgeStyle.width).toBe('6px');
       expect(badgeStyle.height).toBe('6px');
       expect(badgeStyle.shadow).not.toBe('none');
+      expect(badgeStyle.highlight).not.toBe('none');
+      expect(badgeStyle.shadow.match(/0px 0px 0px 1\.5px/gu)).toHaveLength(1);
 
       for (const reducedMotion of ['no-preference', 'reduce'] as const) {
         await page.emulateMedia({ reducedMotion });
         for (const marker of [session.locator('i'), workspace.locator('i'), badge]) {
           await expect(marker).toBeVisible();
           await expect(marker).toHaveCSS('background-color', badgeStyle.color);
+          await expect(marker).toHaveCSS('background-image', badgeStyle.highlight);
+          await expect(marker).toHaveCSS('outline-style', 'none');
           await expect(marker).toHaveCSS('width', badgeStyle.width);
           await expect(marker).toHaveCSS('height', badgeStyle.height);
           await expect(marker).toHaveCSS('border-radius', badgeStyle.radius);

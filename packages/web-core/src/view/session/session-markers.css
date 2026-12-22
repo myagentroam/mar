@@ -44,10 +44,16 @@
   width: var(--mar-icon-status-size, 6px);
   height: var(--mar-icon-status-size, 6px);
   border-radius: 50%;
+  background-color: var(--mar-control-color-success);
+  background-image: radial-gradient(
+    circle at 38% 24%,
+    rgb(255 255 255 / 42%),
+    transparent 48%,
+    rgb(0 0 0 / 16%) 82%
+  );
 }
 .mar-icon-status-badge {
   position: absolute;
-  background: var(--mar-control-color-success);
   box-shadow: 0 0 0 1.5px var(--mar-icon-status-surface);
   pointer-events: none;
 }
@@ -62,5 +68,4 @@
 }
 .mar-session-activity i {
   display: inline-block;
-  background: var(--mar-control-color-success);
 }
