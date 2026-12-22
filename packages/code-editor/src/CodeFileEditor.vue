@@ -690,6 +690,13 @@ onBeforeUnmount(() => {
   font-size: calc(13px * var(--mar-preview-zoom, 1));
 }
 
+/* Syntax spans may wrap a match or be nested inside it. */
+html:not([data-theme='dark']) .code-file-editor :deep(.cm-content ::selection),
+html:not([data-theme='dark']) .code-file-editor :deep(.cm-searchMatch-selected),
+html:not([data-theme='dark']) .code-file-editor :deep(.cm-searchMatch-selected span) {
+  color: var(--mar-editor-foreground);
+}
+
 .code-file-editor :deep(.cm-code-navigation-target) {
   cursor: pointer;
   color: var(--mar-control-link-text);

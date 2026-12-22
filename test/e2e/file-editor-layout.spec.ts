@@ -905,8 +905,26 @@ test('The Diff minimap mirrors the displayed rows when the file preview is trunc
   await expect(page.locator('.diff-minimap-row')).toHaveText(lines);
 });
 
+test('Light editor preserves contrast for selected syntax and the active search result', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}file-editor-layout.html?text=markdown&source&draft=1&theme=light`);
+  await page.getByRole('button', { name: 'Edit file', exact: true }).click();
+  const content = page.locator('.cm-content');
+  await content.fill('# hello');
+  const title = content.locator('.cm-line span').last();
+  await expect(title).toHaveCSS('color', 'rgb(36, 86, 166)');
+  await content.press('ControlOrMeta+a');
+  await expect(page.locator('.cm-selectionBackground').first()).toBeVisible();
+  const foreground = await content.evaluate((el) => getComputedStyle(el).color);
+  expect(await title.evaluate((el) => getComputedStyle(el, '::selection').color)).toBe(foreground);
+  await content.press('ControlOrMeta+f');
+  await expect(content.locator('.cm-searchMatch-selected')).toHaveText('# hello');
+  await expect(title).toHaveCSS('color', foreground);
+});
+
 for (const [theme, color] of [
-  ['light', 'rgb(0, 0, 255)'],
+  ['light', 'rgb(101, 67, 165)'],
   ['dark', 'rgb(155, 188, 242)']
 ] as const) {
   test(`Source navigation snippets use the ${theme} editor palette without opening a Diff`, async ({

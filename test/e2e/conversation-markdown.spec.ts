@@ -2224,10 +2224,10 @@ for (const theme of ['daylight', 'dark']) {
         .locator('.hljs-keyword')
         .first()
         .evaluate((element) => getComputedStyle(element).color);
-      expect(keywordColor).toBe(theme === 'daylight' ? 'rgb(0, 0, 255)' : 'rgb(155, 188, 242)');
+      expect(keywordColor).toBe(theme === 'daylight' ? 'rgb(101, 67, 165)' : 'rgb(155, 188, 242)');
       await expect(block.locator('.hljs-title.function_').first()).toHaveCSS(
         'color',
-        theme === 'daylight' ? 'rgb(121, 94, 38)' : 'rgb(220, 192, 141)'
+        theme === 'daylight' ? 'rgb(36, 86, 166)' : 'rgb(220, 192, 141)'
       );
       await expect(blocks.nth(1).locator('.agent-markdown-code-language')).toHaveText(
         width === 390 ? '代码' : 'Code'
@@ -2277,5 +2277,5 @@ test('Conversation code labels react to locale and replacement without executing
     'const next = "updated";\n'
   );
   await expect(page.locator('[data-code-copy]')).toHaveCount(2);
-  await expect(page.locator('.agent-markdown .hljs-string')).toHaveCSS('color', 'rgb(163, 21, 21)');
+  await expect(page.locator('.agent-markdown .hljs-string')).toHaveCSS('color', 'rgb(9, 103, 94)');
 });

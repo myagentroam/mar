@@ -51,20 +51,20 @@ html[data-theme='dark'] {
 }
 
 .mar-code-syntax {
-  --mar-editor-keyword: #0000ff;
-  --mar-editor-control-keyword: #af00db;
-  --mar-editor-variable: #001080;
-  --mar-editor-property: #001080;
-  --mar-editor-function: #795e26;
-  --mar-editor-type: #267f99;
-  --mar-editor-string: #a31515;
-  --mar-editor-number: #098658;
-  --mar-editor-comment: #008000;
-  --mar-editor-regexp: #811f3f;
+  --mar-editor-keyword: #6543a5;
+  --mar-editor-control-keyword: #794080;
+  --mar-editor-variable: #3e526e;
+  --mar-editor-property: #4b536f;
+  --mar-editor-function: #2456a6;
+  --mar-editor-type: #864613;
+  --mar-editor-string: #09675e;
+  --mar-editor-number: #86501e;
+  --mar-editor-comment: #556677;
+  --mar-editor-regexp: #8a3b5a;
   --mar-editor-operator: #1f1f1f;
   --mar-editor-invalid: #cd3131;
-  --mar-editor-heading: #0451a5;
-  --mar-editor-link: #0000ff;
+  --mar-editor-heading: #2456a6;
+  --mar-editor-link: #2456a6;
 }
 
 html[data-theme='dark'] .mar-code-syntax {

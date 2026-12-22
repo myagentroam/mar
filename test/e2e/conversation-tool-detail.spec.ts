@@ -1266,6 +1266,7 @@ for (const [width, theme, locale] of [
       .locator('.tool-source-text .hljs-string')
       .first()
       .evaluate((el) => getComputedStyle(el).color);
+    expect(stringColor).toBe(theme === 'daylight' ? 'rgb(9, 103, 94)' : 'rgb(208, 169, 139)');
     await expect(literal).toHaveCSS('color', stringColor);
     expect(stringColor).not.toBe(
       await code.locator('.tool-source-text').evaluate((el) => getComputedStyle(el).color)
