@@ -473,6 +473,54 @@ export function registerStreamingUiCases(fixtureUrl: () => string) {
     await expect(tabs.getByRole('tab')).toHaveCount(2);
   });
 
+  test('React preview controls use the same compact sizes with mouse and touch', async ({
+    browser
+  }) => {
+    for (const hasTouch of [false, true]) {
+      const page = await browser.newPage({
+        hasTouch,
+        viewport: { width: hasTouch ? 390 : 960, height: 844 }
+      });
+      try {
+        const { view, update } = await livePreview(page);
+        await update(
+          `export default function App(){return <>
+            <button>Apply</button><input type="submit" value="Save"/>
+            <div><button aria-label="Zoom out"><svg width="16" height="16"/></button>
+            <button aria-label="Zoom in"><svg width="20" height="20"/></button>
+            <button title="Restore"><svg width="24" height="24"/></button>
+            <button aria-label="Fit image"><svg width="16" height="16"/> Fit image</button>
+            <button><svg width="16" height="16"/> Rotate left</button></div>
+            <button style={{padding:'7px 10px',fontSize:12}}>Rotate</button>
+            <input aria-label="Name"/><select aria-label="Mode"><option>One</option></select>
+          </>}`,
+          true
+        );
+        for (const name of ['Zoom out', 'Zoom in', 'Restore']) {
+          const icon = view.getByRole('button', { name });
+          await expect(icon).toHaveCSS('width', '30px');
+          await expect(icon).toHaveCSS('height', '30px');
+          await expect(icon).toHaveCSS('border-radius', '999px');
+        }
+        for (const name of ['Apply', 'Save', 'Fit image', 'Rotate left']) {
+          const button = view.getByRole('button', { name });
+          await expect(button).toHaveCSS('height', '30px');
+          await expect(button).toHaveCSS('font-size', '13px');
+          await expect(button).not.toHaveCSS('padding-inline-start', '0px');
+        }
+        for (const name of ['Name', 'Mode']) {
+          await expect(view.getByLabel(name)).toHaveCSS('height', '32px');
+        }
+        const custom = view.getByRole('button', { name: 'Rotate', exact: true });
+        await expect(custom).toHaveCSS('padding', '7px 10px');
+        await expect(custom).toHaveCSS('font-size', '12px');
+        expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      } finally {
+        await page.close();
+      }
+    }
+  });
+
   test('React preview controls preserve vertical tabs and equivalent native control states', async ({
     page
   }) => {

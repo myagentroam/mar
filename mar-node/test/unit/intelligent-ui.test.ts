@@ -97,7 +97,9 @@ describe('Intelligent UI prompt extension', () => {
     expect(guidance).toContain(
       'Import what you use and default-export a self-contained React component'
     );
-    expect(guidance).toContain('Prefer native HTML controls');
+    expect(guidance).toContain('embedded previews up to 720px wide and narrow mobile screens');
+    expect(guidance).toContain('Prefer native HTML controls with built-in styling');
+    expect(guidance).toContain('Keep layouts compact and content-focused');
     expect(guidance).toContain('`react`, `recharts` for charts or `lucide-react` for icons');
     expect(guidance).toContain('Give responsive charts a definite height');
     expect(guidance).not.toContain('$ui');

@@ -18,6 +18,7 @@
       --accent: oklch(from var(--mar-text-primary, CanvasText) l 0 h);
     }
     --control-face: var(--accent);
+    --button-size: 1.875rem;
     --control-ink: var(--surface);
     --control-fill: var(--accent);
     --control-shadow: 0 0 transparent;
@@ -138,12 +139,13 @@
   }
 
   :where(input:not([type='range'], [type='checkbox'], [type='radio']), select, textarea, button) {
-    min-block-size: 2.25rem;
-    padding: 0.35rem 0.75rem;
+    min-block-size: 2rem;
+    padding: 0.25rem 0.625rem;
+    font-size: min(1em, 0.8125rem);
     color: inherit;
     background: color-mix(in srgb, var(--accent) 5%, var(--surface));
     border: 1px solid transparent;
-    border-radius: var(--mar-radius-surface, 0.75rem);
+    border-radius: min(var(--mar-radius-surface, 0.75rem), 0.75rem);
   }
 
   :where(input[type='file'])::file-selector-button {
@@ -184,11 +186,25 @@
 
   :where(button, input:is([type='button'], [type='submit'], [type='reset'])) {
     border-color: transparent;
-    padding-inline: 1.1em;
+    min-block-size: var(--button-size);
+    padding-inline: 0.75em;
+    line-height: 1.35;
     white-space: normal;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
     font-weight: 500;
+  }
+
+  /* Leave room for a 24px icon. :only-child ignores text nodes, so keep a
+     caption gap and let named buttons grow when they also contain text. */
+  :where(button:is([aria-label], [aria-labelledby], [title]):not([hidden]):has(> svg:only-child)) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
+    min-inline-size: min(100%, var(--button-size));
+    gap: 0.375em;
+    padding: 0.125rem;
   }
 
   :where(:is(button, input)[type='submit']) {
@@ -428,12 +444,6 @@
     padding: 0.3rem 0.55rem;
     border-block-end: 1px solid var(--control-line);
     text-align: start;
-  }
-
-  @media (pointer: coarse) {
-    :where(input:not([type='checkbox'], [type='radio']), select, textarea, button, summary) {
-      min-block-size: 2.75rem;
-    }
   }
 
   :where(dialog) {

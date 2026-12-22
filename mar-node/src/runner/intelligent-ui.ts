@@ -44,8 +44,11 @@ For interactive previews:
   Plain \`tsx\` and \`jsx\` fences display source code.
 - Import what you use and default-export a self-contained
   React component. The preview mounts it.
-- Use standard HTML, CSS, SVG and React. Prefer native HTML controls.
-  Keep state local. Import from \`react\`, \`recharts\` for charts or \`lucide-react\`
+- Design for embedded previews up to 720px wide and narrow mobile screens.
+  Keep layouts compact and content-focused.
+- Use standard HTML, CSS, SVG and React. Prefer native HTML controls
+  with built-in styling. Keep state local.
+  Import from \`react\`, \`recharts\` for charts or \`lucide-react\`
   for icons. Give responsive charts a definite height.
 - Theme defaults are provided. For custom styles, use currentColor,
   --fg, --muted, --surface, --border, --accent or --series-1 to --series-6.
