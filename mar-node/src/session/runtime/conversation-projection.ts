@@ -146,15 +146,15 @@ export function projectConversationEvent(
         activeConversationItem(trailingItem.status)
           ? trailingItem
           : undefined);
-      const updatesReply = projected.kind === 'assistant_message' && existing !== undefined;
       if (
-        updatesReply &&
+        projected.kind === 'assistant_message' &&
+        existing !== undefined &&
         completedConversationItem(existing.status) &&
         activeConversationItem(projected.status)
       )
         return turn;
       const orderedItems =
-        !updatesReply && affectsStreamingReply(projected)
+        existing === undefined && affectsStreamingReply(projected)
           ? closeTrailingReply(turn, event.createdAt, trailingItem)
           : turn.items;
       const status = projected.status;

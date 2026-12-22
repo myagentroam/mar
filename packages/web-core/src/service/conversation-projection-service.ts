@@ -683,9 +683,8 @@ export function createConversationProjectionService(options: {
     )
       return false;
     const eventAt = validConversationTime(createdAt) ? createdAt : Date.now();
-    // A final body updates its own reply; non-text events still delimit streaming segments.
-    const boundary =
-      affectsStreamingReply({ kind }) && (kind !== 'assistant_message' || current === undefined);
+    // Updates stay in place, even when an earlier tool finishes after a new reply starts.
+    const boundary = current === undefined && affectsStreamingReply({ kind });
     const { next, items } = prepareItemUpdate(turnIndex, boundary, eventAt, sequence);
     const itemStartedAt = validConversationTime(event.startedAt)
       ? event.startedAt

@@ -21,6 +21,41 @@ const finish = item('a', 'assistant_message', 'COMPLETED', 'Final A');
 const tool = item('tool', 'tool_call', 'IN_PROGRESS', 'Checking');
 const cases = [
   {
+    name: 'an earlier tool completes while a later reply streams',
+    events: [
+      tool,
+      delta('B', 'b'),
+      item('tool', 'tool_call', 'COMPLETED', 'Done'),
+      delta('+', 'b')
+    ],
+    expected: [['B+', 'IN_PROGRESS']],
+    expectedTool: { status: 'COMPLETED', payload: { text: 'Done' } }
+  },
+  {
+    name: 'an earlier tool reports progress during an anonymous reply',
+    events: [tool, delta('B'), item('tool', 'tool_call', 'IN_PROGRESS', 'Update'), delta('+')],
+    expected: [['B+', 'IN_PROGRESS']],
+    expectedTool: { status: 'IN_PROGRESS', payload: { text: 'Update' } }
+  },
+  {
+    name: 'a tool fails after a steer without ending the previous segment reply',
+    events: [
+      tool,
+      delta('B', 'b'),
+      steer,
+      item('tool', 'tool_call', 'FAILED', 'Error'),
+      delta('+', 'b')
+    ],
+    expected: [['B+', 'IN_PROGRESS']],
+    expectedTool: { status: 'FAILED', payload: { text: 'Error' } }
+  },
+  {
+    name: 'a newly observed completed tool still closes the preceding reply',
+    events: [delta('B', 'b'), item('new', 'tool_call', 'COMPLETED', 'Done'), delta(' stale', 'b')],
+    expected: [['B', 'COMPLETED']],
+    expectedTool: { status: 'COMPLETED', payload: { text: 'Done' } }
+  },
+  {
     name: 'same-frame reply switch with a late fragment before paint',
     events: [delta('A', 'a'), steer, delta('+', 'a'), delta('B', 'b'), delta(' stale', 'a')],
     expected: [
@@ -121,7 +156,7 @@ function replies(items: readonly { kind: string; status: string; payload: unknow
 }
 
 // Replay the same normalized stream through Node, Hosted Watch and the segmented Workspace feed.
-it.each(cases)('$name', ({ events, expected }) => {
+it.each(cases)('$name', ({ events, expected, expectedTool }) => {
   let turn: NodeConversationTurn = {
     ...initial,
     userItemId: null,
@@ -154,7 +189,18 @@ it.each(cases)('$name', ({ events, expected }) => {
     if (frame?.delta)
       workspace.projection.mergeTextDelta(owner.runId, frame.delta, sequence, sequence);
   }
-  expect.soft(replies(turn.items), 'Node').toEqual(expected);
-  expect.soft(replies(hosted.items()), 'Hosted').toEqual(expected);
-  expect.soft(replies(workspace.items()), 'Workspace').toEqual(expected);
+  for (const [name, items] of Object.entries({
+    Node: turn.items,
+    Hosted: hosted.items(),
+    Workspace: workspace.items()
+  })) {
+    expect.soft(replies(items), name).toEqual(expected);
+    if (expectedTool)
+      expect
+        .soft(
+          items.filter((i) => i.kind === 'tool_call'),
+          name
+        )
+        .toMatchObject([expectedTool]);
+  }
 });

@@ -1626,7 +1626,7 @@ describe('Web Conversation Projection State', () => {
     );
   });
 
-  it('Creates new Agent segments after non-text Item delimiters while preserving event order', () => {
+  it('splits replies on new work items but not on late output from an existing command', () => {
     const { turns, controller } = state();
     controller.mergeTextDelta('run-1', { text: 'Check first.' }, 2);
     controller.mergeItem(
@@ -1651,7 +1651,8 @@ describe('Web Conversation Projection State', () => {
       },
       5
     );
-    controller.mergeTextDelta('run-1', { text: 'Results confirmed.' }, 6);
+    expect(turns.value[0]?.items[2]).toMatchObject({ status: 'IN_PROGRESS' });
+    controller.mergeTextDelta('run-1', { text: ' Results confirmed.' }, 6);
     controller.mergeItem(
       'run-1',
       {
@@ -1663,12 +1664,19 @@ describe('Web Conversation Projection State', () => {
       7
     );
 
-    expect(turns.value[0]?.items.map((item) => item.kind)).toEqual([
-      'assistant_message',
-      'command_execution',
-      'assistant_message',
-      'assistant_message',
-      'plan'
+    expect(turns.value[0]?.items).toMatchObject([
+      { kind: 'assistant_message', status: 'COMPLETED', payload: { text: 'Check first.' } },
+      {
+        kind: 'command_execution',
+        id: 'command-1',
+        payload: { command: 'pwd', outputPreview: '/workspace\ncompleted' }
+      },
+      {
+        kind: 'assistant_message',
+        status: 'COMPLETED',
+        payload: { text: 'Check complete. Results confirmed.' }
+      },
+      { kind: 'plan' }
     ]);
   });
 
