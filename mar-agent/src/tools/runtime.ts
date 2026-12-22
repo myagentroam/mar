@@ -5,7 +5,11 @@ import { AGENT_TOOL_HANDLERS, BUILTIN_TOOL_DEFINITIONS } from './registry.js';
 import { normalizeToolInput } from './input.js';
 import type { ToolExecutionContext } from './contracts.js';
 import type { ToolRuntimeContext } from './runtime-context.js';
-import { liveOutputTruncation, validateToolResult } from './output-projection.js';
+import {
+  liveOutputTruncation,
+  publicInputPresentation,
+  validateToolResult
+} from './output-projection.js';
 import { withToolResultExtensions } from './result-extensions.js';
 import { viewResourceImage } from './local/view-image.js';
 
@@ -97,13 +101,18 @@ export async function executeCapturedTool(
     ...((name === 'run_command' || name === 'run_command_wait' || name === 'run_code_wait') &&
     callId !== undefined
       ? {
-          onExecutionSource: (source: import('./contracts.js').ExecutionSource) =>
+          onExecutionSource: ({
+            inputPresentation,
+            ...source
+          }: import('./contracts.js').ExecutionSource) =>
             context.emit({
               type: 'tool.updated',
               toolName: name,
               callId,
               ...(context.parentCallId === undefined ? {} : { parentCallId: context.parentCallId }),
-              data: { executionSource: source }
+              data: {
+                executionSource: { ...source, ...publicInputPresentation(inputPresentation) }
+              }
             }),
           onOutput: (output: import('./contracts.js').ExecOutputSnapshot) =>
             context.emit({

@@ -29,9 +29,20 @@ export function readCodeSource(source: string) {
       optionsError = 'invalid_json';
     }
   }
-  const input = { options, optionsError, error: undefined, optionsEnd: pragma?.[0].length ?? 0 };
+  const input = {
+    heredocRanges: undefined as [number, number][] | undefined,
+    options,
+    optionsError,
+    error: undefined,
+    optionsEnd: pragma?.[0].length ?? 0
+  };
   if (!source.includes('<<')) return { ...input, heredocs: 0 };
-  const { heredocs, error } = parseCellSource(source);
+  const { heredocs, error, ranges } = parseCellSource(source);
+  if (!error && heredocs && heredocs <= 128) {
+    const blocks = ranges.filter((range) => range.kind === 'heredoc');
+    if (blocks.length === heredocs)
+      input.heredocRanges = blocks.map(({ start, end }) => [start, end]);
+  }
   if (!error) return { ...input, heredocs };
   const { kind, offset } = error;
   const lines = source.slice(0, offset).split(/\r\n|[\r\n\u2028\u2029]/u);

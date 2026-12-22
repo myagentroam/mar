@@ -1233,6 +1233,43 @@ for (const [width, theme, locale] of [
   [1280, 'daylight', 'en-US'],
   [390, 'dark', 'zh-CN']
 ] as const) {
+  test(`renders raw heredoc and unformatted output at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 1200 });
+    await page.goto(
+      `${fixture.url}conversation-tool-detail.html?timeline&unified&execution-input&theme=${theme}&locale=zh-CN`
+    );
+    const process = page.locator('.process-heading').first();
+    if ((await process.getAttribute('aria-expanded')) === 'false') await process.click();
+    const group = page.locator('.command-group');
+    await group.locator('> details > summary').click();
+    const items = group.locator('.conversation-command-detail');
+    await expect(items).toHaveCount(2);
+    for (const item of await items.all()) {
+      const summary = item.locator('> summary');
+      const original = await summary.textContent();
+      await summary.click();
+      await expect(item.locator('.tool-source-text .hljs-keyword').first()).toBeVisible();
+      await expect(item.locator('.tool-source-text .mar-code-syntax').first()).toHaveCSS(
+        'background-color',
+        'rgba(0, 0, 0, 0)'
+      );
+      expect(await summary.textContent()).toBe(original);
+      await expect(item.getByRole('button', { name: '复制公开记录' })).toHaveCount(1);
+    }
+    await expect(items.first().locator('.tool-exit')).toContainText('0');
+    const code = items.last();
+    expect(await code.locator('.tool-source-text').textContent()).toContain(
+      "const cmd = <<'SH'\nsed -n '1,3p' src/index.ts\nSH\nconst r = await"
+    );
+    expect(await code.locator('.tool-output-text').textContent()).toBe(
+      'export function total(a, b) {\n  return a + b;\n}'
+    );
+    await page.mouse.move(0, 0);
+    await group.screenshot({
+      path: testInfo.outputPath(`commands-${width}.png`),
+      animations: 'disabled'
+    });
+  });
   test(`renders the revised Read, Skill and execution layouts at ${width}px`, async ({
     page
   }, testInfo) => {
@@ -1296,7 +1333,13 @@ for (const [width, theme, locale] of [
     await expect(code.locator('.tool-source-text')).toContainText(
       locale === 'en-US' ? 'Code: const result' : '代码: const result'
     );
+    await expect(code.locator('.tool-source-text .hljs-keyword').first()).toHaveText('const');
+    await expect(code.locator('.tool-source-text')).toContainText('reads: [{ path:');
+    await expect(code.locator('.conversation-command-preview')).toContainText('reads:[{path:');
     await expect(code.locator('.tool-output-text')).toHaveText('Observed the requested file.');
+    await expect(code.locator('.tool-output-text span')).toHaveCount(0);
+    await code.getByRole('button', { name: /Copy public record|复制公开记录/ }).click();
+    expect(JSON.parse(await readCopiedText(page)).payload.command).toContain('reads:[{path:');
     await expect(code.locator('.tool-exit')).toHaveCount(0);
     for (const body of [read, skill, shell, code]) {
       const heading = body.locator('.tool-detail-heading');

@@ -87,6 +87,7 @@ interface CompletedProcess {
 function processSource(process: Pick<ManagedProcess, 'command' | 'cwd'>): ExecutionSource {
   return {
     kind: 'SHELL',
+    inputPresentation: { language: 'bash' },
     text: process.command.slice(0, 10_000),
     cwd: process.cwd.slice(0, 10_000),
     truncated: process.command.length > 10_000 || process.cwd.length > 10_000

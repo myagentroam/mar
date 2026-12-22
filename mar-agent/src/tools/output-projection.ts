@@ -34,6 +34,12 @@ export function publicExtensionToolEventData(
   }
 }
 
+/** Only the explicitly public, bounded JSON extension belongs in event history. */
+export function publicInputPresentation(value: unknown) {
+  const inputPresentation = publicExtensionToolEventData(value);
+  return inputPresentation === undefined ? {} : { inputPresentation };
+}
+
 export function currentExecutionImages(
   modelInputImages: readonly ModelImage[] | undefined,
   toolImages: readonly ToolRuntimeImage[]
@@ -330,6 +336,7 @@ export function structuredToolEventData(
             executionSource: {
               kind: 'CODE' as const,
               text: value.executionSource.text.slice(0, 10_000),
+              ...publicInputPresentation(value.executionSource.inputPresentation),
               truncated:
                 value.executionSource.truncated === true ||
                 value.executionSource.text.length > 10_000
@@ -448,8 +455,15 @@ export function structuredToolEventData(
     isNonnegativeInteger(value.stderrBytes) &&
     isNonnegativeInteger(value.stdoutDroppedBytes) &&
     isNonnegativeInteger(value.stderrDroppedBytes)
-  )
-    return value as unknown as ExecResult;
+  ) {
+    const result = value as unknown as ExecResult;
+    if (!result.executionSource) return result;
+    const { inputPresentation, ...source } = result.executionSource;
+    return {
+      ...result,
+      executionSource: { ...source, ...publicInputPresentation(inputPresentation) }
+    };
+  }
   if (toolName === 'apply_patch') return parseApplyPatchResult(value);
   return undefined;
 }

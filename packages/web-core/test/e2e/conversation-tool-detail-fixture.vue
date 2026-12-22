@@ -247,6 +247,7 @@ const command = ref<ToolDetailFixtureItem>({
   segmentId: 'segment-a',
   payload: {
     toolName: 'run_command',
+    inputPresentation: { language: 'bash' },
     command: 'printf test',
     cwd: '/fixture',
     exitCode: null,
@@ -427,6 +428,37 @@ if (new URL(location.href).searchParams.has('reasoning-pair')) {
     }
   });
 }
+if (new URL(location.href).searchParams.has('execution-input')) {
+  command.value.payload = {
+    ...command.value.payload,
+    command: 'for dir in src test; do\n  echo "web-core/$dir"\ndone',
+    cwd: '/workspace/packages',
+    exitCode: 0,
+    output: { blocks: [{ channel: 'STDOUT', text: 'web-core/src\nweb-core/test' }] }
+  };
+  const literal = "<<'SH'\nsed -n '1,3p' src/index.ts\nSH";
+  const prefix = 'const cmd=';
+  detailSamples.push({
+    id: 'raw-code',
+    kind: 'command_execution',
+    status: 'COMPLETED',
+    payload: {
+      toolName: 'run_code',
+      command:
+        prefix +
+        literal +
+        '\nconst r=await tools.run_command({command:cmd});observe.text(r.data.stdout)',
+      inputPresentation: {
+        language: 'javascript',
+        heredocRanges: [[prefix.length, prefix.length + literal.length]]
+      },
+      output: {
+        blocks: [{ channel: 'TEXT', text: 'export function total(a, b) {\n  return a + b;\n}' }]
+      },
+      toolPresentation: { kind: 'EXECUTION', execution: { kind: 'CODE' } }
+    }
+  });
+}
 const detailLayout = new URL(location.href).searchParams.has('detail-layout');
 const moreSkills = ref(false);
 if (detailLayout) {
@@ -455,8 +487,9 @@ if (detailLayout) {
       status: 'COMPLETED',
       payload: {
         toolName: 'run_code',
+        inputPresentation: { language: 'javascript' },
         command:
-          'const result = await tools.read({ reads: [{ path: "src/fixture.ts" }] });\nobserve.result(result);',
+          'const result = await tools.read({reads:[{path:"src/fixture.ts"}]});\nobserve.result(result);',
         output: { blocks: [{ channel: 'TEXT', text: 'Observed the requested file.' }] },
         toolPresentation: { kind: 'EXECUTION', execution: { kind: 'CODE' } }
       }

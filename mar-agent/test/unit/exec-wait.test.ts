@@ -102,6 +102,7 @@ describe('run_command_wait', () => {
     await vi.waitFor(() =>
       expect(onExecutionSource).toHaveBeenCalledWith({
         kind: 'SHELL',
+        inputPresentation: { language: 'bash' },
         text: 'original command',
         cwd: expect.any(String),
         truncated: false

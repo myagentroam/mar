@@ -143,6 +143,8 @@ export interface ExecDisplayOutput {
 export interface ExecutionSource {
   kind: 'SHELL' | 'CODE';
   text: string;
+  /** Owner-provided public JSON hints, independent of the model and execution. */
+  inputPresentation?: Readonly<Record<string, unknown>>;
   cwd?: string;
   truncated: boolean;
 }

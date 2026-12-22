@@ -2828,6 +2828,19 @@ const toolCallItemSchema = conversationItemBaseSchema.extend({
     z.record(z.unknown())
   )
 });
+/** Optional display hints for the original command or a control's source text. */
+export const commandInputPresentationSchema = z.object({
+  language: z.string().min(1).max(32),
+  heredocRanges: z
+    .array(z.tuple([z.number().int().nonnegative(), z.number().int().max(10_000)]))
+    .max(128)
+    .refine((ranges) =>
+      ranges.every(([start, end], i) => start < end && (i === 0 || start >= ranges[i - 1]![1]))
+    )
+    .optional()
+});
+export type CommandInputPresentation = z.infer<typeof commandInputPresentationSchema>;
+
 const commandExecutionItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('command_execution'),
   payload: z.object({
@@ -2842,6 +2855,7 @@ const commandExecutionItemSchema = conversationItemBaseSchema.extend({
     durationMs: z.number().int().nonnegative().nullable(),
     truncated: z.boolean().optional(),
     output: readableToolOutputSchema.optional(),
+    inputPresentation: commandInputPresentationSchema.optional(),
     toolPresentation: executionPresentationSchema.optional()
   })
 });

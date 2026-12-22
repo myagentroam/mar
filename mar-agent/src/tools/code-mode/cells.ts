@@ -228,7 +228,7 @@ export class CodeCells {
       output: CellOutput
     ) => Promise<ToolExecutionResult>
   ) {
-    const { source, options: input, program } = parseCodeInput(value);
+    const { source, options: input, program, heredocRanges } = parseCodeInput(value);
     const settings = options(input, false);
     context.signal.throwIfAborted();
     if (this.#closed || this.#disposing.has(context.sessionId))
@@ -249,7 +249,12 @@ export class CodeCells {
     );
     const cell: Cell = {
       deliveredThoughts: new Set(),
-      source: { kind: 'CODE', text: source.slice(0, 10_000), truncated: source.length > 10_000 },
+      source: {
+        kind: 'CODE',
+        text: source.slice(0, 10_000),
+        truncated: source.length > 10_000,
+        inputPresentation: { language: 'javascript', ...(heredocRanges ? { heredocRanges } : {}) }
+      },
       cellId: this.#handles.create(),
       sessionId: context.sessionId,
       executionId: context.executionId,

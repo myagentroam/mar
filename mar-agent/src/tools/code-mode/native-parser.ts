@@ -64,7 +64,13 @@ export function parseCellSource(source: string, limits?: { maxTokens: number; ma
       limits.maxDepth < 0)
   )
     throw new RangeError('Invalid source analysis budget.');
-  const capacity = limits ? Math.min(limits.maxTokens, source.length) : 0;
+  // Validation also captures literals for complete public cell sources. This must
+  // not lower the compiler's token/depth limits for executable input.
+  const capacity = limits
+    ? Math.min(limits.maxTokens, source.length)
+    : source.length <= 10_000
+      ? source.length
+      : 0;
   const engine: Compiler = (compiler ??= loadCompiler());
   const outputBytes = 4 * (headerWords + rangeWords * capacity);
   const out = engine._malloc(outputBytes + bytes.length);

@@ -39,7 +39,7 @@ export function normalizeOpenCodeTool(
         ...(typeof state?.output === 'string'
           ? { output: publicToolOutput(state.output, undefined, 'COMBINED') }
           : {}),
-        toolPresentation: shellExecution(
+        ...shellExecution(
           (typeof input?.command === 'string' && input.command.length > 10_000) ||
             (typeof input?.cmd === 'string' && input.cmd.length > 10_000) ||
             (typeof input?.cwd === 'string' && input.cwd.length > 4_096)

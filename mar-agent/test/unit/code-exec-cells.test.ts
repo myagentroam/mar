@@ -62,6 +62,36 @@ describe('Code Mode heredocs', () => {
       context()
     );
     expect(data(result).output).toBe(command);
+    const code = example![1]!;
+    const source = {
+      kind: 'CODE',
+      text: code + '\nobserve.text(cmd);',
+      inputPresentation: {
+        language: 'javascript',
+        heredocRanges: [[code.indexOf('<<'), code.length]]
+      }
+    };
+    expect(structuredToolEventData('run_code', result.eventData)).toMatchObject({
+      executionSource: source
+    });
+    expect(result.data).not.toHaveProperty('executionSource');
+    const project = (inputPresentation: unknown) =>
+      structuredToolEventData('run_code', {
+        ...(result.eventData as object),
+        executionSource: { ...source, inputPresentation }
+      });
+    const future = { language: 'javascript', future: { flags: [1, 2] } };
+    expect(project(future)).toMatchObject({ executionSource: { inputPresentation: future } });
+    expect(project({ future: 'x'.repeat(8193) })).not.toHaveProperty(
+      'executionSource.inputPresentation'
+    );
+    const replay = await host.executeTool(
+      { name: 'run_code_wait', arguments: { cellId: data(result).cellId } },
+      context()
+    );
+    expect(structuredToolEventData('run_code_wait', replay.eventData)).toMatchObject({
+      executionSource: source
+    });
   });
 
   it('passes the literal command to exec in the tool description example', async () => {
@@ -706,6 +736,7 @@ observe.text('after');`
       );
       expect(onExecutionSource).toHaveBeenCalledWith({
         kind: 'CODE',
+        inputPresentation: { language: 'javascript' },
         text: source.slice(0, 10000),
         truncated: true
       });

@@ -894,7 +894,7 @@ export function codexOfficialItem(
         ...(typeof value.aggregatedOutput === 'string'
           ? { output: publicToolOutput(output, undefined, 'COMBINED') }
           : {}),
-        toolPresentation: shellExecution(
+        ...shellExecution(
           (typeof value.command === 'string' && value.command.length > 10_000) ||
             (typeof value.cwd === 'string' && value.cwd.length > 4_096)
         )
@@ -1098,7 +1098,7 @@ export function codexLiveConversationItem(
                   : undefined
             }
           : {}),
-        toolPresentation: shellExecution(
+        ...shellExecution(
           (typeof value.command === 'string' && value.command.length > 10_000) ||
             (typeof value.cwd === 'string' && value.cwd.length > 4_096)
         )

@@ -197,7 +197,7 @@ export function normalizeClaudeTool(
                 'COMBINED'
               )
             }),
-        toolPresentation: shellExecution(
+        ...shellExecution(
           sourceInputTruncated ||
             (typeof values?.command === 'string' && values.command.length > 10_000)
         )

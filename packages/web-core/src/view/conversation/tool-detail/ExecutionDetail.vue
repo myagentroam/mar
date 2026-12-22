@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import '../conversation-detail.css';
 import { computed } from 'vue';
+import ExecutionInput from './ExecutionInput.vue';
 import { translate } from '../../../service/locale-preference-service.js';
 import type { ExecutionPresentation } from '@myagentroam/protocol';
 import type { readToolOutput } from '../../../util/tool-presentation.js';
@@ -8,6 +9,7 @@ type Output = ReturnType<typeof readToolOutput>;
 const props = defineProps<{
   execution: ExecutionPresentation['execution'];
   toolName?: string | undefined;
+  inputPresentation?: unknown;
   command?: string | undefined;
   cwd?: string | undefined;
   exitCode?: number | undefined;
@@ -75,7 +77,7 @@ const visibleOutputs = computed(
     <pre
       v-if="executionSource?.text"
       class="mar-conversation-detail-text tool-source-text"
-    ><span class="tool-detail-meta">{{ executionSource.kind === 'CODE' ? translate('toolPresentation.detail.code') : translate('toolPresentation.detail.command') }}:</span> {{ executionSource.text }}</pre>
+    ><span class="tool-detail-meta">{{ executionSource.kind === 'CODE' ? translate('toolPresentation.detail.code') : translate('toolPresentation.detail.command') }}:</span> <ExecutionInput :text="executionSource.text" :truncated="executionSource.truncated || execution.truncation?.input === true" :presentation="inputPresentation" /></pre>
     <p v-if="executionSource?.truncated || execution.truncation?.input" class="tool-detail-meta">
       {{ translate('toolPresentation.detail.truncated') }}
     </p>

@@ -41,7 +41,7 @@ export function normalizeCodexTool(input: {
           ...(input.outputSummary == null
             ? {}
             : { output: publicToolOutput(input.outputSummary, outputDirection, 'COMBINED') }),
-          toolPresentation: shellExecution(),
+          ...shellExecution(),
           ...(attachments.length === 0 ? {} : { attachments })
         }
       };
@@ -62,7 +62,7 @@ export function normalizeCodexTool(input: {
         cwd: typeof values?.cwd === 'string' ? compactRunnerText(values.cwd, 4_096) : null,
         exitCode: null,
         durationMs: null,
-        toolPresentation: shellExecution(
+        ...shellExecution(
           input.inputTruncated === true ||
             command.length > 10_000 ||
             (typeof values?.cwd === 'string' && values.cwd.length > 4_096)

@@ -61,7 +61,7 @@ it.each([
       }
     };
     const source = codeMode
-      ? '// @options: {"yieldMs":0}\nobserve.text(await tools.hold({}));'
+      ? '// @options: {"yieldMs":0}\nconst raw = <<\'TAG\'\nhello\nTAG\nobserve.text(await tools.hold({}));'
       : 'original command';
     const finish = () => {
       release({ content: 'finished' });
@@ -92,6 +92,12 @@ it.each([
         expect(event.data).toMatchObject({
           executionSource: {
             kind: codeMode ? 'CODE' : 'SHELL',
+            inputPresentation: codeMode
+              ? {
+                  language: 'javascript',
+                  heredocRanges: [[source.indexOf('<<'), source.lastIndexOf('TAG') + 3]]
+                }
+              : { language: 'bash' },
             text: source,
             truncated: false
           }

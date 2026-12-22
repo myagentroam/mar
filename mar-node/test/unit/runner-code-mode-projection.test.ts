@@ -23,6 +23,62 @@ import { createWebToolsExtensions } from '../../src/runner/mar-agent/web-tools-e
 import { projectMarAgentHistory } from '../../src/runner/mar-agent/history-projection.js';
 
 describe('Code Mode conversation projection', () => {
+  it.each(['run_code', 'run_code_wait'] as const)(
+    'preserves %s raw block hints in live and historical items',
+    (toolName) => {
+      const text = "const cmd=<<'SH'\necho hi\nSH\nawait f(cmd)";
+      const heredocRanges = [[10, 27]];
+      const base = {
+        sessionId: 'session',
+        executionId: 'execution',
+        turnId: 'turn',
+        timestamp: '2026-10-01T00:00:00.000Z',
+        callId: 'outer',
+        toolName
+      };
+      const events: AgentEvent[] = [
+        {
+          ...base,
+          eventId: 'start',
+          sequence: 1,
+          type: 'tool.started',
+          input: toolName === 'run_code' ? { code: text } : { cellId: 'cell' }
+        },
+        {
+          ...base,
+          eventId: 'finish',
+          sequence: 2,
+          type: 'tool.completed',
+          summary: 'Done',
+          data: {
+            executionSource: {
+              kind: 'CODE',
+              text,
+              truncated: false,
+              inputPresentation: { language: 'javascript', heredocRanges, future: true }
+            }
+          }
+        }
+      ];
+      const normalizer = new MarAgentConversationNormalizer();
+      const expected = {
+        payload: {
+          command: toolName === 'run_code' ? text : '',
+          inputPresentation: { language: 'javascript', heredocRanges }
+        }
+      };
+      expect(events.flatMap((event) => normalizer.normalize(event)).at(-1)).toMatchObject(expected);
+      const history = projectMarAgentHistory(
+        { id: 'node-session', runner: 'mar-agent' } as NodeAgentSession,
+        events.map((event): AgentSessionHistoryEntry => ({
+          kind: 'event',
+          sequence: event.sequence,
+          event
+        }))
+      );
+      expect(history.flatMap((turn) => turn.items)).toMatchObject([expected]);
+    }
+  );
   it('projects non-text evidence to the public unavailable reason instead of rejecting the item', () => {
     const normalizer = new MarAgentConversationNormalizer();
     const event = {

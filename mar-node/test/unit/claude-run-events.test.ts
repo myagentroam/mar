@@ -457,16 +457,18 @@ describe('Claude events and approvals', () => {
       'assistant_message',
       'command_execution',
       'assistant_message',
-      'assistant_message',
       'plan'
     ]);
     expect(
       items?.filter((item) => item.kind === 'assistant_message').map((item) => item.payload)
     ).toEqual([
       expect.objectContaining({ text: 'I will check first.' }),
-      expect.objectContaining({ text: 'Check complete.' }),
-      expect.objectContaining({ text: 'Result confirmed.' })
+      expect.objectContaining({ text: 'Check complete.Result confirmed.' })
     ]);
+    expect(items?.[1]?.payload).toMatchObject({
+      command: 'pwd',
+      outputPreview: '/workspace\ncompleted'
+    });
   });
 
   it('forwards each Claude tool approval command and ends the Run only after all decisions', async () => {

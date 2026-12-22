@@ -659,6 +659,9 @@ importers:
       github-markdown-css:
         specifier: 5.9.0
         version: 5.9.0
+      prettier:
+        specifier: ^3.6.2
+        version: 3.9.6
       vue:
         specifier: ^3.5.46
         version: 3.5.46(typescript@5.9.3)

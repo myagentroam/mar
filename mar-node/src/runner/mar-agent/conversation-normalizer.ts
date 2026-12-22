@@ -14,6 +14,7 @@ import {
 } from '../normalization.js';
 import { runnerErrorProjection } from '../runner-error.js';
 import {
+  commandInputPresentationSchema,
   notificationInputSchema,
   toolPresentationSchema,
   agentOperationPresentationSchema,
@@ -519,7 +520,7 @@ export class MarAgentConversationNormalizer {
       ) {
         const source = executionSource(record(event.data)?.executionSource).source;
         if (!source) return [];
-        data = { executionSource: source };
+        data = { executionSource: record(event.data)?.executionSource };
       } else {
         const operation = agentOperationPresentationSchema.safeParse(
           record(event.data)?.agentOperation
@@ -1691,9 +1692,8 @@ function mergeToolPresentationData(toolName: string, previous: unknown, current:
     toolName === 'run_code_wait' ||
     toolName === 'run_command'
   ) {
-    const source =
-      executionSource(record(current)?.executionSource).source ??
-      executionSource(record(previous)?.executionSource).source;
+    const incoming = record(current)?.executionSource;
+    const source = executionSource(incoming).source ? incoming : record(previous)?.executionSource;
     return source ? { ...record(current), executionSource: source } : current;
   }
   if (!agentOperationAction(toolName)) return current;
@@ -1851,7 +1851,8 @@ function genericToolItem(
             }),
         ...(codeOutput === undefined ? {} : { output: codeOutput })
       },
-      toolName
+      toolName,
+      resultData?.executionSource
     );
     if (codeOutput === undefined && errorCode === null && outputSummary !== null) {
       item.payload.outputSummary = compactRunnerText(outputSummary, 10_000);
@@ -1937,7 +1938,9 @@ function genericToolItem(
                 message: compactRunnerText(outputSummary ?? '', 1000)
               }
             })
-      }
+      },
+      toolName,
+      resultData?.executionSource
     );
     if (
       display === undefined &&
@@ -2209,7 +2212,8 @@ function commandItem(
   status: MarAgentNormalizedItem['status'],
   title?: string,
   execution?: ExecutionPresentation['execution'],
-  toolName = 'run_command'
+  toolName = 'run_command',
+  originalSource?: unknown
 ): MarAgentNormalizedItem {
   const display = command.displayOutput;
   const detail = execution ?? {
@@ -2236,6 +2240,22 @@ function commandItem(
         })
   };
   const { output: detailOutput, truncation, ...executionMetadata } = detail;
+  const inputKind = detail.source?.kind ?? detail.kind;
+  const original = record(originalSource);
+  // Calls can carry edited arguments. Never apply offsets to a different public source.
+  const hints =
+    original &&
+    !original.truncated &&
+    !truncation?.input &&
+    original.text === (detail.source?.text ?? command.command)
+      ? commandInputPresentationSchema.safeParse(original.inputPresentation).data
+      : undefined;
+  const inputPresentation =
+    inputKind === 'CONTROL'
+      ? undefined
+      : inputKind === 'SHELL'
+        ? { language: 'bash' }
+        : (hints ?? { language: 'javascript' });
   const blocks =
     detailOutput ??
     (!detail.error && command.outputPreview
@@ -2252,6 +2272,7 @@ function commandItem(
     payload: {
       ...(title === undefined ? {} : { title }),
       command: command.command,
+      ...(inputPresentation ? { inputPresentation } : {}),
       cwd: command.cwd,
       ...(output === undefined ? {} : { output }),
       exitCode: command.exitCode,

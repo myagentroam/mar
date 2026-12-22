@@ -19,7 +19,7 @@ export function parseCodeInput(value: unknown) {
       'Code must be a nonempty bounded JavaScript string.'
     );
 
-  const { options, optionsError, heredocs, error } = readCodeSource(source);
+  const { options, optionsError, heredocs, heredocRanges, error } = readCodeSource(source);
   if (optionsError)
     throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Code Mode options must be valid JSON.');
   if (error)
@@ -29,5 +29,5 @@ export function parseCodeInput(value: unknown) {
     );
   const program: CodeProgram = { code: source };
   if (heredocs) program.hasHeredocs = true;
-  return { source, options, program };
+  return { source, options, program, heredocRanges };
 }

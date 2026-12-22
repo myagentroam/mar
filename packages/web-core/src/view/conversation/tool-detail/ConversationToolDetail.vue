@@ -196,6 +196,7 @@ const detailText = computed(() => {
       <ExecutionDetail
         v-else-if="selection.kind === 'execution'"
         :execution="selection.value"
+        :input-presentation="payload.inputPresentation"
         :tool-name="typeof payload.toolName === 'string' ? payload.toolName : undefined"
         :command="typeof payload.command === 'string' ? payload.command : undefined"
         :cwd="typeof payload.cwd === 'string' ? payload.cwd : undefined"

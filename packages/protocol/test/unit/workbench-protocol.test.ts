@@ -305,6 +305,26 @@ describe('Workbench protocol contracts', () => {
       }
     };
     expect(conversationItemSchema.parse(item).payload).toEqual(item.payload);
+    const inputPresentation = { language: 'javascript', heredocRanges: [[0, 5]] };
+    const withInput = (ranges: number[][]) => ({
+      ...item,
+      payload: {
+        ...item.payload,
+        inputPresentation: { ...inputPresentation, heredocRanges: ranges, future: true }
+      }
+    });
+    expect(
+      conversationItemSchema.parse(withInput(inputPresentation.heredocRanges)).payload
+    ).toEqual({ ...item.payload, inputPresentation });
+    for (const invalid of [
+      [[2, 2]],
+      [
+        [1, 4],
+        [3, 5]
+      ],
+      [[0, 10001]]
+    ])
+      expect(conversationItemSchema.safeParse(withInput(invalid)).success).toBe(false);
     const titled = { ...item.payload, title: 'Code execution' };
     expect(conversationItemSchema.parse({ ...item, payload: titled }).payload).toEqual(titled);
     for (const title of ['', 'x'.repeat(129)])
