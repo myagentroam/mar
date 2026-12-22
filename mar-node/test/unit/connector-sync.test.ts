@@ -10,7 +10,7 @@ import { ConnectorSyncService } from '../../src/connectors/sync.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...fs, stat: vi.fn(fs.stat) };
+  return { ...fs, stat: vi.fn(fs.stat), rm: vi.fn(fs.rm) };
 });
 
 const roots: string[] = [];
@@ -618,6 +618,101 @@ describe('ConnectorSyncService', () => {
     }
   );
 
+  it('does not delete an install record through a redirected digest directory', async () => {
+    const root = await temporaryRoot();
+    const artifact = makePackage('1.0.0');
+    let published = true;
+    const service = await createService(root, async (url) =>
+      String(url).endsWith('/packages')
+        ? json({ packages: published ? [artifact.descriptor] : [] })
+        : new Response(artifact.archive)
+    );
+    try {
+      await refresh(service);
+      const pin = await service.acquire('imagegen', '1.0.0');
+      await pin.release();
+      const outside = path.join(root, 'outside');
+      await rename(pin.directory, outside);
+      await symlink(outside, pin.directory, 'junction');
+      published = false;
+      await refresh(service);
+      expect(await readFile(path.join(outside, '.connector-install.json'), 'utf8')).toContain(
+        artifact.descriptor.contentHash
+      );
+    } finally {
+      await service.stop();
+    }
+  });
+
+  it.each(['republish', 'missing dependency', 'withdraw', 'failed repair'])(
+    'recovers from partial removal after the last pin releases (%s)',
+    async (scenario) => {
+      const root = await temporaryRoot();
+      const dependency = scenario === 'missing dependency';
+      const artifact = makePackage('1.0.0', '1.0.0', 'imagegen', dependency);
+      let published = true;
+      let downloads = 0;
+      const service = await createService(root, async (url) => {
+        if (String(url).endsWith('/packages'))
+          return json({ packages: published ? [artifact.descriptor] : [] });
+        downloads++;
+        if (scenario === 'failed repair' && downloads > 1)
+          return new Response(null, { status: 503 });
+        return new Response(artifact.archive);
+      });
+      await refresh(service);
+      const pin = await service.acquire('imagegen', '1.0.0');
+      const removed = dependency ? 'helper.js' : 'index.js';
+      const entry = path.join(pin.directory, removed);
+      try {
+        published = false;
+        await refresh(service);
+        expect(await readFile(entry, 'utf8')).toContain('1.0.0');
+        await pin.release();
+        const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+        vi.mocked(rm).mockImplementation(async (directory, options) => {
+          if (directory !== pin.directory) return fs.rm(directory, options);
+          await fs.rm(entry);
+          throw Object.assign(new Error('Partial removal'), { code: 'EACCES' });
+        });
+        await refresh(service);
+        vi.mocked(rm).mockReset();
+        await expect(readFile(entry)).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(await readFile(path.join(pin.directory, 'connector.json'), 'utf8')).toContain(
+          'imagegen'
+        );
+        published = scenario !== 'withdraw';
+        await refresh(service);
+        if (scenario === 'failed repair') {
+          expect(service.capability().packages).toEqual([]);
+          await expect(service.acquire('imagegen', '1.0.0')).rejects.toThrow(
+            'CONNECTOR_VERSION_UNAVAILABLE'
+          );
+          expect((await stat(pin.directory)).isDirectory()).toBe(true);
+          published = false;
+          await refresh(service);
+        }
+        if (!published) {
+          await expect(stat(pin.directory)).rejects.toMatchObject({ code: 'ENOENT' });
+          return;
+        }
+        expect(service.capability().packages).toEqual([artifact.descriptor]);
+        const repaired = await service.acquire('imagegen', '1.0.0');
+        try {
+          expect(await readFile(path.join(repaired.directory, removed), 'utf8')).toContain('1.0.0');
+        } finally {
+          await repaired.release();
+        }
+        await refresh(service);
+        expect(downloads).toBe(2);
+      } finally {
+        vi.mocked(rm).mockReset();
+        await pin.release();
+        await service.stop();
+      }
+    }
+  );
+
   it('isolates cleanup failures from other withdrawals and retries the failed removal', async () => {
     const root = await temporaryRoot();
     const packages = ['busy', 'pinned', 'idle'].map((id) => makePackage('1.0.0', id, id));
@@ -827,7 +922,7 @@ async function temporaryRoot(): Promise<string> {
   return root;
 }
 
-function makePackage(version: string, source = version, id = 'imagegen') {
+function makePackage(version: string, source = version, id = 'imagegen', dependency = false) {
   const manifest = {
     id,
     name: 'ImageGen',
@@ -846,7 +941,20 @@ function makePackage(version: string, source = version, id = 'imagegen') {
           path: 'connector.json',
           content: Buffer.from(JSON.stringify(manifest)).toString('base64')
         },
-        { path: 'index.js', content: Buffer.from(`export default "${source}";`).toString('base64') }
+        {
+          path: 'index.js',
+          content: Buffer.from(
+            dependency ? 'export { default } from "./helper.js";' : `export default "${source}";`
+          ).toString('base64')
+        },
+        ...(dependency
+          ? [
+              {
+                path: 'helper.js',
+                content: Buffer.from(`export default "${version}";`).toString('base64')
+              }
+            ]
+          : [])
       ]
     })
   );

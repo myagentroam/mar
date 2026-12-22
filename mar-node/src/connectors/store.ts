@@ -36,6 +36,7 @@ export interface ConnectorVersionReference extends StoredConnectorVersion {
 export class ConnectorStore {
   private readonly versions = new Map<string, StoredConnectorVersion>();
   private readonly references = new Map<string, number>();
+  private readonly pendingRemoval = new Map<string, string>();
   private initialized = false;
 
   constructor(private readonly root: string) {}
@@ -76,17 +77,7 @@ export class ConnectorStore {
     const packageId = safeSegment(pkg.id);
     const version = installName(pkg);
     const directory = path.join(this.root, packageId, version);
-    try {
-      // Match the startup scan: neither directory may redirect cache reads or replacement.
-      if (
-        !(await lstat(path.dirname(directory))).isDirectory() ||
-        !(await lstat(directory)).isDirectory()
-      )
-        throw new Error('CONNECTOR_INSTALL_RECORD_INVALID');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw error;
-    }
+    if (!(await installDirectoryExists(directory))) return undefined;
     return (await this.loadInstall(packageId, version)) ?? 'incomplete';
   }
 
@@ -119,8 +110,7 @@ export class ConnectorStore {
         directory,
         installedAt: record.installedAt
       };
-      this.versions.set(record.package.contentHash, stored);
-      return stored;
+      return this.register(stored);
     } catch (error) {
       // Propagate transient I/O to the sync loop: neither download nor replace an unreadable install.
       const code = (error as NodeJS.ErrnoException).code;
@@ -291,8 +281,7 @@ export class ConnectorStore {
       }
       await rename(temporary, target);
       const stored = { package: pkg, manifest, directory: target, installedAt };
-      this.versions.set(key, stored);
-      return stored;
+      return this.register(stored);
     } catch (error) {
       await rm(temporary, { recursive: true, force: true });
       const concurrent = this.versions.get(key);
@@ -301,12 +290,27 @@ export class ConnectorStore {
     }
   }
 
+  private register(stored: StoredConnectorVersion): StoredConnectorVersion {
+    const key = stored.package.contentHash;
+    this.pendingRemoval.delete(key);
+    this.versions.set(key, stored);
+    return stored;
+  }
+
   async remove(key: string): Promise<boolean> {
     this.assertInitialized();
-    const stored = this.versions.get(key);
-    if (!stored || (this.references.get(key) ?? 0) !== 0) return false;
-    await rm(stored.directory, { recursive: true, force: true });
+    if (this.references.has(key)) return false;
+    const directory = this.versions.get(key)?.directory ?? this.pendingRemoval.get(key);
+    if (!directory) return false;
+    // Recursive removal can fail after deleting required files. Only the path is safe to retry.
     this.versions.delete(key);
+    this.pendingRemoval.set(key, directory);
+    // Invalidate the install before removing even unlisted dependencies. If this fails, stop here.
+    if (await installDirectoryExists(directory)) {
+      await rm(path.join(directory, INSTALL_RECORD), { force: true });
+      await rm(directory, { recursive: true, force: true });
+    }
+    this.pendingRemoval.delete(key);
     return true;
   }
 
@@ -314,7 +318,7 @@ export class ConnectorStore {
   async removeExpired(retain: ReadonlySet<string>): Promise<number> {
     this.assertInitialized();
     let failures = 0;
-    for (const key of this.versions.keys()) {
+    for (const key of [...this.pendingRemoval.keys(), ...this.versions.keys()]) {
       if (retain.has(key)) continue;
       try {
         await this.remove(key);
@@ -338,6 +342,21 @@ export class ConnectorStore {
 // The prefix keeps new directories distinct from legacy version names (max 64 chars).
 function installName(pkg: ConnectorPackage): string {
   return 'sha256-' + safeSegment(pkg.contentHash);
+}
+
+async function installDirectoryExists(directory: string): Promise<boolean> {
+  try {
+    // Match the startup scan: neither directory may redirect reads, replacement or cleanup.
+    if (
+      !(await lstat(path.dirname(directory))).isDirectory() ||
+      !(await lstat(directory)).isDirectory()
+    )
+      throw new Error('CONNECTOR_INSTALL_RECORD_INVALID');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  return true;
 }
 
 async function directories(directory: string): Promise<string[]> {

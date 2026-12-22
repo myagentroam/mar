@@ -250,7 +250,9 @@ export class ConnectorSyncService {
       this.snapshotDirty ||= nextActive.size !== this.active.size;
       this.active = nextActive;
       this.failures = nextFailures;
-      const retained = new Set(Array.from(this.active.values(), (pkg) => pkg.contentHash));
+      // A failed repair is not a withdrawal. Keep its target for the next sync, not for execution.
+      const retained = new Set(catalog.map((pkg) => pkg.contentHash));
+      for (const pkg of this.active.values()) retained.add(pkg.contentHash);
       for (const [id, { pkg, until }] of this.previous) {
         if (until > now) retained.add(pkg.contentHash);
         else this.previous.delete(id);
