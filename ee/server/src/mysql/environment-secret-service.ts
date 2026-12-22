@@ -161,6 +161,36 @@ export class MysqlEnvironmentSecretService extends EnvironmentSecretStore {
     nodeId: string,
     workspaceId?: string
   ): Promise<Readonly<Record<string, string>>> {
+    const rows = await this.effectiveRows(userId, nodeId, workspaceId, true);
+    return secretEnvironment(
+      rows.map((row) => [String(row['name']), String(row['secret_value'])] as const)
+    );
+  }
+
+  /** Use execution precedence without reading secret values or exposing owner metadata. */
+  async resolveComposerScopes(
+    userId: number,
+    workspace?: { nodeId: string; workspaceId: string }
+  ): Promise<Readonly<Record<string, EnvironmentSecretScope>>> {
+    const rows = workspace
+      ? await this.effectiveRows(userId, workspace.nodeId, workspace.workspaceId, false)
+      : (
+          await this.database.raw.execute<RowDataPacket[]>(
+            "SELECT name,scope FROM environment_secrets WHERE scope='PERSONAL' AND owner_user_id=?",
+            [userId]
+          )
+        )[0];
+    return Object.fromEntries(
+      rows.map((row) => [String(row.name), row.scope as EnvironmentSecretScope])
+    );
+  }
+
+  private async effectiveRows(
+    userId: number,
+    nodeId: string,
+    workspaceId: string | undefined,
+    includeValues: boolean
+  ) {
     if (workspaceId === undefined) {
       if (!(await this.access.canUseNode(userId, nodeId))) throw new Error('NODE_FORBIDDEN');
     } else if (!(await this.access.canUseWorkspace(userId, nodeId, workspaceId))) {
@@ -179,8 +209,7 @@ export class MysqlEnvironmentSecretService extends EnvironmentSecretStore {
          FROM organizations parent JOIN organization_ancestors child
            ON child.parent_organization_id=parent.id
        )
-       SELECT secret.name,secret.secret_value,secret.scope,
-              COALESCE(ancestor.depth,0) AS organization_depth
+       SELECT secret.name,secret.scope${includeValues ? ',secret.secret_value' : ''}
        FROM environment_secrets secret
        LEFT JOIN organization_ancestors ancestor ON ancestor.id=secret.organization_id
        WHERE (secret.scope='ORGANIZATION' AND ancestor.id IS NOT NULL
@@ -193,9 +222,7 @@ export class MysqlEnvironmentSecretService extends EnvironmentSecretStore {
                 secret.id`,
       [nodeId, nodeId, userId, nodeId, workspaceId ?? '']
     );
-    return secretEnvironment(
-      rows.map((row) => [String(row['name']), String(row['secret_value'])] as const)
-    );
+    return rows;
   }
 
   protected override async assertWrite(

@@ -1,6 +1,7 @@
 import type { ComposerReference } from '@myagentroam/protocol';
 export type SecretOption = {
   name: string;
+  scope?: 'PERSONAL' | 'WORKSPACE' | 'NODE' | 'ORGANIZATION';
   temporaryId?: string;
   shadowedTemporaryId?: string;
   expiresAt?: number;

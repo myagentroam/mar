@@ -4,7 +4,7 @@ import { protectedAdmin, validCsrf, type SessionLookup } from './session.js';
 import { isAllowedOrigin } from './auth.js';
 import { sendError } from './http-errors.js';
 import type { ComposerSecrets } from './composer-secrets.js';
-import type { ProcessSecretResolver } from './session-run-contracts.js';
+import type { EnvironmentSecretScope } from './environment-secret-contracts.js';
 const id = z.string().min(1).max(512);
 const targetSchema = z.union([
   z.object({ nodeId: id, workspaceId: id }).strict(),
@@ -23,9 +23,12 @@ const bodySchema = z
   .strict()
   .refine((body) => !body.remove || !body.create);
 export interface ComposerSecretRoutes {
-  readonly resolver: ProcessSecretResolver & {
+  readonly resolver: {
     composerSecrets: Pick<ComposerSecrets, 'create' | 'list' | 'remove'>;
-    resolvePersonal(userId: number): Promise<Readonly<Record<string, string>>>;
+    resolveComposerScopes(
+      userId: number,
+      workspace?: { nodeId: string; workspaceId: string }
+    ): Promise<Readonly<Record<string, EnvironmentSecretScope>>>;
   };
   readonly authorizeChat: (
     userId: number,
@@ -60,10 +63,10 @@ export function registerComposerSecretRoutes(
         !(await input.authorizeChat(userId, target.nodeId, target.conversationId))
       )
         return sendError(reply, 404, 'CONVERSATION_NOT_FOUND');
-      const base =
-        'workspaceId' in target
-          ? await resolver.resolve(userId, target.nodeId, target.workspaceId)
-          : await resolver.resolvePersonal(userId);
+      const base = await resolver.resolveComposerScopes(
+        userId,
+        'workspaceId' in target ? target : undefined
+      );
       if (parsed.data.remove) {
         await resolver.composerSecrets.remove(userId, target, parsed.data.remove);
         return reply.send({ removed: true });

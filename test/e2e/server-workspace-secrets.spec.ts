@@ -264,6 +264,18 @@ test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissio
       WORKSPACE_ONLY: 'workspace-only',
       RESOLUTION_ORDER: 'member-personal'
     });
+    const target = { nodeId: 'enterprise-node', workspaceId: 'enterprise-ws-a' };
+    const scopes = await enterprise.resolveComposerScopes(7, target);
+    expect(await enterprise.composerSecrets.list(7, target, scopes)).toEqual([
+      { name: 'NODE_ONLY', scope: 'NODE' },
+      { name: 'ORG_ONLY', scope: 'ORGANIZATION' },
+      { name: 'RESOLUTION_ORDER', scope: 'PERSONAL' },
+      { name: 'WORKSPACE_ONLY', scope: 'WORKSPACE' }
+    ]);
+    expect(await enterprise.resolveComposerScopes(7)).toEqual({ RESOLUTION_ORDER: 'PERSONAL' });
+    await expect(
+      enterprise.resolveComposerScopes(7, { ...target, workspaceId: 'enterprise-ws-b' })
+    ).rejects.toThrow('WORKSPACE_FORBIDDEN');
     await expect(enterprise.resolve(7, 'enterprise-node')).rejects.toThrow('NODE_FORBIDDEN');
     expect(enterpriseWorkspace).not.toHaveProperty('value');
     const workspaceSecrets = await enterprise.list(admin, 'enterprise-node', 'enterprise-ws-a');
@@ -345,6 +357,11 @@ test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissio
       'workspace-b-replaced'
     );
     expect(await enterprise.remove(admin, enterpriseOtherWorkspace.id)).toBe(true);
+    expect(await enterprise.remove(member, memberSecret.id)).toBe(true);
+    expect((await enterprise.resolveComposerScopes(7, target)).RESOLUTION_ORDER).toBe('WORKSPACE');
+    expect((await enterprise.resolve(7, target.nodeId, target.workspaceId)).RESOLUTION_ORDER).toBe(
+      'workspace'
+    );
     const database = new MysqlServerDatabase(pool, undefined, auditPool);
     const authorization = new AuthorizationService(database);
     const resources = new ResourceAccessService(database, authorization);
@@ -577,8 +594,8 @@ test('Temporary environment survives service recreation, respects targets and ex
     expect(await store.resolve(7, target, {})).toEqual({});
     expect(await store.resolve(1, other, {})).toEqual({});
     expect(await store.resolve(1, target, { [lease.name]: 'configured' })).toEqual({});
-    expect(await store.list(1, target, { [lease.name]: 'configured' })).toEqual([
-      { name: lease.name, shadowedTemporaryId: lease.temporaryId }
+    expect(await store.list(1, target, { [lease.name]: 'NODE' })).toEqual([
+      { name: lease.name, scope: 'NODE', shadowedTemporaryId: lease.temporaryId }
     ]);
     await store.remove(7, target, lease.temporaryId);
     await store.remove(1, other, lease.temporaryId);

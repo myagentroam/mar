@@ -4,6 +4,7 @@ export const composerZhCN = {
     create: '新建临时密钥',
     temporary: '临时密钥',
     environment: '环境密钥',
+    scope: { PERSONAL: '个人', WORKSPACE: '工作区', NODE: '节点', ORGANIZATION: '组织' },
     hours: '剩余 {count} 小时',
     minutes: '剩余 {count} 分钟',
     expires: '{time} 到期',

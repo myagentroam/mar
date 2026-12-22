@@ -6,7 +6,7 @@ import { registerTerminalRoutes } from '../../src/terminal-routes.js';
 import { registerComposerSecretRoutes } from '../../src/composer-secret-routes.js';
 import { databaseError } from '../../src/domain-errors.js';
 
-it('projects only authorized names and a non-revealing creation receipt', async () => {
+it('projects only authorized names and scopes and a non-revealing creation receipt', async () => {
   const app = Fastify();
   const item = {
     name: 'TMPKEY_0011223344556677',
@@ -44,13 +44,18 @@ it('projects only authorized names and a non-revealing creation receipt', async 
           ...(active && 'workspaceId' in target ? [item] : []),
           ...Object.keys(base)
             .sort()
-            .map((name) => ({ name }))
+            .map((name) => ({ name, scope: base[name] }))
         ]
       },
-      resolvePersonal: async () => ({ PERSONAL: 'private' }),
-      resolve: async (_, __, workspaceId) => {
-        if (workspaceId !== 'workspace') throw new Error('WORKSPACE_FORBIDDEN');
-        return { ORG: 'private', NODE: 'private', WORK: 'private', PERSONAL: 'private' };
+      resolveComposerScopes: async (_, workspace) => {
+        if (!workspace) return { PERSONAL: 'PERSONAL' } as const;
+        if (workspace.workspaceId !== 'workspace') throw new Error('WORKSPACE_FORBIDDEN');
+        return {
+          ORG: 'ORGANIZATION',
+          NODE: 'NODE',
+          WORK: 'WORKSPACE',
+          PERSONAL: 'PERSONAL'
+        } as const;
       }
     }
   });
@@ -67,13 +72,18 @@ it('projects only authorized names and a non-revealing creation receipt', async 
     expect((await submit(work, undefined, 'wrong')).statusCode).toBe(403);
     expect((await submit({ ...work, workspaceId: 'other' })).statusCode).toBe(403);
     expect((await submit({ ...chat, conversationId: 'other' })).statusCode).toBe(404);
-    const available = ['NODE', 'ORG', 'PERSONAL', 'WORK'].map((name) => ({ name }));
+    const available = [
+      { name: 'NODE', scope: 'NODE' },
+      { name: 'ORG', scope: 'ORGANIZATION' },
+      { name: 'PERSONAL', scope: 'PERSONAL' },
+      { name: 'WORK', scope: 'WORKSPACE' }
+    ];
     expect((await submit(work)).json()).toEqual(available);
     const created = await submit(work, { value: 'fixture-only' });
     expect(created.statusCode).toBe(201);
     expect(created.body).not.toContain('fixture-only');
     expect((await submit(work)).json()).toEqual([created.json(), ...available]);
-    expect((await submit(chat)).json()).toEqual([{ name: 'PERSONAL' }]);
+    expect((await submit(chat)).json()).toEqual([{ name: 'PERSONAL', scope: 'PERSONAL' }]);
     expect((await submit(chat, { name: 'PERSONAL', value: 'fixture-only' })).statusCode).toBe(409);
     const response = await app.inject({
       method: 'POST',

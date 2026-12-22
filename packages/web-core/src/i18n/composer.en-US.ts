@@ -4,6 +4,12 @@ export const composerEnUS = {
     create: 'New temporary secret',
     temporary: 'Temporary secrets',
     environment: 'Environment secrets',
+    scope: {
+      PERSONAL: 'Personal',
+      WORKSPACE: 'Workspace',
+      NODE: 'Node',
+      ORGANIZATION: 'Organization'
+    },
     hours: '{count} h left',
     minutes: '{count} min left',
     expires: 'Expires {time}',

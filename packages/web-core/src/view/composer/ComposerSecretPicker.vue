@@ -75,7 +75,11 @@ async function remove(option: SecretOption) {
     if (controller.signal.aborted) return;
     options.value = options.value
       .filter((item) => item.temporaryId !== id)
-      .map((item) => (item.shadowedTemporaryId === id ? { name: item.name } : item));
+      .map((item) =>
+        item.shadowedTemporaryId === id
+          ? { name: item.name, ...(item.scope ? { scope: item.scope } : {}) }
+          : item
+      );
     emit('deleted', id);
   } catch {
     return;
@@ -182,11 +186,14 @@ onBeforeUnmount(() => {
             option.name
           }}</span
           ><span
-            class="candidate-meta"
+            class="candidate-meta secret-expiry"
             v-if="option.expiresAt"
             v-tooltip="t('composerSecret.expires', { time: formatDateTime(option.expiresAt) })"
             >{{ remaining(option.expiresAt) }}</span
           >
+          <span v-else-if="option.scope" class="candidate-meta">{{
+            t(`composerSecret.scope.${option.scope}`)
+          }}</span>
         </button>
         <button
           v-if="option.temporaryId || option.shadowedTemporaryId"
@@ -249,7 +256,7 @@ onBeforeUnmount(() => {
   max-width: 40vw;
 }
 @container (max-width: 21rem) {
-  .secret-picker .candidate-meta {
+  .secret-picker .secret-expiry {
     grid-column: 2/-1;
     max-width: 100%;
   }

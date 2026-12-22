@@ -559,6 +559,29 @@ test('long mixed candidate names stay bounded at mobile width', async ({ page },
   await page.screenshot({ path: testInfo.outputPath('composer-reference-mobile-long-dark.png') });
 });
 
+test('Secret scope stays beside a long name on narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  const name = 'A'.repeat(128);
+  await page.route('**/api/composer-secrets', (route) =>
+    route.fulfill({
+      json: [{ name, scope: 'ORGANIZATION', shadowedTemporaryId: crypto.randomUUID() }]
+    })
+  );
+  await page.goto(`${fixture.url}composer-reference-browser.html?mobile=1`);
+  await page.locator('textarea.composer-input').fill('$A');
+  const option = page.getByRole('option', { name: `${name} Organization`, exact: true });
+  await expect(option).toBeVisible();
+  const label = option.locator('.candidate-meta');
+  await expect(label).toBeInViewport({ ratio: 1 });
+  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const title = await option.locator('.candidate-name').boundingBox();
+  const scope = await label.boundingBox();
+  expect(scope!.x).toBeGreaterThanOrEqual(title!.x + title!.width);
+  await expect(
+    page.getByRole('button', { name: `Delete inactive temporary secret ${name}` })
+  ).toBeInViewport({ ratio: 1 });
+});
+
 test('Composer creates and recalls secrets without putting values into messages', async ({
   page
 }) => {
@@ -586,8 +609,15 @@ test('Composer creates and recalls secrets without putting values into messages'
     await route.fulfill({
       json: [
         ...(created ? [option] : []),
-        ...Array.from({ length: 12 }, (_, i) => ({ name: 'EXTRA_' + i })),
-        { name: 'TEST_API_KEY', ...(shadowed ? { shadowedTemporaryId: option.temporaryId } : {}) }
+        ...Array.from({ length: 12 }, (_, i) => ({
+          name: 'EXTRA_' + i,
+          scope: ['PERSONAL', 'NODE', 'ORGANIZATION'][i]
+        })),
+        {
+          name: 'TEST_API_KEY',
+          scope: 'WORKSPACE',
+          ...(shadowed ? { shadowedTemporaryId: option.temporaryId } : {})
+        }
       ]
     });
   });
@@ -595,6 +625,25 @@ test('Composer creates and recalls secrets without putting values into messages'
   const editor = page.locator('textarea.composer-input');
   await editor.fill('Use $');
   await expect(page.getByRole('option', { name: 'TEST_API_KEY' })).toBeVisible();
+  const source = page.getByRole('option', { name: 'TEST_API_KEY' }).locator('.candidate-meta');
+  await expect(source).toHaveText('Workspace');
+  await expect(
+    page.getByRole('option', { name: 'TEST_API_KEY Workspace', exact: true })
+  ).toBeVisible();
+  expect(
+    await source.evaluate(
+      (el) =>
+        el.getBoundingClientRect().left >= el.previousElementSibling!.getBoundingClientRect().right
+    )
+  ).toBe(true);
+  for (const [index, label] of ['Personal', 'Node', 'Organization'].entries()) {
+    await expect(
+      page.getByRole('option', { name: 'EXTRA_' + index }).locator('.candidate-meta')
+    ).toHaveText(label);
+  }
+  await expect(
+    page.getByRole('option', { name: 'EXTRA_3' }).locator('.candidate-meta')
+  ).toHaveCount(0);
   await editor.press('Escape');
   await expect(editor).toHaveValue('Use $');
   await editor.fill('Use $TEST');
@@ -709,6 +758,7 @@ test('Composer creates and recalls secrets without putting values into messages'
   await hidden.click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(hidden).toHaveCount(0);
+  await expect(source).toHaveText('Workspace');
   await expect(page.getByRole('option', { name: 'TEST_API_KEY' })).toBeVisible();
   await expect(page.locator('.message-reference-tag')).toHaveText(['TEST_API_KEY', option.name]);
 });

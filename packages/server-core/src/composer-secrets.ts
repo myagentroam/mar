@@ -1,3 +1,4 @@
+import type { EnvironmentSecretScope } from './environment-secret-contracts.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import {
@@ -36,7 +37,11 @@ export class ComposerSecrets {
     );
     return rows;
   }
-  async list(userId: number, target: SecretTarget, base: Environment) {
+  async list(
+    userId: number,
+    target: SecretTarget,
+    base: Readonly<Record<string, EnvironmentSecretScope>>
+  ) {
     const rows = await this.rows(userId, target, false);
     const byName = new Map(rows.map((row) => [String(row.name), String(row.id)]));
     return [
@@ -49,9 +54,11 @@ export class ComposerSecrets {
         })),
       ...Object.keys(base)
         .sort()
-        .map((name) =>
-          byName.has(name) ? { name, shadowedTemporaryId: byName.get(name) } : { name }
-        )
+        .map((name) => ({
+          name,
+          scope: base[name],
+          ...(byName.has(name) ? { shadowedTemporaryId: byName.get(name) } : {})
+        }))
     ];
   }
   async create(
