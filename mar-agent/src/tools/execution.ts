@@ -29,6 +29,7 @@ import type { ToolRuntimeContext, ToolRuntimeImage } from './runtime-context.js'
 import { publishModelResources } from '../runtime/resource-publication.js';
 import { executeRegisteredTool } from './runtime.js';
 import { failedToolResultExtensions } from './result-extensions.js';
+import { executableCodeInput } from './shared/code-input.js';
 import { permissionStopFromError } from './permissions.js';
 import {
   createToolCallScheduler,
@@ -170,7 +171,8 @@ function createRoundToolExecutor(scope: RoundToolScope) {
           'Tool is unavailable in this execution.'
         );
       // Invocation hooks may edit their input; keep the recorded model argument intact.
-      let arguments_ = call.arguments;
+      let arguments_ =
+        call.name === 'run_code' ? executableCodeInput(call.arguments) : call.arguments;
       if (call.name === THOUGHT_TOOL_NAME) {
         readThoughtInput(arguments_);
         arguments_ = structuredClone(arguments_);

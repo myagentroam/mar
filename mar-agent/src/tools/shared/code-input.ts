@@ -1,5 +1,14 @@
+/** Keep display metadata in the original call, never in approvals or executable input. */
+export function executableCodeInput(input: unknown): unknown {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !('activity' in input))
+    return input;
+  const { activity: _activity, ...business } = input;
+  return business;
+}
+
 /** Read submitted JavaScript without rewriting the original call or parsing its source. */
-export function codeInputSource(input: unknown): string | undefined {
+export function codeInputSource(value: unknown): string | undefined {
+  const input = executableCodeInput(value);
   if (typeof input === 'string') return input;
   if (!input || typeof input !== 'object' || Array.isArray(input)) return;
   if (Object.keys(input).length !== 1 || !Object.hasOwn(input, 'code')) return;

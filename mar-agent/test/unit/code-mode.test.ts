@@ -85,6 +85,24 @@ function expectCellEnvelope(result: ToolExecutionResult, status: 'completed') {
 }
 
 describe('QuickJS Code Mode', () => {
+  it('accepts structured activity through the local host without evaluating the description', async () => {
+    const { home, workspace } = await fixture();
+    const host = new LocalAgentHost({ homeDirectory: home, workspace });
+    try {
+      const result = await host.executeTool(
+        {
+          name: 'run_code',
+          arguments: { activity: 'Inspect the result', code: 'observe.text(42)' }
+        },
+        context()
+      );
+      expect(observedValues(result)).toEqual(['42']);
+      expect(result.content).not.toContain('Inspect the result');
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it.each([
     ['line', '\u2028'],
     ['paragraph', '\u2029'],
@@ -962,7 +980,12 @@ HDOC_TEXT
     const directory = JSON.parse(
       outer.description.slice(outer.description.lastIndexOf(marker) + marker.length)
     );
-    expect(outer.inputMode).toBe(codeModeToolDefinition.inputMode);
+    expect(outer.inputMode).toBe('json');
+    expect(outer.inputSchema).toMatchObject({
+      required: ['activity', 'code'],
+      properties: { activity: { type: 'string', minLength: 1 } }
+    });
+    expect(Object.keys(outer.inputSchema.properties as object)).toEqual(['activity', 'code']);
     expect(definitions.find((tool) => tool.name === direct.name)).toEqual(direct);
     for (const tool of directory) expect(tool).not.toHaveProperty('inputMode');
     const visible = directory.find((tool: { name: string }) => tool.name === raw.name);

@@ -347,6 +347,7 @@ export class MarAgentConversationNormalizer {
           kind: 'reasoning',
           status: 'COMPLETED',
           payload: {
+            ...(event.activityMode ? { activityMode: true } : {}),
             representation: 'summary',
             sections: [{ index: 0, text: `✦ ${event.title}` }]
           }
@@ -360,6 +361,7 @@ export class MarAgentConversationNormalizer {
           kind: 'reasoning',
           status: 'COMPLETED',
           payload: {
+            ...(event.activityMode ? { activityMode: true } : {}),
             representation: event.representation,
             sections: [{ index: 0, text: compactRunnerText(event.text, 10_000) }]
           }
@@ -1799,7 +1801,8 @@ function genericToolItem(
   summaryTruncated = false
 ): MarAgentNormalizedItem {
   if (toolName === 'run_code') {
-    const code = typeof input === 'string' ? input : record(input)?.code;
+    const structured = record(input);
+    const code = typeof input === 'string' ? input : structured?.code;
     const resultData = record(output);
     // Older starts may contain only {}. Use only this call's SDK-provided code.
     const fallback =
@@ -1854,6 +1857,14 @@ function genericToolItem(
       toolName,
       resultData?.executionSource
     );
+    // A missing description still supersedes older concurrent calls. Waits never inherit it.
+    if (status === 'IN_PROGRESS' && structured) {
+      const text =
+        typeof structured.activity === 'string'
+          ? structured.activity.replace(/\s+/gu, ' ').trim()
+          : '';
+      item.payload.activity = text ? compactRunnerText(text, 240).toWellFormed() : null;
+    }
     if (codeOutput === undefined && errorCode === null && outputSummary !== null) {
       item.payload.outputSummary = compactRunnerText(outputSummary, 10_000);
       if (summaryTruncated || outputSummary.length > 10_000)

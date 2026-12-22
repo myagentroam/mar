@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  normalizeContextGcCodeModeInput,
   contextGcCodeModeInputReplacement,
   contextGcCodeModeOutputReplacement,
   contextGcCodeValueReplacement,
@@ -85,6 +86,17 @@ describe('context GC structured records and message placeholders', () => {
     expect(result).toBe(
       head + row.repeat(3) + '[... 94 lines omitted ...]\r\n' + row.repeat(3) + tail
     );
+  });
+
+  it('recognizes structured activity without including it in compacted source', () => {
+    const code = 'observe.text(1)';
+    const input = normalizeContextGcCodeModeInput({
+      activity: 'Display a number',
+      code,
+      permission: null
+    });
+    expect(input).toEqual({ code, inputMode: 'json', permission: null });
+    expect(normalizeContextGcCodeModeInput({ activity: null, code, extra: true })).toBeUndefined();
   });
 
   it('folds raw heredocs like strings and counts original JS line breaks', () => {

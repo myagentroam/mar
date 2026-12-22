@@ -26,6 +26,7 @@ import { RunAttachmentService } from '../../src/service/run-attachment-service.j
 import { RunnerService } from '../../src/service/runner-service.js';
 import { SessionLifecycleService } from '../../src/session/session-lifecycle-service.js';
 import {
+  conversationItemSchema,
   composerVisibleText,
   parseComposerTags,
   serializeComposerTag
@@ -140,6 +141,63 @@ function codeModeEvents(
 }
 
 describe('MAR Agent Node Runner', () => {
+  it('relays bounded live activity separately from source and reasoning through the wire schema', () => {
+    const normalizer = new MarAgentConversationNormalizer();
+    const [start, end] = codeModeEvents('run_code', 'step', 'completed', [], {
+      input: { code: 'observe.text(42)', activity: '  Inspect\n   changes  ' }
+    });
+    const wire = (event: AgentEvent) => {
+      const item = normalizer.normalize(event)[0]!;
+      return conversationItemSchema.parse({
+        ...item,
+        id: item.itemId,
+        sessionId: event.sessionId,
+        turnId: event.turnId,
+        runId: 'run',
+        parentItemId: null,
+        sourceSequence: 1,
+        revision: 1,
+        startedAt: null,
+        completedAt: null
+      }).payload;
+    };
+    expect(
+      wire({
+        ...start,
+        type: 'reasoning.completed',
+        itemId: 'reason',
+        text: 'Plan',
+        representation: 'summary',
+        activityMode: true
+      })
+    ).toMatchObject({ activityMode: true });
+    expect(wire(start)).toMatchObject({ command: 'observe.text(42)', activity: 'Inspect changes' });
+    expect(wire(end)).not.toHaveProperty('activity');
+    for (const activity of [null, undefined, '  ']) {
+      expect(
+        wire(
+          codeModeEvents('run_code', 'blank', 'completed', [], {
+            input: { code: '1', activity }
+          })[0]
+        )
+      ).toMatchObject({ activity: null });
+    }
+    expect(
+      wire(
+        codeModeEvents('run_code', 'long', 'completed', [], {
+          input: { code: '1', activity: 'x'.repeat(500) }
+        })[0]
+      )
+    ).toMatchObject({ activity: expect.stringMatching(/^.{1,240}$/u) });
+    expect(
+      wire(
+        codeModeEvents('run_code_wait', 'wait', 'completed', [], {
+          input: { cellId: 'cell', activity: 'ignored' }
+        })[0]
+      )
+    ).not.toHaveProperty('activity');
+  });
+
   it('replays a real completed exec across SDK executions without duplicating Node command output', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-agent-exec-replay-'));
     const workspace = join(root, 'workspace');

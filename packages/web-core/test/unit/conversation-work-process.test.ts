@@ -7,6 +7,7 @@ import { serializeComposerTag } from '@myagentroam/protocol';
 import { describe, expect, it } from 'vitest';
 import type { ConversationItem, ConversationTurn } from '../../src/model/workbench.js';
 import {
+  visibleProcessPreview,
   conversationProcessLabel,
   conversationProcessDuration,
   conversationWorkProcessBlocks,
@@ -564,6 +565,38 @@ function processBlock(blocks: ReturnType<typeof conversationWorkProcessBlocks>, 
   if (block === undefined) throw new Error(`Missing process group ${groupId}`);
   return block;
 }
+
+describe('Live action previews', () => {
+  const group = { id: 'p' };
+  const thought = item('reason', 'reasoning', {
+    processGroup: group,
+    payload: { activityMode: true, sections: [{ text: 'Original' }] }
+  });
+  const action = (id: string, activity: string | null, status = 'IN_PROGRESS') =>
+    item(id, 'command_execution', {
+      processGroup: group,
+      status,
+      payload: { command: 'verify', activity }
+    });
+  const preview = (items: ConversationItem[], status = 'RUNNING', sync = true) =>
+    visibleProcessPreview(
+      processBlock(
+        conversationWorkProcessBlocks([turn([thought, ...items])], [{ id: runId, status }]),
+        'p'
+      ),
+      sync
+    );
+  it('selects only the newest active intent without falling back to reasoning', () => {
+    const first = action('a', 'First');
+    expect(preview([])).toBeUndefined();
+    expect(preview([first, action('b', 'Next'), thought])).toBe('Next');
+    expect(preview([first, action('b', null)])).toBeUndefined();
+    expect(preview([first, action('b', 'Next', 'COMPLETED')])).toBe('First');
+    expect(preview([action('a', 'First', 'FAILED')])).toBeUndefined();
+    expect(preview([first], 'RUNNING', false)).toBeUndefined();
+    expect(preview([first], 'CANCELLED')).toBeUndefined();
+  });
+});
 
 describe('Conversation render window', () => {
   const blocks = conversationWorkProcessBlocks([

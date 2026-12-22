@@ -38,13 +38,16 @@ export interface ConversationProcessBlock {
   status?:
     'running' | 'executing' | 'stopping' | 'completed' | 'stopped' | 'incomplete' | 'history';
   preview?: ReasoningPreview;
+  /** Undefined selects reasoning; null reserves the line for an intentionally absent action. */
+  activity?: string | null;
   readonly footerTurnId?: string;
   readonly forkMarker?: true;
 }
 
-/** Only a visible progress line can replace a folded reasoning subtitle. */
+/** No reasoning fallback while this process uses action descriptions. */
 export function visibleProcessPreview(block: ConversationProcessBlock, synchronized: boolean) {
-  return block.active && synchronized ? block.preview?.text : undefined;
+  if (!block.active || !synchronized) return;
+  return block.activity === undefined ? block.preview?.text : (block.activity ?? undefined);
 }
 
 /** Consume authoritative membership; never infer a group from text, time, or Item type. */
@@ -192,6 +195,13 @@ export function conversationWorkProcessProjection(
         if (item.processGroup.isStart) group.partial = false;
         const pending = item.status === 'PENDING' || item.status === 'IN_PROGRESS';
         if (pending) activeMembers.add(key);
+        // Project before aggregation and windowing: the last still-active call owns the line.
+        if (item.kind === 'reasoning' && conversationPayload(item.payload)?.activityMode === true)
+          group.activity ??= null;
+        if (pending && item.kind === 'command_execution') {
+          const activity = conversationPayload(item.payload)?.activity;
+          if (typeof activity === 'string' || activity === null) group.activity = activity;
+        }
         if (itemFacts.preview !== undefined) {
           const preview = selectReasoningPreview(group.preview, itemFacts.preview);
           if (preview) group.preview = preview;

@@ -38,7 +38,7 @@ const cellWaitDescription = `Zero returns an immediate snapshot. Positive waits 
 
 export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'run_code',
-  description: `Run JavaScript with programmatic tools.
+  description: `Run JavaScript with programmatic tools. Describe the goal in \`activity\` before writing \`code\`.
 - Each cell uses a fresh restricted ECMAScript context with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
 - Avoid control characters as placeholders. Never pass literal NUL to run_command.
 
@@ -87,13 +87,19 @@ Built-in namespaces:
 - Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs defaults to ${limits.defaultYieldMs} ms and controls this call's wait window (0..${limits.maxYieldMs}), not nested tool timeouts or wait windows. ${cellWaitDescription} A running result includes a cellId for run_code_wait.
 - waitOutcome separates snapshot, completion, timeout, and yield from the cell status. A foreground steer returns interrupted with reason=steer without stopping the cell or its internal tool waits.
 - Registered cells are Session warm resources: ending or cancelling the model Execution cancels its wait, not the cell. Host cleanup or explicit termination stops the cell.`,
-  inputMode: 'freeform',
+  inputMode: 'json',
   inputSchema: {
     type: 'object',
     properties: {
+      activity: {
+        type: 'string',
+        minLength: 1,
+        description:
+          "A brief user-facing description of what this call aims to accomplish, in the user's language."
+      },
       code: { type: 'string', description: 'JavaScript source for orchestrating tool calls.' }
     },
-    required: ['code'],
+    required: ['activity', 'code'],
     additionalProperties: false
   },
   allowedCallers: ['direct'],

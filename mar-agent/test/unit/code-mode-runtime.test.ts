@@ -74,11 +74,11 @@ function response(id: string, items: unknown[]) {
   ];
 }
 const callItem = {
-  type: 'custom_tool_call',
+  type: 'function_call',
   id: 'item-code',
   call_id: 'call-code',
   name: 'run_code',
-  input: code
+  arguments: JSON.stringify({ activity: 'Read and patch', code })
 };
 const answer = {
   type: 'message',
@@ -1484,8 +1484,10 @@ describe('Code Mode SDK and protocol integration', () => {
       const toolCall = codeMode
         ? {
             ...callItem,
-            input:
-              'const results = await Promise.all([tools.view_image({path:"image.png"}), tools.view_image({path:"image.png"})]); for (const result of results) observe.result(result);'
+            arguments: JSON.stringify({
+              activity: 'Inspect images',
+              code: 'const results = await Promise.all([tools.view_image({path:"image.png"}), tools.view_image({path:"image.png"})]); for (const result of results) observe.result(result);'
+            })
           }
         : {
             type: 'function_call',
@@ -1526,9 +1528,7 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(server.requests).toHaveLength(2);
         expect(server.connections()).toBe(1);
         const body = server.requests[1] as { input: Array<{ type: string; output?: unknown }> };
-        const output = body.input.find(
-          (item) => item.type === (codeMode ? 'custom_tool_call_output' : 'function_call_output')
-        )!.output;
+        const output = body.input.find((item) => item.type === 'function_call_output')!.output;
         const images = Array.isArray(output)
           ? output.filter((item) => item.type === 'input_image')
           : [];
@@ -1612,6 +1612,17 @@ describe('Code Mode SDK and protocol integration', () => {
           if (event.callId === 'call-code') expect(event).not.toHaveProperty('parentCallId');
           else expect(event).toHaveProperty('parentCallId', 'call-code');
         }
+        const definition = (
+          server.requests[0] as {
+            tools: Array<{ name: string; type: string; parameters: { properties: object } }>;
+          }
+        ).tools.find((t) => t.name === 'run_code')!;
+        expect(definition.type).toBe('function');
+        expect(definition.parameters).toMatchObject({
+          required: ['activity', 'code'],
+          properties: { activity: { type: 'string' } }
+        });
+        expect(Object.keys(definition.parameters.properties)).toEqual(['activity', 'code']);
         const wire = JSON.stringify(server.requests[0]);
         expect(wire).toContain('Programmatic tools');
         expect(wire).not.toContain('callableNames');
@@ -1624,7 +1635,7 @@ describe('Code Mode SDK and protocol integration', () => {
           previous_response_id: 'first',
           input: [
             {
-              type: 'custom_tool_call_output',
+              type: 'function_call_output',
               call_id: 'call-code',
               output: [
                 { type: 'input_text', text: expect.stringContaining('"status":"completed"') },
@@ -1681,7 +1692,12 @@ describe('Code Mode SDK and protocol integration', () => {
             type: 'content_block_start',
             index: 0,
             content_block: first
-              ? { type: 'tool_use', id: 'call-code', name: 'run_code', input: { code } }
+              ? {
+                  type: 'tool_use',
+                  id: 'call-code',
+                  name: 'run_code',
+                  input: { activity: 'Read and patch', code }
+                }
               : { type: 'text', text: 'done' }
           },
           { type: 'content_block_stop', index: 0 },
@@ -1718,14 +1734,23 @@ describe('Code Mode SDK and protocol integration', () => {
         finalAnswer: 'done'
       });
       expect(bodies).toHaveLength(2);
+      const definition = (
+        bodies[0]!.tools as Array<{ name: string; input_schema: { properties: object } }>
+      ).find((t) => t.name === 'run_code')!;
+      expect(Object.keys(definition.input_schema.properties)).toEqual(['activity', 'code']);
       expect(bodies[0]!.tools).toContainEqual(
         expect.objectContaining({
           name: 'run_code',
-          input_schema: expect.objectContaining({ required: ['code'] })
+          input_schema: expect.objectContaining({ required: ['activity', 'code'] })
         })
       );
       expect(bodies[1]!.messages.slice(-2)).toMatchObject([
-        { role: 'assistant', content: [{ type: 'tool_use', name: 'run_code', input: { code } }] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', name: 'run_code', input: { activity: 'Read and patch', code } }
+          ]
+        },
         {
           role: 'user',
           content: [

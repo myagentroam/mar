@@ -106,6 +106,15 @@ describe('Responses optional endpoint parameters', () => {
               {
                 role: 'tool_call' as const,
                 content: '',
+                callId: 'cell-old',
+                name: 'run_code',
+                inputMode: 'freeform' as const,
+                arguments: 'observe.text(1)'
+              },
+              { role: 'tool' as const, content: '1', callId: 'cell-old', name: 'run_code' },
+              {
+                role: 'tool_call' as const,
+                content: '',
                 callId: 'patch-1',
                 name: 'apply_patch',
                 inputMode: 'freeform' as const,
@@ -131,6 +140,13 @@ describe('Responses optional endpoint parameters', () => {
           for await (const event of adapter.start(replay, new AbortController().signal)) void event;
           expect(bodies[2]?.input).toEqual(
             expect.arrayContaining([
+              {
+                type: 'function_call',
+                call_id: 'cell-old',
+                name: 'run_code',
+                arguments: JSON.stringify({ code: 'observe.text(1)' })
+              },
+              { type: 'function_call_output', call_id: 'cell-old', output: '1' },
               {
                 type: 'function_call',
                 call_id: 'patch-1',

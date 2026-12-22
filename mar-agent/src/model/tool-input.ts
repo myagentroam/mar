@@ -7,6 +7,8 @@ export function jsonToolInput(
 ): Record<string, unknown> {
   if (isObject(message.arguments)) return message.arguments;
   if (message.inputMode !== 'freeform') return {};
+  // Historic raw cells predate the required display field. Replay the source, never invent intent.
+  if (message.name === 'run_code') return { code: String(message.arguments ?? '') };
   const schema = tool?.inputSchema;
   const required =
     schema?.type === 'object' && Array.isArray(schema.required)

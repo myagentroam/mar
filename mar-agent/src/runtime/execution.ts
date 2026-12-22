@@ -118,6 +118,12 @@ export class ExecutionLoop<TScope = unknown> {
       let incompleteToolCall = false;
       let discardedToolResults: Promise<ExecutedToolCall[]> | undefined;
       const round = await input.prepareRound();
+      // Use the effective catalog, not mutable model settings or the first observed tool call.
+      const previewPolicy =
+        round.request.allowTools !== false &&
+        round.request.tools.some((tool) => tool.name === 'run_code')
+          ? { activityMode: true as const }
+          : {};
       const streaming = mode === 'run' ? input.openToolRound?.(round.toolScope) : undefined;
       const callIds = streaming ? new Set<string>() : undefined;
       const recordedCalls = new Set<ClientToolCall>();
@@ -388,6 +394,7 @@ export class ExecutionLoop<TScope = unknown> {
             if (mode !== 'compact' && event.text.trim() && !publishedReasoning.has(event.itemId)) {
               await input.publish({
                 type: 'reasoning.completed',
+                ...previewPolicy,
                 itemId: `${reasoningScope}:${event.itemId}`,
                 representation: event.representation,
                 text: event.text
@@ -537,14 +544,24 @@ export class ExecutionLoop<TScope = unknown> {
             if (nested.toolName !== THOUGHT_TOOL_NAME || nested.status !== 'completed') continue;
             const title = (nested.input as { title?: unknown } | undefined)?.title;
             if (typeof title !== 'string') continue;
-            await input.publish({ type: 'thought.recorded', callId: nested.callId, title });
+            await input.publish({
+              type: 'thought.recorded',
+              ...previewPolicy,
+              callId: nested.callId,
+              title
+            });
             thoughtCallIds.push(nested.callId);
           }
         }
         if (result.call.name !== THOUGHT_TOOL_NAME || result.failed) continue;
         const title = (result.call.arguments as { title?: unknown } | undefined)?.title;
         if (typeof title !== 'string') continue;
-        await input.publish({ type: 'thought.recorded', callId: result.call.callId, title });
+        await input.publish({
+          type: 'thought.recorded',
+          ...previewPolicy,
+          callId: result.call.callId,
+          title
+        });
         thoughtCallIds.push(result.call.callId);
       }
       if (!outputsOnly) await input.checkpoint(latestUsage, thoughtCallIds);

@@ -368,7 +368,9 @@ The greeting script only prints `hello` and needs no handle. If you later add ru
 
 ## Code Mode tool orchestration
 
-For JSON tool calls, `run_code` takes JavaScript source in `code`, for example `{"code":"observe.text(1);"}`. `apply_patch` takes the complete Patch text in `input`, including in `tools.apply_patch({ input: patchText })`; `patch` is not a supported field for new calls. When either tool is exposed as freeform, send its text directly without a JSON wrapper. Missing-field and type errors identify the required field or the expected and actual types without echoing argument values. Existing completed tool calls retain their recorded arguments during history replay and are not executed again.
+With Code Mode on, a short description above the status line may show what the Agent aims to do. If no description appears, follow the status line. Expand the reasoning row to read any public reasoning. Check the tool records to see whether the action succeeded.
+
+`run_code` takes JSON arguments, for example `{"activity":"Verify the calculation","code":"observe.text(1);"}`. `activity` is a required short description of the action, and `code` contains the JavaScript source. `apply_patch` takes the complete Patch text in `input`, including in `tools.apply_patch({ input: patchText })`; `patch` is not a supported field for new calls. When `apply_patch` is exposed as freeform, send its text directly without a JSON wrapper. Missing-field and type errors identify the required field or the expected and actual types without echoing argument values. Existing completed tool calls retain their recorded arguments during history replay and are not executed again.
 
 All six Agent collaboration tools support direct and programmatic calls. Code Mode Only exposes them through the cell without a separate dual-exposure setting. Child agents use the Code Mode setting of their selected model.
 

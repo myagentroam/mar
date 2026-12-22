@@ -868,7 +868,8 @@ function stepDuration(item: ConversationItem): string | undefined {
                   v-if="
                     !reasoningDisclosure[displayItem.id] &&
                     displayItem.preview &&
-                    displayItem.preview.text !== visibleProcessPreview(block, synchronized)
+                    (block.activity !== undefined ||
+                      displayItem.preview.text !== visibleProcessPreview(block, synchronized))
                   "
                   class="reasoning-subtitle"
                   >{{ displayItem.preview.text }}</span

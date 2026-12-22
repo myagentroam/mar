@@ -140,6 +140,62 @@ async function persistedToolResult(home: string, sessionId: string, callId: stri
 }
 
 describe('Auto execution and ordinary-message continuation', () => {
+  it('keeps structured code activity out of approval and model results', async () => {
+    const activity = 'Check the fixture';
+    const code = 'observe.text(42)';
+    const approvals: ToolApprovalRequest[] = [];
+    const f = await fixture(
+      [
+        [
+          {
+            type: 'reasoning.completed',
+            itemId: 'idea',
+            representation: 'summary',
+            text: 'Inspect'
+          },
+          call(
+            'step',
+            { activity, code, permission: { action: 'ask', reason: 'Confirm execution.' } },
+            'run_code'
+          ),
+          { type: 'completed', reason: 'tool_use' }
+        ],
+        final
+      ],
+      [],
+      [],
+      async (request) => {
+        approvals.push(request);
+        return 'APPROVED';
+      }
+    );
+    const run = f.session.run({ prompt: 'Work.', permissionMode: 'auto' });
+    const events: AgentEvent[] = [];
+    for await (const event of run) events.push(event);
+    expect(
+      Object.keys(
+        f.requests[0]!.tools.find((t) => t.name === 'run_code')!.inputSchema.properties as object
+      )
+    ).toEqual(['activity', 'code', 'permission']);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'reasoning.completed', activityMode: true })
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.started',
+        input: expect.objectContaining({ activity, code })
+      })
+    );
+    expect(approvals).toHaveLength(1);
+    expect(JSON.stringify(approvals)).not.toContain(activity);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'tool.completed', toolName: 'run_code' })
+    );
+    const result = f.requests[1]!.messages.find((m) => m.role === 'tool');
+    expect(result?.content).toContain('42');
+    expect(result?.content).not.toContain(activity);
+  });
+
   it('shows only business inputs in the resident directory without changing Auto dispatch', async () => {
     const wrapped: ClientToolDefinition = {
       ...effect,
@@ -358,6 +414,17 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
       expect(request.tools).toContainEqual(
         expect.objectContaining({ type: 'namespace', name: 'mar' })
       );
+      const namespace = request.tools.find(
+        (tool) => tool.type === 'namespace' && tool.name === 'mar'
+      )!;
+      const definition = (
+        namespace.tools as { name: string; parameters: { properties: object } }[]
+      ).find((tool) => tool.name === 'run_code');
+      if (codeMode)
+        expect(Object.keys(definition!.parameters.properties)).toEqual(
+          permissionMode === 'auto' ? ['activity', 'code', 'permission'] : ['activity', 'code']
+        );
+      else expect(definition).toBeUndefined();
       expect(request.tools.filter((tool) => tool.type === 'web_search')).toEqual(
         hostedWebSearch ? [{ type: 'web_search' }] : []
       );

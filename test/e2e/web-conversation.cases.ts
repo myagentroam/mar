@@ -1861,6 +1861,110 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
   });
 }
 
+test('Live Code Mode shows action text independently of folded reasoning and clears it on completion', async ({
+  page
+}) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  const run = {
+    id: 'run-code',
+    sessionId: 'session-1',
+    workspaceId: 'workspace-1',
+    status: 'RUNNING',
+    recoveryState: 'ACTIVE',
+    clientMessageId: 'message-code',
+    startedAt: Date.now()
+  };
+  const base = {
+    eventId: 'event',
+    sequence: 1,
+    timestamp: new Date().toISOString(),
+    sessionId: 'session-1',
+    executionId: 'exec',
+    turnId: 'turn-code'
+  };
+  const normalizer = new MarAgentConversationNormalizer();
+  const [thought] = normalizer.normalize({
+    ...base,
+    type: 'reasoning.completed',
+    itemId: 'reason',
+    text: 'Read files',
+    representation: 'summary',
+    activityMode: true
+  });
+  const snapshot = (event?: AgentEvent) =>
+    watchedConversation([
+      {
+        id: 'turn-code:segment:0',
+        turnId: base.turnId,
+        index: 0,
+        runId: run.id,
+        status: 'RUNNING',
+        items: [thought!, ...(event ? normalizer.normalize(event) : [])].map((item, index) => ({
+          id: item.itemId,
+          kind: item.kind,
+          payload: item.payload,
+          status: item.status,
+          processGroup: { id: 'activity', isStart: index === 0 }
+        }))
+      }
+    ]);
+  await page.route('**/api/agent-sessions/session-1/watch*', (route) =>
+    fulfillMockSessionWatch(
+      page,
+      route,
+      { id: 'session-1', workspaceId: 'workspace-1' },
+      { ...snapshot(), runs: [run] }
+    )
+  );
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await page
+    .locator('.workspace-tree')
+    .getByRole('button', { name: /node-1/ })
+    .click();
+  await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.locator('.session-list .session-link').first().click();
+  const process = page.locator('[data-process-id="activity"]');
+  const line = process.locator('.process-summary');
+  const row = process.locator('.reasoning-subtitle');
+  await expect(row).toHaveText('Read files');
+  await expect(line).toHaveCount(0);
+  const update = async (event: AgentEvent) =>
+    emitMockSessionEvent(page, 'conversation', {
+      sessionId: 'session-1',
+      turn: {
+        id: base.turnId,
+        sessionId: 'session-1',
+        runId: run.id,
+        status: 'RUNNING',
+        items: []
+      },
+      segments: (snapshot(event).conversation as { segments: unknown[] }).segments
+    });
+  for (const [index, activity] of ['Read files', 'Check <b>files</b>', null].entries()) {
+    const call = {
+      ...base,
+      toolName: 'run_code',
+      callId: 'step-' + index,
+      sequence: 2 + index * 2
+    };
+    await update({ ...call, type: 'tool.started', input: { activity, code: 'observe.text(42)' } });
+    if (activity) await expect(line).toHaveText(activity);
+    else await expect(line).toHaveCount(0);
+    await expect(row).toHaveText('Read files');
+    await update({
+      ...call,
+      sequence: call.sequence + 1,
+      type: 'tool.completed',
+      summary: 'done',
+      truncated: false
+    });
+    await expect(line).toHaveCount(0);
+    await expect(row).toHaveText('Read files');
+  }
+});
+
 test('Work processes preserve manual disclosure, static reasoning and authoritative Run completion', async ({
   page
 }, testInfo) => {

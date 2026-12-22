@@ -66,9 +66,10 @@ export type AgentEvent = AgentEventBase &
         tokensPerSecond?: number | undefined;
       }
     | { type: 'plan.completed'; itemId: string; text: string }
-    | { type: 'thought.recorded'; callId: string; title: string }
+    | { type: 'thought.recorded'; activityMode?: true; callId: string; title: string }
     | {
         type: 'reasoning.completed';
+        activityMode?: true;
         itemId: string;
         representation: 'summary' | 'visible_thinking' | 'unspecified';
         text: string;

@@ -2463,6 +2463,7 @@ const summaryItemSchema = conversationItemBaseSchema.extend({
 const reasoningItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('reasoning'),
   payload: z.object({
+    activityMode: z.literal(true).optional(),
     sections: z.array(z.object({ index: z.number().int().nonnegative(), text: z.string() })),
     representation: z.enum(['summary', 'visible_thinking', 'unspecified'])
   })
@@ -2844,6 +2845,7 @@ export type CommandInputPresentation = z.infer<typeof commandInputPresentationSc
 const commandExecutionItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('command_execution'),
   payload: z.object({
+    activity: z.string().min(1).max(240).nullable().optional(),
     toolName: z.string().min(1).max(128).optional(),
     title: z.string().min(1).max(128).optional(),
     command: z.string().max(10000),
