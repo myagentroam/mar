@@ -117,6 +117,41 @@ for (const theme of ['daylight', 'dark']) {
   }
 }
 
+test('Desktop Composer grows with wrapped drafts, caps long input and shrinks on clear', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  for (const mode of [
+    'hosted=1&model-options&empty-input',
+    'utility-interaction&composer-layout'
+  ]) {
+    await page.goto(`${fixture.url}visual-alignment.html?${mode}`);
+    const editor = page.locator('textarea.composer-input');
+    const height = () => editor.evaluate((el) => el.clientHeight);
+    await editor.fill('Short draft');
+    expect(await height()).toBe(96);
+    await editor.fill(Array(5).fill('Draft').join('\n'));
+    expect(await height()).toBeGreaterThan(96);
+    expect(await height()).toBeLessThan(192);
+    const longDraft = 'Wrapped draft '.repeat(250);
+    await editor.fill(longDraft);
+    expect(await height()).toBe(192);
+    expect(await editor.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await editor.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await editor.fill('Keep this line');
+    await expect(editor).toHaveValue('Keep this line');
+    expect(await height()).toBe(96);
+    expect(await editor.evaluate((el) => el.scrollTop)).toBe(0);
+    await editor.fill(longDraft);
+    expect(await height()).toBe(192);
+    await page.setViewportSize({ width: 1280, height: 600 });
+    expect(await height()).toBe(150);
+    await editor.fill('');
+    expect(await height()).toBe(96);
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
+});
+
 test('Hosted Composer keeps the no-model warning and Send inside a narrow desktop column', async ({
   page
 }) => {

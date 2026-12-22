@@ -776,12 +776,13 @@ onBeforeUnmount(() => {
     bottom: 0;
     height: var(--working-overlap, min(28px, 12%));
   }
-  /* Fade messages before the transparent status row, keeping the scrollbar interactive. */
+  /* Fade across one line into the top inset, keeping the status text fully backed. */
   .under-header:has(+ .composer-host .composer-working)::after {
-    height: calc(var(--working-overlap) + 12px);
+    --status-cover: calc(var(--working-overlap) - 0.35rem);
+    height: calc(var(--status-cover) + 1.5rem);
     background: linear-gradient(
       to top,
-      var(--mar-conversation-canvas) var(--working-overlap),
+      var(--mar-conversation-canvas) var(--status-cover),
       transparent
     );
   }

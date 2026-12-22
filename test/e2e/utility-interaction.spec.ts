@@ -725,6 +725,14 @@ for (const width of [1280, 390]) {
         await expect(list.locator('ol')).toHaveCSS('border-top-width', '0px');
         await expect(list.locator('.queue-item').first()).toHaveCSS('border-top-width', '1px');
         await expect(list.locator('.queue-item').nth(1)).toHaveCSS('border-top-width', '0px');
+        await expect(queue).toHaveCSS('border-bottom-width', '0px');
+        const divider = await list.evaluate((el) => {
+          const bottom = getComputedStyle(el, '::after');
+          const inner = getComputedStyle(el.querySelectorAll('.queue-item')[1]!, '::before');
+          return { bottom: bottom.width, inner: inner.width, stroke: bottom.borderTopWidth };
+        });
+        expect(divider.stroke).toBe('1px');
+        expect(divider.bottom).toBe(divider.inner);
         await expect(queue).toHaveCSS(
           'background-color',
           theme === 'dark' ? 'rgb(34, 34, 34)' : 'rgb(248, 251, 255)'

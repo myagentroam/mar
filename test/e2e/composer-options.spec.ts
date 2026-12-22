@@ -73,6 +73,25 @@ test('Composer with a Runner selector keeps all three configuration values reada
   }
 });
 
+test('Mobile Composer centers enlarged model and permission labels within the action row', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    `${fixture.url}composer-options.html?existing-session&short&compact-names&mobile`
+  );
+  await page.locator('html').evaluate((root) => (root.style.fontSize = '200%'));
+  const toolbar = page.locator('.composer-toolbar');
+  const plus = (await toolbar.locator('.mar-composer-attachment').boundingBox())!;
+  const fields = toolbar.locator('.mar-ui-select__field');
+  await expect(fields).toHaveCount(2);
+  for (const field of await fields.all()) {
+    const box = (await field.boundingBox())!;
+    expect(box.height).toBeLessThanOrEqual(plus.height);
+    expect(Math.abs(box.y + box.height / 2 - plus.y - plus.height / 2)).toBeLessThan(1);
+  }
+});
+
 test('Composer keeps Fast, long configuration values and both run actions usable', async ({
   page
 }) => {

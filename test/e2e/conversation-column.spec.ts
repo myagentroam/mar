@@ -2,12 +2,16 @@ import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 // @test-covers packages/web-core/src/view/composer/ConversationComposer.vue
+// @test-covers packages/web-core/src/view/composer/ComposerQueue.vue
 // @test-covers packages/web-core/src/view/conversation/ConversationScroll.vue
 // Exercise classic scrollbars without changing the browser defaults of other visual tests.
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture('test/e2e/support/conversation-style.html');
+  fixture = await startCustomThemeFixture([
+    'test/e2e/support/conversation-style.html',
+    'test/e2e/support/visual-alignment.html'
+  ]);
 });
 test.afterAll(async () => {
   await fixture.close();
@@ -134,5 +138,19 @@ test('Desktop Composer follows the reading column as the pane narrows', async ({
       }).toPass({ timeout: 3000 });
       expect(errors).toEqual([]);
     }
+  }
+});
+
+test('queue divider matches the rows with and without overflow', async ({ page }) => {
+  for (const count of [2, 8]) {
+    await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=${count}`);
+    const list = page.locator('.composer-work-list');
+    await expect(list.locator('.queue-item')).toHaveCount(count);
+    const widths = await list.evaluate((el) => {
+      const bottom = getComputedStyle(el, '::after');
+      const row = getComputedStyle(el.querySelectorAll('.queue-item')[1]!, '::before');
+      return { bottom: bottom.width, row: row.width };
+    });
+    expect(widths.bottom).toBe(widths.row);
   }
 });

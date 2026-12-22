@@ -714,6 +714,14 @@ const emit = defineEmits<{
   padding: 0.75rem 0.8rem 0.25rem;
 }
 
+@media (min-width: 768px) {
+  /* Keep empty drafts stable even when a long placeholder wraps in a split pane. */
+  .composer-input:not(:placeholder-shown) {
+    field-sizing: content;
+    max-height: min(192px, 25dvh);
+  }
+}
+
 .composer-shell .composer-input:focus {
   box-shadow: none;
 }

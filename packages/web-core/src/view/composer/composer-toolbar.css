@@ -222,6 +222,18 @@
     font-size: 16px;
   }
 
+  @supports (text-box: trim-both cap alphabetic) {
+    .mar-composer-toolbar .composer-select-slot {
+      align-items: center;
+    }
+
+    .mar-composer-toolbar .mar-composer-dropdown-trigger .mar-ui-select__label {
+      /* Center the glyphs beside the icons without clipping descenders in the ellipsis box. */
+      text-box: trim-both cap alphabetic;
+      padding-block: min(0.4em, 7px);
+    }
+  }
+
   .mar-composer-action .mar-icon {
     font-size: var(--mar-ui-action-icon-size, 18px);
   }

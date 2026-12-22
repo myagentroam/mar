@@ -625,13 +625,29 @@ onMounted(() => {
 <style scoped>
 .composer-queue {
   --composer-work-max-height: 148px;
+  --queue-divider-inset: 6px;
   display: flex;
   flex-direction: column;
   max-height: var(--composer-work-max-height);
   overflow: hidden;
-  border-bottom: 1px solid var(--mar-border-subtle);
   background: var(--mar-fill-soft);
-  padding: 2px 10px;
+  padding: 2px 10px 0;
+}
+
+.composer-queue:not(:has(.composer-work-list))::after,
+.composer-work-list::after {
+  content: '';
+  display: block;
+  flex: none;
+  margin: 2px var(--queue-divider-inset) 0;
+  border-top: 1px solid var(--mar-border-subtle);
+}
+
+/* Use the same scrollport as the rows so classic scrollbars trim both dividers equally. */
+.composer-work-list::after {
+  position: sticky;
+  bottom: 0;
+  pointer-events: none;
 }
 
 .composer-queue.editing-goal {
@@ -850,7 +866,7 @@ onMounted(() => {
 .queue-item + .queue-item::before {
   content: '';
   position: absolute;
-  inset: 0 6px auto;
+  inset: 0 var(--queue-divider-inset) auto;
   border-top: 1px solid var(--mar-border-subtle);
   pointer-events: none;
 }
