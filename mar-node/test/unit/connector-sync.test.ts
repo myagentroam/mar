@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ConnectorPackage } from '@myagentroam/protocol';
@@ -73,6 +73,44 @@ describe('ConnectorSyncService', () => {
       expect(fetcher).toHaveBeenCalledOnce();
     } finally {
       await service.stop();
+    }
+  });
+
+  it('reports restored packages when storage recovers even if the catalog is unavailable', async () => {
+    const root = await temporaryRoot();
+    const artifact = makePackage('1.0.0');
+    const first = await createService(root, async (url) =>
+      String(url).endsWith('/packages')
+        ? json({ packages: [artifact.descriptor] })
+        : new Response(artifact.archive)
+    );
+    await refresh(first);
+    await first.stop();
+
+    const storage = path.join(root, 'connectors');
+    const backup = path.join(root, 'backup');
+    await rename(storage, backup);
+    await writeFile(storage, 'not a directory');
+    const changed = vi.fn();
+    const restarted = await createService(
+      root,
+      async () => new Response(null, { status: 503 }),
+      Date.now,
+      changed
+    );
+    try {
+      await refresh(restarted);
+      expect(restarted.capability().packages).toEqual([]);
+      expect(changed).not.toHaveBeenCalled();
+      await rm(storage);
+      await rename(backup, storage);
+      await refresh(restarted);
+      expect(restarted.capability().packages).toEqual([artifact.descriptor]);
+      expect(changed).toHaveBeenCalledOnce();
+      await refresh(restarted);
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      await restarted.stop();
     }
   });
 
@@ -294,7 +332,8 @@ describe('ConnectorSyncService', () => {
 async function createService(
   root: string,
   fetcher: typeof fetch,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  onCapabilityChange?: () => void
 ): Promise<ConnectorSyncService> {
   const config: NodeConfig = {
     serverUrl: 'https://example.test',
@@ -303,7 +342,12 @@ async function createService(
     allowedRoots: [],
     dataDirectory: root
   };
-  const service = new ConnectorSyncService({ config: () => config, fetcher, now });
+  const service = new ConnectorSyncService({
+    config: () => config,
+    fetcher,
+    now,
+    ...(onCapabilityChange ? { onCapabilityChange } : {})
+  });
   await service.start();
   service.connected();
   return service;

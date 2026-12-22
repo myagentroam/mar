@@ -169,6 +169,9 @@ export class ConnectorSyncService {
     for (const pkg of restored) {
       if (pkg.runtimeApiVersion === CONNECTOR_RUNTIME_API_VERSION) this.active.set(pkg.id, pkg);
     }
+    // Startup includes the snapshot in registration. A later storage recovery must
+    // publish it independently of the next catalog request.
+    if (this.online && this.active.size) this.options.onCapabilityChange?.();
   }
 
   private requireStore(): ConnectorStore {
