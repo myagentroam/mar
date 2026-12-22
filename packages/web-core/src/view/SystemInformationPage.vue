@@ -99,6 +99,16 @@ function msg(key: string): string {
   overflow: auto;
   background: var(--mar-bg-panel);
 }
+.system-information:has(.mar-page-loading-state) {
+  display: flex;
+  flex-direction: column;
+}
+.system-information:has(.mar-page-loading-state)
+  :deep(:is(.mar-ui-tabs, .mar-ui-tabs__content, .mar-ui-tab-pane, .system-information__panel)) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
 .system-information__panel {
   max-inline-size: var(--mar-page-content-max-width);
   padding-top: 12px;

@@ -1550,7 +1550,7 @@ test('Organization administrators see their node overview without deployment dia
 
 test('System status reads a window once and loads daily evidence only on activation', async ({
   page
-}) => {
+}, testInfo) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await page.route('**/api/auth/me', (route) =>
     json(route, {
@@ -1583,6 +1583,8 @@ test('System status reads a window once and loads daily evidence only on activat
   const timeZone = 'America/New_York';
   const calls: string[] = [];
   let loginAttempts = 0;
+  const firstSummary = Promise.withResolvers<void>();
+  const nextWindow = Promise.withResolvers<void>();
   let holdSummary = false;
   let scenario = 'quiet';
   const refreshGate = Promise.withResolvers<void>();
@@ -1590,6 +1592,8 @@ test('System status reads a window once and loads daily evidence only on activat
   await page.route('**/api/admin/system-status**', async (route) => {
     const url = new URL(route.request().url());
     calls.push(url.pathname);
+    if (calls.length === 1) await firstSummary.promise;
+    if (url.searchParams.get('days') === '90') await nextWindow.promise;
     if (holdSummary && url.pathname === '/api/admin/system-status') await refreshGate.promise;
     const days = Number(url.searchParams.get('days'));
     const dates = Array.from({ length: days }, (_, i) =>
@@ -1716,6 +1720,11 @@ test('System status reads a window once and loads daily evidence only on activat
   await page.goto('/console?view=management&management=system');
   const tab = page.getByRole('tab', { name: '运行状态' });
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.system-status .mar-page-loading-state')).toBeVisible();
+  const ring = page.locator('.system-status [role=progressbar] .mar-busy-indicator');
+  const firstSize = await ring.evaluate((el) => [el.clientWidth, el.clientHeight]);
+  await page.screenshot({ path: testInfo.outputPath('system-first.png') });
+  firstSummary.resolve();
   const heading = page.locator('.system-status__conclusion');
   await expect(heading).toHaveText('系统正常');
   await expect(page.locator('.system-status__header')).toContainText('5/5 项核心检查通过');
@@ -1761,6 +1770,12 @@ test('System status reads a window once and loads daily evidence only on activat
   await expect(hiddenRow).toHaveCount(0);
   expect(calls).toHaveLength(4);
   await page.getByRole('button', { name: '90 天', exact: true }).click();
+  await expect(page.locator('.system-status [role=progressbar]')).toBeVisible();
+  await expect(heading).toHaveText('系统存在异常');
+  await expect(page.locator('.availability .rate')).toBeHidden();
+  expect(await ring.evaluate((el) => [el.clientWidth, el.clientHeight])).toEqual(firstSize);
+  await page.screenshot({ path: testInfo.outputPath('system-window.png') });
+  nextWindow.resolve();
   await expect(bars).toHaveCount(90);
   await expect(page.locator('.system-status__history')).toContainText(
     '每日历史（90 天 · America/New_York）'
@@ -1888,6 +1903,10 @@ test('System status reads a window once and loads daily evidence only on activat
   await pending;
   try {
     await expect(refresh).toBeDisabled();
+    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+    await expect(heading).toBeVisible();
+    await expect(page.locator('.availability .rate')).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('system-refresh.png') });
     const oldDay = page.locator('.system-status__day').first();
     await oldDay.click({ force: true });
     await expect(page.locator('.system-status__detail')).toHaveCount(0);

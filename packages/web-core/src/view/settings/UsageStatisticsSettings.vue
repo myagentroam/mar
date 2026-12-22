@@ -31,8 +31,6 @@ import { errorMessage } from '../../util/error-presentation.js';
 import { absoluteMessageTime } from '../../util/time-presentation.js';
 import { cacheHitRate } from '../../util/usage-statistics-presentation.js';
 import ManagementPagination from './ManagementPagination.vue';
-import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
-import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 
 const props = defineProps<{ request: <T>(path: string, init?: RequestInit) => Promise<T> }>();
@@ -46,7 +44,16 @@ const pagination = service.pagination;
 type ReadAction = 'scope' | 'refresh' | 'records';
 const readAction = ref<ReadAction>('scope');
 const scopeLoading = computed(() => state.loading && readAction.value === 'scope');
-const resultsLoading = computed(() => scopeLoading.value && !!state.retainedWindows);
+const hasLoaded = ref(!!state.overview);
+const initialLoading = computed(
+  () => !hasLoaded.value && !state.failed && readAction.value === 'scope'
+);
+const resultsLoading = computed(() => scopeLoading.value && hasLoaded.value);
+const results = ref<HTMLElement>();
+const pendingHeight = ref(0);
+const overviewPanel = ref<HTMLElement>();
+const pendingOverviewHeight = ref(0);
+const queryFailed = computed(() => state.failed && !state.overview);
 const recordsLoading = computed(
   () => state.loading || (state.loadingPage && !pagination.loadingMore.value)
 );
@@ -179,6 +186,10 @@ async function refresh(action: ReadAction = 'refresh', purpose?: UsagePurpose): 
     return;
   }
   if (purpose !== undefined) draft.purpose = purpose;
+  if (action === 'scope' && state.overview) {
+    pendingHeight.value = results.value?.offsetHeight ?? 0;
+    pendingOverviewHeight.value = overviewPanel.value?.offsetHeight ?? 0;
+  }
   readAction.value = action;
   const loaded = await service.load(query(), {
     reset: action === 'scope',
@@ -205,6 +216,7 @@ function expandChanged(
 watch(
   () => state.overview,
   (overview) => {
+    if (overview) hasLoaded.value = true;
     const active = activeBucket.value;
     const length = overview?.buckets.length ?? 0;
     if (
@@ -320,10 +332,10 @@ const distributions = computed(() => [
 ]);
 const overviewCards = computed(() => {
   const windows = state.overview ?? state.retainedWindows;
-  return windows
+  return windows || resultsLoading.value
     ? [
-        { label: 'last24Hours', value: windows.last24Hours },
-        { label: 'last7Days', value: windows.last7Days }
+        { label: 'last24Hours', value: windows?.last24Hours },
+        { label: 'last7Days', value: windows?.last7Days }
       ]
     : [];
 });
@@ -341,12 +353,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <MarLoadingPanel
-    variant="page"
-    :loading="scopeLoading && !state.retainedWindows"
-    class="usage settings-panel"
-    data-testid="usage-statistics"
-  >
+  <section class="usage settings-panel" data-testid="usage-statistics">
     <div class="usage-content mar-settings-page mar-settings-wide">
       <header>
         <div class="mar-settings-heading">
@@ -386,57 +393,89 @@ onUnmounted(() => {
           @change="refresh('scope', $event)"
         />
       </div>
+      <div
+        v-if="initialLoading"
+        class="mar-page-loading-state"
+        role="progressbar"
+        :aria-label="t('common.loading')"
+      >
+        <MarBusyIndicator />
+      </div>
       <p v-if="overviewCards.length" class="metadata">{{ t('usageStatistics.overviewScope') }}</p>
-      <div v-if="overviewCards.length" class="overview">
+      <div
+        v-if="overviewCards.length"
+        ref="overviewPanel"
+        class="overview"
+        :style="
+          resultsLoading && !state.retainedWindows
+            ? { minBlockSize: pendingOverviewHeight + 'px' }
+            : undefined
+        "
+      >
         <section v-for="card in overviewCards" :key="card.label" class="overview-cell">
           <h3>{{ t(`usageStatistics.${card.label}`) }}</h3>
-          <div class="overview-total">
-            <strong
-              v-tooltip="countTooltip(card.value.totalTokens)"
-              class="usage-total-count"
-              :tabindex="countTooltip(card.value.totalTokens) ? 0 : undefined"
-              >{{ number(card.value.totalTokens, true) }}</strong
-            ><span>{{ t('usageStatistics.totalTokens') }}</span>
-          </div>
-          <div class="metadata">
-            {{ t('usageStatistics.requestCount', { count: number(card.value.requests) }) }}
-          </div>
-          <dl class="overview-metrics">
-            <dt>{{ t('usageStatistics.input') }}</dt>
-            <dd>
-              <span
-                v-tooltip="countTooltip(card.value.inputTokens)"
-                class="usage-count"
-                :tabindex="countTooltip(card.value.inputTokens) ? 0 : undefined"
-                >{{ number(card.value.inputTokens, true) }}</span
+          <template v-if="card.value">
+            <div class="overview-total">
+              <strong
+                v-tooltip="countTooltip(card.value.totalTokens)"
+                class="usage-total-count"
+                :tabindex="countTooltip(card.value.totalTokens) ? 0 : undefined"
+                >{{ number(card.value.totalTokens, true) }}</strong
+              ><span>{{ t('usageStatistics.totalTokens') }}</span>
+            </div>
+            <div class="metadata">
+              {{ t('usageStatistics.requestCount', { count: number(card.value.requests) }) }}
+            </div>
+            <dl class="overview-metrics">
+              <dt>{{ t('usageStatistics.input') }}</dt>
+              <dd>
+                <span
+                  v-tooltip="countTooltip(card.value.inputTokens)"
+                  class="usage-count"
+                  :tabindex="countTooltip(card.value.inputTokens) ? 0 : undefined"
+                  >{{ number(card.value.inputTokens, true) }}</span
+                >
+              </dd>
+              <dt>{{ t('usageStatistics.cache') }}</dt>
+              <dd>
+                <span
+                  v-tooltip="{
+                    touch: true,
+                    content: cacheTooltip(card.value),
+                    disabled: !hasCacheDetails(card.value)
+                  }"
+                  :class="{ 'usage-count': hasCacheDetails(card.value) }"
+                  :tabindex="hasCacheDetails(card.value) ? 0 : undefined"
+                  >{{ cacheLabel(card.value, true) }}</span
+                >
+              </dd>
+              <dt>{{ t('usageStatistics.output') }}</dt>
+              <dd>
+                <span
+                  v-tooltip="countTooltip(card.value.outputTokens)"
+                  class="usage-count"
+                  :tabindex="countTooltip(card.value.outputTokens) ? 0 : undefined"
+                  >{{ number(card.value.outputTokens, true) }}</span
+                >
+              </dd>
+            </dl>
+          </template>
+          <template v-else>
+            <div class="overview-total">
+              <strong>—</strong><span>{{ t('usageStatistics.totalTokens') }}</span>
+            </div>
+            <div class="metadata">—</div>
+            <dl class="overview-metrics">
+              <template v-for="metric in ['input', 'cache', 'output']" :key="metric"
+                ><dt>{{ t('usageStatistics.' + metric) }}</dt>
+                <dd>—</dd></template
               >
-            </dd>
-            <dt>{{ t('usageStatistics.cache') }}</dt>
-            <dd>
-              <span
-                v-tooltip="{
-                  touch: true,
-                  content: cacheTooltip(card.value),
-                  disabled: !hasCacheDetails(card.value)
-                }"
-                :class="{ 'usage-count': hasCacheDetails(card.value) }"
-                :tabindex="hasCacheDetails(card.value) ? 0 : undefined"
-                >{{ cacheLabel(card.value, true) }}</span
-              >
-            </dd>
-            <dt>{{ t('usageStatistics.output') }}</dt>
-            <dd>
-              <span
-                v-tooltip="countTooltip(card.value.outputTokens)"
-                class="usage-count"
-                :tabindex="countTooltip(card.value.outputTokens) ? 0 : undefined"
-                >{{ number(card.value.outputTokens, true) }}</span
-              >
-            </dd>
-          </dl>
+            </dl>
+          </template>
         </section>
       </div>
       <MarForm
+        v-show="!initialLoading"
         ref="form"
         :model="draft"
         :rules="rules"
@@ -529,18 +568,37 @@ onUnmounted(() => {
             ><template #next-year><MarIcon name="chevrons-right" /></template></MarDatePicker
         ></MarFormItem>
       </MarForm>
-      <div v-mar-loading:region="resultsLoading" :class="{ 'results-pending': resultsLoading }">
+      <div
+        v-show="!initialLoading"
+        ref="results"
+        :class="{ 'results-pending': resultsLoading }"
+        :style="resultsLoading ? { minHeight: pendingHeight + 'px' } : undefined"
+      >
+        <div v-if="state.overview || resultsLoading" class="section-heading">
+          <h3>{{ t('usageStatistics.trend') }}</h3>
+          <span
+            v-if="state.overview"
+            :id="`${trendId}-summary`"
+            v-tooltip="trendSummary?.tooltip"
+            class="usage-count"
+            :tabindex="trendSummary?.tooltip ? 0 : undefined"
+            >{{ trendSummary?.text }}</span
+          >
+        </div>
+        <div
+          v-if="resultsLoading"
+          role="progressbar"
+          :aria-label="t('common.loading')"
+          class="usage-wait"
+        >
+          <MarBusyIndicator class="mar-page-loading-indicator" />
+        </div>
+        <div v-if="queryFailed" class="usage-wait">
+          <MarButton class="usage-retry" link @click="refresh('scope')">{{
+            t('common.loadFailedRetry')
+          }}</MarButton>
+        </div>
         <template v-if="state.overview">
-          <div class="section-heading">
-            <h3>{{ t('usageStatistics.trend') }}</h3>
-            <span
-              :id="`${trendId}-summary`"
-              v-tooltip="trendSummary?.tooltip"
-              class="usage-count"
-              :tabindex="trendSummary?.tooltip ? 0 : undefined"
-              >{{ trendSummary?.text }}</span
-            >
-          </div>
           <p class="metadata">
             {{ t('usageStatistics.timeZone', { zone: timeZone }) }}
           </p>
@@ -709,7 +767,7 @@ onUnmounted(() => {
             </section>
           </div>
         </template>
-        <template v-if="state.overview || state.failed || state.loading">
+        <div v-show="!!state.overview" v-if="state.overview || state.failed || state.loading">
           <div class="section-heading">
             <h3>{{ t('usageStatistics.records') }}</h3>
           </div>
@@ -832,10 +890,10 @@ onUnmounted(() => {
             @load-more="service.loadMore($event)"
             @retry="service.retryPage()"
           />
-        </template>
+        </div>
       </div>
     </div>
-  </MarLoadingPanel>
+  </section>
 </template>
 
 <style scoped>
@@ -855,9 +913,17 @@ onUnmounted(() => {
 }
 
 .usage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   width: 100%;
   box-sizing: border-box;
   color: var(--mar-text-primary);
+}
+.usage-content:has(.mar-page-loading-state) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
 .usage-content {
   container: usage / inline-size;
@@ -890,8 +956,10 @@ p:where(:not(.mar-settings-page-summary)) {
   gap: 0.5rem 1rem;
   flex-wrap: wrap;
 }
-.results-pending {
-  min-height: 12rem;
+.usage-wait {
+  display: grid;
+  place-items: center;
+  min-block-size: clamp(6rem, 25cqi, 12rem);
 }
 .overview {
   display: grid;

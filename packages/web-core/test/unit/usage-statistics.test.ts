@@ -872,6 +872,15 @@ describe('usage statistics settings contract', () => {
       expect(refreshButton().props['disabled']).toBe(true);
       expect(
         view.findAll('section').filter((node) => node.props.class === 'overview-cell')
+      ).toHaveLength(2);
+      expect(service.state.overview).toBeUndefined();
+      expect(service.state.retainedWindows).toEqual(
+        field === 'purpose'
+          ? undefined
+          : { last24Hours: overview().last24Hours, last7Days: overview().last7Days }
+      );
+      expect(
+        view.findAll('strong').filter((node) => node.props.class === 'usage-total-count')
       ).toHaveLength(field === 'purpose' ? 0 : 2);
       pendingOverview.resolve(overview());
       await flushComponent();
@@ -908,11 +917,23 @@ describe('usage statistics settings contract', () => {
       expect(table().props['aria-busy']).toBe(true);
       failedFilter.reject(new Error('Usage unavailable'));
       await flushComponent();
+      const retry = () =>
+        view.findAll('MarButton').find((node) => node.props.class === 'usage-retry');
+      expect(retry()).toBeDefined();
       expect(table().props.data).toEqual([]);
       expect(service.state.total).toBe('0');
       expect(service.state.overview).toBeUndefined();
       expect(table().props['aria-busy']).toBe(false);
       expect(refreshButton().props['disabled']).toBe(false);
+      requestMock.mockImplementation(async (path) =>
+        path.includes('/overview')
+          ? overview()
+          : { records: [record('recovered')], total: '1', page: 1, nextCursor: null }
+      );
+      await (retry()!.props['onClick'] as () => Promise<void>)();
+      await flushComponent();
+      expect(retry()).toBeUndefined();
+      expect(table().props.data).toEqual([record('recovered')]);
     } finally {
       view.unmount();
     }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import '@myagentroam/mar-ui/disclosure.css';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { msg, healthLabel, healthTag, elapsed, statusDate } from './system-status-format.js';
@@ -14,7 +15,7 @@ import type {
   StatusKey,
   StatusSummary
 } from '@myagentroam/protocol';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { localePreferenceService } from '../service/locale-preference-service.js';
 import type { SystemStatusService } from '../service/system-status-service.js';
 
@@ -46,7 +47,10 @@ const groups: readonly { key: string; rows: readonly StatusKey[] }[] = [
 ];
 const days = ref<WindowDays>(30);
 const summary = ref<StatusSummary>();
-const summaryLoading = ref(false);
+let displayedDays: WindowDays = 30;
+const displayedGeneration = ref(0);
+const summaryLoading = ref(true);
+const historyPending = computed(() => summaryLoading.value && !!summary.value);
 const summaryRefreshing = ref(false);
 const summaryError = ref(false);
 const expandedKey = ref<StatusKey | 'nodes'>();
@@ -256,8 +260,8 @@ function incidentEndLabel(
 
 async function loadSummary(refresh = false): Promise<void> {
   summaryAbort?.abort();
-  details.clear();
-  if (refresh) {
+  if (refresh || summary.value) {
+    details.clear();
     detailAbort?.abort();
     nodeAbort?.abort();
     detailGeneration++;
@@ -269,16 +273,21 @@ async function loadSummary(refresh = false): Promise<void> {
   }
   summaryAbort = new AbortController();
   const generation = ++summaryGeneration;
-  summaryLoading.value = !summary.value || !refresh;
-  summaryRefreshing.value = refresh;
+  summaryRefreshing.value = refresh && !!summary.value;
+  summaryLoading.value = !summaryRefreshing.value;
   summaryError.value = false;
   try {
     const result = await props.service.summary(days.value, summaryAbort.signal);
     if (generation === summaryGeneration) {
+      displayedGeneration.value = generation;
+      displayedDays = days.value;
       summary.value = result;
     }
   } catch {
-    if (generation === summaryGeneration && !summaryAbort.signal.aborted) summaryError.value = true;
+    if (generation === summaryGeneration && !summaryAbort.signal.aborted) {
+      if (summary.value) days.value = displayedDays;
+      summaryError.value = true;
+    }
   } finally {
     if (generation === summaryGeneration) {
       summaryLoading.value = false;
@@ -339,19 +348,11 @@ function toggleRow(key: StatusKey | 'nodes'): void {
   if (key === 'nodes') void loadNodePage();
   else void loadDetail(key);
 }
-watch(days, () => {
-  summary.value = undefined;
-  detailAbort?.abort();
-  nodeAbort?.abort();
-  detailGeneration++;
-  nodeGeneration++;
-  detail.value = undefined;
-  nodePage.value = undefined;
-  selectedIndex.value = undefined;
-  expandedKey.value = undefined;
-
+function changeWindow(option: WindowDays) {
+  if (option === days.value) return;
+  days.value = option;
   void loadSummary();
-});
+}
 onMounted(() => {
   void loadSummary();
 });
@@ -364,9 +365,17 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="system-status" :aria-label="msg('overviewLabel')">
-    <header class="system-status__header">
+    <div
+      v-if="summaryLoading && !summary"
+      class="mar-page-loading-state"
+      role="progressbar"
+      :aria-label="msg('loading')"
+    >
+      <MarBusyIndicator />
+    </div>
+    <header v-if="summary" class="system-status__header">
       <div role="status">
-        <template v-if="summary?.enabled && !summaryError && !summaryRefreshing">
+        <template v-if="summary.enabled">
           <h2 class="system-status__conclusion" :data-verdict="verdict">{{ msg(verdict) }}</h2>
           <p>
             {{ msg('checkCount', { passed, total: applicable.length }) }}
@@ -389,28 +398,27 @@ onBeforeUnmount(() => {
             >
           </p>
         </template>
-        <h2 v-else>{{ msg(summaryRefreshing ? 'loading' : 'overview') }}</h2>
+        <h2 v-else>{{ msg('overview') }}</h2>
       </div>
       <MarButton
         icon="refresh"
+        :loading="summaryRefreshing"
         :disabled="summaryRefreshing || summaryLoading"
         @click="loadSummary(true)"
         >{{ msg('refresh') }}</MarButton
       >
     </header>
-    <div v-if="summaryLoading" class="system-status__feedback" role="status">
-      {{ msg('loading') }}
+    <div v-if="summaryError" class="system-status__feedback" role="alert">
+      {{ msg('loadFailed') }}
+      <MarButton v-if="!summary" link @click="loadSummary(true)">{{ msg('retry') }}</MarButton>
     </div>
-    <div v-else-if="summaryError" class="system-status__feedback" role="alert">
-      {{ msg('loadFailed') }} <MarButton @click="loadSummary(true)">{{ msg('retry') }}</MarButton>
-    </div>
-    <div v-else-if="summary" :inert="summaryRefreshing" :aria-busy="summaryRefreshing">
+    <div v-if="summary">
       <p v-if="!summary.enabled" class="system-status__feedback">{{ msg('collectionDisabled') }}</p>
       <p v-else-if="!summary.historyAvailable" class="system-status__feedback">
         {{ msg('historyUnavailable') }}
       </p>
       <template v-if="summary.enabled">
-        <div v-if="!summaryRefreshing">
+        <div>
           <p v-if="summary.checks?.hosting === 'failed'" class="system-status__issue">
             {{ msg(summary.hosting?.online === 0 ? 'hostsOffline' : 'hostsUnavailable') }}
           </p>
@@ -441,288 +449,315 @@ onBeforeUnmount(() => {
               :key="option"
               text
               :aria-pressed="days === option"
-              @click="days = option"
+              @click="changeWindow(option)"
               >{{ msg('days', { days: option }) }}</MarButton
             >
           </div>
         </div>
-        <CoreAvailability
-          :key="summaryGeneration"
-          :summary="summary"
-          :format-day="formatDay"
-          :format-time="formatTime"
-        />
-        <MarButton
-          class="system-status__toggle"
-          text
-          :icon="statisticsOpen ? 'chevron-up' : 'chevron-down'"
-          :aria-expanded="statisticsOpen"
-          @click="statisticsOpen = !statisticsOpen"
-          >{{ msg('statistics') }}</MarButton
-        >
-        <template v-if="statisticsOpen">
-          <section
-            v-for="group in visibleGroups"
-            :key="group.key"
-            class="system-status__group"
-            :aria-label="msg(`group.${group.key}`)"
+        <div class="system-status__results">
+          <div
+            v-if="historyPending"
+            class="system-status__waiting"
+            role="progressbar"
+            :aria-label="msg('loading')"
           >
-            <div class="system-status__axis">
-              <h3>
-                {{ msg(`group.${group.key}`) }}
-                <span>{{ msg('groupCount', { count: group.rows.length }) }}</span>
-              </h3>
-            </div>
-            <div v-for="key in group.visible" :key="key" class="system-status__row-wrap">
-              <div class="system-status__row">
-                <MarButton
-                  class="system-status__row-name"
-                  :data-metric="key"
-                  text
-                  :aria-expanded="expandedKey === key"
-                  @click="toggleRow(key)"
-                >
-                  <span class="system-status__row-label">
-                    <span>{{ rowLabel(key) }}</span>
-                    <MarTag
-                      v-if="key !== 'workbench' && isAffected(rowFor(key)?.state)"
-                      :type="healthTag(rowFor(key)?.state ?? 'unknown')"
-                      effect="light"
-                    >
-                      {{ healthLabel(rowFor(key)?.state ?? 'unknown') }}
-                    </MarTag>
-                  </span>
-                </MarButton>
-                <div class="system-status__metrics">
-                  <span v-if="key === 'workbench'">{{
-                    msg('handshakes', { count: rowFor(key)?.success ?? 0 })
-                  }}</span>
-                  <span v-else>{{
-                    samples(key)
-                      ? msg('successRate', { rate: successPercent(key) })
-                      : msg('notObserved')
-                  }}</span>
-                  <span v-if="key !== 'workbench' && samples(key)">{{
-                    msg('samples', { count: samples(key) })
-                  }}</span>
-                  <span v-if="rowFor(key)?.partial">{{
-                    msg('partialCount', { count: rowFor(key)!.partial })
-                  }}</span>
-                </div>
-              </div>
-              <section
-                v-if="expandedKey === key"
-                class="system-status__detail"
-                :aria-label="msg('detailFor', { row: rowLabel(key) })"
-              >
-                <p v-if="key !== 'workbench'" class="system-status__stats">
-                  <span>{{ msg('samples', { count: samples(key) }) }}</span>
-                  <span>{{ msg('failureCount', { count: rowFor(key)?.failure ?? 0 }) }}</span>
-                  <span v-if="rowFor(key)?.timed">{{
-                    msg('meanTime', {
-                      time: formatDuration(rowFor(key)!.totalMs / rowFor(key)!.timed)
-                    })
-                  }}</span>
-                  <span v-if="rowFor(key)?.issue" class="system-status__issue">{{
-                    diagnosticLabel(rowFor(key)!.issue!)
-                  }}</span>
-                </p>
-                <div v-if="detail && selectedIndex !== undefined" class="system-status__selector">
-                  <MarButton :disabled="selectedIndex === 0" @click="selectedIndex--">{{
-                    msg('previousDay')
-                  }}</MarButton>
-                  <MarButton :disabled="selectedIndex === days - 1" @click="selectedIndex++">{{
-                    msg('nextDay')
-                  }}</MarButton>
-                  <p v-if="selectedDay">
-                    {{ msg('selectedDay', { date: formatDay(selectedDay) }) }}
-                    <template v-if="selectedDayEntry">
-                      ·
-                      {{
-                        key === 'workbench'
-                          ? msg('handshakes', { count: selectedDayEntry.success })
-                          : healthLabel(selectedDayEntry.state)
-                      }}
-                      <span v-if="selectedDayEntry.gap"> · {{ msg('gap') }}</span>
-                    </template>
-                  </p>
-                </div>
-                <p v-if="detail" class="system-status__as-of">
-                  {{ msg('detailAsOf', { time: formatTime(detail.asOf) }) }}
-                </p>
-                <p v-if="detailLoading" role="status">{{ msg('loading') }}</p>
-                <div v-else-if="detailError" role="alert">
-                  {{ msg('detailFailed') }}
-                  <MarButton @click="loadDetail(key)">{{ msg('retry') }}</MarButton>
-                </div>
-                <p v-else-if="detail?.key === 'workbench'">
-                  {{ msg('lastHandshake', { time: latest('lastSuccess') }) }}
-                </p>
-                <template v-else-if="detail?.key === key">
-                  <dl class="system-status__gauges">
-                    <div>
-                      <dt>{{ msg('lastSuccess') }}</dt>
-                      <dd>{{ latest('lastSuccess') }}</dd>
-                    </div>
-                    <div>
-                      <dt>{{ msg('lastFailure') }}</dt>
-                      <dd>{{ latest('lastFailure') }}</dd>
-                    </div>
-                    <div v-for="(value, gauge) in detail.gauges" :key="gauge">
-                      <dt>{{ gaugeLabel(key, gauge) }}</dt>
-                      <dd>{{ gaugeValue(gauge, value) }}</dd>
-                    </div>
-                  </dl>
-                  <p v-if="selectedDayEntry">
-                    {{ dayTotals(selectedDayEntry) }}
-                  </p>
-                  <p v-if="selectedDayEntry">
-                    {{ msg('dayReasons', { reasons: dayReasons(selectedDayEntry) }) }}
-                  </p>
-                  <ul v-if="visibleIncidents.length" class="system-status__incidents">
-                    <li
-                      v-for="incident in visibleIncidents"
-                      :key="`${incident.key}-${incident.start}-${incident.reason}`"
-                    >
-                      <strong>{{ diagnosticLabel(incident.reason) }}</strong
-                      ><span
-                        >{{ formatTime(incident.start) }} – {{ incidentEndLabel(incident) }}</span
-                      ><span>{{ msg('incidentCount', { count: incident.count }) }}</span>
-                    </li>
-                  </ul>
-                  <p v-else class="system-status__empty">{{ msg('noIncidents') }}</p>
-                </template>
-              </section>
-            </div>
+            <MarBusyIndicator class="mar-page-loading-indicator" />
+          </div>
+          <div
+            :class="{ 'history-hidden': historyPending }"
+            :inert="summaryRefreshing || historyPending"
+            :aria-busy="summaryRefreshing || historyPending"
+          >
+            <CoreAvailability
+              :key="displayedGeneration"
+              :summary="summary"
+              :format-day="formatDay"
+              :format-time="formatTime"
+            />
             <MarButton
-              v-if="group.preview.length < group.rows.length"
+              class="system-status__toggle"
               text
-              class="system-status__more"
-              :icon="expandedGroups.has(group.key) ? 'chevron-up' : 'chevron-down'"
-              :aria-expanded="expandedGroups.has(group.key)"
-              @click="toggleGroup(group)"
+              :icon="statisticsOpen ? 'chevron-up' : 'chevron-down'"
+              :aria-expanded="statisticsOpen"
+              @click="statisticsOpen = !statisticsOpen"
+              >{{ msg('statistics') }}</MarButton
             >
-              {{
-                expandedGroups.has(group.key)
-                  ? msg('collapseGroup')
-                  : msg('moreRows', { count: group.rows.length - group.preview.length })
-              }}
-            </MarButton>
-          </section>
-          <section class="system-status__group" :aria-label="msg('group.nodes')">
-            <h3>{{ msg('group.nodes') }}</h3>
-            <div class="system-status__row-wrap">
-              <div class="system-status__row system-status__row--nodes">
-                <MarButton
-                  class="system-status__row-name"
-                  text
-                  :aria-expanded="expandedKey === 'nodes'"
-                  @click="toggleRow('nodes')"
-                >
-                  <span class="system-status__row-label">
-                    <span>{{ msg('nodeConnections') }}</span>
-                    <MarTag type="info" effect="light">{{
-                      msg('onlineNodes', { online: summary.online, total: summary.nodes })
-                    }}</MarTag>
-                  </span>
-                </MarButton>
-                <span class="system-status__node-note">{{
-                  msg('nodeCoverage', { reporting: summary.reporting, total: summary.nodes })
-                }}</span>
-              </div>
-            </div>
-            <section v-if="expandedKey === 'nodes'" class="system-status__detail">
-              <p v-if="nodePage" class="system-status__as-of">
-                {{ msg('detailAsOf', { time: formatTime(nodePage.asOf) }) }}
-              </p>
-              <p v-if="nodeLoading" role="status">{{ msg('loading') }}</p>
-              <div v-else-if="nodeError" role="alert">
-                {{ msg('detailFailed') }}
-                <MarButton @click="loadNodePage(requestedNodePage)">{{ msg('retry') }}</MarButton>
-              </div>
-              <div v-else-if="nodePage" class="system-status__table-scroll">
-                <table :aria-label="msg('nodeHistory')">
-                  <thead>
-                    <tr>
-                      <th scope="col">{{ msg('node') }}</th>
-                      <th scope="col">{{ msg('nodeState') }}</th>
-                      <th scope="col">{{ msg('changedAt') }}</th>
-                      <th scope="col">{{ msg('nodeHistory') }}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <template v-for="node in nodePage.items" :key="node.id"
-                      ><tr>
-                        <td>{{ node.name }}</td>
-                        <td>{{ node.online ? msg('connected') : msg('disconnected') }}</td>
-                        <td>{{ formatTime(node.changedAt) }}</td>
-                        <td>
-                          <details>
-                            <summary class="mar-disclosure-summary mar-disclosure-summary--inline">
-                              <MarIcon
-                                class="mar-disclosure-icon"
-                                name="chevron-right"
-                                aria-hidden="true"
-                              />{{ msg('viewNodeHistory') }}
-                            </summary>
-                            <ul class="system-status__node-days">
-                              <li
-                                v-for="day in node.days"
-                                :key="day.day"
-                                :data-gap="day.gap || undefined"
-                              >
-                                {{ formatDay(day.day) }} ·
-                                {{
-                                  msg('nodeObservedOnline', {
-                                    online: formatDuration(day.onlineMs),
-                                    observed: formatDuration(day.observedMs),
-                                    disconnects: day.disconnects
-                                  })
-                                }}<span v-if="day.gap"> · {{ msg('gap') }}</span>
-                              </li>
-                            </ul>
-                          </details>
-                        </td>
-                      </tr></template
-                    >
-                  </tbody>
-                </table>
-                <nav class="system-status__pager" :aria-label="msg('nodePagination')">
-                  <MarButton
-                    :disabled="nodePage.page <= 1 || nodeLoading"
-                    @click="loadNodePage(nodePage.page - 1)"
-                    >{{ msg('previousPage') }}</MarButton
-                  ><span>{{
-                    msg('pageOf', {
-                      page: nodePage.page,
-                      pages: Math.max(1, Math.ceil(nodePage.total / 20)),
-                      total: nodePage.total
-                    })
-                  }}</span
-                  ><MarButton
-                    :disabled="nodePage.page * 20 >= nodePage.total || nodeLoading"
-                    @click="loadNodePage(nodePage.page + 1)"
-                    >{{ msg('nextPage') }}</MarButton
-                  >
-                </nav>
-              </div>
-            </section>
-          </section>
-          <p class="system-status__coverage">{{ msg('collectionBoundary') }}</p>
-          <section class="system-status__recent" :aria-label="msg('recentIncidents')">
-            <h3>{{ msg('recentIncidents') }}</h3>
-            <ul v-if="summary.incidents.length">
-              <li
-                v-for="incident in summary.incidents"
-                :key="`${incident.key}-${incident.start}-${incident.reason}`"
+            <template v-if="statisticsOpen">
+              <section
+                v-for="group in visibleGroups"
+                :key="group.key"
+                class="system-status__group"
+                :aria-label="msg(`group.${group.key}`)"
               >
-                <span>{{ rowLabel(incident.key) }} · {{ diagnosticLabel(incident.reason) }}</span
-                ><span>{{ formatTime(incident.start) }} – {{ incidentEndLabel(incident) }}</span>
-              </li>
-            </ul>
-            <p v-else class="system-status__empty">{{ msg('noIncidents') }}</p>
-          </section>
-        </template>
+                <div class="system-status__axis">
+                  <h3>
+                    {{ msg(`group.${group.key}`) }}
+                    <span>{{ msg('groupCount', { count: group.rows.length }) }}</span>
+                  </h3>
+                </div>
+                <div v-for="key in group.visible" :key="key" class="system-status__row-wrap">
+                  <div class="system-status__row">
+                    <MarButton
+                      class="system-status__row-name"
+                      :data-metric="key"
+                      text
+                      :aria-expanded="expandedKey === key"
+                      @click="toggleRow(key)"
+                    >
+                      <span class="system-status__row-label">
+                        <span>{{ rowLabel(key) }}</span>
+                        <MarTag
+                          v-if="key !== 'workbench' && isAffected(rowFor(key)?.state)"
+                          :type="healthTag(rowFor(key)?.state ?? 'unknown')"
+                          effect="light"
+                        >
+                          {{ healthLabel(rowFor(key)?.state ?? 'unknown') }}
+                        </MarTag>
+                      </span>
+                    </MarButton>
+                    <div class="system-status__metrics">
+                      <span v-if="key === 'workbench'">{{
+                        msg('handshakes', { count: rowFor(key)?.success ?? 0 })
+                      }}</span>
+                      <span v-else>{{
+                        samples(key)
+                          ? msg('successRate', { rate: successPercent(key) })
+                          : msg('notObserved')
+                      }}</span>
+                      <span v-if="key !== 'workbench' && samples(key)">{{
+                        msg('samples', { count: samples(key) })
+                      }}</span>
+                      <span v-if="rowFor(key)?.partial">{{
+                        msg('partialCount', { count: rowFor(key)!.partial })
+                      }}</span>
+                    </div>
+                  </div>
+                  <section
+                    v-if="expandedKey === key"
+                    class="system-status__detail"
+                    :aria-label="msg('detailFor', { row: rowLabel(key) })"
+                  >
+                    <p v-if="key !== 'workbench'" class="system-status__stats">
+                      <span>{{ msg('samples', { count: samples(key) }) }}</span>
+                      <span>{{ msg('failureCount', { count: rowFor(key)?.failure ?? 0 }) }}</span>
+                      <span v-if="rowFor(key)?.timed">{{
+                        msg('meanTime', {
+                          time: formatDuration(rowFor(key)!.totalMs / rowFor(key)!.timed)
+                        })
+                      }}</span>
+                      <span v-if="rowFor(key)?.issue" class="system-status__issue">{{
+                        diagnosticLabel(rowFor(key)!.issue!)
+                      }}</span>
+                    </p>
+                    <div
+                      v-if="detail && selectedIndex !== undefined"
+                      class="system-status__selector"
+                    >
+                      <MarButton :disabled="selectedIndex === 0" @click="selectedIndex--">{{
+                        msg('previousDay')
+                      }}</MarButton>
+                      <MarButton :disabled="selectedIndex === days - 1" @click="selectedIndex++">{{
+                        msg('nextDay')
+                      }}</MarButton>
+                      <p v-if="selectedDay">
+                        {{ msg('selectedDay', { date: formatDay(selectedDay) }) }}
+                        <template v-if="selectedDayEntry">
+                          ·
+                          {{
+                            key === 'workbench'
+                              ? msg('handshakes', { count: selectedDayEntry.success })
+                              : healthLabel(selectedDayEntry.state)
+                          }}
+                          <span v-if="selectedDayEntry.gap"> · {{ msg('gap') }}</span>
+                        </template>
+                      </p>
+                    </div>
+                    <p v-if="detail" class="system-status__as-of">
+                      {{ msg('detailAsOf', { time: formatTime(detail.asOf) }) }}
+                    </p>
+                    <p v-if="detailLoading" role="status">{{ msg('loading') }}</p>
+                    <div v-else-if="detailError" role="alert">
+                      {{ msg('detailFailed') }}
+                      <MarButton @click="loadDetail(key)">{{ msg('retry') }}</MarButton>
+                    </div>
+                    <p v-else-if="detail?.key === 'workbench'">
+                      {{ msg('lastHandshake', { time: latest('lastSuccess') }) }}
+                    </p>
+                    <template v-else-if="detail?.key === key">
+                      <dl class="system-status__gauges">
+                        <div>
+                          <dt>{{ msg('lastSuccess') }}</dt>
+                          <dd>{{ latest('lastSuccess') }}</dd>
+                        </div>
+                        <div>
+                          <dt>{{ msg('lastFailure') }}</dt>
+                          <dd>{{ latest('lastFailure') }}</dd>
+                        </div>
+                        <div v-for="(value, gauge) in detail.gauges" :key="gauge">
+                          <dt>{{ gaugeLabel(key, gauge) }}</dt>
+                          <dd>{{ gaugeValue(gauge, value) }}</dd>
+                        </div>
+                      </dl>
+                      <p v-if="selectedDayEntry">
+                        {{ dayTotals(selectedDayEntry) }}
+                      </p>
+                      <p v-if="selectedDayEntry">
+                        {{ msg('dayReasons', { reasons: dayReasons(selectedDayEntry) }) }}
+                      </p>
+                      <ul v-if="visibleIncidents.length" class="system-status__incidents">
+                        <li
+                          v-for="incident in visibleIncidents"
+                          :key="`${incident.key}-${incident.start}-${incident.reason}`"
+                        >
+                          <strong>{{ diagnosticLabel(incident.reason) }}</strong
+                          ><span
+                            >{{ formatTime(incident.start) }} –
+                            {{ incidentEndLabel(incident) }}</span
+                          ><span>{{ msg('incidentCount', { count: incident.count }) }}</span>
+                        </li>
+                      </ul>
+                      <p v-else class="system-status__empty">{{ msg('noIncidents') }}</p>
+                    </template>
+                  </section>
+                </div>
+                <MarButton
+                  v-if="group.preview.length < group.rows.length"
+                  text
+                  class="system-status__more"
+                  :icon="expandedGroups.has(group.key) ? 'chevron-up' : 'chevron-down'"
+                  :aria-expanded="expandedGroups.has(group.key)"
+                  @click="toggleGroup(group)"
+                >
+                  {{
+                    expandedGroups.has(group.key)
+                      ? msg('collapseGroup')
+                      : msg('moreRows', { count: group.rows.length - group.preview.length })
+                  }}
+                </MarButton>
+              </section>
+              <section class="system-status__group" :aria-label="msg('group.nodes')">
+                <h3>{{ msg('group.nodes') }}</h3>
+                <div class="system-status__row-wrap">
+                  <div class="system-status__row system-status__row--nodes">
+                    <MarButton
+                      class="system-status__row-name"
+                      text
+                      :aria-expanded="expandedKey === 'nodes'"
+                      @click="toggleRow('nodes')"
+                    >
+                      <span class="system-status__row-label">
+                        <span>{{ msg('nodeConnections') }}</span>
+                        <MarTag type="info" effect="light">{{
+                          msg('onlineNodes', { online: summary.online, total: summary.nodes })
+                        }}</MarTag>
+                      </span>
+                    </MarButton>
+                    <span class="system-status__node-note">{{
+                      msg('nodeCoverage', { reporting: summary.reporting, total: summary.nodes })
+                    }}</span>
+                  </div>
+                </div>
+                <section v-if="expandedKey === 'nodes'" class="system-status__detail">
+                  <p v-if="nodePage" class="system-status__as-of">
+                    {{ msg('detailAsOf', { time: formatTime(nodePage.asOf) }) }}
+                  </p>
+                  <p v-if="nodeLoading" role="status">{{ msg('loading') }}</p>
+                  <div v-else-if="nodeError" role="alert">
+                    {{ msg('detailFailed') }}
+                    <MarButton @click="loadNodePage(requestedNodePage)">{{
+                      msg('retry')
+                    }}</MarButton>
+                  </div>
+                  <div v-else-if="nodePage" class="system-status__table-scroll">
+                    <table :aria-label="msg('nodeHistory')">
+                      <thead>
+                        <tr>
+                          <th scope="col">{{ msg('node') }}</th>
+                          <th scope="col">{{ msg('nodeState') }}</th>
+                          <th scope="col">{{ msg('changedAt') }}</th>
+                          <th scope="col">{{ msg('nodeHistory') }}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <template v-for="node in nodePage.items" :key="node.id"
+                          ><tr>
+                            <td>{{ node.name }}</td>
+                            <td>{{ node.online ? msg('connected') : msg('disconnected') }}</td>
+                            <td>{{ formatTime(node.changedAt) }}</td>
+                            <td>
+                              <details>
+                                <summary
+                                  class="mar-disclosure-summary mar-disclosure-summary--inline"
+                                >
+                                  <MarIcon
+                                    class="mar-disclosure-icon"
+                                    name="chevron-right"
+                                    aria-hidden="true"
+                                  />{{ msg('viewNodeHistory') }}
+                                </summary>
+                                <ul class="system-status__node-days">
+                                  <li
+                                    v-for="day in node.days"
+                                    :key="day.day"
+                                    :data-gap="day.gap || undefined"
+                                  >
+                                    {{ formatDay(day.day) }} ·
+                                    {{
+                                      msg('nodeObservedOnline', {
+                                        online: formatDuration(day.onlineMs),
+                                        observed: formatDuration(day.observedMs),
+                                        disconnects: day.disconnects
+                                      })
+                                    }}<span v-if="day.gap"> · {{ msg('gap') }}</span>
+                                  </li>
+                                </ul>
+                              </details>
+                            </td>
+                          </tr></template
+                        >
+                      </tbody>
+                    </table>
+                    <nav class="system-status__pager" :aria-label="msg('nodePagination')">
+                      <MarButton
+                        :disabled="nodePage.page <= 1 || nodeLoading"
+                        @click="loadNodePage(nodePage.page - 1)"
+                        >{{ msg('previousPage') }}</MarButton
+                      ><span>{{
+                        msg('pageOf', {
+                          page: nodePage.page,
+                          pages: Math.max(1, Math.ceil(nodePage.total / 20)),
+                          total: nodePage.total
+                        })
+                      }}</span
+                      ><MarButton
+                        :disabled="nodePage.page * 20 >= nodePage.total || nodeLoading"
+                        @click="loadNodePage(nodePage.page + 1)"
+                        >{{ msg('nextPage') }}</MarButton
+                      >
+                    </nav>
+                  </div>
+                </section>
+              </section>
+              <p class="system-status__coverage">{{ msg('collectionBoundary') }}</p>
+              <section class="system-status__recent" :aria-label="msg('recentIncidents')">
+                <h3>{{ msg('recentIncidents') }}</h3>
+                <ul v-if="summary.incidents.length">
+                  <li
+                    v-for="incident in summary.incidents"
+                    :key="`${incident.key}-${incident.start}-${incident.reason}`"
+                  >
+                    <span
+                      >{{ rowLabel(incident.key) }} · {{ diagnosticLabel(incident.reason) }}</span
+                    ><span
+                      >{{ formatTime(incident.start) }} – {{ incidentEndLabel(incident) }}</span
+                    >
+                  </li>
+                </ul>
+                <p v-else class="system-status__empty">{{ msg('noIncidents') }}</p>
+              </section>
+            </template>
+          </div>
+        </div>
       </template>
     </div>
   </section>
@@ -730,9 +765,25 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .system-status {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   container-type: inline-size;
   --status-columns: minmax(0, 1fr) auto;
   font-variant-numeric: tabular-nums;
+}
+.system-status__results {
+  position: relative;
+}
+.history-hidden {
+  visibility: hidden;
+}
+.system-status__waiting {
+  position: absolute;
+  inset: 0 0 auto;
+  display: grid;
+  place-items: center;
+  min-block-size: 16rem;
 }
 .system-status__conclusion {
   display: flex;

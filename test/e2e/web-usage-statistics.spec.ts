@@ -176,6 +176,7 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
       record(`page-${Math.floor(index / pageSize) + 1}-${index % pageSize}`, index)
     );
     const requests: URL[] = [];
+    const purposeGate = Promise.withResolvers<void>();
     let categoryTesting = false;
     let failure = false;
     let failAppend = false;
@@ -195,6 +196,8 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
       const url = new URL(route.request().url());
       requests.push(url);
       await pendingInitialRead;
+      if (categoryTesting && url.searchParams.get('purpose') === 'compact')
+        await purposeGate.promise;
       if (failure) await failedRefresh.promise;
       if (failure)
         return json(
@@ -263,24 +266,30 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
     await expect(panel.getByRole('heading', { name: labels.title, exact: true })).toBeVisible();
     const filterSelects = panel.locator('.filter-selects .mar-ui-select');
     await expect(filterSelects).toHaveCount(4);
-    const filterBounds = await filterSelects.evaluateAll((elements) =>
-      elements.map((element) => {
-        const { width, top } = element.getBoundingClientRect();
-        return { width, top };
-      })
-    );
-    const filterWidths = filterBounds.map(({ width }) => width);
-    expect(Math.max(...filterWidths) - Math.min(...filterWidths)).toBeLessThanOrEqual(1);
-    expect(new Set(filterBounds.map(({ top }) => top)).size).toBe(mobile ? 2 : 1);
+    const filterBounds = () =>
+      filterSelects.evaluateAll((elements) =>
+        elements.map((element) => {
+          const { width, top } = element.getBoundingClientRect();
+          return { width, top };
+        })
+      );
     const recordsTable = panel.locator('.records');
     const tableLoading = recordsTable.getByRole('progressbar');
     const loadingMask = panel.locator('.mar-ui-loading');
     await expect(recordsTable).toHaveAttribute('aria-busy', 'true');
     await expect(tableLoading).toHaveCount(0);
-    await expect(loadingMask).toHaveAttribute('data-variant', 'page');
-    await expect(loadingMask).toBeVisible();
-    const bodyViewport = await panel.boundingBox();
-    const spinner = await loadingMask.locator('.mar-ui-loading__indicator').boundingBox();
+    const initial = panel.locator('.mar-page-loading-state');
+    await expect(initial).toBeVisible();
+    await expect(loadingMask).toBeHidden();
+    const bodyViewport = await initial.boundingBox();
+    const scope = await panel
+      .locator(mobile ? '.usage-purpose-select' : '.usage-purpose-scroll')
+      .boundingBox();
+    expect(bodyViewport!.y).toBeGreaterThanOrEqual(scope!.y + scope!.height - 1);
+    const firstSize = await initial
+      .locator('.mar-busy-indicator')
+      .evaluate((el) => [el.clientWidth, el.clientHeight]);
+    const spinner = await initial.locator('.mar-busy-indicator').boundingBox();
     expect(bodyViewport).not.toBeNull();
     expect(spinner).not.toBeNull();
     expect(
@@ -298,6 +307,11 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
       path: testInfo.outputPath('usage-initial-loading.png')
     });
     finishInitialRead();
+    await expect(filterSelects.first()).toBeVisible();
+    const filterWidths = (await filterBounds()).map(({ width }) => width);
+    expect(Math.max(...filterWidths) - Math.min(...filterWidths)).toBeLessThanOrEqual(1);
+    expect(new Set((await filterBounds()).map(({ top }) => top)).size).toBe(mobile ? 2 : 1);
+
     await expect(recordsTable).toHaveAttribute('aria-busy', 'false');
     await expect(tableLoading).toHaveCount(0);
     await expect(recordsTable.getByRole('columnheader').getByRole('button')).toHaveCount(0);
@@ -743,6 +757,7 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
     await expect(refreshButton).toHaveAttribute('aria-busy', 'true');
     await expect(recordsTable.locator('.mar-ui-table__loading')).toHaveCount(0);
     await expect(rows).toHaveCount(20);
+    await page.screenshot({ path: testInfo.outputPath('usage-refresh.png') });
     failedRefresh.resolve();
     const failureNotice = page
       .getByRole('alert')
@@ -861,6 +876,9 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
     await expect(panel.locator('header').getByRole('status')).toBeEmpty();
     await page.clock.resume();
 
+    const overviewHeight = await panel
+      .locator('.overview')
+      .evaluate((el: HTMLElement) => el.offsetHeight);
     categoryTesting = true;
     for (const [purpose, index, tokens] of [
       ['compact', 1, '700'],
@@ -873,6 +891,25 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
       if (!mobile && purpose === 'compact') await conversation.press('ArrowRight');
       else await clickPurpose(label);
       await assertSelectedPurpose(label);
+      if (purpose === 'compact') {
+        await expect(panel.locator('.results-pending [role=progressbar]')).toBeVisible();
+        await expect(loadingMask).toBeHidden();
+        await expect(panel.locator('.overview-total strong')).toHaveText(['—', '—']);
+        await expect(filterSelects.first()).toBeVisible();
+        await expect(rows).toHaveCount(0);
+        expect(
+          await panel.locator('.overview').evaluate((el: HTMLElement) => el.offsetHeight)
+        ).toBe(overviewHeight);
+        const activeRing = panel.locator('.results-pending [role=progressbar] .mar-busy-indicator');
+        expect(await activeRing.evaluate((el) => [el.clientWidth, el.clientHeight])).toEqual(
+          firstSize
+        );
+        await expect(activeRing).toBeInViewport({ ratio: 1 });
+        const bounds = await activeRing.boundingBox();
+        expect(bounds!.y + bounds!.height + 12).toBeLessThan(page.viewportSize()!.height);
+        await page.screenshot({ path: testInfo.outputPath('usage-switch.png') });
+        purposeGate.resolve();
+      }
       if (purpose === 'memory')
         await page.screenshot({ path: testInfo.outputPath('memory-usage.png') });
       await expect.poll(() => reads('overview')).toBe(before.overview + 1);
