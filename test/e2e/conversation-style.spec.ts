@@ -2485,7 +2485,7 @@ for (const theme of ['daylight', 'dark']) {
         await latest.scrollIntoViewIfNeeded();
         const tokens = await latest.evaluate((element) => {
           const icon = element
-            .querySelector('[data-mar-icon="arrow-down"]')!
+            .querySelector('[data-mar-icon="to-bottom"]')!
             .getBoundingClientRect();
           const button = element.getBoundingClientRect();
           const probe = document.createElement('span');

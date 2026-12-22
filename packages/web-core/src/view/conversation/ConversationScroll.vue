@@ -655,7 +655,7 @@ onBeforeUnmount(() => {
         v-tooltip="translate('generated.conversationScroll.jumpToLatest')"
         :aria-label="translate('generated.conversationScroll.jumpToLatest')"
         class="conversation-latest"
-        icon="arrow-down"
+        icon="to-bottom"
         circle
         native-type="button"
         @click="emit('latest')"
