@@ -55,7 +55,7 @@ export default defineConfig({
     esbuild: { target: 'esnext', tsconfigRaw: { compilerOptions: { target: 'ESNext' } } }
   },
   themeConfig: {
-    logo: '/logo.png?v=logo-20261011',
+    logo: '/logo.png?v=logo-20261222',
     logoLink: '/',
     siteTitle: 'Documentation',
     langMenuLabel: zh.langMenuLabel,
