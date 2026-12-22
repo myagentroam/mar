@@ -72,7 +72,8 @@ for (const language of [
           source: 'SUBMODULE',
           branch: 'main',
           status: 'CLEAN',
-          tracking: { upstream: 'origin/main', ahead: 4, behind: 0 },
+          head: 'c'.repeat(40),
+          tracking: { upstream: 'origin/main', upstreamHead: 'd'.repeat(40), ahead: 4, behind: 0 },
           changes: []
         },
         {
@@ -174,11 +175,13 @@ for (const language of [
     });
     const calls: unknown[] = [];
     await page.route('**/git/sync?*', async (route) => {
-      calls.push(route.request().postDataJSON());
+      const body = route.request().postDataJSON();
+      calls.push(body);
+      if (body.repositoryPath === 'child') return json(route, { outcome: 'pushed', count: 4 });
       await gate;
       return json(
         route,
-        calls.length === 1 ? { outcome: 'merged' } : { outcome: 'pushed', count: 7 }
+        body.behind === 3 ? { outcome: 'merged' } : { outcome: 'pushed', count: 7 }
       );
     });
     const zh = language.locale === 'zh-CN';
@@ -222,10 +225,29 @@ for (const language of [
       ahead: 2,
       behind: 3
     });
+    const child = page
+      .locator('.change-repository-heading')
+      .nth(1)
+      .locator('button.repository-sync-tag');
+    await expect(child).toBeEnabled();
+    await expect(child).toHaveAttribute('aria-busy', 'false');
+    await child.click();
+    await expect(box).toContainText('child');
+    await box.getByRole('button', { name: zh ? '同步' : 'Sync', exact: true }).click();
+    await expect(
+      page.getByText(zh ? 'child · 已推送 4 个提交' : 'child · Pushed 4 commits', { exact: true })
+    ).toBeVisible();
+    expect(calls[1]).toMatchObject({ repositoryPath: 'child', branch: 'main' });
+    await expect(child).toBeEnabled();
+    await expect(sync).toBeDisabled();
+    await expect(sync).toHaveAttribute('aria-busy', 'true');
     tracking = { upstream: 'origin/feature/long-branch-name', ahead: 0, behind: 0 };
     release();
     await expect(
-      page.getByText(zh ? '已合并远端更新并推送' : 'Merged and pushed changes', { exact: true })
+      page.getByText(
+        zh ? '/tmp/project · 已合并远端更新并推送' : '/tmp/project · Merged and pushed changes',
+        { exact: true }
+      )
     ).toBeVisible();
     await expect(sync).toHaveText('↓ 0 ↑ 0');
     const reads = changesReads;
@@ -236,7 +258,7 @@ for (const language of [
       })
     ).toBeVisible();
     await expect(box).toHaveCount(0);
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(changesReads).toBe(reads);
     for (const value of [undefined, { upstream: 'origin/main', ahead: -1, behind: 2 }]) {
       tracking = value;
@@ -254,7 +276,9 @@ for (const language of [
     await expect(box).toContainText(zh ? '未提交的文件' : 'Uncommitted files');
     await box.getByRole('button', { name: zh ? '同步' : 'Sync', exact: true }).click();
     await expect(
-      page.getByText(zh ? '已推送 7 个提交' : 'Pushed 7 commits', { exact: true })
+      page.getByText(zh ? '/tmp/project · 已推送 7 个提交' : '/tmp/project · Pushed 7 commits', {
+        exact: true
+      })
     ).toBeVisible();
     syncSupported = false;
     await refreshChanges();

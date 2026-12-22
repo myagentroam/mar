@@ -74,7 +74,7 @@ const {
   discoveryErrors: changeDiscoveryErrors,
   changesRefreshing,
   syncSupported,
-  syncingRepository,
+  syncingRepositories,
   headRestoreSupported,
   untrackedBatchDeleteSupported,
   restoringPath,
@@ -260,7 +260,7 @@ async function sync(repository: ChangeRepository): Promise<void> {
     !target ||
     !tracking ||
     !branch ||
-    syncingRepository.value !== undefined ||
+    syncingRepositories.has(repositoryKey(repository)) ||
     restoringPath.value !== undefined
   )
     return;
@@ -270,6 +270,7 @@ async function sync(repository: ChangeRepository): Promise<void> {
   }
   if (!head || !tracking.upstreamHead || !syncSupported.value) return;
   const path = worktreePath || repositoryPath || repository.physicalPath;
+  const resultLabel = (message: string) => `${path || repository.repositoryName} · ${message}`;
   const explanation = tracking.ahead
     ? tracking.behind
       ? 'gitSync.confirmMerge'
@@ -303,7 +304,7 @@ async function sync(repository: ChangeRepository): Promise<void> {
     latest.behind !== tracking.behind ||
     !syncSupported.value
   ) {
-    emit('notice', translate('gitSync.result.changed'), 'warning');
+    emit('notice', resultLabel(translate('gitSync.result.changed')), 'warning');
     return;
   }
   try {
@@ -330,14 +331,17 @@ async function sync(repository: ChangeRepository): Promise<void> {
             : 'error';
     emit(
       'notice',
-      translate(
-        `gitSync.result.${result.outcome}`,
-        'count' in result ? { count: result.count } : {}
+      resultLabel(
+        translate(
+          `gitSync.result.${result.outcome}`,
+          'count' in result ? { count: result.count } : {}
+        )
       ),
       type
     );
   } catch (error) {
-    if (sameTarget(target)) emit('notice', translate('gitSync.result.unknown'), 'error', error);
+    if (sameTarget(target))
+      emit('notice', resultLabel(translate('gitSync.result.unknown')), 'error', error);
   }
 }
 
@@ -793,13 +797,15 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
                 class="repository-sync-tag"
                 v-tooltip="syncLabel(repository)"
                 :aria-label="syncLabel(repository)"
-                :disabled="syncingRepository !== undefined || restoringPath !== undefined"
-                :aria-busy="syncingRepository === repositoryKey(repository)"
+                :disabled="
+                  syncingRepositories.has(repositoryKey(repository)) || restoringPath !== undefined
+                "
+                :aria-busy="syncingRepositories.has(repositoryKey(repository))"
                 @click="sync(repository)"
               >
                 <MarTag compact effect="plain" aria-hidden="true">
                   <MarIcon
-                    v-if="syncingRepository === repositoryKey(repository)"
+                    v-if="syncingRepositories.has(repositoryKey(repository))"
                     name="loading-action"
                   />
                   <span>↓ {{ repository.tracking.behind }} ↑ {{ repository.tracking.ahead }}</span>
@@ -892,7 +898,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
                 text
                 :icon="marIcon('undo')"
                 :loading="restoringPath === directoryRestoreKey(repository, row.path)"
-                :disabled="restoringPath !== undefined || syncingRepository !== undefined"
+                :disabled="restoringPath !== undefined || syncingRepositories.size > 0"
                 :aria-label="
                   translate('generated.workspaceInspector.restorePathToHead', {
                     path: row.path
@@ -915,7 +921,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
                 text
                 :icon="marIcon('delete')"
                 :loading="restoringPath === folderDeleteKey(repository, row.path)"
-                :disabled="restoringPath !== undefined || syncingRepository !== undefined"
+                :disabled="restoringPath !== undefined || syncingRepositories.size > 0"
                 :aria-label="
                   translate('generated.workspaceInspector.deleteFolderUntracked', {
                     path: row.path
@@ -1019,7 +1025,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
                 text
                 :icon="marIcon(entry.state === 'UNTRACKED' ? 'delete' : 'undo')"
                 :loading="restoringPath === changeKey(entry)"
-                :disabled="restoringPath !== undefined || syncingRepository !== undefined"
+                :disabled="restoringPath !== undefined || syncingRepositories.size > 0"
                 :aria-label="
                   translate(
                     entry.state === 'UNTRACKED'

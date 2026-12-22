@@ -48,6 +48,7 @@ function gitServiceFixture() {
     changesFailureCause: ref<unknown>(new Error('Read failed')),
     changesFetchFailed: ref(false),
     restoringPath: ref(undefined),
+    syncingRepositories: new Set<string>(),
     loadChanges: vi.fn(),
     retryChanges: vi.fn()
   };
@@ -70,7 +71,6 @@ it.each([
     service: {
       ...service,
       syncSupported: ref(true),
-      syncingRepository: ref(undefined),
       syncRepository
     },
     target: { nodeId: 'node', workspaceId: 'workspace' }
@@ -103,6 +103,52 @@ it.each([
     confirm.mockRestore();
   }
   expect(nextSignal?.aborted).toBe(true);
+});
+
+it('keeps the same-named root and sibling actionable while a submodule syncs', async () => {
+  const service = gitServiceFixture();
+  const root = service.repositories.value[0]!;
+  root.changes = [];
+  Object.assign(root, {
+    head: 'a'.repeat(40),
+    tracking: { upstream: 'origin/main', upstreamHead: 'b'.repeat(40), ahead: 1, behind: 0 }
+  });
+  for (const repositoryPath of ['root', 'nested/root']) {
+    service.repositories.value.push({
+      ...root,
+      source: 'SUBMODULE',
+      repositoryPath,
+      current: false
+    });
+  }
+  const syncingRepositories = shallowReactive(new Set<string>());
+  const syncRepository = vi.fn((_selection: unknown, key: string) => {
+    syncingRepositories.add(key);
+  });
+  const confirm = vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+  const view = renderComponent(WorkspaceGitChanges, {
+    service: { ...service, syncSupported: ref(true), syncingRepositories, syncRepository },
+    target: { nodeId: 'node', workspaceId: 'workspace' }
+  });
+  const buttons = () =>
+    view.findAll('button').filter((node) => node.props.class === 'repository-sync-tag');
+  try {
+    await trigger(buttons()[1]!, 'onClick');
+    expect(buttons().map(({ props }) => props.disabled)).toEqual([false, true, false]);
+    expect(buttons().map(({ props }) => props['aria-busy'])).toEqual([false, true, false]);
+    await trigger(buttons()[1]!, 'onClick');
+    await trigger(buttons()[0]!, 'onClick');
+    await trigger(buttons()[2]!, 'onClick');
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(syncRepository.mock.calls.map(([selection]) => selection)).toMatchObject([
+      { repositoryPath: 'root' },
+      { repositoryPath: '' },
+      { repositoryPath: 'nested/root' }
+    ]);
+  } finally {
+    view.unmount();
+    confirm.mockRestore();
+  }
 });
 
 it('keeps the global refresh in the root repository title row', async () => {
@@ -499,6 +545,7 @@ describe.each(['zh-CN', 'en-US'] as const)('Git changes in %s', (locale) => {
       changesError: ref(undefined),
       changesFetchFailed: ref(false),
       restoringPath: ref(undefined),
+      syncingRepositories: new Set<string>(),
       loadChanges: vi.fn(async () => undefined)
     };
     const app = createSSRApp({

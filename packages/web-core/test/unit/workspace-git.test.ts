@@ -200,14 +200,55 @@ function requestUrl(path: string): URL {
   return new URL(path, 'http://workspace.test');
 }
 
-it('does not duplicate Git sync or apply a late response to another workspace', async () => {
-  let finish!: (value: unknown) => void;
-  const { service, request, setTarget } = createGitHarness(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      })
+it('isolates concurrent sync failures, duplicate requests and completion by repository', async () => {
+  const root = deferred<unknown>();
+  const snapshot = { gitSync: true, restoreToHead: true, ...localChanges('note.txt') };
+  const { service, request } = createGitHarness(async (path, init) => {
+    if (requestUrl(path).pathname.endsWith('/changes')) return snapshot;
+    if (JSON.parse(String(init?.body)).repositoryPath === 'child') throw new Error('offline');
+    return root.promise;
+  });
+  service.applyWatch(snapshot, 1);
+  const selection = {
+    repositoryPath: '',
+    branch: 'main',
+    head: 'a'.repeat(40),
+    upstreamHead: 'b'.repeat(40),
+    upstream: 'origin/main',
+    ahead: 1,
+    behind: 0
+  };
+  const pending = service.syncRepository(selection, 'ROOT:', defaultTarget);
+  const child = service.syncRepository(
+    { ...selection, repositoryPath: 'child' },
+    'SUBMODULE:child',
+    defaultTarget
   );
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(service.syncingRepositories.size).toBe(2);
+  await expect(child).rejects.toThrow('offline');
+  expect([...service.syncingRepositories]).toEqual(['ROOT:']);
+  expect(service.headRestoreSupported.value).toBe(true);
+  const restore = service.restoreToHead(service.repositories.value[0]!, 'file', {
+    paths: ['file'],
+    removeAdded: []
+  });
+  await service.syncRepository(selection, 'ROOT:', defaultTarget);
+  expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2);
+  expect(await restore).toBe(false);
+  root.resolve({ outcome: 'pushed', count: 1 });
+  expect(await pending).toEqual({ outcome: 'pushed', count: 1 });
+  expect(service.syncingRepositories.size).toBe(0);
+});
+
+it('does not duplicate Git sync or apply a late response to another workspace', async () => {
+  const oldSync = deferred<unknown>();
+  const newSync = deferred<unknown>();
+  const snapshot = { gitSync: true, repositories: [] };
+  const { service, request, setTarget } = createGitHarness(async (path) => {
+    if (requestUrl(path).pathname.endsWith('/changes')) return snapshot;
+    return path.includes('/elsewhere/') ? newSync.promise : oldSync.promise;
+  });
   const selection = {
     repositoryPath: 'child',
     branch: 'main',
@@ -221,12 +262,19 @@ it('does not duplicate Git sync or apply a late response to another workspace', 
   const pending = service.syncRepository(selection, 'child', defaultTarget);
   await service.syncRepository(selection, 'child', defaultTarget);
   expect(request).toHaveBeenCalledTimes(1);
-  setTarget({ ...defaultTarget, workspaceId: 'elsewhere' });
+  const other = { ...defaultTarget, workspaceId: 'elsewhere' };
+  setTarget(other);
   service.reset();
-  finish({ outcome: 'pushed', count: 1 });
+  expect(service.syncingRepositories.size).toBe(0);
+  service.applyWatch(snapshot, 1);
+  const next = service.syncRepository(selection, 'child', other);
+  oldSync.resolve({ outcome: 'pushed', count: 1 });
   expect(await pending).toBeUndefined();
-  expect(request).toHaveBeenCalledTimes(1);
-  expect(service.syncingRepository.value).toBeUndefined();
+  expect(request).toHaveBeenCalledTimes(2);
+  expect([...service.syncingRepositories]).toEqual(['child']);
+  newSync.resolve({ outcome: 'current' });
+  expect(await next).toEqual({ outcome: 'current' });
+  expect(service.syncingRepositories.size).toBe(0);
 });
 
 describe('Git Changes restore selection', () => {

@@ -1,6 +1,6 @@
 ---
 title: Git Changes and Diff
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-22
 ---
 
 # Git Changes and Diff
@@ -45,7 +45,9 @@ Each read returns up to 1,000 changes. If that limit is reached or tracked chang
 
 The `↓ incoming ↑ outgoing` counts compare the branch with its locally known upstream, not uncommitted files. They are hidden without a usable upstream or on a detached HEAD. Selecting `↓ 0 ↑ 0` reports local status without contacting the remote. Nonzero counts may be read-only on older Nodes.
 
-**Sync can change files or publish commits for the entire selected repository, even if the Workspace is a subdirectory.** Select the nonzero counts, check the path, branch, upstream and action, then select **Sync**. Other groups are not synced. Sync uses your [Git identity and credentials](terminal.md#personal-git-identity-and-credentials) subject to the Workspace’s **Do not override Git parameters** setting.
+**Sync can change files or publish commits for the entire selected repository, even if the Workspace is a subdirectory.** Select the nonzero counts, check the path, branch, upstream and action, then select **Sync**. Other groups do not sync automatically. Sync uses your [Git identity and credentials](terminal.md#personal-git-identity-and-credentials) subject to the Workspace’s **Do not override Git parameters** setting.
+
+While one group syncs, you can confirm a sync in another group. Check the path in each result to see which repository it applies to. Restore and Delete remain unavailable until all syncs finish.
 
 - Outgoing only: push commits, not uncommitted changes.
 - Incoming only: fast-forward the branch and update working files.

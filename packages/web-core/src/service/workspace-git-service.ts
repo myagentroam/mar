@@ -1,4 +1,4 @@
-import { computed, readonly, ref, shallowRef } from 'vue';
+import { computed, reactive, readonly, ref, shallowRef } from 'vue';
 import {
   publicErrorSchema,
   workspaceGitSyncResultSchema,
@@ -88,7 +88,8 @@ export function createWorkspaceGitService(input: {
     }
   >();
   const restoringPath = ref<string>();
-  const syncingRepository = ref<string>();
+  // Sync is exclusive per repository; destructive changes still exclude all syncs.
+  const syncingRepositories = reactive(new Set<string>());
   const syncSupported = computed(
     () => (changes.value as { gitSync?: unknown } | undefined)?.gitSync === true
   );
@@ -543,11 +544,11 @@ export function createWorkspaceGitService(input: {
       !current(target, generation) ||
       !input.gitEnabled() ||
       !syncSupported.value ||
-      syncingRepository.value !== undefined ||
+      syncingRepositories.has(key) ||
       restoringPath.value !== undefined
     )
       return;
-    syncingRepository.value = key;
+    syncingRepositories.add(key);
     try {
       const result = workspaceGitSyncResultSchema.parse(
         await input.http.request(url(target, '/git/sync'), {
@@ -561,7 +562,7 @@ export function createWorkspaceGitService(input: {
       return undefined;
     } finally {
       if (current(target, generation)) {
-        syncingRepository.value = undefined;
+        syncingRepositories.delete(key);
         void loadChanges();
       }
     }
@@ -598,7 +599,7 @@ export function createWorkspaceGitService(input: {
       target === undefined ||
       !input.gitEnabled() ||
       !current(target, generation) ||
-      syncingRepository.value !== undefined ||
+      syncingRepositories.size > 0 ||
       restoringPath.value !== undefined
     )
       return false;
@@ -662,7 +663,7 @@ export function createWorkspaceGitService(input: {
     changesFetchFailed.value = false;
     historyFetchFailed.value = false;
     restoringPath.value = undefined;
-    syncingRepository.value = undefined;
+    syncingRepositories.clear();
     historyRepositoryPath.value = '';
     selectedHistoryRefs.value = [];
     historyRefs.value = [];
@@ -762,7 +763,7 @@ export function createWorkspaceGitService(input: {
     restoringPath: readonly(restoringPath),
     syncRepository,
     syncSupported,
-    syncingRepository: readonly(syncingRepository),
+    syncingRepositories: readonly(syncingRepositories),
     visibleChanges,
     changeIntent,
     changeLocation,
