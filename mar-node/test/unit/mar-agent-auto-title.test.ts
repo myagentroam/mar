@@ -432,14 +432,16 @@ describe('Node host auto title', () => {
           return;
         }
         const answer = body.model === 'title' ? 'Project inspection' : 'Done';
+        const usage = {
+          input_tokens: 10,
+          output_tokens: 2,
+          ...(body.model === 'current' ? { input_tokens_details: { cached_tokens: 8 } } : {})
+        };
         response.writeHead(200, { 'content-type': 'text/event-stream' });
         response.end(
           [
             { type: 'response.output_text.done', item_id: 'answer', text: answer },
-            {
-              type: 'response.completed',
-              response: { usage: { input_tokens: 10, output_tokens: 2 } }
-            }
+            { type: 'response.completed', response: { usage } }
           ]
             .map((event) => `data: ${JSON.stringify(event)}\n\n`)
             .join('')
@@ -699,16 +701,17 @@ describe('Node host auto title', () => {
             status: 'SUCCEEDED'
           });
           await expect(second.automaticTitle).resolves.toBe('Project inspection');
-          expect(second.performance).toMatchObject({
+          const metrics = {
             runId: second.run.id,
             latencyMs: expect.any(Number),
             tokensPerSecond: expect.any(Number),
-            lastVisibleResponseAt: expect.any(Number),
-            usage: { inputTokens: '10', outputTokens: '2' }
+            usage: { inputTokens: '10', outputTokens: '2', cacheReadTokens: '8' }
+          };
+          expect(second.performance).toMatchObject({
+            ...metrics,
+            lastVisibleResponseAt: expect.any(Number)
           });
-          expect(onPerformance).toHaveBeenCalledWith(
-            expect.objectContaining({ runId: second.run.id, tokensPerSecond: expect.any(Number) })
-          );
+          expect(onPerformance).toHaveBeenLastCalledWith(expect.objectContaining(metrics));
         }
         const catalog = await openAgentSessionCatalog({ homeDirectory: f.home });
         try {

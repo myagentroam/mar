@@ -2103,19 +2103,41 @@ test('Hosted timeline shows Running and recovers the final reply without reloadi
     await f.emit({ kind: 'performance', performance: { runId: 'other', latencyMs: 999 } });
     await expect(info).toHaveAttribute('aria-label', /Last Visible Response/u);
     await expect(heading).not.toContainText('999 ms');
+    // Hosted searches can remain inside one request until the provider reports final usage.
+    await f.emit({ kind: 'performance', performance: { runId: 'run-1', latencyMs: 6460 } });
+    await expect(heading).toContainText('Latency: 6.46 s');
+    await expect(info).not.toHaveAttribute('aria-label', /TPS:|Input:|Output:|Cache Hit Rate:/u);
+    await info.click();
+    const tooltip = page.getByRole('tooltip');
+    await expect(tooltip).toContainText('Latency: 6.46 s');
+    await f.emit({
+      kind: 'performance',
+      performance: {
+        runId: 'run-1',
+        usage: { inputTokens: '100', outputTokens: '420', cacheReadTokens: '80' }
+      }
+    });
+    const firstUsage = 'Input: 100 · Output: 420 · Cache Hit Rate: 80.0%';
+    await expect(tooltip).toContainText(firstUsage);
+    await f.emit({ kind: 'performance', performance: { runId: 'run-1', tokensPerSecond: 42 } });
+    await expect(tooltip).toContainText('Latency: 6.46 s · TPS: 42.0');
+    await f.emit({ kind: 'performance', performance: { runId: 'run-1', latencyMs: 420 } });
+    await expect(heading).toContainText('Latency: 420 ms · TPS: 42.0');
+    await expect(info).toHaveAttribute('aria-label', /Last Visible Response/u);
+    await expect(tooltip).toContainText(firstUsage);
     await f.emit({
       kind: 'performance',
       performance: {
         runId: 'run-1',
         latencyMs: 420,
-        tokensPerSecond: 42,
-        usage: { inputTokens: '100', outputTokens: '20', cacheReadTokens: '80' }
+        tokensPerSecond: 50,
+        usage: { inputTokens: '200', outputTokens: '50', cacheReadTokens: '120' }
       }
     });
-    await expect(heading).toContainText('Latency: 420 ms · TPS: 42.0');
-    await expect(info).toHaveAttribute('aria-label', /Last Visible Response/u);
-    await info.click();
-    await expect(page.getByRole('tooltip')).toContainText('Cache Hit Rate: 80.0%');
+    const finalUsage = 'Input: 200 · Output: 50 · Cache Hit Rate: 60.0%';
+    await expect(heading).toContainText('Latency: 420 ms · TPS: 50.0');
+    await expect(tooltip).toContainText(finalUsage);
+    await expect(tooltip).not.toContainText(firstUsage);
     await page.keyboard.press('Escape');
     await f.emitRun('SUCCEEDED');
     await f.settle([
@@ -2139,8 +2161,9 @@ test('Hosted timeline shows Running and recovers the final reply without reloadi
     await expect(heading).toBeVisible();
     await expect(heading.locator('.process-activity-indicator')).toHaveCount(0);
     await expect(heading.locator('.process-activity-label')).toHaveText('Completed');
-    await expect(heading).toContainText('Latency: 420 ms · TPS: 42.0');
+    await expect(heading).toContainText('Latency: 420 ms · TPS: 50.0');
     await expect(info).not.toHaveAttribute('aria-label', /Last Visible Response/u);
+    expect(await info.getAttribute('aria-label')).toContain(finalUsage);
     await expect(f.message).toHaveCount(1);
   } finally {
     f.release();
