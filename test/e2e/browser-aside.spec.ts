@@ -612,7 +612,7 @@ async function browserAsideJourney(
     if (scenario === 'html') {
       await writeFile(
         join(directory, 'workspace-preview.html'),
-        `<title>Workspace preview fixture</title><output></output><script type="module">import {value} from './site.mjs';document.querySelector('output').textContent=value+await fetch('./data.txt').then(r=>r.text())</script>`
+        `<title>Workspace preview fixture</title><input><output></output><script type="module">import {value} from './site.mjs';document.querySelector('output').textContent=value+await fetch('./data.txt').then(r=>r.text())</script>`
       );
       await writeFile(join(directory, 'site.mjs'), "export const value='Site: '");
       await writeFile(join(directory, 'data.txt'), 'first');
@@ -634,6 +634,25 @@ async function browserAsideJourney(
       await expect(frame.locator('output')).toHaveText('Site: first', { timeout: 15000 });
       await expect(tab).toBeVisible();
       await expect(browserTab).toHaveCount(0);
+      const input = frame.locator('input');
+      await input.fill('unsaved');
+      const original = await panel.locator('.html-preview-frame').getAttribute('src');
+      for (const group of ['CHILD', 'MAIN']) {
+        const accepted = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/watch') &&
+            response.url().includes('/workspaces/') &&
+            response.request().postDataJSON()?.topics?.sessionGroup === group
+        );
+        await page
+          .locator(`.conversation-sidebar input[value="${group}"]`)
+          .evaluate((el: HTMLInputElement) => el.click());
+        await (await accepted).finished();
+        await expect(frame.locator('output')).toHaveText('Site: first');
+        await expect(input).toHaveValue('unsaved');
+        expect(await input.evaluate(async () => (await fetch('./data.txt')).text())).toBe('first');
+        await expect(panel.locator('.html-preview-frame')).toHaveAttribute('src', original!);
+      }
       await writeFile(join(directory, 'data.txt'), 'updated');
       await expect(frame.locator('output')).toHaveText('Site: updated', { timeout: 10000 });
       await page.screenshot({ path: testInfo.outputPath('workspace-site.png') });

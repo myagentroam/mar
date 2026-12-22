@@ -145,8 +145,47 @@ it('scopes each site to its Workspace Watch and releases it on replacement or re
     await expect(site['workspace.html.read']({ ...read, previewId: next })).resolves.toMatchObject({
       bytes: Buffer.from('han')
     });
+    const slot = lease.preview!;
+    const handover = (
+      id: string,
+      user = 7,
+      generation = 'generation',
+      receipt = identity.watchId
+    ) =>
+      watch.create(
+        'w',
+        id,
+        'actor',
+        identity.workbenchConnectionId,
+        generation,
+        lease.topics,
+        false,
+        user,
+        receipt
+      );
+    handover('watch-two');
+    const current = handover('watch-three');
+    expect(current.preview).toBe(slot);
+    await expect(site['workspace.html.read']({ ...read, previewId: next })).resolves.toMatchObject({
+      bytes: Buffer.from('han')
+    });
     watch.remove('w', watch.key(identity));
-    expect(() => lease.preview?.get(next)).toThrow('FILE_PREVIEW_UNAVAILABLE');
+    expect(() => slot.get(next)).toThrow('FILE_PREVIEW_UNAVAILABLE');
+    for (const reason of ['user', 'generation', 'expiry', 'receipt']) {
+      const original = handover(identity.watchId);
+      await site['workspace.html.preview'](page);
+      const old = original.preview!;
+      if (reason === 'expiry') original.expiresAt = 0;
+      const replacement = handover(
+        'watch-other',
+        reason === 'user' ? 8 : 7,
+        reason === 'generation' ? 'new' : 'generation',
+        reason === 'receipt' ? 'unrelated' : identity.watchId
+      );
+      expect(replacement.preview).toBeUndefined();
+      expect(() => old.get(identity.previewId)).toThrow('FILE_PREVIEW_UNAVAILABLE');
+      expect(() => site['workspace.html.read'](read)).toThrow('WORKSPACE_WATCH_NOT_FOUND');
+    }
   } finally {
     watch.clearAll();
   }

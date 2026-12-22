@@ -21,7 +21,12 @@ export interface WorkspaceWatchSnapshotPayload {
 
 type SnapshotHandoff = Partial<
   Record<Exclude<WorkspaceWatchTopic, 'sessionNavigation'>, { watchId: string; revision: number }>
->;
+> & { previewWatchId?: string };
+
+interface WatchAcceptance {
+  readonly nodeGeneration?: string;
+  readonly previewWatchId?: string;
+}
 
 interface WatchContext {
   readonly handoff?: SnapshotHandoff;
@@ -76,7 +81,7 @@ export function createWorkspaceWatchService(options: {
   const previewChange = shallowRef<{ id: string }>();
   const previewWatchId = shallowRef<string>();
   const openHtmlPreview = createHtmlSiteOpener(options.request, () => {
-    if (!context || !eligible(targetKey(context))) throw new Error('WORKSPACE_WATCH_NOT_FOUND');
+    if (!context || !ownsWorkspace(context)) throw new Error('WORKSPACE_WATCH_NOT_FOUND');
     return {
       url: `/api/nodes/${encodeURIComponent(context.nodeId)}/workspaces/${encodeURIComponent(context.workspaceId)}/html-preview`,
       workbenchConnectionId: context.connectionId,
@@ -102,17 +107,24 @@ export function createWorkspaceWatchService(options: {
     return `${value.connectionId}:${value.nodeId}:${value.workspaceId}:${value.directory}:${value.git ? 'git' : 'directory'}:${value.sessionGroup ?? 'ALL'}`;
   }
 
+  // Preview changes and loads share the Workspace owner, not the navigation query.
+  function ownsWorkspace(current: WatchContext): boolean {
+    return (
+      options.enabled?.() !== false &&
+      options.workspaceTarget.value?.nodeId === current.nodeId &&
+      options.workspaceTarget.value?.workspaceId === current.workspaceId &&
+      connectionId() === current.connectionId
+    );
+  }
+
   function eligible(key: string): boolean {
     const current = context;
     return (
       current !== undefined &&
       targetKey(current) === key &&
-      options.enabled?.() !== false &&
-      options.workspaceTarget.value?.nodeId === current.nodeId &&
-      options.workspaceTarget.value?.workspaceId === current.workspaceId &&
+      ownsWorkspace(current) &&
       options.sessionGroup?.() === current.sessionGroup &&
-      sameNavigation(options.sessionNavigation?.(), current.sessionNavigation) &&
-      connectionId() === current.connectionId
+      sameNavigation(options.sessionNavigation?.(), current.sessionNavigation)
     );
   }
 
@@ -145,7 +157,7 @@ export function createWorkspaceWatchService(options: {
   ): Promise<void> {
     const current = context;
     if (current === undefined || targetKey(current) !== key) return;
-    const accepted = await options.request<{ readonly nodeGeneration?: string }>(
+    const accepted = await options.request<WatchAcceptance>(
       `/api/workspaces/${encodeURIComponent(current.workspaceId)}/watch`,
       {
         method: 'POST',
@@ -175,7 +187,8 @@ export function createWorkspaceWatchService(options: {
         })
       }
     );
-    if (!eligible(key) || context?.watchId !== current.watchId) return;
+    // Renew succeeds with HTTP 204. Only initial responses assign identities.
+    if (mode === 'renew' || !eligible(key) || context?.watchId !== current.watchId) return;
     if (
       typeof accepted.nodeGeneration === 'string' &&
       current.nodeGeneration !== undefined &&
@@ -184,7 +197,7 @@ export function createWorkspaceWatchService(options: {
       throw new Error('WORKSPACE_WATCH_GENERATION_CHANGED');
     if (typeof accepted.nodeGeneration === 'string')
       current.nodeGeneration = accepted.nodeGeneration;
-    if (!paused) previewWatchId.value = current.watchId;
+    if (!paused) previewWatchId.value = accepted.previewWatchId ?? current.watchId;
     leaseFailures = 0;
   }
 
@@ -231,34 +244,40 @@ export function createWorkspaceWatchService(options: {
       sameNavigation(context.sessionNavigation, sessionNavigation)
     )
       return;
-    const groupOnly =
+    const previous = context;
+    const sameOwner =
       !paused &&
-      context !== undefined &&
-      context.connectionId === currentConnectionId &&
-      context.nodeId === nodeId &&
-      context.workspaceId === workspaceId &&
-      context.directory === directory &&
-      context.git === (workspace.kind === 'GIT_WORKSPACE') &&
-      context.sessionGroup !== sessionGroup;
+      previous !== undefined &&
+      previous.connectionId === currentConnectionId &&
+      previous.nodeId === nodeId &&
+      previous.workspaceId === workspaceId;
+    const groupOnly =
+      sameOwner &&
+      previous.directory === directory &&
+      previous.git === (workspace.kind === 'GIT_WORKSPACE') &&
+      previous.sessionGroup !== sessionGroup;
     const navigationOnly =
       !paused &&
-      context !== undefined &&
-      targetKey(context) === nextKey &&
-      !sameNavigation(context.sessionNavigation, sessionNavigation);
+      previous !== undefined &&
+      targetKey(previous) === nextKey &&
+      !sameNavigation(previous.sessionNavigation, sessionNavigation);
+    // Keep the iframe and its existing resource URL live while Node decides
+    // whether the next lease can inherit this preview.
+    const preview = sameOwner ? previewWatchId.value : undefined;
+    let handoff: SnapshotHandoff | undefined = preview ? { previewWatchId: preview } : undefined;
     // Inherited receipts survive consecutive switches, but never gate the new lease's revisions.
-    let handoff: SnapshotHandoff | undefined;
-    if (navigationOnly && context !== undefined) {
-      handoff = {};
+    if (navigationOnly) {
+      handoff ??= {};
       for (const topic of ['sessions', 'files', 'changes'] as const) {
         if (topicStatus[topic] !== 'ready') continue;
         const receipt =
           revisions[topic] >= 0
-            ? { watchId: context.watchId, revision: revisions[topic] }
-            : context.handoff?.[topic];
+            ? { watchId: previous.watchId, revision: revisions[topic] }
+            : previous.handoff?.[topic];
         if (receipt !== undefined) handoff[topic] = receipt;
       }
     }
-    replaceLocally();
+    replaceLocally(preview);
     if (resetFailures) {
       leaseFailures = 0;
       topicFailures.sessions = 0;
@@ -284,6 +303,7 @@ export function createWorkspaceWatchService(options: {
       await lifecycle.start(targetKey(next));
     } catch {
       if (context?.watchId !== next.watchId) return;
+      previewWatchId.value = undefined;
       if (topicStatus.sessions !== 'ready') topicStatus.sessions = 'failed';
       if (topicStatus.files !== 'ready') topicStatus.files = 'failed';
       if (next.git && topicStatus.changes !== 'ready') topicStatus.changes = 'failed';
@@ -337,10 +357,10 @@ export function createWorkspaceWatchService(options: {
     lifecycle.pause();
   }
 
-  function replaceLocally(): void {
+  function replaceLocally(preview?: string): void {
     if (topicRetryTimer !== undefined) clearTimeout(topicRetryTimer);
     topicRetryTimer = undefined;
-    previewWatchId.value = undefined;
+    previewWatchId.value = preview;
     lifecycle.stop();
     context = undefined;
   }
@@ -368,18 +388,21 @@ export function createWorkspaceWatchService(options: {
 
   function identity(event: Record<string, unknown>): WatchContext | undefined {
     const current = context;
+    const preview = event.type === 'watch.workspace.html.changed';
     if (
       current === undefined ||
       event.workbenchConnectionId !== current.connectionId ||
-      event.watchId !== current.watchId ||
+      event.watchId !== (preview ? previewWatchId.value : current.watchId) ||
       event.nodeId !== current.nodeId ||
       event.workspaceId !== current.workspaceId ||
-      options.sessionGroup?.() !== current.sessionGroup ||
-      !sameNavigation(options.sessionNavigation?.(), current.sessionNavigation) ||
+      (!preview &&
+        (options.sessionGroup?.() !== current.sessionGroup ||
+          !sameNavigation(options.sessionNavigation?.(), current.sessionNavigation))) ||
       typeof event.nodeGeneration !== 'string' ||
       (current.nodeGeneration !== undefined && event.nodeGeneration !== current.nodeGeneration)
     )
       return undefined;
+    if (preview) return previewWatchId.value && ownsWorkspace(current) ? current : undefined;
     current.nodeGeneration ??= event.nodeGeneration;
     lifecycle.confirm(targetKey(current));
     return current;

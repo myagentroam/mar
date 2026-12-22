@@ -15,7 +15,7 @@ export function workspaceHtmlOperations(options: {
 }) {
   function owner(input: Record<string, unknown>, workspaceId: string, watchId: string) {
     const watch = options.watch.existing(workspaceId, options.watch.key(input));
-    if (!watch || watch.watchId !== watchId || watch.userId !== input.__requestUserId)
+    if (!watch || watch.previewWatchId !== watchId || watch.userId !== input.__requestUserId)
       throw new Error('WORKSPACE_WATCH_NOT_FOUND');
     return watch;
   }
@@ -26,6 +26,8 @@ export function workspaceHtmlOperations(options: {
       const slot = (watch.preview ??= new HtmlPreviewSlot());
       if (data.action === 'close') return slot.close(data.previewId);
       const workspace = options.requireWorkspace(data.workspaceId);
+      const { nodeGeneration, workspaceId, previewWatchId, workbenchConnectionId } = watch;
+      const key = options.watch.key(raw as Record<string, unknown>);
       return slot.open(
         data.path,
         (changed) =>
@@ -50,16 +52,17 @@ export function workspaceHtmlOperations(options: {
             'FILE_TOO_LARGE'
           ),
         (previewId) => {
-          if (options.watch.isCurrent(watch))
-            options.emitWatchEvent({
-              type: 'watch.workspace.html.changed',
-              nodeId: options.nodeId(),
-              nodeGeneration: watch.nodeGeneration,
-              workspaceId: watch.workspaceId,
-              watchId: watch.watchId,
-              workbenchConnectionId: watch.workbenchConnectionId,
-              previewId
-            });
+          // The slot follows the current lease, not the Watch that opened it.
+          if (options.watch.existing(workspaceId, key)?.preview !== slot) return;
+          options.emitWatchEvent({
+            type: 'watch.workspace.html.changed',
+            nodeId: options.nodeId(),
+            nodeGeneration,
+            workspaceId,
+            watchId: previewWatchId,
+            workbenchConnectionId,
+            previewId
+          });
         }
       );
     },

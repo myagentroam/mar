@@ -269,6 +269,103 @@ describe('Shared Workspace Watch', () => {
     service.stop();
   });
 
+  it('allows preview refresh during a group change but not after a connection change', async () => {
+    const target = { nodeId: 'node-1', workspaceId: 'workspace-1' };
+    let group: 'MAIN' | 'CHILD' = 'MAIN';
+    let connection = 'connection-1';
+    const service = createWorkspaceWatchService({
+      workspaceTarget: ref(target),
+      workspaces: ref([{ id: target.workspaceId, kind: 'DIRECTORY' as const }]),
+      heartbeatMs: 15000,
+      sessionGroup: () => group,
+      workbenchConnectionId: () => connection,
+      request: async <T>(path: string) =>
+        (path.endsWith('/html-preview') ? { url: '/site' } : { nodeGeneration: 'gen' }) as T,
+      onSnapshot: vi.fn()
+    });
+    const controller = new AbortController();
+    const open = () => service.openHtmlPreview('index.html', 'preview-1', controller.signal);
+    try {
+      await service.start(target.workspaceId);
+      group = 'CHILD';
+      const change = {
+        ...target,
+        type: 'watch.workspace.html.changed',
+        workbenchConnectionId: connection,
+        nodeGeneration: 'gen',
+        watchId: service.previewWatchId.value,
+        previewId: 'preview-1'
+      };
+      expect(service.handleEvent(change)).toBe(true);
+      await expect(open()).resolves.toEqual({ url: '/site' });
+      connection = 'connection-2';
+      expect(service.handleEvent(change)).toBe(false);
+      await expect(open()).rejects.toThrow('WORKSPACE_WATCH_NOT_FOUND');
+    } finally {
+      controller.abort();
+      service.stop();
+    }
+  });
+
+  it('keeps the preview identity only across accepted Workspace handoffs', async () => {
+    const target = { nodeId: 'node-1', workspaceId: 'workspace-1' };
+    const requests: Array<{
+      watchId: string;
+      workbenchConnectionId: string;
+      topics: { handoff?: { previewWatchId?: string } };
+    }> = [];
+    vi.useFakeTimers();
+    let accept = true;
+    const service = createWorkspaceWatchService({
+      workspaceTarget: ref(target),
+      workspaces: ref([{ id: target.workspaceId, kind: 'DIRECTORY' as const }]),
+      heartbeatMs: 15000,
+      request: (_path, init) => {
+        const data = JSON.parse(String(init?.body));
+        requests.push(data);
+        if (data.mode === 'renew') return Promise.resolve(undefined) as never;
+        return Promise.resolve({
+          accepted: true,
+          nodeGeneration: 'gen',
+          previewWatchId: accept ? data.topics?.handoff?.previewWatchId : undefined
+        }) as never;
+      },
+      onSnapshot: vi.fn()
+    });
+    try {
+      await service.start(target.workspaceId);
+      const first = requests[0]!;
+      for (const path of ['src', 'docs']) {
+        const switching = service.start(target.workspaceId, path);
+        expect(service.previewWatchId.value).toBe(first.watchId);
+        await switching;
+        expect(requests.at(-1)?.topics.handoff?.previewWatchId).toBe(first.watchId);
+        expect(service.previewWatchId.value).toBe(first.watchId);
+      }
+      await vi.advanceTimersByTimeAsync(4 * 15000);
+      expect(requests).toHaveLength(7);
+      expect(service.previewWatchId.value).toBe(first.watchId);
+      const changed = {
+        ...target,
+        type: 'watch.workspace.html.changed',
+        workbenchConnectionId: first.workbenchConnectionId,
+        nodeGeneration: 'gen',
+        watchId: first.watchId,
+        previewId: 'preview-1'
+      };
+      expect(service.handleEvent(changed)).toBe(true);
+      expect(service.handleEvent({ ...changed, nodeGeneration: 'old' })).toBe(false);
+      accept = false;
+      await service.start(target.workspaceId, 'other');
+      expect(service.previewWatchId.value).toBe(requests.at(-1)?.watchId);
+      expect(service.handleEvent(changed)).toBe(false);
+      await service.restart(target.workspaceId);
+      expect(requests.at(-1)?.topics.handoff).toBeUndefined();
+    } finally {
+      service.stop();
+    }
+  });
+
   it('acknowledges ready snapshots across consecutive navigation switches, not restarts', async () => {
     const target = { nodeId: 'node-1', workspaceId: 'workspace-1' };
     let anchor = 'one';
@@ -306,6 +403,7 @@ describe('Shared Workspace Watch', () => {
       anchor = 'two';
       await service.start(target.workspaceId);
       expect(requests[1]!.topics.handoff).toEqual({
+        previewWatchId: first.watchId,
         changes: { watchId: first.watchId, revision: 7 }
       });
       expect(service.topicStatus.changes).toBe('ready');
@@ -313,6 +411,7 @@ describe('Shared Workspace Watch', () => {
       anchor = 'three';
       await service.start(target.workspaceId);
       expect(requests[2]!.topics.handoff).toEqual({
+        previewWatchId: requests[1]!.watchId,
         changes: { watchId: first.watchId, revision: 7 }
       });
       expect(service.handleEvent({ ...event, watchId: requests[2]!.watchId, revision: 1 })).toBe(
@@ -532,6 +631,7 @@ describe('Shared Workspace Watch', () => {
       topics: { sessions: true, sessionGroup: 'CHILD' }
     });
     expect(childWatch.topics).toEqual({
+      handoff: { previewWatchId: mainWatch.watchId },
       sessions: true,
       sessionGroup: 'CHILD',
       files: { path: 'src', limit: 200 },
