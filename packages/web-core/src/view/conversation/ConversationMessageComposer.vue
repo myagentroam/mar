@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import ComposerReferencePicker from '../composer/ComposerReferencePicker.vue';
+import {
+  createComposerReferenceService,
+  type ComposerReferenceCandidate
+} from '../../service/composer-reference-service.js';
 import { useConversationFilePicker } from '../../service/conversation-file-picker.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -302,6 +307,30 @@ const inputReadonly = computed(
 const composerReadonly = computed(
   () => inputReadonly.value || actionsBlocked.value || submitting.value
 );
+const referencePicker = createComposerReferenceService(
+  input,
+  {
+    context: computed(attachmentTarget),
+    ready: () => !!snapshot.value && !composerReadonly.value,
+    search: (query, signal) => props.workspace.searchFiles(query, signal)
+  },
+  references
+);
+watch(composerReadonly, (locked) => {
+  if (locked) referencePicker.close();
+});
+function updateReference(cursor: number) {
+  if (composerReadonly.value) return;
+  referencePicker.update(cursor);
+  referencePicker.scheduleSearch();
+}
+function selectReference(candidate: ComposerReferenceCandidate) {
+  if (composerReadonly.value) return;
+  referencePicker.selectCandidate(
+    candidate,
+    (start, end, text) => composer.value?.replaceRange(start, end, text) ?? false
+  );
+}
 const working = clockWorking;
 const sendLabel = computed(() =>
   translate(submitting.value ? 'workbench.sending' : 'conversations.send')
@@ -715,8 +744,8 @@ onMounted(() => {
   );
   unregisterComposerActions = registerComposerShortcuts({
     owner: () => composer.value?.editorElement,
-    canSend: () => !props.mobileViewport,
-    canStop: () => canStopCurrent.value,
+    canSend: () => !props.mobileViewport && !referencePicker.open.value,
+    canStop: () => canStopCurrent.value && !referencePicker.open.value,
     send: (intent) => {
       void send(intent);
     },
@@ -886,6 +915,7 @@ function conversationErrorMessage(error: unknown): string {
 }
 
 onBeforeUnmount(() => {
+  referencePicker.close();
   unregisterModelShortcut?.();
   unregisterComposerActions?.();
   disposed = true;
@@ -900,14 +930,39 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
   if (!props.draft && !snapshot.value) return;
   return {
     input: input.value,
-    onInput: () => sentHistory?.reset(),
+    onInput: (cursor, source) => {
+      sentHistory?.reset();
+      if (source === 'paste') referencePicker.close();
+      else updateReference(cursor);
+    },
+    onCursor: updateReference,
+    onTextSelection: referencePicker.close,
     onKeydown: (event, replace) => {
+      if (event.defaultPrevented) return;
+      if (referencePicker.open.value) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          referencePicker.close();
+          return;
+        }
+        if (event.key === 'Enter' && !props.mobileViewport && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          const entry = referencePicker.candidates.value[referencePicker.activeIndex.value];
+          if (entry) selectReference(entry);
+          return;
+        }
+        if (referencePicker.navigate(event)) return;
+      }
       const direction = composerHistoryDirection(event);
       const chat = snapshot.value?.conversation;
       // Local recall follows editor writability, not remote Watch admission.
       if (!direction || !chat) return;
-      if (sentHistory?.recall({ nodeId: chat.nodeId, conversationId: chat.id }, direction, replace))
+      if (
+        sentHistory?.recall({ nodeId: chat.nodeId, conversationId: chat.id }, direction, replace)
+      ) {
         event.preventDefault();
+        referencePicker.close();
+      }
     },
     'onUpdate:input': (value) => (input.value = value),
     placeholder: messagePlaceholder.value,
@@ -925,6 +980,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     submitting: submitting.value,
     skillTokens: [],
     fileReferences: references.value,
+    secretContext: attachmentTarget(),
     secretClient:
       snapshot.value || props.entry
         ? props.workspace.secretClient(
@@ -961,6 +1017,22 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     :timeline="timelineBindings"
     :composer="composerBindings"
   >
+    <template #picker>
+      <ComposerReferencePicker
+        :open="referencePicker.open.value"
+        :candidates="referencePicker.candidates.value"
+        :active-index="referencePicker.activeIndex.value"
+        :loading="referencePicker.loading.value"
+        :query="referencePicker.match.value?.query ?? ''"
+        :file-ready="!!snapshot"
+        :unavailable-hint="translate('conversations.fileReferenceAfterCreation')"
+        :file-error="referencePicker.fileError.value"
+        :capacity-exceeded="referencePicker.capacityExceeded.value"
+        :file-more="referencePicker.fileMore.value"
+        @activate="referencePicker.activeIndex.value = $event"
+        @select="selectReference"
+      />
+    </template>
     <template #queue>
       <ComposerQueue
         v-if="queue?.items.length"

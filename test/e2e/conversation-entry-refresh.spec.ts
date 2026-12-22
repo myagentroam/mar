@@ -1957,7 +1957,7 @@ test('Hosted Composer opens models and recalls only accepted text with right Alt
     'true'
   );
   await page.keyboard.press('Escape');
-  for (const text of ['first', 'second', 'failed']) {
+  for (const text of ['first $TOKEN', 'second @report', 'failed']) {
     await f.input.fill(text);
     await f.send.click();
     await expect.poll(() => f.requests.at(-1)?.prompt).toBe(text);
@@ -1973,18 +1973,25 @@ test('Hosted Composer opens models and recalls only accepted text with right Alt
   }
   await page.keyboard.down('AltRight');
   for (const [key, text] of [
-    ['ArrowUp', 'second'],
-    ['ArrowUp', 'first'],
-    ['ArrowDown', 'second'],
-    ['ArrowDown', 'second']
+    ['ArrowUp', 'second @report'],
+    ['ArrowUp', 'first $TOKEN'],
+    ['ArrowDown', 'second @report'],
+    ['ArrowDown', 'second @report']
   ] as const) {
     await page.keyboard.press(key);
     await expect(f.input).toHaveValue(text);
+    await expect(f.composer.getByRole('listbox')).toHaveCount(0);
   }
   await page.keyboard.up('AltRight');
   await f.input.fill('edited');
   await f.input.press('Alt+ArrowUp');
-  await expect(f.input).toHaveValue('second');
+  await expect(f.input).toHaveValue('second @report');
+  await f.input.press('Alt+ArrowUp');
+  await expect(f.input).toHaveValue('first $TOKEN');
+  await f.input.press('End');
+  await expect(f.composer.getByRole('listbox')).toBeVisible();
+  await f.input.press('Alt+ArrowUp');
+  await expect(f.composer.getByRole('listbox')).toBeVisible();
   expect(f.requests).toHaveLength(3);
 });
 
@@ -4156,7 +4163,9 @@ for (const width of [1280, 390]) {
         });
       });
       await page.goto(`${fixture.url}conversation-entry.html?existing=1&theme=${theme}`);
-      const textarea = page.getByPlaceholder('Send a message...');
+      const textarea = page.getByPlaceholder(
+        'Type @ to mention files or folders, or $ to reference secrets and ask MAR Agent…'
+      );
       await expect(textarea).toBeEnabled();
       await textarea.fill('Keep this unsent draft');
       const selector = page.locator('.conversation-template-trigger');
@@ -5184,6 +5193,87 @@ test('Idle hosted timeline keeps rapid wheel travel and lets the reader reverse 
   await expect(page.locator('.conversation-timeline-scroll .conversation-latest')).toBeVisible();
   await page.mouse.wheel(0, -1800);
   await expect.poll(gap).toBeGreaterThan(5000);
+});
+
+test('Hosted Composer keeps draft mentions local and supports secrets before creation', async ({
+  page
+}) => {
+  const f = await openEntry(page);
+  const input = page.getByPlaceholder(
+    'Type @ to mention files or folders, or $ to reference secrets and ask MAR Agent…'
+  );
+  await input.fill('@notes');
+  await expect(
+    page.getByText('Send your first message before referencing chat files.')
+  ).toBeVisible();
+  await input.press('Escape');
+  await expect(input).toHaveValue('@notes');
+  await page.route('**/api/composer-secrets', (route) => {
+    expect(route.request().postDataJSON().target.draftId).toBeTruthy();
+    return route.fulfill({ json: [{ name: 'DRAFT_TOKEN' }] });
+  });
+  await input.fill('Use $DRAFT');
+  await page.getByRole('option', { name: 'DRAFT_TOKEN' }).click();
+  await expect(input).toHaveValue('Use ');
+  expect(f.creations).toHaveLength(0);
+});
+
+test('Hosted Composer searches related paths and sends file, directory and secret tags together', async ({
+  page
+}) => {
+  const f = await openHostedSend(page);
+  await page.route('**/api/nodes/node-1/conversations/conversation-1/files?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('view')).toBe('search');
+    expect(params.get('query')).toBe('notes');
+    return route.fulfill({
+      json: {
+        files: [],
+        matches: {
+          entries: [
+            { kind: 'DIRECTORY', path: 'notes', name: 'notes' },
+            { kind: 'FILE', path: 'notes/report.txt', name: 'report.txt' }
+          ],
+          truncated: false
+        }
+      }
+    });
+  });
+  await page.route('**/api/composer-secrets', (route) =>
+    route.fulfill({ json: [{ name: 'CHAT_TOKEN' }] })
+  );
+  await f.input.fill('Read @notes');
+  const list = page.getByRole('listbox', { name: 'Reference a file or folder' });
+  await expect(list.getByRole('option')).toHaveCount(2);
+  await f.input.selectText();
+  await expect(list).toBeHidden();
+  await f.input.fill('Read @notes');
+  await expect(list.getByRole('option')).toHaveCount(2);
+  await f.input.press('ArrowDown');
+  await f.input.press('Enter');
+  await expect(f.input).toHaveValue('Read ');
+  await f.input.fill('Read @notes');
+  await list.getByRole('option').first().click();
+  await f.input.fill('Read $CHAT');
+  const secret = page.getByRole('option', { name: 'CHAT_TOKEN' });
+  await expect(secret).toBeVisible();
+  await f.input.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
+  await expect(secret).toBeVisible();
+  await expect(f.input).toHaveValue('Read $CHAT');
+  await secret.click();
+  await expect(f.composer.locator('.composer-reference-label')).toHaveText([
+    'report.txt',
+    'notes',
+    'CHAT_TOKEN'
+  ]);
+  await f.send.click();
+  await expect.poll(() => f.requests.length).toBe(1);
+  const { prompt } = f.requests[0]!;
+  expect(prompt).toContain('type="file" path="files/notes/report.txt"');
+  expect(prompt).toContain('type="directory" path="files/notes"');
+  expect(prompt).toContain('type="secret" name="CHAT_TOKEN"');
+  f.reply();
+  await expect(f.input).toHaveValue('');
 });
 
 test('Hosted Composer references environment and temporary secrets by name', async ({ page }) => {

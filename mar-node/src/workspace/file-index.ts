@@ -16,6 +16,13 @@ const FILE_INDEX_ENTRY_LIMIT = 100_000;
 const FILE_INDEX_METADATA_CONCURRENCY = 32;
 const FILE_INDEX_BYTE_LIMIT = 64 * 1024 * 1024;
 
+// The source owns filesystem policy. The index owns snapshot lifetime, budgets and ranking.
+export type FileIndexScan = (
+  root: string,
+  append: (entry: WorkspaceFileEntry) => boolean,
+  current: () => boolean
+) => Promise<void>;
+
 /**
  * The single shared per-workspace, process-local candidate snapshot.
  *
@@ -51,6 +58,7 @@ export class WorkspaceFileIndex {
   constructor(
     private readonly workspaceRoot: string,
     private readonly limits: {
+      readonly scan?: FileIndexScan;
       readonly entryLimit?: number;
       readonly idleTtlMs?: number;
       readonly freshnessTtlMs?: number;
@@ -296,84 +304,37 @@ export class WorkspaceFileIndex {
 
   private async rebuild(): Promise<void> {
     const generation = this.lifecycleGeneration;
-    const root = await resolveRegisteredWorkspaceRoot(this.workspaceRoot);
-    if (generation !== this.lifecycleGeneration) return;
-    const excludes = await workspaceSearchExcludes(root);
-    if (generation !== this.lifecycleGeneration) return;
     const indexed: WorkspaceFileEntry[] = [];
     const searchable: SearchableEntry[] = [];
     const entryLimit = this.limits.entryLimit ?? FILE_INDEX_ENTRY_LIMIT;
     const byteLimit = this.limits.byteLimit ?? FILE_INDEX_BYTE_LIMIT;
     let bytes = 0;
     let truncated = false;
-    const directories = ['.'];
-    let directoryCursor = 0;
-    while (
-      generation === this.lifecycleGeneration &&
-      directoryCursor < directories.length &&
-      !truncated
-    ) {
-      const relativeDirectory = directories[directoryCursor] as string;
-      directoryCursor += 1;
-      // Config reads validate their own paths. Overlap the common missing-file
-      // lookup with directory validation without queuing other directories.
-      const [directory, excluded] = await Promise.all([
-        resolveWorkspaceEntryFromCanonicalRoot(root, relativeDirectory, true).catch(
-          () => undefined
-        ),
-        excludes.forDirectory(relativeDirectory)
-      ]);
-      if (generation !== this.lifecycleGeneration) return;
-      if (directory === undefined) continue;
-      const stream = await opendir(directory).catch(() => undefined);
-      if (stream === undefined) continue;
-      let pending: Promise<WorkspaceFileEntry | undefined>[] = [];
-      const appendPending = async (): Promise<void> => {
-        const resolvedEntries = await Promise.all(pending);
-        pending = [];
-        if (generation !== this.lifecycleGeneration) return;
-        for (const entry of resolvedEntries) {
-          if (entry === undefined) continue;
-          if (entry.path === '.git' || entry.path.startsWith('.git/')) continue;
-          const entryBytes = 160 + 2 * (entry.path.length + entry.name.length);
-          const projected = searchableEntry(entry);
-          // Retained projection cost on the same 2-byte-per-UTF-16-unit model
-          // as the entry: the single lowercased path plus the wrapper and its
-          // reference to the separately counted entry. Name text is read from
-          // `source` by offset rather than stored again.
-          const searchBytes = 48 + 2 * projected.source.length;
-          if (bytes + entryBytes + searchBytes > byteLimit) {
-            truncated = true;
-            break;
-          }
-          bytes += entryBytes + searchBytes;
-          if (entry.kind === 'DIRECTORY') directories.push(entry.path);
-          indexed.push(entry);
-          searchable.push(projected);
-          if (indexed.length >= entryLimit) {
-            truncated = true;
-            break;
-          }
+    const current = () => generation === this.lifecycleGeneration;
+    await (this.limits.scan ?? scanWorkspace)(
+      this.workspaceRoot,
+      (entry) => {
+        const entryBytes = 160 + 2 * (entry.path.length + entry.name.length);
+        const projected = searchableEntry(entry);
+        // Retained projection cost on the same 2-byte-per-UTF-16-unit model
+        // as the entry: the single lowercased path plus the wrapper and its
+        // reference to the separately counted entry. Name text is read from
+        // `source` by offset rather than stored again.
+        const searchBytes = 48 + 2 * projected.source.length;
+        if (bytes + entryBytes + searchBytes > byteLimit) {
+          truncated = true;
+          return false;
         }
-      };
-      for await (const child of stream) {
-        if (generation !== this.lifecycleGeneration) return;
-        const candidatePath =
-          relativeDirectory === '.'
-            ? child.name
-            : posix.join(relativeDirectory.replaceAll('\\', '/'), child.name);
-        // Prune before metadata reads and before charging the shared index budget.
-        if (!child.isSymbolicLink() && excluded(candidatePath, child.isDirectory())) continue;
-        pending.push(
-          inspectWorkspaceIndexEntry(root, candidatePath, child.name, excludes.excludesPath)
-        );
-        if (pending.length >= FILE_INDEX_METADATA_CONCURRENCY) await appendPending();
-        if (truncated) break;
-      }
-      if (!truncated && pending.length > 0) await appendPending();
-    }
-    if (generation !== this.lifecycleGeneration) return;
-    this.root = root;
+        bytes += entryBytes + searchBytes;
+        indexed.push(entry);
+        searchable.push(projected);
+        truncated = indexed.length >= entryLimit;
+        return !truncated;
+      },
+      current
+    );
+    if (!current()) return;
+    this.root = this.workspaceRoot;
     this.fileEntries = indexed.filter((entry) => entry.kind === 'FILE');
     this.searchEntries = searchable;
     this.searchFileEntries = searchable.filter((candidate) => candidate.entry.kind === 'FILE');
@@ -393,6 +354,60 @@ export class WorkspaceFileIndex {
     this.startLoading(true);
   }
 }
+
+const scanWorkspace: FileIndexScan = async (workspaceRoot, append, current) => {
+  const root = await resolveRegisteredWorkspaceRoot(workspaceRoot);
+  if (!current()) return;
+  const excludes = await workspaceSearchExcludes(root);
+  let truncated = false;
+  const directories = ['.'];
+  let directoryCursor = 0;
+  while (current() && directoryCursor < directories.length && !truncated) {
+    const relativeDirectory = directories[directoryCursor] as string;
+    directoryCursor += 1;
+    // Config reads validate their own paths. Overlap the common missing-file
+    // lookup with directory validation without queuing other directories.
+    const [directory, excluded] = await Promise.all([
+      resolveWorkspaceEntryFromCanonicalRoot(root, relativeDirectory, true).catch(() => undefined),
+      excludes.forDirectory(relativeDirectory)
+    ]);
+    if (!current()) return;
+    if (directory === undefined) continue;
+    const stream = await opendir(directory).catch(() => undefined);
+    if (stream === undefined) continue;
+    let pending: Promise<WorkspaceFileEntry | undefined>[] = [];
+    const appendPending = async (): Promise<void> => {
+      const resolvedEntries = await Promise.all(pending);
+      pending = [];
+      if (!current()) return;
+      for (const entry of resolvedEntries) {
+        if (entry === undefined) continue;
+        if (entry.path === '.git' || entry.path.startsWith('.git/')) continue;
+        if (!append(entry)) {
+          truncated = true;
+          break;
+        }
+        if (entry.kind === 'DIRECTORY') directories.push(entry.path);
+      }
+    };
+    for await (const child of stream) {
+      if (!current()) return;
+      const candidatePath =
+        relativeDirectory === '.'
+          ? child.name
+          : posix.join(relativeDirectory.replaceAll('\\', '/'), child.name);
+      // Prune before metadata reads and before charging the shared index budget.
+      if (!child.isSymbolicLink() && excluded(candidatePath, child.isDirectory())) continue;
+      pending.push(
+        inspectWorkspaceIndexEntry(root, candidatePath, child.name, excludes.excludesPath)
+      );
+      if (pending.length >= FILE_INDEX_METADATA_CONCURRENCY) await appendPending();
+      if (truncated) break;
+    }
+    if (!truncated && pending.length > 0) await appendPending();
+  }
+  if (!current()) return;
+};
 
 interface FileTerm {
   readonly text: string;

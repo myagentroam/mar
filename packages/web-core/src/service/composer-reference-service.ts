@@ -11,6 +11,17 @@ export type ComposerReferenceCandidate =
   | { readonly type: 'session'; readonly key: string; readonly session: Session };
 export type ComposerRangeEdit = (start: number, end: number, text: string) => boolean;
 
+interface FileMatches {
+  readonly entries: readonly FileReferenceEntry[];
+  readonly nextCursor?: string | null;
+  readonly truncated?: boolean;
+}
+interface FileReferenceSource {
+  readonly context: Readonly<Ref<string | undefined>>;
+  readonly search: (query: string, signal: AbortSignal) => Promise<FileMatches>;
+  readonly ready: () => boolean;
+  readonly debounceMs?: number;
+}
 interface FileReferenceSearchOptions {
   readonly nodeId: Readonly<Ref<string | undefined>>;
   readonly workspaceId: Readonly<Ref<string | undefined>>;
@@ -23,11 +34,44 @@ interface FileReferenceSearchOptions {
   };
 }
 
+function fileSource(source: FileReferenceSearchOptions | FileReferenceSource): FileReferenceSource {
+  if ('search' in source) return source;
+  const context = computed(() => {
+    const nodeId = source.nodeId.value,
+      workspaceId = source.workspaceId.value;
+    return nodeId !== undefined && workspaceId !== undefined
+      ? JSON.stringify([nodeId, workspaceId])
+      : undefined;
+  });
+  return {
+    context,
+    ready: source.ready,
+    async search(query, signal) {
+      const nodeId = source.nodeId.value,
+        workspaceId = source.workspaceId.value;
+      if (nodeId === undefined || workspaceId === undefined) return { entries: [] };
+      const parameters = new URLSearchParams({
+        nodeId,
+        q: query,
+        includeDirectories: 'true',
+        limit: '10'
+      });
+      const result = await source.request<{ files: FileMatches }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/files/search?${parameters.toString()}`,
+        { signal }
+      );
+      return result.files;
+    }
+  };
+}
+
 export function createComposerReferenceService(
   input: Ref<string>,
-  searchOptions?: FileReferenceSearchOptions,
+  source?: FileReferenceSearchOptions | FileReferenceSource,
   selected: Ref<readonly ComposerReference[]> = ref([])
 ) {
+  const searchOptions = source && 'workspaceId' in source ? source : undefined;
+  const files = source && fileSource(source);
   const open = ref(false);
   const capacityExceeded = ref(false);
   const cursor = ref(input.value.length);
@@ -123,17 +167,15 @@ export function createComposerReferenceService(
 
   function scheduleSearch(): void {
     const currentMatch = match.value;
-    const nodeId = searchOptions?.nodeId.value;
-    const workspaceId = searchOptions?.workspaceId.value;
+
     const searchFiles =
-      searchOptions?.ready() === true && !currentMatch?.sessionOnly && !!currentMatch?.query;
+      files?.ready() === true && !currentMatch?.sessionOnly && !!currentMatch?.query;
     const searchSessions = searchOptions?.sessions?.ready() === true;
     if (
-      searchOptions === undefined ||
+      files === undefined ||
       !open.value ||
       currentMatch === undefined ||
-      nodeId === undefined ||
-      workspaceId === undefined ||
+      files.context.value === undefined ||
       (!searchFiles && !searchSessions)
     ) {
       cancelSearch();
@@ -141,8 +183,7 @@ export function createComposerReferenceService(
       return;
     }
     const nextSearchKey = JSON.stringify([
-      nodeId,
-      workspaceId,
+      files.context.value,
       currentMatch.query,
       currentMatch.sessionOnly,
       searchFiles,
@@ -159,9 +200,10 @@ export function createComposerReferenceService(
     sessionLoading.value = searchSessions;
     searchTimer = setTimeout(() => {
       searchTimer = undefined;
-      if (searchFiles)
-        void search(nodeId, workspaceId, currentMatch.query, generation, controller.signal);
-      if (searchSessions)
+      if (searchFiles) void search(files.search, currentMatch.query, generation, controller.signal);
+      const nodeId = searchOptions?.nodeId.value,
+        workspaceId = searchOptions?.workspaceId.value;
+      if (searchSessions && nodeId !== undefined && workspaceId !== undefined)
         void searchSessionSource(
           nodeId,
           workspaceId,
@@ -169,51 +211,29 @@ export function createComposerReferenceService(
           generation,
           controller.signal
         );
-    }, searchOptions.debounceMs ?? 120);
+    }, source?.debounceMs ?? 120);
   }
 
   async function search(
-    nodeId: string,
-    workspaceId: string,
+    lookup: FileReferenceSource['search'],
     query: string,
     generation: number,
     signal: AbortSignal
   ): Promise<void> {
-    if (searchOptions === undefined) return;
     try {
-      const parameters = new URLSearchParams({
-        nodeId,
-        q: query,
-        includeDirectories: 'true',
-        limit: '10'
-      });
-      const result = await searchOptions.request<{
-        files: { entries: FileReferenceEntry[]; nextCursor?: string | null; truncated?: boolean };
-      }>(
-        `/api/workspaces/${encodeURIComponent(workspaceId)}/files/search?${parameters.toString()}`,
-        { signal }
-      );
-      if (
-        generation !== searchGeneration ||
-        searchOptions.nodeId.value !== nodeId ||
-        searchOptions.workspaceId.value !== workspaceId ||
-        match.value?.query !== query
-      )
-        return;
+      const result = await lookup(query, signal);
+      if (generation !== searchGeneration || match.value?.query !== query) return;
       retainSelection(() => {
-        entries.value = result.files.entries.slice(0, 10);
+        entries.value = result.entries.slice(0, 10);
       });
       fileMore.value =
-        result.files.truncated === true ||
-        !!result.files.nextCursor ||
-        result.files.entries.length > 10;
+        result.truncated === true || !!result.nextCursor || result.entries.length > 10;
     } catch {
       if (generation === searchGeneration) fileError.value = true;
     } finally {
       if (generation === searchGeneration) loading.value = false;
     }
   }
-
   function retainSelection(update: () => void): void {
     const key = selectionMoved ? candidates.value[selectedIndex.value]?.key : undefined;
     update();
@@ -295,15 +315,9 @@ export function createComposerReferenceService(
     return true;
   }
 
-  watch(
-    () => [
-      searchOptions?.nodeId.value,
-      searchOptions?.workspaceId.value,
-      searchOptions?.sessions?.currentSessionId.value
-    ],
-    close,
-    { flush: 'sync' }
-  );
+  watch(() => [files?.context.value, searchOptions?.sessions?.currentSessionId.value], close, {
+    flush: 'sync'
+  });
 
   return {
     open,
@@ -330,6 +344,23 @@ export function createComposerReferenceService(
     update,
     close,
     selectCandidate,
+    navigate(event: KeyboardEvent) {
+      if (
+        !open.value ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        !['ArrowDown', 'ArrowUp'].includes(event.key)
+      )
+        return false;
+      const count = candidates.value.length;
+      if (!count) return false;
+      event.preventDefault();
+      activeIndex.value =
+        (activeIndex.value + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+      return true;
+    },
     sessionAvailable: () => searchOptions?.sessions?.ready() === true,
     scheduleSearch,
     cancelSearch

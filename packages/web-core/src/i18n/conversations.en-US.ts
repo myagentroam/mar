@@ -158,7 +158,9 @@ export const conversationsEnUS = {
     watchExpired: 'The realtime conversation subscription expired. Reopen the conversation.',
     watchFailed: 'Unable to establish realtime conversation updates.',
     projectChatPlaceholder: 'Start a new chat in “{name}”',
-    messagePlaceholder: 'Send a message...',
+    messagePlaceholder:
+      "Type {'@'} to mention files or folders, or $ to reference secrets and ask MAR Agent…",
+    fileReferenceAfterCreation: 'Send your first message before referencing chat files.',
     sending: 'Sending',
     running: 'MAR Agent is running',
     addAttachment: 'Add temporary attachment',

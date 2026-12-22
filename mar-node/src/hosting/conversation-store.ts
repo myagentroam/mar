@@ -1,3 +1,4 @@
+import { createConversationFileIndexes } from './conversation-file-index.js';
 import { ConversationFileView } from './conversation-file-page.js';
 import { upgradeConversationFiles } from './conversation-layout-upgrade.js';
 import { withPinnedDirectory } from './conversation-file-identity.js';
@@ -108,6 +109,7 @@ export class ConversationStore {
   private readonly temporaryNodeDirectory: string;
   private readonly bindingAcks = new EventTarget();
   // Last published revisions protect deletes and resolve opaque IDs; directories own the files.
+  private readonly fileIndexes = createConversationFileIndexes();
   private readonly fileViews = new Map<string, ConversationFileView>();
   private readonly pendingFilePages = new Map<
     string,
@@ -492,6 +494,7 @@ export class ConversationStore {
         await rename(garbage, source).catch(() => undefined);
         throw error;
       }
+      this.fileViews.get(conversation.id)?.invalidate();
       this.fileViews.delete(conversation.id);
       await rm(garbage, { recursive: true, force: true }).catch(() => undefined);
       await this.removeTemporaryDirectory(conversation);
@@ -890,19 +893,15 @@ export class ConversationStore {
   private fileView(manifest: ConversationManifest, paths: ConversationPaths) {
     let view = this.fileViews.get(manifest.id);
     if (!view) {
-      view = new ConversationFileView(this.options.nodeId, manifest.id, paths.filesDirectory);
+      view = new ConversationFileView(
+        this.options.nodeId,
+        manifest.id,
+        paths.filesDirectory,
+        this.fileIndexes
+      );
       this.fileViews.set(manifest.id, view);
     }
     return view;
-  }
-
-  private async scanConversationFiles(
-    manifest: ConversationManifest,
-    paths: ConversationPaths,
-    input: ConversationFilesInput
-  ) {
-    await this.assertConversationLayout(paths);
-    return this.fileView(manifest, paths).page(input);
   }
 
   async filePage(userId: number, input: ConversationFilesInput): Promise<ConversationFiles> {
@@ -912,16 +911,22 @@ export class ConversationStore {
       conversationId,
       input.path,
       input.view,
+      input.query,
       input.cursor,
       input.refresh
     ]);
     const pending = this.pendingFilePages.get(conversationId);
     if (pending?.key === key) return pending.request;
-    const request = this.withConversationMutation(conversationId, () => {
+    const request = this.withConversationMutation(conversationId, async () => {
       const manifest = this.requireConversation(userId, conversationId);
       const paths = this.activePaths(manifest.userStorageKey, manifest.conversationStorageKey);
-      return this.scanConversationFiles(manifest, paths, input);
-    });
+      await this.assertConversationLayout(paths);
+      const view = this.fileView(manifest, paths);
+      // Search only produces names. Start under the admitted view, then release the
+      // mutation queue while the pool builds. Invalidation retires in-flight scans.
+      if (input.view === 'search') return { page: view.search(input.query!) };
+      return { page: await view.page(input) };
+    }).then(({ page }) => page);
     this.pendingFilePages.set(conversationId, { key, request });
     try {
       return await request;
@@ -1266,6 +1271,7 @@ export class ConversationStore {
         throw new Error('CONVERSATION_STORAGE_INVALID');
     }
     this.replaceConversationIndex(rebuilt);
+    this.fileIndexes.dispose();
     this.fileViews.clear();
     return rebuilt;
   }

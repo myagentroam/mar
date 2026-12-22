@@ -49,6 +49,46 @@ afterEach(async () => {
 });
 
 describe('Node hosted conversation files', () => {
+  it('indexes only safe files in this conversation and retires search snapshots independently of directory pages', async () => {
+    const fixture = await fileFixture();
+    const conversationId = await createConversation(fixture);
+    try {
+      const root = fixture.store.pathsForConversation(7, conversationId).filesDirectory;
+      await mkdir(join(root, 'notes'));
+      await writeFile(join(root, 'notes', 'report.txt'), 'ok');
+      await writeFile(join(root, 'AGENTS.md'), 'private');
+      await symlink(root, join(root, 'notes-link'));
+      await writeFile(join(root, 'original'), 'ok');
+      await link(join(root, 'original'), join(root, 'notes-hard'));
+      const search = (query: string, user = 7) =>
+        fixture.store.filePage(user, { conversationId, view: 'search', query });
+      await expect(search('notes', 8)).rejects.toThrow();
+      expect(await search('notes')).toEqual({
+        files: [],
+        matches: {
+          entries: [
+            { path: 'notes', name: 'notes', kind: 'DIRECTORY' },
+            { path: 'notes/report.txt', name: 'report.txt', kind: 'FILE' }
+          ],
+          truncated: false
+        }
+      });
+      expect((await search('AGENTS')).matches?.entries).toEqual([]);
+      await writeFile(join(root, 'later.txt'), 'ok');
+      expect((await search('later')).matches?.entries).toEqual([]);
+      await fixture.store.invalidateFilePages(7, conversationId);
+      expect((await search('later')).matches?.entries).toHaveLength(1);
+      for (let i = 0; i < 12; i++) await writeFile(join(root, 'sample' + i), '');
+      await fixture.store.invalidateFilePages(7, conversationId);
+      const result = await search('sample');
+      expect(result.matches?.entries).toHaveLength(10);
+      expect(result.matches?.truncated).toBe(true);
+    } finally {
+      await fixture.service.dispose();
+      fixture.database.close();
+    }
+  });
+
   it('serves granted HTML, observes shell writes and atomic replacement, then releases the preview', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
@@ -1892,36 +1932,37 @@ describe('Node hosted conversation files', () => {
     const paths = fixture.store.pathsForConversation(7, conversationId);
     await writeFile(join(paths.filesDirectory, 'too-large.txt'), '12345');
 
-    const scan = vi.spyOn(
-      fixture.store as unknown as { scanConversationFiles(): Promise<unknown> },
-      'scanConversationFiles'
-    );
-    await fixture.store.rebuildConversationIndex();
-    expect(scan).not.toHaveBeenCalled();
-    const [first, second] = await Promise.all([
-      rootFiles(fixture.store, conversationId),
-      rootFiles(fixture.store, conversationId)
-    ]);
-    expect(first).toMatchObject([{ relativePath: 'too-large.txt', size: 5 }]);
-    expect(second).toEqual(first);
-    expect(scan).toHaveBeenCalledOnce();
-    const operations = fixture.service.operations();
-    const context = { conversationId, __requestUserId: 7 };
-    const file = { name: 'more.txt', size: 1, mimeType: 'text/plain' };
-    await expect(
-      operations['conversation.runtime.files.upload.preflight']!({ ...context, files: [file] })
-    ).resolves.toMatchObject({ files: [{ status: 'READY' }] });
-    const { upload } = (await operations['conversation.runtime.files.upload.create']!({
-      ...context,
-      ...file,
-      clientRequestId: 'over-storage'
-    })) as { upload: { uploadId: string } };
-    const control = { ...context, uploadId: upload.uploadId };
-    await sendConversationUploadBody(fixture.service, control, Buffer.from('x'));
-    await operations['conversation.runtime.files.upload.complete']!(control);
-    expect(await readFile(join(paths.filesDirectory, file.name), 'utf8')).toBe('x');
-    expect(fixture.store.requireConversation(7, conversationId).quota.usedBytes).toBe(0);
-    expect(scan).toHaveBeenCalledTimes(1);
+    const scan = vi.spyOn(ConversationFileView.prototype, 'page');
+    try {
+      await fixture.store.rebuildConversationIndex();
+      expect(scan).not.toHaveBeenCalled();
+      const [first, second] = await Promise.all([
+        rootFiles(fixture.store, conversationId),
+        rootFiles(fixture.store, conversationId)
+      ]);
+      expect(first).toMatchObject([{ relativePath: 'too-large.txt', size: 5 }]);
+      expect(second).toEqual(first);
+      expect(scan).toHaveBeenCalledOnce();
+      const operations = fixture.service.operations();
+      const context = { conversationId, __requestUserId: 7 };
+      const file = { name: 'more.txt', size: 1, mimeType: 'text/plain' };
+      await expect(
+        operations['conversation.runtime.files.upload.preflight']!({ ...context, files: [file] })
+      ).resolves.toMatchObject({ files: [{ status: 'READY' }] });
+      const { upload } = (await operations['conversation.runtime.files.upload.create']!({
+        ...context,
+        ...file,
+        clientRequestId: 'over-storage'
+      })) as { upload: { uploadId: string } };
+      const control = { ...context, uploadId: upload.uploadId };
+      await sendConversationUploadBody(fixture.service, control, Buffer.from('x'));
+      await operations['conversation.runtime.files.upload.complete']!(control);
+      expect(await readFile(join(paths.filesDirectory, file.name), 'utf8')).toBe('x');
+      expect(fixture.store.requireConversation(7, conversationId).quota.usedBytes).toBe(0);
+      expect(scan).toHaveBeenCalledTimes(1);
+    } finally {
+      scan.mockRestore();
+    }
   });
 
   it('projects generated files and rebuilds active conversations without stale Run or upload state', async () => {

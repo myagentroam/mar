@@ -2270,6 +2270,14 @@ async function expectTemplateMemberUploads(
       upload: { receivedBytes: number; file: ConversationFileProjection };
     };
     expect(upload.receivedBytes).toBe(file.size);
+    const matches = await member.context.get(`${base}/files?view=search&query=relay-body`);
+    expect(await matches.json()).toMatchObject({
+      files: [],
+      matches: { entries: [{ path: upload.file.relativePath, kind: 'FILE' }] }
+    });
+    expect(
+      (await member.context.get(`${base}/files?view=search&query=relay-body&path=sub`)).status()
+    ).toBe(400);
     const legacy = await member.context.get(
       `${base}/files/${upload.file.id}?offset=0&limit=${file.size}`
     );

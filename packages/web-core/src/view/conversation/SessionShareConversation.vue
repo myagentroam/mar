@@ -280,6 +280,7 @@ onBeforeUnmount(() => {
         :file-references="references"
         @input="interaction.onComposerInput"
         @cursor="interaction.onComposerCursor"
+        @text-selection="interaction.onTextSelection"
         @submit="chat.send()"
         @keydown="keydown"
         @paste="paste"

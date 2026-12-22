@@ -3983,11 +3983,15 @@ export const conversationFilesInputSchema = z
     conversationId: protocolIdSchema,
     path: z.union([z.literal(''), conversationRelativePathSchema]).optional(),
     cursor: z.string().min(1).max(160).optional(),
-    view: z.enum(['directory', 'branch']).optional(),
+    view: z.enum(['directory', 'branch', 'search']).optional(),
+    query: z.string().trim().min(1).max(256).optional(),
     refresh: z.boolean().optional()
   })
   .refine(
     (q) =>
+      (q.view === 'search'
+        ? q.query !== undefined && !q.cursor && !q.refresh && q.path === undefined
+        : q.query === undefined) &&
       (!q.refresh || (!q.cursor && !q.path && (!q.view || q.view === 'directory'))) &&
       (q.view !== 'branch' || !!q.path)
   );
@@ -3995,6 +3999,20 @@ export type ConversationFilesInput = z.infer<typeof conversationFilesInputSchema
 export const conversationFilesSchema = z
   .object({
     files: z.array(conversationFileProjectionSchema).max(conversationFilePageSize),
+    matches: z
+      .object({
+        entries: z
+          .array(
+            z.object({
+              path: conversationRelativePathSchema.refine((path) => path.length <= 4090),
+              name: z.string().min(1).max(512),
+              kind: z.enum(['FILE', 'DIRECTORY'])
+            })
+          )
+          .max(10),
+        truncated: z.boolean()
+      })
+      .optional(),
     directories: z.array(conversationRelativePathSchema).max(conversationFilePageSize).optional(),
     directoryRevision: protocolIdSchema.optional(),
     nextCursor: z.string().min(1).max(160).optional()

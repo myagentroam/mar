@@ -54,7 +54,8 @@ export function createConversationFileService(options: {
   ) {
     const query = new URLSearchParams();
     if (page) {
-      query.set('path', page.path ?? '');
+      if (page.view === 'search') query.set('query', page.query!);
+      else query.set('path', page.path ?? '');
       if (page.cursor) query.set('cursor', page.cursor);
       if (page.view) query.set('view', page.view);
       if (page.refresh) query.set('refresh', '1');
@@ -250,6 +251,19 @@ export function createConversationFileService(options: {
 
   return {
     listFiles,
+    async searchFiles(query: string, signal: AbortSignal) {
+      const { matches } = await listFiles(
+        options.requireContext(),
+        { view: 'search', query },
+        signal
+      );
+      if (!matches) throw responseInvalid();
+      // Composer paths are relative to the Agent's logical /workspace, never a host path.
+      return {
+        entries: matches.entries.map((entry) => ({ ...entry, path: 'files/' + entry.path })),
+        truncated: matches.truncated
+      };
+    },
     deleteDirectory,
     deleteFile,
     readFile,

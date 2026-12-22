@@ -56,7 +56,10 @@ interface WorkbenchComposerInteractionOptions {
 export function createWorkbenchComposerInteractionController(
   options: WorkbenchComposerInteractionOptions
 ) {
-  const handledHistoryKeys = new Set<string>();
+  function dismissPickers(): void {
+    options.fileReferences.close();
+    options.runnerInteractions.dismissPicker();
+  }
 
   function registerShortcuts(owner: () => HTMLTextAreaElement | undefined): () => void {
     // Pane shortcuts run independently of the textarea handler, even when the picker is hidden.
@@ -110,10 +113,7 @@ export function createWorkbenchComposerInteractionController(
         keys: composerStopKeys,
         when: pickerVisible,
         execute: () => {
-          if (options.fileReferences.open.value) {
-            options.fileReferences.cancelSearch();
-            options.fileReferences.close();
-          } else options.runnerInteractions.dismissPicker();
+          dismissPickers();
           return 'HANDLED';
         }
       })
@@ -138,9 +138,7 @@ export function createWorkbenchComposerInteractionController(
   ): void {
     options.sentHistory?.reset();
     if (source === 'paste') {
-      options.commandPickerOpen.value = false;
-      options.fileReferences.cancelSearch();
-      options.fileReferences.close();
+      dismissPickers();
       return;
     }
     const slashQuery = slashCommandAtCursor(options.input.value, cursor);
@@ -159,22 +157,13 @@ export function createWorkbenchComposerInteractionController(
       void options.loadRunnerProfiles(options.workspaceTarget.value?.nodeId);
   }
 
-  function onComposerCursor(cursor: number, key?: string): void {
-    if (key !== undefined && handledHistoryKeys.delete(key)) return;
-    updatePickers(cursor);
-  }
-
   function onComposerKeydown(event: KeyboardEvent, replaceBody?: (body: string) => boolean): void {
     if (event.isComposing) return;
-    if (!event.repeat) handledHistoryKeys.delete(event.key);
     const direction = composerHistoryDirection(event);
     if (direction && replaceBody && options.sentHistory?.recall(direction, replaceBody)) {
-      handledHistoryKeys.add(event.key);
       event.preventDefault();
-      options.fileReferences.cancelSearch();
-      options.fileReferences.close();
       options.runnerInteractions.deselectCommand();
-      options.runnerInteractions.dismissPicker();
+      dismissPickers();
       return;
     }
     // Candidate navigation owns plain arrows only; let the field extend its native selection.
@@ -183,21 +172,7 @@ export function createWorkbenchComposerInteractionController(
       (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)
     )
       return;
-    if (options.fileReferences.open.value) {
-      if (
-        (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
-        options.fileReferences.candidates.value.length > 0
-      ) {
-        event.preventDefault();
-        const delta = event.key === 'ArrowDown' ? 1 : -1;
-        options.fileReferences.activeIndex.value =
-          (options.fileReferences.activeIndex.value +
-            delta +
-            options.fileReferences.candidates.value.length) %
-          options.fileReferences.candidates.value.length;
-        return;
-      }
-    }
+    if (options.fileReferences.navigate(event)) return;
     options.runnerInteractions.onKeydown(event);
   }
 
@@ -226,7 +201,8 @@ export function createWorkbenchComposerInteractionController(
 
   return {
     registerShortcuts,
-    onComposerCursor,
+    onComposerCursor: updatePickers,
+    onTextSelection: dismissPickers,
     onComposerInput,
     onComposerKeydown,
     onComposerScroll,

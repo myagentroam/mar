@@ -29,7 +29,8 @@ afterEach(async () => {
 });
 
 function fileIndexes(service: WorkspaceFileService): Map<string, unknown> {
-  return (service as unknown as { fileIndexes: Map<string, unknown> }).fileIndexes;
+  return (service as unknown as { fileIndexes: { fileIndexes: Map<string, unknown> } }).fileIndexes
+    .fileIndexes;
 }
 
 async function fixture(blockBuild = false) {
@@ -57,7 +58,7 @@ async function fixture(blockBuild = false) {
         };
       };
     };
-    snapshots: { signatures: Map<string, string> };
+    snapshots: { resourceSnapshots: WeakMap<object, { sessions?: { signature: string } }> };
   };
   // Retain the Connector's actual services; isolate only the index root and Ctags process.
   const declarations = navigation.options.declarations;
@@ -111,9 +112,15 @@ async function fixture(blockBuild = false) {
     mode: 'initial',
     topics: { sessions: true }
   };
+  // Snapshots now follow the lease rather than a process-wide signature map.
+  const sessionSignatures = () =>
+    internals.workspaceWatchService.activeWatches(workspace.id).flatMap((lease) => {
+      const session = snapshots.resourceSnapshots.get(lease)?.sessions;
+      return session ? [session.signature] : [];
+    });
   async function watchWorkspace() {
     await operation('workspace.watch', watch);
-    await vi.waitFor(() => expect(snapshots.signatures.size).toBe(1));
+    await vi.waitFor(() => expect(sessionSignatures().length).toBe(1));
   }
   return {
     root,
@@ -122,7 +129,7 @@ async function fixture(blockBuild = false) {
     internals,
     workbench,
     navigation,
-    snapshots,
+    sessionSignatures,
     workspace,
     source,
     operation,
@@ -157,7 +164,7 @@ describe('Workspace removal through the Node Connector', () => {
     expect(test.internals.workspaceWatchService.activeWatches(test.workspace.id).length > 0).toBe(
       false
     );
-    expect(test.snapshots.signatures.size).toBe(0);
+    expect(test.sessionSignatures().length).toBe(0);
     await vi.waitFor(async () => {
       await expect(stat(removed.directory)).rejects.toMatchObject({ code: 'ENOENT' });
     });
@@ -209,7 +216,7 @@ describe('Workspace removal through the Node Connector', () => {
     expect(test.internals.workspaceWatchService.activeWatches(test.workspace.id).length > 0).toBe(
       false
     );
-    expect(test.snapshots.signatures.size).toBe(0);
+    expect(test.sessionSignatures().length).toBe(0);
     expect(test.declarations.locations.get(test.workspace.id)).toEqual(location);
     await expect(readFile(location.manifest, 'utf8')).resolves.toBe(manifest);
     await expect(
@@ -255,7 +262,7 @@ describe('Workspace removal through the Node Connector', () => {
       expect(test.internals.workspaceWatchService.activeWatches(test.workspace.id).length > 0).toBe(
         true
       );
-      expect(test.snapshots.signatures.size).toBe(1);
+      expect(test.sessionSignatures().length).toBe(1);
       await expect(readFile(location.manifest, 'utf8')).resolves.toBe(manifest);
       await expect(readFile(join(test.workspace.path, 'source.ts'), 'utf8')).resolves.toBe(
         test.source

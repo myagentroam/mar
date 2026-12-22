@@ -100,6 +100,34 @@ describe('Composer reference sources', () => {
     expect(selected.value).toHaveLength(128);
   });
 
+  it('cancels file-only searches on a target change and ignores late matches', async () => {
+    vi.useFakeTimers();
+    const context = ref('first');
+    let finish!: () => void;
+    const search = vi.fn(
+      (_query: string, _signal: AbortSignal) =>
+        new Promise<{ entries: [{ kind: 'FILE'; path: string; name: string }] }>((resolve) => {
+          finish = () => resolve({ entries: [{ kind: 'FILE', name: 'a', path: 'a' }] });
+        })
+    );
+    const input = ref('@');
+    const picker = createComposerReferenceService(input, { context, ready: () => true, search });
+    picker.update();
+    picker.scheduleSearch();
+    await vi.advanceTimersByTimeAsync(120);
+    expect(search).not.toHaveBeenCalled();
+    input.value = '@a';
+    picker.update();
+    picker.scheduleSearch();
+    await vi.advanceTimersByTimeAsync(120);
+    context.value = 'second';
+    expect(search.mock.calls[0]![1].aborted).toBe(true);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(picker.open.value).toBe(false);
+    expect(picker.candidates.value).toEqual([]);
+  });
+
   it('without a session source keeps @session as a file query and never requests the session directory', async () => {
     vi.useFakeTimers();
     const request = vi.fn(async (_path: string) => ({ files: { entries: [] } }));

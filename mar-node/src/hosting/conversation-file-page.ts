@@ -1,3 +1,4 @@
+import type { FileIndexPool } from '../workspace/file-index-pool.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -84,7 +85,8 @@ export class ConversationFileView {
   constructor(
     private readonly nodeId: string,
     private readonly conversationId: string,
-    private readonly root: string
+    private readonly root: string,
+    private readonly indexes: FileIndexPool
   ) {}
   find(id: string) {
     return this.published.get(id);
@@ -96,6 +98,7 @@ export class ConversationFileView {
   invalidate() {
     this.generation = randomUUID();
     this.previews.clear();
+    this.indexes.dispose(this.conversationId);
   }
   publish(file: File) {
     const key = dirname(file.relativePath);
@@ -117,6 +120,14 @@ export class ConversationFileView {
       metadata,
       this.published
     );
+  }
+  async search(query: string) {
+    const index = this.indexes.acquire(this.conversationId, this.root);
+    const result = await index.search(query, undefined, 10, true);
+    return conversationFilesSchema.parse({
+      files: [],
+      matches: { entries: result.entries, truncated: result.truncated }
+    });
   }
   async page(input: ConversationFilesInput) {
     const path = input.path ?? '';

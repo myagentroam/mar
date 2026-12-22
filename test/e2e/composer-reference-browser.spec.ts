@@ -59,7 +59,7 @@ test('Open Composer pickers preserve native Shift+Arrow text selection', async (
       )
       .toBeGreaterThan(0);
     await expect(editor).toHaveValue(text);
-    if (query === '$TEST') await expect(list).toHaveCount(0);
+    await expect(list).toHaveCount(0);
   }
   expect(
     await page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.sends)
@@ -135,6 +135,52 @@ test('an unavailable Composer history step leaves reference-picker navigation un
   await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
   await expect(editor).toHaveValue('@alpha');
 });
+
+for (const token of ['$TEST', '@alpha', '#review', '/']) {
+  test(`Work history keeps ${token} literal when Alt is released first`, async ({ page }) => {
+    await page.route('**/api/composer-secrets', (route) =>
+      route.fulfill({ json: [{ name: 'TEST_KEY' }] })
+    );
+    await page.goto(`${fixture.url}composer-reference-browser.html?history=1`);
+    const editor = page.locator('textarea.composer-input');
+    const picker = page.getByRole('listbox');
+    const sends = () =>
+      page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.sends);
+    await editor.fill(token);
+    await expect(picker).toBeVisible();
+    await editor.selectText();
+    await expect(picker).toHaveCount(0);
+    await placeCursor(page, token.length);
+    await expect(picker).toBeVisible();
+    await editor.press('Escape');
+    await editor.press('Enter');
+    expect(await sends()).toBe(1);
+    await editor.fill('replace me');
+    for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown']) {
+      await page.keyboard.down('Alt');
+      await page.keyboard.down(key);
+      await page.keyboard.up('Alt');
+      await page.keyboard.up(key);
+      await expect(editor).toHaveValue(token);
+      await expect(picker).toHaveCount(0);
+    }
+    await editor.press('Enter');
+    expect(await sends()).toBe(2);
+    await placeCursor(page, token.length);
+    await expect(picker).toBeVisible();
+    // A new edit resets navigation, but the recalled text can equal the draft.
+    await editor.fill('');
+    await editor.fill(token);
+    await expect(picker).toBeVisible();
+    await editor.press('Alt+ArrowDown');
+    await expect(picker).toBeVisible();
+    await editor.press('Alt+ArrowUp');
+    await expect(editor).toHaveValue(token);
+    await expect(picker).toHaveCount(0);
+    await editor.press('Enter');
+    expect(await sends()).toBe(3);
+  });
+}
 
 test('Composer recall after reload replaces only text and never submits or restores the replaced draft', async ({
   page

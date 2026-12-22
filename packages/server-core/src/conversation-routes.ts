@@ -754,6 +754,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
             path: z.string().optional(),
             cursor: z.string().optional(),
             view: z.string().optional(),
+            query: z.string().optional(),
             refresh: z.literal('1').optional()
           })
           .strict(),

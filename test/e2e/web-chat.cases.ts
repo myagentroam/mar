@@ -2691,11 +2691,15 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     )
     .toBeLessThanOrEqual(28);
 
-  await page.getByPlaceholder('发消息...').fill('继续检查测试结果。');
+  await page
+    .getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问…')
+    .fill('继续检查测试结果。');
   await expect(page.getByRole('button', { name: '选择环境', exact: true })).toContainText(
     '代码审查'
   );
-  await page.getByPlaceholder('发消息...').press('Control+Enter');
+  await page
+    .getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问…')
+    .press('Control+Enter');
 
   await expect
     .poll(() => writes.find((entry) => entry.url.endsWith('/messages'))?.body)
@@ -3240,7 +3244,7 @@ test('Running hosted chats synchronize automatic titles before interruption and 
   await expect(breadcrumb.locator('.workspace-tab-running')).toHaveCount(0);
   expect(watchRequests.filter((request) => request['mode'] === 'initial')).toHaveLength(1);
   await expect(rollbackButton).toBeVisible();
-  const composer = page.getByPlaceholder('发消息...');
+  const composer = page.getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问…');
   await composer.fill('未发送草稿');
 
   await rollbackButton.click();
@@ -3548,7 +3552,9 @@ for (const mobile of [false, true])
     await expect(tab.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
     await expect(tab).toContainText(conversation.title);
     await expect(page.locator('.conversation-timeline-scroll')).toBeVisible();
-    const text = page.locator('.conversation-main').getByPlaceholder('发消息...');
+    const text = page
+      .locator('.conversation-main')
+      .getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问…');
     await expect(text).toBeEnabled();
     const header = page.locator('.chat-main-title');
     const titleButton = header.locator('.conversation-title-button');

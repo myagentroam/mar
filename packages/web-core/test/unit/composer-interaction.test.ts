@@ -161,7 +161,7 @@ describe('Public Composer Input Coordination', () => {
     expect(f.runnerInteractions.selectedCommand.value?.id).toBe('goal');
 
     f.controller.onComposerKeydown(historyKey('ArrowUp'), replace);
-    f.controller.onComposerCursor(savedText.length, 'ArrowUp');
+    expect(replace).toHaveBeenCalledWith(savedText);
     expect(f.runnerInteractions.selectedCommand.value).toBeUndefined();
     expect(f.input.value).toBe(savedText);
     expect(f.commandPickerOpen.value).toBe(false);

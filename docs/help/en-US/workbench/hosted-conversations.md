@@ -18,6 +18,8 @@ If no environment is available, ask the administrator to check publication and a
 
 ## Send messages and attachments
 
+After your first message, type `@` followed by part of a name or path, such as `@report`. Choose a file or folder from this chat’s **Related files**. Check that its tag appears before sending. Removing the tag doesn’t delete the file. If you can’t find it, check **Related files** and try another keyword. Files in other chats won’t appear, even within the same project. For your first message, use the paperclip to attach a file instead.
+
 Type `$` to [reference a secret](composer.md#reference-a-secret). Choose a personal environment secret or a temporary secret for this chat. Enter the value in the dialog, never in the message. New tasks in this chat automatically receive temporary secrets for 24 hours unless you delete them earlier.
 
 Each chat has its own unsent text draft, and **New chat** has a separate one. In the same browser tab, you can pick up where you left off after switching back, reloading the page, or reopening a closed chat from history. Attachments and quotes stay with their original chat. Add them again after a reload. Sending successfully, clearing the text, or deleting a chat clears only that draft. Signing out clears all chat drafts in this browser tab.

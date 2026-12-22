@@ -1067,6 +1067,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
 
   const {
     listFiles,
+    searchFiles,
     deleteDirectory,
     deleteFile,
     readFile,
@@ -1204,6 +1205,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     decideApproval,
     deleteConversation,
     refreshFiles,
+    searchFiles,
     readFilePage: (page: Omit<ConversationFilesInput, 'conversationId'>, signal: AbortSignal) =>
       listFiles(requireSelectedContext(), page, signal),
     async deleteDirectory(path: string, expectedRevision: string) {

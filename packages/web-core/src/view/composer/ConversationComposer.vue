@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { composerHistoryDirection } from '../../service/composer-shortcut-service.js';
 import { createLongTextAttachment } from '../../service/composer-paste-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -129,6 +130,8 @@ function requestCompletion(
 function replaceBody(body: string): boolean {
   const value = completionEditor.value?.replaceValue(body);
   if (value === undefined) return false;
+  // A successful recall can replace the draft with identical text.
+  secretMatch.value = undefined;
   emit('update:input', value);
   return true;
 }
@@ -209,9 +212,15 @@ async function closeSecret(option?: SecretOption) {
   emit('update:fileReferences', next);
   focusAt(match.start);
 }
+// Pair history arrows here, before any picker sees a cursor event. Alt can be
+// released first, and even a history boundary produces a native keyup.
+const historyArrows = new Set<string>();
 function onKeydown(event: KeyboardEvent): void {
+  if (!event.repeat) historyArrows.delete(event.key);
+  if (composerHistoryDirection(event)) historyArrows.add(event.key);
   // Standalone shares dispatch Escape through this event even while a send is pending.
-  if (event.isComposing || (draftLocked.value && event.key !== 'Escape')) return;
+  if (event.isComposing || event.keyCode === 229 || (draftLocked.value && event.key !== 'Escape'))
+    return;
   if (!event.defaultPrevented && secretPicker.value?.handle(event)) {
     event.preventDefault();
     return;
@@ -286,21 +295,24 @@ function forgetSecret(id: string) {
     props.fileReferences.filter((item) => item.type !== 'secret' || item.temporaryId !== id)
   );
 }
-function dismissSelectedSecret() {
+function dismissSelectedPickers() {
   const editor = editorElement.value;
-  if (editor && editor.selectionStart !== editor.selectionEnd) secretMatch.value = undefined;
+  if (!editor || editor.selectionStart === editor.selectionEnd) return false;
+  secretMatch.value = undefined;
+  emit('textSelection');
+  return true;
 }
 function onEditorCursor(event: MouseEvent | KeyboardEvent): void {
   if (draftLocked.value) return;
   if (event instanceof KeyboardEvent) {
-    if (event.isComposing) return;
+    if (historyArrows.delete(event.key) || event.isComposing || event.keyCode === 229) return;
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key))
       return;
   }
   const editor = editorElement.value;
+  if (dismissSelectedPickers()) return;
   if (editor && props.secretClient) secretMatch.value = secretAtCursor(editor);
-  if (editor !== undefined)
-    emit('cursor', editor.selectionStart, event instanceof KeyboardEvent ? event.key : undefined);
+  if (editor !== undefined) emit('cursor', editor.selectionStart);
 }
 
 function syncMobileComposerHeight(): void {
@@ -338,7 +350,8 @@ const emit = defineEmits<{
   submit: [];
   input: [cursor: number, source: 'keyboard' | 'paste'];
   keydown: [event: KeyboardEvent, replaceBody: (body: string) => boolean];
-  cursor: [cursor: number, key?: string];
+  cursor: [cursor: number];
+  textSelection: [];
   paste: [event: ClipboardEvent];
   attachText: [files: File[]];
   dragenter: [event: DragEvent];
@@ -487,7 +500,7 @@ const emit = defineEmits<{
             enterkeyhint="enter"
             @input="onEditorInput"
             @keydown="onKeydown"
-            @select="dismissSelectedSecret"
+            @select="dismissSelectedPickers"
             @click="onEditorCursor"
             @keyup="onEditorCursor"
           />

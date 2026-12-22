@@ -1321,6 +1321,30 @@ describe('conversation hosting protocol', () => {
     } as const;
     const query = { conversationId: file.conversationId, path: 'reports' };
     expect(conversationFilesInputSchema.parse({ ...query, extra: 1 })).toEqual(query);
+    const search = { conversationId: file.conversationId, view: 'search', query: 'notes' };
+    expect(conversationFilesInputSchema.parse({ ...search, extra: true })).toEqual(search);
+    for (const invalid of [
+      { query: '' },
+      { query: 'x'.repeat(257) },
+      { path: 'sub' },
+      { cursor: 'x' },
+      { refresh: true },
+      { view: 'directory' }
+    ])
+      expect(conversationFilesInputSchema.safeParse({ ...search, ...invalid }).success).toBe(false);
+    const matches = {
+      entries: [{ path: 'notes', name: 'notes', kind: 'DIRECTORY' }],
+      truncated: false
+    };
+    expect(
+      conversationFilesSchema.parse({ files: [], matches: { ...matches, extra: true } })
+    ).toEqual({ files: [], matches });
+    expect(
+      conversationFilesSchema.safeParse({
+        files: [],
+        matches: { ...matches, entries: Array(11).fill(matches.entries[0]) }
+      }).success
+    ).toBe(false);
     // Whitespace can distinguish siblings on disk, including in delete previews.
     const deletion = { ...query, expectedRevision: 'rev' };
     expect(conversationDirectoryDeleteInputSchema.parse({ ...deletion, extra: 1 })).toEqual(

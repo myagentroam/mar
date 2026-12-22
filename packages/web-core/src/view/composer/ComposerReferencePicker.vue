@@ -20,6 +20,7 @@ const props = withDefaults(
     readonly sessionEnabled?: boolean;
     readonly sessionReady?: boolean;
     readonly fileReady?: boolean;
+    readonly unavailableHint?: string;
     readonly sessionOnly?: boolean;
     readonly sessionLoading?: boolean;
     readonly fileError?: boolean;
@@ -78,7 +79,7 @@ watch(
             {{ translate(`composerReference.${kind}`) }}
           </p>
           <p v-if="kind === 'file' && fileReady === false">
-            {{ translate('composerReference.fileUnavailable') }}
+            {{ unavailableHint ?? translate('composerReference.fileUnavailable') }}
           </p>
           <p v-else-if="kind === 'file' && !query">
             {{ translate('composerReference.enterPath') }}

@@ -24,7 +24,8 @@ afterEach(async () => {
 });
 
 function fileIndexes(service: WorkspaceFileService): Map<string, unknown> {
-  return (service as unknown as { fileIndexes: Map<string, unknown> }).fileIndexes;
+  return (service as unknown as { fileIndexes: { fileIndexes: Map<string, unknown> } }).fileIndexes
+    .fileIndexes;
 }
 
 describe('Workspace successful file mutation invalidation', () => {

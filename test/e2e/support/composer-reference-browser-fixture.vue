@@ -249,6 +249,7 @@ function sendMessage() {
       @update:input="updateInput"
       @input="interactions.onComposerInput"
       @cursor="interactions.onComposerCursor"
+      @text-selection="interactions.onTextSelection"
       @keydown="interactions.onComposerKeydown"
       @submit="sendMessage"
       @remove-reference="references.remove"
