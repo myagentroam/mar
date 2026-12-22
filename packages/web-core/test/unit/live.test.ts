@@ -444,7 +444,7 @@ describe('Public Workbench Real-Time Connection', () => {
     service.close();
   });
 
-  function heartbeatFixture() {
+  function heartbeatFixture(ready = true) {
     vi.useFakeTimers();
     class FakeWebSocket extends EventTarget {
       static readonly OPEN = 1;
@@ -460,6 +460,7 @@ describe('Public Workbench Real-Time Connection', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     vi.stubGlobal('window', { location: { origin: 'https://console.example' } });
     const onReconnect = vi.fn();
+    const onDisconnected = vi.fn();
     const service = createWorkbenchLiveService({
       canConnect: () => true,
       onEvent: vi.fn(),
@@ -467,11 +468,20 @@ describe('Public Workbench Real-Time Connection', () => {
       onNodeConnection: vi.fn(),
       onNodeReplaced: vi.fn(),
       onReconnect,
+      onDisconnected,
       onUnauthenticated: vi.fn(),
       onInvalidMessage: vi.fn()
     });
     service.connect();
     const first = FakeWebSocket.instances[0]!;
+    const fixture = {
+      service,
+      first,
+      onReconnect,
+      onDisconnected,
+      sockets: FakeWebSocket.instances
+    };
+    if (!ready) return fixture;
     first.dispatchEvent(new Event('open'));
     first.dispatchEvent(
       new MessageEvent('message', {
@@ -483,8 +493,90 @@ describe('Public Workbench Real-Time Connection', () => {
       })
     );
 
-    return { service, first, onReconnect, sockets: FakeWebSocket.instances };
+    return fixture;
   }
+
+  it.each(['close event', 'probe timeout'])(
+    'honors shutdown during disconnect after %s',
+    async (cause) => {
+      const { service, first, onDisconnected, sockets } = heartbeatFixture();
+      onDisconnected.mockImplementationOnce(service.close);
+      if (cause === 'close event') {
+        first.dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: '' }));
+      } else {
+        service.probe();
+        await vi.advanceTimersByTimeAsync(10_000);
+      }
+      expect(onDisconnected).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(10_000);
+      if (cause === 'close event') expect(sockets).toHaveLength(1);
+      else {
+        expect(sockets).toHaveLength(2);
+        expect(sockets[1]!.close).toHaveBeenCalledWith(1000, 'PAGE_CLOSED');
+      }
+    }
+  );
+
+  it.each(['close', 'reconnect'] as const)(
+    'does not restart an old heartbeat after a restore callback calls %s',
+    async (action) => {
+      const { service, sockets, onReconnect } = heartbeatFixture();
+      onReconnect.mockImplementationOnce(service[action]);
+      service.reconnect();
+      const second = sockets[1]!;
+      second.dispatchEvent(new Event('open'));
+      second.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'workbench.ready',
+            workbenchConnectionId: 'connection-2',
+            workbenchResumeToken: 'resume-2',
+            resumed: true
+          })
+        })
+      );
+      if (action === 'close') {
+        expect(vi.getTimerCount()).toBe(0);
+        return;
+      }
+      const third = sockets[2]!;
+      third.dispatchEvent(new Event('open'));
+      expect(third.send).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(third.close).toHaveBeenCalledOnce();
+      service.close();
+    }
+  );
+
+  it('bounds the initial handshake even before open without extending it on probe', async () => {
+    const { service, first, sockets } = heartbeatFixture(false);
+    await vi.advanceTimersByTimeAsync(9999);
+    service.probe();
+    expect(first.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(2);
+    service.close();
+  });
+
+  it('gives an automatic retry its own ready deadline after a failed foreground reconnect', async () => {
+    const { service, sockets } = heartbeatFixture();
+    service.probe();
+    await vi.advanceTimersByTimeAsync(10_000);
+    const second = sockets[1]!;
+    second.dispatchEvent(new Event('open'));
+    second.dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: '' }));
+    await vi.advanceTimersByTimeAsync(500);
+    const third = sockets[2]!;
+    third.dispatchEvent(new Event('open'));
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(third.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(third.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(4);
+    service.close();
+  });
 
   it('keeps the ready socket on a matching probe pong and replaces it after a missed heartbeat', async () => {
     const { service, first, onReconnect, sockets } = heartbeatFixture();

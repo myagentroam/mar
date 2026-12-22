@@ -94,16 +94,10 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
       reconnect();
       return;
     }
-    if (!connected.value) {
-      // A handshake already probes the connection. Give it one bounded window
-      // without sending application frames before workbench.ready.
-      handshakeDeadline ??= setTimeout(reconnect, PING_INTERVAL_MS);
-      return;
-    }
-    if (!foregroundProbe) startPing(true);
+    if (connected.value && !foregroundProbe) startPing(true);
   }
 
-  function stopPing(): void {
+  function clearConnectionTimers(): void {
     clearTimeout(handshakeDeadline);
     handshakeDeadline = undefined;
     foregroundProbe = false;
@@ -124,7 +118,7 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
   }
 
   function startPing(probe = false): void {
-    stopPing();
+    clearConnectionTimers();
     foregroundProbe = probe;
     ping();
     pingTimer = setInterval(ping, PING_INTERVAL_MS);
@@ -170,13 +164,16 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
       workbenchConnectionId = message.workbenchConnectionId;
       workbenchResumeToken = message.workbenchResumeToken;
       const resumed = message.resumed === true;
-      connected.value = true;
-      options.onReady?.(workbenchConnectionId, resumed);
-      finishReady(true);
-      if (reconnectingSocket) options.onConnectionRestored?.(resumed);
-      if (reconnectingSocket && resumed) options.onReconnect();
+      const restored = reconnectingSocket;
       reconnectingSocket = false;
+      // Finish the timer transition before callbacks can close or replace this socket.
       startPing();
+      connected.value = true;
+      finishReady(true);
+      options.onReady?.(workbenchConnectionId, resumed);
+      if (!restored || !connected.value) return;
+      options.onConnectionRestored?.(resumed);
+      if (resumed && connected.value) options.onReconnect();
       return;
     }
     if (message.type === 'pong' && typeof message.id === 'string') {
@@ -288,6 +285,8 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
     options.diagnostics?.setConnectionState('connecting');
     const next = new WebSocket(socketUrl());
     socket = next;
+    // Each socket has one deadline from creation through workbench.ready, not just open.
+    handshakeDeadline = setTimeout(reconnect, PING_INTERVAL_MS);
     next.addEventListener('open', () => {
       if (socket !== next) return;
       const reconnecting = hasOpened;
@@ -326,7 +325,7 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
       if (socket !== next) return;
       socket = undefined;
       connected.value = false;
-      stopPing();
+      clearConnectionTimers();
       options.diagnostics?.setConnectionState('disconnected');
       if (event.code === 4001 && event.reason === 'UNAUTHENTICATED') {
         finishReady(false);
@@ -334,16 +333,17 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
         options.onDisconnected?.();
         return;
       }
-      options.onDisconnected?.();
-      if (!options.canConnect()) {
+      // Install the retry before notifying consumers so close() can cancel it.
+      if (options.canConnect()) {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = undefined;
+          connect();
+        }, reconnectDelay);
+        reconnectDelay = Math.min(reconnectDelay * 2, 30_000);
+      } else {
         finishReady(false);
-        return;
       }
-      reconnectTimer = setTimeout(() => {
-        reconnectTimer = undefined;
-        connect();
-      }, reconnectDelay);
-      reconnectDelay = Math.min(reconnectDelay * 2, 30_000);
+      options.onDisconnected?.();
     });
   }
 
@@ -354,7 +354,7 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
     socket = undefined;
     connected.value = false;
     finishReady(false);
-    stopPing();
+    clearConnectionTimers();
     options.diagnostics?.setConnectionState('disconnected');
     current?.close(1000, 'PAGE_CLOSED');
   }
@@ -367,13 +367,11 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
     const wasConnected = connected.value;
     socket = undefined;
     connected.value = false;
-    stopPing();
+    clearConnectionTimers();
     options.diagnostics?.setConnectionState('connecting');
     current?.close(4000, 'PAGE_VISIBLE_RECONNECT');
-    if (wasConnected) options.onDisconnected?.();
     connect();
-    // The replacement also needs a deadline if the network stays half-open.
-    if (socket !== undefined) handshakeDeadline = setTimeout(reconnect, PING_INTERVAL_MS);
+    if (wasConnected) options.onDisconnected?.();
   }
 
   function sendDirect(message: DirectBrowserMessage): boolean {
