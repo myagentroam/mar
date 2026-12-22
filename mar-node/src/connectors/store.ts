@@ -1,7 +1,7 @@
 import { HOST_CATALOG_SKILL_MAX_BYTES } from '@myagentroam/agent/host';
 import { CORE_SCHEMA, dump, load } from 'js-yaml';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   connectorArchiveSchema,
@@ -36,6 +36,7 @@ export interface ConnectorVersionReference extends StoredConnectorVersion {
 export class ConnectorStore {
   private readonly versions = new Map<string, StoredConnectorVersion>();
   private readonly references = new Map<string, number>();
+  private readonly incomplete = new Set<string>();
   private initialized = false;
 
   constructor(private readonly root: string) {}
@@ -73,15 +74,22 @@ export class ConnectorStore {
             (version !== safeSegment(record.package.version) &&
               version !== installName(record.package))
           )
-            continue;
+            throw new Error('CONNECTOR_INSTALL_RECORD_INVALID');
+          for (const file of requiredFiles(manifest)) {
+            if (!(await stat(path.join(directory, file))).isFile())
+              throw new Error('CONNECTOR_MANIFEST_FILE_MISSING');
+          }
           this.versions.set(record.package.contentHash, {
             package: record.package,
             manifest,
             directory,
             installedAt: record.installedAt
           });
-        } catch {
-          // Incomplete or malformed installs are not available to execution.
+        } catch (error) {
+          // Transient I/O errors are not evidence of a broken installation.
+          const code = (error as NodeJS.ErrnoException).code;
+          if (!code || code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR')
+            this.incomplete.add(directory);
         }
       }
     }
@@ -204,7 +212,9 @@ export class ConnectorStore {
       manifest.runtimeApiVersion !== descriptor.runtimeApiVersion
     )
       throw new Error('CONNECTOR_MANIFEST_MISMATCH');
-    validateManifestFiles(manifest, files);
+    for (const file of requiredFiles(manifest)) {
+      if (!files.has(file)) throw new Error('CONNECTOR_MANIFEST_FILE_MISSING');
+    }
     // Normalize the verified install copy, never the archive, directory or resource references.
     for (const skill of manifest.skills ?? []) {
       const file = `skills/${skill.name}/SKILL.md`;
@@ -239,7 +249,11 @@ export class ConnectorStore {
       const pkg = { ...descriptor, version: manifest.version };
       const record: ConnectorInstallRecord = { apiVersion: 1, package: pkg, installedAt };
       await openWriteExclusive(path.join(temporary, INSTALL_RECORD), JSON.stringify(record));
-      // A target that appeared concurrently is never replaced; the caller may retry against it.
+      // Only replace a known incomplete cache after its verified replacement is ready.
+      if (this.incomplete.has(target)) {
+        await rm(target, { recursive: true, force: true });
+        this.incomplete.delete(target);
+      }
       await rename(temporary, target);
       const stored = { package: pkg, manifest, directory: target, installedAt };
       this.versions.set(key, stored);
@@ -351,19 +365,13 @@ function installedSkill(bytes: Buffer, name: string): Buffer {
   return Buffer.from('---\n' + normalized + '---' + text.slice(header[0].length));
 }
 
-function validateManifestFiles(
-  manifest: ConnectorManifest,
-  files: ReadonlyMap<string, Buffer>
-): void {
-  const required = [
+function requiredFiles(manifest: ConnectorManifest): string[] {
+  return [
     ...(manifest.setup ? ['SKILL.md'] : []),
     ...(manifest.entry === undefined ? [] : [manifest.entry]),
     ...(manifest.scripts ?? []).map((script) => script.file),
     ...(manifest.skills ?? []).map((skill) => `skills/${skill.name}/SKILL.md`)
-  ];
-  for (const file of required) {
-    if (!files.has(safeArchivePath(file))) throw new Error('CONNECTOR_MANIFEST_FILE_MISSING');
-  }
+  ].map(safeArchivePath);
 }
 
 function safeArchivePath(value: string): string {

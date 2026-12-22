@@ -224,6 +224,52 @@ describe('ConnectorSyncService', () => {
     await restarted.stop();
   });
 
+  it.each(['.connector-install.json', 'connector.json', 'index.js'])(
+    'repairs an incomplete install missing %s on the next successful sync',
+    async (file) => {
+      const root = await temporaryRoot();
+      const artifact = makePackage('1.0.0');
+      let downloads = 0;
+      const fetcher: typeof fetch = async (url) => {
+        if (String(url).endsWith('/packages')) return json({ packages: [artifact.descriptor] });
+        downloads++;
+        // The first repair attempt must not publish unverified bytes or delete the old directory.
+        return new Response(
+          downloads === 2 ? new Uint8Array(artifact.archive.length) : artifact.archive
+        );
+      };
+      const first = await createService(root, fetcher);
+      await refresh(first);
+      const pin = await first.acquire('imagegen', '1.0.0');
+      await pin.release();
+      await first.stop();
+      await rm(path.join(pin.directory, file));
+
+      const restarted = await createService(root, fetcher);
+      try {
+        expect(restarted.capability().packages).toEqual([]);
+        await refresh(restarted);
+        expect(restarted.capability()).toMatchObject({
+          packages: [],
+          failures: [{ id: 'imagegen', code: 'CONNECTOR_CONTENT_HASH_MISMATCH' }]
+        });
+        const remaining = file === 'index.js' ? 'connector.json' : 'index.js';
+        expect(await readFile(path.join(pin.directory, remaining), 'utf8')).toContain('1.0.0');
+        await refresh(restarted);
+        expect(restarted.capability()).toEqual({ apiVersion: 1, packages: [artifact.descriptor] });
+        const repaired = await restarted.acquire('imagegen', '1.0.0');
+        expect(await readFile(path.join(repaired.directory, 'index.js'), 'utf8')).toContain(
+          '1.0.0'
+        );
+        await repaired.release();
+        await refresh(restarted);
+        expect(downloads).toBe(3);
+      } finally {
+        await restarted.stop();
+      }
+    }
+  );
+
   it('persists the catalog version independently of the verified manifest on first download', async () => {
     const root = await temporaryRoot();
     const artifact = makePackage('1.0.0');
