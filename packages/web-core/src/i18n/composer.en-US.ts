@@ -54,9 +54,10 @@ export const composerEnUS = {
     steer: 'Steer',
     holdHint: 'Slide up to steer. Move above the Composer to cancel.',
     holdSendHint: 'Slide up, then release to send. Move above the Composer to cancel.',
-    slideToSteer: 'Slide up to steer · Above the Composer cancels',
-    releaseToSteer: 'Release to steer · Above the Composer cancels',
-    releaseToSend: 'Release to send · Above the Composer cancels',
+    slideToSteer: 'Slide up to steer',
+    releaseToSteer: 'Release to steer',
+    releaseToSend: 'Release to send',
+    cancelBoundary: 'Above the Composer cancels',
     releaseToCancel: 'Release to cancel'
   },
   quickPrompts: {

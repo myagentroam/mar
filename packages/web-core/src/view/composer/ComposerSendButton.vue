@@ -270,17 +270,25 @@ onBeforeUnmount(() => {
     <MarIcon v-if="submitting" name="loading-action" size="0.8em" aria-hidden="true" />
     <MarIcon v-else name="send" aria-hidden="true" />
     <span v-if="holding || upward || cancelling" class="composer-steer-hint" role="status">
-      {{
-        translate(
-          cancelling
-            ? 'composerSend.releaseToCancel'
-            : canSteer
+      <MarIcon
+        :name="cancelling ? 'close' : canSteer && !upward ? 'chevron-up' : 'send'"
+        class="composer-steer-symbol"
+        :class="{ 'is-cancelling': cancelling }"
+        aria-hidden="true"
+      />
+      <span v-if="cancelling">{{ translate('composerSend.releaseToCancel') }}</span>
+      <span v-else>
+        {{
+          translate(
+            canSteer
               ? upward
                 ? 'composerSend.releaseToSteer'
                 : 'composerSend.slideToSteer'
               : 'composerSend.releaseToSend'
-        )
-      }}
+          )
+        }}
+        <span class="composer-steer-boundary">{{ translate('composerSend.cancelBoundary') }}</span>
+      </span>
     </span>
   </button>
 </template>
@@ -299,20 +307,43 @@ onBeforeUnmount(() => {
 .composer-steer-hint {
   position: absolute;
   z-index: 2;
-  right: 0;
-  bottom: calc(100% + 0.5rem);
+  /* Leave the vertical swipe path clear of the user's thumb. */
+  right: calc(100% + 0.75rem);
+  bottom: calc(100% + 0.5rem + var(--composer-send-hint-offset, 0px));
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   width: max-content;
-  max-width: min(17rem, calc(100vw - 2rem));
-  padding: 0.375rem 0.625rem;
-  border: 1px solid var(--mar-border-default);
-  border-radius: var(--mar-radius-control);
-  background: var(--mar-bg-panel);
-  box-shadow: 0 4px 12px var(--mar-shadow-medium);
+  max-width: min(17rem, calc(100vw - var(--composer-action-size) - 3rem));
+  box-sizing: border-box;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--mar-overlay-border);
+  border-radius: var(--mar-radius-surface);
+  background: var(--mar-overlay-surface);
+  box-shadow: var(--mar-compact-overlay-shadow);
   color: var(--mar-text-primary);
-  font-size: var(--mar-font-size-meta);
-  font-weight: 400;
+  font-size: var(--mar-font-size-control);
+  font-weight: 500;
   line-height: 1.4;
   text-align: start;
+  white-space: normal;
   pointer-events: none;
+}
+
+.composer-steer-symbol {
+  flex: none;
+  color: var(--mar-conversation-activity-fg);
+}
+
+.composer-steer-symbol.is-cancelling {
+  color: var(--mar-control-color-danger);
+}
+
+.composer-steer-boundary {
+  display: block;
+  margin-top: 0.125rem;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  font-weight: 400;
 }
 </style>

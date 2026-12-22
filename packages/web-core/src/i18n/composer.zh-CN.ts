@@ -46,9 +46,10 @@ export const composerZhCN = {
     steer: '插入消息',
     holdHint: '上滑插入消息，越过输入框顶部取消。',
     holdSendHint: '上滑后松手发送，越过输入框顶部取消。',
-    slideToSteer: '上滑插入消息 · 越过输入框顶部取消',
-    releaseToSteer: '松手插入消息 · 越过输入框顶部取消',
-    releaseToSend: '松手发送 · 越过输入框顶部取消',
+    slideToSteer: '上滑插入消息',
+    releaseToSteer: '松手插入消息',
+    releaseToSend: '松手发送',
+    cancelBoundary: '越过输入框顶部取消',
     releaseToCancel: '松手取消'
   },
   quickPrompts: {

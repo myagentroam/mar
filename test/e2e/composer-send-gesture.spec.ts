@@ -180,7 +180,9 @@ test('An idle conversation sends after sliding up within the Composer', async ({
   await expect(ui.draft).toBeFocused();
   const touch = await touchButton(page, ui.button);
   await touch.move(16);
-  await expect(ui.hint).toHaveText('Release to send · Above the Composer cancels');
+  await expect(ui.hint).toHaveText(/^Release to send\nAbove the Composer cancels$/u, {
+    useInnerText: true
+  });
   await expect(ui.submitted).toBeEmpty();
   await page.screenshot({ path: info.outputPath('mobile-idle-send.png') });
   await touch.end();
@@ -195,7 +197,9 @@ test('An idle new conversation can cancel a held send without losing focus or it
   const ui = await openWorkspace(page, '&idle-composer=1');
   await ui.draft.tap();
   const touch = await touchButton(page, ui.button);
-  await expect(ui.hint).toHaveText('Release to send · Above the Composer cancels');
+  await expect(ui.hint).toHaveText(/^Release to send\nAbove the Composer cancels$/u, {
+    useInnerText: true
+  });
   await touch.moveAboveComposer();
   await expect(ui.hint).toHaveText('Release to cancel');
   await touch.end();
@@ -245,11 +249,13 @@ for (const theme of ['daylight', 'dark']) {
     await expect(ui.draft).toBeFocused();
     await expect(ui.hint).toContainText('上滑插入消息');
     await touch.move(16);
-    await expect(ui.hint).toHaveText('松手插入消息 · 越过输入框顶部取消');
+    await expect(ui.hint).toHaveText(/^松手插入消息\n越过输入框顶部取消$/u, { useInnerText: true });
     await expect(ui.submitted).toBeEmpty();
     const bounds = await ui.hint.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
-    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(sendBounds!.x);
+    const toolbar = await page.locator('.composer-toolbar').boundingBox();
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(toolbar!.y);
     expect(bounds!.y).toBeGreaterThanOrEqual(0);
     await page.screenshot({ path: info.outputPath(`mobile-steer-${theme}.png`) });
     await touch.end();

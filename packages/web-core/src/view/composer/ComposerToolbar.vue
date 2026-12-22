@@ -399,6 +399,9 @@ function selectFiles(event: Event): void {
 
   /* Reserve the action row before typing so adding Send beside Stop never moves the input. */
   .composer-toolbar:has(.composer-fast-badge, .has-runner-select) {
+    --composer-send-hint-offset: calc(
+      var(--composer-toolbar-row-height) + var(--composer-config-gap)
+    );
     flex-wrap: wrap;
 
     .composer-configuration {
