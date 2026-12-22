@@ -88,7 +88,7 @@ describe('Node operation authorization changes', () => {
         nodeId: f.nodeId,
         user,
         templateId: 'template',
-        descriptor: { conversationId: 'conversation', fileId: 'file', revision: '1-1' },
+        descriptor: { conversationId: 'conversation', fileId: 'file' },
         allowed: async () => true
       });
       const [hostedReply, conversationNodeId] = await Promise.all([
@@ -287,7 +287,7 @@ async function fixture() {
           nodeId,
           user,
           templateId: 'template',
-          descriptor: { conversationId: 'conversation', fileId: 'file', revision: '1-1' },
+          descriptor: { conversationId: 'conversation', fileId: 'file' },
           allowed: async () => !denied.has(user.userId)
         })
       ],

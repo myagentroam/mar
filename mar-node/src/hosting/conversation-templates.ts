@@ -66,6 +66,32 @@ interface TemplateModelPolicy {
   readonly defaultId: string;
 }
 
+/** Data visible to both sandbox tools and message links. Template content is execution-only. */
+export function conversationDataMounts(
+  paths: ConversationPaths,
+  scratch: ConversationScratch,
+  sourceWorkspacePath?: string,
+  generatedImagesDirectory?: string,
+  generatedImagesLogicalPath?: string
+) {
+  const mounts: WorkspacePathMount[] = [];
+  for (const root of ['/workspace', sourceWorkspacePath]) {
+    if (!root) continue;
+    mounts.push(
+      { logicalPath: join(root, 'files'), physicalPath: paths.filesDirectory, writable: true },
+      { logicalPath: join(root, 'scratch'), physicalPath: scratch.scratchDirectory, writable: true }
+    );
+  }
+  mounts.push({ logicalPath: '/tmp', physicalPath: scratch.temporaryDirectory, writable: true });
+  if (generatedImagesDirectory && generatedImagesLogicalPath)
+    mounts.push({
+      logicalPath: generatedImagesLogicalPath,
+      physicalPath: generatedImagesDirectory,
+      writable: false
+    });
+  return mounts;
+}
+
 const HOST_POLICY_VERSION = 1;
 export class ConversationTemplates {
   constructor(
@@ -84,51 +110,21 @@ export class ConversationTemplates {
     generatedImagesLogicalPath?: string
   ): readonly WorkspacePathMount[] {
     const mounts: WorkspacePathMount[] = [
-      {
-        logicalPath: '/workspace',
+      { logicalPath: '/workspace', physicalPath: version.templateDirectory, writable: false },
+      ...conversationDataMounts(
+        paths,
+        scratch,
+        version.sourceWorkspacePath,
+        generatedImagesDirectory,
+        generatedImagesLogicalPath
+      )
+    ];
+    if (version.sourceWorkspacePath)
+      mounts.push({
+        logicalPath: version.sourceWorkspacePath,
         physicalPath: version.templateDirectory,
         writable: false
-      },
-      {
-        logicalPath: '/workspace/files',
-        physicalPath: paths.filesDirectory,
-        writable: true
-      },
-      {
-        logicalPath: '/workspace/scratch',
-        physicalPath: scratch.scratchDirectory,
-        writable: true
-      },
-      {
-        logicalPath: '/tmp',
-        physicalPath: scratch.temporaryDirectory,
-        writable: true
-      }
-    ];
-    if (generatedImagesDirectory !== undefined && generatedImagesLogicalPath !== undefined)
-      mounts.push({
-        logicalPath: generatedImagesLogicalPath,
-        physicalPath: generatedImagesDirectory,
-        writable: false
       });
-    if (version.sourceWorkspacePath !== undefined)
-      mounts.push(
-        {
-          logicalPath: version.sourceWorkspacePath,
-          physicalPath: version.templateDirectory,
-          writable: false
-        },
-        {
-          logicalPath: join(version.sourceWorkspacePath, 'files'),
-          physicalPath: paths.filesDirectory,
-          writable: true
-        },
-        {
-          logicalPath: join(version.sourceWorkspacePath, 'scratch'),
-          physicalPath: scratch.scratchDirectory,
-          writable: true
-        }
-      );
     return mounts;
   }
 

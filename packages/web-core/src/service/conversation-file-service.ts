@@ -1,4 +1,10 @@
 import {
+  conversationFileUrl,
+  fileReference,
+  fileTarget,
+  type ConversationFileReference
+} from '../util/conversation-file-reference.js';
+import {
   conversationDirectoryDeleteResultSchema,
   conversationFileDeleteResultSchema,
   conversationFilesSchema,
@@ -103,30 +109,31 @@ export function createConversationFileService(options: {
   }
 
   async function readFile(
-    fileId: string,
+    reference: ConversationFileReference,
     offset = 0,
     limit = 512 * 1024,
     signal = new AbortController().signal,
     mode: 'range' | 'whole' = 'range'
   ): Promise<ConversationFileReadResult> {
-    const { nodeId, conversationId } = options.requireContext();
-    const file = await options.downloads.describe({ nodeId, conversationId, fileId }, signal);
+    const context = options.requireContext();
+    const file = await options.downloads.describe(fileTarget(context, reference), signal);
     signal.throwIfAborted();
     // Check the current version, not the projection captured when the tab opened.
     if (mode === 'whole' && (offset !== 0 || file.size > limit))
       throw new Error('CONVERSATION_FILE_TOO_LARGE');
-    const bytes = await options.downloads.readRange(nodeId, file, offset, limit, signal);
+    const bytes = await options.downloads.readRange(context.nodeId, file, offset, limit, signal);
     const nextOffset = offset + bytes.byteLength;
     const eof = nextOffset === file.size;
     return { file, bytes, offset, nextOffset: eof ? null : nextOffset, eof };
   }
 
-  function contentUrl(file: ConversationFileProjection | string): string {
+  function contentUrl(file: ConversationFileProjection | ConversationFileReference): string {
     const context = options.requireContext();
-    if (typeof file !== 'string' && file.conversationId !== context.conversationId)
-      throw responseInvalid();
-    const fileId = typeof file === 'string' ? file : file.id;
-    return `${conversationBasePath(context)}/files/${encodeURIComponent(fileId)}/content`;
+    if (typeof file !== 'string' && 'conversationId' in file) {
+      if (file.conversationId !== context.conversationId) throw responseInvalid();
+      file = fileReference(file);
+    }
+    return conversationFileUrl(fileTarget(context, file), 'content');
   }
 
   async function uploadFile(
@@ -247,18 +254,18 @@ export function createConversationFileService(options: {
     deleteFile,
     readFile,
     contentUrl,
-    describeAttachment: (fileId: string, signal: AbortSignal) => {
-      const { nodeId, conversationId } = options.requireContext();
-      return options.downloads.describe({ nodeId, conversationId, fileId }, signal);
+    describeFile: (reference: ConversationFileReference, signal: AbortSignal) => {
+      const context = options.requireContext();
+      return options.downloads.describe(fileTarget(context, reference), signal);
     },
-    downloadFile: (fileId: string, signal: AbortSignal) => {
-      const { nodeId, conversationId } = options.requireContext();
-      return options.downloads.download({ nodeId, conversationId, fileId }, signal);
+    downloadFile: (reference: ConversationFileReference, signal: AbortSignal) => {
+      const context = options.requireContext();
+      return options.downloads.download(fileTarget(context, reference), signal);
     },
-    async previewObjectUrl(fileId: string, signal: AbortSignal) {
-      const { nodeId, conversationId } = options.requireContext();
-      const file = await options.downloads.describe({ nodeId, conversationId, fileId }, signal);
-      return options.downloads.objectUrl(nodeId, file, signal);
+    async previewObjectUrl(reference: ConversationFileReference, signal: AbortSignal) {
+      const context = options.requireContext();
+      const file = await options.downloads.describe(fileTarget(context, reference), signal);
+      return options.downloads.objectUrl(context.nodeId, file, signal);
     },
     uploadFile,
     clearUploads: () => {

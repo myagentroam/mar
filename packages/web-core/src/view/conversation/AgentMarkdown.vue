@@ -69,7 +69,12 @@ const labels = computed(() => ({
 }));
 
 function resolveFile(target: string) {
-  return workspaceFileTarget(target, props.workspaceRoot, globalThis.window?.location.origin ?? '');
+  return workspaceFileTarget(
+    target,
+    props.workspaceRoot,
+    globalThis.window?.location.origin ?? '',
+    'markdown'
+  );
 }
 
 function resolveLink(target: string) {

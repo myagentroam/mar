@@ -12,14 +12,14 @@ import {
 import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stream-service.js';
 import { readWorkspaceFileObjectUrl } from './workspace-direct-object-url-service.js';
 import { MAX_BINARY_PREVIEW_BYTES } from '../util/file-preview.js';
+import {
+  conversationFileUrl,
+  fileTarget,
+  fileReference,
+  type ConversationFileTarget
+} from '../util/conversation-file-reference.js';
 
-interface ConversationFileTarget {
-  readonly nodeId: string;
-  readonly conversationId: string;
-  readonly fileId: string;
-}
-
-/** Provides Hosted snapshot metadata and bytes; its page owns the shared connection and lifetime. */
+/** Provides current Hosted file metadata and bytes; its page owns the shared connection and lifetime. */
 export function createConversationFileDownloadService(options: {
   readonly http: ScopedHttpService;
   readonly openStream: OpenWorkbenchNodeStream;
@@ -29,23 +29,24 @@ export function createConversationFileDownloadService(options: {
     target: ConversationFileTarget,
     signal: AbortSignal
   ): Promise<ConversationFileProjection> {
-    const { nodeId, conversationId, fileId } = target;
     const file = conversationFileProjectionSchema.parse(
-      await options.http.request<unknown>(
-        `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(fileId)}/metadata`,
-        { signal }
-      )
+      await options.http.request<unknown>(conversationFileUrl(target, 'metadata'), { signal })
     );
-    if (file.id !== fileId || file.conversationId !== conversationId)
+    if (
+      file.conversationId !== target.conversationId ||
+      ('path' in target
+        ? file.logicalPath !== target.path
+        : file.id !== target.fileId || file.logicalPath !== undefined)
+    )
       throw new Error('CONVERSATION_RESPONSE_INVALID');
     return file;
   }
 
   function receive(
-    nodeId: string,
-    file: ConversationFileProjection,
+    { nodeId, ...source }: ConversationFileTarget,
     sink: WorkspaceDownloadSink,
     signal: AbortSignal,
+    size: number | null,
     range?: ConversationFileStreamInput['range']
   ): Promise<void> {
     return receiveFileDownloadBody(
@@ -54,17 +55,12 @@ export function createConversationFileDownloadService(options: {
           nodeId,
           {
             kind: 'conversation-file-download',
-            descriptor: {
-              conversationId: file.conversationId,
-              fileId: file.id,
-              revision: `${file.updatedAt}-${file.size}`,
-              ...(range === undefined ? {} : { range })
-            }
+            descriptor: { ...source, ...(range === undefined ? {} : { range }) }
           },
           signal
         ),
       sink,
-      range?.length ?? file.size,
+      size,
       signal
     );
   }
@@ -81,8 +77,7 @@ export function createConversationFileDownloadService(options: {
     const bytes = new Uint8Array(length);
     let written = 0;
     await receive(
-      nodeId,
-      file,
+      fileTarget({ nodeId, conversationId: file.conversationId }, fileReference(file)),
       {
         async write(chunk) {
           bytes.set(chunk, written);
@@ -92,24 +87,29 @@ export function createConversationFileDownloadService(options: {
         async abort() {}
       },
       signal,
+      length,
       { offset, length }
     );
     return bytes;
   }
 
   async function download(target: ConversationFileTarget, signal: AbortSignal): Promise<void> {
-    const file = await describe(target, signal);
+    const fileName =
+      'path' in target
+        ? target.path.split('/').at(-1)!
+        : (await describe(target, signal)).displayName;
     signal.throwIfAborted();
     await downloadWorkspaceFileToBrowser({
-      fileName: file.displayName,
-      size: file.size,
+      fileName,
+      // Full downloads follow the live stream, not a size observed before opening it.
+      size: null,
       ...(options.activeWorker === undefined ? {} : { activeWorker: options.activeWorker }),
       download: (sink, sinkSignal) =>
         receive(
-          target.nodeId,
-          file,
+          target,
           sink,
-          sinkSignal === undefined ? signal : AbortSignal.any([signal, sinkSignal])
+          sinkSignal === undefined ? signal : AbortSignal.any([signal, sinkSignal]),
+          null
         )
     });
   }
@@ -121,7 +121,12 @@ export function createConversationFileDownloadService(options: {
   ): Promise<string | undefined> {
     if (file.size > MAX_BINARY_PREVIEW_BYTES) return Promise.resolve(undefined);
     return readWorkspaceFileObjectUrl(file.displayName, signal, (sink) =>
-      receive(nodeId, file, sink, signal)
+      receive(
+        fileTarget({ nodeId, conversationId: file.conversationId }, fileReference(file)),
+        sink,
+        signal,
+        file.size
+      )
     );
   }
 

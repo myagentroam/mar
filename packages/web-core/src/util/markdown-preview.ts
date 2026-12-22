@@ -1,3 +1,20 @@
+/** Resolve siblings against the logical document directory. The Node owns mount access. */
+export function resolveConversationMarkdownPath(
+  currentPath: string,
+  target: string
+): string | undefined {
+  if (target.startsWith('//')) return undefined;
+  if (target.startsWith('/')) {
+    const absolute = resolveMarkdownWorkspacePath('', target.slice(1));
+    return absolute ? '/' + absolute : undefined;
+  }
+  if (!currentPath.startsWith('/')) return resolveMarkdownWorkspacePath(currentPath, target);
+  const boundary = currentPath.indexOf('/', 1);
+  if (boundary < 0) return undefined;
+  const relative = resolveMarkdownWorkspacePath(currentPath.slice(boundary + 1), target);
+  return relative ? currentPath.slice(0, boundary + 1) + relative : undefined;
+}
+
 export function resolveMarkdownWorkspacePath(
   currentPath: string,
   target: string

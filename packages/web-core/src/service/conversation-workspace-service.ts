@@ -43,58 +43,6 @@ import { createWorkbenchSubmissionService } from './workbench-submission-service
 
 export type ConversationRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
 
-export function conversationFileForPath(
-  files: readonly ConversationFileProjection[],
-  path: string
-): ConversationFileProjection | undefined {
-  const slashNormalized = path.replaceAll('\\', '/');
-  const absolute = slashNormalized.startsWith('/');
-  const normalized = slashNormalized.replace(/^\/+/u, '');
-  const parts = normalized.split('/');
-  if (
-    parts.length === 0 ||
-    parts.some((part) => part.length === 0 || part === '.' || part === '..')
-  )
-    return undefined;
-  if (absolute) {
-    if (parts[0] !== 'workspace') return undefined;
-    parts.shift();
-  }
-  const prefix = parts[0];
-  const category =
-    prefix === 'files'
-      ? 'FILE'
-      : prefix === 'output'
-        ? 'OUTPUT'
-        : prefix === 'inbox'
-          ? 'UPLOAD'
-          : undefined;
-  if (category !== undefined) {
-    const relativePath = parts.slice(1).join('/');
-    if (relativePath.length === 0) return undefined;
-    // A legacy output link must not open the input retained at its old relative path.
-    if (
-      category === 'OUTPUT' &&
-      files.some(
-        (file) =>
-          file.category === 'FILE' &&
-          /^previous-output(?:-\d+)?\//u.test(file.relativePath) &&
-          file.relativePath.slice(file.relativePath.indexOf('/') + 1) === relativePath
-      )
-    )
-      return undefined;
-    return files.find(
-      (file) =>
-        (file.category === category || file.category === 'FILE') &&
-        file.relativePath === relativePath
-    );
-  }
-  if (absolute) return undefined;
-  const relativePath = parts.join('/');
-  const matches = files.filter((file) => file.relativePath === relativePath);
-  return matches.length === 1 ? matches[0] : undefined;
-}
-
 interface ConversationWorkspaceServiceOptions {
   readonly composerSendHistory?: Pick<
     ReturnType<typeof import('./composer-send-history-service.js').createComposerSendHistory>,
@@ -376,7 +324,8 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     if (replaceHistory || value.pruned) historyPruned.value = value.pruned === true;
     const keepRun = !replaceHistory && value.snapshotSequence < runSequence;
     if (!keepRun) runSequence = value.snapshotSequence;
-    const current = snapshotMetadata.value?.conversation;
+    const previous = snapshotMetadata.value;
+    const current = previous?.conversation;
     // Snapshot order and metadata order are independent. Keep snapshot activity authoritative
     // because its version can reset after a Node reconnect.
     const conversation =
@@ -386,9 +335,17 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
             ...current,
             activity: value.conversation.activity
           });
+    // A paged snapshot carries an empty placeholder, not a file publication.
+    // During an uninterrupted Watch only file events invalidate pages and links.
+    const keepFiles =
+      watchReady.value &&
+      !replaceHistory &&
+      previous?.fileListing === 'paged' &&
+      value.fileListing === 'paged';
     replaceSnapshot(
       {
         ...value,
+        files: keepFiles ? previous.files : value.files,
         ...(!historyReset && (snapshot.value?.queue?.version ?? 0) > (value.queue?.version ?? 0)
           ? { queue: snapshot.value?.queue }
           : {}),
@@ -1114,7 +1071,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     deleteFile,
     readFile,
     contentUrl,
-    describeAttachment,
+    describeFile,
     downloadFile,
     previewObjectUrl,
     uploadFile,
@@ -1259,7 +1216,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     downloadFile,
     previewObjectUrl,
     contentUrl,
-    describeAttachment,
+    describeFile,
     uploadFile
   };
 }

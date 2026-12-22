@@ -183,8 +183,7 @@ self.addEventListener('message', (event) => {
     value?.type !== 'direct-download.create' ||
     typeof value.id !== 'string' ||
     typeof value.fileName !== 'string' ||
-    !Number.isSafeInteger(value.size) ||
-    value.size < 0 ||
+    (value.size !== null && (!Number.isSafeInteger(value.size) || value.size < 0)) ||
     port === undefined
   )
     return;
@@ -286,7 +285,7 @@ self.addEventListener('fetch', (event) => {
     new Response(body, {
       headers: {
         'content-type': 'application/octet-stream',
-        'content-length': String(session.size),
+        ...(session.size === null ? {} : { 'content-length': String(session.size) }),
         'content-disposition': "attachment; filename*=UTF-8''" + encodedName,
         'cache-control': 'no-store'
       }

@@ -1901,7 +1901,6 @@ describe('Server conversation routes', () => {
     };
     fixture.nodeControl.requestConversationNode
       .mockResolvedValueOnce(conversationSnapshot())
-      .mockResolvedValueOnce(conversationSnapshot())
       .mockResolvedValueOnce({
         image: {
           mime: 'image/webp',
@@ -1930,17 +1929,21 @@ describe('Server conversation routes', () => {
     expect(preview.headers['cache-control']).toBe('private, no-store');
     expect(preview.rawPayload).toEqual(Buffer.from('preview'));
     expect(fixture.nodeControl.requestConversationNode).toHaveBeenNthCalledWith(
-      3,
+      2,
       'node-1',
       'conversation.runtime.file.read',
-      { conversationId: 'conversation-1', fileId, preview: { maxWidth: 320, maxHeight: 240 } },
+      {
+        conversationId: 'conversation-1',
+        __sourceTemplateId: 'template-1',
+        fileId,
+        preview: { maxWidth: 320, maxHeight: 240 }
+      },
       expect.objectContaining({ userId: 7, sessionHash: 'session-hash' }),
       undefined
     );
 
     fixture.nodeControl.requestConversationNode.mockClear();
     fixture.nodeControl.requestConversationNode
-      .mockResolvedValueOnce(conversationSnapshot())
       .mockResolvedValueOnce(conversationSnapshot())
       .mockResolvedValueOnce({
         file,
@@ -1965,18 +1968,30 @@ describe('Server conversation routes', () => {
     expect(originalRange.headers['x-mar-image-resized']).toBeUndefined();
     expect(originalRange.rawPayload).toEqual(Buffer.from('cde'));
     expect(fixture.nodeControl.requestConversationNode).toHaveBeenNthCalledWith(
-      3,
+      2,
       'node-1',
       'conversation.runtime.file.read',
-      { conversationId: 'conversation-1', fileId, offset: 0, limit: 1 },
+      {
+        conversationId: 'conversation-1',
+        __sourceTemplateId: 'template-1',
+        fileId,
+        offset: 0,
+        limit: 1
+      },
       expect.objectContaining({ userId: 7, sessionHash: 'session-hash' }),
       undefined
     );
     expect(fixture.nodeControl.requestConversationNode).toHaveBeenNthCalledWith(
-      4,
+      3,
       'node-1',
       'conversation.runtime.file.read',
-      { conversationId: 'conversation-1', fileId, offset: 2, limit: 3 },
+      {
+        conversationId: 'conversation-1',
+        __sourceTemplateId: 'template-1',
+        fileId,
+        offset: 2,
+        limit: 3
+      },
       expect.objectContaining({ userId: 7, sessionHash: 'session-hash' }),
       undefined
     );

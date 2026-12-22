@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-21
+lastUpdated: 2026-12-22
 ---
 
 # Choose an Environment and Start a Chat
@@ -64,6 +64,8 @@ Use the split-pane button beside the chat title to open **Related files**. On a 
 | Preview or download              | Select a file or a link in a reply that identifies it unambiguously. A path written as plain text isn't a link. Read-only previews support line navigation, larger images, PDFs, media, and supported Office files. For text over 512 KiB, download the file to read beyond the preview. |
 | Keep a previous version          | The Agent normally revises the same file in `files/`. It doesn't keep a copy of every edit. Download important files first or ask the Agent to keep a previous version under `files/bak/`.                                                                                               |
 
+You can open an image or file linked in a reply without opening **Related files**. A link shows the file at that location when you open it, not a saved copy. Reopen the preview to see changes. Temporary files in `/tmp` or `/workspace/scratch` may be cleared. Download important results or ask the Agent to save them in `/workspace/files`. If a temporary file is gone, ask the Agent to recreate it.
+
 Expand a folder and select **Load more** to see the next page. If loading fails, select **Retry** under that folder.
 
 If a new file is missing, open **Related files** and select **Refresh files** to the right of the upload area. Expanded folders stay open.
@@ -76,7 +78,7 @@ Before opening a page, you can ask the Agent to test its buttons or take a mobil
 
 Only preview trusted files. Page scripts can read other files in **Related files** in this chat. Click an `.html` or `.htm` link in a reply. The side panel tab shows the page title or, if there is none, the filename. Opening another HTML file replaces the page and discards unsaved input. Close the preview tab to return to **Related files**.
 
-When the current HTML file or a local file it loaded changes, the side panel reloads the page. **You lose any unsaved input on the page.** If you are on another tab, the update waits until you return. Select **Reload** if the page still looks out of date. Temporary attachments and separate windows do not reload automatically.
+When the current HTML file or a local file it loaded changes, the side panel reloads the page. **You lose any unsaved input on the page.** If you are on another tab, the update waits until you return. Select **Reload** if the page still looks out of date. Temporary HTML files and attachments open as single documents without access to neighboring files. They and separate windows do not reload automatically.
 
 To inspect the source first, select the filename in **Related files**. Choose **Run HTML preview** or press `Ctrl/⌘ + Shift + V` to run it. Hold `Ctrl` (`⌘` on macOS) while clicking a file link in a message to open the file in a separate window.
 

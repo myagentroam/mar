@@ -79,13 +79,10 @@ export async function previewFiles(page: Page) {
   )('fastify')();
   let preview: ConversationHtmlPreview | undefined;
   let changed: ((previewId: string) => Promise<void>) | undefined;
-  const store = {
-    async filePage(_: number, query: { path?: string | undefined }) {
-      return { files: projections.filter((f) => 'files/' + f.relativePath === query.path) };
-    },
-    filePath(_: number, file: { relativePath: string }) {
-      return join(root, file.relativePath);
-    }
+  const resolveSiteFile = async (path: string) => {
+    const file = projections.find((f) => f.relativePath === path);
+    if (!file) throw new Error('CONVERSATION_FILE_NOT_FOUND');
+    return { file: { ...file, sitePath: path }, path: join(root, path) };
   };
   page.once('close', () => {
     preview?.close();
@@ -128,7 +125,7 @@ export async function previewFiles(page: Page) {
               return { closed: true };
             }
             preview?.close();
-            preview = new ConversationHtmlPreview(previewId, store, 7, 'conversation-1', () => {
+            preview = new ConversationHtmlPreview(previewId, resolveSiteFile, () => {
               void changed?.(previewId);
             });
             await preview.resolve(path);
@@ -162,6 +159,17 @@ export async function previewFiles(page: Page) {
       contentType: 'application/json',
       body: result.rawPayload
     });
+  });
+  await page.route('**/conversations/conversation-1/files/metadata?*', (route) => {
+    const logicalPath = new URL(route.request().url()).searchParams.get('path');
+    const file = projections.find(
+      (item) => '/workspace/files/' + item.relativePath === logicalPath
+    );
+    return file
+      ? route.fulfill({
+          json: { ...file, logicalPath, sitePath: file.relativePath }
+        })
+      : route.fulfill({ status: 404 });
   });
   for (const file of projections) {
     await page.route('**/files/' + file.id + '/metadata', (route) => route.fulfill({ json: file }));

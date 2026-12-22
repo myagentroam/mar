@@ -831,6 +831,30 @@ for (const phase of ['completion', 'history restore']) {
   });
 }
 
+test('Completion keeps decoded images and surrounding Markdown mounted', async ({ page }) => {
+  const append = streamBatch(await openTextStream(page));
+  await page.route('**/preview.svg*', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>'
+    })
+  );
+  const reply = page.locator('[data-reply]');
+  const image = reply.locator('img');
+  await append('### Report\n\n![Chart](preview.svg)');
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  const nodes = await reply.evaluateHandle((root) => [...root.querySelectorAll('h3,img')]);
+  await append('\n\nResults\n\n~~~ts\nconst x = 1;\n~~~');
+  const code = await reply.locator('code').evaluateHandle((node) => node);
+  await expect(reply).toHaveAttribute('data-streaming-fences', '');
+  await page.getByTestId('finish-text').click();
+  await expect(reply).not.toHaveAttribute('data-streaming-fences', '');
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  await expect(image).toHaveCSS('filter', 'none');
+  expect(await nodes.evaluate((items) => items.every((node) => node.isConnected))).toBe(true);
+  expect(await code.evaluate((node) => node.isConnected)).toBe(true);
+});
+
 test('Restoring a decoded thumbnail does not replay its loading transition', async ({ page }) => {
   const append = streamBatch(await openTextStream(page));
   const image = page.locator('[data-reply] img');

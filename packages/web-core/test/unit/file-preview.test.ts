@@ -20,6 +20,7 @@ import {
   shouldReadTextFilePreview,
   usesHttpRangeFilePreview,
   workspaceFileTarget,
+  workspaceMarkdownLinkTarget,
   usesRawFilePreview
 } from '../../src/util/file-preview.js';
 
@@ -409,6 +410,22 @@ describe('Web unified file preview classification', () => {
     expect(
       workspaceFileTarget('src/view/App.vue:123:0', '/workspace', 'https://console.example')
     ).toBeUndefined();
+  });
+
+  it('keeps escaped file punctuation literal in logical paths', () => {
+    const origin = 'https://console.example';
+    expect(workspaceMarkdownLinkTarget('/tmp/chart%23a%3Fb%2B%25.png', undefined, origin)).toEqual({
+      path: '/tmp/chart#a?b+%.png'
+    });
+    expect(workspaceMarkdownLinkTarget('files/note%3A12', undefined, origin)).toEqual({
+      path: 'files/note:12'
+    });
+    expect(workspaceMarkdownLinkTarget('files/note:12', undefined, origin)).toEqual({
+      path: 'files/note',
+      line: 12
+    });
+    expect(workspaceMarkdownLinkTarget('files/note?key=x', undefined, origin)).toBeUndefined();
+    expect(workspaceMarkdownLinkTarget('files/note#fragment', undefined, origin)).toBeUndefined();
   });
 
   it('Resolves hash line anchors through the same Windows and POSIX file target rules', () => {

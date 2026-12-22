@@ -798,6 +798,20 @@ describe('conversation hosting protocol', () => {
       relativePath: 'reports/final.pdf',
       deleteRevision: 'rev-1'
     });
+    const link = {
+      ...projection,
+      category: 'FILE',
+      logicalPath: '/tmp/ report.pdf',
+      relativePath: ' report.pdf',
+      displayName: ' report.pdf',
+      deleteRevision: undefined
+    };
+    expect(conversationFileProjectionSchema.parse(link)).toMatchObject(link);
+    for (const invalid of [
+      { ...link, deleteRevision: 'rev-1' },
+      { ...projection, sitePath: 'file' }
+    ])
+      expect(conversationFileProjectionSchema.safeParse(invalid).success).toBe(false);
     expect(projection).not.toHaveProperty('futureField');
     expect(
       conversationFileProjectionSchema.safeParse({ ...projection, deleteRevision: '' }).success
@@ -1148,6 +1162,13 @@ describe('conversation hosting protocol', () => {
         watchId: 'watch_1234'
       })
     ).toMatchObject({ conversationId: 'conversation-1' });
+    const linked = { conversationId: 'conversation-1', path: '/tmp/chart.svg' };
+    expect(conversationFileReadInputSchema.parse(linked)).toEqual(linked);
+    for (const path of ['/', '/tmp/../a', '//tmp/a', '/tmp/./a', '/tmp/a\\b', 'C:/a', 'a\0b'])
+      expect(conversationFileReadInputSchema.safeParse({ ...linked, path }).success).toBe(false);
+    expect(
+      conversationFileReadInputSchema.safeParse({ ...linked, fileId: 'also-id' }).success
+    ).toBe(false);
     expect(
       conversationFileReadInputSchema.safeParse({
         conversationId: 'conversation-1',

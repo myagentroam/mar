@@ -3,6 +3,7 @@ import { markdownHeadingLine } from '@myagentroam/markdown-preview/heading';
 import { parseMarkdownPreviewPreference } from '../../src/service/markdown-preview-preference-service.js';
 import {
   isExternalMarkdownImageUrl,
+  resolveConversationMarkdownPath,
   resolveMarkdownWorkspacePath
 } from '../../src/util/markdown-preview.js';
 
@@ -23,6 +24,25 @@ describe('Markdown preview', () => {
       watermarkEnabled: false,
       watermarkText: ''
     });
+  });
+
+  it('resolves hosted Markdown siblings in the document mount, not the host or workspace API', () => {
+    expect(resolveConversationMarkdownPath('/tmp/report.md', 'plot%20A.png')).toBe(
+      '/tmp/plot A.png'
+    );
+    expect(resolveConversationMarkdownPath('/workspace/files/docs/report.md', '../plot.png')).toBe(
+      '/workspace/files/plot.png'
+    );
+    expect(resolveConversationMarkdownPath('files/docs/report.md', 'plot.png')).toBe(
+      'files/docs/plot.png'
+    );
+    expect(
+      resolveConversationMarkdownPath('files/docs/report.md', '/workspace/scratch/plot.png')
+    ).toBe('/workspace/scratch/plot.png');
+    expect(
+      resolveConversationMarkdownPath('/tmp/report.md', '//other.test/plot.png')
+    ).toBeUndefined();
+    expect(resolveConversationMarkdownPath('/tmp/report.md', '../other.png')).toBeUndefined();
   });
 
   it('Resolve only relative paths within the current Workspace', () => {

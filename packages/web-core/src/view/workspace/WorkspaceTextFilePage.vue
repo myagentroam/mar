@@ -131,6 +131,7 @@ const props = withDefaults(
     readonly externalMarkdown?: boolean;
     readonly html?: boolean;
     readonly renderMarkdown?: boolean;
+    readonly markdownResolvePath?: (currentPath: string, target: string) => string | undefined;
     readonly markdownResourceUrl?: (path: string) => string;
     readonly writeEnabled?: boolean;
     readonly saveFile?: (content: string, expectedRevision: string) => Promise<string>;
@@ -1708,6 +1709,7 @@ defineExpose({
           :content="editorContent"
           :path="file.path"
           :resource-url="markdownPreview.resourceUrl"
+          :resolve-path="markdownResolvePath"
           @open-file="(path, external) => emit('open-markdown-file', path, external)"
         />
         <CodeFileEditor

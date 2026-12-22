@@ -9,7 +9,7 @@ import {
 /** Chooses a browser sink before opening the stream; a failed transfer is never replayed. */
 export async function downloadWorkspaceFileToBrowser(input: {
   readonly fileName: string;
-  readonly size: number;
+  readonly size: number | null;
   readonly activeWorker?: () => Promise<ServiceWorker | undefined>;
   readonly download: (sink: WorkspaceDownloadSink, signal?: AbortSignal) => Promise<void>;
 }): Promise<'COMPLETED' | 'CANCELLED'> {
@@ -60,7 +60,7 @@ const BACKPRESSURE_TIMEOUT_MS = 30_000;
 
 export async function createWorkspaceDirectDownloadStream(
   fileName: string,
-  size: number,
+  size: number | null,
   activeWorker: () => Promise<ServiceWorker | undefined>
 ): Promise<WorkspaceDirectDownloadStream> {
   const worker = await activeWorker();

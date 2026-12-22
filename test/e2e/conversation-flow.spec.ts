@@ -848,11 +848,25 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect(tail.files).toEqual([]);
     expect(tail.directories).toHaveLength(1);
     expect(tail.nextCursor).toBeUndefined();
-    const exact = await readJson<ConversationFiles>(
+    const exact = await readJson<{ logicalPath: string; relativePath: string }>(
       admin.context,
-      listUrl + '?path=paged%2F12.txt&view=lookup'
+      listUrl + '/metadata?path=paged%2F12.txt'
     );
-    expect(exact.files.map((f) => f.relativePath)).toEqual(['paged/12.txt']);
+    expect(exact).toMatchObject({ logicalPath: 'paged/12.txt', relativePath: 'paged/12.txt' });
+    const generated = await admin.context.get(
+      listUrl + '/content?path=' + encodeURIComponent(generatedImagesLogicalPath + '/previous.png')
+    );
+    expect(generated.status()).toBe(200);
+    expect(await generated.body()).toEqual(previousImageBytes);
+    const privatePath = generatedImagesLogicalPath.replace(
+      /generated_images$/u,
+      'private-session-marker.txt'
+    );
+    expect(
+      (
+        await admin.context.get(listUrl + '/metadata?path=' + encodeURIComponent(privatePath))
+      ).status()
+    ).toBe(404);
     const deletedFolder = await writeJson<{ deletedPath: string }>(
       admin,
       'DELETE',
@@ -2269,7 +2283,6 @@ async function expectTemplateMemberUploads(
     );
     expect(projection).toMatchObject({ id: upload.file.id, size: file.size });
     const readTicket = await post(`${base}/files/${upload.file.id}/stream-ticket`, {
-      revision: `${projection.updatedAt}-${projection.size}`,
       range: { offset: 3, length: file.size - 5 }
     });
     const { ticket: downloadGrant } = await expectJson<{ ticket: string }>(readTicket, 200);
@@ -2285,6 +2298,29 @@ async function expectTemplateMemberUploads(
     for await (const chunk of download) downloaded.push(chunk);
     await download.endWrite();
     expect(Buffer.concat(downloaded)).toEqual(Buffer.from(bytes.subarray(3, -2)));
+
+    // The same member can read the logical path without a file-list grant or a file ID.
+    const path = '/workspace/files/' + upload.file.relativePath;
+    const linked = await readJson<ConversationFileProjection>(
+      member.context,
+      `${base}/files/metadata?path=${encodeURIComponent(path)}`
+    );
+    expect(linked.logicalPath).toBe(path);
+    expect(linked.deleteRevision).toBeUndefined();
+    const linkTicket = await post(`${base}/files/stream-ticket`, {
+      path,
+      range: { offset: 7, length: 121 }
+    });
+    const { ticket: linkedGrant } = await expectJson<{ ticket: string }>(linkTicket, 200);
+    const linkedStream = await relay.openStream(
+      { kind: 'conversation-file-download', grant: linkedGrant },
+      signal
+    );
+    if (!linkedStream) throw new Error('Expected linked file stream');
+    const linkedBytes: Uint8Array[] = [];
+    for await (const chunk of linkedStream) linkedBytes.push(chunk);
+    await linkedStream.endWrite();
+    expect(Buffer.concat(linkedBytes)).toEqual(Buffer.from(bytes.subarray(7, 128)));
 
     // Use the same name and request id as the durable upload. Only the purpose differs.
     for (const attachment of [file, new File([bytes], 'clip.mp4', { type: 'video/mp4' })]) {
@@ -2327,10 +2363,9 @@ async function expectTemplateMemberUploads(
         ).ok()
       ).toBe(false);
       if (attachment === file) {
-        const { id, updatedAt, size } = receipt.upload.file;
+        const { id } = receipt.upload.file;
         const grant = await expectJson<{ ticket: string }>(
           await post(`${base}/files/${id}/stream-ticket`, {
-            revision: `${updatedAt}-${size}`,
             range: { offset: 0, length: 32 }
           }),
           200

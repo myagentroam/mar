@@ -4,10 +4,10 @@ import { ref, watch } from 'vue';
 import { conversationWorkProcessProjection } from '../../src/util/conversation-work-process.js';
 import { ApiError } from '../../src/util/api-error.js';
 import { createConversationFilePreviewService } from '../../src/service/conversation-file-preview-service.js';
+import { conversationFileUrl } from '../../src/util/conversation-file-reference.js';
 import { createConversationWatchService } from '../../src/service/conversation-watch-service.js';
 import {
   createConversationWorkspaceService,
-  conversationFileForPath,
   type ConversationRequest
 } from '../../src/service/conversation-workspace-service.js';
 
@@ -881,64 +881,23 @@ describe('Web Conversation Workspace Service', () => {
     }
   );
 
-  it('Only explicit dialog file paths are resolved to the current authoritative file projection', () => {
-    const files = [
-      {
-        id: 'output-file',
-        conversationId: 'conversation-1',
-        category: 'OUTPUT',
-        relativePath: 'reports/result.txt',
-        displayName: 'result.txt',
-        mimeType: 'text/plain',
-        size: 6,
-        source: 'AGENT',
-        turnId: 'turn-1',
-        itemId: 'item-1',
-        createdAt: 1,
-        updatedAt: 1
-      },
-      {
-        id: 'upload-file',
-        conversationId: 'conversation-1',
-        category: 'UPLOAD',
-        relativePath: 'input.txt',
-        displayName: 'input.txt',
-        mimeType: 'text/plain',
-        size: 5,
-        source: 'USER',
-        createdAt: 1,
-        updatedAt: 1
-      }
-    ] as const;
-
-    expect(conversationFileForPath(files, '/workspace/output/reports/result.txt')?.id).toBe(
-      'output-file'
-    );
-    expect(conversationFileForPath(files, 'output/reports/result.txt')?.id).toBe('output-file');
-    expect(conversationFileForPath(files, '/workspace/inbox/input.txt')?.id).toBe('upload-file');
-    expect(conversationFileForPath(files, 'reports/result.txt')?.id).toBe('output-file');
-    expect(
-      conversationFileForPath(
-        [...files, { ...files[1], id: 'duplicate-upload', relativePath: 'reports/result.txt' }],
-        'reports/result.txt'
-      )
-    ).toBeUndefined();
-    const original = { ...files[1], category: 'FILE' as const };
-    const migrated = [
-      original,
-      { ...original, id: 'preserved', relativePath: 'previous-output-1/input.txt' }
-    ];
-    expect(conversationFileForPath(migrated, '/workspace/output/input.txt')).toBeUndefined();
-    expect(conversationFileForPath(migrated, '/workspace/inbox/input.txt')?.id).toBe(original.id);
-    expect(
-      conversationFileForPath(migrated, '/workspace/files/previous-output-1/input.txt')?.id
-    ).toBe('preserved');
-    expect(conversationFileForPath([original], '/workspace/output/input.txt')?.id).toBe(
-      original.id
-    );
-    expect(conversationFileForPath(files, '/workspace/output/missing.txt')).toBeUndefined();
-    expect(conversationFileForPath(files, '/output/reports/result.txt')).toBeUndefined();
-    expect(conversationFileForPath(files, '/reports/result.txt')).toBeUndefined();
+  it('keeps logical paths intact without a directory lookup or a revision parameter', () => {
+    for (const path of [
+      '/workspace/files/a b.png',
+      '/tmp/a&b.png',
+      '/workspace/scratch/图.png',
+      'reports/result.txt',
+      '/workspace/output/input.txt',
+      '/workspace/inbox/input.txt'
+    ]) {
+      const content = conversationFileUrl(
+        { nodeId: 'node-1', conversationId: 'conversation-1', path },
+        'content'
+      );
+      const url = new URL(content, 'https://console.example');
+      expect(url.pathname).toBe('/api/nodes/node-1/conversations/conversation-1/files/content');
+      expect([...url.searchParams]).toEqual([['path', path]]);
+    }
   });
 
   it('Binary previews and downloads use controlled content URLs without reading or stitching Base64 shards', async () => {
@@ -1623,6 +1582,41 @@ describe('Web Conversation Workspace Service', () => {
     expect(workspace.handleWatchEvent(currentFrame)).toBe(true);
     await expect(restarted).resolves.toBeUndefined();
     await expect(initial).resolves.toBeUndefined();
+  });
+
+  it('keeps paged file publications through settlement but replaces them on history reset and reconnect', async () => {
+    const { workspace, frame } = recoveryHarness();
+    workspace.selectConversation('node-1', 'conversation-1');
+    function publish(sequence: number, historyVersion: string) {
+      expect(
+        workspace.handleWatchEvent({
+          ...frame(),
+          snapshotSequence: sequence,
+          payload: {
+            ...snapshot,
+            fileListing: 'paged',
+            files: [],
+            historyVersion,
+            snapshotSequence: sequence
+          }
+        })
+      ).toBe(true);
+      return workspace.snapshot.value!.files;
+    }
+    try {
+      const initial = workspace.beginSelectedConversationWatch();
+      const files = publish(1, 'epoch-1');
+      await initial;
+      expect(publish(2, 'epoch-1')).toBe(files);
+      const reset = publish(3, 'epoch-2');
+      expect(reset).not.toBe(files);
+      workspace.stopSelectedConversationWatch();
+      const reconnect = workspace.beginSelectedConversationWatch();
+      expect(publish(4, 'epoch-2')).not.toBe(reset);
+      await reconnect;
+    } finally {
+      workspace.stopSelectedConversationWatch();
+    }
   });
 
   it('accepts the previous answer without clearing a newer Run on an older settlement', async () => {

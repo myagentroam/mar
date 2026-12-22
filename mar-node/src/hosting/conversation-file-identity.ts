@@ -1,6 +1,6 @@
 import { constants, type Stats } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { lstat, open, realpath } from 'node:fs/promises';
+import { lstat, open, realpath, readdir } from 'node:fs/promises';
 
 // On the Linux hosting Node, pin the directory across lookup and use. O_NOFOLLOW
 // on the file alone cannot stop an output ancestor from redirecting a cached path.
@@ -12,9 +12,7 @@ export async function withPinnedDirectory<T>(
   const handle = await open(
     directory,
     constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
-  ).catch(() => {
-    throw new Error('CONVERSATION_FILE_INVALID');
-  });
+  ).catch(fileOpenError);
   try {
     const pinned = `/proc/self/fd/${handle.fd}`;
     if ((await realpath(pinned)) !== resolve(directory))
@@ -32,15 +30,19 @@ export async function assertRegularFile(path: string, expectedSize: number): Pro
   if (metadata.size !== expectedSize) throw new Error('CONVERSATION_FILE_INVALID');
 }
 
+function fileOpenError(error: NodeJS.ErrnoException): never {
+  throw new Error(
+    error.code === 'ENOENT' ? 'CONVERSATION_FILE_NOT_FOUND' : 'CONVERSATION_FILE_INVALID'
+  );
+}
+
 export async function openRegularFile(path: string) {
   // Windows cannot reject a final symlink at open through Node's O_NOFOLLOW.
   if (process.platform === 'win32') await regularFileMetadata(path);
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
   const handle = await withPinnedDirectory(dirname(path), (dir) =>
-    open(join(dir, basename(path)), flags)
-  ).catch(() => {
-    throw new Error('CONVERSATION_FILE_INVALID');
-  });
+    open(join(dir, basename(path)), flags).catch(fileOpenError)
+  );
   try {
     // Hosted output can come from a sandbox; enforce its existing regular-file and link policy.
     const metadata = await handle.stat();
@@ -69,4 +71,31 @@ export function assertRegularFileMetadata(metadata: Stats): void {
     metadata.size < 0
   )
     throw new Error('CONVERSATION_FILE_INVALID');
+}
+
+export async function linkedFileMetadata(root: string, path: string) {
+  const parent = dirname(join(root, path));
+  if (!(await lstat(parent).catch(missing))) return;
+  return withPinnedDirectory(parent, async (dir) => {
+    const metadata = await lstat(join(dir, basename(path))).catch(missing);
+    if (!metadata || metadata.isDirectory()) return;
+    assertRegularFileMetadata(metadata);
+    return metadata;
+  });
+}
+
+// An old output link must not silently resolve to an input with the same name.
+export async function hasPreservedOutput(root: string, path: string) {
+  const names = await withPinnedDirectory(root, (dir) => readdir(dir));
+  for (const name of names)
+    if (
+      /^previous-output(?:-\d+)?$/u.test(name) &&
+      (await linkedFileMetadata(root, name + '/' + path))
+    )
+      return true;
+  return false;
+}
+function missing(error: NodeJS.ErrnoException) {
+  if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+  return undefined;
 }

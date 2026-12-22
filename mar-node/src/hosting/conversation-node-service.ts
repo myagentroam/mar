@@ -22,10 +22,11 @@ import {
 } from './conversation-templates.js';
 export type { ConversationProcessExecutorInput } from './conversation-templates.js';
 import {
-  readConversationFileRange,
+  withConversationFileRange,
   withConversationFileSource
 } from './conversation-file-reader.js';
 import { copyConversationPreferences } from './conversation-preferences.js';
+import { resolveConversationLink } from './conversation-linked-file.js';
 import { ConversationUploads } from './conversation-uploads.js';
 import { ConversationRuns, type HostedProcessResources } from './conversation-runs.js';
 import { ConversationFileOperations } from './conversation-file-operations.js';
@@ -66,7 +67,8 @@ import {
   conversationFileReadInputSchema,
   conversationFileReadResultSchema,
   conversationFileStreamInputSchema,
-  conversationFileTargetInputSchema,
+  conversationFileSourceSchema,
+  type ConversationFileSource,
   conversationFilesInputSchema,
   conversationHistoryInputSchema,
   conversationHistoryPageSchema,
@@ -1326,7 +1328,15 @@ export class ConversationNodeService {
     return this.conversationWatch.setPreview(input, session, userId, {
       path: input.path,
       create: (changed) =>
-        new ConversationHtmlPreview(input.previewId, store, userId, input.conversationId, changed)
+        new ConversationHtmlPreview(
+          input.previewId,
+          (path) =>
+            this.fileSource(payload, {
+              conversationId: input.conversationId,
+              path: '/workspace/files/' + path
+            }),
+          changed
+        )
     });
   }
 
@@ -1341,15 +1351,29 @@ export class ConversationNodeService {
     return preview.read(input.path, input.offset, input.limit);
   }
 
+  private async fileSource(payload: ConversationRequestPayload, target: ConversationFileSource) {
+    const { path, file } = await this.fileLocation(payload, target);
+    return withConversationFileSource(path, file, async (source) => ({ path, file: source.file }));
+  }
+
+  private async fileLocation(payload: ConversationRequestPayload, target: ConversationFileSource) {
+    const { store } = this.options;
+    const conversation = store.requireConversation(payload.userId, target.conversationId);
+    this.assertTemplateContext(payload, conversation);
+    if ('path' in target)
+      return resolveConversationLink(store, this.templates, conversation, target.path);
+    const file = await this.conversationUploads.resolveFile(
+      payload.userId,
+      target.conversationId,
+      target.fileId
+    );
+    return { file, path: this.conversationUploads.attachmentPath(payload.userId, file) };
+  }
+
   private async readFile(raw: unknown): Promise<unknown> {
     const payload = conversationRequest(raw);
     const input = conversationFileReadInputSchema.parse(payload.data);
-    const file = await this.conversationUploads.resolveFile(
-      payload.userId,
-      input.conversationId,
-      input.fileId
-    );
-    const path = this.conversationUploads.attachmentPath(payload.userId, file);
+    const { file, path } = await this.fileLocation(payload, input);
     const offset = input.offset ?? 0;
     const limit = Math.min(input.limit ?? MAX_FILE_READ_BYTES, MAX_FILE_READ_BYTES);
     return withConversationFileSource(path, file, async (source) => {
@@ -1374,47 +1398,28 @@ export class ConversationNodeService {
 
   private describeFile(raw: unknown): Promise<ConversationFileProjection> {
     const payload = conversationRequest(raw);
-    const { conversationId, fileId } = conversationFileTargetInputSchema.parse(payload.data);
-    const store = this.options.store;
-    this.assertTemplateContext(payload, store.requireConversation(payload.userId, conversationId));
-    return this.conversationUploads.describeFile(payload.userId, conversationId, fileId);
+    const target = conversationFileSourceSchema.parse(payload.data);
+    return this.fileSource(payload, target).then(({ file }) => file);
   }
 
   private async prepareFileDownload(raw: unknown): Promise<{ grant: string }> {
     const payload = conversationRequest(raw);
-    const { conversationId, fileId, revision, range } = conversationFileStreamInputSchema.parse(
-      payload.data
+    const target = conversationFileStreamInputSchema.parse(payload.data);
+    if (this.disablePrepared) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+    this.assertTemplateContext(
+      payload,
+      this.options.store.requireConversation(payload.userId, target.conversationId)
     );
-    const store = this.options.store;
-    const requireSource = () => {
-      if (this.disablePrepared) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
-      this.assertTemplateContext(
-        payload,
-        store.requireConversation(payload.userId, conversationId)
-      );
-      return this.conversationUploads.resolveFile(payload.userId, conversationId, fileId);
-    };
-    await requireSource();
     return {
       grant: this.fileStreamGrants.issue('conversation-file-download', async (stream, signal) => {
         const lifetime = this.fileStreamLifetime.signal;
         const close = () => stream.reset('CONVERSATION_HOSTING_UNAVAILABLE');
         lifetime.addEventListener('abort', close, { once: true });
         try {
-          const file = await requireSource();
-          // Match the Hosted file projection, not platform identity or timestamps from the transport.
-          if (revision !== `${file.updatedAt}-${file.size}`)
-            throw new Error('CONVERSATION_FILE_CONFLICT');
-          const offset = range?.offset ?? 0;
-          const length = range?.length ?? file.size;
-          if (offset > file.size || length > file.size - offset)
-            throw new Error('CONVERSATION_FILE_RANGE_INVALID');
-          const path = this.conversationUploads.attachmentPath(payload.userId, file);
-          await sendFileDownload(
-            stream,
-            readConversationFileRange(path, offset, length),
-            length,
-            signal
+          if (this.disablePrepared) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+          const { path } = await this.fileLocation(payload, target);
+          await withConversationFileRange(path, target.range, (chunks, length) =>
+            sendFileDownload(stream, chunks, length, signal)
           );
         } catch (error) {
           if (!signal.aborted) {

@@ -29,6 +29,22 @@ export function matchesFileRevision(
   );
 }
 
+/** A message link has no deletion token. Match the persistent target, not a
+ * coincidentally equal path inside a temporary mount, and preserve newer previews. */
+export function deletionAffectsPreview(
+  node: ConversationFileTreeNode,
+  before: ConversationFileProjection | undefined,
+  current: ConversationFileProjection | undefined
+) {
+  if (!before || before !== current) return false;
+  const path = before.logicalPath === undefined ? before.relativePath : before.sitePath;
+  if (!path || before.category === 'ATTACHMENT') return false;
+  if (node.kind === 'DIRECTORY') return path.startsWith(node.path + '/');
+  return before.logicalPath === undefined
+    ? matchesFileRevision(node.file, before)
+    : node.file.id === before.id && node.path === path;
+}
+
 interface MutableDirectory {
   readonly name: string;
   readonly path: string;

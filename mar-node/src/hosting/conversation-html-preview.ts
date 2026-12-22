@@ -1,6 +1,6 @@
 import { watch, readFileSync, type FSWatcher } from 'node:fs';
 import { join, dirname } from 'node:path';
-import type { ConversationStore } from './conversation-store.js';
+import type { ConversationFileProjection } from '@myagentroam/protocol';
 import { withConversationFileSource } from './conversation-file-reader.js';
 
 // The build stages only the opaque-frame script, never the Web application.
@@ -21,9 +21,9 @@ export class ConversationHtmlPreview {
   private closed = false;
   constructor(
     readonly id: string,
-    private readonly store: Pick<ConversationStore, 'filePage' | 'filePath'>,
-    private readonly userId: number,
-    private readonly conversationId: string,
+    private readonly resolveSiteFile: (
+      path: string
+    ) => Promise<{ file: ConversationFileProjection; path: string }>,
     private readonly changed: () => void
   ) {}
 
@@ -44,15 +44,8 @@ export class ConversationHtmlPreview {
   }
 
   async resolve(path: string) {
-    const { files } = await this.store.filePage(this.userId, {
-      conversationId: this.conversationId,
-      view: 'lookup',
-      path: 'files/' + path
-    });
-    const file = files[0];
-    if (this.closed || !file || file.category !== 'FILE' || file.relativePath !== path)
-      throw new Error('CONVERSATION_FILE_NOT_FOUND');
-    const target = this.store.filePath(this.userId, file);
+    const { file, path: target } = await this.resolveSiteFile(path);
+    if (this.closed || file.sitePath !== path) throw new Error('CONVERSATION_FILE_NOT_FOUND');
     const previous = this.resources.get(target);
     if (
       (previous === undefined && this.resources.size >= 512) ||

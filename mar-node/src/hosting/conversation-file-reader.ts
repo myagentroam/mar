@@ -11,35 +11,43 @@ interface ConversationFileSource {
   readImage(maxBytes: number): Promise<Buffer>;
 }
 
-/** Reads the authorized logical range without revalidating filesystem identity at stream FIN. */
-export async function* readConversationFileRange(
+/** Open once. Only the authorized range and the current handle determine the transfer. */
+export async function withConversationFileRange(
   path: string,
-  offset: number,
-  length: number
-): AsyncIterable<Uint8Array> {
-  const { handle } = await openRegularFile(path);
+  range: { offset: number; length: number } | undefined,
+  send: (chunks: AsyncIterable<Uint8Array>, length: number) => Promise<void>
+): Promise<void> {
+  const { handle, metadata } = await openRegularFile(path);
   try {
-    for (let remaining = length; remaining > 0;) {
-      const bytes = await readExactly(handle, offset, Math.min(remaining, NODE_STREAM_CHUNK_BYTES));
-      offset += bytes.byteLength;
-      remaining -= bytes.byteLength;
-      yield bytes;
-    }
+    const offset = range?.offset ?? 0;
+    const length = range?.length ?? metadata.size;
+    if (offset > metadata.size || length > metadata.size - offset)
+      throw new Error('CONVERSATION_FILE_RANGE_INVALID');
+    await send(readRange(handle, offset, length), length);
   } finally {
     await handle.close();
+  }
+}
+
+async function* readRange(handle: FileHandle, offset: number, length: number) {
+  for (let remaining = length; remaining > 0;) {
+    const bytes = await readExactly(handle, offset, Math.min(remaining, NODE_STREAM_CHUNK_BYTES));
+    offset += bytes.byteLength;
+    remaining -= bytes.byteLength;
+    yield bytes;
   }
 }
 
 /** Reads the HTTP preview from the same regular-file handle that supplies its metadata. */
 export async function withConversationFileSource<T>(
   path: string,
-  file: ConversationFileProjection,
+  file: ConversationFileProjection | ((metadata: Stats) => ConversationFileProjection),
   use: (source: ConversationFileSource) => Promise<T>
 ): Promise<T> {
   const { handle, metadata } = await openRegularFile(path);
   try {
     return await use({
-      file: projectFile(file, metadata),
+      file: typeof file === 'function' ? file(metadata) : projectFile(file, metadata),
       read: (offset, length) => readExactly(handle, offset, length),
       readImage: (maxBytes) => readImagePreviewBytes(handle, metadata.size, maxBytes)
     });

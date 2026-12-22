@@ -9,12 +9,14 @@ const props = defineProps<{
   readonly content: string;
   readonly path: string;
   readonly resourceUrl: (path: string) => string;
+  readonly resolvePath?: typeof resolveMarkdownWorkspacePath | undefined;
   readonly standardStyle?: boolean;
 }>();
 const emit = defineEmits<{ 'open-file': [path: string, external: boolean] }>();
 const source = computed(() => {
   const { path, content, resourceUrl, standardStyle } = props;
-  const resolveLink = (target: string) => resolveMarkdownWorkspacePath(path, target);
+  const resolveLink = (target: string) =>
+    (props.resolvePath ?? resolveMarkdownWorkspacePath)(path, target);
   return {
     type: 'markdown' as const,
     text: content,

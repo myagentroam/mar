@@ -1,3 +1,4 @@
+import { conversationFileUrl } from '../util/conversation-file-reference.js';
 import { NodeConnection, type NodeConnectionPath } from '@myagentroam/protocol/node-connection';
 import { openNodeRelayPath } from '@myagentroam/protocol/node-relay-path';
 import type { NodeStream } from '@myagentroam/protocol/node-stream';
@@ -248,9 +249,12 @@ async function connectRelay(
         url = `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/uploads/${encodeURIComponent(uploadId)}/stream-ticket`;
         input = {};
       } else if (kind === 'conversation-file-download') {
-        const { conversationId, fileId, ...descriptor } = request.descriptor;
-        url = `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(fileId)}/stream-ticket`;
-        input = descriptor;
+        const descriptor = request.descriptor;
+        url = conversationFileUrl({ nodeId, ...descriptor }, 'stream-ticket');
+        input = {
+          range: descriptor.range,
+          ...('path' in descriptor ? { path: descriptor.path } : {})
+        };
       } else {
         const { descriptor } = request;
         url = `/api/workspaces/${encodeURIComponent(descriptor.resource.workspaceId)}/file-stream-ticket`;

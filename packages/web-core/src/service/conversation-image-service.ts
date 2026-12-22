@@ -34,9 +34,9 @@ export interface ConversationImageSourceInput {
 
 interface ConversationImageServiceOptions {
   readonly sourceUrl?: (input: ConversationImageSourceInput) => string | undefined;
+  readonly downloadFor?: (source: string) => (() => Promise<void>) | undefined;
   readonly fileAttachments?: {
     readonly target: Readonly<Ref<string | undefined>>;
-    readonly downloadFor?: (source: string) => (() => Promise<void>) | undefined;
     readonly revalidate: (file: ComposerAttachmentFile) => Promise<unknown>;
     readonly sourceUrl: (file: ComposerAttachmentFile, revision: number) => string;
   };
@@ -244,7 +244,7 @@ export function createConversationImageService(
 
   // Capture the authorized resource at open time; a late action cannot target a different pane.
   function downloadAction(url: string) {
-    const download = options.fileAttachments?.downloadFor?.(url);
+    const download = options.downloadFor?.(url);
     if (!download) return {};
     return {
       download: async () => {

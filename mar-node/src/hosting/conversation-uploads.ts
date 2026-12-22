@@ -367,18 +367,6 @@ export class ConversationUploads {
     return file;
   }
 
-  /** A receipt outlives the scratch file. Revalidate before advertising an
-   * attachment for preview; actual reads validate the opened handle instead. */
-  async describeFile(userId: number, conversationId: string, fileId: string) {
-    const file = await this.resolveFile(userId, conversationId, fileId);
-    if (file.category === 'ATTACHMENT') {
-      await assertRegularFile(this.attachmentPath(userId, file), file.size).catch(() => {
-        throw new Error('CONVERSATION_FILE_NOT_FOUND');
-      });
-    }
-    return file;
-  }
-
   /** A completed message upload is readable by ID, never a directory projection. */
   async resolveFile(
     userId: number,

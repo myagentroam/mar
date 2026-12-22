@@ -221,6 +221,80 @@ describe('Server hosted conversation routes', () => {
     }
   });
 
+  it('reads a logical path without listing files and keeps ID and path requests exclusive', async () => {
+    const fixture = routeFixture();
+    const app = Fastify();
+    const issueFileStreamTicket = vi.fn(async () => 'path-ticket');
+    registerConversationRoutes({
+      app,
+      directory: directoryFixture(),
+      ...fixture,
+      issueFileStreamTicket,
+      publicOrigin: undefined
+    });
+    const path = '/tmp/a b.png';
+    const file = {
+      id: 'linked',
+      logicalPath: path,
+      conversationId: 'conversation-1',
+      category: 'FILE',
+      relativePath: 'a b.png',
+      displayName: 'a b.png',
+      mimeType: 'image/png',
+      size: 3,
+      createdAt: 1,
+      updatedAt: 1
+    };
+    const base = '/api/nodes/node-1/conversations/conversation-1/files/';
+    const get = (url: string) => app.inject({ method: 'GET', url: base + url, headers });
+    fixture.nodeControl.requestConversationNode.mockImplementation(
+      async (_nodeId: string, op: string, payload: unknown) => {
+        if (op === 'conversation.runtime.get') return conversationSnapshot();
+        const query = payload as { path: string; offset: number; limit: number };
+        expect(query.path).toBe(path);
+        if (op === 'conversation.runtime.file.describe') return file;
+        expect(op).toBe('conversation.runtime.file.read');
+        const bytes = Buffer.from('png').subarray(query.offset, query.offset + query.limit);
+        const end = query.offset + bytes.length;
+        return {
+          file,
+          bytes,
+          offset: query.offset,
+          eof: end === 3,
+          nextOffset: end === 3 ? null : end
+        };
+      }
+    );
+    try {
+      expect((await get('content?path=..%2Ftmp')).statusCode).toBe(400);
+      expect((await get('file-id/content?path=x')).statusCode).toBe(400);
+      const suffix = '?path=' + encodeURIComponent(path);
+      expect((await get('metadata' + suffix)).json()).toEqual(file);
+      expect((await get('content' + suffix)).body).toBe('png');
+      expect((await get('content' + suffix + '&path=other')).statusCode).toBe(400);
+      expect((await get('metadata' + suffix + '&path=other')).statusCode).toBe(400);
+      const post = (payload: Record<string, unknown>) =>
+        app.inject({ method: 'POST', url: base + 'stream-ticket', headers, payload });
+      expect((await post({ path, revision: '1-3' })).statusCode).toBe(400);
+      expect((await post({ fileId: 'id' })).statusCode).toBe(400);
+      expect((await post({ path, fileId: 'id' })).statusCode).toBe(400);
+      expect(issueFileStreamTicket).not.toHaveBeenCalled();
+      expect((await post({ path })).json()).toEqual({ ticket: 'path-ticket' });
+      expect(issueFileStreamTicket).toHaveBeenCalledWith(
+        expect.objectContaining({
+          descriptor: { conversationId: 'conversation-1', path },
+          templateId: 'template-1'
+        })
+      );
+      fixture.templates.assertCanUse.mockRejectedValueOnce(
+        new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED')
+      );
+      expect((await get('content' + suffix)).statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('streams native Hosted previews with Range and SVG safety without pinning timestamps', async () => {
     const fixture = routeFixture();
     const imageContent = Buffer.alloc(1_980_000, 0xab);

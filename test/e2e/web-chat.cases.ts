@@ -1358,7 +1358,7 @@ test('Conversation entry aligns compact controls across languages and viewport s
 
 for (const paged of [false, true]) {
   test(
-    'Hosted reply images appear inline and open previews only for projected files' +
+    'Hosted reply images use stable paths independently of the files panel' +
       (paged ? ' (paged)' : ''),
     async ({ page }) => checkHostedReplyImages(page, paged)
   );
@@ -1387,24 +1387,15 @@ async function checkHostedReplyImages(page: Page, paged: boolean) {
     displayName: 'chart.svg',
     mimeType: 'image/svg+xml'
   };
-  const contentPath = '/api/nodes/node-1/conversations/conversation-1/files/file-chart/content';
+  const contentPath = '/api/nodes/node-1/conversations/conversation-1/files/content';
   let imageWidth = 16;
-  let published = false;
   const lookups: string[] = [];
-  if (paged)
-    await page.route('**/conversations/conversation-1/files?*', (route) => {
-      const params = new URL(route.request().url()).searchParams;
-      if (params.get('view') !== 'lookup')
-        return json(route, { files: [], directories: ['plots'] });
-      const path = params.get('path')!;
-      lookups.push(path);
-      return json(route, {
-        files:
-          published && ['files/plots/chart.svg', 'plots/chart.svg'].includes(path)
-            ? [{ ...chart, updatedAt: chart.updatedAt + (imageWidth === 32 ? 1 : 0) }]
-            : []
-      });
-    });
+  const requests: string[] = [];
+  await page.route('**/conversations/conversation-1/files?*', (route) => {
+    if (new URL(route.request().url()).searchParams.get('view') === 'lookup')
+      lookups.push(route.request().url());
+    return json(route, { files: [], directories: [] });
+  });
   await page.route('**/api/nodes/node-1/conversation-templates/template-1/model-options', (route) =>
     json(route, { models: snapshot.models, defaultModelId: 'model-1' })
   );
@@ -1423,13 +1414,17 @@ async function checkHostedReplyImages(page: Page, paged: boolean) {
       files: []
     })
   );
-  await page.route(`**${contentPath}*`, (route) =>
-    route.fulfill({
+  await page.route(`**${contentPath}*`, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const path = query.get('path')!;
+    requests.push(path);
+    if (path === '/workspace/chart.svg') return route.fulfill({ status: 404 });
+    return route.fulfill({
       contentType: 'image/svg+xml',
       headers: { 'x-mar-image-resized': '0' },
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="${imageWidth}" height="8"/>`
-    })
-  );
+    });
+  });
   const rawRequests: string[] = [];
   await page.route(/\/(?:workspace\/(?:output\/)?chart|tmp\/private)\.svg$/u, (route) => {
     rawRequests.push(route.request().url());
@@ -1438,31 +1433,26 @@ async function checkHostedReplyImages(page: Page, paged: boolean) {
 
   await page.goto('/console?view=conversations');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  const markdown = page.locator('.agent-markdown').filter({ hasText: 'Private chart' });
-  await expect(markdown).toContainText('Output chart');
-  await expect(markdown).toContainText('Private chart');
-  await expect(markdown.locator('img')).toHaveCount(0);
-
-  if (paged)
-    await expect
-      .poll(() => [...new Set(lookups)].sort())
-      .toEqual(['files/plots/chart.svg', 'plots/chart.svg']);
-  published = true;
-  await emitMockConversationEvent(page, {
-    conversationId: conversation.id,
-    kind: 'files',
-    files: paged ? [] : [chart],
-    error: null
-  });
+  const markdown = page
+    .locator('.agent-markdown')
+    .filter({ has: page.locator('img[alt="Output chart"]') });
   const thumbnail = markdown.getByRole('img', { name: 'Output chart' });
-  const thumbnailUrl = `${contentPath}?revision=${chart.updatedAt}-${chart.size}&maxWidth=320&maxHeight=240`;
-  await expect(thumbnail).toHaveAttribute('src', thumbnailUrl);
-  await expect(markdown.getByRole('img', { name: 'Relative chart' })).toHaveAttribute(
-    'src',
-    thumbnailUrl
+  for (const [alt, path] of [
+    ['Output chart', '/workspace/files/plots/chart.svg'],
+    ['Relative chart', 'plots/chart.svg'],
+    ['Private chart', '/tmp/private.svg']
+  ] as const) {
+    const img = markdown.locator(`img[alt="${alt}"]`);
+    await expect(img).toHaveAttribute(
+      'src',
+      `${contentPath}?path=${encodeURIComponent(path)}&maxWidth=320&maxHeight=240`
+    );
+    await expect(img).toHaveAttribute('data-image-state', 'ready');
+  }
+  await expect(markdown.locator('img[alt="Template chart"]')).toHaveAttribute(
+    'data-image-state',
+    'failed'
   );
-  await expect(markdown.getByRole('img')).toHaveCount(2);
-  await expect(markdown).toContainText('Template chart');
   await expect
     .poll(() => thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBe(16);
@@ -1489,9 +1479,11 @@ async function checkHostedReplyImages(page: Page, paged: boolean) {
     files: paged ? [] : [{ ...chart, updatedAt: chart.updatedAt + 1 }],
     error: null
   });
-  await expect
-    .poll(() => thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth))
-    .toBe(32);
+  await expect(thumbnail).toHaveJSProperty('naturalWidth', 16);
+  expect(lookups).toEqual([]);
+  expect(requests.filter((path) => path === '/workspace/files/plots/chart.svg')).toHaveLength(2);
+  await thumbnail.click();
+  await expect(preview.locator('img')).toHaveJSProperty('naturalWidth', 32);
   expect(rawRequests).toEqual([]);
 }
 
@@ -1775,18 +1767,30 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   );
   const hostedReadTickets = new Map<string, { offset: number; length: number }>();
   await page.route(
-    '**/api/nodes/node-1/conversations/conversation-1/files/file-1/metadata',
+    /\/api\/nodes\/node-1\/conversations\/conversation-1\/files\/(?:file-1\/metadata|metadata\?path=.*)$/u,
     async (route) => {
       fileRequests.push({
         method: route.request().method(),
         url: route.request().url(),
         body: route.request().postData() ?? ''
       });
-      await json(route, snapshot.files[0]);
+      const logicalPath = new URL(route.request().url()).searchParams.get('path');
+      if (logicalPath) expect(logicalPath).toBe('/workspace/files/result.txt');
+      await json(
+        route,
+        logicalPath
+          ? {
+              ...snapshot.files[0],
+              deleteRevision: undefined,
+              logicalPath,
+              sitePath: 'result.txt'
+            }
+          : snapshot.files[0]
+      );
     }
   );
   await page.route(
-    '**/api/nodes/node-1/conversations/conversation-1/files/file-1/stream-ticket',
+    /\/api\/nodes\/node-1\/conversations\/conversation-1\/files\/(?:file-1\/)?stream-ticket$/u,
     async (route) => {
       fileRequests.push({
         method: route.request().method(),
@@ -2644,9 +2648,10 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     .toBeLessThanOrEqual(28);
 
   await page.getByRole('link', { name: '查看结果文件' }).click();
-  await expect(filePreview.locator('.cm-content')).toContainText('result');
-  await filePreview.getByRole('button', { name: '关闭此对话框', exact: true }).click();
-  await expect(filePreview).toBeHidden();
+  const linkedPreview = page.getByRole('dialog', { name: '/workspace/files/result.txt 文件预览' });
+  await expect(linkedPreview.locator('.cm-content')).toContainText('result');
+  await linkedPreview.getByRole('button', { name: '关闭此对话框', exact: true }).click();
+  await expect(linkedPreview).toBeHidden();
   await expect(latestButton).toBeVisible();
   await latestButton.click();
   await expect(latestButton).toBeHidden();

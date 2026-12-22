@@ -52,7 +52,8 @@ const TEXT_EXTENSIONS = new Set([
 export function workspaceFileTarget(
   value: string,
   workspaceRoot: string | undefined,
-  currentOrigin: string
+  currentOrigin: string,
+  syntax: 'location' | 'markdown' = 'location'
 ): WorkspaceFileTarget | undefined {
   const sandboxReference = /^sandbox:/iu.test(value);
   const rootFileLocation =
@@ -89,7 +90,8 @@ export function workspaceFileTarget(
   } catch {
     return undefined;
   }
-  const location = decoded.match(/:(\d+)(?::(\d+))?$/u);
+  // Markdown percent escapes name literal characters; only raw suffixes locate a line.
+  const location = (syntax === 'markdown' ? source : decoded).match(/:(\d+)(?::(\d+))?$/u);
   const line = location === null ? undefined : Number(location[1]);
   const column = location?.[2] === undefined ? undefined : Number(location[2]);
   if (
@@ -97,8 +99,7 @@ export function workspaceFileTarget(
     (column !== undefined && (!Number.isSafeInteger(column) || column < 1))
   )
     return undefined;
-  const normalized = decoded
-    .replace(/:(?:\d+)(?::\d+)?$/u, '')
+  const normalized = (location ? decoded.slice(0, -location[0].length) : decoded)
     .replaceAll('\\', '/')
     .replace(/^\/([a-z]:\/)/iu, '$1');
   const normalizedRoot = workspaceRoot?.replaceAll('\\', '/');
@@ -120,8 +121,7 @@ export function workspaceFileTarget(
   if (
     path.length === 0 ||
     /^[\\/]{2,}[?.](?:[\\/]|$)/u.test(decoded) ||
-    path.includes('?') ||
-    path.includes('#') ||
+    (syntax === 'location' && (path.includes('?') || path.includes('#'))) ||
     path.includes('\0') ||
     (!isAbsolute &&
       path
@@ -141,7 +141,7 @@ export function workspaceMarkdownLinkTarget(
 ): WorkspaceFileTarget | undefined {
   // A scheme-relative URL is a web link, not a host path (even with a line fragment).
   if (value.startsWith('//')) return undefined;
-  const location = workspaceFileTarget(value, workspaceRoot, currentOrigin);
+  const location = workspaceFileTarget(value, workspaceRoot, currentOrigin, 'markdown');
   if (location !== undefined || workspaceRoot === undefined) return location;
   const hash = value.indexOf('#');
   if (hash <= 0) return undefined;

@@ -473,23 +473,23 @@ export function createWorkspaceSessionPaneController(
   const images = createConversationImageService(
     computed(() => state.workspaceTarget.value?.nodeId),
     {
+      downloadFor: (source) => {
+        const target = state.workspaceTarget.value;
+        if (!target || !source.startsWith('/api/workspaces/')) return undefined;
+        const access = options.files.attachments(target);
+        const url = new URL(source, 'http://localhost');
+        const path = url.searchParams.get('path');
+        url.searchParams.delete('preview');
+        if (!path || access.sourceUrl({ path }) !== url.pathname + url.search) return undefined;
+        return async () => {
+          try {
+            await access.download(path);
+          } catch (error) {
+            showMessage(common.errorMessage(error), 'error', error);
+          }
+        };
+      },
       fileAttachments: {
-        downloadFor: (source) => {
-          const target = state.workspaceTarget.value;
-          if (!target || !source.startsWith('/api/workspaces/')) return undefined;
-          const access = options.files.attachments(target);
-          const url = new URL(source, 'http://localhost');
-          const path = url.searchParams.get('path');
-          url.searchParams.delete('preview');
-          if (!path || access.sourceUrl({ path }) !== url.pathname + url.search) return undefined;
-          return async () => {
-            try {
-              await access.download(path);
-            } catch (error) {
-              showMessage(common.errorMessage(error), 'error', error);
-            }
-          };
-        },
         target: computed(() => {
           const target = state.workspaceTarget.value;
           return target === undefined

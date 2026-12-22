@@ -2,7 +2,7 @@ import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { directDownloadServiceWorkerPlugin } from '../../scripts/direct-download-service-worker.js';
 
-function fixture(size = 0) {
+function fixture(size: number | null = 0) {
   let source = '';
   (directDownloadServiceWorkerPlugin().generateBundle as (...args: unknown[]) => void).call({
     emitFile: (asset: { source: string }) => {
@@ -79,6 +79,15 @@ describe('direct download Service Worker stream lifecycle', () => {
     expect((await response.arrayBuffer()).byteLength).toBe(0);
     expect(response.headers.get('content-length')).toBe('0');
     expect(worker.port.close).toHaveBeenCalledOnce();
+  });
+
+  it('streams a live download to completion without declaring a stale length', async () => {
+    const worker = fixture(null);
+    const response = worker.fetch();
+    expect(response.headers.has('content-length')).toBe(false);
+    worker.send({ type: 'chunk', bytes: new Uint8Array([1, 2, 3]).buffer });
+    worker.send({ type: 'close' });
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
   });
 
   it('keeps nonempty chunks ordered and bounded by pull credit', async () => {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { resolveConversationMarkdownPath } from '../../util/markdown-preview.js';
 import { useConversationFilePicker } from '../../service/conversation-file-picker.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { useSurfaceConnection } from '../../service/surface-connection.js';
@@ -60,7 +61,7 @@ import { createConversationImageService } from '../../service/conversation-image
 import { createConversationScrollService } from '../../service/conversation-scroll-service.js';
 import {
   buildConversationFileTree,
-  matchesFileRevision,
+  deletionAffectsPreview,
   type ConversationFileTreeNode
 } from '../../service/conversation-file-tree-service.js';
 import { createConversationFilePreviewService } from '../../service/conversation-file-preview-service.js';
@@ -68,10 +69,7 @@ import { projectedFilePath } from '../../service/conversation-file-preview-servi
 import { createStandaloneFileWindowService } from '../../service/standalone-file-window-service.js';
 import { useConversationWaterfall } from '../../service/conversation-waterfall.js';
 import { translate } from '../../service/locale-preference-service.js';
-import {
-  conversationFileForPath,
-  type createConversationWorkspaceService
-} from '../../service/conversation-workspace-service.js';
+import type { createConversationWorkspaceService } from '../../service/conversation-workspace-service.js';
 import { errorCode } from '../../util/api-error.js';
 import type {
   ConversationHistoryPosition,
@@ -146,7 +144,9 @@ function openFileChange(entry: FileChangeEntry): void {
 }
 async function openChangeSourceFile(path: string): Promise<void> {
   const { current } = fileOperation();
-  const file = await resolveFile(path);
+  const file = await props.workspace
+    .describeFile({ path }, relatedFilesController.signal)
+    .catch(() => undefined);
   if (!current()) return;
   if (!file) {
     showMessage(translate('presentation.currentFileUnavailable'), 'error');
@@ -676,20 +676,6 @@ const fileTree = computed(() =>
     ? filePages.root.value
     : buildConversationFileTree(props.workspace.snapshot.value?.files ?? [])
 );
-function linkedPath(path: string) {
-  const normalized = path.replaceAll('\\', '/');
-  if (normalized.startsWith('/') && !/^\/workspace\/(?:files|inbox|output)\//u.test(normalized))
-    return;
-  const relative = normalized.replace(/^\/workspace\//u, '');
-  if (relative.split('/').some((part) => !part || part === '.' || part === '..')) return;
-  return relative;
-}
-async function resolveFile(path: string) {
-  if (!pagedFiles.value)
-    return conversationFileForPath(props.workspace.snapshot.value?.files ?? [], path);
-  const relative = linkedPath(path);
-  if (relative) return filePages.lookup(relative).catch(() => undefined);
-}
 const deciding = ref<string>();
 async function decideApproval(
   runId: string,
@@ -710,6 +696,20 @@ async function decideApproval(
 const timelineTurns = computed(() => props.workspace.turns.value);
 const conversationScrollService = createConversationScrollService();
 const conversationImages = createConversationImageService(props.workspace.selectedNodeId, {
+  downloadFor(source) {
+    if (!source.startsWith('/api/nodes/')) return;
+    const path = new URL(source, window.location.origin).searchParams.get('path');
+    if (!path || props.workspace.contentUrl({ path }) !== source) return;
+    const { selected } = fileOperation();
+    return async () => {
+      if (!selected()) return;
+      try {
+        await props.workspace.downloadFile({ path }, relatedFilesController.signal);
+      } catch (error) {
+        if (selected()) showMessage(conversationErrorMessage(error), 'error', error);
+      }
+    };
+  },
   sourceUrl: ({ nodeId, runId, imageSelector }) => {
     const conversationId = props.workspace.selectedConversationId.value;
     if (conversationId === undefined) return undefined;
@@ -1489,20 +1489,11 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   deletingFiles.value = true;
   try {
     if (!filesWritable.value) throw new Error('CONVERSATION_STATE_INVALID');
-    if (folder) {
-      const preview = filePreview.file.value;
-      await props.workspace.deleteDirectory(name, node.directoryRevision!);
-      if (!current()) return;
-      if (
-        preview?.relativePath.startsWith(name + '/') &&
-        matchesFileRevision(preview, filePreview.file.value)
-      )
-        filePreview.close();
-    } else {
-      await props.workspace.deleteFile(node.file);
-      if (!current()) return;
-      if (matchesFileRevision(node.file, filePreview.file.value)) filePreview.close();
-    }
+    const preview = filePreview.file.value;
+    if (folder) await props.workspace.deleteDirectory(name, node.directoryRevision!);
+    else await props.workspace.deleteFile(node.file);
+    if (!current()) return;
+    if (deletionAffectsPreview(node, preview, filePreview.file.value)) filePreview.close();
     showMessage(
       folder
         ? translate('conversations.folderDeleted', { name })
@@ -1543,21 +1534,19 @@ async function openLinkedFile(
   const sequence = external ? linkSequence : ++linkSequence;
   const attachmentId = conversationAttachmentId(path);
   const active = () => current() && (external || sequence === linkSequence);
-  const file = attachmentId
-    ? await props.workspace
-        .describeAttachment(attachmentId, relatedFilesController.signal)
-        .catch((error: unknown) => {
-          if (active())
-            showMessage(
-              errorCode(error) === 'CONVERSATION_FILE_NOT_FOUND'
-                ? translate('errors.attachmentExpired')
-                : conversationErrorMessage(error),
-              'error',
-              error
-            );
-          return undefined;
-        })
-    : await resolveFile(path);
+  const file = await props.workspace
+    .describeFile(attachmentId ?? { path }, relatedFilesController.signal)
+    .catch((error: unknown) => {
+      if (active())
+        showMessage(
+          attachmentId && errorCode(error) === 'CONVERSATION_FILE_NOT_FOUND'
+            ? translate('errors.attachmentExpired')
+            : conversationErrorMessage(error),
+          'error',
+          error
+        );
+      return undefined;
+    });
   if (!file || !active()) return;
   if (external) {
     const nodeId = props.workspace.selectedNodeId.value;
@@ -1569,7 +1558,7 @@ async function openLinkedFile(
       nodeId,
       workspaceId: conversationId,
       conversationId,
-      fileId: file.id,
+      ...(file.logicalPath === undefined ? { fileId: file.id } : { logicalPath: file.logicalPath }),
       path: projectedFilePath(file),
       mimeType: file.mimeType,
       size: String(file.size)
@@ -1589,11 +1578,7 @@ async function openLinkedFile(
 function markdownResourceUrl(path: string): string {
   const attachmentId = conversationAttachmentId(path);
   if (attachmentId) return props.workspace.contentUrl(attachmentId);
-  const relative = linkedPath(path);
-  const file = pagedFiles.value
-    ? relative && filePages.image(relative)
-    : conversationFileForPath(props.workspace.snapshot.value?.files ?? [], path);
-  return !file ? '' : `${props.workspace.contentUrl(file)}?revision=${file.updatedAt}-${file.size}`;
+  return props.workspace.contentUrl({ path });
 }
 
 function closeHtmlPreview(): void {
@@ -2848,6 +2833,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
             isMarkdownFile(filePreview.content.value.path)
           "
           :markdown-resource-url="markdownResourceUrl"
+          :markdown-resolve-path="resolveConversationMarkdownPath"
           :target-line="filePreview.targetLine.value"
           :target-column="filePreview.targetColumn.value"
           :write-enabled="false"

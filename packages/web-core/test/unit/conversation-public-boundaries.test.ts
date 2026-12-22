@@ -116,96 +116,105 @@ describe('Public Hosted Conversation Boundaries', () => {
     expect(secondRequests).toEqual(['/api/conversation-templates']);
   });
 
-  it('downloads a Hosted file by logical ID through its metadata and stream ticket', async () => {
-    const file = {
-      id: 'file-hosted-1',
-      conversationId: 'conversation-hosted-1',
-      category: 'OUTPUT',
-      relativePath: 'reports/result.png',
-      displayName: 'result.png',
-      mimeType: 'image/png',
-      size: 3,
-      source: 'AGENT',
-      createdAt: 1,
-      updatedAt: 2
-    } as const;
-    const payload = Uint8Array.of(17, 23, 41);
-    const requests: Array<{ path: string; init?: RequestInit }> = [];
-    const request = async (path: string, init?: RequestInit) => {
-      requests.push(init === undefined ? { path } : { path, init });
-      if (path.endsWith('/metadata')) return file;
-      if (path.endsWith('/stream-ticket')) return { ticket: 'conversation-ticket' };
-      throw new Error('UNEXPECTED_REQUEST');
-    };
-    const sockets = stubNodeRelay(payload);
-    const http = {
-      request: async <T>(path: string, init?: RequestInit) => (await request(path, init)) as T
-    };
-    const connections = createWorkbenchNodeConnectionService({ http });
-    const downloads = createConversationFileDownloadService({
-      http,
-      openStream: connections.openStream
-    });
-    const files = createConversationFileService({
-      request: http.request,
-      downloads,
-      requireContext: () => ({ nodeId: 'node-1', conversationId: file.conversationId }),
-      requireWriteContext: () => {
-        throw new Error('UNEXPECTED_WRITE');
-      },
-      sendUploadBody: vi.fn(),
-      removeFile: vi.fn(),
-      acceptFile: vi.fn()
-    });
-    const preview = createConversationFilePreviewService({
-      source: { ...files, selectedConversationId: ref(file.conversationId) }
-    });
-    const received: number[] = [];
-    vi.spyOn(browserDownload, 'downloadWorkspaceFileToBrowser').mockImplementation(
-      async (input) => {
-        expect(input.fileName).toBe(file.displayName);
-        await input.download({
-          async write(bytes) {
-            received.push(...bytes);
-          },
-          async close() {},
-          async abort() {}
-        });
-        return 'COMPLETED';
+  it.each([undefined, '/tmp/a b.png'])(
+    'downloads the current Hosted file without pinning its metadata: %s',
+    async (logicalPath) => {
+      const root =
+        '/api/nodes/node-1/conversations/conversation-hosted-1/files' +
+        (logicalPath ? '' : '/file-hosted-1');
+      const query = logicalPath ? '?path=%2Ftmp%2Fa+b.png' : '';
+      const file = {
+        ...(logicalPath ? { logicalPath } : {}),
+        id: 'file-hosted-1',
+        conversationId: 'conversation-hosted-1',
+        category: 'OUTPUT',
+        relativePath: 'reports/result.png',
+        displayName: 'result.png',
+        mimeType: 'image/png',
+        size: 9,
+        source: 'AGENT',
+        createdAt: 1,
+        updatedAt: 2
+      } as const;
+      const payload = Uint8Array.of(17, 23, 41);
+      const requests: Array<{ path: string; init?: RequestInit }> = [];
+      const request = async (path: string, init?: RequestInit) => {
+        requests.push(init === undefined ? { path } : { path, init });
+        if (path.endsWith('/metadata' + query)) return file;
+        if (path.endsWith('/stream-ticket')) return { ticket: 'conversation-ticket' };
+        throw new Error('UNEXPECTED_REQUEST');
+      };
+      const sockets = stubNodeRelay(payload);
+      const http = {
+        request: async <T>(path: string, init?: RequestInit) => (await request(path, init)) as T
+      };
+      const connections = createWorkbenchNodeConnectionService({ http });
+      const downloads = createConversationFileDownloadService({
+        http,
+        openStream: connections.openStream
+      });
+      const files = createConversationFileService({
+        request: http.request,
+        downloads,
+        requireContext: () => ({ nodeId: 'node-1', conversationId: file.conversationId }),
+        requireWriteContext: () => {
+          throw new Error('UNEXPECTED_WRITE');
+        },
+        sendUploadBody: vi.fn(),
+        removeFile: vi.fn(),
+        acceptFile: vi.fn()
+      });
+      const preview = createConversationFilePreviewService({
+        source: { ...files, selectedConversationId: ref(file.conversationId) }
+      });
+      const received: number[] = [];
+      vi.spyOn(browserDownload, 'downloadWorkspaceFileToBrowser').mockImplementation(
+        async (input) => {
+          expect(input.fileName).toBe(logicalPath ? 'a b.png' : file.displayName);
+          expect(input.size).toBeNull();
+          await input.download({
+            async write(bytes) {
+              received.push(...bytes);
+            },
+            async close() {},
+            async abort() {}
+          });
+          return 'COMPLETED';
+        }
+      );
+
+      let settled = Promise.resolve();
+      try {
+        await preview.openFile(file);
+        expect(preview.contentUrl.value).toBe(root + '/content' + query);
+        const operation = preview.download();
+        settled = operation.then(
+          () => undefined,
+          () => undefined
+        );
+        await vi.waitFor(() => expect(sockets).toHaveLength(1));
+        sockets[0]!.inbound(encodeNodeRelayHandshake({ type: 'RELAY_READY' }));
+        await operation;
+      } finally {
+        preview.dispose();
+        connections.reset();
+        await settled;
       }
-    );
 
-    let settled = Promise.resolve();
-    try {
-      await preview.openFile(file);
-      expect(preview.contentUrl.value).toBe(
-        '/api/nodes/node-1/conversations/conversation-hosted-1/files/file-hosted-1/content'
-      );
-      const operation = preview.download();
-      settled = operation.then(
-        () => undefined,
-        () => undefined
-      );
-      await vi.waitFor(() => expect(sockets).toHaveLength(1));
-      sockets[0]!.inbound(encodeNodeRelayHandshake({ type: 'RELAY_READY' }));
-      await operation;
-    } finally {
-      preview.dispose();
-      connections.reset();
-      await settled;
+      expect(requests.map(({ path }) => path)).toEqual([
+        ...(logicalPath ? [] : [root + '/metadata']),
+        root + '/stream-ticket'
+      ]);
+      expect(requests[0]!.init?.signal).toBeInstanceOf(AbortSignal);
+      expect(requests.at(-1)!.init?.method).toBe('POST');
+      expect(JSON.parse(String(requests.at(-1)!.init?.body))).toEqual({
+        ...(logicalPath ? { path: logicalPath } : {})
+      });
+      expect(sockets[0]!.kinds).toEqual(['conversation-file-download']);
+      expect(sockets[0]!.opened).toEqual(['conversation-ticket']);
+      expect(received).toEqual([...payload]);
     }
-
-    expect(requests.map(({ path }) => path)).toEqual([
-      '/api/nodes/node-1/conversations/conversation-hosted-1/files/file-hosted-1/metadata',
-      '/api/nodes/node-1/conversations/conversation-hosted-1/files/file-hosted-1/stream-ticket'
-    ]);
-    expect(requests[0]!.init?.signal).toBeInstanceOf(AbortSignal);
-    expect(requests[1]!.init?.method).toBe('POST');
-    expect(JSON.parse(String(requests[1]!.init?.body))).toEqual({ revision: '2-3' });
-    expect(sockets[0]!.kinds).toEqual(['conversation-file-download']);
-    expect(sockets[0]!.opened).toEqual(['conversation-ticket']);
-    expect(received).toEqual([...payload]);
-  });
+  );
 
   it('Keep bilingual public message keys, placeholders, and composition fields aligned', () => {
     expect(conversationsEnUS.conversations.replaceCurrentHint).toBe(

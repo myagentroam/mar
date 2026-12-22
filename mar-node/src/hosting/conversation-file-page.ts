@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readdir, lstat, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
   conversationFilePageSize,
@@ -9,7 +9,7 @@ import {
   type ConversationFiles
 } from '@myagentroam/protocol';
 import {
-  assertRegularFileMetadata,
+  linkedFileMetadata,
   regularFileMetadata,
   withPinnedDirectory
 } from './conversation-file-identity.js';
@@ -124,11 +124,9 @@ export class ConversationFileView {
     if (path.includes('\0')) throw invalid();
     if (path.split('/', 1)[0] === preferenceFile) return { files: [] };
     const page =
-      input.view === 'lookup'
-        ? await this.lookup(path)
-        : input.view === 'branch'
-          ? await this.branch(path, input.cursor)
-          : await this.directory(path, input.cursor);
+      input.view === 'branch'
+        ? await this.branch(path, input.cursor)
+        : await this.directory(path, input.cursor);
     const parsed = conversationFilesSchema.parse(page);
     // Keep the original projection: the wire schema clones objects and must not
     // discard the private change time used for delete conflicts.
@@ -236,28 +234,9 @@ export class ConversationFileView {
     this.previews.set(page.nextCursor, { path, iterator, ...(deferred ? { deferred } : {}) });
     return page;
   }
-  private async lookup(request: string) {
-    const path = request.replace(/^(?:files|inbox|output)\//u, '');
-    if (!path || path.split('/', 1)[0] === preferenceFile || path.trim() !== path)
-      return { files: [] };
-    // Older output aliases must not silently resolve to an input with the same name.
-    if (request.startsWith('output/')) {
-      const names = await withPinnedDirectory(this.root, (dir) => readdir(dir));
-      for (const name of names)
-        if (/^previous-output(?:-\d+)?$/u.test(name) && (await this.lookupFile(name + '/' + path)))
-          return { files: [] };
-    }
-    const file = await this.lookupFile(path);
-    return { files: file ? [file] : [] };
-  }
   async lookupFile(path: string) {
-    const parent = dirname(join(this.root, path));
-    const exists = await lstat(parent).catch(missing);
-    if (!exists) return;
-    return withPinnedDirectory(parent, async (dir) => {
-      const metadata = await lstat(join(dir, basename(path))).catch(missing);
-      if (!metadata || metadata.isDirectory()) return;
-      assertRegularFileMetadata(metadata);
+    const metadata = await linkedFileMetadata(this.root, path);
+    if (metadata)
       return projectConversationFile(
         this.nodeId,
         this.conversationId,
@@ -265,10 +244,5 @@ export class ConversationFileView {
         metadata,
         this.published
       );
-    });
   }
-}
-function missing(error: NodeJS.ErrnoException) {
-  if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
-  return undefined;
 }

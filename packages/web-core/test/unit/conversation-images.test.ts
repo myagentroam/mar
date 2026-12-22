@@ -53,7 +53,8 @@ describe('Web Conversation Image State', () => {
     const download = vi.fn(async () => {});
     const downloadFor = vi.fn(() => download);
     const state = createConversationImageService(ref('node'), {
-      fileAttachments: { ...fileOptions(target, async () => ({})), downloadFor }
+      fileAttachments: fileOptions(target, async () => ({})),
+      downloadFor
     });
     try {
       const opening = state.openFileAttachment({

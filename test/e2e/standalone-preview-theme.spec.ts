@@ -103,6 +103,43 @@ test('Standalone Workspace surfaces a stream grant failure without retrying the 
   expect(snapshot()).toMatchObject({ carriers: 1, oldBodyRequests: 0 });
 });
 
+test('Standalone Hosted image keeps the logical path when switching to the original', async ({
+  page
+}) => {
+  const path = '/tmp/chart #1+.png';
+  const requests: string[] = [];
+  await page.route('**/api/nodes/node/conversations/conversation/files/content?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get('path')).toBe(path);
+    query.delete('path');
+    requests.push(query.toString());
+    const preview = query.has('maxWidth');
+    return route.fulfill({
+      contentType: 'image/svg+xml',
+      headers: { 'x-mar-image-resized': preview ? '1' : '0' },
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${preview ? 24 : 48}" height="24"/>`
+    });
+  });
+  const params = new URLSearchParams({
+    standaloneFile: '1',
+    source: 'conversation',
+    nodeId: 'node',
+    workspaceId: 'conversation',
+    conversationId: 'conversation',
+    logicalPath: path,
+    path,
+    size: '300'
+  });
+  await page.goto(`${fixture.url}standalone-preview.html?${params}`);
+  const image = page.locator('img.file-binary-preview');
+  await expect(image).toHaveJSProperty('naturalWidth', 24);
+  const original = page.getByRole('button', { name: /View original|查看原图/u });
+  await original.click();
+  await expect(original).toHaveCount(0);
+  await expect(image).toHaveJSProperty('naturalWidth', 48);
+  expect(requests).toEqual(['maxWidth=2560&maxHeight=2560', '']);
+});
+
 downloadTest(
   'Standalone Hosted preview and download share a Relay without HTTP file bodies',
   async ({ page }) => {
@@ -134,10 +171,9 @@ downloadTest(
     );
     await page.route(`${filePath}/stream-ticket`, (route) => {
       const descriptor = route.request().postDataJSON() as {
-        revision: string;
         range?: { offset: number; length: number };
       };
-      expect(descriptor.revision).toBe(`2-${bytes.byteLength}`);
+      expect(descriptor).not.toHaveProperty('revision');
       descriptors.push(descriptor);
       return route.fulfill({ json: { ticket: String(descriptors.length - 1) } });
     });

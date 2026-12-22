@@ -5,8 +5,7 @@ import type {
   ConversationFilesInput
 } from '@myagentroam/protocol';
 import { errorCode } from '../util/api-error.js';
-import { conversationFileForPath } from './conversation-workspace-service.js';
-import type { ConversationFileTreeNode } from './conversation-file-tree-service.js';
+import { type ConversationFileTreeNode } from './conversation-file-tree-service.js';
 
 type Query = Omit<ConversationFilesInput, 'conversationId'>;
 interface Page {
@@ -28,17 +27,15 @@ export function useConversationFilePages(options: {
   read: (query: Query, signal: AbortSignal) => Promise<ConversationFiles>;
 }) {
   // The parked window owns its files publication. Releasing it also releases its
-  // directory pages; requests and lookup URLs never travel between selections.
+  // directory pages; requests never travel between selections.
   const parked = new WeakMap<
     readonly ConversationFileProjection[],
     { target: string; pages: Map<string, Page> }
   >();
   const pages = shallowReactive(new Map<string, Page>());
-  const links = shallowReactive(new Map<string, ConversationFileProjection | null>());
-  const pendingLinks = new Map<string, Promise<ConversationFileProjection | undefined>>();
   let controller = new AbortController();
   // Replacing the tree supersedes only another replacement, not a user's
-  // in-flight pagination, directory expansion or linked-file lookup.
+  // in-flight pagination or directory expansion.
   let replacement: AbortController | undefined;
   let dirty = false;
   const foreground = new Set<Promise<void>>();
@@ -49,8 +46,6 @@ export function useConversationFilePages(options: {
     controller.abort();
     controller = new AbortController();
     foreground.clear();
-    links.clear();
-    pendingLinks.clear();
   }
   function page(path: string) {
     return pages.get(path);
@@ -267,36 +262,11 @@ export function useConversationFilePages(options: {
     { immediate: true }
   );
   onScopeDispose(retire);
-  function lookup(path: string) {
-    if (!options.target() || links.has(path)) return Promise.resolve(links.get(path) ?? undefined);
-    const existing = pendingLinks.get(path);
-    if (existing) return existing;
-    const { signal } = controller;
-    const task = options
-      .read({ path, view: 'lookup' }, signal)
-      .then((result) => {
-        if (signal.aborted) return;
-        const file = conversationFileForPath(result.files, path);
-        links.set(path, file ?? null);
-        return file;
-      })
-      .finally(() => {
-        if (!signal.aborted) pendingLinks.delete(path);
-      });
-    pendingLinks.set(path, task);
-    return task;
-  }
-  function image(path: string) {
-    if (!links.has(path)) void lookup(path).catch(() => {});
-    return links.get(path) ?? undefined;
-  }
   return {
     page,
     open,
     load,
     refresh: () => load('', false, true),
-    lookup,
-    image,
     root: computed(() => page('')?.nodes ?? [])
   };
 }

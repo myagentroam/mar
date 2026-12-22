@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { resolveConversationMarkdownPath } from '../../util/markdown-preview.js';
+import {
+  conversationFileUrl,
+  type ConversationFileTarget
+} from '../../util/conversation-file-reference.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import { isComposerAttachmentResourcePath } from '@myagentroam/protocol';
@@ -120,6 +125,7 @@ const csrfToken = ref(
 );
 const writeEnabled =
   shareAccess === undefined &&
+  !conversationMode &&
   query.get('write') === '1' &&
   Object.keys(fileTarget).length === 0 &&
   !isComposerAttachmentResourcePath(query.get('path') ?? '');
@@ -424,23 +430,25 @@ async function readFileObject(path: string) {
   return preview;
 }
 
-async function loadConversationFile(nodeId: string, path: string): Promise<void> {
+function conversationTarget(nodeId: string): ConversationFileTarget | undefined {
   const conversationId = query.get('conversationId');
   const fileId = query.get('fileId');
+  const path = query.get('logicalPath');
+  if (!conversationId || query.get('workspaceId') !== conversationId) return;
+  if (path && fileId === null) return { nodeId, conversationId, path };
+  if (fileId && path === null) return { nodeId, conversationId, fileId };
+}
+
+async function loadConversationFile(nodeId: string, path: string): Promise<void> {
+  const target = conversationTarget(nodeId);
   const mimeType = query.get('mimeType') ?? '';
   const size = Number(query.get('size'));
-  if (
-    conversationId === null ||
-    query.get('workspaceId') !== conversationId ||
-    fileId === null ||
-    !Number.isSafeInteger(size) ||
-    size < 0
-  ) {
+  if (!target || !Number.isSafeInteger(size) || size < 0) {
     errorKey.value = 'generated.standaloneFilePreviewPage.theFilePreviewURLIsInvalid';
     loading.value = false;
     return;
   }
-  const url = `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(fileId)}/content`;
+  const url = conversationFileUrl(target, 'content');
   const textPreview = shouldReadTextFilePreview(path, mimeType);
   file.value = {
     path,
@@ -458,7 +466,7 @@ async function loadConversationFile(nodeId: string, path: string): Promise<void>
   try {
     if (conversationFiles === undefined) throw new Error('NODE_CONNECTION_UNAVAILABLE');
     const signal = conversationLifetime.signal;
-    const snapshot = await conversationFiles.describe({ nodeId, conversationId, fileId }, signal);
+    const snapshot = await conversationFiles.describe(target, signal);
     signal.throwIfAborted();
     const revision = `${snapshot.updatedAt}-${snapshot.size}`;
     if (!textPreview) {
@@ -554,14 +562,10 @@ async function download(): Promise<void> {
     const path = query.get('path');
     if (nodeId === null || workspaceId === null || path === null) return;
     if (conversationMode) {
-      const conversationId = query.get('conversationId');
-      const fileId = query.get('fileId');
-      if (conversationId === null || fileId === null) return;
+      const target = conversationTarget(nodeId);
+      if (!target) return;
       if (conversationFiles === undefined) throw new Error('NODE_CONNECTION_UNAVAILABLE');
-      await conversationFiles.download(
-        { nodeId, conversationId, fileId },
-        conversationLifetime.signal
-      );
+      await conversationFiles.download(target, conversationLifetime.signal);
       return;
     }
     await workspaceTransfer().download(path);
@@ -626,13 +630,32 @@ const windowInteraction = createFilePreviewWindowInteractionService({
 function workspaceResourceUrl(path: string): string {
   const nodeId = query.get('nodeId');
   const workspaceId = query.get('workspaceId');
-  return nodeId === null || workspaceId === null ? '' : rawContentUrl(nodeId, workspaceId, path);
+  if (nodeId === null || workspaceId === null) return '';
+  return conversationMode
+    ? conversationFileUrl({ nodeId, conversationId: workspaceId, path }, 'content')
+    : rawContentUrl(nodeId, workspaceId, path);
 }
 
 function openMarkdown(path: string): void {
   const nodeId = query.get('nodeId');
   const workspaceId = query.get('workspaceId');
   if (nodeId === null || workspaceId === null) return;
+  if (conversationMode) {
+    const parameters = new URLSearchParams(query);
+    parameters.delete('line');
+    parameters.delete('column');
+    if (markdownPreviewMode) {
+      parameters.delete('fileId');
+      parameters.delete('mimeType');
+      parameters.delete('size');
+      parameters.set('logicalPath', path);
+      parameters.set('path', path);
+    }
+    if (isMarkdownFile(path)) parameters.set('markdownPreview', '1');
+    else parameters.delete('markdownPreview');
+    location.assign('/console?' + parameters.toString());
+    return;
+  }
   const parameters = new URLSearchParams({
     standaloneFile: '1',
     ...(isMarkdownFile(path) ? { markdownPreview: '1' } : { rawContent: '1' }),
@@ -706,6 +729,7 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
             :content="file.content"
             :path="file.path"
             :resource-url="workspaceResourceUrl"
+            :resolve-path="conversationMode ? resolveConversationMarkdownPath : undefined"
             standard-style
             @open-file="openMarkdown"
           />

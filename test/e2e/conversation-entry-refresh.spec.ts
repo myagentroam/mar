@@ -1870,6 +1870,83 @@ async function openHostedSend(
   };
 }
 
+// @test-covers packages/web-core/src/service/conversation-file-service.ts
+test('Hosted completion retains inline files through overlapping file publications', async ({
+  page
+}) => {
+  const reads: string[] = [];
+  const lookups: string[] = [];
+  await page.route('**/conversations/conversation-1/files?*', (route) => {
+    if (new URL(route.request().url()).searchParams.get('view') === 'lookup')
+      lookups.push(route.request().url());
+    return route.fulfill({ json: { files: [], directories: [] } });
+  });
+  await page.route('**/conversations/conversation-1/files/content?*', (route) => {
+    reads.push(route.request().url());
+    return route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>'
+    });
+  });
+  const f = await openHostedSend(page, { paged: true });
+  try {
+    await f.input.fill(f.prompt);
+    await f.send.click();
+    await expect.poll(() => f.requests.length).toBe(1);
+    await f.emitRun();
+    f.reply();
+    const payload = {
+      text: 'Report\n\n![](files/chart.svg)',
+      format: 'markdown' as const,
+      model: null
+    };
+    await f.emit({
+      kind: 'runtime',
+      runtimeEvent: {
+        kind: 'ITEM',
+        executionId: f.run.id,
+        turnId: 'turn-1',
+        sequence: 2,
+        createdAt: Date.now(),
+        payload: {
+          item: { itemId: 'final-1', kind: 'assistant_message', status: 'IN_PROGRESS', payload }
+        }
+      }
+    });
+    const image = page.locator('.agent-markdown img');
+    await expect(image).toHaveAttribute('data-image-state', 'ready');
+    const original = await image.evaluateHandle((node) => node);
+    const publish = () => f.emit({ kind: 'files', files: [], error: null });
+    await publish();
+    await f.emitRun('SUCCEEDED');
+    expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+    const turn = conversationHistoryTurn('session-1', f.prompt);
+    await f.settle([
+      {
+        ...turn,
+        items: [
+          ...turn.items,
+          {
+            ...turn.items[0]!,
+            id: 'final-1',
+            kind: 'assistant_message',
+            payload: { ...payload, text: payload.text + '\n\nSettled' }
+          }
+        ]
+      }
+    ]);
+    await expect(page.locator('.agent-markdown')).toContainText('Settled');
+    await publish();
+    await expect(image).toHaveAttribute('data-image-state', 'ready');
+    expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+    expect(lookups).toEqual([]);
+    expect(reads).toHaveLength(1);
+    expect(new URL(reads[0]!).searchParams.get('path')).toBe('files/chart.svg');
+  } finally {
+    f.release();
+  }
+});
+
 test('Hosted Composer opens models and recalls only accepted text with right Alt', async ({
   page
 }) => {
@@ -2737,6 +2814,194 @@ async function installConversationFileRelay(page: Page) {
   return { uploads, order, rangeReads, carriers: () => carriers, oldRequests: () => oldRequests };
 }
 
+downloadTest(
+  'Hosted inline images download their original path without a directory lookup',
+  async ({ page }) => {
+    const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"/>');
+    const name = 'chart #a?b+ 1.svg';
+    const path = '/tmp/' + name;
+    const { uploads, rangeReads } = await installConversationFileRelay(page);
+    uploads.set('upload-2', {
+      name,
+      parts: [bytes],
+      purpose: 'CONVERSATION_FILE',
+      size: bytes.length,
+      mimeType: 'image/svg+xml'
+    });
+    const requests: string[] = [];
+    const root = '**/conversations/conversation-1/files';
+    await page.route(root + '/content?*', (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      expect(query.get('path')).toBe(path);
+      query.delete('path');
+      requests.push(query.toString());
+      return route.fulfill({
+        contentType: 'image/svg+xml',
+        headers: { 'x-mar-image-resized': '1' },
+        body:
+          query.size === 0
+            ? bytes
+            : '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>'
+      });
+    });
+    let descriptions = 0;
+    await page.route(root + '/metadata?*', (route) => {
+      descriptions++;
+      return route.abort();
+    });
+    await page.route(root + '/stream-ticket', (route) => {
+      expect(route.request().postDataJSON()).toEqual({ path });
+      rangeReads.push(undefined);
+      return route.fulfill({ json: { ticket: '0' } });
+    });
+    const turn = conversationHistoryTurn('session-1', 'Plot');
+    turn.items.push({
+      ...turn.items[0]!,
+      id: 'linked',
+      kind: 'assistant_message',
+      payload: { text: '![Plot](/tmp/chart%20%23a%3Fb+%201.svg)', format: 'markdown', model: null }
+    });
+    await openHostedSend(page, { paged: true, historyTurns: [turn] });
+    await page.locator('.agent-markdown img').click();
+    const dialog = page.getByRole('dialog', { name: /Plot/u });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 20);
+    const action = dialog.getByRole('button', { name: 'Download file' });
+    await expect(action).toBeEnabled();
+    const event = page.waitForEvent('download');
+    await action.click();
+    const result = await event;
+    // The native save dialog may sanitize '?' even though the Relay path is exact.
+    expect(result.suggestedFilename()).toMatch(/^chart #a[?_]b\+ 1\.svg$/u);
+    expect(await readFile(await result.path())).toEqual(bytes);
+    expect(descriptions).toBe(0);
+    expect(requests).toEqual(['maxWidth=320&maxHeight=240', 'maxWidth=2560&maxHeight=2560']);
+    const original = dialog.getByRole('button', { name: 'View original' });
+    await original.click();
+    await expect(original).toHaveCount(0);
+    await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 48);
+    expect(requests.at(-1)).toBe('');
+  }
+);
+
+test('Hosted Markdown renders sibling images relative to its temporary directory', async ({
+  page
+}) => {
+  const turn = conversationHistoryTurn('session-1', 'Summary');
+  turn.items.push({
+    ...turn.items[0]!,
+    id: 'report-link',
+    kind: 'assistant_message',
+    payload: { text: '[Report](/tmp/report.md)', format: 'markdown', model: null }
+  });
+  const { uploads } = await installConversationFileRelay(page);
+  const bytes = Buffer.from('![Chart](chart%20%231.svg)');
+  const name = 'report.md';
+  const mimeType = 'text/markdown';
+  const size = bytes.length;
+  uploads.set('upload-2', { name, mimeType, size, parts: [bytes], purpose: 'CONVERSATION_FILE' });
+  const root = '**/conversations/conversation-1/files';
+  await page.route(root + '/metadata?*', (route) =>
+    route.fulfill({
+      json: {
+        id: 'report',
+        conversationId: 'conversation-1',
+        category: 'FILE',
+        logicalPath: '/tmp/report.md',
+        relativePath: name,
+        displayName: name,
+        mimeType,
+        size,
+        createdAt: 1,
+        updatedAt: 2
+      }
+    })
+  );
+  await page.route(root + '/stream-ticket', (route) => route.fulfill({ json: { ticket: '0' } }));
+  await page.route(root + '/content?*', (route) => {
+    expect(new URL(route.request().url()).searchParams.get('path')).toBe('/tmp/chart #1.svg');
+    return route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="33" height="20"/>'
+    });
+  });
+  await openHostedSend(page, { paged: true, historyTurns: [turn] });
+  await page.getByRole('link', { name: 'Report', exact: true }).click();
+  await expect(page.getByRole('dialog').locator('img')).toHaveJSProperty('naturalWidth', 33);
+  await page.addInitScript(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture-csrf'));
+  await page.goto(
+    `${fixture.url}standalone-preview.html?standaloneFile=1&source=conversation&nodeId=node-1&workspaceId=conversation-1&conversationId=conversation-1&logicalPath=/tmp/report.md&path=/tmp/report.md&markdownPreview=1`
+  );
+  await expect(page.locator('.markdown-preview-page img')).toHaveJSProperty('naturalWidth', 33);
+});
+
+test('Hosted image links request bounded previews and expose only resized originals', async ({
+  page
+}) => {
+  const turn = conversationHistoryTurn('session-1', 'Pictures');
+  turn.items.push({
+    ...turn.items[0]!,
+    id: 'file-link',
+    kind: 'assistant_message',
+    payload: {
+      text: '[Large](/workspace/scratch/big.png) [Small](/tmp/small.png)',
+      format: 'markdown',
+      model: null
+    }
+  });
+  const root = '**/conversations/conversation-1/files';
+  const requests: string[] = [];
+  await page.route(root + '/metadata?*', (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path')!;
+    const name = path.split('/').at(-1)!;
+    return route.fulfill({
+      json: {
+        id: 'picture',
+        conversationId: 'conversation-1',
+        category: 'FILE',
+        logicalPath: path,
+        relativePath: name,
+        displayName: name,
+        mimeType: 'image/png',
+        size: 333,
+        createdAt: 1,
+        updatedAt: 2
+      }
+    });
+  });
+  await page.route(root + '/content?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const path = query.get('path')!;
+    query.delete('path');
+    requests.push(path + '?' + query.toString());
+    const resized = path.endsWith('big.png') && query.has('maxWidth');
+    const width = resized ? 24 : 48;
+    return route.fulfill({
+      contentType: 'image/svg+xml',
+      headers: { 'x-mar-image-resized': resized ? '1' : '0' },
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20"/>`
+    });
+  });
+  await openHostedSend(page, { paged: true, historyTurns: [turn] });
+  const dialog = page.getByRole('dialog');
+  const original = dialog.getByRole('button', { name: 'View original' });
+  await page.getByRole('link', { name: 'Large' }).click();
+  await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 24);
+  await original.click();
+  await expect(original).toHaveCount(0);
+  await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 48);
+  await dialog.getByRole('button', { name: 'Close this dialog' }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('link', { name: 'Small' }).click();
+  await expect(original).toHaveCount(0);
+  await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 48);
+  expect(requests).toEqual([
+    '/workspace/scratch/big.png?maxWidth=2560&maxHeight=2560',
+    '/workspace/scratch/big.png?',
+    '/tmp/small.png?maxWidth=2560&maxHeight=2560'
+  ]);
+});
+
 async function openConversationFileThroughRelay(page: Page, format: 'text' | 'markdown') {
   const markdown = format === 'markdown';
   const bodies = [
@@ -2765,11 +3030,10 @@ async function openConversationFileThroughRelay(page: Page, format: 'text' | 'ma
     })
   );
   await page.route(`${filePath}/stream-ticket`, (route) => {
-    const { revision, range } = route.request().postDataJSON() as {
-      revision: string;
+    const { range } = route.request().postDataJSON() as {
       range?: { offset: number; length: number };
     };
-    expect(revision).toBe(`2-${bodies[1]!.byteLength}`);
+    expect(route.request().postDataJSON()).not.toHaveProperty('revision');
     rangeReads.push(range);
     return route.fulfill({ json: { ticket: String(rangeReads.length - 1) } });
   });
@@ -4381,15 +4645,9 @@ test('Conversation HTML streams resources and reloads changes without resetting 
     payload: { text: '[Report](/workspace/files/one.html)', format: 'markdown', model: null }
   });
   const checks: string[] = [];
-  await page.route('**/conversations/conversation-1/files?*', async (route) => {
-    const query = new URL(route.request().url()).searchParams;
-    if (query.get('view') !== 'lookup')
-      return route.fulfill({ json: { files: source.projections } });
-    const path = query.get('path')!;
-    checks.push(path);
-    await route.fulfill({
-      json: { files: source.projections.filter((f) => 'files/' + f.relativePath === path) }
-    });
+  await page.route('**/conversations/conversation-1/files/metadata?*', (route) => {
+    checks.push(new URL(route.request().url()).searchParams.get('path')!);
+    return route.fallback();
   });
   const chat = await openHostedSend(page, { paged: true, historyTurns: [turn] });
   const notifications: string[] = [];
@@ -4403,6 +4661,7 @@ test('Conversation HTML streams resources and reloads changes without resetting 
   await frame.getByRole('button', { name: 'Change' }).click();
   const tab = aside.getByRole('tab', { name: /Clicked/ });
   await expect(tab).toBeVisible();
+  expect(checks).toEqual(['/workspace/files/one.html']);
   checks.length = 0;
   await page.clock.fastForward(5100);
   expect(checks).toHaveLength(0);
@@ -4438,7 +4697,7 @@ test('Conversation HTML streams resources and reloads changes without resetting 
 
 test('Closing a conversation HTML tab cancels a pending replacement lookup', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 850 });
-  const source = await previewFiles(page);
+  await previewFiles(page);
   const turn = conversationHistoryTurn('session-1', 'Generate HTML');
   turn.items.push({
     ...turn.items[0]!,
@@ -4452,13 +4711,13 @@ test('Closing a conversation HTML tab cancels a pending replacement lookup', asy
   });
   const pending = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  await page.route('**/conversations/conversation-1/files?*', async (route) => {
+  await page.route('**/conversations/conversation-1/files/metadata?*', async (route) => {
     const params = new URL(route.request().url()).searchParams;
-    if (params.get('view') === 'lookup' && params.get('path') === 'files/one.html') {
+    if (params.get('path') === '/workspace/files/one.html') {
       pending.resolve();
       await release.promise;
     }
-    await route.fulfill({ json: { files: source.projections } });
+    await route.fallback();
   });
   await openHostedSend(page, { paged: true, historyTurns: [turn] });
   const aside = page.locator('#conversation-aside');
@@ -4473,11 +4732,12 @@ test('Closing a conversation HTML tab cancels a pending replacement lookup', asy
   } finally {
     release.resolve();
   }
-  // Opening the same link externally waits for the shared lookup without changing the Aside.
+  // Opening the same link externally resolves the path without changing the Aside.
   const popup = page.waitForEvent('popup');
   await replacement.click({ modifiers: ['Control'] });
   const external = await popup;
-  await expect(external).toHaveURL(/standaloneFile=1.*fileId=one.html/u);
+  await expect(external).toHaveURL(/standaloneFile=1.*logicalPath=/u);
+  expect(new URL(external.url()).searchParams.get('logicalPath')).toBe('/workspace/files/one.html');
   await external.close();
   await expect(aside.getByRole('tab')).toHaveCount(1);
   await expect(aside.locator('iframe')).toHaveCount(0);
@@ -4591,7 +4851,10 @@ for (const width of [1280, 800, 390])
       const popup = page.waitForEvent('popup');
       await page.getByText('First report', { exact: true }).click({ modifiers: ['Control'] });
       const external = await popup;
-      await expect(external).toHaveURL(/standaloneFile=1.*source=conversation.*fileId=one.html/u);
+      await expect(external).toHaveURL(/standaloneFile=1.*source=conversation.*logicalPath=/u);
+      expect(new URL(external.url()).searchParams.get('logicalPath')).toBe(
+        '/workspace/files/one.html'
+      );
       await external.close();
       expect(source.reads).toEqual([]);
     }

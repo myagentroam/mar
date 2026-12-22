@@ -1,3 +1,7 @@
+import {
+  fileReference,
+  type ConversationFileReference
+} from '../util/conversation-file-reference.js';
 import type { ConversationFileProjection, ConversationFileReadResult } from '@myagentroam/protocol';
 import { computed, ref, shallowRef } from 'vue';
 import { readFilePreview, usesNativeHttpFilePreview } from './file-preview-read-service.js';
@@ -26,14 +30,20 @@ interface ConversationFilePreviewOptions {
       readonly value: string | undefined;
     };
     readonly readFile: (
-      fileId: string,
+      reference: ConversationFileReference,
       offset?: number,
       limit?: number,
       signal?: AbortSignal
     ) => Promise<ConversationFileReadResult>;
     readonly contentUrl: (file: ConversationFileProjection) => string;
-    readonly downloadFile: (fileId: string, signal: AbortSignal) => Promise<void>;
-    readonly previewObjectUrl: (fileId: string, signal: AbortSignal) => Promise<string | undefined>;
+    readonly downloadFile: (
+      reference: ConversationFileReference,
+      signal: AbortSignal
+    ) => Promise<void>;
+    readonly previewObjectUrl: (
+      reference: ConversationFileReference,
+      signal: AbortSignal
+    ) => Promise<string | undefined>;
   };
   readonly onDownloadError?: (error: unknown) => void;
 }
@@ -99,7 +109,12 @@ export function createConversationFilePreviewService(options: ConversationFilePr
           ): Promise<
             ConversationPreviewContent & { nextOffset: number | null; revision: string }
           > => {
-            const read = await options.source.readFile(nextFile.id, 0, limit, controller.signal);
+            const read = await options.source.readFile(
+              fileReference(nextFile),
+              0,
+              limit,
+              controller.signal
+            );
             const decoded = decodeFilePreviewContent(read.bytes, path, read.eof, nextFile.mimeType);
             return {
               path,
@@ -128,7 +143,10 @@ export function createConversationFilePreviewService(options: ConversationFilePr
         content.value.encoding === 'base64' &&
         filePreviewKind(path, 'base64') !== 'unsupported'
       ) {
-        const url = await options.source.previewObjectUrl(nextFile.id, controller.signal);
+        const url = await options.source.previewObjectUrl(
+          fileReference(nextFile),
+          controller.signal
+        );
         if (!matchesPreview(sequence, nextFile)) {
           if (url !== undefined) revokeWorkspaceDirectObjectUrl(url);
           return;
@@ -181,7 +199,7 @@ export function createConversationFilePreviewService(options: ConversationFilePr
       return;
     downloading.value = true;
     try {
-      await options.source.downloadFile(currentFile.id, current.signal);
+      await options.source.downloadFile(fileReference(currentFile), current.signal);
     } catch (failure) {
       if (!current.signal.aborted) options.onDownloadError?.(failure);
     } finally {
@@ -217,6 +235,7 @@ export function createConversationFilePreviewService(options: ConversationFilePr
 }
 
 export function projectedFilePath(file: ConversationFileProjection): string {
+  if (file.logicalPath !== undefined) return file.logicalPath;
   if (file.category === 'ATTACHMENT') return file.displayName;
   const directory =
     file.category === 'OUTPUT' ? 'output' : file.category === 'UPLOAD' ? 'inbox' : 'files';

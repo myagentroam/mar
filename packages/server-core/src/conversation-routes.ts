@@ -25,7 +25,8 @@ import {
   conversationFileReadInputSchema,
   conversationFileReadResultSchema,
   conversationFileStreamInputSchema,
-  conversationFileTargetInputSchema,
+  conversationFileSourceSchema,
+  type ConversationFileSource,
   conversationHistoryInputSchema,
   conversationHistoryPageSchema,
   conversationIdInputSchema,
@@ -152,6 +153,23 @@ interface ConversationRouteDependencies extends ConversationProcessResources {
 }
 
 type ConversationFileContentChunk = FileContentChunk & ConversationFileReadResult;
+
+// A request names one logical path or one opaque ID. Never merge query fields into an ID target.
+function fileSource(params: { conversationId: string; fileId?: string }, path: unknown) {
+  return parsePublic(conversationFileSourceSchema, {
+    conversationId: params.conversationId,
+    ...(params.fileId === undefined ? {} : { fileId: params.fileId }),
+    ...(path === undefined ? {} : { path })
+  });
+}
+function matchesSource(file: ConversationFileProjection, source: ConversationFileSource) {
+  return (
+    file.conversationId === source.conversationId &&
+    ('path' in source
+      ? file.logicalPath === source.path
+      : file.id === source.fileId && file.logicalPath === undefined)
+  );
+}
 
 export function registerConversationRoutes(input: ConversationRouteDependencies): void {
   if (input.htmlPreviewOrigin)
@@ -763,19 +781,25 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
     }
   });
 
-  app.get<{
-    Params: { nodeId: string; conversationId: string; fileId: string };
-    Querystring: { download?: string; revision?: string } & ImagePreviewQuery;
-  }>(
-    '/api/nodes/:nodeId/conversations/:conversationId/files/:fileId/content',
-    async (request, reply) => {
+  const filesRoute = '/api/nodes/:nodeId/conversations/:conversationId/files';
+  const readRoutes = [filesRoute, filesRoute + '/:fileId'];
+  for (const fileRoute of readRoutes) {
+    app.get<{
+      Params: { nodeId: string; conversationId: string; fileId?: string };
+      Querystring: { path?: string; revision?: string } & ImagePreviewQuery;
+    }>(`${fileRoute}/content`, async (request, reply) => {
       const actor = protectedAdmin(database, request, reply);
       if (actor === undefined) return;
       try {
         const preview = parseImagePreviewQuery(request.query);
         if (!preview.success) return sendError(reply, 400, 'RUN_IMAGE_INVALID');
-        parsePublic(FILE_CONTENT_QUERY_SCHEMA, request.query);
-        await authorizeExistingConversation(input, actor, request.params);
+        const { path, ...options } = request.query;
+        parsePublic(FILE_CONTENT_QUERY_SCHEMA, options);
+        const target = fileSource(request.params, path);
+        const source = {
+          ...target,
+          __sourceTemplateId: await authorizeConversationRelayTarget(input, actor, request.params)
+        };
         if (preview.data !== undefined) {
           const result = (await requestConversationNode(
             nodeControl,
@@ -783,8 +807,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
             request.params.nodeId,
             'conversation.runtime.file.read',
             {
-              conversationId: request.params.conversationId,
-              fileId: request.params.fileId,
+              ...source,
               preview: preview.data
             }
           )) as ImageResourceResponse;
@@ -795,8 +818,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
           nodeControl,
           actor,
           nodeId: request.params.nodeId,
-          conversationId: request.params.conversationId,
-          fileId: request.params.fileId,
+          source,
           offset: 0,
           limit: 1
         });
@@ -815,8 +837,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
             nodeControl,
             actor,
             nodeId: request.params.nodeId,
-            conversationId: request.params.conversationId,
-            fileId: request.params.fileId,
+            source,
             offset: start,
             limit: Math.min(FILE_CONTENT_CHUNK_BYTES, length)
           });
@@ -849,8 +870,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
                   nodeControl,
                   actor,
                   nodeId: request.params.nodeId,
-                  conversationId: request.params.conversationId,
-                  fileId: request.params.fileId,
+                  source,
                   offset,
                   limit
                 });
@@ -867,19 +887,20 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
       } catch (error) {
         return databaseError(reply, error);
       }
-    }
-  );
+    });
 
-  app.get<{
-    Params: { nodeId: string; conversationId: string; fileId: string };
-  }>(
-    '/api/nodes/:nodeId/conversations/:conversationId/files/:fileId/metadata',
-    async (request, reply) => {
+    app.get<{
+      Params: { nodeId: string; conversationId: string; fileId?: string };
+    }>(`${fileRoute}/metadata`, async (request, reply) => {
       const actor = protectedAdmin(database, request, reply);
       if (actor === undefined) return;
       try {
-        const { nodeId, conversationId, fileId } = request.params;
-        const target = conversationFileTargetInputSchema.parse({ conversationId, fileId });
+        const { nodeId, conversationId } = request.params;
+        const { path } = parsePublic(
+          z.object({ path: z.string().optional() }).strict(),
+          request.query
+        );
+        const target = fileSource(request.params, path);
         const templateId = await authorizeConversationRelayTarget(input, actor, {
           nodeId,
           conversationId
@@ -893,15 +914,13 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
             { ...target, __sourceTemplateId: templateId }
           )
         );
-        if (file.id !== fileId || file.conversationId !== conversationId)
-          throw new Error('NODE_RESPONSE_INVALID');
+        if (!matchesSource(file, target)) throw new Error('NODE_RESPONSE_INVALID');
         return reply.header('cache-control', 'private, no-store').send(file);
       } catch (error) {
         return databaseError(reply, error);
       }
-    }
-  );
-
+    });
+  }
   app.delete<{ Params: { nodeId: string; conversationId: string }; Body: unknown }>(
     '/api/nodes/:nodeId/conversations/:conversationId/directories',
     async (request, reply) => {
@@ -1047,20 +1066,21 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         }
       }
     );
-    app.post<{
-      Params: { nodeId: string; conversationId: string; fileId: string };
-      Body: unknown;
-    }>(
-      '/api/nodes/:nodeId/conversations/:conversationId/files/:fileId/stream-ticket',
-      async (request, reply) => {
+    for (const fileRoute of readRoutes)
+      app.post<{
+        Params: { nodeId: string; conversationId: string; fileId?: string };
+        Body: unknown;
+      }>(`${fileRoute}/stream-ticket`, async (request, reply) => {
         const actor = writableActor(database, request, reply, publicOrigin);
         if (actor === undefined) return;
         try {
           const { nodeId, conversationId, fileId } = request.params;
           const descriptor = parseBodyWithPath(conversationFileStreamInputSchema, request.body, {
             conversationId,
-            fileId
+            ...(fileId === undefined ? {} : { fileId })
           });
+          if (fileId === undefined && !('path' in descriptor))
+            throw new Error('CONVERSATION_INPUT_INVALID');
           const user = { userId: actor.userId, sessionHash: actor.sessionHash };
           const templateId = await authorizeConversationRelayTarget(input, user, {
             nodeId,
@@ -1080,8 +1100,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         } catch (error) {
           return databaseError(reply, error);
         }
-      }
-    );
+      });
   }
 
   app.get<{
@@ -1182,14 +1201,13 @@ async function readConversationFileContentChunk(input: {
   readonly nodeControl: ConversationNodeControl;
   readonly actor: CurrentUserSession;
   readonly nodeId: string;
-  readonly conversationId: string;
-  readonly fileId: string;
+  readonly source: ConversationFileSource & { readonly __sourceTemplateId: string };
   readonly offset?: number;
   readonly limit?: number;
 }): Promise<ConversationFileContentChunk> {
+  const { __sourceTemplateId, ...target } = input.source;
   const data = conversationFileReadInputSchema.parse({
-    conversationId: input.conversationId,
-    fileId: input.fileId,
+    ...target,
     offset: input.offset,
     limit: input.limit
   });
@@ -1199,13 +1217,12 @@ async function readConversationFileContentChunk(input: {
       input.actor,
       input.nodeId,
       'conversation.runtime.file.read',
-      data
+      { ...data, __sourceTemplateId }
     )
   );
   if (
     !parsed.success ||
-    parsed.data.file.id !== input.fileId ||
-    parsed.data.file.conversationId !== input.conversationId ||
+    !matchesSource(parsed.data.file, input.source) ||
     parsed.data.offset !== (input.offset ?? 0)
   )
     throw new Error('NODE_RESPONSE_INVALID');

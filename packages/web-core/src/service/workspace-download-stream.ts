@@ -10,7 +10,7 @@ export interface WorkspaceDownloadSink {
 export async function receiveFileDownloadBody(
   open: () => Promise<NodeStream>,
   sink: WorkspaceDownloadSink,
-  size: number,
+  size: number | null,
   signal: AbortSignal,
   onProgress?: (offset: number) => void
 ): Promise<void> {
@@ -37,7 +37,7 @@ export async function receiveFileDownloadBody(
 export async function receiveWorkspaceDownload(
   stream: NodeStream,
   sink: WorkspaceDownloadSink,
-  size: number,
+  size: number | null,
   signal: AbortSignal,
   onProgress?: (offset: number) => void
 ): Promise<void> {
@@ -45,12 +45,12 @@ export async function receiveWorkspaceDownload(
   for await (const chunk of stream) {
     signal.throwIfAborted();
     received += chunk.byteLength;
-    if (received > size) throw new Error('DIRECT_INTEGRITY_FAILED');
+    if (size !== null && received > size) throw new Error('DIRECT_INTEGRITY_FAILED');
     await sink.write(chunk);
     onProgress?.(received);
   }
   signal.throwIfAborted();
-  if (received !== size) throw new Error('DIRECT_INTEGRITY_FAILED');
+  if (size !== null && received !== size) throw new Error('DIRECT_INTEGRITY_FAILED');
   await sink.close();
   signal.throwIfAborted();
   await stream.endWrite();

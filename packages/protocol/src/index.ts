@@ -3368,21 +3368,45 @@ export const conversationManifestSchema = conversationBaseObjectSchema
   });
 export type ConversationManifest = z.infer<typeof conversationManifestSchema>;
 
-export const conversationFileProjectionSchema = z.object({
-  deleteRevision: protocolIdSchema.optional(),
-  id: protocolIdSchema,
-  conversationId: protocolIdSchema,
-  category: z.enum(['FILE', 'ATTACHMENT', 'UPLOAD', 'OUTPUT']),
-  relativePath: z.string().trim().pipe(conversationRelativePathSchema),
-  displayName: z.string().trim().min(1).max(512),
-  mimeType: z.string().trim().min(1).max(255),
-  size: z.number().int().nonnegative(),
-  source: z.enum(['USER', 'AGENT', 'SYSTEM']).optional(),
-  turnId: protocolIdSchema.optional(),
-  itemId: protocolIdSchema.optional(),
-  createdAt: z.number().int().nonnegative(),
-  updatedAt: z.number().int().nonnegative()
-});
+// A logical sandbox path is a read target, never a host filename or a mutation key.
+export const conversationFilePathSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(
+    (path) =>
+      !/[\p{Cc}\\]/u.test(path) &&
+      !/^[a-z]:/iu.test(path) &&
+      path
+        .replace(/^\//u, '')
+        .split('/')
+        .every((part) => part && part !== '.' && part !== '..')
+  );
+
+export const conversationFileProjectionSchema = z
+  .object({
+    logicalPath: conversationFilePathSchema.optional(),
+    sitePath: conversationRelativePathSchema.optional(),
+    deleteRevision: protocolIdSchema.optional(),
+    id: protocolIdSchema,
+    conversationId: protocolIdSchema,
+    category: z.enum(['FILE', 'ATTACHMENT', 'UPLOAD', 'OUTPUT']),
+    relativePath: conversationRelativePathSchema.refine((path) => path.trim().length > 0),
+    displayName: z
+      .string()
+      .max(512)
+      .refine((name) => name.trim().length > 0),
+    mimeType: z.string().trim().min(1).max(255),
+    size: z.number().int().nonnegative(),
+    source: z.enum(['USER', 'AGENT', 'SYSTEM']).optional(),
+    turnId: protocolIdSchema.optional(),
+    itemId: protocolIdSchema.optional(),
+    createdAt: z.number().int().nonnegative(),
+    updatedAt: z.number().int().nonnegative()
+  })
+  .refine((file) =>
+    file.logicalPath === undefined ? file.sitePath === undefined : file.deleteRevision === undefined
+  );
 export type ConversationFileProjection = z.infer<typeof conversationFileProjectionSchema>;
 
 const conversationQueueSourceSchema = z.union([
@@ -3942,13 +3966,13 @@ export const conversationFilesInputSchema = z
     conversationId: protocolIdSchema,
     path: z.union([z.literal(''), conversationRelativePathSchema]).optional(),
     cursor: z.string().min(1).max(160).optional(),
-    view: z.enum(['directory', 'branch', 'lookup']).optional(),
+    view: z.enum(['directory', 'branch']).optional(),
     refresh: z.boolean().optional()
   })
   .refine(
     (q) =>
       (!q.refresh || (!q.cursor && !q.path && (!q.view || q.view === 'directory'))) &&
-      (!q.view || q.view === 'directory' || (!!q.path && (q.view !== 'lookup' || !q.cursor)))
+      (q.view !== 'branch' || !!q.path)
   );
 export type ConversationFilesInput = z.infer<typeof conversationFilesInputSchema>;
 export const conversationFilesSchema = z
@@ -3967,29 +3991,41 @@ export const conversationFileTargetInputSchema = conversationIdInputSchema
   .extend({ fileId: protocolIdSchema })
   .strict();
 
-export const conversationFileReadInputSchema = conversationFileTargetInputSchema
-  .extend({
-    preview: imagePreviewOptionsSchema.optional(),
-    offset: z.number().int().nonnegative().optional(),
-    limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(512 * 1024)
-      .optional()
-  })
+const conversationFilePathInputSchema = conversationIdInputSchema
+  .extend({ path: conversationFilePathSchema })
   .strict();
+export const conversationFileSourceSchema = z.union([
+  conversationFileTargetInputSchema,
+  conversationFilePathInputSchema
+]);
+export type ConversationFileSource = z.infer<typeof conversationFileSourceSchema>;
+
+const fileReadOptions = {
+  preview: imagePreviewOptionsSchema.optional(),
+  offset: z.number().int().nonnegative().optional(),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(512 * 1024)
+    .optional()
+};
+export const conversationFileReadInputSchema = z.union([
+  conversationFileTargetInputSchema.extend(fileReadOptions),
+  conversationFilePathInputSchema.extend(fileReadOptions)
+]);
 export type ConversationFileReadInput = z.infer<typeof conversationFileReadInputSchema>;
 
-export const conversationFileStreamInputSchema = conversationFileTargetInputSchema
-  .extend({
-    revision: z.string().regex(/^\d{1,16}-\d{1,16}$/u),
-    range: z
-      .object({ offset: z.number().int().nonnegative(), length: z.number().int().nonnegative() })
-      .strict()
-      .optional()
-  })
-  .strict();
+const fileStreamOptions = {
+  range: z
+    .object({ offset: z.number().int().nonnegative(), length: z.number().int().nonnegative() })
+    .strict()
+    .optional()
+};
+export const conversationFileStreamInputSchema = z.union([
+  conversationFileTargetInputSchema.extend(fileStreamOptions),
+  conversationFilePathInputSchema.extend(fileStreamOptions)
+]);
 export type ConversationFileStreamInput = z.infer<typeof conversationFileStreamInputSchema>;
 
 const conversationDirectoryPathSchema = conversationRelativePathSchema.refine(

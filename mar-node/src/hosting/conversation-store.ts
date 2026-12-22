@@ -317,15 +317,25 @@ export class ConversationStore {
       .temporaryDirectory;
   }
 
+  // A read may locate an existing scratch file but must not recreate cleared directories.
+  scratchPaths(
+    owner: Pick<ConversationManifest, 'userStorageKey' | 'conversationStorageKey'>
+  ): ConversationScratch {
+    const root = childPath(
+      childPath(this.temporaryNodeDirectory, owner.userStorageKey),
+      owner.conversationStorageKey
+    );
+    return { root, scratchDirectory: join(root, 'scratch'), temporaryDirectory: join(root, 'tmp') };
+  }
+
   async prepareScratch(
     owner: Pick<ConversationManifest, 'userStorageKey' | 'conversationStorageKey'>
   ): Promise<ConversationScratch> {
-    const root = await this.prepareTemporaryDirectory(owner);
-    const tmp = join(root, 'tmp');
-    await this.ensureDirectory(tmp, root);
-    const scratchDirectory = join(root, 'scratch');
-    await this.ensureDirectory(scratchDirectory, root);
-    return { root, scratchDirectory, temporaryDirectory: tmp };
+    const paths = this.scratchPaths(owner);
+    await this.ensureTemporaryRoot(paths.root);
+    await this.ensureDirectory(paths.temporaryDirectory, paths.root);
+    await this.ensureDirectory(paths.scratchDirectory, paths.root);
+    return paths;
   }
 
   /** Older manifests may lack an outbox cursor. Only a matching Server entry can seed it;
@@ -1459,20 +1469,16 @@ export class ConversationStore {
     return conversationPaths(this.conversationDirectory(userStorageKey, conversationStorageKey));
   }
 
-  private async prepareTemporaryDirectory(
-    conversation: Pick<ConversationManifest, 'userStorageKey' | 'conversationStorageKey'>
-  ): Promise<string> {
+  private async ensureTemporaryRoot(root: string) {
     await this.ensureTemporaryNodeDirectory();
-    const userDirectory = childPath(this.temporaryNodeDirectory, conversation.userStorageKey);
-    await this.ensureDirectory(userDirectory, this.temporaryNodeDirectory);
-    const conversationDirectory = childPath(userDirectory, conversation.conversationStorageKey);
-    await this.ensureDirectory(conversationDirectory, userDirectory);
-    return conversationDirectory;
+    await this.ensureDirectory(dirname(root), this.temporaryNodeDirectory);
+    await this.ensureDirectory(root, dirname(root));
   }
 
   private async removeTemporaryDirectory(conversation: ConversationManifest): Promise<void> {
     try {
-      const directory = await this.prepareTemporaryDirectory(conversation);
+      const directory = this.scratchPaths(conversation).root;
+      await this.ensureTemporaryRoot(directory);
       await rm(directory, { recursive: true, force: true });
     } catch {
       // Host temporary storage is best-effort and may already be unavailable.

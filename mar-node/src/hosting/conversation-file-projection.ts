@@ -116,7 +116,7 @@ export function safeFileTimestamp(value: number): number {
   return Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(value));
 }
 
-function inferMimeType(relativePath: string): string {
+export function inferMimeType(relativePath: string): string {
   const extension = relativePath.split('.').at(-1)?.toLocaleLowerCase('en-US');
   if (extension === 'txt' || extension === 'log') return 'text/plain';
   if (extension === 'md') return 'text/markdown';

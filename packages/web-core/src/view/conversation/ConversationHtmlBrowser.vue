@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { ConversationFileProjection } from '@myagentroam/protocol';
+import { fileReference } from '../../util/conversation-file-reference.js';
 import { projectedFilePath } from '../../service/conversation-file-preview-service.js';
 import type { createConversationWorkspaceService } from '../../service/conversation-workspace-service.js';
 import { createUuid } from '../../util/uuid.js';
@@ -21,12 +22,21 @@ const browser = ref<InstanceType<typeof HtmlPreviewBrowser>>();
 defineExpose({ activateEntry: () => browser.value?.activateEntry() });
 let current: string | undefined;
 let dirty = false;
+const entry = computed(() =>
+  props.file.sitePath ? 'files/' + props.file.sitePath : projectedFilePath(props.file)
+);
 const load: HtmlDocumentLoader = async (path, signal) => {
   dirty = false;
-  // Temporary attachments never gain a site grant or sibling file access.
-  if (props.file.category === 'ATTACHMENT') {
+  // Only persistent files get a site root. Other links, like attachments, are single documents.
+  if (props.file.category === 'ATTACHMENT' || (props.file.logicalPath && !props.file.sitePath)) {
     if (path !== projectedFilePath(props.file)) throw new Error('CONVERSATION_FILE_INVALID');
-    const result = await props.read(props.file.id, 0, 16 * 1024 * 1024, signal, 'whole');
+    const result = await props.read(
+      fileReference(props.file),
+      0,
+      16 * 1024 * 1024,
+      signal,
+      'whole'
+    );
     if (!result.eof) throw new Error('CONVERSATION_FILE_TOO_LARGE');
     return { html: new TextDecoder().decode(result.bytes) };
   }
@@ -63,7 +73,7 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', refresh))
   <HtmlPreviewBrowser
     ref="browser"
     :hidden="!visible"
-    :path="projectedFilePath(file)"
+    :path="entry"
     :load="load"
     @presentation="emit('presentation', $event)"
   />
