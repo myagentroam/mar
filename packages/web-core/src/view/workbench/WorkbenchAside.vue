@@ -58,6 +58,7 @@ const emit = defineEmits<{
   selectTool: [target: AsideWorkspace & { readonly id: AsideTool }];
   selectSession: [target: AsideSession];
   closeSession: [target: AsideSession];
+  closeHtml: [target: AsideWorkspace];
   closeBrowser: [target: AsideWorkspace];
   closeTerminal: [target: AsideWorkspace];
   resize: [width: number];
@@ -87,18 +88,21 @@ const availableTools = computed(() =>
   props.tools.filter((tool) => props.state.tools.includes(tool.id))
 );
 const fixedTools = computed(() =>
-  availableTools.value.filter((tool) => tool.id !== 'node-browser' && tool.id !== 'terminal')
+  availableTools.value.filter(
+    (tool) => tool.id !== 'node-browser' && tool.id !== 'terminal' && tool.id !== 'html'
+  )
 );
 const optionalTools = computed(() =>
   ['terminal', 'node-browser'].flatMap((id) =>
     availableTools.value.filter((tool) => tool.id === id)
   )
 );
-const openedTools = computed(() =>
-  optionalTools.value.filter((tool) =>
+const openedTools = computed(() => [
+  ...optionalTools.value.filter((tool) =>
     tool.id === 'terminal' ? props.state.terminalOpen : props.state.browserOpen
-  )
-);
+  ),
+  ...availableTools.value.filter((tool) => tool.id === 'html' && props.state.htmlPath)
+]);
 const entries = computed<AsideTab[]>(() => [
   ...fixedTools.value.map((tool) => ({
     id: `tool:${tool.id}`,
@@ -201,6 +205,7 @@ function close(id: string | number): void {
   }
   if (target?.kind === 'session')
     emit('closeSession', { ...props.workspace, sessionId: target.sessionId });
+  else if (target?.kind === 'tool' && target.id === 'html') emit('closeHtml', props.workspace);
   else if (target?.kind === 'tool' && target.id === 'node-browser')
     emit('closeBrowser', props.workspace);
   else if (target?.kind === 'tool' && target.id === 'terminal')

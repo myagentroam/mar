@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { filePreviewErrorMessage } from '../../util/error-presentation.js';
-import { MarButton } from '@myagentroam/mar-ui/button';
-import { MarIcon } from '@myagentroam/mar-ui/icons';
+import HtmlFileActions from './HtmlFileActions.vue';
 import { inject, onBeforeUnmount } from 'vue';
 import { createHtmlPreviewService } from '../../service/html-preview-service.js';
 import {
@@ -9,7 +8,6 @@ import {
   type ScopedHttpService
 } from '../../service/scoped-http-service.js';
 import { WORKBENCH_HTTP_KEY } from '../../service/workbench-http-service.js';
-import { translate } from '../../service/locale-preference-service.js';
 import HtmlPreviewBrowser from './HtmlPreviewBrowser.vue';
 const props = defineProps<{
   nodeId: string;
@@ -55,26 +53,12 @@ async function load(path: string, signal: AbortSignal) {
     :error-message="filePreviewErrorMessage"
     @close="emit('close')"
   >
-    <template #default="{ path: displayPath }">
-      <template v-if="!standalone">
-        <MarButton
-          class="mar-icon-action"
-          text
-          circle
-          v-tooltip="translate('htmlPreview.source')"
-          :aria-label="translate('htmlPreview.source')"
-          @click="emit('source', displayPath)"
-          ><MarIcon name="document"
-        /></MarButton>
-        <MarButton
-          class="mar-icon-action"
-          text
-          circle
-          v-tooltip="translate('htmlPreview.external')"
-          :aria-label="translate('htmlPreview.external')"
-          @click="emit('external', displayPath)"
-          ><MarIcon name="external-link"
-        /></MarButton>
-      </template> </template
-  ></HtmlPreviewBrowser>
+    <template #default="{ path: displayPath }"
+      ><HtmlFileActions
+        v-if="!standalone"
+        :path="displayPath"
+        @source="emit('source', $event)"
+        @external="emit('external', $event)"
+    /></template>
+  </HtmlPreviewBrowser>
 </template>

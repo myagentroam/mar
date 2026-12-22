@@ -1,3 +1,4 @@
+import { createHtmlSiteOpener } from './html-preview-site.js';
 import { receiveRunPerformance } from './workbench-performance-service.js';
 import { composerSecretClient, type SecretTarget } from './composer-secret-service.js';
 import { createUuid } from '../util/uuid.js';
@@ -451,24 +452,11 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   }
 
   const previewChange = ref<{ id: string }>();
-  async function openHtmlPreview(path: string, previewId: string, signal: AbortSignal) {
-    const url = conversationBasePath(requireSelectedContext()) + '/html-preview';
-    const identity = {
-      workbenchConnectionId: options.workbenchConnectionId(),
-      watchId: selectedWatchId(),
-      previewId
-    };
-    const close = () =>
-      void options
-        .request(url, { method: 'POST', body: JSON.stringify({ ...identity, action: 'close' }) })
-        .catch(() => undefined);
-    signal.addEventListener('abort', close, { once: true });
-    return options.request<{ url: string }>(url, {
-      method: 'POST',
-      body: JSON.stringify({ ...identity, action: 'open', path }),
-      signal
-    });
-  }
+  const openHtmlPreview = createHtmlSiteOpener(options.request, () => ({
+    url: conversationBasePath(requireSelectedContext()) + '/html-preview',
+    workbenchConnectionId: options.workbenchConnectionId(),
+    watchId: selectedWatchId()
+  }));
 
   function applyConversationPayload(
     payload: Record<string, unknown>,

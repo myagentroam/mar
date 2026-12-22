@@ -2378,7 +2378,7 @@ describe('Workbench controller composition behavior', () => {
     expect(draft).toEqual({ contentQuery: '', contentUseRegex: false });
   });
 
-  it('routes HTML preview to the scoped Browser and drops pending navigation on scope exit', async () => {
+  it('keeps a single HTML site per Workspace without Browser capability', async () => {
     const { page } = controller();
     const a = { nodeId: node.id, workspaceId: 'a' };
     const b = { nodeId: node.id, workspaceId: 'b' };
@@ -2393,15 +2393,22 @@ describe('Workbench controller composition behavior', () => {
     await captured.seedManifest!(manifest);
     await nextTick();
     page.aside.openHtmlAside('unavailable.html');
+    expect(page.aside.asideState?.htmlPath).toBeUndefined();
     expect(page.browser.destination.value).toBeUndefined();
     await captured.seedManifest!({
       ...manifest,
-      browser: { apiVersion: 1, nodeGeneration: 'g1', ice: false }
+      files: { ...manifest.files, htmlPreview: true }
     });
     await nextTick();
     page.aside.openHtmlAside('a.html');
-    expect(page.aside.asideState?.active).toEqual({ kind: 'tool', id: 'node-browser' });
-    expect(page.browser.destination.value).toEqual({ scope: a, target: { htmlPath: 'a.html' } });
+    expect(page.aside.asideState?.active).toEqual({ kind: 'tool', id: 'html' });
+    expect(page.aside.asideState?.htmlPath).toBe('a.html');
+    expect(page.browser.destination.value).toBeUndefined();
+    page.aside.openHtmlAside('b.htm');
+    expect(page.aside.asideState?.htmlPath).toBe('b.htm');
+    page.aside.closeHtml(a);
+    expect(page.aside.asideState?.htmlPath).toBeUndefined();
+    expect(page.aside.asideState?.active).toEqual({ kind: 'tool', id: 'files' });
     captured.setTarget!(b);
     await nextTick();
     expect(page.browser.destination.value).toBeUndefined();

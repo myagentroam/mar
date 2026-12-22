@@ -87,7 +87,14 @@ function docsRootRedirectPlugin(): Plugin {
 const proxy = (target: string, allowedOrigin: string): Record<string, string | ProxyOptions> => {
   const origin = new URL(target).origin;
   const configure: NonNullable<ProxyOptions['configure']> = (proxyServer) => {
-    proxyServer.on('proxyReq', (request) => request.setHeader('origin', allowedOrigin));
+    proxyServer.on('proxyReq', (request, source) => {
+      // Sandbox module and fetch requests must keep their opaque Origin for CORS.
+      const preview =
+        source.headers.origin === 'null' &&
+        source.url?.startsWith('/api/html-preview/') &&
+        (source.method === 'GET' || source.method === 'HEAD');
+      request.setHeader('origin', preview ? 'null' : allowedOrigin);
+    });
     proxyServer.on('proxyReqWs', (request) => request.setHeader('origin', allowedOrigin));
   };
   return {

@@ -1,3 +1,4 @@
+import { mockWorkspaceSite } from './support/workspace-html-site.js';
 import { selectMobileMode } from './support/mobile-mode.js';
 import { mockWorkspaceUploadRelay } from './support/mock-workspace-upload-relay.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -218,7 +219,7 @@ async function prepareNetwork(
         manifestVersion: 1,
         observedAt: 1_900_000_000_000,
         conversation: { available: true, reasonCode: null },
-        files: { available: filesAvailable, reasonCode: null },
+        files: { available: filesAvailable, reasonCode: null, htmlPreview: true },
         git: { available: false, reasonCode: null },
         terminal: { available: false, reasonCode: null },
         ...(options?.browser && {
@@ -884,7 +885,7 @@ test('collaboration and node icon badges retain surface isolation on desktop and
   await expect(nodeButton).toHaveAttribute('aria-label', /node-1/);
 });
 
-test('Workspace HTML links from Aside sessions open the shared browser', async ({ page }) => {
+test('Workspace HTML links from Aside sessions open the shared site', async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await prepareNetwork(page, true, undefined, { browser: true });
@@ -915,20 +916,27 @@ test('Workspace HTML links from Aside sessions open the shared browser', async (
     }
   });
   const link = aside.locator('.agent-markdown').getByRole('link', { name: 'Aside HTML' });
-  // Only external HTML uses a preview grant. The default route opens the Node browser.
+  await mockWorkspaceSite(page);
   const [preview] = await Promise.all([
     page.waitForEvent('popup'),
     link.click({ modifiers: ['Control'] })
   ]);
-  await expect(preview.frameLocator('iframe[title]').getByText('Aside document')).toBeVisible();
+  await expect(
+    preview
+      .frameLocator('.html-preview-frame')
+      .frameLocator('iframe[title]')
+      .getByText('Aside document')
+  ).toBeVisible();
   await preview.close();
   await link.click();
-  await expect(aside.getByRole('tab', { name: '浏览器', exact: true })).toHaveAttribute(
+  await expect(aside.getByRole('tab', { name: 'aside.html', exact: true })).toHaveAttribute(
     'aria-selected',
     'true'
   );
-  await expect(aside.locator('.node-browser')).toBeVisible();
-  await expect(aside.locator('iframe')).toHaveCount(0);
+  await expect(aside.locator('.node-browser')).toHaveCount(0);
+  await expect(
+    aside.frameLocator('.html-preview-frame').frameLocator('iframe').getByText('saved workspace-1')
+  ).toBeVisible();
   await expect(main.getByText('正文 tree-1', { exact: true })).toBeVisible();
 });
 

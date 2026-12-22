@@ -189,7 +189,6 @@ export const browserAttachmentMessageSchema = z.discriminatedUnion('type', [
     action: z.enum(['back', 'forward', 'reload', 'stop'])
   }),
   z.strictObject({ type: z.literal('tab.open'), address: z.string().min(1).max(8192).optional() }),
-  z.strictObject({ type: z.literal('tab.openHtml'), path: z.string().min(1).max(4096) }),
   z.strictObject({ type: z.literal('tab.select'), tabId }),
   z.strictObject({ type: z.literal('tab.close'), tabId }),
   z.strictObject({ type: z.literal('tab.controls.observe') }),

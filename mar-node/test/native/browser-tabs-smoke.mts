@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BROWSER_CONTROL_MAX_BYTES, BROWSER_TAB_LIMIT } from '@myagentroam/protocol';
@@ -38,17 +38,7 @@ const server = createServer((request, response) => {
 }).listen(0, '127.0.0.1');
 try {
   await once(server, 'listening');
-  await mkdir(join(workspace, 'site'), { recursive: true });
-  await writeFile(
-    join(workspace, 'site/index.html'),
-    '<title>Workspace HTML</title><a href="..\\other\\next.htm">Relative page</a><script src="code.js"></script>'
-  );
-  await writeFile(join(workspace, 'site/code.js'), 'document.body.dataset.script = "loaded"');
-  await mkdir(join(workspace, 'other'));
-  await writeFile(join(workspace, 'other/next.htm'), '<h1>Relative page loaded</h1>');
-  await writeFile(join(fixture, 'outside.txt'), 'outside the workspace');
-  if (process.platform !== 'win32')
-    await symlink('../../outside.txt', join(workspace, 'site/escape.txt'));
+  await mkdir(workspace, { recursive: true });
   const address = server.address();
   assert(address && typeof address !== 'string');
   const base = `http://127.0.0.1:${address.port}`;
@@ -329,25 +319,6 @@ try {
       'ok'
     );
     await tabs.close(popupId);
-    await tabs.openHtml('site/index.html');
-    const html = context.pages().at(-1)!;
-    await html.waitForFunction(() => document.body.dataset.script === 'loaded');
-    assert.equal(
-      await html.evaluate(async () => (await fetch('../site/code.js')).text()),
-      'document.body.dataset.script = "loaded"'
-    );
-    assert.equal(await html.evaluate(async () => (await fetch('../../outside.txt')).status), 404);
-    if (process.platform !== 'win32')
-      assert.equal(await html.evaluate(async () => (await fetch('escape.txt')).status), 404);
-    await html.getByRole('link', { name: 'Relative page' }).click();
-    await html.getByRole('heading', { name: 'Relative page loaded' }).waitFor();
-    const address = html.url();
-    await tabs.detach(viewer);
-    assert.equal((await html.goto(address))?.status(), 403);
-    await tabs.attach(viewer);
-    assert.equal((await html.goto(address))?.status(), 200);
-    await tabs.close(tabs.snapshot().activeId!);
-    await assert.rejects(tabs.openHtml('site/missing.html'), /BROWSER_HTML_UNAVAILABLE/);
     assert.equal(tabs.snapshot().activeId, activeId);
     await tabs.close(activeId);
     const replacement = tabs.snapshot();

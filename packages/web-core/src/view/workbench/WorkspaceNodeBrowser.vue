@@ -487,14 +487,7 @@ watch(
   () => {
     if (!desired) return;
     if (status.value === 'ready' && snapshot.value) {
-      if (
-        !props.browser.send(
-          'url' in desired
-            ? { type: 'tab.open', address: desired.url }
-            : { type: 'tab.openHtml', path: desired.htmlPath }
-        )
-      )
-        return;
+      if (!props.browser.send({ type: 'tab.open', address: desired.url })) return;
       desired = undefined;
       emit('consumed');
     } else if (status.value === 'failed') {

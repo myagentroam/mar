@@ -15,6 +15,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 type FileOperation =
   | 'workspace.file.content.read'
   | 'workspace.git.commit.file.content.read'
+  | 'workspace.html.read'
   | 'conversation.runtime.html.read'
   | 'conversation.runtime.file.read';
 
@@ -24,6 +25,7 @@ export function isFileRelayOperation(
   data: unknown
 ): operation is FileOperation {
   switch (operation) {
+    case 'workspace.html.read':
     case 'conversation.runtime.html.read':
     case 'workspace.git.commit.file.content.read':
       return true;
@@ -52,6 +54,7 @@ function bodyPath(envelope: NodeEnvelope, operation: FileOperation): readonly st
     return ['result', 'file'];
   if (
     operation === 'conversation.runtime.file.read' ||
+    operation === 'workspace.html.read' ||
     operation === 'conversation.runtime.html.read'
   )
     return ['result'];

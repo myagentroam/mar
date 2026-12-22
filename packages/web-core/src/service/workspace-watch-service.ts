@@ -4,7 +4,8 @@ import { createUuid } from '../util/uuid.js';
  * Accepted snapshots leave through onSnapshot; cross-domain projection belongs to its receiver.
  * The shared coordinator controls activation/pausing. Do not add Pane/UI state or another socket.
  */
-import { reactive, readonly } from 'vue';
+import { reactive, readonly, shallowRef } from 'vue';
+import { createHtmlSiteOpener } from './html-preview-site.js';
 import type { Ref } from 'vue';
 import { createWatchLeaseLifecycleService } from './watch-lease-lifecycle-service.js';
 
@@ -72,6 +73,16 @@ export function createWorkspaceWatchService(options: {
     sessionNavigation: -1
   };
   let context: WatchContext | undefined;
+  const previewChange = shallowRef<{ id: string }>();
+  const previewWatchId = shallowRef<string>();
+  const openHtmlPreview = createHtmlSiteOpener(options.request, () => {
+    if (!context || !eligible(targetKey(context))) throw new Error('WORKSPACE_WATCH_NOT_FOUND');
+    return {
+      url: `/api/nodes/${encodeURIComponent(context.nodeId)}/workspaces/${encodeURIComponent(context.workspaceId)}/html-preview`,
+      workbenchConnectionId: context.connectionId,
+      watchId: previewWatchId.value
+    };
+  });
   let topicRetryTimer: ReturnType<typeof setTimeout> | undefined;
   const topicFailures: Record<WorkspaceWatchTopic, number> = {
     sessions: 0,
@@ -173,6 +184,7 @@ export function createWorkspaceWatchService(options: {
       throw new Error('WORKSPACE_WATCH_GENERATION_CHANGED');
     if (typeof accepted.nodeGeneration === 'string')
       current.nodeGeneration = accepted.nodeGeneration;
+    if (!paused) previewWatchId.value = current.watchId;
     leaseFailures = 0;
   }
 
@@ -321,12 +333,14 @@ export function createWorkspaceWatchService(options: {
     paused = true;
     if (topicRetryTimer !== undefined) clearTimeout(topicRetryTimer);
     topicRetryTimer = undefined;
+    previewWatchId.value = undefined;
     lifecycle.pause();
   }
 
   function replaceLocally(): void {
     if (topicRetryTimer !== undefined) clearTimeout(topicRetryTimer);
     topicRetryTimer = undefined;
+    previewWatchId.value = undefined;
     lifecycle.stop();
     context = undefined;
   }
@@ -459,10 +473,21 @@ export function createWorkspaceWatchService(options: {
     retryFailed,
     pause,
     stop,
+    previewChange,
+    previewWatchId,
+    openHtmlPreview,
     topicStatus: readonly(topicStatus),
     handleEvent(value: unknown): boolean {
       if (typeof value !== 'object' || value === null) return false;
       const event = value as Record<string, unknown>;
+      if (
+        event.type === 'watch.workspace.html.changed' &&
+        typeof event.previewId === 'string' &&
+        identity(event)
+      ) {
+        previewChange.value = { id: event.previewId };
+        return true;
+      }
       return applyFailure(event) || applySnapshot(event);
     }
   };

@@ -343,7 +343,11 @@ export interface NodeWorkbenchManifest {
   readonly observedAt: number;
   readonly nodeGeneration?: string;
   readonly conversation: { readonly available: boolean; readonly reasonCode: string | null };
-  readonly files?: { readonly available: boolean; readonly reasonCode: string | null };
+  readonly files?: {
+    readonly htmlPreview?: true | undefined;
+    readonly available: boolean;
+    readonly reasonCode: string | null;
+  };
   readonly directTransfer?: {
     readonly apiVersion: 2 | 3;
     readonly transport: boolean;

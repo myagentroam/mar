@@ -93,7 +93,6 @@ export const browserZhCN = {
   retry: '重新连接',
   invalid: '请输入有效的 HTTP 或 HTTPS 地址。',
   failed: '未能完成浏览器操作。',
-  htmlUnavailable: '无法打开工作区 HTML 文件。',
   navigation: '网页未能加载，请检查地址后重试。',
   disconnected: '浏览器连接已中断。',
   unsupported: '请更新 Node 后再查看工作区浏览器。',

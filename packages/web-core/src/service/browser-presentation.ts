@@ -22,8 +22,6 @@ export function browserError(code: string): string {
     case 'BROWSER_NAVIGATION_FAILED':
     case 'BROWSER_TAB_NAVIGATION_FAILED':
       return translate('browser.navigation');
-    case 'BROWSER_HTML_UNAVAILABLE':
-      return translate('browser.htmlUnavailable');
     case 'BROWSER_UPLOAD_FAILED':
     case 'BROWSER_UPLOAD_INVALID':
     case 'BROWSER_FILE_CHOOSER_ENDED':

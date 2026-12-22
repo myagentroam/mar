@@ -99,6 +99,13 @@ test('Browser Use defaults to enabled and saves the account preference', async (
   }
 });
 
+test('Workspace HTML site runs relative resources, reloads edits and revokes its URL on close', async ({
+  page,
+  baseURL
+}, testInfo) => {
+  await browserAsideJourney(page, baseURL, testInfo, 'html');
+});
+
 test('Browser Aside saves to Workspace, changes page zoom, and reattaches without reloading', async ({
   page,
   baseURL,
@@ -179,7 +186,14 @@ async function browserAsideJourney(
   baseURL: string | undefined,
   testInfo: TestInfo,
   scenario:
-    'interaction' | 'close-last' | 'full' | 'find' | 'first-address' | 'files-ice' | 'files-relay'
+    | 'html'
+    | 'interaction'
+    | 'close-last'
+    | 'full'
+    | 'find'
+    | 'first-address'
+    | 'files-ice'
+    | 'files-relay'
 ): Promise<void> {
   // The full journey serially uploads two multi-file selections over different paths.
   test.setTimeout(scenario === 'full' ? 180_000 : 120_000);
@@ -595,11 +609,43 @@ async function browserAsideJourney(
       },
       { scenario, nodeId }
     );
+    if (scenario === 'html') {
+      await writeFile(
+        join(directory, 'workspace-preview.html'),
+        `<title>Workspace preview fixture</title><output></output><script type="module">import {value} from './site.mjs';document.querySelector('output').textContent=value+await fetch('./data.txt').then(r=>r.text())</script>`
+      );
+      await writeFile(join(directory, 'site.mjs'), "export const value='Site: '");
+      await writeFile(join(directory, 'data.txt'), 'first');
+    }
     await page.goto(route);
     await ensureWorkspace();
     await expect(addAside.or(expandAside).first()).toBeVisible({ timeout: 15_000 });
     if (await expandAside.isVisible()) await expandAside.click();
     await expect(browserTab).toHaveCount(0);
+    if (scenario === 'html') {
+      const panel = page.locator('.workspace-aside');
+      await panel.getByRole('tab', { name: /^(Files|文件)$/u }).click();
+      await panel
+        .getByRole('treeitem', { name: 'workspace-preview.html' })
+        .click({ button: 'right' });
+      await page.getByRole('menuitem', { name: /^(Preview|预览)$/u }).click();
+      const tab = panel.getByRole('tab', { name: 'Workspace preview fixture' });
+      const frame = panel.frameLocator('.html-preview-frame:not([inert])').frameLocator('iframe');
+      await expect(frame.locator('output')).toHaveText('Site: first', { timeout: 15000 });
+      await expect(tab).toBeVisible();
+      await expect(browserTab).toHaveCount(0);
+      await writeFile(join(directory, 'data.txt'), 'updated');
+      await expect(frame.locator('output')).toHaveText('Site: updated', { timeout: 10000 });
+      await page.screenshot({ path: testInfo.outputPath('workspace-site.png') });
+      const url = await panel.locator('.html-preview-frame:not([inert])').getAttribute('src');
+      expect(url).toContain('/api/html-preview/workspaces/');
+      await panel
+        .getByRole('button', { name: /^(Close|关闭) Workspace preview fixture$/u })
+        .click();
+      await expect(tab).toHaveCount(0);
+      await expect.poll(async () => (await page.request.get(url!)).status()).toBe(403);
+      return;
+    }
     await addAside.click();
     await expect(browserTab).toHaveCount(0);
     await expect(addAside).toHaveAttribute('aria-expanded', 'true');
@@ -1606,7 +1652,10 @@ async function browserAsideJourney(
       .click({ button: 'right' });
     await page.getByRole('menuitem', { name: /^(Preview|预览)$/u }).click();
     await expect(aside.getByRole('tab', { name: 'Workspace preview fixture' })).toBeVisible();
-    await expect(aside.locator('iframe')).toHaveCount(0);
+    await expect(
+      aside.frameLocator('.html-preview-frame').frameLocator('iframe').getByText('Workspace HTML')
+    ).toBeVisible();
+    await expect(browserTab).toBeVisible();
     const touch = await page.context().newCDPSession(page);
     // Report a missing mobile control at its action, leaving time for account cleanup.
     page.setDefaultTimeout(15_000);

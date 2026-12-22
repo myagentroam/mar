@@ -7,7 +7,7 @@ lastUpdated: 2026-12-22
 
 ## Read messages and previews
 
-In regular Workspace sessions, website links and authorized HTML/HTM file links follow your [browser opening preferences](browser.md). HTML opens in the Workspace browser by default; Ctrl/Cmd-click to reverse the destination. See [file preview and security](files.md).
+In regular Workspace sessions, website links and authorized HTML/HTM file links follow your [browser opening preferences](browser.md). HTML opens in a dedicated preview tab in the side pane by default; Ctrl/Cmd-click to reverse the destination. See [file preview and security](files.md).
 
 Local Markdown links in Agent replies open the [file preview](files.md). Add `#L29` to jump to a line or `#heading-title` to jump to a heading. If no heading matches, the file still opens. Ctrl/Cmd-click to open and jump in a separate file window. A heading fragment without a file path jumps within the current Markdown message only.
 

@@ -44,7 +44,6 @@ const isPointerCommand = (command: Command) =>
 const COMMAND_ERRORS = new Set([
   'BROWSER_TAB_LIMIT',
   'BROWSER_TAB_ENDED',
-  'BROWSER_HTML_UNAVAILABLE',
   'BROWSER_NAVIGATION_FAILED',
   'BROWSER_TAB_NAVIGATION_FAILED',
   'BROWSER_RESTORE_NOT_BLANK',
@@ -475,8 +474,6 @@ export class BrowserAttachment {
             );
           })
         );
-      case 'tab.openHtml':
-        return tabs.openHtml(command.path);
       case 'tab.select':
         return tabs.select(command.tabId);
       case 'tab.close':

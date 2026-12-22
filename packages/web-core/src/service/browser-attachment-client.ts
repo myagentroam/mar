@@ -69,7 +69,6 @@ export class BrowserAttachmentClient {
       (command.type === 'navigate' ||
         (command.type === 'navigation' && command.action !== 'stop') ||
         (command.type === 'tab.open' && command.address !== undefined) ||
-        command.type === 'tab.openHtml' ||
         command.type === 'tab.reopen' ||
         command.type === 'tab.restore') &&
       !this.sendSize()

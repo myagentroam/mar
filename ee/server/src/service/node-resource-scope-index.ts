@@ -91,6 +91,8 @@ const WORKSPACE_INPUTS = new Set([
   'workspace.remove',
   'workspace.diff',
   'workspace.watch',
+  'workspace.html.preview',
+  'workspace.html.read',
   'workspace.unwatch',
   'workspace.sessions.cleanup',
   'workspace.queue.get',

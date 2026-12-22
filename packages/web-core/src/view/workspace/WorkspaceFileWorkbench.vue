@@ -35,6 +35,7 @@ import { confirmDiscardFileDraft } from '../../service/file-draft-confirm-servic
 import type { WorkspaceFileOpenIntent, WorkspaceFileTab } from '../../util/workspace-file-tab.js';
 
 const props = defineProps<{
+  readonly htmlAvailable?: boolean;
   readonly quoteTargetFor?: (tab: WorkspaceFileTab) => ComposerQuoteTarget | undefined;
   readonly predictionEnabled?: boolean;
   readonly nodeId: string | undefined;
@@ -272,6 +273,7 @@ function openCurrentRenderedPreview(): boolean {
   )
     return false;
   if (preview === 'html' && props.standaloneFileMode !== true) {
+    if (props.htmlAvailable === false) return false;
     suspendFileWindowForHtml(path);
     return true;
   }
@@ -505,7 +507,8 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
             preview.worktreePath.value === undefined &&
             preview.fileContent.value.encoding === 'utf-8' &&
             (standaloneFileMode ||
-              (!preview.fileContent.value.path.startsWith('/') &&
+              (htmlAvailable !== false &&
+                !preview.fileContent.value.path.startsWith('/') &&
                 !/^[a-z]:[\\/]/i.test(preview.fileContent.value.path) &&
                 !preview.fileContent.value.path.split(/[\\/]/).includes('..'))) &&
             isHtmlFile(preview.fileContent.value.path)

@@ -9,7 +9,7 @@ const cli = resolve(dist, 'marctl');
 
 // The same isolated browser asset runs in standalone Web and Hosted previews.
 const bridge = 'packages/web-core/src/view/workspace/html-frame-bridge.js';
-await cp(resolve(root, bridge), resolve(dist, 'hosting/html-frame-bridge.js'));
+await cp(resolve(root, bridge), resolve(dist, 'service/html-frame-bridge.js'));
 
 await cp(
   resolve(root, 'mar-node/src/terminal-pty-host.mjs'),

@@ -36,6 +36,7 @@ import { WorkspaceFileService } from './workspace-file-service.js';
 import { WorkspaceFileStreamService } from './workspace-file-stream-service.js';
 import { WorkspaceUploadService } from './workspace-upload-service.js';
 import type { WorkspaceUploadTarget } from './workspace-upload-stream.js';
+import { workspaceHtmlOperations } from './workspace-html-preview.js';
 import { WorkspaceWatchController } from '../service/workspace-watch-controller.js';
 import { WorkspaceWatchService } from './workspace-watch-service.js';
 import {
@@ -114,6 +115,7 @@ export class WorkspaceWorkbenchService {
   operations(): Readonly<Record<string, NodeOperationHandler>> {
     return {
       ...this.watchController.operations(),
+      ...workspaceHtmlOperations(this.options),
       'workspace.files.list': (data) => this.listFiles(record(data)),
       'workspace.file.read': (data) => this.readFile(record(data)),
       'workspace.file.write': (data) => this.writeFile(record(data)),

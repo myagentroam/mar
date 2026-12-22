@@ -17,6 +17,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  shallowRef,
   useId,
   watch
 } from 'vue';
@@ -28,6 +29,11 @@ import WorkspaceGitChanges from '../workspace/WorkspaceGitChanges.vue';
 import WorkspaceGitHistory from '../workspace/WorkspaceGitHistory.vue';
 import WorkspaceSearchPanel from '../workspace/WorkspaceSearchPanel.vue';
 import WorkspaceFilesPanel from '../workspace/WorkspaceFilesPanel.vue';
+import BrowserTabLabel from './BrowserTabLabel.vue';
+import HtmlSiteBrowser from '../workspace/HtmlSiteBrowser.vue';
+import HtmlFileActions from '../workspace/HtmlFileActions.vue';
+import { filePreviewErrorMessage } from '../../util/error-presentation.js';
+import type { HtmlPresentation } from '../workspace/html-preview-document.js';
 import WorkspaceNodeBrowser from './WorkspaceNodeBrowser.vue';
 import BrowserClearDialog from '../settings/BrowserClearDialog.vue';
 import BrowserSettings from '../settings/BrowserSettings.vue';
@@ -297,7 +303,7 @@ const asideMode = computed(() => {
   const active = props.page.aside.asideState?.active;
   if (
     active?.kind === 'tool' &&
-    active.id === 'node-browser' &&
+    (active.id === 'node-browser' || active.id === 'html') &&
     desktopAsideWidth('content') === undefined
   )
     return 'compact';
@@ -461,7 +467,31 @@ function openPaneSurface(surface: 'sessions' | 'inspector' | 'terminal'): void {
     if (target) props.page.aside.setAsideCollapsed(target, asideDisplayed.value);
   }
 }
+const htmlAvailable = computed(() => props.page.aside.asideState?.tools.includes('html') === true);
+const htmlPath = computed(() => props.page.aside.asideState?.htmlPath);
+const htmlKey = computed(() =>
+  JSON.stringify([
+    props.page.selection.workspaceTarget?.nodeId,
+    props.page.selection.workspaceTarget?.workspaceId,
+    htmlPath.value
+  ])
+);
+const htmlBrowser = shallowRef<InstanceType<typeof HtmlSiteBrowser>>();
+watch(
+  () => props.page.aside.asideState?.htmlActivation,
+  () => htmlBrowser.value?.activateEntry(),
+  { flush: 'post' }
+);
+const htmlLabel = shallowRef<HtmlPresentation>({ label: '', loading: false });
+watch(
+  htmlKey,
+  () => {
+    htmlLabel.value = { label: htmlPath.value?.split('/').at(-1) ?? '', loading: false };
+  },
+  { immediate: true }
+);
 const asideTools = computed(() => [
+  { id: 'html' as const, label: htmlLabel.value.label },
   { id: 'node-browser' as const, label: translate('browser.title') },
   { id: 'files' as const, label: translate('generated.workspaceInspector.files3') },
   {
@@ -1055,6 +1085,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :code-navigation-enabled="!workspacePaused && page.application.codeNavigationReady"
             :file-write-enabled="!workspacePaused && page.files.fileWriteReady"
             :standalone-file-mode="page.files.standaloneFileMode"
+            :html-available="htmlAvailable"
             @open-html-preview="page.aside.openHtmlAside"
             @notice="page.application.notice"
           />
@@ -1103,14 +1134,40 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                 @select-tool="page.aside.selectAsideTool"
                 @select-session="page.aside.openAsideSession"
                 @close-session="page.aside.closeAsideSession"
+                @close-html="page.aside.closeHtml"
                 @close-browser="page.aside.closeAsideBrowser"
                 @close-terminal="page.aside.closeAsideTerminal"
                 @resize="page.layout.setPanelWidth(asideMode, $event)"
                 @close-surface="page.layout.closeMobileWorkspaceSurface"
               >
+                <template #label="{ tab }">
+                  <BrowserTabLabel v-if="tab.name === 'tool:html'" v-bind="htmlLabel" />
+                  <span v-else class="workbench-aside-label mar-tab-label">{{ tab.label }}</span>
+                </template>
                 <template #tool="{ tool, visible }">
+                  <HtmlSiteBrowser
+                    v-if="tool === 'html' && htmlPath && !workspacePaused"
+                    ref="htmlBrowser"
+                    :key="htmlKey"
+                    :entry="htmlPath"
+                    :visible="visible && asideDisplayed && !workspacePaused"
+                    :change="page.aside.previewChange"
+                    :watch-id="page.aside.previewWatchId"
+                    :open="page.aside.openHtmlPreview"
+                    :error-message="filePreviewErrorMessage"
+                    @presentation="htmlLabel = $event"
+                  >
+                    <template #default="{ path }"
+                      ><HtmlFileActions
+                        :path="path"
+                        @source="page.files.fileWorkbench.openFile($event)"
+                        @external="page.application.openHtmlExternal"
+                    /></template>
+                  </HtmlSiteBrowser>
                   <p
-                    v-if="tool === 'node-browser' && visible && workspacePaused"
+                    v-if="
+                      (tool === 'node-browser' || tool === 'html') && visible && workspacePaused
+                    "
                     class="workspace-tool-unavailable"
                   >
                     {{ translate('browser.disconnected') }}
@@ -1155,6 +1212,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     @data="openBrowserData"
                   />
                   <WorkspaceFilesPanel
+                    :html-available="htmlAvailable"
                     v-if="tool === 'files' && page.selection.workspaceTarget !== undefined"
                     v-show="filesVisible"
                     :key="`${page.selection.workspaceTarget.nodeId}:${page.selection.workspaceTarget.workspaceId}`"

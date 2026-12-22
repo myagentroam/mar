@@ -1,3 +1,4 @@
+import { mockWorkspaceSite } from './support/workspace-html-site.js';
 import { expect, test, type Page } from '@playwright/test';
 import {
   emitMockSessionEvent,
@@ -10,9 +11,10 @@ import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 async function prepareFiles(
   page: Page,
   extraFiles: string[] = [],
-  contentFor = (path: string) =>
+  contentFor: (path: string, workspaceId: string) => string = (path: string) =>
     path.endsWith('.md') ? '# Preview\n' : `export const value = '${path}';\n`,
-  browserAvailable = false
+  htmlAvailable = false,
+  workspaces: string | readonly string[] = 'workspace-1'
 ) {
   await mockConsoleApi(
     page,
@@ -26,29 +28,27 @@ async function prepareFiles(
     '0.9.95',
     true
   );
-  if (browserAvailable) {
+  if (htmlAvailable) {
     await page.route('**/api/nodes/node-1/workbench-capabilities', (route) =>
       json(route, {
         manifest: {
           manifestVersion: 1,
           observedAt: 1_900_000_000_000,
           conversation: { available: true, reasonCode: null },
-          files: { available: true, reasonCode: null },
+          files: { available: true, reasonCode: null, htmlPreview: true },
           git: { available: false, reasonCode: null },
-          terminal: { available: false, reasonCode: null },
-          browser: { apiVersion: 1, nodeGeneration: 'mock-node-generation', ice: false },
-          browserVnc: true
+          terminal: { available: false, reasonCode: null }
         }
       })
     );
   }
   const files = ['first.ts', 'second.ts', 'README.md', ...extraFiles];
-  const reads = await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', (path) =>
-    Buffer.from(contentFor(path))
+  const reads = await mockWorkspaceFileRelay(page.context(), 'node-1', workspaces, (path, id) =>
+    Buffer.from(contentFor(path, id))
   );
   await page
     .context()
-    .route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
+    .route('**/api/workspaces/*/symbols/prepare?**', (route) =>
       json(route, { preparation: { state: 'UNAVAILABLE' } })
     );
   await page.context().route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) =>
@@ -62,7 +62,7 @@ async function prepareFiles(
   );
   await page.context().route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) => {
     const path = new URL(route.request().url()).searchParams.get('path') ?? 'first.ts';
-    const content = contentFor(path);
+    const content = contentFor(path, 'workspace-1');
     return json(route, {
       file: {
         path,
@@ -89,13 +89,14 @@ async function prepareFiles(
   return reads;
 }
 
-test('Workspace HTML conversation links and Files preview use the single Aside browser', async ({
+test('Workspace HTML conversation links and Files preview use a single site without a Node Browser', async ({
   page
 }, testInfo) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   page.on('pageerror', (error) => console.error('Browser error:', error.message));
   await prepareFiles(page, ['index.html', 'second.htm'], undefined, true);
+  const sites = await mockWorkspaceSite(page);
   const grants: string[] = [];
   await page.context().route('**/api/html-preview/grants', async (route) => {
     const path = route.request().postDataJSON().path as string;
@@ -126,29 +127,46 @@ test('Workspace HTML conversation links and Files preview use the single Aside b
     }
   });
   const first = page.locator('.agent-markdown').getByRole('link', { name: 'First HTML' });
-  const browserTab = page
-    .locator('.workbench-aside')
-    .getByRole('tab', { name: '浏览器', exact: true });
   const aside = page.locator('.workspace-aside');
-  const browser = aside.locator('.node-browser');
+  const browserTab = aside.getByRole('tab', { name: /^(index.html|second.htm)$/u });
+  const browser = aside.locator('.html-browser');
   const second = page.locator('.agent-markdown').getByRole('link', { name: 'Second HTML' });
-  async function expectSharedBrowser() {
+  async function expectSharedSite(path = 'index.html') {
     await expect(browserTab).toHaveAttribute('aria-selected', 'true');
+    await expect(browserTab).toHaveText(path);
     await expect(browser).toBeVisible();
-    await expect(aside.locator('iframe')).toHaveCount(0);
+    await expect(
+      aside
+        .frameLocator('.html-preview-frame:not([inert])')
+        .frameLocator('iframe')
+        .getByText('saved workspace-1')
+    ).toBeVisible();
+    await expect(aside.locator('.node-browser')).toHaveCount(0);
   }
   await expect(browserTab).toHaveCount(0);
   await first.click();
-  await expectSharedBrowser();
-  await expect(aside.getByRole('tab').last()).toHaveText('浏览器');
+  await expectSharedSite();
   await page.screenshot({
     path: testInfo.outputPath('html-aside-desktop.png'),
     animations: 'disabled'
   });
   await first.click();
-  await expectSharedBrowser();
+  await expectSharedSite();
+  expect(sites).toHaveLength(1);
+  await aside
+    .frameLocator('.html-preview-frame:not([inert])')
+    .frameLocator('iframe')
+    .getByRole('link', { name: 'Details' })
+    .click();
+  const details = aside.getByRole('tab', { name: 'details.html', exact: true });
+  await expect(details).toBeVisible();
+  await aside.getByRole('tab', { name: '文件', exact: true }).click();
+  await details.click();
+  await expect(details).toHaveAttribute('aria-selected', 'true');
+  await first.click();
+  await expectSharedSite();
   await second.click();
-  await expectSharedBrowser();
+  await expectSharedSite('second.htm');
   expect(grants).toEqual([]);
   // External previews still need a fresh, path-specific grant for each open.
   for (const [link, path] of [
@@ -167,7 +185,7 @@ test('Workspace HTML conversation links and Files preview use the single Aside b
         .getByText(`External preview: ${path}`)
     ).toBeVisible();
     await popup.close();
-    await expectSharedBrowser();
+    await expectSharedSite('second.htm');
   }
   expect(grants).toEqual(['index.html', 'index.html', 'second.htm']);
   await page.getByRole('tab', { name: '文件', exact: true }).click();
@@ -175,7 +193,7 @@ test('Workspace HTML conversation links and Files preview use the single Aside b
   await row.hover();
   await row.locator('..').locator('.file-tree-more').click();
   await page.getByRole('menuitem', { name: '预览', exact: true }).click();
-  await expectSharedBrowser();
+  await expectSharedSite();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
   await page.evaluate(() => {
     const mock = (
@@ -203,31 +221,22 @@ test('Workspace HTML conversation links and Files preview use the single Aside b
     mock.emitNodeConnection('node-1', true);
   });
   await expect(aside).not.toHaveAttribute('inert');
-  await expectSharedBrowser();
+  await expectSharedSite();
   expect(grants).toEqual(['index.html', 'index.html', 'second.htm']);
   await page
     .locator('.workbench-aside')
-    .getByRole('button', { name: '关闭 浏览器', exact: true })
+    .getByRole('button', { name: '关闭 index.html', exact: true })
     .click();
   await expect(browserTab).toHaveCount(0);
   await expect(page.locator('iframe')).toHaveCount(0);
   await first.click();
-  await expectSharedBrowser();
+  await expectSharedSite();
 });
 
 test('Workspace HTML conversation preview opens on mobile', async ({ page }, testInfo) => {
   test.setTimeout(90_000);
-  await prepareFiles(page, ['mobile.html']);
-  await page
-    .context()
-    .route('**/api/html-preview/grants', (route) =>
-      json(route, { url: new URL('/html-preview-mobile', page.url()).href })
-    );
-  await page
-    .context()
-    .route('**/html-preview-mobile', (route) =>
-      route.fulfill({ contentType: 'text/html', body: '<h1>Mobile rendered</h1>' })
-    );
+  await prepareFiles(page, ['mobile.html'], undefined, true);
+  await mockWorkspaceSite(page);
   await page.locator('.session-list button').first().click();
   await page.setViewportSize({ width: 390, height: 844 });
   await emitMockSessionEvent(page, 'conversation', {
@@ -244,7 +253,10 @@ test('Workspace HTML conversation preview opens on mobile', async ({ page }, tes
   });
   await page.locator('.agent-markdown').getByRole('link', { name: 'Mobile HTML' }).click();
   await expect(
-    page.frameLocator('iframe[title="mobile.html"]').getByText('Mobile rendered')
+    page
+      .frameLocator('iframe[title="mobile.html"]')
+      .frameLocator('iframe')
+      .getByText('saved workspace-1')
   ).toBeVisible();
   const browser = page.locator('.html-browser');
   expect(
@@ -304,20 +316,12 @@ test('Workspace HTML source drafts and previews stay isolated across real Worksp
       }
     });
   });
-  await prepareFiles(page, ['index.html']);
-  const grants: string[] = [];
+  await prepareFiles(page, ['index.html'], (_, id) => `<h1>saved ${id}</h1>`, true, [
+    'workspace-1',
+    'workspace-2'
+  ]);
+  const grants = await mockWorkspaceSite(page);
   const writes: string[] = [];
-  await page.context().route('**/api/html-preview/grants', (route) => {
-    const workspaceId = route.request().postDataJSON().workspaceId as string;
-    grants.push(workspaceId);
-    return json(route, { url: new URL(`/html-isolation/${workspaceId}`, page.url()).href });
-  });
-  await page.context().route('**/html-isolation/*', (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: `<h1>saved ${new URL(route.request().url()).pathname.split('/').at(-1)}</h1>`
-    })
-  );
   page.on('request', (request) => {
     if (/\/files\/write$/.test(new URL(request.url()).pathname)) writes.push(request.url());
   });
@@ -338,14 +342,18 @@ test('Workspace HTML source drafts and previews stay isolated across real Worksp
     await page.getByRole('button', { name: '运行 HTML 预览', exact: true }).click();
     await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
     await expect(
-      page.frameLocator('iframe[title="index.html"]').getByText(`saved ${workspaceId}`)
+      page
+        .frameLocator('iframe[title="index.html"]')
+        .frameLocator('iframe')
+        .getByText(`saved ${workspaceId}`)
     ).toBeVisible();
-    await expect(page.frameLocator('iframe[title="index.html"]').locator('body')).not.toContainText(
-      draft
-    );
+    await expect(
+      page.frameLocator('iframe[title="index.html"]').frameLocator('iframe').locator('body')
+    ).not.toContainText(draft);
   }
 
   await editAndPreview('workspace-1', 'workspace-one-draft');
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   await page
     .locator('.workspace-tree')
     .getByRole('button', { name: 'other-project', exact: true })
@@ -359,8 +367,22 @@ test('Workspace HTML source drafts and previews stay isolated across real Worksp
     ['workspace-2', 'workspace-two-draft', 'workspace-one-draft']
   ] as const) {
     await page.locator(`.workspace-tab[data-tab-id="node-1:${workspaceId}"]`).click();
+    if (workspaceId === 'workspace-1') {
+      // Restoring a background tab must not execute its scripts until the user selects it.
+      await expect(page.locator('.file-tree-row[data-file-path="index.html"]')).toBeVisible();
+      const hidden = page.getByRole('tab', { name: 'index.html', exact: true });
+      await expect(hidden).toHaveAttribute('aria-selected', 'false');
+      await expect(page.locator('.workspace-aside')).not.toHaveAttribute('inert', '');
+      await expect(page.locator('.workspace-aside .html-browser')).toHaveCount(0);
+      await expect(page.locator('.html-preview-frame')).toHaveCount(0);
+      expect(grants.filter((id) => id === workspaceId)).toHaveLength(1);
+      await hidden.click();
+    }
     await expect(
-      page.frameLocator('iframe[title="index.html"]').getByText(`saved ${workspaceId}`)
+      page
+        .frameLocator('iframe[title="index.html"]')
+        .frameLocator('iframe')
+        .getByText(`saved ${workspaceId}`)
     ).toBeVisible();
     await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
     await browser.getByRole('button', { name: '打开源码', exact: true }).click();
@@ -372,7 +394,7 @@ test('Workspace HTML source drafts and previews stay isolated across real Worksp
     await page.getByRole('button', { name: '运行 HTML 预览', exact: true }).click();
     await page
       .locator('.workbench-aside')
-      .getByRole('button', { name: '关闭 浏览器', exact: true })
+      .getByRole('button', { name: '关闭 index.html', exact: true })
       .click();
     await expect(page.getByRole('tab', { name: '浏览器', exact: true })).toHaveCount(0);
     await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);

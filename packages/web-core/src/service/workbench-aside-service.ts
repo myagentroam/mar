@@ -2,7 +2,8 @@ import type { WorkspaceSessionPaneView } from './workspace-session-pane-controll
 import type { NavigationSession } from './session-navigation-projection.js';
 import { shallowRef, watch, type Ref } from 'vue';
 
-export type AsideTool = 'files' | 'search' | 'changes' | 'history' | 'terminal' | 'node-browser';
+export type AsideTool =
+  'files' | 'search' | 'changes' | 'history' | 'terminal' | 'node-browser' | 'html';
 export type AsideViewMode = 'compact' | 'content';
 export type AsideLayoutFit = Readonly<Record<AsideViewMode, boolean>>;
 export type AsideTarget =
@@ -17,6 +18,7 @@ export interface AsideSession extends AsideWorkspace {
 }
 export interface AsideSnapshot {
   readonly sessions: readonly string[];
+  readonly htmlPath?: string | undefined;
   readonly browserOpen?: boolean;
   readonly terminalOpen?: boolean;
   readonly active?: AsideTarget | undefined;
@@ -24,6 +26,8 @@ export interface AsideSnapshot {
   readonly terminalReturn?: AsideTarget | undefined;
 }
 export interface AsideState extends AsideSnapshot {
+  // Explicit opens return to the entry; tab activation preserves in-page navigation.
+  readonly htmlActivation?: number;
   readonly tools: readonly AsideTool[];
   readonly collapsed?: boolean;
 }
@@ -34,13 +38,15 @@ export const ASIDE_TOOLS: readonly AsideTool[] = [
   'changes',
   'history',
   'terminal',
-  'node-browser'
+  'node-browser',
+  'html'
 ];
 const empty: AsideState = { tools: [], sessions: [] };
 
 export function asideViewMode(target: AsideTarget | undefined): AsideViewMode {
   return target?.kind === 'session' ||
-    (target?.kind === 'tool' && (target.id === 'terminal' || target.id === 'node-browser'))
+    (target?.kind === 'tool' &&
+      (target.id === 'terminal' || target.id === 'node-browser' || target.id === 'html'))
     ? 'content'
     : 'compact';
 }
@@ -90,6 +96,7 @@ export function createWorkbenchAsideService({
         }
         if (manifest.terminal?.available === true && manifest.terminal.supportsReplay === true)
           tools.push('terminal');
+        if (manifest.files?.available && manifest.files.htmlPreview) tools.push('html');
         if (manifest.browser?.apiVersion === 1) tools.push('node-browser');
         ensure(target, tools);
       },
@@ -132,6 +139,7 @@ export function createWorkbenchAsideService({
       target !== undefined &&
       (target.kind === 'tool'
         ? state.tools.includes(target.id) &&
+          (target.id !== 'html' || !!state.htmlPath) &&
           (target.id !== 'node-browser' || state.browserOpen === true) &&
           (target.id !== 'terminal' || state.terminalOpen === true)
         : state.sessions.includes(target.sessionId))
@@ -143,7 +151,9 @@ export function createWorkbenchAsideService({
       state.recentTool !== 'node-browser' &&
       state.tools.includes(state.recentTool)
         ? state.recentTool
-        : state.tools.find((item) => item !== 'terminal' && item !== 'node-browser');
+        : state.tools.find(
+            (item) => item !== 'terminal' && item !== 'node-browser' && item !== 'html'
+          );
     return tool === undefined ? undefined : { kind: 'tool', id: tool };
   }
   function ensure(target: AsideWorkspace, tools: readonly AsideTool[]): void {
@@ -152,6 +162,7 @@ export function createWorkbenchAsideService({
     const next: AsideState = {
       ...prior,
       tools: available,
+      ...(!available.includes('html') && prior.htmlPath ? { htmlPath: undefined } : {}),
       ...(prior.browserOpen && !available.includes('node-browser') ? { browserOpen: false } : {}),
       ...(prior.terminalOpen && !available.includes('terminal')
         ? { terminalOpen: false, terminalReturn: undefined }
@@ -162,9 +173,9 @@ export function createWorkbenchAsideService({
       active: valid(next, prior.active) ? prior.active : fallback(next)
     });
   }
-  function selectTool(target: AsideWorkspace, id: AsideTool): boolean {
+  function selectTool(target: AsideWorkspace, id: AsideTool, path?: string): boolean {
     const state = current(target);
-    if (!state.tools.includes(id)) return false;
+    if (!state.tools.includes(id) || (id === 'html' && !path && !state.htmlPath)) return false;
     const terminalReturn =
       id === 'terminal' &&
       state.active?.kind !== undefined &&
@@ -176,20 +187,24 @@ export function createWorkbenchAsideService({
       ...(mobileViewport?.value ? {} : { collapsed: false }),
       active: { kind: 'tool', id },
       terminalReturn,
-      ...(id === 'node-browser'
-        ? { browserOpen: true }
-        : id === 'terminal'
-          ? { terminalOpen: true }
-          : { recentTool: id })
+      ...(id === 'html'
+        ? path
+          ? { htmlPath: path, htmlActivation: (state.htmlActivation ?? 0) + 1 }
+          : {}
+        : id === 'node-browser'
+          ? { browserOpen: true }
+          : id === 'terminal'
+            ? { terminalOpen: true }
+            : { recentTool: id })
     });
     return true;
   }
 
-  function closeBrowser(target: AsideWorkspace): void {
+  function closePage(target: AsideWorkspace, id: 'html' | 'node-browser'): void {
     const state = current(target);
-    if (!state.browserOpen) return;
-    const next = { ...state, browserOpen: false };
-    if (state.active?.kind === 'tool' && state.active.id === 'node-browser') {
+    const next =
+      id === 'html' ? { ...state, htmlPath: undefined } : { ...state, browserOpen: false };
+    if (state.active?.kind === 'tool' && state.active.id === id) {
       const sessionId = state.sessions.at(-1);
       put(target, {
         ...next,
@@ -302,13 +317,14 @@ export function createWorkbenchAsideService({
     return true;
   }
   function snapshot(target: AsideWorkspace): AsideSnapshot {
-    const { sessions, active, recentTool, terminalReturn, browserOpen, terminalOpen } =
+    const { sessions, active, recentTool, terminalReturn, browserOpen, terminalOpen, htmlPath } =
       current(target);
     return {
       sessions: [...sessions],
       active,
       recentTool,
       terminalReturn,
+      ...(htmlPath ? { htmlPath } : {}),
       ...(browserOpen ? { browserOpen } : {}),
       ...(terminalOpen ? { terminalOpen } : {})
     };
@@ -327,6 +343,7 @@ export function createWorkbenchAsideService({
       active: saved.active,
       recentTool: saved.recentTool,
       terminalReturn: saved.terminalReturn,
+      ...(saved.htmlPath ? { htmlPath: saved.htmlPath } : {}),
       ...(saved.browserOpen ? { browserOpen: true } : {}),
       ...(saved.terminalOpen ? { terminalOpen: true } : {})
     });
@@ -355,10 +372,10 @@ export function createWorkbenchAsideService({
     function saveActive(target: AsideWorkspace): void {
       if (current(target).active?.kind === 'session') options.saveSession();
     }
-    function select(target: AsideWorkspace & { readonly id: AsideTool }): void {
+    function select(target: AsideWorkspace & { readonly id: AsideTool; path?: string }): void {
       if (!owns(target)) return;
       saveActive(target);
-      if (selectTool(target, target.id) && mobileViewport?.value)
+      if (selectTool(target, target.id, target.path) && mobileViewport?.value)
         options.openMobile(target.id === 'terminal' ? 'terminal' : 'inspector');
     }
     function toggleTerminalSurface(): void {
@@ -396,7 +413,8 @@ export function createWorkbenchAsideService({
     replaceSession,
     activateSession,
     closeSession,
-    closeBrowser,
+    closeBrowser: (target: AsideWorkspace) => closePage(target, 'node-browser'),
+    closeHtml: (target: AsideWorkspace) => closePage(target, 'html'),
     closeTerminal,
     removeMissing,
     toggleTerminal,
@@ -427,6 +445,10 @@ export interface WorkbenchAsideView {
     mainMinWidth: number
   ) => number | undefined;
   closeAsideSession: (target: AsideSession) => void;
+  closeHtml: (target: AsideWorkspace) => void;
+  openHtmlPreview: import('./html-preview-site.js').OpenHtmlSite;
+  previewWatchId: string | undefined;
+  previewChange: { id: string } | undefined;
   closeAsideBrowser: (target: AsideWorkspace) => void;
   closeAsideTerminal: (target: AsideWorkspace) => Promise<void>;
   terminalSessionsEnded: (target: AsideWorkspace) => void;

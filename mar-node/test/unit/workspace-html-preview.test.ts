@@ -1,4 +1,6 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { WorkspaceWatchService } from '../../src/workspace/workspace-watch-service.js';
+import { workspaceHtmlOperations } from '../../src/workspace/workspace-html-preview.js';
+import { mkdtemp, mkdir, rm, symlink, writeFile, rename, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -69,4 +71,83 @@ describe('Workspace HTML preview physical directory boundary', () => {
       })
     ).rejects.toThrow('FILE_PATH_ESCAPE');
   });
+});
+
+it('scopes each site to its Workspace Watch and releases it on replacement or removal', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workspace-site-'));
+  directories.push(root);
+  const outside = await mkdtemp(join(tmpdir(), 'workspace-other-'));
+  directories.push(outside);
+  await writeFile(join(root, 'index.html'), '<h1>Site</h1>');
+  await writeFile(join(root, 'data.txt'), 'content');
+  await writeFile(join(outside, 'outside.txt'), 'private');
+  await symlink(join(outside, 'outside.txt'), join(root, 'escape.txt'));
+  const watch = new WorkspaceWatchService(
+    () => undefined,
+    () => undefined,
+    () => undefined
+  );
+  const site = workspaceHtmlOperations({
+    watch,
+    nodeId: () => 'node',
+    emitWatchEvent: () => undefined,
+    requireWorkspace: () => ({ id: 'w', path: root }) as never
+  });
+  const identity = {
+    workspaceId: 'w',
+    watchId: 'watch-site',
+    workbenchConnectionId: 'page-site',
+    previewId: 'preview-site',
+    __workspaceWatchSessionHash: 'actor',
+    __requestUserId: 7
+  };
+  const page = { ...identity, action: 'open', path: 'index.html' };
+  const read = { ...identity, path: 'data.txt', offset: 1, limit: 3 };
+  const lease = watch.create(
+    'w',
+    identity.watchId,
+    'actor',
+    identity.workbenchConnectionId,
+    'generation',
+    { sessions: true, changes: false, files: undefined },
+    false,
+    7
+  );
+  try {
+    await site['workspace.html.preview'](page);
+    expect(() =>
+      site['workspace.html.read']({ ...read, __workspaceWatchSessionHash: 'other' })
+    ).toThrow('WORKSPACE_WATCH_NOT_FOUND');
+    expect(() => site['workspace.html.read']({ ...read, __requestUserId: 8 })).toThrow(
+      'WORKSPACE_WATCH_NOT_FOUND'
+    );
+    expect(() => site['workspace.html.read']({ ...read, workspaceId: 'other' })).toThrow(
+      'WORKSPACE_WATCH_NOT_FOUND'
+    );
+    await expect(site['workspace.html.read']({ ...read, path: 'escape.txt' })).rejects.toThrow(
+      'FILE_PATH_ESCAPE'
+    );
+    await expect(
+      site['workspace.html.preview']({ ...page, path: 'missing.html', previewId: 'missing-site' })
+    ).rejects.toThrow('FILE_NOT_FOUND');
+    await expect(site['workspace.html.read'](read)).resolves.toMatchObject({
+      bytes: Buffer.from('ont')
+    });
+    const resource = await lease.preview!.get(identity.previewId).resolve('data.txt');
+    await writeFile(join(root, 'replacement.txt'), 'changed');
+    await utimes(join(root, 'replacement.txt'), 1000, 1000);
+    await rename(join(root, 'replacement.txt'), join(root, 'data.txt'));
+    await expect(resource.read(0, 7)).rejects.toThrow('FILE_PREVIEW_UNAVAILABLE');
+    const next = 'preview-next';
+    await site['workspace.html.preview']({ ...page, previewId: next });
+    await site['workspace.html.preview']({ ...identity, action: 'close' });
+    expect(() => site['workspace.html.read'](read)).toThrow('FILE_PREVIEW_UNAVAILABLE');
+    await expect(site['workspace.html.read']({ ...read, previewId: next })).resolves.toMatchObject({
+      bytes: Buffer.from('han')
+    });
+    watch.remove('w', watch.key(identity));
+    expect(() => lease.preview?.get(next)).toThrow('FILE_PREVIEW_UNAVAILABLE');
+  } finally {
+    watch.clearAll();
+  }
 });

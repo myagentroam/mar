@@ -96,7 +96,6 @@ export const browserEnUS = {
   retry: 'Reconnect',
   invalid: 'Enter a valid HTTP or HTTPS address.',
   failed: 'The browser action could not be completed.',
-  htmlUnavailable: 'The Workspace HTML file could not be opened.',
   navigation: 'The page could not be loaded. Check the address or try again.',
   disconnected: 'The browser connection was interrupted.',
   unsupported: 'Update the Node to view the workspace browser.',

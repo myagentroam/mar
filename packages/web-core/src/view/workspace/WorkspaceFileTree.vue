@@ -21,6 +21,7 @@ import { consoleKeyboardShortcutService } from '../../service/console-keyboard-s
 import { isHtmlFile } from '../../util/file-preview.js';
 
 const props = defineProps<{
+  readonly htmlAvailable?: boolean;
   readonly root: WorkspaceFileTreeNode;
   readonly rootPath?: string | undefined;
   readonly filter: string;
@@ -858,7 +859,11 @@ defineExpose({ reveal });
                     }}</MarDropdownItem
                   >
                   <MarDropdownItem
-                    v-if="row.node.kind === 'FILE' && isHtmlFile(row.node.path)"
+                    v-if="
+                      htmlAvailable !== false &&
+                      row.node.kind === 'FILE' &&
+                      isHtmlFile(row.node.path)
+                    "
                     command="PREVIEW_HTML"
                     ><MarIcon name="view" />{{ translate('htmlPreview.preview') }}</MarDropdownItem
                   >

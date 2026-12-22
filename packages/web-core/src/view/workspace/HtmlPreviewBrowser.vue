@@ -20,7 +20,7 @@ const props = defineProps<{
   load: HtmlDocumentLoader;
   standalone?: boolean;
   hidden?: boolean;
-  errorMessage?: (error: unknown, path: string) => string;
+  errorMessage?: ((error: unknown, path: string) => string) | undefined;
 }>();
 const emit = defineEmits<{ presentation: [value: HtmlPresentation]; close: [] }>();
 const surface = ref<HTMLElement>();

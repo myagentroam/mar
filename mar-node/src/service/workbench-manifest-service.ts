@@ -52,6 +52,7 @@ export class WorkbenchManifestService {
         supportsList: true,
         supportsReadRange: true,
         supportsSearch: true,
+        htmlPreview: true,
         maxDirectoryPageSize: 200,
         maxReadBytes: 512 * 1024,
         maxSearchResults: 200

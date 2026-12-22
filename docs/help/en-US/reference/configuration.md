@@ -1,6 +1,6 @@
 ---
 title: Configuration Reference
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-22
 ---
 
 # Configuration Reference
@@ -33,7 +33,7 @@ Node package-version checks and Supervisor installation use the respective servi
 
 Node private configuration includes the Server URL, first-registration token or persisted identity credentials, data directory, and `allowedRoots`. The Node writes identity after registration; protect the complete file and data directory. Agent and provider configuration remains owned by each Agent under the Node service account. Configure sensitive values through [Environment Secrets](../administration/secrets.md), not in public examples or Git.
 
-Under **System Configuration > HTML preview origin**, an administrator can set an HTTP or HTTPS origin on a different hostname, such as `https://preview.example.com`. Set the Console's `MAR_PUBLIC_ORIGIN` first, then configure DNS, TLS when using HTTPS, and a reverse proxy that forwards only the same Server's preview resource routes. Changing the port alone does not isolate cookies. An empty setting uses the Console origin: HTML/JS then runs with the signed-in account's permissions, without workbench isolation. Even on a separate origin, HTML scripts can read accessible files throughout the Workspace and send their contents to external sites. Preview only trusted files.
+Under **System Configuration > HTML preview origin**, an administrator can set an HTTP or HTTPS origin on a different hostname, such as `https://preview.example.com`. Set the Console's `MAR_PUBLIC_ORIGIN` first, then configure DNS, TLS when using HTTPS, and a reverse proxy that forwards only the same Server's preview resource routes. Changing the port alone does not isolate cookies. Leave it blank to use the Console origin. Preserve `Origin: null` on sandboxed resource requests through the proxy, or module and data requests may fail. A separate origin does not narrow file access: scripts can still read accessible files across the Workspace. [Preview only trusted files](../workbench/files.md).
 
 Authorized ordinary Workspace file, Git, and terminal direct connections share the UDP port pool `49152-49215` by default. Each direct connection occupies a separate port until it closes. Workspaces on the same Node share a connection within a workbench page. Separate browser tabs connect independently. Nodes on the same host can share the pool or use non-overlapping ranges. Override the pool with both `directTransfer.udpPortRangeBegin` and `directTransfer.udpPortRangeEnd`; values must be within `1024..65535`, ordered, and span no more than 256 ports. Setting both values to the same port allows only one direct connection at a time. For concurrent connections, expand the range and update the firewall rules. Permit the configured range only from the actual browser LAN. Exhausted or blocked ranges do not prevent Node connectivity; supported file and terminal operations can use Server relay, while an interrupted operation may need retrying.
 

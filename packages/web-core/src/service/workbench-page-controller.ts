@@ -618,20 +618,14 @@ export function createWorkbenchPageController<
   const workbenchAsideService = createWorkbenchAsideService({ mobileViewport });
   function openHtmlAside(path: string): void {
     const target = workspaceTarget.value;
-    if (
-      target === undefined ||
-      !workbenchAsideService.current(target).tools.includes('node-browser')
-    ) {
+    if (!target || !workbenchAsideService.current(target).tools.includes('html')) {
       notice(
         translate('generated.workbenchPageInteractionService.filePreviewIsCurrentlyUnavailable'),
         'error'
       );
       return;
     }
-    if (workbenchAsideService.current(target).active?.kind === 'session') saveAsideContext();
-    browser.openDestination(target, { htmlPath: path });
-    workbenchAsideService.selectTool(target, 'node-browser');
-    if (mobileViewport.value) openMobileWorkspaceSurface('inspector');
+    selectAsideTool({ ...target, id: 'html', path });
   }
   const asideTarget = computed(() => {
     const workspace = workspaceTarget.value;
@@ -2658,6 +2652,10 @@ export function createWorkbenchPageController<
       asideWidth: workbenchLayoutService.asideWidth,
       closeAsideSession: workbenchSessionSelectionService.closeAsideSession,
       closeAsideBrowser: workbenchAsideService.closeBrowser,
+      closeHtml: workbenchAsideService.closeHtml,
+      openHtmlPreview: workspaceWatchService.openHtmlPreview,
+      previewChange: workspaceWatchService.previewChange,
+      previewWatchId: workspaceWatchService.previewWatchId,
       closeAsideTerminal,
       terminalSessionsEnded: selectAfterTerminalClose,
       terminalTabOpen: (target: AsideWorkspace) =>

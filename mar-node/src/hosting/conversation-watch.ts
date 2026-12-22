@@ -10,7 +10,7 @@ import type {
   SessionWatchSlotToken
 } from '../service/session-watch-slot-coordinator.js';
 
-import type { ConversationHtmlPreview } from './conversation-html-preview.js';
+import { HtmlPreviewSlot, type HtmlPreviewSite } from '../service/html-preview-site.js';
 
 interface WatchInput {
   readonly mode?: string;
@@ -33,8 +33,7 @@ interface WatchLease {
   readonly pendingEvents: WorkbenchEvent[];
   expiresAt: number;
   ready: boolean;
-  preview?: ConversationHtmlPreview;
-  pendingPreview?: ConversationHtmlPreview;
+  preview?: HtmlPreviewSlot;
   pendingSettlement?: string;
   timer: NodeJS.Timeout;
 }
@@ -154,53 +153,27 @@ export class ConversationWatch {
 
   preview(input: ConversationPreviewIdentity, sessionHash: string, userId: number) {
     const { preview } = this.previewOwner(input, sessionHash, userId);
-    if (preview?.id !== input.previewId) throw new Error('FILE_PREVIEW_UNAVAILABLE');
-    return preview;
+    if (!preview) throw new Error('FILE_PREVIEW_UNAVAILABLE');
+    return preview.get(input.previewId);
   }
 
   async setPreview(
     input: ConversationPreviewIdentity,
     sessionHash: string,
     userId: number,
-    open?: { path: string; create: (changed: () => void) => ConversationHtmlPreview }
+    open?: { path: string; create: (changed: () => void) => HtmlPreviewSite }
   ) {
     const lease = this.previewOwner(input, sessionHash, userId);
-    if (!open) {
-      if (lease.pendingPreview?.id === input.previewId) {
-        lease.pendingPreview.close();
-        delete lease.pendingPreview;
-      }
-      if (lease.preview?.id === input.previewId) {
-        lease.preview.close();
-        delete lease.preview;
-      }
-      return { closed: true };
-    }
-    // Resolve the entry before replacing a working site. Closing a pending site
-    // cancels its lookup without detaching the current document's listeners.
-    lease.pendingPreview?.close();
-    const preview = open.create(() => {
-      if (lease.preview !== preview) return;
+    const slot = (lease.preview ??= new HtmlPreviewSlot());
+    if (!open) return slot.close(input.previewId);
+    return slot.open(open.path, open.create, (previewId) => {
       const event = this.options.nextEvent({
         kind: 'html-preview-changed',
         conversationId: lease.conversationId,
-        previewId: preview.id
+        previewId
       });
       if (event) this.emitEvent(lease, event);
     });
-    lease.pendingPreview = preview;
-    try {
-      await preview.resolve(open.path);
-      if (lease.pendingPreview !== preview) throw new Error('FILE_PREVIEW_UNAVAILABLE');
-      lease.preview?.close();
-      lease.preview = preview;
-      return { previewId: preview.id };
-    } catch (error) {
-      preview.close();
-      throw error;
-    } finally {
-      if (lease.pendingPreview === preview) delete lease.pendingPreview;
-    }
   }
 
   hasConversation(id: string): boolean {
@@ -349,8 +322,6 @@ export class ConversationWatch {
     const lease = this.leases.get(key);
     if (!lease) return;
     clearTimeout(lease.timer);
-    lease.pendingPreview?.close();
-    delete lease.pendingPreview;
     lease.preview?.close();
     this.leases.delete(key);
     this.options.slots.release(key, lease.slotToken);

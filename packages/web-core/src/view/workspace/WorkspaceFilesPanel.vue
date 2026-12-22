@@ -43,6 +43,7 @@ interface PendingUpload {
 }
 
 const props = defineProps<{
+  readonly htmlAvailable?: boolean;
   service: ReturnType<typeof createWorkspaceFilesController>;
   workspacePath?: string | undefined;
   localFileManagerEnabled?: boolean | undefined;
@@ -429,6 +430,7 @@ defineExpose({
       </MarDropdown>
     </div>
     <WorkspaceFileTree
+      :html-available="htmlAvailable !== false"
       v-if="visible"
       :hide-rows="!rootReady && showReadState"
       ref="fileTreeView"

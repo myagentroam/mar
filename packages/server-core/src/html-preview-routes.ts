@@ -6,7 +6,6 @@ import { sendError, safeErrorCode } from './http-errors.js';
 import type { WorkspaceNodeControl } from './workspace-route-contracts.js';
 import {
   openFileContentStream,
-  fileContentType,
   parseHttpByteRange,
   readWorkspaceFileResponse,
   sendFileContentHead,
@@ -18,6 +17,10 @@ import type { SessionShares } from './session-shares.js';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 import { SESSION_SHARE_COOKIE } from './session-share-routes.js';
 
+import { htmlPreviewResourcePath, resourceContentType } from './html-preview-resource.js';
+export { htmlPreviewResourcePath, resourceContentType } from './html-preview-resource.js';
+import { registerHtmlPreviewSite } from './html-preview-site.js';
+import { workspacePreviewSchema, workspacePreviewIdentitySchema } from '@myagentroam/protocol';
 const GRANT_LIFETIME_MS = 30 * 60 * 1000;
 const CHUNK_BYTES = 512 * 1024;
 
@@ -31,43 +34,9 @@ interface Grant {
   readonly expiresAt: number;
 }
 
-export function htmlPreviewResourcePath(resource: unknown): string | undefined {
-  if (
-    !isSafeResourceText(resource) ||
-    resource.includes('\\') ||
-    resource.split('/').some((part) => part === '' || part === '.' || part === '..')
-  )
-    return undefined;
-  return resource;
-}
-
 // An explicit empty directory asks Node to enforce the physical Workspace root.
 // Omitting it would select ordinary file reads without preview boundary verification.
 const PREVIEW_DIRECTORY = '';
-
-export function resourceContentType(path: string): string {
-  const extension = path.split('.').at(-1)?.toLowerCase();
-  return (
-    {
-      html: 'text/html; charset=utf-8',
-      htm: 'text/html; charset=utf-8',
-      js: 'text/javascript; charset=utf-8',
-      mjs: 'text/javascript; charset=utf-8',
-      css: 'text/css; charset=utf-8',
-      json: 'application/json; charset=utf-8',
-      svg: 'image/svg+xml',
-      png: 'image/png',
-      jpg: 'image/jpeg',
-      jpeg: 'image/jpeg',
-      gif: 'image/gif',
-      webp: 'image/webp',
-      ico: 'image/x-icon',
-      woff: 'font/woff',
-      woff2: 'font/woff2',
-      wasm: 'application/wasm'
-    }[extension ?? ''] ?? fileContentType(path)
-  );
-}
 
 export function registerHtmlPreviewRoutes(input: {
   readonly app: FastifyInstance;
@@ -79,6 +48,27 @@ export function registerHtmlPreviewRoutes(input: {
   readonly shares?: SessionShares;
 }): void {
   const { app, database, nodeControl, originSetting, publicOrigin, databaseError } = input;
+  registerHtmlPreviewSite(
+    { app, database, publicOrigin, htmlPreviewOrigin: originSetting, nodeControl },
+    {
+      collection: 'workspaces',
+      id: 'workspaceId',
+      parse(body, id) {
+        if (!body || typeof body !== 'object' || 'workspaceId' in body)
+          throw new Error('FILE_RANGE_INVALID');
+        const data = workspacePreviewSchema.safeParse({ ...body, workspaceId: id });
+        if (!data.success) throw new Error('FILE_RANGE_INVALID');
+        return data.data;
+      },
+      identity: (data) => workspacePreviewIdentitySchema.parse(data),
+      send: (actor, nodeId, operation, data) =>
+        nodeControl.requestNode(nodeId, `workspace.html.${operation}`, data, {
+          userId: actor.userId,
+          sessionHash: actor.sessionHash,
+          workspaceId: data.workspaceId
+        })
+    }
+  );
   const grants = new Map<string, Grant>();
   async function grantActor(grant: Grant): Promise<UserNodeAuthorization> {
     if (grant.authorization.kind === 'SHARE') {
@@ -170,7 +160,7 @@ export function registerHtmlPreviewRoutes(input: {
       return;
     if (
       !['GET', 'HEAD'].includes(request.method) ||
-      !/^\/api\/html-preview\/(?:grants\/[a-f0-9]{64}\/files\/[^?]+|conversations\/[a-f0-9]{64}\/(?:frame|files\/[^?]+))(?:\?|$)/u.test(
+      !/^\/api\/html-preview\/(?:grants\/[a-f0-9]{64}\/files\/[^?]+|(?:conversations|workspaces)\/[a-f0-9]{64}\/(?:frame|files\/[^?]+))(?:\?|$)/u.test(
         request.url
       )
     )

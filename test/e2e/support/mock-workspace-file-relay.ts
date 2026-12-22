@@ -13,10 +13,10 @@ type Descriptor = {
 export async function mockWorkspaceFileRelay(
   target: Page | BrowserContext,
   nodeId: string,
-  workspaceId: string,
-  read: (path: string) => Buffer | Promise<Buffer>
+  workspaceId: string | readonly string[],
+  read: (path: string, workspaceId: string) => Buffer | Promise<Buffer>
 ) {
-  const workspace = `**/api/workspaces/${encodeURIComponent(workspaceId)}`;
+  const workspace = `**/api/workspaces/${typeof workspaceId === 'string' ? encodeURIComponent(workspaceId) : `{${workspaceId.map(encodeURIComponent).join(',')}}`}`;
   return mockFileRelay(target, workspace, `**/api/relay/${encodeURIComponent(nodeId)}`, read);
 }
 
@@ -33,13 +33,14 @@ async function mockFileRelay(
   target: Page | BrowserContext,
   base: string,
   relay: string,
-  read: (path: string) => Buffer | Promise<Buffer>
+  read: (path: string, id: string) => Buffer | Promise<Buffer>
 ) {
+  const owners: string[] = [];
   const descriptors: Descriptor[] = [];
   let carriers = 0;
   await target.route(`${base}/files/direct-metadata?**`, async (route) => {
     const path = new URL(route.request().url()).searchParams.get('path') ?? '';
-    const bytes = await read(path);
+    const bytes = await read(path, new URL(route.request().url()).pathname.split('/').at(-3)!);
     await route.fulfill({ json: { file: { size: bytes.byteLength, revision: 'r1' } } });
   });
   await target.route(`${base}/file-stream-ticket`, async (route) => {
@@ -50,6 +51,7 @@ async function mockFileRelay(
         : descriptor.revision !== 'r1'
     )
       return route.fulfill({ status: 409 });
+    owners.push(new URL(route.request().url()).pathname.split('/').at(-2)!);
     descriptors.push(descriptor);
     return route.fulfill({ json: { ticket: String(descriptors.length - 1) } });
   });
@@ -64,7 +66,7 @@ async function mockFileRelay(
         const descriptor = descriptors[Number(grant)];
         if (kind !== 'file-download' || descriptor === undefined) return undefined;
         return async (stream) => {
-          const bytes = await read(descriptor.resource.path);
+          const bytes = await read(descriptor.resource.path, owners[Number(grant)]!);
           const { offset, length } = descriptor.range ?? { offset: 0, length: bytes.byteLength };
           await stream.write(bytes.subarray(offset, offset + length));
           await stream.endWrite();

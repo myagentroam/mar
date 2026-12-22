@@ -30,7 +30,7 @@ import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stre
 import { receiveFileDownloadBody } from './workspace-download-stream.js';
 
 type Scope = { nodeId: string; workspaceId: string };
-export type BrowserDestination = { url: string } | { htmlPath: string };
+export type BrowserDestination = { url: string };
 type Request = BrowserControlRequest['request'];
 type Path = 'ice' | 'relay';
 type Connection = {

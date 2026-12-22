@@ -1,7 +1,9 @@
+import type { HtmlPreviewSlot } from '../service/html-preview-site.js';
 import { posix } from 'node:path';
 import { workspaceSessionNavigationQuerySchema } from '@myagentroam/protocol';
 
 export interface WorkspaceWatch {
+  preview?: HtmlPreviewSlot;
   readonly workspaceId: string;
   readonly watchId: string;
   readonly sessionHash: string;
@@ -158,7 +160,7 @@ export class WorkspaceWatchService {
     this.watches.set(workspaceId, watches);
     if (previous !== undefined) {
       clearTimeout(previous.timer);
-      this.onWatchRemoved(previous);
+      this.release(previous);
       if (
         (previous.topics.sessions || previous.topics.sessionNavigation !== undefined) &&
         !this.topicActive(workspaceId, 'sessions')
@@ -207,7 +209,7 @@ export class WorkspaceWatchService {
     clearTimeout(watch.timer);
     watches?.delete(key);
     if (watches?.size === 0) this.watches.delete(workspaceId);
-    this.onWatchRemoved(watch);
+    this.release(watch);
     if (watches?.size === 0) {
       this.clearRevisions(workspaceId);
       this.onWorkspaceWatchUnused(workspaceId);
@@ -221,11 +223,16 @@ export class WorkspaceWatchService {
     if (watches !== undefined)
       for (const watch of watches.values()) {
         clearTimeout(watch.timer);
-        this.onWatchRemoved(watch);
+        this.release(watch);
       }
     this.clearRevisions(workspaceId);
     this.onSessionWatchUnused(workspaceId);
     this.onWorkspaceWatchUnused(workspaceId);
+  }
+
+  private release(watch: WorkspaceWatch) {
+    watch.preview?.close();
+    this.onWatchRemoved(watch);
   }
 
   clearAll(): void {
@@ -235,7 +242,7 @@ export class WorkspaceWatchService {
     for (const watches of watchesByWorkspace)
       for (const watch of watches.values()) {
         clearTimeout(watch.timer);
-        this.onWatchRemoved(watch);
+        this.release(watch);
       }
     this.watchRevisions.clear();
     for (const workspaceId of workspaceIds) {

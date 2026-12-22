@@ -553,16 +553,26 @@ export async function readAbsoluteFileContentRange(
   return { path: file, ...(await readOpenedFileRange(file, offset, limit)) };
 }
 
-async function readOpenedFileRange(
+export async function readOpenedFileRange(
   file: string,
   offset: number,
   limit: number,
-  revisionMode?: 'transfer'
+  revisionMode?: 'transfer' | { previewSource: Stats }
 ) {
   const handle = await open(file, 'r');
   try {
     // Response metadata must describe the handle supplying the bytes, not an earlier path lookup.
     const metadata = await handle.stat();
+    if (typeof revisionMode === 'object') {
+      // Reject a changed site snapshot before reading any bytes from the new handle.
+      const expected = revisionMode.previewSource;
+      if (
+        metadata.size !== expected.size ||
+        metadata.mtimeMs !== expected.mtimeMs ||
+        metadata.ctimeMs !== expected.ctimeMs
+      )
+        throw new Error('FILE_PREVIEW_UNAVAILABLE');
+    }
     if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
     if (offset > metadata.size) throw new Error('FILE_RANGE_INVALID');
     const length = Math.min(limit, metadata.size - offset);

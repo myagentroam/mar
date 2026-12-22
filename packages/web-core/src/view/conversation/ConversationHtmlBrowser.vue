@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import type { ConversationFileProjection } from '@myagentroam/protocol';
 import { fileReference } from '../../util/conversation-file-reference.js';
 import { projectedFilePath } from '../../service/conversation-file-preview-service.js';
 import type { createConversationWorkspaceService } from '../../service/conversation-workspace-service.js';
-import { createUuid } from '../../util/uuid.js';
+import HtmlSiteBrowser from '../workspace/HtmlSiteBrowser.vue';
 import HtmlPreviewBrowser from '../workspace/HtmlPreviewBrowser.vue';
 import type { HtmlPresentation, HtmlDocumentLoader } from '../workspace/html-preview-document.js';
 
@@ -18,59 +18,38 @@ const props = defineProps<{
   watchId: string | undefined;
 }>();
 const emit = defineEmits<{ presentation: [value: HtmlPresentation] }>();
-const browser = ref<InstanceType<typeof HtmlPreviewBrowser>>();
+const browser = ref<{ activateEntry: () => void }>();
 defineExpose({ activateEntry: () => browser.value?.activateEntry() });
-let current: string | undefined;
-let dirty = false;
+const single = computed(
+  () => props.file.category === 'ATTACHMENT' || (props.file.logicalPath && !props.file.sitePath)
+);
 const entry = computed(() =>
   props.file.sitePath ? 'files/' + props.file.sitePath : projectedFilePath(props.file)
 );
 const load: HtmlDocumentLoader = async (path, signal) => {
-  dirty = false;
-  // Only persistent files get a site root. Other links, like attachments, are single documents.
-  if (props.file.category === 'ATTACHMENT' || (props.file.logicalPath && !props.file.sitePath)) {
-    if (path !== projectedFilePath(props.file)) throw new Error('CONVERSATION_FILE_INVALID');
-    const result = await props.read(
-      fileReference(props.file),
-      0,
-      16 * 1024 * 1024,
-      signal,
-      'whole'
-    );
-    if (!result.eof) throw new Error('CONVERSATION_FILE_TOO_LARGE');
-    return { html: new TextDecoder().decode(result.bytes) };
-  }
-  if (!path.startsWith('files/')) throw new Error('CONVERSATION_FILE_INVALID');
-  current = createUuid();
-  return props.open(path.slice(6), current, signal);
+  if (path !== projectedFilePath(props.file)) throw new Error('CONVERSATION_FILE_INVALID');
+  const result = await props.read(fileReference(props.file), 0, 16 * 1024 * 1024, signal, 'whole');
+  if (!result.eof) throw new Error('CONVERSATION_FILE_TOO_LARGE');
+  return { html: new TextDecoder().decode(result.bytes) };
 };
-function refresh() {
-  if (dirty && props.visible && !document.hidden && props.watchId) void browser.value?.reload();
-}
-watch(
-  () => props.change,
-  (change) => {
-    if (change && change.id === current) {
-      dirty = true;
-      refresh();
-    }
-  }
-);
-watch(
-  () => props.watchId,
-  () => {
-    if (current) {
-      dirty = true;
-      refresh();
-    }
-  }
-);
-watch(() => props.visible, refresh);
-document.addEventListener('visibilitychange', refresh);
-onBeforeUnmount(() => document.removeEventListener('visibilitychange', refresh));
+const open: Workspace['openHtmlPreview'] = async (path, id, signal) => {
+  if (!path.startsWith('files/')) throw new Error('CONVERSATION_FILE_INVALID');
+  return props.open(path.slice(6), id, signal);
+};
 </script>
 <template>
+  <HtmlSiteBrowser
+    v-if="!single"
+    ref="browser"
+    :visible="visible"
+    :entry="entry"
+    :open="open"
+    :change="change"
+    :watch-id="watchId"
+    @presentation="emit('presentation', $event)"
+  />
   <HtmlPreviewBrowser
+    v-else
     ref="browser"
     :hidden="!visible"
     :path="entry"

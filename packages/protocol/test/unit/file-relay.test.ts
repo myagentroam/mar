@@ -8,27 +8,56 @@ import {
   FILE_RELAY_CHUNK_BYTES,
   isFileRelayOperation,
   nodeEnvelopeSchema,
+  workspacePreviewSchema,
+  workspacePreviewReadSchema,
+  watchEventSchema,
   restoreFileRelayBody
 } from '../../src/index.js';
 
 describe('binary file relay', () => {
-  it('relays preview bytes separately from the control grant', () => {
-    const operation = 'conversation.runtime.html.read';
-    expect(isFileRelayOperation('conversation.runtime.html.preview', {})).toBe(false);
-    expect(isFileRelayOperation(operation, {})).toBe(true);
-    const bytes = Buffer.from('<title>Document</title>');
-    const { metadata, payload } = decodeFileRelayFrame(
-      encodeFileRelayEnvelope(
-        createEnvelope('node.response', { result: { offset: 0, bytes } }),
-        operation
-      )
+  it('binds the Workspace site to a single watch and rejects unsafe resources', () => {
+    const identity = {
+      workspaceId: 'w',
+      workbenchConnectionId: 'connection-1',
+      watchId: 'watch-123',
+      previewId: 'preview-123'
+    };
+    const open = { ...identity, action: 'open', path: 'pages/demo.htm' };
+    expect(workspacePreviewSchema.parse({ ...open, extra: true })).toEqual(open);
+    expect(workspacePreviewSchema.safeParse({ ...open, path: '../test.html' }).success).toBe(false);
+    const read = { ...identity, path: 'assets/app.js', offset: 0, limit: FILE_RELAY_CHUNK_BYTES };
+    expect(workspacePreviewReadSchema.parse({ ...read, extra: true })).toEqual(read);
+    expect(workspacePreviewReadSchema.safeParse({ ...read, limit: read.limit + 1 }).success).toBe(
+      false
     );
-    const envelope = nodeEnvelopeSchema.parse(metadata.envelope);
-    expect(envelope.payload).toEqual({ result: { offset: 0 } });
-    restoreFileRelayBody(envelope, operation, payload, metadata.byteLength);
-    expect(envelope.payload).toEqual({ result: { offset: 0, bytes: payload } });
-    expect(Buffer.from(payload).equals(bytes)).toBe(true);
+    const event = {
+      ...identity,
+      type: 'watch.workspace.html.changed',
+      nodeId: 'n',
+      nodeGeneration: 'generation-1'
+    };
+    expect(watchEventSchema.parse({ ...event, extra: true })).toEqual(event);
+    expect(watchEventSchema.safeParse({ ...event, previewId: '' }).success).toBe(false);
   });
+  it.each(['conversation.runtime.html.read', 'workspace.html.read'] as const)(
+    'relays %s bytes separately from the control grant',
+    (operation) => {
+      expect(isFileRelayOperation(operation.replace('.read', '.preview'), {})).toBe(false);
+      expect(isFileRelayOperation(operation, {})).toBe(true);
+      const bytes = Buffer.from('<title>Document</title>');
+      const { metadata, payload } = decodeFileRelayFrame(
+        encodeFileRelayEnvelope(
+          createEnvelope('node.response', { result: { offset: 0, bytes } }),
+          operation
+        )
+      );
+      const envelope = nodeEnvelopeSchema.parse(metadata.envelope);
+      expect(envelope.payload).toEqual({ result: { offset: 0 } });
+      restoreFileRelayBody(envelope, operation, payload, metadata.byteLength);
+      expect(envelope.payload).toEqual({ result: { offset: 0, bytes: payload } });
+      expect(Buffer.from(payload).equals(bytes)).toBe(true);
+    }
+  );
 
   it('keeps a full chunk outside metadata and keeps the Terminal payload bound unchanged', () => {
     const bytes = new Uint8Array(FILE_RELAY_CHUNK_BYTES).fill(0xff);

@@ -14,7 +14,6 @@ import { BrowserDialogs } from './browser-dialogs.js';
 import { BrowserFileChooser } from './browser-file-chooser.js';
 import { BrowserPageView } from './browser-page-view.js';
 import { BROWSER_VIEWPORT, type BrowserSize } from './browser-capture-config.js';
-import { openBrowserWorkspaceHtml } from './browser-workspace-html.js';
 
 type Tab = {
   id: string;
@@ -320,16 +319,6 @@ export class BrowserTabs {
     return this.openTab(
       address === undefined ? undefined : (tab) => tab.view.navigate(address),
       track
-    );
-  }
-
-  async openHtml(path: string): Promise<void> {
-    return this.openTab(({ page }) =>
-      openBrowserWorkspaceHtml(
-        page,
-        () => (this.presenting ? this.options.workspacePath?.() : undefined),
-        path
-      )
     );
   }
 
