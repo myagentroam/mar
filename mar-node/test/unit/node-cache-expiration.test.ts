@@ -939,12 +939,8 @@ describe('Node process cache cleanup', () => {
       const chunks: Uint8Array[] = [];
       for await (const chunk of files.readDirect(workspace, stream)) chunks.push(chunk);
       expect(Buffer.concat(chunks)).toEqual(Buffer.from('original image'));
-      await expect(
-        files
-          .readDirect({ ...workspace, id: 'other' }, stream)
-          [Symbol.asyncIterator]()
-          .next()
-      ).rejects.toThrow('FILE_NOT_FOUND');
+      const otherWorkspace = files.readDirect({ ...workspace, id: 'other' }, stream);
+      await expect(otherWorkspace[Symbol.asyncIterator]().next()).rejects.toThrow('FILE_NOT_FOUND');
       await attachments.releaseSession('native');
       await expect(files.read(workspace, { path: resource })).rejects.toThrow('FILE_NOT_FOUND');
       await expect(
@@ -953,6 +949,32 @@ describe('Node process cache cleanup', () => {
     } finally {
       await uploads.shutdown();
       attachments.dispose();
+    }
+  });
+
+  it('reserves large uploads as files without dropping later inline images', async () => {
+    const root = await temporaryDirectory();
+    const uploads = new WorkspaceUploadService(
+      () => undefined,
+      () => join(root, 'temp-files')
+    );
+    const workspace = { id: 'workspace-1', path: root } as NodeWorkspace;
+    try {
+      const large = await uploadAttachment(uploads, workspace, 'x'.repeat(5 * 1024 * 1024 + 1));
+      const small = await uploadAttachment(uploads, workspace, 'image');
+      const batch = await uploads.reserve(workspace.id, [large.id, small.id]);
+      expect(batch.attachments[0]).toMatchObject({
+        path: large.path,
+        resourcePath: large.resourcePath,
+        name: 'image.png'
+      });
+      expect(batch.attachments[0]?.inline).toBeUndefined();
+      expect(batch.attachments[1]?.inline?.dataBase64).toBe(
+        Buffer.from('image').toString('base64')
+      );
+      batch.release();
+    } finally {
+      await uploads.shutdown();
     }
   });
 
@@ -1101,7 +1123,7 @@ describe('Node process cache cleanup', () => {
       ).toThrow('NODE_STOPPED');
       reservation.release();
       const retry = await uploads.reserve(workspace.id, [first.id, second.id]);
-      expect(retry.attachments.map((file) => file.attachment.dataBase64)).toEqual([
+      expect(retry.attachments.map((file) => file.inline?.dataBase64)).toEqual([
         Buffer.from('first').toString('base64'),
         Buffer.from('second').toString('base64')
       ]);
@@ -1158,11 +1180,13 @@ async function uploadAttachment(
     overwrite: false,
     composerAttachmentId: id
   });
-  await uploads.write({
-    uploadId: upload.uploadId,
-    offset: 0,
-    bytes: Buffer.from(content)
-  });
+  const bytes = Buffer.from(content);
+  for (let offset = 0; offset < bytes.length; offset += 512 * 1024)
+    await uploads.write({
+      uploadId: upload.uploadId,
+      offset,
+      bytes: bytes.subarray(offset, offset + 512 * 1024)
+    });
   const completed = await uploads.complete(upload.uploadId);
   return {
     id,

@@ -158,8 +158,8 @@ export function createWorkbenchWatchRecovery(input: {
   readonly discardNodeCache: (nodeId: string) => void;
   readonly resetSession: () => void;
   readonly refreshSession: () => void;
-  readonly direct: { connectionLost(): void };
-  readonly live: { reconnect(): void };
+  readonly resumeSuspendedWatches: () => void;
+  readonly live: { probe(): void; readonly connected: { readonly value: boolean } };
 }) {
   const view = input.view;
   const selectedWorkspace = input.selectedWorkspace;
@@ -229,11 +229,18 @@ export function createWorkbenchWatchRecovery(input: {
       });
   }
 
+  let suspended = typeof document !== 'undefined' && document.visibilityState === 'hidden';
   function handleVisibility(): void {
-    if (document.visibilityState === 'visible') {
-      input.direct.connectionLost();
-      input.live.reconnect();
-    } else input.coordinator()?.handleVisibility();
+    if (document.visibilityState !== 'visible') {
+      suspended = true;
+      input.coordinator()?.handleVisibility();
+      return;
+    }
+    // Only a real suspension needs Watch recovery. A pong is not a new connection.
+    input.live.probe();
+    const resume = suspended && input.live.connected.value;
+    suspended = false;
+    if (resume) input.resumeSuspendedWatches();
   }
   return { connected: handleNodeConnected, resync: handleWorkbenchResync, handleVisibility };
 }

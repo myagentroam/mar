@@ -8,6 +8,33 @@ function file(name: string, size: number, type = 'text/plain'): File {
 }
 
 describe('Web Composer Attachment State', () => {
+  it('streams files beyond the inline budget, including empty files, within the count limit', async () => {
+    const target = { kind: 'session' as const, nodeId: 'n', workspaceId: 'w', sessionId: 's' };
+    const sent: string[] = [];
+    const notice = vi.fn();
+    const owner = createComposerAttachmentService({
+      context: () => target,
+      notice,
+      request: vi.fn(),
+      sendBody: async ({ file }) => {
+        sent.push(file.name);
+      }
+    });
+    const files = [
+      file('a', 6 * 1024 * 1024),
+      file('b', 5 * 1024 * 1024),
+      file('empty', 0),
+      file('c', 1),
+      file('d', 1),
+      file('excluded', 1)
+    ];
+    owner.forTarget(() => target).add(files);
+    await vi.waitFor(() => expect(sent.sort()).toEqual(['a', 'b', 'c', 'd', 'empty']), {
+      timeout: 5000
+    });
+    expect(notice).toHaveBeenCalledOnce();
+  });
+
   it('projects two simultaneous targets from one upload owner without reuploading on pane handoff', async () => {
     const a = { kind: 'session' as const, nodeId: 'n', workspaceId: 'w', sessionId: 'a' };
     const b = { kind: 'session' as const, nodeId: 'n', workspaceId: 'w', sessionId: 'b' };

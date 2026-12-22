@@ -79,10 +79,34 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
   let pendingReady:
     { readonly promise: Promise<boolean>; readonly resolve: (ready: boolean) => void } | undefined;
   let pingTimer: ReturnType<typeof setInterval> | undefined;
-  let nextPingId = 0;
   const pendingPings = new Map<string, number>();
+  let nextPingId = 0;
+  let foregroundProbe = false;
+  let handshakeDeadline: ReturnType<typeof setTimeout> | undefined;
+
+  // Native pickers can hide a healthy page. Replace only the outstanding ping,
+  // not the socket. Its next regular heartbeat is also the probe deadline.
+  function probe(): void {
+    if (
+      !socket ||
+      (socket.readyState !== WebSocket.CONNECTING && socket.readyState !== WebSocket.OPEN)
+    ) {
+      reconnect();
+      return;
+    }
+    if (!connected.value) {
+      // A handshake already probes the connection. Give it one bounded window
+      // without sending application frames before workbench.ready.
+      handshakeDeadline ??= setTimeout(reconnect, PING_INTERVAL_MS);
+      return;
+    }
+    if (!foregroundProbe) startPing(true);
+  }
 
   function stopPing(): void {
+    clearTimeout(handshakeDeadline);
+    handshakeDeadline = undefined;
+    foregroundProbe = false;
     if (pingTimer !== undefined) clearInterval(pingTimer);
     pingTimer = undefined;
     pendingPings.clear();
@@ -99,8 +123,9 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
     socket.send(JSON.stringify({ type: 'ping', id }));
   }
 
-  function startPing(): void {
+  function startPing(probe = false): void {
     stopPing();
+    foregroundProbe = probe;
     ping();
     pingTimer = setInterval(ping, PING_INTERVAL_MS);
   }
@@ -158,6 +183,7 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
       const startedAt = pendingPings.get(message.id);
       if (startedAt !== undefined) {
         pendingPings.delete(message.id);
+        foregroundProbe = false;
         options.diagnostics?.setPingLatency?.(performance.now() - startedAt);
       }
       return;
@@ -346,6 +372,8 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
     current?.close(4000, 'PAGE_VISIBLE_RECONNECT');
     if (wasConnected) options.onDisconnected?.();
     connect();
+    // The replacement also needs a deadline if the network stays half-open.
+    if (socket !== undefined) handshakeDeadline = setTimeout(reconnect, PING_INTERVAL_MS);
   }
 
   function sendDirect(message: DirectBrowserMessage): boolean {
@@ -401,6 +429,7 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
   }
   return {
     connected: readonly(connected),
+    probe,
     waitForReady,
     restore,
     connect,

@@ -1,12 +1,15 @@
 import type { FileHandle } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { link, lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join, posix, resolve } from 'node:path';
+import { readBoundedFileBytes } from '../util/bounded-file-read.js';
 import type { NodeWorkspace } from './contracts.js';
 import type { NodeMessageAttachmentInput } from '../runtime-model.js';
 import {
+  isRunnerImageMime,
   parseComposerAttachmentUpload,
-  validComposerAttachmentName
+  MAX_COMPOSER_ATTACHMENT_BYTES,
+  MAX_COMPOSER_ATTACHMENTS_BYTES
 } from '../session/attachments.js';
 import { preflightWorkspaceUpload, workspaceUploadTemporaryName } from './files.js';
 
@@ -50,10 +53,11 @@ export interface CompletedComposerAttachment {
 
 const CHUNK_BYTES = 512 * 1024;
 const TTL_MS = 60 * 60_000;
-const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
 export interface ResolvedComposerAttachment {
-  readonly attachment: NodeMessageAttachmentInput;
+  readonly name: string;
+  readonly mime: string;
+  readonly inline?: NodeMessageAttachmentInput;
   readonly path: string;
   readonly resourcePath: string;
 }
@@ -112,11 +116,6 @@ export class WorkspaceUploadService {
       (attachment !== undefined && input.directory !== undefined)
     )
       throw new Error('UPLOAD_INVALID');
-    if (
-      attachment !== undefined &&
-      (!validComposerAttachmentName(input.name) || (input.size as number) > MAX_ATTACHMENT_BYTES)
-    )
-      throw new Error('COMPOSER_ATTACHMENT_INVALID');
     const target =
       attachment === undefined
         ? await preflightWorkspaceUpload(
@@ -418,28 +417,52 @@ export class WorkspaceUploadService {
       }
     };
     try {
-      const attachments = await Promise.all(
-        storedAttachments.map(async (stored) => {
-          const metadata = await lstat(stored.targetPath).catch(() => undefined);
-          if (
-            metadata === undefined ||
-            metadata.isSymbolicLink() ||
-            !metadata.isFile() ||
-            metadata.size !== stored.size
-          )
-            throw new Error('COMPOSER_ATTACHMENT_UNAVAILABLE');
-          const bytes = await readFile(stored.targetPath);
-          return {
-            attachment: {
-              name: stored.name,
-              mime: stored.mime,
-              dataBase64: bytes.toString('base64')
-            },
-            path: stored.targetPath,
-            resourcePath: stored.path
-          };
-        })
-      );
+      // Uploads are file-backed. Bound only the optional inline copy for vision and restart.
+      const restorable =
+        storedAttachments.every(({ size }) => size > 0 && size <= MAX_COMPOSER_ATTACHMENT_BYTES) &&
+        storedAttachments.reduce((total, file) => total + file.size, 0) <=
+          MAX_COMPOSER_ATTACHMENTS_BYTES;
+      let remaining = MAX_COMPOSER_ATTACHMENTS_BYTES;
+      const attachments: ResolvedComposerAttachment[] = [];
+      for (const stored of storedAttachments) {
+        const metadata = await lstat(stored.targetPath).catch(() => undefined);
+        if (
+          metadata === undefined ||
+          metadata.isSymbolicLink() ||
+          !metadata.isFile() ||
+          metadata.size !== stored.size
+        )
+          throw new Error('COMPOSER_ATTACHMENT_UNAVAILABLE');
+        const { name, mime, size } = stored;
+        let inline: NodeMessageAttachmentInput | undefined;
+        if (
+          restorable ||
+          (isRunnerImageMime(mime) &&
+            size > 0 &&
+            size <= Math.min(remaining, MAX_COMPOSER_ATTACHMENT_BYTES))
+        ) {
+          const handle = await open(stored.targetPath, 'r');
+          try {
+            const bytes = await readBoundedFileBytes(
+              handle,
+              size,
+              'COMPOSER_ATTACHMENT_UNAVAILABLE'
+            );
+            if (bytes.length !== size) throw new Error('COMPOSER_ATTACHMENT_UNAVAILABLE');
+            inline = { name, mime, dataBase64: bytes.toString('base64') };
+            remaining -= size;
+          } finally {
+            await handle.close();
+          }
+        }
+        attachments.push({
+          name,
+          mime,
+          ...(inline ? { inline } : {}),
+          path: stored.targetPath,
+          resourcePath: stored.path
+        });
+      }
       assertReserved();
       return {
         attachments,

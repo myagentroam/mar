@@ -268,6 +268,18 @@ describe('PlannedRestartHandoff', () => {
     });
   });
 
+  it('refuses to replay a message without its file-only attachment', async () => {
+    const f = fixture(['large', 'other']);
+    prepareCurrent(f, f.sessions[1]!, 'unrelated', 'secret');
+    const run = prepareCurrent(f, f.sessions[0]!, 'read this', 'secret');
+    Object.assign(f.coordinator.pending(run.id)!, { attachmentPaths: ['large.pdf'] });
+    const writer = handoff(f, await temporaryDirectory());
+    expect(writer.capture().sessions.map((entry) => entry.session.id)).toEqual(['other']);
+    expect(f.diagnostics).toEqual([
+      { code: 'RESTART_ATTACHMENT_UNAVAILABLE', sessionId: f.sessions[0]!.id }
+    ]);
+  });
+
   it('keeps the application error code when capture rejects an unready Session', async () => {
     const f = fixture([]);
     const session = f.runtime.createAgentSession({

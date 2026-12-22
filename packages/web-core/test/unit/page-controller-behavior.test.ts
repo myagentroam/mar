@@ -368,6 +368,7 @@ vi.mock('../../src/service/workbench-live-service.js', async (original) => {
         waitForReady: captured.waitForReady,
         restore: vi.fn(),
         connect: captured.connectLive,
+        probe: vi.fn(),
         reconnect: vi.fn(),
         close: vi.fn(),
         sendDirect: vi.fn(),
@@ -4052,6 +4053,26 @@ describe('Workbench controller composition behavior', () => {
       expect(refreshBinding).toHaveBeenCalledOnce();
       expect(captured.startWorkspace).toHaveBeenCalledTimes(resumed ? 0 : 1);
       expect(captured.restartWorkspace).not.toHaveBeenCalled();
+    }
+  );
+  it.each([true, false])(
+    'defers hidden workspace recovery until visible (resumed=%s)',
+    async (resumed) => {
+      controller();
+      captured.setTarget!({ nodeId: 'node-a', workspaceId: 'workspace-a' });
+      await captured.seedNodes!([node]);
+      vi.spyOn(captured.notificationService!, 'recover').mockResolvedValue();
+      Object.assign(document, { visibilityState: 'hidden' });
+      captured.lifecycle!.handleSessionWatchVisibility();
+      captured.startWorkspace.mockClear();
+      captured.restartWorkspace.mockClear();
+      captured.live!.onReady?.('connection-b', resumed);
+      if (resumed) captured.live!.onReconnect();
+      expect(captured.startWorkspace).not.toHaveBeenCalled();
+      expect(captured.restartWorkspace).not.toHaveBeenCalled();
+      Object.assign(document, { visibilityState: 'visible' });
+      captured.lifecycle!.handleSessionWatchVisibility();
+      expect(captured.startWorkspace).toHaveBeenCalledExactlyOnceWith('workspace-a');
     }
   );
   it('releases standalone intents and late route updates when its file owner is disposed', async () => {

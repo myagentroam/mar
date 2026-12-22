@@ -417,6 +417,12 @@ describe('Codex input, commands, and event projection', () => {
   it.each([
     { label: 'a document', name: 'notes.pdf', mime: 'application/pdf', contents: ['pdf'] },
     {
+      label: 'an oversized image by path only',
+      name: 'large.png',
+      mime: 'image/png',
+      contents: ['x'.repeat(5 * 1024 * 1024 + 1)]
+    },
+    {
       label: 'same-name images',
       name: 'image.png',
       mime: 'image/png',
@@ -547,7 +553,8 @@ describe('Codex input, commands, and event projection', () => {
         );
         await eventually(() => startTurn.mock.calls.length === 1);
         expect(startTurn.mock.calls[0]?.[1]).toBe(runnerInput);
-        if (mime === 'image/png') {
+        if (name === 'large.png') expect(startTurn.mock.calls[0]?.[4] ?? []).toEqual([]);
+        else if (mime === 'image/png') {
           const images = startTurn.mock.calls[0]?.[4] ?? [];
           expect(images).toHaveLength(contents.length);
           for (const [index, image] of images.entries()) {
@@ -557,7 +564,7 @@ describe('Codex input, commands, and event projection', () => {
           }
         }
         for (const [index, path] of paths.entries()) {
-          await expect(readFile(path)).resolves.toEqual(Buffer.from(contents[index]!));
+          await expect(readFile(path, 'utf8')).resolves.toBe(contents[index]);
         }
         await expect(readFile(join(root, '.mar', 'temp-files', name))).rejects.toMatchObject({
           code: 'ENOENT'
@@ -587,7 +594,7 @@ describe('Codex input, commands, and event projection', () => {
                 }))
               ),
               attachments:
-                mime === 'application/pdf'
+                mime === 'application/pdf' || name === 'large.png'
                   ? []
                   : contents.map((content, imageIndex) =>
                       expect.objectContaining({
@@ -614,9 +621,9 @@ describe('Codex input, commands, and event projection', () => {
           method: 'turn/completed',
           params: { threadId: 'thread-file', turn: { id: 'turn-file', status: 'completed' } }
         });
-        await expect(readFile(relativePath)).resolves.toEqual(Buffer.from(contents[0]!));
+        await expect(readFile(relativePath, 'utf8')).resolves.toBe(contents[0]);
         await vi.advanceTimersByTimeAsync(29 * 60_000);
-        await expect(readFile(relativePath)).resolves.toEqual(Buffer.from(contents[0]!));
+        await expect(readFile(relativePath, 'utf8')).resolves.toBe(contents[0]);
         await vi.advanceTimersByTimeAsync(60_000);
         await vi.waitFor(async () => {
           for (const path of paths)

@@ -399,6 +399,32 @@ export function createWorkbenchPageController<
     shallowRef<import('../view/automation/automation-navigation.js').AutomationsLocation>(
       defaultScheduleLocation
     );
+  function recoverVisibleNotifications(): void {
+    const workspace = workspaceTarget.value;
+    const sessionId = selectedSessionId.value;
+    void workbenchNotificationService
+      // Ready and resumed callbacks schedule their refreshes in the same message dispatch.
+      .recover(
+        workspace === undefined || sessionId === undefined
+          ? undefined
+          : {
+              target: { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId },
+              ready: Promise.resolve().then(() => sessionSnapshotRefreshService.whenSettled())
+            }
+      )
+      .catch(() => undefined);
+  }
+
+  function beginVisibleWatches(): void {
+    if (document.visibilityState === 'hidden') return;
+    conversationWatchRecovery.restoreConnection('begin');
+    if (view.value !== 'nodes') return;
+    if (activeWorkspaceId.value !== undefined)
+      void watchCoordinator.current?.startWorkspace(activeWorkspaceId.value);
+    if (selectedSessionId.value !== undefined) refreshSelectedSessionSnapshot(0, true);
+    asidePaneController.restoreVisibleWatch();
+  }
+
   const workbenchLiveConnection = createWorkbenchLiveService({
     diagnostics: webPerformanceDiagnostics,
     canConnect: () => admin.value.authenticated && !admin.value.mustChangePassword,
@@ -442,6 +468,7 @@ export function createWorkbenchPageController<
       );
     },
     onReconnect: () => {
+      if (document.visibilityState === 'hidden') return;
       conversationWatchRecovery.restoreConnection('restart');
       if (view.value !== 'nodes') return;
       if (activeWorkspaceId.value !== undefined)
@@ -460,19 +487,7 @@ export function createWorkbenchPageController<
       scheduleInvalidation.value = { verify: true };
       workbenchCapabilityService.clearUpgradeProgress();
       void refreshNodes();
-      const workspace = workspaceTarget.value;
-      const sessionId = selectedSessionId.value;
-      void workbenchNotificationService
-        // Ready and resumed callbacks schedule their refreshes in the same message dispatch.
-        .recover(
-          workspace === undefined || sessionId === undefined
-            ? undefined
-            : {
-                target: { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId },
-                ready: Promise.resolve().then(() => sessionSnapshotRefreshService.whenSettled())
-              }
-        )
-        .catch(() => undefined);
+      recoverVisibleNotifications();
     },
     onDisconnected: () => {
       browser.disconnected();
@@ -484,12 +499,7 @@ export function createWorkbenchPageController<
       directTransport.connectionReady(connectionId, resumed);
       browser.controlReady();
       if (resumed) return;
-      conversationWatchRecovery.restoreConnection('begin');
-      if (view.value !== 'nodes') return;
-      if (activeWorkspaceId.value !== undefined)
-        void watchCoordinator.current?.startWorkspace(activeWorkspaceId.value);
-      if (selectedSessionId.value !== undefined) refreshSelectedSessionSnapshot(0, true);
-      asidePaneController.restoreVisibleWatch();
+      beginVisibleWatches();
     },
     onWatchEvent: (event) => {
       watchCoordinator.current?.handleEvent(event);
@@ -1901,7 +1911,7 @@ export function createWorkbenchPageController<
     workspaceTarget,
     workspaces,
     heartbeatMs: WORKSPACE_WATCH_HEARTBEAT_MS,
-    enabled: () => workspaceContext.hostAvailable.value,
+    enabled: () => workspaceContext.hostAvailable.value && document.visibilityState !== 'hidden',
     workbenchConnectionId: readyWorkbenchConnectionId,
     request,
     onSnapshot: workspaceWatchProjection.accept
@@ -2383,7 +2393,10 @@ export function createWorkbenchPageController<
     discardNodeCache: discardNodeViewCaches,
     resetSession: mainPane.resetRealtime,
     refreshSession: refreshSelectedSessionSnapshot,
-    direct: directTransport,
+    resumeSuspendedWatches: () => {
+      beginVisibleWatches();
+      recoverVisibleNotifications();
+    },
     live: workbenchLiveConnection
   });
   function handleNodeConnected(nodeId: string, restartWatch = true): void {

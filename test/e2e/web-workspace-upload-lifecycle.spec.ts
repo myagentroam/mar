@@ -5,6 +5,61 @@ import { json, mockConsoleApi, mockEmptyWorkspaceFiles } from './support/web-con
 // @test-covers packages/web-core/src/service/workspace-upload-service.ts
 // @test-covers packages/web-core/src/service/workbench-page-lifecycle-service.ts
 
+test.describe('Mobile workspace picker', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test('keeps Files and the chosen file available on return from the system picker', async ({
+    page
+  }) => {
+    await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], [], 'DIRECTORY');
+    await mockEmptyWorkspaceFiles(page, ['workspace-1']);
+    const received: Buffer[] = [];
+    await mockWorkspaceUploadRelay(page, { received: (_upload, bytes) => received.push(bytes) });
+    const upload = { uploadId: 'mobile-upload', path: 'mobile.txt', receivedBytes: 0, size: 3 };
+    await page.route(/\/api\/workspaces\/workspace-1\/uploads(?:\?.*)?$/, (route) =>
+      json(route, { upload })
+    );
+    await page.route('**/uploads/mobile-upload/complete*', (route) =>
+      json(route, { upload: { ...upload, receivedBytes: 3 } })
+    );
+    await page.route('**/uploads/preflight*', (route) =>
+      json(route, { uploads: [{ status: 'READY', path: 'mobile.txt' }] })
+    );
+    await page.goto('/console');
+    await page.getByRole('button', { name: '进入控制台' }).tap();
+    await page.getByTestId('workbench-brand').getByRole('button').tap();
+    await page.getByRole('menuitemradio', { name: '工作' }).tap();
+    await page
+      .locator('.workspace-tree')
+      .getByRole('button', { name: /node-1/ })
+      .tap();
+    await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).tap();
+    await page.getByRole('button', { name: '打开辅助工作面' }).tap();
+    const aside = page.locator('.workbench-aside');
+    await aside.getByRole('tab', { name: '文件', exact: true }).tap();
+    const picker = page.waitForEvent('filechooser');
+    await aside.getByRole('button', { name: '上传文件', exact: true }).tap();
+    const chooser = await picker;
+    const visibility = (value: string) =>
+      page.evaluate((value) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+        document.dispatchEvent(new Event('visibilitychange'));
+        return (window as unknown as { __consoleMockWorkbenchWebSocket: { instances: unknown[] } })
+          .__consoleMockWorkbenchWebSocket.instances.length;
+      }, value);
+    const before = await visibility('hidden');
+    expect(await visibility('visible')).toBe(before);
+    await chooser.setFiles({
+      name: 'mobile.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('abc')
+    });
+    await expect(page.getByText('mobile.txt', { exact: true })).toBeVisible();
+    expect(received).toEqual([]);
+    await page.getByRole('button', { name: '开始上传', exact: true }).tap();
+    await expect.poll(() => received).toEqual([Buffer.from('abc')]);
+  });
+});
+
 test('Workspace upload page teardown cleans late creates without draining or overwriting recovery', async ({
   page
 }) => {

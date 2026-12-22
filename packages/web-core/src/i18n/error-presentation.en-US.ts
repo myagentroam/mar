@@ -34,7 +34,7 @@ export const errorPresentationEnUS = {
     COMPOSER_IMAGE_CONVERSION_FAILED:
       'Could not convert this BMP image to PNG. Save it as PNG and try again.',
     COMPOSER_IMAGE_LIMIT_EXCEEDED:
-      'BMP conversion exceeds the attachment size limit or 16 megapixels. Save a smaller PNG and try again.',
+      'The BMP image exceeds 16 megapixels. Save a smaller PNG and try again.',
     CONVERSATION_DIRECTORY_NOT_FOUND:
       'This conversation is no longer in your history. Refresh and try again.',
     CONVERSATION_PROJECT_NOT_FOUND:

@@ -1,6 +1,6 @@
 ---
 title: References, Folders, and Attachments
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-22
 ---
 
 # References, Folders, and Attachments
@@ -17,13 +17,15 @@ A Session reference retains the Session ID and name as they were when selected, 
 
 ## Add attachments
 
-Use the attachment action for files outside the Workspace, images, or standalone text. In **Work**, each message accepts up to five files. Each must be larger than zero and no larger than 5 MiB, with a combined limit of 10 MiB. Wait for every upload to finish before sending. Review the attachment list and do not upload credentials or secret files. In [Chat](hosted-conversations.md), you can attach up to 32 files per message, subject to the template’s per-file upload limit.
+Use the attachment action for files outside the Workspace, images, or standalone text. In **Work**, each message accepts up to five files. Size limits are the same as for Workspace file uploads. Wait for every upload to finish before sending. Review the attachment list and do not upload credentials or secret files. In [Chat](hosted-conversations.md), you can attach up to 32 files per message, subject to the template’s per-file upload limit.
+
+The Agent receives ordinary files and large images by path. Vision models can also receive PNG, JPEG, GIF, and WebP images directly (up to five images, 5 MiB each and 10 MiB total). These are not upload limits. Reduce larger images if you need the model to see them directly.
 
 If a single paste contains at least 3,000 characters, Composer automatically adds it as a TXT attachment and leaves the existing message body unchanged.
 
 On desktop, focus the message field in **Work** or **Chat** and press `Ctrl+Alt+V` to attach clipboard text as a TXT file, even if it has fewer than 3,000 characters. This keeps your message and selection intact and does not send the message. Allow clipboard access if your browser prompts you.
 
-In regular Workspaces and conversations, BMP images are converted to PNG in the browser without changing their resolution. The attachment name changes to `.png`; the local original is unchanged. Both the source and converted file must be no larger than 5 MiB, and the image must not exceed 16 megapixels. Images are not resized automatically. If conversion fails or exceeds a limit, save a smaller PNG and try again. PNG, JPEG, GIF, and WebP are not converted.
+In regular Workspaces and conversations, BMP images are converted to PNG in the browser without changing their resolution. The attachment name changes to `.png`; the local original is unchanged. The image must not exceed 16 megapixels. Upload limits apply to the resulting PNG. Images are not resized automatically. If conversion fails or exceeds a limit, save a smaller PNG and try again. PNG, JPEG, GIF, and WebP are not converted.
 
 ## Quote a selected excerpt
 
@@ -41,7 +43,7 @@ These time limits apply to attachments in regular Workspaces in **Work**. In [Ch
 
 Sent attachments remain available while the Session is preparing, queued, or executing work, then for 30 minutes after it becomes idle. Completed uploads that have not been sent expire after one hour. Removing an attachment deletes its temporary upload early. Viewing history, switching Sessions, or opening a preview does not extend retention.
 
-In a regular Workspace, selecting a sent attachment opens a preview and checks whether the file is still available. If not, follow the prompt to retry. The message entry remains after expiry, but upload the file again to use it. Normal Node shutdown also removes temporary attachments, so old preview links may not work after a restart. During an orderly MAR Agent shutdown handoff, unsent attachment content is retained and prepared again during recovery.
+In a regular Workspace, selecting a sent attachment opens a preview and checks whether the file is still available. If not, follow the prompt to retry. The message entry remains after expiry, but upload the file again to use it. Normal Node shutdown also removes temporary attachments, so old preview links may not work after a restart. If an unfinished or queued message includes an empty file, an attachment over 5 MiB, or more than 10 MiB of attachments in total, MAR Agent cannot preserve all attachments and will not resume that session automatically after restart. Check the history and results before uploading again.
 
 Attachments are stored under `temp-files/` in the Node private data directory. They do not create a `.mar` directory in the Workspace or change Git ignore rules. Attachments can be previewed and downloaded while retained, but cannot be edited as Workspace files.
 

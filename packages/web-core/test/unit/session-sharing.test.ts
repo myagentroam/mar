@@ -262,6 +262,9 @@ describe('Web session sharing', () => {
         expect(chat.references.value).toMatchObject([quote]);
         expect(chat.state.initialLoadFailed.value).toBe(false);
         expect(notice).not.toHaveBeenCalled();
+        chat.attachments.add([new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'guest.bin')]);
+        expect(chat.attachments.attachments.value).toHaveLength(0);
+        expect(notice).toHaveBeenCalledWith(expect.stringContaining('guest.bin'), 'warning');
       } finally {
         chat.dispose();
       }

@@ -444,7 +444,7 @@ describe('Public Workbench Real-Time Connection', () => {
     service.close();
   });
 
-  it('Reconnect proactively when the real-time channel misses a pong before the next heartbeat', async () => {
+  function heartbeatFixture() {
     vi.useFakeTimers();
     class FakeWebSocket extends EventTarget {
       static readonly OPEN = 1;
@@ -459,13 +459,14 @@ describe('Public Workbench Real-Time Connection', () => {
     }
     vi.stubGlobal('WebSocket', FakeWebSocket);
     vi.stubGlobal('window', { location: { origin: 'https://console.example' } });
+    const onReconnect = vi.fn();
     const service = createWorkbenchLiveService({
       canConnect: () => true,
       onEvent: vi.fn(),
       onResyncRequired: vi.fn(),
       onNodeConnection: vi.fn(),
       onNodeReplaced: vi.fn(),
-      onReconnect: vi.fn(),
+      onReconnect,
       onUnauthenticated: vi.fn(),
       onInvalidMessage: vi.fn()
     });
@@ -482,10 +483,91 @@ describe('Public Workbench Real-Time Connection', () => {
       })
     );
 
+    return { service, first, onReconnect, sockets: FakeWebSocket.instances };
+  }
+
+  it('keeps the ready socket on a matching probe pong and replaces it after a missed heartbeat', async () => {
+    const { service, first, onReconnect, sockets } = heartbeatFixture();
+    const pong = (id: string) =>
+      first.dispatchEvent(
+        new MessageEvent('message', { data: JSON.stringify({ type: 'pong', id }) })
+      );
+    service.probe();
+    service.probe();
+    expect(first.send).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(first.send.mock.calls.at(-1)![0])).toEqual({ type: 'ping', id: '2' });
+    pong('2');
+    expect(service.connected.value).toBe(true);
+    expect(onReconnect).not.toHaveBeenCalled();
+    service.probe();
+    pong('1');
+    pong('2');
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(first.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(service.connected.value).toBe(false);
+    expect(first.close).toHaveBeenCalledWith(4000, 'PAGE_VISIBLE_RECONNECT');
+    expect(sockets).toHaveLength(2);
+    // The replacement itself can stall while the phone switches networks.
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(sockets).toHaveLength(3);
+    service.close();
+  });
+
+  it('allows a foreground handshake to finish and replaces a stalled handshake only after one heartbeat', async () => {
+    const { service, sockets } = heartbeatFixture();
+    service.reconnect();
+    const second = sockets[1]!;
+    second.dispatchEvent(new Event('open'));
+    service.probe();
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(second.close).not.toHaveBeenCalled();
+    second.dispatchEvent(
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'workbench.ready',
+          workbenchConnectionId: 'connection-2',
+          workbenchResumeToken: 'resume-2'
+        })
+      })
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    expect(service.connected.value).toBe(true);
+    service.reconnect();
+    const third = sockets[2]!;
+    third.dispatchEvent(new Event('open'));
+    service.probe();
+    await vi.advanceTimersByTimeAsync(5000);
+    service.probe();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(third.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(4);
+    service.close();
+  });
+
+  it('bounds the replacement handshake when returning after a disconnect', async () => {
+    const { service, first, sockets } = heartbeatFixture();
+    first.dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: '' }));
+    service.probe();
+    expect(sockets).toHaveLength(2);
+    const replacement = sockets[1]!;
+    replacement.dispatchEvent(new Event('open'));
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(replacement.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(replacement.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(3);
+    service.close();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(sockets).toHaveLength(3);
+  });
+
+  it('Reconnect proactively when the real-time channel misses a pong before the next heartbeat', async () => {
+    const { service, first, sockets } = heartbeatFixture();
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(first.close).toHaveBeenCalledWith(4000, 'PAGE_VISIBLE_RECONNECT');
-    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(sockets).toHaveLength(2);
     service.close();
   });
 

@@ -253,6 +253,7 @@ export class PlannedRestartHandoff {
           };
         return execution;
       };
+      let missingAttachment = false;
       const toMessage = (
         id: string,
         clientMessageId: string,
@@ -263,6 +264,9 @@ export class PlannedRestartHandoff {
         activeInput = false
       ): RestartMessage => {
         const pendingInput = coordinator.pending(id);
+        // A handoff strips file tags and restores only embedded bytes. Never replay a partial input.
+        if (pendingInput && pendingInput.attachmentPaths.length > attachments.length)
+          missingAttachment = true;
         return {
           id,
           clientMessageId,
@@ -311,6 +315,10 @@ export class PlannedRestartHandoff {
               active?.suppressNotifications,
               true
             );
+      if (missingAttachment) {
+        this.options.diagnose('RESTART_ATTACHMENT_UNAVAILABLE', session.id);
+        continue;
+      }
       if (current === undefined && items.length === 0 && goal === undefined && !awaitingGoal)
         continue;
       if (session.externalSessionId === null) {

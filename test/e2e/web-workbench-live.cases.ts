@@ -451,7 +451,10 @@ for (const recovery of [
     expect(readTargets).toHaveLength(0);
     expect(listReads).toBe(listsBeforeSelection);
     if (recovery.action === 'notification')
-      await page.getByRole('button', { name: '新建会话', exact: true }).click();
+      await page
+        .getByRole('complementary', { name: '工作区会话' })
+        .getByRole('button', { name: '新建会话', exact: true })
+        .click();
     if (recovery.action === 'focus' || recovery.action === 'late-focus') {
       await page.evaluate(() =>
         Object.defineProperty(document, 'hasFocus', {
@@ -523,14 +526,15 @@ for (const recovery of [
         });
       }
     }
-    const singleItem = recovery.action === 'notification';
-    const expectedUnreadCount = singleItem || recovery.action === 'late-focus' ? '2' : '1';
-    await expect(center.locator('.activity-entry-count')).toHaveText(expectedUnreadCount);
-    await expect(selectedSession.locator('.session-unread-label')).toHaveCount(singleItem ? 1 : 0);
-    expect(readTargets.slice(readsBeforeRecovery)).toEqual(
-      singleItem ? [] : [{ nodeId: 'node-1', workspaceId: 'workspace-1', sessionId: 'session-1' }]
+    // Activation reads the entire target, including when entered via one notification.
+    await expect(center.locator('.activity-entry-count')).toHaveText(
+      recovery.action === 'late-focus' ? '2' : '1'
     );
-    expect(singleReads).toEqual(singleItem ? ['current-1'] : []);
+    await expect(selectedSession.locator('.session-unread-label')).toHaveCount(0);
+    expect(readTargets.slice(readsBeforeRecovery)).toEqual([
+      { nodeId: 'node-1', workspaceId: 'workspace-1', sessionId: 'session-1' }
+    ]);
+    expect(singleReads).toEqual([]);
     if (recovery.action === 'focus') expect(await connectionCount()).toBe(connectionsBefore);
     expect(notifications.find((entry) => entry.id === 'other')?.read).toBe(false);
     if (recovery.action === 'late-focus')
@@ -1184,6 +1188,24 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   );
 });
 
+// Only the existing socket loses its pongs; the replacement still completes its handshake.
+function returnWithSilentSocket(resumed: boolean) {
+  const mock = (
+    window as unknown as {
+      __consoleMockWorkbenchWebSocket: { instances: WebSocket[]; resumeAsResumed: boolean };
+    }
+  ).__consoleMockWorkbenchWebSocket;
+  mock.resumeAsResumed = resumed;
+  const current = mock.instances.findLast(
+    (socket) => socket.url.includes('/api/workbench/live') && socket.readyState === WebSocket.OPEN
+  )!;
+  const send = current.send.bind(current);
+  current.send = (data) => {
+    if (typeof data !== 'string' || JSON.parse(data).type !== 'ping') send(data);
+  };
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
 test('Same-connection recovery shows the committed user message after a send timeout without resending', async ({
   page
 }) => {
@@ -1289,15 +1311,8 @@ test('Same-connection recovery shows the committed user message after a send tim
   await expect(bubble).toHaveCount(0);
 
   // Replacing a still-open socket also leaves a gap, e.g. when the browser no longer gets pongs.
-  await page.evaluate(() => {
-    (
-      window as unknown as {
-        __consoleMockWorkbenchWebSocket: { resumeAsResumed: boolean };
-      }
-    ).__consoleMockWorkbenchWebSocket.resumeAsResumed = true;
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await expect(bubble).toHaveCount(1);
+  await page.evaluate(returnWithSilentSocket, true);
+  await expect(bubble).toHaveCount(1, { timeout: 15000 });
   expect(sends).toBe(1);
   expect(watchIds).toHaveLength(2);
   expect(watchIds[1]).not.toBe(watchIds[0]);
@@ -1469,11 +1484,13 @@ test('Workbench direct discovery waits for ready and follows visible-page connec
     const socketClass = (window as unknown as { __consoleMockWorkbenchWebSocket: typeof WebSocket })
       .__consoleMockWorkbenchWebSocket;
     const original = socketClass.prototype.send;
-    const state = { prepares: 0 };
-    Object.assign(window, { directLifecycle: state });
+    // A probe can retry on the old socket while the foreground ping is pending.
+    // The replacement must issue no prepare of its own until it receives ready.
+    const prepares = new WeakMap<WebSocket, number>();
+    Object.assign(window, { directLifecycle: { prepares } });
     socketClass.prototype.send = function (data) {
       const message = JSON.parse(String(data)) as { type: string };
-      if (message.type === 'direct.prepare') state.prepares++;
+      if (message.type === 'direct.prepare') prepares.set(this, (prepares.get(this) ?? 0) + 1);
       // Ready is delivered explicitly, including after reconnect removes the old socket.
       if (message.type !== 'resume') original.call(this, data);
     };
@@ -1486,10 +1503,16 @@ test('Workbench direct discovery waits for ready and follows visible-page connec
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
   const prepares = () =>
-    page.evaluate(
-      () =>
-        (window as unknown as { directLifecycle: { prepares: number } }).directLifecycle.prepares
-    );
+    page.evaluate(() => {
+      const { directLifecycle, __consoleMockWorkbenchWebSocket } = window as unknown as {
+        directLifecycle: { prepares: WeakMap<WebSocket, number> };
+        __consoleMockWorkbenchWebSocket: { instances: WebSocket[] };
+      };
+      const socket = __consoleMockWorkbenchWebSocket.instances.findLast((item) =>
+        item.url.includes('/api/workbench/live')
+      )!;
+      return directLifecycle.prepares.get(socket) ?? 0;
+    });
   const ready = () =>
     page.evaluate(() => {
       const sockets = (
@@ -1519,10 +1542,8 @@ test('Workbench direct discovery waits for ready and follows visible-page connec
         ).length
     );
   const beforeReplacement = await socketCount();
-  await page.evaluate(() => {
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await expect.poll(socketCount).toBe(beforeReplacement + 1);
+  await page.evaluate(returnWithSilentSocket, false);
+  await expect.poll(socketCount, { timeout: 15000 }).toBe(beforeReplacement + 1);
   expect(
     await page.evaluate(
       () =>
@@ -1543,9 +1564,9 @@ test('Workbench direct discovery waits for ready and follows visible-page connec
       )
   );
   expect(discoveries).toBe(beforeReady);
-  expect(await prepares()).toBe(1);
+  expect(await prepares()).toBe(0);
   await ready();
-  await expect.poll(prepares).toBe(2);
+  await expect.poll(prepares).toBe(1);
 });
 
 test('Explicit session searches query only the list without restarting Workspace Watch', async ({

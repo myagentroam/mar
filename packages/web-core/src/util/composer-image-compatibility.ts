@@ -1,6 +1,5 @@
 import { errorCode } from './api-error.js';
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_PIXELS = 16_000_000;
 
 export function isBmpAttachment(file: File): boolean {
@@ -12,8 +11,6 @@ export function isBmpAttachment(file: File): boolean {
 
 export async function normalizeComposerImage(file: File): Promise<File> {
   if (!isBmpAttachment(file)) return file;
-  if (file.size === 0 || file.size > MAX_FILE_BYTES)
-    throw new Error('COMPOSER_IMAGE_LIMIT_EXCEEDED');
   let bitmap: ImageBitmap | undefined;
   try {
     bitmap = await createImageBitmap(file);
@@ -27,7 +24,6 @@ export async function normalizeComposerImage(file: File): Promise<File> {
     const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (png === null || png.size === 0 || png.type !== 'image/png')
       throw new Error('COMPOSER_IMAGE_CONVERSION_FAILED');
-    if (png.size > MAX_FILE_BYTES) throw new Error('COMPOSER_IMAGE_LIMIT_EXCEEDED');
     const name = /\.bmp$/iu.test(file.name)
       ? file.name.replace(/\.bmp$/iu, '.png')
       : `${file.name}.png`;

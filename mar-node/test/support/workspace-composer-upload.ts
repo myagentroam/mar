@@ -24,7 +24,8 @@ export async function openComposerUploadFixture(
     composerAttachment: { id: input.id, mime: input.mime }
   });
   return async () => {
-    await target.write(input.bytes);
+    for (let offset = 0; offset < input.bytes.length; offset += 256 * 1024)
+      await target.write(input.bytes.subarray(offset, offset + 256 * 1024));
     await target.complete(input.bytes.length, AbortSignal.timeout(10_000));
   };
 }

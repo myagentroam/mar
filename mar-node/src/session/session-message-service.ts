@@ -38,7 +38,6 @@ import {
 } from './attachments.js';
 import type {
   ComposerAttachmentReservation,
-  ResolvedComposerAttachment,
   WorkspaceUploadService
 } from '../workspace/workspace-upload-service.js';
 import type {
@@ -587,7 +586,7 @@ export class SessionMessageService {
           const attachments =
             reservation === undefined
               ? inlineAttachments
-              : reservation.attachments.map((attachment) => attachment.attachment);
+              : reservation.attachments.flatMap(({ inline }) => inline ?? []);
           const imageAttachments = attachments.filter(isImageAttachment);
           const runnerImageAttachments = attachments.filter(isRunnerImageAttachment);
           const workspacePath =
@@ -597,13 +596,15 @@ export class SessionMessageService {
             reservation === undefined
               ? await this.persistAttachments(currentSession, submissionId, attachments)
               : reservation.attachments.map((attachment) => attachment.path);
-          const attachmentFiles = attachments.map((attachment, index) => ({
-            name: attachment.name,
-            mime: attachment.mime,
-            path:
-              reservation?.attachments[index]?.resourcePath ??
-              this.options.attachments.resourcePath(attachmentPaths[index]!)
-          }));
+          const attachmentFiles = (reservation?.attachments ?? attachments).map(
+            (attachment, index) => ({
+              name: attachment.name,
+              mime: attachment.mime,
+              path:
+                reservation?.attachments[index]?.resourcePath ??
+                this.options.attachments.resourcePath(attachmentPaths[index]!)
+            })
+          );
           const runnerFiles = attachmentFiles.map((file, index) => {
             const path = relative(cwd, attachmentPaths[index]!).replaceAll('\\', '/');
             return path === file.path ? file : { ...file, path, workspacePath: file.path };
@@ -808,7 +809,7 @@ export class SessionMessageService {
   private async persistAttachments(
     session: NodeAgentSession,
     runId: string,
-    attachments: readonly ResolvedComposerAttachment['attachment'][]
+    attachments: ReturnType<typeof parseMessageAttachments>
   ): Promise<readonly string[]> {
     return this.options.attachments.persistFiles(session.workspaceId, runId, attachments);
   }

@@ -311,7 +311,18 @@ export function createSessionShareConversationService(options: {
         ? { kind: 'session', ...workspaceTarget.value, sessionId: target.sessionId }
         : undefined,
     request,
-
+    // Guest tickets are not Workspace uploads and retain their own byte limits.
+    sizeError: (file, otherBytes) => {
+      if (file.size === 0 || file.size > 5 * 1024 * 1024)
+        return translate('generated.composerAttachmentService.attachmentMustBeLargerThan0And', {
+          value0: file.name
+        });
+      if (otherBytes + file.size > 10 * 1024 * 1024)
+        return translate(
+          'generated.composerAttachmentService.totalAttachmentSizeCannotExceed10MiB'
+        );
+      return undefined;
+    },
     sendBody: access.fileStreams.upload,
     notice: options.notice
   });

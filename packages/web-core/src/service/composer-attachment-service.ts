@@ -20,14 +20,13 @@ interface AttachmentTarget {
 }
 
 const MAX_FILES = 5;
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 
 /** Owns tab-local uploads by Workspace and Composer pane, independently of session selection.
  * Submission retention protects captured files; cancellation and preview URL cleanup stay here.
  */
 export function createComposerAttachmentService(options: {
   readonly context: () => DraftTarget | undefined;
+  readonly sizeError?: (file: File, otherBytes: number) => string | undefined;
   readonly onAdded?: (target: AttachmentTarget) => void;
   readonly notice: MessageFeedback;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -64,27 +63,25 @@ export function createComposerAttachmentService(options: {
   const streamRequests = new Map<string, AbortController>();
   const isCurrent = (attachment: ComposerAttachment) => owners.has(attachment.id);
 
+  function sizeError(
+    file: File,
+    items: readonly ComposerAttachment[],
+    replaceId?: string
+  ): string | undefined {
+    if (!options.sizeError) return undefined;
+    const otherBytes = items.reduce(
+      (sum, item) => sum + (item.id === replaceId ? 0 : item.file.size),
+      0
+    );
+    return options.sizeError(file, otherBytes);
+  }
+
   function addFor(context: AttachmentTarget | undefined, files: Iterable<File>): void {
     for (const file of files) {
       const visible = attachmentsFor(context);
       if (visible.length >= MAX_FILES)
         return options.notice(
           translate('generated.composerAttachmentService.theFirstMessageCanIncludeUpTo'),
-          'warning'
-        );
-      if (file.size === 0 || file.size > MAX_FILE_BYTES) {
-        options.notice(
-          translate('generated.composerAttachmentService.attachmentMustBeLargerThan0And', {
-            value0: file.name
-          }),
-          'warning'
-        );
-        continue;
-      }
-      const total = visible.reduce((size, attachment) => size + attachment.file.size, 0);
-      if (total + file.size > MAX_TOTAL_BYTES)
-        return options.notice(
-          translate('generated.composerAttachmentService.totalAttachmentSizeCannotExceed10MiB'),
           'warning'
         );
       if (context === undefined)
@@ -94,6 +91,11 @@ export function createComposerAttachmentService(options: {
           ),
           'warning'
         );
+      const error = sizeError(file, visible);
+      if (error) {
+        options.notice(error, 'warning');
+        continue;
+      }
       const attachment = reactive<ComposerAttachment>({
         id: createUuid(),
         file,
@@ -205,10 +207,8 @@ export function createComposerAttachmentService(options: {
         const file = await normalizeComposerImage(attachment.file);
         const current = attachments.value.find((item) => item.id === attachment.id);
         if (current === undefined) return;
-        const total = attachments.value
-          .filter((item) => sameTarget(owners.get(item.id), owners.get(current.id)))
-          .reduce((size, item) => size + (item.id === current.id ? file.size : item.file.size), 0);
-        if (total > MAX_TOTAL_BYTES) throw new Error('COMPOSER_IMAGE_LIMIT_EXCEEDED');
+        const error = sizeError(file, attachmentsFor(owners.get(current.id)), current.id);
+        if (error) return fail(current, error);
         applyConvertedImage(current, file);
         attachment = current;
       }
@@ -253,10 +253,14 @@ export function createComposerAttachmentService(options: {
     } catch (error) {
       const current = attachments.value.find((item) => item.id === attachment.id);
       if (current === undefined) return;
-      current.status = 'FAILED';
-      current.error = errorMessage(error);
-      window.setTimeout(() => remove(attachment.id), 1_000);
+      fail(current, errorMessage(error));
     }
+  }
+
+  function fail(attachment: ComposerAttachment, message: string): void {
+    attachment.status = 'FAILED';
+    attachment.error = message;
+    window.setTimeout(() => remove(attachment.id), 1000);
   }
 
   async function cancel(attachment: ComposerAttachment, remote = true): Promise<void> {

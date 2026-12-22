@@ -934,7 +934,9 @@ describe('Node Session message FIFO', () => {
           reserve: vi.fn(async () => ({
             attachments: [
               {
-                attachment: {
+                name: 'notes.pdf',
+                mime: 'application/pdf',
+                inline: {
                   name: 'notes.pdf',
                   mime: 'application/pdf',
                   dataBase64: 'cGRm'

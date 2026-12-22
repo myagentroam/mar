@@ -72,6 +72,54 @@ function fixture(withExtension = false, withSecondary = false) {
 }
 
 describe('shared Workbench Watch coordination', () => {
+  it('resumes only suspended Watches immediately, independently of the socket probe', () => {
+    const f = fixture();
+    const live = { probe: vi.fn(), connected: ref(true) };
+    const resumeSuspendedWatches = vi.fn();
+    const doc = { visibilityState: 'hidden' };
+    vi.stubGlobal('document', doc);
+    const recovery = createWorkbenchWatchRecovery({
+      view: ref('nodes'),
+      workspaceTarget: ref(undefined),
+      selectedWorkspace: ref(undefined),
+      selectedSessionId: ref(undefined),
+      coordinator: () => f.coordinator,
+      invalidateManifest: vi.fn(),
+      refreshManifest: vi.fn(async () => {}),
+      reactivate: () => false,
+      discardNodeCache: vi.fn(),
+      resetSession: vi.fn(),
+      refreshSession: vi.fn(),
+      live,
+      resumeSuspendedWatches
+    });
+    try {
+      // A background tab may never have received a hidden event.
+      doc.visibilityState = 'visible';
+      recovery.handleVisibility();
+      expect(resumeSuspendedWatches).toHaveBeenCalledOnce();
+      resumeSuspendedWatches.mockClear();
+      live.probe.mockClear();
+      doc.visibilityState = 'hidden';
+      recovery.handleVisibility();
+      expect(f.workspace.stop).toHaveBeenCalledOnce();
+      doc.visibilityState = 'visible';
+      recovery.handleVisibility();
+      expect(resumeSuspendedWatches).toHaveBeenCalledOnce();
+      recovery.handleVisibility();
+      expect(live.probe).toHaveBeenCalledTimes(2);
+      expect(resumeSuspendedWatches).toHaveBeenCalledOnce();
+      doc.visibilityState = 'hidden';
+      recovery.handleVisibility();
+      live.connected.value = false;
+      doc.visibilityState = 'visible';
+      recovery.handleVisibility();
+      expect(resumeSuspendedWatches).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('requests a fresh initial Session Watch only for the Workspace affected by resync', () => {
     const f = fixture();
     const resetSession = vi.fn();
@@ -88,8 +136,8 @@ describe('shared Workbench Watch coordination', () => {
       discardNodeCache: vi.fn(),
       resetSession,
       refreshSession,
-      direct: { connectionLost: vi.fn() },
-      live: { reconnect: vi.fn() }
+      resumeSuspendedWatches: vi.fn(),
+      live: { probe: vi.fn(), connected: ref(true) }
     });
 
     recovery.resync('another-node');
@@ -121,8 +169,8 @@ describe('shared Workbench Watch coordination', () => {
         discardNodeCache: vi.fn(),
         resetSession: vi.fn(),
         refreshSession,
-        direct: { connectionLost: vi.fn() },
-        live: { reconnect: vi.fn() }
+        resumeSuspendedWatches: vi.fn(),
+        live: { probe: vi.fn(), connected: ref(true) }
       });
       const failed = Promise.reject(new Error('Initial request failed'));
       f.session.restartSelectedSessionWatch.mockReturnValueOnce(failed);
