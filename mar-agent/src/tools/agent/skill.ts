@@ -14,7 +14,7 @@ export const skillToolDefinition: ClientToolDefinition = {
   allowedCallers: ['direct', 'programmatic'],
   parallelSafety: 'safe',
   description:
-    'Load a Skill by its exact catalog name. No setup call is required. Returns { success: true }; instructions are injected into the next eligible model request, not returned by the tool.',
+    'Load a Skill by its exact catalog name. If its <mar_skill> instructions are already in context, no reload is needed. No setup call is required. Returns { success: true }; instructions are injected into the next eligible model request, not returned by the tool.',
   inputSchema: {
     type: 'object',
     properties: {
