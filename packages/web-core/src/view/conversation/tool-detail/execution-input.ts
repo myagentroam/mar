@@ -4,6 +4,7 @@ import type { CommandInputPresentation } from '@myagentroam/protocol';
 export interface InputPart {
   text: string;
   html?: string;
+  heredoc?: true;
 }
 
 function highlighted(text: string, language: string): InputPart {
@@ -20,14 +21,15 @@ export async function renderExecutionInput(
     if (hints?.language === 'bash') return [highlighted(text, 'bash')];
     if (hints?.language !== 'javascript') return original;
     const ranges = hints.heredocRanges ?? [];
-    const prefix = '__mar_raw_';
-    if (ranges.length && text.includes(prefix)) return original;
+    let markerId = 0;
     let masked = '',
       cursor = 0;
     const markers: string[] = [];
     for (const [start, end] of ranges) {
       if (end > text.length || !text.startsWith("<<'", start)) return original;
-      const marker = `${prefix}${markers.length}__`;
+      let marker: string;
+      do marker = `__mar_raw_${markerId++}__`;
+      while (text.includes(marker));
       // Unlike <<, an identifier can fuse with an adjacent return/await/typeof.
       masked += text.slice(cursor, start) + ' ' + marker;
       markers.push(marker);
@@ -43,6 +45,8 @@ export async function renderExecutionInput(
       await format(masked, {
         parser: 'babel',
         plugins: [babel, estree],
+        printWidth: 120,
+        trailingComma: 'none',
         singleQuote: true,
         // Do not append a statement terminator to a standalone raw closing tag.
         semi: ranges.length === 0,
@@ -56,7 +60,7 @@ export async function renderExecutionInput(
       if (pos < 0 || pos !== formatted.lastIndexOf(marker)) return original;
       if (pos > cursor) parts.push(highlighted(formatted.slice(cursor, pos), 'javascript'));
       const [start, end] = ranges[i]!;
-      parts.push({ text: text.slice(start, end) });
+      parts.push({ text: text.slice(start, end), heredoc: true });
       cursor = pos + marker.length;
       // A placeholder can be inlined before a closing bracket or method chain.
       // Keep an originally standalone tag distinct from tag-like lines in its body.

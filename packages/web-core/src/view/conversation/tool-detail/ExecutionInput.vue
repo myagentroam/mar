@@ -23,12 +23,13 @@ watch(
 );
 </script>
 <template>
-  <template v-if="inputParts.length">
+  <span v-if="inputParts.length" class="execution-highlight mar-code-syntax hljs">
     <template v-for="(part, index) in inputParts" :key="index">
-      <span v-if="part.html" class="execution-highlight mar-code-syntax hljs" v-html="part.html" />
+      <span v-if="part.html" v-html="part.html" />
+      <span v-else-if="part.heredoc" class="hljs-string">{{ part.text }}</span>
       <template v-else>{{ part.text }}</template>
     </template>
-  </template>
+  </span>
   <template v-else>{{ text }}</template>
 </template>
 <style scoped>

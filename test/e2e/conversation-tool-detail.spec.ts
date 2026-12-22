@@ -1258,6 +1258,18 @@ for (const [width, theme, locale] of [
     }
     await expect(items.first().locator('.tool-exit')).toContainText('0');
     const code = items.last();
+    const literal = code.locator('.tool-source-text .hljs-string');
+    await expect(literal).toHaveCount(1);
+    expect(await literal.textContent()).toBe("<<'SH'\nsed -n '1,3p' src/index.ts\nSH");
+    const stringColor = await items
+      .first()
+      .locator('.tool-source-text .hljs-string')
+      .first()
+      .evaluate((el) => getComputedStyle(el).color);
+    await expect(literal).toHaveCSS('color', stringColor);
+    expect(stringColor).not.toBe(
+      await code.locator('.tool-source-text').evaluate((el) => getComputedStyle(el).color)
+    );
     expect(await code.locator('.tool-source-text').textContent()).toContain(
       "const cmd = <<'SH'\nsed -n '1,3p' src/index.ts\nSH\nconst r = await"
     );

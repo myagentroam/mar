@@ -11,9 +11,24 @@ describe('execution input display', () => {
       source.indexOf(block) + block.length
     ]);
     const parts = await renderExecutionInput(source, { language: 'javascript', heredocRanges });
-    expect(parts.filter((p) => !p.html).map((p) => p.text)).toEqual([first, second]);
+    expect(parts.filter((p) => !p.html)).toEqual(
+      [first, second].map((text) => ({ text, heredoc: true }))
+    );
     expect(parts.map((p) => p.text).join('')).toContain("const a = '😀'\nawait f(");
     expect(parts[0]?.html).toContain('hljs-keyword');
+  });
+  it('highlights raw blocks without replacing marker-like text in either language', async () => {
+    const raw = "<<'SH'\necho __mar_raw_0__\nSH";
+    const prefix = "const note='__mar_raw_0__';const cmd=";
+    const source = prefix + raw;
+    const parts = await renderExecutionInput(source, {
+      language: 'javascript',
+      heredocRanges: [[prefix.length, source.length]]
+    });
+    expect(parts.filter((part) => part.heredoc)).toEqual([{ text: raw, heredoc: true }]);
+    expect(parts.map((part) => part.text).join('')).toBe(
+      `const note = '__mar_raw_0__'\nconst cmd = ${raw}`
+    );
   });
   it('preserves a standalone closing tag before the next statement', async () => {
     const block = "<<'SH'\necho hi\nSH";
@@ -48,6 +63,16 @@ describe('execution input display', () => {
         heredocRanges: [[keyword.length, source.length]]
       });
       expect(parts.map((part) => part.text).join('')).toBe(`${keyword} ${raw}`);
+    }
+  );
+  it.each([90, 130])(
+    'uses display width 120 and omits trailing commas for a %i character argument',
+    async (length) => {
+      const arg = 'x'.repeat(length);
+      const parts = await renderExecutionInput(`state.cmd("${arg}")`, { language: 'javascript' });
+      expect(parts.map((part) => part.text).join('')).toBe(
+        length === 90 ? `state.cmd('${arg}');` : `state.cmd(\n  '${arg}'\n);`
+      );
     }
   );
   it('keeps shell text exact and escapes markup', async () => {
