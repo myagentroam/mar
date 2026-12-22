@@ -925,7 +925,7 @@ test('New sessions open Composer directly and submit settings with the first mes
   );
   await expect(page.getByRole('textbox', { name: '输入消息' })).toHaveAttribute(
     'placeholder',
-    '输入 / 调用命令、# 使用快捷提示词、用 @ 提及工作区文件、文件夹或会话，或添加附件，向 Codex 提问…'
+    '输入 / 调用命令、# 使用快捷提示词、@ 提及文件或会话、$ 引用密钥，向 Codex 提问…'
   );
   await expect(page.getByRole('button', { name: '添加附件' })).toContainText('');
   await expect(page.getByRole('button', { name: '添加附件' })).toHaveCSS('cursor', 'pointer');
@@ -1917,10 +1917,7 @@ test('Composer @ selects file and directory tags and submits hidden XML referenc
   await page.getByRole('button', { name: '新建会话', exact: true }).click();
 
   const composer = page.getByRole('textbox', { name: '输入消息' });
-  await expect(composer).toHaveAttribute(
-    'placeholder',
-    /用 @ 提及工作区文件、文件夹或会话，或添加附件/
-  );
+  await expect(composer).toHaveAttribute('placeholder', /@ 提及文件或会话、\$ 引用密钥/);
   await composer.fill('请检查 @app');
   await expect(page.getByRole('listbox', { name: '引用文件或会话' })).toBeVisible();
   await expect(page.getByRole('option', { name: /App\.vue/ })).toBeVisible();
