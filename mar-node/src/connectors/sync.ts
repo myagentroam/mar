@@ -203,7 +203,7 @@ export class ConnectorSyncService {
           nextFailures.set(descriptor.id, 'RUNTIME_API_INCOMPATIBLE');
           continue;
         }
-        const installed = this.requireStore().get(descriptor.contentHash);
+        let installed = this.requireStore().get(descriptor.contentHash);
         if (installed && installed.package.id !== descriptor.id) {
           nextFailures.set(descriptor.id, 'CONNECTOR_MANIFEST_MISMATCH');
           continue;
@@ -221,10 +221,9 @@ export class ConnectorSyncService {
             if (!packageResponse.ok) throw new Error('SYNC_FAILED');
             const archive = await readBoundedBytes(packageResponse, descriptor.size);
             if (!this.isCurrent(generation, signal)) return;
-            await this.requireStore().install(descriptor, archive);
+            installed = await this.requireStore().install(descriptor, archive);
           }
-          // A catalog label is not an update. Keep references aligned with the verified manifest.
-          nextActive.set(descriptor.id, installed?.package ?? descriptor);
+          nextActive.set(descriptor.id, installed.package);
         } catch (error) {
           if (signal.aborted || !this.isCurrent(generation, signal)) return;
           nextFailures.set(descriptor.id, errorCode(error));

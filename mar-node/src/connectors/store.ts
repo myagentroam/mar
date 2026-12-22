@@ -181,7 +181,6 @@ export class ConnectorStore {
     }
     if (
       manifest.id !== descriptor.id ||
-      manifest.version !== descriptor.version ||
       manifest.configVersion !== descriptor.configVersion ||
       manifest.runtimeApiVersion !== descriptor.runtimeApiVersion
     )
@@ -217,11 +216,13 @@ export class ConnectorStore {
         }
       }
       const installedAt = Date.now();
-      const record: ConnectorInstallRecord = { apiVersion: 1, package: descriptor, installedAt };
+      // The catalog label locates the download. Pins and restart records use the verified manifest.
+      const pkg = { ...descriptor, version: manifest.version };
+      const record: ConnectorInstallRecord = { apiVersion: 1, package: pkg, installedAt };
       await openWriteExclusive(path.join(temporary, INSTALL_RECORD), JSON.stringify(record));
       // A target that appeared concurrently is never replaced; the caller may retry against it.
       await rename(temporary, target);
-      const stored = { package: descriptor, manifest, directory: target, installedAt };
+      const stored = { package: pkg, manifest, directory: target, installedAt };
       this.versions.set(key, stored);
       return stored;
     } catch (error) {

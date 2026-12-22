@@ -223,6 +223,34 @@ describe('ConnectorSyncService', () => {
     await restarted.stop();
   });
 
+  it('uses the verified manifest version on first download and after restart even when the catalog label differs', async () => {
+    const root = await temporaryRoot();
+    const artifact = makePackage('1.0.0');
+    const target = { ...artifact.descriptor, version: '2.0.0' };
+    const downloads: string[] = [];
+    const fetcher = async (url: string | URL | Request) => {
+      if (String(url).endsWith('/packages')) return json({ packages: [target] });
+      downloads.push(String(url));
+      return new Response(artifact.archive);
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const service = await createService(root, fetcher);
+      try {
+        if (attempt) expect(service.capability().packages).toEqual([artifact.descriptor]);
+        await refresh(service);
+        expect(service.capability()).toEqual({ apiVersion: 1, packages: [artifact.descriptor] });
+        const pin = await service.acquire('imagegen', '1.0.0');
+        expect(pin.package.version).toBe(pin.manifest.version);
+        await pin.release();
+      } finally {
+        await service.stop();
+      }
+    }
+    expect(downloads).toEqual([
+      'https://example.test/api/connectors/packages/imagegen/versions/2.0.0'
+    ]);
+  });
+
   it('reuses verified content under its installed version when only the catalog label changes', async () => {
     const artifact = makePackage('1.0.0');
     let descriptor = artifact.descriptor;
