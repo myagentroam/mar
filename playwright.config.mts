@@ -6,6 +6,15 @@ import { initializePlaywrightTestLicense } from './test/e2e/support/playwright-t
 
 const mode = process.env.MAR_E2E_MODE ?? 'full';
 const listing = process.env.MAR_E2E_LIST === '1';
+
+// Playwright forks workers with the runner's execArgv. Once V8 has applied the
+// old-space cap, remove it before a worker forks any application processes.
+const workerHeapFlag = '--max-old-space-size=2048';
+if (!listing) {
+  if (process.env.TEST_WORKER_INDEX === undefined) process.execArgv.push(workerHeapFlag);
+  else if (process.execArgv.at(-1) === workerHeapFlag) process.execArgv.pop();
+}
+
 const smoke = mode === 'smoke';
 const artifactRegression = mode === 'artifact-regression';
 const compiledArtifacts = smoke || artifactRegression;

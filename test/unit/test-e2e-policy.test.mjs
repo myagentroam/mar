@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,6 +13,39 @@ import {
   smokeTestTitles,
   smokeTitlesForPlatform
 } from '../../scripts/test-e2e-policy.mjs';
+import { killPlaywrightProcesses } from '../../scripts/test-e2e-processes.mjs';
+
+test(
+  'Linux cleanup kills detached Playwright processes only for this launch',
+  {
+    skip: process.platform !== 'linux',
+    timeout: 10_000
+  },
+  async () => {
+    const runId = randomUUID();
+    const owner = randomUUID();
+    const start = (id) =>
+      spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(1), 5000)'], {
+        detached: true,
+        stdio: 'ignore',
+        env: { MAR_TEST_RUN_ID: runId, OTHER_MAR_PLAYWRIGHT_OWNER: owner, MAR_PLAYWRIGHT_OWNER: id }
+      });
+    const owned = start(owner);
+    const other = start(`${owner}-other`);
+    try {
+      await Promise.all([once(owned, 'spawn'), once(other, 'spawn')]);
+      const exited = once(owned, 'exit');
+      killPlaywrightProcesses(owner);
+      assert.deepEqual(await exited, [null, 'SIGKILL']);
+      assert.equal(other.signalCode, null);
+      assert.ok(other.kill('SIGTERM'));
+      assert.deepEqual(await once(other, 'exit'), [null, 'SIGTERM']);
+    } finally {
+      owned.kill('SIGKILL');
+      other.kill('SIGKILL');
+    }
+  }
+);
 
 test('release smoke is Linux-only by default and cannot be narrowed', () => {
   assert.equal(e2eOptions(['--smoke'], 'linux').mode, 'smoke');

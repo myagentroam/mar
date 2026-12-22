@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { e2eOptions, smokeBuildFiles, assertSmokeReport } from './test-e2e-policy.mjs';
+import { killPlaywrightProcesses } from './test-e2e-processes.mjs';
 import {
   createPlaywrightTestDatabase,
   dropPlaywrightTestDatabase,
@@ -58,11 +60,11 @@ const onTerminate = () => forwardSignal('SIGTERM');
 process.once('SIGINT', onInterrupt);
 process.once('SIGTERM', onTerminate);
 
-async function run(command, arguments_) {
+async function run(command, arguments_, extraEnv = {}) {
   child = spawn(command, arguments_, {
     cwd: root,
     // Compiled-artifact checks must not inherit source loaders or development exports.
-    env: { ...process.env, ...(compiledArtifacts ? { NODE_OPTIONS: '' } : {}) },
+    env: { ...process.env, ...extraEnv, ...(compiledArtifacts ? { NODE_OPTIONS: '' } : {}) },
     stdio: 'inherit',
     shell: process.platform === 'win32' && command === 'pnpm'
   });
@@ -103,14 +105,25 @@ try {
   }
   if (interrupted) throw new Error('E2E_INTERRUPTED');
   if (!options.list) await rm(reportPath, { force: true });
-  exitCode = await run(process.execPath, [
+  const cliArgs = [
     ...(compiledArtifacts ? [] : ['--conditions=development']),
     'node_modules/@playwright/test/cli.js',
     'test',
     '--config',
     'playwright.config.mts',
     ...options.arguments
-  ]);
+  ];
+  const owner = process.platform === 'linux' && !options.list ? randomUUID() : undefined;
+  try {
+    // A nested run starts a new coordinator, not another worker of the caller.
+    exitCode = await run(process.execPath, cliArgs, {
+      TEST_WORKER_INDEX: undefined,
+      TEST_PARALLEL_INDEX: undefined,
+      MAR_PLAYWRIGHT_OWNER: owner
+    });
+  } finally {
+    killPlaywrightProcesses(owner);
+  }
   if (interrupted) exitCode = 1;
   if (exitCode === 0 && options.mode === 'smoke' && !options.list)
     assertSmokeReport(JSON.parse(await readFile(reportPath, 'utf8')));
