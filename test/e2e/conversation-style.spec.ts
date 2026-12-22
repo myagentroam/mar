@@ -221,6 +221,32 @@ test('Live process reveals only the new heading and tool, and collapses the outg
   ).toHaveAttribute('aria-expanded', 'true');
 });
 
+test('A pinned process hands its preview back to the row without a duplicate frame', async ({
+  page
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(fixture.url + 'conversation-style.html?reasoning-preview=1');
+  const process = page.locator('[data-process-id="preview-process"]');
+  const heading = process.locator('.process-heading');
+  await heading.click();
+  await heading.click();
+  await expect(process.locator('.reasoning-group')).toBeVisible();
+  await expect(process.locator('.process-content')).toHaveCSS('opacity', '1');
+  await expect(process.locator('.process-summary')).toBeVisible();
+  const handoff = await page.getByTestId('finish-reasoning-process').evaluate(async (button) => {
+    (button as HTMLButtonElement).click();
+    await new Promise(requestAnimationFrame);
+    const group = document.querySelector('[data-process-id="preview-process"]')!;
+    const visible = (selector: string) => {
+      const element = group.querySelector(selector);
+      return element?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ?? false;
+    };
+    return [visible('.process-summary'), visible('.reasoning-subtitle')];
+  });
+  expect(handoff).toEqual([false, true]);
+  await expect(process.locator('.process-summary')).toHaveCount(0);
+});
+
 test('Process duration ticks do not reproject the conversation body', async ({ page }) => {
   await page.clock.install();
   await page.goto(
@@ -2541,11 +2567,12 @@ for (const theme of ['daylight', 'dark']) {
         return { color, fontSize };
       });
       const secondaryColor = await process
-        .locator('.reasoning-subtitle')
+        .locator('.reasoning-group strong')
         .evaluate((element) => getComputedStyle(element).color);
       await expect(preview).toHaveCSS('font-size', bodyStyle.fontSize);
-      await expect(preview).not.toHaveCSS('color', bodyStyle.color);
-      await expect(preview).toHaveCSS('color', secondaryColor);
+      await expect(preview).toHaveCSS('color', bodyStyle.color);
+      await expect(preview).toHaveCSS('font-weight', '500');
+      await expect(preview).toHaveCSS('margin-bottom', '6px');
       await expect(process.locator('.process-activity')).toHaveCSS('color', bodyStyle.color);
       const duration = process.locator('.process-duration');
       await expect(duration).toHaveCSS('font-size', bodyStyle.fontSize);
@@ -2567,12 +2594,13 @@ for (const theme of ['daylight', 'dark']) {
       await heading.click();
       const thinking = process.locator('.reasoning-group').first();
       const subtitle = thinking.locator('.reasoning-subtitle');
-      await expect(subtitle).toHaveText(thinkingPreview);
-      for (const element of [preview, subtitle]) {
+      await expect(subtitle).toHaveCount(0);
+      const checkEllipsis = async (element: typeof preview) => {
         await expect(element).toHaveCSS('text-overflow', 'ellipsis');
         await expect(element).toHaveCSS('white-space', 'nowrap');
         expect(await element.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-      }
+      };
+      await checkEllipsis(preview);
       await page.screenshot({
         path: testInfo.outputPath(`reasoning-preview-${width}.png`),
         animations: 'disabled'
@@ -2588,7 +2616,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(thinking.locator('p')).toContainText('Full thinking detail');
       await expect(thinking.locator('p')).toContainText('Full summary detail');
       await thinking.locator('summary').click();
-      await expect(subtitle).toHaveText('Public summary');
+      await expect(subtitle).toHaveCount(0);
       await heading.click();
       await expect(heading).toHaveAttribute('aria-expanded', 'false');
       await expect(preview).toHaveText('Public summary');
@@ -2597,6 +2625,7 @@ for (const theme of ['daylight', 'dark']) {
       await page.getByTestId('finish-reasoning-process').click();
       await expect(heading).toHaveAttribute('aria-expanded', 'true');
       await expect(heading.locator('.process-activity-label')).toHaveText('Completed');
+      await expect(heading.locator('.process-activity-label')).toHaveCSS('font-weight', '400');
       await expect(preview).toHaveCount(0);
       await expect(process.locator('.reasoning-subtitle')).toHaveText('Public summary');
       const summaryReply = page.getByText('Finished reviewing files.', { exact: true });
@@ -2666,6 +2695,14 @@ for (const theme of ['daylight', 'dark']) {
       const completedSummary = process.locator('.reasoning-group').last();
       await completedSummary.locator('summary').click();
       await expect(completedSummary.locator('p')).toContainText('Full summary detail');
+
+      // A completed process restores the folded preview with native truncation.
+      await page.goto(`${fixture.url}conversation-style.html?theme=${theme}&reasoning-preview=1`);
+      await page.getByTestId('finish-reasoning-process').click();
+      await expect(heading).toHaveAttribute('aria-expanded', 'false');
+      await heading.click();
+      await expect(subtitle).toHaveText(thinkingPreview);
+      await checkEllipsis(subtitle);
     }
   });
 }
@@ -3421,7 +3458,7 @@ for (const theme of ['daylight', 'dark']) {
         };
       });
       await expect(page.locator('.process-activity.is-active')).toHaveCSS('color', tokens.primary);
-      await expect(page.locator('.process-activity.is-active')).toHaveCSS('font-weight', '600');
+      await expect(page.locator('.process-activity.is-active')).toHaveCSS('font-weight', '400');
       const processIndicator = page.locator('.process-activity-indicator');
       await expect(processIndicator).toHaveCSS('color', tokens.activity);
       await expect(processIndicator).toHaveCSS('width', '10px');

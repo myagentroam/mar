@@ -42,6 +42,11 @@ export interface ConversationProcessBlock {
   readonly forkMarker?: true;
 }
 
+/** Only a visible progress line can replace a folded reasoning subtitle. */
+export function visibleProcessPreview(block: ConversationProcessBlock, synchronized: boolean) {
+  return block.active && synchronized ? block.preview?.text : undefined;
+}
+
 /** Consume authoritative membership; never infer a group from text, time, or Item type. */
 export function conversationWorkProcessBlocks(
   turns: readonly ConversationTurn[],

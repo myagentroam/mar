@@ -2981,7 +2981,11 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       };
       const html = await render(ConversationTimeline, props);
       expect(html).toMatch(/class="process-summary"[^>]*>Inspect files<\/p>/u);
-      expect(html).toMatch(/class="reasoning-subtitle"[^>]*>Inspect files<\/span>/u);
+      expect(html).toContain('reasoning-group');
+      expect(html).not.toContain('reasoning-subtitle');
+      const offline = await render(ConversationTimeline, { ...props, synchronized: false });
+      expect(offline).not.toContain('class="process-summary"');
+      expect(offline).toMatch(/class="reasoning-subtitle"[^>]*>Inspect files<\/span>/u);
       expect(html).not.toContain('full thinking detail');
       expect(html).not.toContain('Full summary detail');
       const closed = await render(ConversationTimeline, { ...props, runs: [] });

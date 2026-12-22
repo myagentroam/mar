@@ -1976,9 +1976,7 @@ test('Work processes preserve manual disclosure, static reasoning and authoritat
   await expect(heading).toHaveAttribute('aria-expanded', 'true');
   await expect(heading).not.toContainText('工作过程');
   await expect(heading).not.toContainText('条记录');
-  await expect(processes.first().locator('.reasoning-subtitle')).toHaveText(
-    'Inspecting patch ordering'
-  );
+  await expect(processes.first().locator('.reasoning-subtitle')).toHaveCount(0);
   await expect(page.locator('.composer-working')).not.toContainText('已运行');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   expect(
@@ -2002,7 +2000,7 @@ test('Work processes preserve manual disclosure, static reasoning and authoritat
   await expect(indicator).toBeVisible();
   await expect(indicator).toHaveCSS('animation-name', /mar-loading-ring-spin/u);
   await expect(indicator).toHaveAttribute('aria-hidden', 'true');
-  await expect(heading.locator('.process-activity-label')).toHaveCSS('font-weight', '600');
+  await expect(heading.locator('.process-activity-label')).toHaveCSS('font-weight', '400');
   expect(
     await heading.locator('.process-activity-label').evaluate((element) => {
       const expected = document.createElement('span');

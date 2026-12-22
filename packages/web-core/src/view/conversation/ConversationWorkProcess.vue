@@ -8,6 +8,7 @@ import SessionPerformanceInfo from './SessionPerformanceInfo.vue';
 import { translate } from '../../service/locale-preference-service.js';
 import {
   conversationProcessLabel,
+  visibleProcessPreview,
   type ConversationProcessBlock
 } from '../../util/conversation-work-process.js';
 import type { RunPerformance } from '@myagentroam/protocol';
@@ -37,6 +38,7 @@ function leaveBody(event: FocusEvent) {
     return;
   emit('bodyFocus', false);
 }
+const preview = computed(() => visibleProcessPreview(props.block, props.synchronized));
 const statusLabel = computed(() =>
   conversationProcessLabel(props.block, props.synchronized, props.retainKnownActivity)
 );
@@ -92,12 +94,8 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
       name="process-summary"
       @before-leave="(el) => el.setAttribute('aria-hidden', 'true')"
     >
-      <p
-        v-if="block.active && synchronized && block.preview"
-        v-process-text
-        class="process-summary"
-      >
-        {{ block.preview.text }}
+      <p v-if="preview" v-process-text class="process-summary">
+        {{ preview }}
       </p>
     </Transition>
     <div class="process-heading-row">
@@ -237,8 +235,9 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
   overflow-wrap: anywhere;
 }
 .process-summary {
-  margin: 0 var(--conversation-item-inset, 12px) var(--conversation-record-gap, 4px);
-  color: var(--mar-text-secondary);
+  margin: 0 var(--conversation-item-inset, 12px) 6px;
+  color: var(--mar-text-primary);
+  font-weight: 500;
   font-size: var(--mar-font-size-body);
   line-height: 1.5;
   overflow: hidden;
@@ -252,16 +251,17 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
   gap: 0.34rem;
   color: var(--mar-text-primary);
   font-size: var(--mar-font-size-body);
-  font-weight: 500;
-}
-.process-activity.is-active {
-  font-weight: 600;
+  font-weight: 400;
 }
 .process-activity-indicator {
   width: 10px;
   height: 10px;
   border-width: 1.5px;
   color: var(--mar-conversation-activity-fg);
+}
+/* An open body restores its subtitle immediately. Collapse the space without painting both copies. */
+.process-summary[aria-hidden='true']:has(~ .process-body:not(.is-collapsed)) {
+  visibility: hidden;
 }
 @media (prefers-reduced-motion: no-preference) {
   .process-summary-leave-active {

@@ -58,6 +58,7 @@ import {
   conversationWorkProcessBlocks,
   conversationFileChangeResultBlocks,
   nextConversationRenderItemCount,
+  visibleProcessPreview,
   type ConversationProcessBlock
 } from '../../util/conversation-work-process.js';
 import RunnerApprovalCard from './RunnerApprovalCard.vue';
@@ -864,7 +865,11 @@ function stepDuration(item: ConversationItem): string | undefined {
                 <ConversationRecordIcon kind="reasoning" class="conversation-record-icon" />
                 <strong>{{ conversationItemLabel('reasoning') }}</strong>
                 <span
-                  v-if="!reasoningDisclosure[displayItem.id] && displayItem.preview"
+                  v-if="
+                    !reasoningDisclosure[displayItem.id] &&
+                    displayItem.preview &&
+                    displayItem.preview.text !== visibleProcessPreview(block, synchronized)
+                  "
                   class="reasoning-subtitle"
                   >{{ displayItem.preview.text }}</span
                 >
