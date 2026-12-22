@@ -43,8 +43,6 @@ export class ConnectorSyncService {
   private request: AbortController | undefined;
   private inFlight: Promise<void> | undefined;
   private generation = 0;
-  // Only a successful read or atomic write establishes what a restart can still need.
-  private persisted: readonly ConnectorPackage[] | undefined;
   private snapshotDirty = false;
   private started = false;
   private online = false;
@@ -168,7 +166,6 @@ export class ConnectorSyncService {
     const restored = await store.readActive();
     if (this.store) return;
     this.store = store;
-    this.persisted = restored;
     this.snapshotDirty = restored === undefined;
     for (const pkg of restored ?? []) {
       if (pkg.runtimeApiVersion === CONNECTOR_RUNTIME_API_VERSION) this.active.set(pkg.id, pkg);
@@ -209,8 +206,11 @@ export class ConnectorSyncService {
           continue;
         }
         try {
-          let installed = await store.stageCached(descriptor);
-          if (!this.isCurrent(generation, signal)) return;
+          let installed = store.get(descriptor.contentHash);
+          if (installed && installed.package.id !== descriptor.id) {
+            nextFailures.set(descriptor.id, 'CONNECTOR_MANIFEST_MISMATCH');
+            continue;
+          }
           if (!installed) {
             const packageUrl =
               `${baseUrl(config.serverUrl)}/api/connectors/packages/` +
@@ -257,17 +257,16 @@ export class ConnectorSyncService {
       if (before !== JSON.stringify(this.capability())) this.options.onCapabilityChange?.();
       if (this.snapshotDirty) {
         try {
-          const snapshot = [...this.active.values()];
-          await store.writeActive(snapshot);
-          this.persisted = snapshot;
+          await store.writeActive(this.active.values());
           this.snapshotDirty = false;
         } catch {
+          // The index is only a startup cache. Never roll back live packages for it.
           nodeLog('connector.sync.failed', { code: 'CONNECTOR_SNAPSHOT_WRITE_FAILED' });
-          // Until the retry succeeds, restart still depends on the last committed index.
-          if (!this.persisted) return;
-          for (const pkg of this.persisted) {
-            if (this.active.has(pkg.id)) retained.add(pkg.contentHash);
-          }
+          await store
+            .invalidateActive()
+            .catch(() =>
+              nodeLog('connector.sync.failed', { code: 'CONNECTOR_SNAPSHOT_INVALIDATION_FAILED' })
+            );
         }
       }
       const failures = await store.removeExpired(retained);
@@ -276,8 +275,6 @@ export class ConnectorSyncService {
     } catch {
       if (signal.aborted || !this.isCurrent(generation, signal)) return;
       // A network failure is not a removal signal and must preserve the last known good snapshot.
-    } finally {
-      await store.finishStaging();
     }
   }
 

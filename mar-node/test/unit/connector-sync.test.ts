@@ -301,34 +301,30 @@ describe('ConnectorSyncService', () => {
     }
   });
 
-  it('keeps the last persisted content through failed index writes without retaining removed packages', async () => {
+  it('keeps serving memory after a failed index write and retries without downloading again', async () => {
     const root = await temporaryRoot();
-    const original = makePackage('1.0.0');
-    const removed = makePackage('1.0.0', 'other', 'other');
-    const replacement = makePackage('2.0.0', 'hotfix');
-    let catalog = [original.descriptor, removed.descriptor];
-    let current = original;
-    let now = 0;
-    const service = await createService(
-      root,
-      async (url) => {
-        if (String(url).endsWith('/packages')) return json({ packages: catalog });
-        return new Response(String(url).includes('/other/') ? removed.archive : current.archive);
-      },
-      () => now
-    );
-    const label = { ...original.descriptor, version: '2.0.0' };
-    const write = vi.spyOn(ConnectorStore.prototype, 'writeActive');
+    const first = makePackage('1.0.0');
+    const next = makePackage('1.0.0', 'replacement');
+    let current = first;
+    let downloads = 0;
+    const service = await createService(root, async (url) => {
+      if (String(url).endsWith('/packages')) return json({ packages: [current.descriptor] });
+      downloads++;
+      return new Response(current.archive);
+    });
+    await refresh(service);
+    const write = vi
+      .spyOn(ConnectorStore.prototype, 'writeActive')
+      .mockRejectedValueOnce(new Error('Disk full'));
     try {
+      current = next;
       await refresh(service);
-      catalog = [label, removed.descriptor];
+      const pin = await service.acquire('imagegen', '1.0.0');
+      expect(pin.package).toEqual(next.descriptor);
+      await pin.release();
       await refresh(service);
-      write.mockRejectedValue(new Error('Disk full'));
-      now += 600_000;
-      current = replacement;
-      catalog = [replacement.descriptor];
-      await refresh(service);
-      expect(service.capability().packages).toEqual([replacement.descriptor]);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(downloads).toBe(2);
     } finally {
       write.mockRestore();
       await service.stop();
@@ -336,14 +332,14 @@ describe('ConnectorSyncService', () => {
     const restarted = await createService(root, async () => new Response(null, { status: 503 }));
     try {
       await refresh(restarted);
-      expect(restarted.capability().packages).toEqual([label]);
+      expect(restarted.capability().packages).toEqual([next.descriptor]);
     } finally {
       await restarted.stop();
     }
   });
 
   it.each([false, true])(
-    'preserves the restart package when the index is unreadable and unwritable (cold start: %s)',
+    'rebuilds from the catalog after simultaneous index read and write failures (cold start: %s)',
     async (cold) => {
       const root = await temporaryRoot();
       const first = makePackage('1.0.0', 'first');
@@ -383,7 +379,7 @@ describe('ConnectorSyncService', () => {
       });
       try {
         await refresh(restarted);
-        expect(restarted.capability().packages).toEqual([first.descriptor]);
+        expect(restarted.capability().packages).toEqual([]);
         offline = false;
         await refresh(restarted);
         expect(restarted.capability().packages).toEqual([next.descriptor]);
@@ -396,60 +392,82 @@ describe('ConnectorSyncService', () => {
     }
   );
 
-  it.each(['withdrawn', 'reactivated', 'interrupted'])(
-    'reclaims withdrawn pins after failed index writes unless reactivation commits (%s)',
+  it.each(['upgrade', 'withdrawal', 'republish', 'reuse', 'interrupted', 'cache loss'])(
+    'discards a stale index and converges on the next catalog after %s',
     async (scenario) => {
       const root = await temporaryRoot();
-      const artifact = makePackage('1.0.0');
+      const first = makePackage('1.0.0', 'A');
+      const next = makePackage('1.0.0', 'B');
       const other = makePackage('1.0.0', 'other', 'other');
-      let catalog = [artifact.descriptor];
-      let stagedFile: string | undefined;
-      const service = await createService(root, async (url) => {
+      let catalog = [first.descriptor];
+      let offline = false;
+      let downloads = 0;
+      const fetcher: typeof fetch = async (url) => {
+        if (offline) return new Response(null, { status: 503 });
         if (String(url).endsWith('/packages')) return json({ packages: catalog });
         if (String(url).includes('/other/')) {
-          // The last task finishes while the next catalog is still being staged.
-          await last.release();
-          stagedFile = await readFile(file, 'utf8');
-          if (scenario === 'interrupted') service.disconnected();
+          service.disconnected();
           return new Response(null, { status: 503 });
         }
-        return new Response(artifact.archive);
-      });
+        downloads++;
+        return new Response(catalog[0] === next.descriptor ? next.archive : first.archive);
+      };
+      const service = await createService(root, fetcher);
       await refresh(service);
-      const first = await service.acquire('imagegen', '1.0.0');
-      const last = await service.acquire('imagegen', '1.0.0');
-      const file = path.join(last.directory, 'index.js');
+      const old = await service.acquire('imagegen', '1.0.0');
       const write = vi
         .spyOn(ConnectorStore.prototype, 'writeActive')
         .mockRejectedValue(new Error('Disk full'));
       try {
-        catalog = [];
-        await refresh(service);
-        await expect(service.acquire('imagegen', '1.0.0')).rejects.toThrow(
-          'CONNECTOR_VERSION_UNAVAILABLE'
-        );
-        await first.release();
-        expect(await readFile(file, 'utf8')).toContain('1.0.0');
-        if (scenario !== 'withdrawn') {
-          catalog = [artifact.descriptor, other.descriptor];
+        if (scenario !== 'upgrade') {
+          catalog = [];
           await refresh(service);
-          expect(stagedFile).toContain('1.0.0');
+          await expect(service.acquire('imagegen', '1.0.0')).rejects.toThrow(
+            'CONNECTOR_VERSION_UNAVAILABLE'
+          );
         }
-        await last.release();
-        if (scenario === 'reactivated') expect(await readFile(file, 'utf8')).toContain('1.0.0');
-        else await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
+        if (scenario === 'interrupted') {
+          catalog = [first.descriptor, other.descriptor];
+          await refresh(service);
+          expect(service.capability().packages).toEqual([]);
+          catalog = [first.descriptor];
+        } else if (scenario !== 'withdrawal') {
+          catalog = [
+            scenario === 'reuse' || scenario === 'cache loss' ? first.descriptor : next.descriptor
+          ];
+          await refresh(service);
+          expect(service.capability().packages).toEqual(catalog);
+        }
+        expect(await readFile(path.join(old.directory, 'index.js'), 'utf8')).toContain('"A"');
       } finally {
         write.mockRestore();
+        await old.release();
         await service.stop();
       }
-      const restarted = await createService(root, async () => new Response(null, { status: 503 }));
+      if (scenario === 'cache loss') await rm(old.directory, { recursive: true });
+      offline = true;
+      const restarted = await createService(root, fetcher);
       try {
         await refresh(restarted);
-        expect(restarted.capability().packages).toEqual(
-          scenario === 'reactivated' ? [artifact.descriptor] : []
-        );
+        expect(restarted.capability().packages).toEqual([]);
+        const before = downloads;
+        offline = false;
+        await refresh(restarted);
+        expect(restarted.capability().packages).toEqual(catalog);
+        expect(downloads - before).toBe(scenario === 'cache loss' ? 1 : 0);
+        if (catalog[0] !== first.descriptor)
+          await expect(readFile(path.join(old.directory, 'index.js'))).rejects.toMatchObject({
+            code: 'ENOENT'
+          });
       } finally {
         await restarted.stop();
+      }
+      offline = true;
+      const recovered = await createService(root, fetcher);
+      try {
+        expect(recovered.capability().packages).toEqual(catalog);
+      } finally {
+        await recovered.stop();
       }
     }
   );
@@ -484,16 +502,16 @@ describe('ConnectorSyncService', () => {
       expect(remove).toHaveBeenNthCalledWith(1, busy.package.contentHash);
       expect(await readFile(path.join(busy.directory, 'index.js'), 'utf8')).toContain('busy');
       expect(await readFile(path.join(pinned.directory, 'index.js'), 'utf8')).toContain('pinned');
+      await expect(readFile(path.join(idle.directory, 'index.js'))).rejects.toMatchObject({
+        code: 'ENOENT'
+      });
       await pinned.release();
-      for (const pin of [pinned, idle]) {
+      await refresh(service);
+      for (const pin of [pinned, busy]) {
         await expect(readFile(path.join(pin.directory, 'index.js'))).rejects.toMatchObject({
           code: 'ENOENT'
         });
       }
-      await refresh(service);
-      await expect(readFile(path.join(busy.directory, 'index.js'))).rejects.toMatchObject({
-        code: 'ENOENT'
-      });
     } finally {
       remove.mockRestore();
       write.mockRestore();
