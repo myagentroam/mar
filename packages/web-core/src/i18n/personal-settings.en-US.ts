@@ -181,7 +181,7 @@ export const personalSettingsEnUS = {
   },
   settings: {
     refresh: 'Refresh',
-    keysEmpty: 'No API keys yet.',
+    keysEmpty: 'No API keys yet',
     keysLoadFailed: 'Unable to load API keys.',
     keysSortName: 'Sort by Key name',
     keysAscending: 'Key name, ascending',

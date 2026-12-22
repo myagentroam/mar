@@ -176,15 +176,13 @@ for (const viewport of [
           const refresh = (await panel
             .getByRole('button', { name: 'Refresh', exact: true })
             .boundingBox())!;
-          const empty = panel.getByText('No API keys yet.', { exact: true });
+          const empty = panel.getByText('No API keys yet', { exact: true });
           await expect(empty).toBeVisible();
           expect(heading.x).toBeGreaterThan((await panel.boundingBox())!.x);
           expect(summary.x).toBeCloseTo(heading.x);
-          if (viewport.width > 767) {
-            expect(refresh.x).toBeGreaterThan(heading.x + heading.width);
-            expect(refresh.y + refresh.height / 2).toBeCloseTo(heading.y + heading.height / 2, 0);
-          }
-          expect(summary.y).toBeGreaterThan(create.y + create.height);
+          expect(summary.y).toBeGreaterThan(heading.y + heading.height);
+          expect(refresh.x).toBeCloseTo(summary.x);
+          expect(refresh.y).toBeGreaterThan(summary.y + summary.height);
           expect((await empty.boundingBox())!.y).toBeGreaterThan(create.y + create.height);
           expect(refresh.y).toBeCloseTo(create.y);
           expect(create.x - refresh.x - refresh.width).toBeCloseTo(8);

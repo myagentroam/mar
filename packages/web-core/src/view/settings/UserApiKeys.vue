@@ -65,7 +65,7 @@ async function load() {
   failed.value = false;
   try {
     const items = await service.list();
-    if (current === listSequence) keys.value = items;
+    if (current === listSequence) keys.value = items.filter((key) => key.revokedAt === null);
   } catch {
     if (current === listSequence) {
       keys.value = [];
@@ -76,6 +76,14 @@ async function load() {
       loading.value = false;
       initial.value = false;
     }
+  }
+}
+async function copySecret() {
+  try {
+    await navigator.clipboard.writeText(secret.value);
+    showMessage(t('marAgentModels.keyCopied'), 'success');
+  } catch {
+    showMessage(t('marAgentModels.keyCopyFailed'), 'error');
   }
 }
 function reset() {
@@ -190,13 +198,11 @@ onBeforeUnmount(() => {
       <SettingsListItem v-for="row in sortedKeys" :key="row.id">
         <template #heading>
           <span>{{ row.name }}</span>
-          <MarTag v-if="row.revokedAt !== null || expired(row)" type="info" effect="plain">
-            {{
-              t(row.revokedAt !== null ? 'marAgentModels.keyRevoked' : 'marAgentModels.keyExpired')
-            }}
+          <MarTag v-if="expired(row)" type="info" effect="plain">
+            {{ t('marAgentModels.keyExpired') }}
           </MarTag>
         </template>
-        <template v-if="row.revokedAt === null && !expired(row)" #actions>
+        <template v-if="!expired(row)" #actions>
           <MarButton
             link
             :icon="marIcon('swap')"
@@ -224,7 +230,7 @@ onBeforeUnmount(() => {
               }}
             </dd>
           </div>
-          <div v-if="row.revokedAt === null && !expired(row)">
+          <div v-if="!expired(row)">
             <dt>{{ t('marAgentModels.keyExpiry') }}</dt>
             <dd>
               {{
@@ -255,7 +261,15 @@ onBeforeUnmount(() => {
         readonly
         autocomplete="off"
         :aria-label="t('marAgentModels.keyValue')"
-      />
+      >
+        <template #append>
+          <MarButton
+            :icon="marIcon('copy')"
+            :aria-label="t('marAgentModels.keyCopy')"
+            @click="copySecret"
+          />
+        </template>
+      </MarInput>
     </template>
     <MarForm
       v-else-if="creating"

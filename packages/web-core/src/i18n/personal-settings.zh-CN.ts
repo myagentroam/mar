@@ -179,7 +179,7 @@ export const personalSettingsZhCN = {
   },
   settings: {
     refresh: '刷新',
-    keysEmpty: '暂无 API Key。',
+    keysEmpty: '暂无 API Key',
     keysLoadFailed: '无法加载 API Key。',
     keysSortName: '按 Key 名称排序',
     keysAscending: 'Key 名称升序',
