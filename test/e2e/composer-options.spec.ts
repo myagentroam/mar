@@ -296,7 +296,6 @@ for (const theme of ['daylight', 'dark']) {
         const style = getComputedStyle(root);
         return Object.fromEntries(
           [
-            'bg-panel',
             'fill-soft',
             'text-disabled',
             'text-secondary',
@@ -324,7 +323,8 @@ for (const theme of ['daylight', 'dark']) {
             .poll(() =>
               button
                 .evaluate(
-                  (element) => getComputedStyle(element).boxShadow.match(/rgba?\([^)]+\)/u)?.[0]
+                  (element) =>
+                    getComputedStyle(element).boxShadow.match(/(?:rgba?|color)\([^)]+\)/u)?.[0]
                 )
                 .then((value) => value && resolvedColorToHex(value))
             )
@@ -354,8 +354,20 @@ for (const theme of ['daylight', 'dark']) {
       await expectSendColors(builtinFill, '#ffffff');
       await expect.poll(usageFill).toBe('#ff00ff');
       await expect.poll(() => color(stop, 'color')).toBe(tokens['control-color-danger']);
-      await expectEdge(stop, tokens['control-color-danger']!);
-      await expect.poll(() => color(stop, 'backgroundColor')).toBe(tokens['bg-panel']);
+      const expectStopFill = async () => {
+        const expected = await stop.evaluate((button) => {
+          const probe = document.createElement('span');
+          probe.style.backgroundColor =
+            'color-mix(in srgb, var(--mar-color-danger-bg) 82%, var(--mar-control-color-danger))';
+          button.append(probe);
+          const value = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return value;
+        });
+        await expectEdge(stop, resolvedColorToHex(expected));
+        await expect.poll(() => color(stop, 'backgroundColor')).toBe(resolvedColorToHex(expected));
+      };
+      await expectStopFill();
       const legacy = theme === 'dark';
       const fill = legacy ? '#8ac7ff' : '#1565c0';
       const foreground = legacy ? '#000000' : '#ffffff';
@@ -381,6 +393,11 @@ for (const theme of ['daylight', 'dark']) {
         }
       );
       await expectSendColors(fill, foreground);
+      await page.locator('html').evaluate((root) => {
+        root.style.setProperty('--mar-color-danger-bg', '#411322');
+        root.style.setProperty('--mar-control-color-danger', '#ff99aa');
+      });
+      await expectStopFill();
       await expect.poll(usageFill).toBe('#8ac7ff');
       if (width >= 768) {
         await send.hover();

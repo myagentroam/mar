@@ -776,6 +776,15 @@ onBeforeUnmount(() => {
     bottom: 0;
     height: var(--working-overlap, min(28px, 12%));
   }
+  /* Fade messages before the transparent status row, keeping the scrollbar interactive. */
+  .under-header:has(+ .composer-host .composer-working)::after {
+    height: calc(var(--working-overlap) + 12px);
+    background: linear-gradient(
+      to top,
+      var(--mar-conversation-canvas) var(--working-overlap),
+      transparent
+    );
+  }
   /* Creating these boxes on the first upward scroll can interrupt a native wheel burst. */
   .under-header:not(.fade-bottom)::after,
   .under-header:not(.fade-bottom) .conversation-scroll::after {

@@ -1120,7 +1120,7 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   await conversationTitle.click();
   await expect(page.getByRole('combobox', { name: '模型与思考强度' })).toBeVisible();
   await expect(page.getByRole('combobox', { name: '权限' })).toBeVisible();
-  await expect(page.locator('.composer-shell')).toHaveCSS('border-radius', '12px');
+  await expect(page.locator('.composer-shell')).toHaveCSS('border-radius', '16px');
   await expect(page.locator('.composer-shell .composer-input')).toHaveCSS('min-height', '96px');
   await expect(page.getByRole('button', { name: '停止运行' })).toBeVisible();
   await expect(page.getByRole('button', { name: '停止运行' })).toHaveCSS('cursor', 'pointer');

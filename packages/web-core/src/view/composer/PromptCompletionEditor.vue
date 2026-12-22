@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '../session/session-markers.css';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { showMessage } from '../../service/message-feedback-service.js';
 
@@ -473,8 +474,11 @@ onBeforeUnmount(() => {
     <div v-if="enabled" class="completion-actions" :data-state="state.kind">
       <span class="completion-status" role="status">
         <MarBusyIndicator v-if="state.kind === 'pending'" />
+        <span v-else-if="state.kind === 'ready'" class="mar-session-activity" aria-hidden="true">
+          <i class="completion-indicator" />
+        </span>
         <span v-else class="completion-indicator" aria-hidden="true" />
-        {{
+        <span class="completion-label">{{
           translate(
             state.kind === 'pending'
               ? 'promptCompletion.pending'
@@ -484,7 +488,7 @@ onBeforeUnmount(() => {
                   ? 'promptCompletion.empty'
                   : 'promptCompletion.idle'
           )
-        }}
+        }}</span>
       </span>
       <span class="completion-hint">{{
         translate(
@@ -525,6 +529,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .completion-shell {
+  container-type: inline-size;
   position: relative;
   min-width: 0;
 }
@@ -546,24 +551,15 @@ onBeforeUnmount(() => {
 }
 .completion-actions {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.125rem 0.625rem;
-  margin-top: 0;
-  padding: 0.125rem 0.625rem;
-  border: 0;
-  border-top: 1px solid var(--mar-border-subtle);
-  border-radius: 0;
+  padding: 0.125rem 0.8rem;
   font-size: var(--mar-font-size-meta);
   line-height: 1.4;
-  background: transparent;
-  transition:
-    background-color 160ms ease,
-    border-color 160ms ease;
 }
-.completion-actions[data-state='pending'],
-.completion-actions[data-state='ready'] {
-  background: var(--mar-fill-soft);
+.completion-status > .mar-busy-indicator {
+  color: var(--mar-conversation-activity-fg);
 }
 .completion-buttons {
   display: inline-flex;
@@ -573,7 +569,7 @@ onBeforeUnmount(() => {
 .completion-actions :deep([data-completion-action]),
 .completion-actions :deep([data-completion-cancel]) {
   height: auto;
-  min-height: 0;
+  min-height: calc(1.4em + 0.25rem);
   margin: 0;
   padding: 0.125rem 0.25rem;
   border: 0;
@@ -589,7 +585,12 @@ onBeforeUnmount(() => {
   font-size: inherit;
   font-weight: 500;
 }
-.completion-indicator {
+.completion-label,
+.completion-hint,
+.completion-buttons :deep(.mar-ui-button__label) {
+  text-box: trim-both cap alphabetic;
+}
+.completion-status > .completion-indicator {
   flex: 0 0 auto;
   width: 0.3125rem;
   height: 0.3125rem;
@@ -597,10 +598,10 @@ onBeforeUnmount(() => {
   background: var(--mar-text-secondary);
 }
 .completion-actions[data-state='ready'] .completion-indicator {
-  background: var(--mar-text-primary);
   animation: prediction-ready 240ms ease-out;
 }
 .completion-hint {
+  display: none;
   color: var(--mar-text-secondary);
   font-size: inherit;
 }
@@ -614,12 +615,14 @@ onBeforeUnmount(() => {
     opacity: 1;
   }
 }
-@media (max-width: 767px) {
-  .completion-actions {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .completion-hint {
-    display: none;
+@media (min-width: 768px) {
+  @container (min-width: 25rem) {
+    .completion-actions {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+    }
+    .completion-hint {
+      display: block;
+    }
   }
 }
 @media (prefers-reduced-motion: reduce) {

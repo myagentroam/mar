@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {
+  composerSecretClient,
+  type SecretTarget
+} from '../../src/service/composer-secret-service.js';
 import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
 import { ref, shallowRef } from 'vue';
 import type { ConversationActivity } from '@myagentroam/protocol';
@@ -34,6 +38,10 @@ const snapshot = shallowRef({
   models: [{ id: 'model-a', name: 'Default model' }]
 });
 const workspace = {
+  secretClient: (target: SecretTarget) =>
+    composerSecretClient(async () => {
+      throw new Error('Unexpected secret request');
+    }, target),
   composerDraft: createConversationDraftService(),
   snapshot,
   selectedNodeId: ref('node-a'),

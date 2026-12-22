@@ -725,7 +725,14 @@ for (const width of [1280, 390]) {
         await expect(list.locator('ol')).toHaveCSS('border-top-width', '0px');
         await expect(list.locator('.queue-item').first()).toHaveCSS('border-top-width', '1px');
         await expect(list.locator('.queue-item').nth(1)).toHaveCSS('border-top-width', '0px');
-        await expect(queue).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(queue).toHaveCSS(
+          'background-color',
+          theme === 'dark' ? 'rgb(34, 34, 34)' : 'rgb(248, 251, 255)'
+        );
+        await expect(list.locator('.queue-item').nth(1)).toHaveCSS(
+          'background-color',
+          'rgba(0, 0, 0, 0)'
+        );
         await page.evaluate(() => document.fonts.ready);
         await composer.scrollIntoViewIfNeeded();
         const before = (await goal.boundingBox())!;

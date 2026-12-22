@@ -3518,7 +3518,11 @@ test('Hosted send displays only request feedback before Watch, including after H
     await expect(f.working.locator('.mar-busy-indicator')).toHaveCSS('color', 'rgb(77, 163, 255)');
     const stop = page.locator('.mar-composer-stop-action');
     await expect(stop).toHaveCSS('color', 'rgb(255, 98, 107)');
-    await expect(stop).toHaveCSS('border-top-color', 'rgb(255, 98, 107)');
+    const stopColors = await stop.evaluate((button) => {
+      const style = getComputedStyle(button);
+      return [style.backgroundColor, style.borderTopColor];
+    });
+    expect(stopColors.map(resolvedColorToHex)).toEqual(['#582c31', '#582c31']);
     await expect(f.elapsed).toBeVisible();
     await page.mouse.move(0, 0);
     await page.screenshot({ path: testInfo.outputPath('chat-running-dark.png') });

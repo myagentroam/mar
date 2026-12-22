@@ -3239,16 +3239,22 @@ for (const theme of ['daylight', 'dark']) {
       'color',
       'rgb(255, 0, 255)'
     );
+    await expect(status).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    expect(
+      (await shell.boundingBox())!.y -
+        (await status.boundingBox())!.y -
+        (await status.boundingBox())!.height
+    ).toBeGreaterThanOrEqual(6);
     const idleBorder = await shell.evaluate((element) => getComputedStyle(element).borderTopColor);
     await input.focus();
     await expect(shell).toHaveCSS('border-top-color', 'rgb(255, 0, 255)');
     await expect(shell).toHaveCSS('box-shadow', 'color(srgb 1 0 1 / 0.14) 0px 0px 0px 2px');
-    await expect(status).toHaveCSS('border-top-color', 'rgb(255, 0, 255)');
+    await expect(status).toHaveCSS('border-top-width', '0px');
     await expect(status).toHaveCSS('color', 'rgb(255, 0, 255)');
     await input.blur();
     await expect(shell).toHaveCSS('border-top-color', idleBorder);
     await expect(shell).toHaveCSS('box-shadow', 'none');
-    await expect(status).toHaveCSS('border-top-color', idleBorder);
+    await expect(status).toHaveCSS('border-top-width', '0px');
   });
 
   test(`A stopping process keeps the conversation activity color in ${theme}`, async ({ page }) => {
@@ -3271,7 +3277,7 @@ for (const theme of ['daylight', 'dark']) {
     await page.locator('html').evaluate((root) => {
       root.style.setProperty('--mar-conversation-activity-fg', '#ff00ff');
       root.style.setProperty('--mar-control-focus', '#888888');
-      root.style.setProperty('--mar-border-medium', '#444444');
+      root.style.setProperty('--mar-border-default', '#444444');
       root.style.setProperty('--mar-text-muted', '#999999');
     });
     const shell = page.locator('.composer-shell');
@@ -3286,7 +3292,7 @@ for (const theme of ['daylight', 'dark']) {
     await expect(toolbar).toHaveCSS('outline-color', 'rgb(136, 136, 136)');
     await expect(shell).toHaveCSS('border-top-color', 'rgb(68, 68, 68)');
     await expect(shell).toHaveCSS('box-shadow', 'none');
-    await expect(status).toHaveCSS('border-top-color', 'rgb(68, 68, 68)');
+    await expect(status).toHaveCSS('border-top-width', '0px');
 
     await shell.dispatchEvent('dragenter');
     await expect(shell).toHaveCSS('outline-style', 'dashed');
@@ -3294,13 +3300,13 @@ for (const theme of ['daylight', 'dark']) {
     await expect(shell).toHaveCSS('outline-color', dropColor);
     await expect(shell).toHaveCSS('border-top-color', 'rgb(153, 153, 153)');
     await expect(shell).toHaveCSS('box-shadow', 'none');
-    await expect(status).toHaveCSS('border-top-color', 'rgb(153, 153, 153)');
+    await expect(status).toHaveCSS('border-top-width', '0px');
     await expect(status).toHaveCSS('color', 'rgb(255, 0, 255)');
     await input.focus();
     await expect(shell).toHaveCSS('outline-color', dropColor);
     await expect(shell).toHaveCSS('border-top-color', 'rgb(255, 0, 255)');
     await expect(shell).toHaveCSS('box-shadow', 'none');
-    await expect(status).toHaveCSS('border-top-color', 'rgb(255, 0, 255)');
+    await expect(status).toHaveCSS('border-top-width', '0px');
     await shell.dispatchEvent('dragleave');
     await expect(input).toBeFocused();
     await expect(shell).toHaveCSS('border-top-color', 'rgb(255, 0, 255)');
@@ -3329,7 +3335,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(input).toBeFocused();
       await expect(shell).toHaveCSS('border-top-color', 'rgb(255, 0, 255)');
       await expect(shell).toHaveCSS('box-shadow', 'color(srgb 1 0 1 / 0.14) 0px 0px 0px 2px');
-      await expect(status).toHaveCSS('border-top-color', 'rgb(255, 0, 255)');
+      await expect(status).toHaveCSS('border-top-width', '0px');
       await expect(status).toHaveCSS('color', 'rgb(255, 0, 255)');
       await input.blur();
       await expect(shell).toHaveCSS('border-top-color', idleBorder);

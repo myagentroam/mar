@@ -630,11 +630,8 @@ onMounted(() => {
   max-height: var(--composer-work-max-height);
   overflow: hidden;
   border-bottom: 1px solid var(--mar-border-subtle);
+  background: var(--mar-fill-soft);
   padding: 2px 10px;
-}
-
-.composer-queue ~ :deep(.mar-ui-input--textarea) {
-  border-radius: 0;
 }
 
 .composer-queue.editing-goal {
@@ -848,6 +845,14 @@ onMounted(() => {
   gap: 8px;
   -webkit-user-select: none;
   user-select: none;
+}
+
+.queue-item + .queue-item::before {
+  content: '';
+  position: absolute;
+  inset: 0 6px auto;
+  border-top: 1px solid var(--mar-border-subtle);
+  pointer-events: none;
 }
 
 .queue-item[data-drop-edge]::after {

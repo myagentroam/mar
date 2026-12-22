@@ -130,7 +130,7 @@ export const iconShapes = {
     '<path d="M12 3.85v9.9m-4.4-4.4 4.4 4.4 4.4-4.4M4.65 15.75v2.5a1.9 1.9 0 0 0 1.9 1.9h10.9a1.9 1.9 0 0 0 1.9-1.9v-2.5"/>',
   attachment:
     '<path d="m8.45 12.2 5.8-5.8a3.5 3.5 0 0 1 4.95 4.95l-7.85 7.85a4.8 4.8 0 0 1-6.8-6.8l7.95-7.95m-4.05 7.75a1.5 1.5 0 0 0 2.12 2.12l5.68-5.68"/>',
-  send: '<path d="M18.75 6.25 2.75 11l6 3.5 4 6.5Z"/><path d="m8.75 14.5 10-8.25"/>',
+  send: '<path d="M12 19.5V5M5.5 11.5 12 5l6.5 6.5" stroke-width="2.5"/>',
   stop: '<rect x="5.6" y="5.6" width="12.8" height="12.8" rx="2.6" fill="currentColor" stroke="none"/>',
   queue:
     '<path d="M9.1 5.75h10.65M9.1 12h10.65M9.1 18.25h7.4"/><circle cx="4.65" cy="5.75" r="1.26" fill="currentColor" stroke="none"/><circle cx="4.65" cy="12" r="1.26" fill="currentColor" stroke="none"/><circle cx="4.65" cy="18.25" r="1.26" fill="currentColor" stroke="none"/>',

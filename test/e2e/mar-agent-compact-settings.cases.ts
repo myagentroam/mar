@@ -833,10 +833,10 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   expect(
     await page.locator('.memory-actions').evaluate((el) => getComputedStyle(el, '::before').content)
   ).toBe('none');
-  const plane = send.locator('[data-mar-icon="send"]');
-  await expect(plane).toBeVisible();
+  const arrow = send.locator('[data-mar-icon="send"]');
+  await expect(arrow).toBeVisible();
   expect(
-    await plane.evaluate(
+    await arrow.evaluate(
       (el) =>
         parseFloat(getComputedStyle(el).fontSize) /
         parseFloat(getComputedStyle(document.documentElement).fontSize)

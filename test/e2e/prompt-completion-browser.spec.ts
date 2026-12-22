@@ -172,7 +172,7 @@ for (const mode of ['workspace'] as const) {
         );
         await expect(status).toHaveText(language === 'en-US' ? 'Composer Prediction' : '输入预测');
         const indicator = page.locator(
-          '.completion-status > .completion-indicator, .completion-status > .mar-busy-indicator'
+          '.completion-status .completion-indicator, .completion-status > .mar-busy-indicator'
         );
         await expect(indicator).toHaveCSS('width', '5px');
         await expect(indicator).toHaveCSS('height', '5px');
@@ -191,18 +191,32 @@ for (const mode of ['workspace'] as const) {
         await expect(indicator).toHaveCSS('animation-name', 'none');
         await resolveRequest(page, 0, 'Check the recent changes.');
         await expect(status).toHaveText(language === 'en-US' ? 'Prediction ready' : '预测已就绪');
-        await expect(indicator).toHaveCSS('width', '5px');
+        await expect(indicator).toHaveCSS('width', '6px');
+        await expect(indicator).toHaveCSS('height', '6px');
+        await expect(indicator).toHaveCSS('background-color', 'rgb(53, 213, 110)');
         await expect(page.locator('[data-completion-action]')).toHaveText(
           language === 'en-US' ? 'Accept' : '采用'
         );
         await expect.poll(async () => (await bar.boundingBox())!.height).toBeLessThanOrEqual(28);
         await expect(bar).toHaveCSS('border-radius', '0px');
+        await expect(bar).toHaveCSS('border-top-width', '0px');
+        await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         const font = await status.evaluate((el) => getComputedStyle(el).fontSize);
         await expect(page.locator('[data-completion-action]')).toHaveCSS('font-size', font);
         expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
         await page.screenshot({ path: testInfo.outputPath('prediction-status.png') });
         await page.setViewportSize({ width: 1280, height: 720 });
         await expect.poll(async () => (await bar.boundingBox())!.height).toBeLessThanOrEqual(28);
+        const shell = page.locator('.composer-shell');
+        const hint = page.locator('.completion-hint');
+        await expect(hint).toBeVisible();
+        await shell.evaluate((el) => (el.style.width = '320px'));
+        await expect(hint).toBeHidden();
+        await expect(page.locator('[data-completion-action]')).toBeInViewport({ ratio: 1 });
+        await expect(page.locator('[data-completion-cancel]')).toBeInViewport({ ratio: 1 });
+        expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(28);
+        await shell.evaluate((el) => el.style.removeProperty('width'));
+        await expect(hint).toBeVisible();
         await editor.press('Escape');
         await expect(status).toHaveText(language === 'en-US' ? 'Composer Prediction' : '输入预测');
       });

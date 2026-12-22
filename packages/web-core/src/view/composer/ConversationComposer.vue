@@ -608,20 +608,16 @@ const emit = defineEmits<{
   position: relative;
   z-index: 2;
   --working-height: 1.3rem;
+  --working-gap: 0.4rem;
   display: flex;
   width: fit-content;
   min-height: var(--working-height);
   max-width: min(18rem, calc(100% - 2.7rem));
   align-items: center;
   gap: 0.34rem;
-  margin: 0 0 -1px 0.55rem;
+  margin: 0 0 var(--working-gap) calc(0.8rem + 1px);
   overflow: hidden;
-  border: 1px solid var(--composer-active-boundary, var(--mar-border-medium));
-  border-bottom-color: var(--composer-surface);
-  border-radius: var(--mar-radius-control) var(--mar-radius-control) 0 0;
-  background: var(--composer-surface);
   color: var(--mar-conversation-activity-fg);
-  padding: 0.08rem 0.5rem 0.08rem 0.42rem;
   pointer-events: none;
   white-space: nowrap;
   isolation: isolate;
@@ -642,10 +638,15 @@ const emit = defineEmits<{
   .working-enter-from,
   .working-leave-to {
     /* The editor stays anchored; release the badge's space as it fades. */
-    margin-block-start: calc(1px - var(--working-height));
+    margin-block-start: calc(-1 * (var(--working-height) + var(--working-gap)));
     opacity: 0;
   }
 }
+.composer-elapsed {
+  color: var(--mar-text-secondary);
+  font-weight: 400;
+}
+
 .composer-working.is-disconnected {
   color: var(--mar-text-secondary);
 }
@@ -673,8 +674,8 @@ const emit = defineEmits<{
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
   overflow: hidden;
-  border: 1px solid var(--composer-active-boundary, var(--mar-border-medium));
-  border-radius: var(--mar-radius-surface);
+  border: 1px solid var(--composer-active-boundary, var(--mar-border-default));
+  border-radius: calc(var(--mar-radius-surface) + 4px);
   background: var(--composer-surface);
   box-shadow: none;
 }
@@ -695,7 +696,6 @@ const emit = defineEmits<{
 
 .composer-shell.readonly {
   position: relative;
-  border-color: var(--composer-active-boundary, var(--mar-border-default));
   background: var(--mar-bg-page);
 }
 
@@ -706,7 +706,7 @@ const emit = defineEmits<{
 
 .composer-shell .composer-input {
   min-height: 96px !important;
-  border-radius: calc(var(--mar-radius-surface) - 1px) calc(var(--mar-radius-surface) - 1px) 0 0;
+  border-radius: 0;
   box-shadow: none;
   color: var(--mar-text-primary);
   font-size: var(--mar-font-size-input);

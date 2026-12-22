@@ -22,16 +22,6 @@
     0.25rem;
 }
 
-/* Keep the configuration divider inside the input surface, clear of the outer border. */
-.mar-composer-toolbar::before {
-  content: '';
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline: 0.75rem;
-  border-block-start: 1px solid color-mix(in srgb, var(--mar-text-primary) 8%, transparent);
-  pointer-events: none;
-}
-
 /* Match the Composer dropdown triggers without replacing the Select or Dropdown interaction. */
 .mar-composer-toolbar
   :is(
@@ -150,8 +140,12 @@
 }
 
 .mar-composer-stop-action {
-  --composer-action-edge: var(--mar-control-color-danger);
-  background-color: var(--mar-bg-panel);
+  --composer-action-edge: color-mix(
+    in srgb,
+    var(--mar-color-danger-bg),
+    var(--mar-control-color-danger) 18%
+  );
+  background-color: var(--composer-action-edge);
   color: var(--mar-control-color-danger);
 }
 
@@ -165,7 +159,11 @@
   }
 
   .mar-composer-stop-action:not(:disabled):hover {
-    background-color: var(--mar-color-danger-bg);
+    --composer-action-edge: color-mix(
+      in srgb,
+      var(--mar-color-danger-bg),
+      var(--mar-control-color-danger) 22%
+    );
   }
 }
 

@@ -769,16 +769,14 @@ for (const theme of ['dark', 'light']) {
         expect((await graphic.boundingBox())!.width).toBeCloseTo(expectedPrimary, 1);
         expect((await action.boundingBox())!.width).toBe(mobile ? 36 : 24);
       }
-      const plane = await send.locator('[data-mar-icon="send"]').evaluate((element) => {
+      const arrow = await send.locator('[data-mar-icon="send"]').evaluate((element) => {
         const svg = element as SVGSVGElement;
         const paths = svg.querySelectorAll('path');
-        const outline = paths[0]!;
-        const crease = paths[paths.length - 1]!;
-        const start = crease.getPointAtLength(0);
-        const end = crease.getPointAtLength(crease.getTotalLength());
-        const nose = outline.getPointAtLength(0);
+        const shaft = paths[0]!;
+        const start = shaft.getPointAtLength(0);
+        const tip = shaft.getPointAtLength(start.y - svg.getBBox().y);
         const bounds = svg.getBBox();
-        const stroke = parseFloat(getComputedStyle(svg).strokeWidth);
+        const stroke = parseFloat(getComputedStyle(shaft).strokeWidth);
         const radius =
           Math.max(
             ...Array.from(paths).flatMap((path) =>
@@ -790,22 +788,21 @@ for (const theme of ['dark', 'light']) {
           ) +
           stroke / 2;
         return {
-          dx: end.x - start.x,
-          dy: end.y - start.y,
-          join: Math.hypot(end.x - nose.x, end.y - nose.y),
+          dx: tip.x - start.x,
+          dy: tip.y - start.y,
+          center: bounds.x + bounds.width / 2,
           radius,
           min: Math.min(bounds.x, bounds.y) - stroke / 2,
           max: Math.max(bounds.x + bounds.width, bounds.y + bounds.height) + stroke / 2
         };
       });
-      // The crease reaches the upper-right nose; it is not a floating bar in a play triangle.
-      expect(plane.dx).toBeGreaterThan(5);
-      expect(plane.dy).toBeLessThan(-5);
-      expect(plane.join).toBeLessThan(0.01);
-      // Keep the painted plane inside a circular keyline, not only the square viewBox.
-      expect(plane.radius).toBeLessThanOrEqual(11.25);
-      expect(plane.min).toBeGreaterThan(0);
-      expect(plane.max).toBeLessThan(24);
+      expect(arrow.dx).toBeCloseTo(0, 1);
+      expect(arrow.dy).toBeLessThan(-5);
+      expect(arrow.center).toBeCloseTo(12, 1);
+      // Keep the glyph inside the circular keyline as well as the square viewBox.
+      expect(arrow.radius).toBeLessThanOrEqual(11.25);
+      expect(arrow.min).toBeGreaterThan(0);
+      expect(arrow.max).toBeLessThan(24);
       if (mobile) {
         await expect(attachment).toHaveCSS('width', '16px');
         await expect(attachment).toHaveCSS('height', '16px');
@@ -903,7 +900,7 @@ for (const theme of ['dark', 'light']) {
       await expect.poll(extraSendSurface).toBe('none');
       await page.keyboard.press('Enter');
       await expect(page.getByTestId('sends')).toHaveText('1');
-      // The rotating pending star is intentionally smaller than the resting paper plane.
+      // The rotating pending star is intentionally smaller than the resting arrow.
       const pendingSize = await pending.evaluate((graphic) => {
         const style = getComputedStyle(graphic);
         return { width: parseFloat(style.width), height: parseFloat(style.height) };
