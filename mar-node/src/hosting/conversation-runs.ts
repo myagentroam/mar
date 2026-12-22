@@ -9,7 +9,12 @@ import { SessionInputQueue } from '../session/runtime/input-queue.js';
 import { nodeLog } from '../operational.js';
 import { automationPrompt } from '../service/automation-prompt.js';
 import { acquireSandboxMarpa } from '../service/sandbox-marpa.js';
-import { sandboxCommands, commandVersions } from '../bundled-commands.js';
+import {
+  conversationBrowserCapability,
+  prepareConversationBrowser,
+  type ConversationBrowserAccess
+} from './conversation-browser-access.js';
+import { commandVersions } from '../bundled-commands.js';
 import { acquireSandboxGit } from '../service/sandbox-git.js';
 import { parseSecretEnvironment, executionEnvironment } from '../mcp/secret-environment.js';
 import { prepareConversationAttachments } from './conversation-attachments.js';
@@ -105,6 +110,7 @@ export type ConversationScheduling = Pick<
   'beginConversation' | 'observeConversation' | 'removeConversationQueueItem'
 > & { wake(): void; supportsAutomation(): boolean; supportsNotification(): boolean };
 interface ConversationRunsOptions {
+  readonly browser?: ConversationBrowserAccess | undefined;
   readonly temporaryEnvironment?:
     import('../mcp/secret-environment.js').TemporaryEnvironmentReader | undefined;
   readonly notify?:
@@ -331,6 +337,7 @@ export class ConversationRuns {
       readonly userId: number;
       readonly models: readonly MarAgentRuntimeModelConfiguration[];
       readonly compact?: unknown;
+      readonly browserUseEnabled?: boolean;
       readonly searchBackendAvailable?: boolean;
       readonly memory?: import('@myagentroam/protocol').PreparedMemory;
       readonly processResources?: HostedProcessResources;
@@ -447,7 +454,9 @@ export class ConversationRuns {
             environment,
             commandRoot
           );
+    const browserLifetime = new AbortController();
     const releaseResources = async () => {
+      browserLifetime.abort();
       await Promise.all([git?.close(), marpa?.close()]);
     };
     try {
@@ -479,7 +488,17 @@ export class ConversationRuns {
       }
       // Preparation can yield to deletion; check once after all resources are ready.
       this.assertRuntimeAdmission(conversation.id);
-      const bundled = sandboxCommands(version.sourceWorkspacePath);
+      const { bundled, browserUse } = await prepareConversationBrowser({
+        owner: this.options.browser,
+        network: version.draft.networkMode,
+        enabled: payload.browserUseEnabled === true,
+        interactive: !payload.automation,
+        userId: payload.userId,
+        conversation,
+        root: paths.temporaryRootDirectory,
+        sourceWorkspacePath: version.sourceWorkspacePath,
+        signal: browserLifetime.signal
+      });
       const runInput: ConversationRuntimeRunInput = {
         ...(marpa ? { marpa: true } : {}),
         ...(notify && scheduling?.supportsNotification()
@@ -514,6 +533,7 @@ export class ConversationRuns {
               }
             }
           : {}),
+        ...(browserUse && { browserUse }),
         guaranteedCommands: commandVersions(bundled.commands),
         ...(payload.usageGrant === undefined || this.options.modelUsage === undefined
           ? {}
@@ -709,12 +729,28 @@ export class ConversationRuns {
       throw error;
     }
     conversation = accepted.conversation;
-    if (upgrade !== undefined)
+    if (upgrade !== undefined) {
+      const browser = conversationBrowserCapability(
+        this.options.browser,
+        version.draft.networkMode
+      );
+      // closeMatching fences new access synchronously. Never delay or abandon
+      // ownership of an already committed Run while draining the old browser.
+      if (version.draft.networkMode === 'NONE') {
+        const conversationId = conversation.id;
+        void this.options.browser?.close(conversationId).catch((error: unknown) =>
+          nodeLog('conversation.browser.close.failed', {
+            conversationId,
+            errorCode: safeErrorCode(error, 'BROWSER_CLOSE_FAILED')
+          })
+        );
+      }
       this.options.conversationWatch.publishEvent(conversation.id, {
         conversationId: conversation.id,
         kind: 'upgrade',
         upgrade: {
           status: 'SUCCEEDED',
+          ...(browser && { browser }),
           previousVersionId: upgrade.previousVersionId,
           targetVersionId: upgrade.targetVersionId,
           activeVersionId: conversation.activeVersionId,
@@ -722,6 +758,7 @@ export class ConversationRuns {
           error: null
         }
       });
+    }
     this.projectActiveRun(payload.userId, conversation.id, handle, input.prompt);
     this.adopt({
       personalAgentRevision: payload.personalAgentRevision,

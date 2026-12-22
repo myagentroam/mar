@@ -48,7 +48,7 @@ export const browserZhCN = {
   use: 'Browser Use（允许 Agent 使用浏览器）',
   useActive: 'Agent 正在使用此浏览器',
   useHelp:
-    '允许 MAR Agent 使用隔离浏览器；任务需要时，也可使用 Playwright 操作本工作区的共享浏览器，并使用你已有的网站登录状态。你可以随时关闭 Agent 访问。',
+    '允许 MAR Agent 使用隔离浏览器；任务需要时，也可使用 Playwright 操作当前工作区或对话的共享浏览器，并使用你已有的网站登录状态。你可以随时关闭 Agent 访问。',
   useLoadFailed: '无法加载 Browser Use 设置。',
   useSaveFailed: '无法保存账号的 Browser Use 设置。',
   useRetry: '重试',

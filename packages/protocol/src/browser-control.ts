@@ -49,3 +49,14 @@ export const browserControlResponseSchema = z.strictObject({
     .optional()
 });
 export type BrowserControlResponse = z.infer<typeof browserControlResponseSchema>;
+
+// Browser leases use one opaque scope slot on the wire. This reserved namespace
+// cannot be a Workspace ID. It is only a routing key, never a grant.
+export function conversationBrowserKey(conversationId: string, templateId: string) {
+  return '@conversation/' + conversationId + '/' + templateId;
+}
+
+export function conversationBrowserTarget(key: string) {
+  const match = /^@conversation[/]([A-Za-z0-9._:-]{1,160})[/]([A-Za-z0-9._:-]{1,160})$/u.exec(key);
+  return match ? { conversationId: match[1]!, templateId: match[2]! } : undefined;
+}

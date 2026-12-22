@@ -8,7 +8,10 @@ import { createEnvelope } from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { openBrowserCliScope } from '../../src/browser/browser-cli-scope.js';
 import { BrowserUseControl } from '../../src/browser/browser-use-control.js';
-import { createBrowserUseExtensions } from '../../src/runner/mar-agent/browser-use-extensions.js';
+import {
+  conversationBrowserExtensions,
+  createBrowserUseExtensions
+} from '../../src/runner/mar-agent/browser-use-extensions.js';
 
 const scope = { workspaceId: 'workspace', userId: 7 };
 
@@ -44,6 +47,27 @@ describe('Browser Use account authorization', () => {
     await expect(disconnected).resolves.toBe(false);
     await expect(control.allowed(scope, signal)).resolves.toBe(false);
   });
+});
+
+it('guides Chat through the sandbox SDK without Workspace CLI instructions', async () => {
+  const extensions = conversationBrowserExtensions(vi.fn());
+  expect(extensions.environment).toBeUndefined();
+  expect(extensions.tools).toMatchObject([{ name: 'mar_browser', allowedCallers: ['direct'] }]);
+  const [skill] = extensions.skills!;
+  expect(skill).toMatchObject({
+    name: 'mar-browser-use',
+    requiredTools: ['run_command', 'mar_browser']
+  });
+  const instructions = await skill!.load();
+  expect(instructions).toContain('directly');
+  expect(instructions).toContain('endpointFile');
+  expect(instructions).toContain('chromium.connect');
+  expect(instructions).toContain('separate filesystems');
+  expect(instructions).toContain('pageIndex');
+  expect(instructions).toContain('this execution');
+  expect(JSON.stringify([extensions.tools, skill!.description, instructions])).not.toMatch(
+    /playwright-cli|MAR_PLAYWRIGHT|--mar-resource|this Workspace/i
+  );
 });
 
 it('publishes a model-compatible shared tool for access and tab selection, not page commands', async () => {

@@ -1,5 +1,5 @@
 import { registerNetworkProxyRoutes } from '@myagentroam/server-core/network-proxy-routes';
-import { isConversationAutomationScope } from '@myagentroam/protocol';
+import { conversationBrowserTarget, isConversationAutomationScope } from '@myagentroam/protocol';
 import { conversationDirectoryMessageSchema } from '@myagentroam/protocol';
 import { randomBytes } from 'node:crypto';
 import {
@@ -421,14 +421,19 @@ export async function composeServerApplication(
           };
         },
         executionPreparer: (nodeId, request) => executionPreparation.prepare(nodeId, request),
-        browserUseAllowed: async (nodeId, { userId, workspaceId }) =>
-          (await authorizeNodeRequest(
-            userId,
-            nodeId,
-            'browser.resource',
-            { workspaceId },
-            workspaceId
-          )) && (await database.browserUseEnabled(userId)),
+        browserUseAllowed: async (nodeId, { userId, workspaceId }) => {
+          const chat = conversationBrowserTarget(workspaceId);
+          const allowed = chat
+            ? await authorizeConversation(userId, nodeId, chat.templateId)
+            : await authorizeNodeRequest(
+                userId,
+                nodeId,
+                'browser.resource',
+                { workspaceId },
+                workspaceId
+              );
+          return allowed && database.browserUseEnabled(userId);
+        },
         marctlExecutionCredential: (nodeId, request) =>
           userCredentials.deriveExecution({
             ...request,
@@ -474,6 +479,15 @@ export async function composeServerApplication(
       {
         usageGrants: modelUsage.grants,
         gitForwarding: new GitExecutionForwarding(personalGit),
+        browserUseEnabled: (userId) => database.browserUseEnabled(userId),
+        authorizeConversationBrowser: async (actor, nodeId, target) => {
+          await authorizeConversationRelayTarget(
+            { templates: conversationTemplates, nodeControl },
+            actor,
+            { nodeId, conversationId: target.conversationId },
+            target.templateId
+          );
+        },
         browserSettings: (userId) => database.browserSettings(userId)
       },
       (event, fields) => app.log.info({ event, ...fields }),

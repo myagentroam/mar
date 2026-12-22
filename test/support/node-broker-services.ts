@@ -10,6 +10,10 @@ export function testNodeBrokerServices() {
   return {
     usageGrants: new ModelUsageGrants(Buffer.from('isolated-test-usage-key')),
     gitForwarding: { prepare: async (_node: string, _operation: string, data: unknown) => data },
+    browserUseEnabled: async () => false,
+    authorizeConversationBrowser: async () => {
+      throw new Error('Unexpected conversation browser access');
+    },
     browserSettings: async (_userId: number) => ({
       revision: 0,
       cacheCleanupDays: browserCacheCleanupDefaultDays

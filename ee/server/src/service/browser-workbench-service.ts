@@ -1,5 +1,6 @@
 import { parseBrowserStreamGrant } from '@myagentroam/protocol/browser-stream';
 import {
+  conversationBrowserTarget,
   type BrowserControlRequest,
   type BrowserCapability,
   type BrowserSettingsSnapshot,
@@ -113,6 +114,11 @@ export class BrowserWorkbenchService {
       direct: DirectTransferCoordinator;
       request: NodeRequestBroker['requestBrowser'];
       authorize: NodeRequestAuthorization;
+      authorizeConversationBrowser?: (
+        actor: UserNodeAuthorization,
+        nodeId: string,
+        target: { conversationId: string; templateId: string }
+      ) => Promise<void>;
       capability: (nodeId: string) => BrowserCapability | undefined;
       settings: (
         nodeId: string,
@@ -249,6 +255,8 @@ export class BrowserWorkbenchService {
       identity,
       download.attachmentId
     );
+    if (download.command.action === 'workspace' && conversationBrowserTarget(workspaceId))
+      throw new BrowserScopeRevoked();
     if (download.command.action === 'workspace')
       return this.options.request(nodeId, 'download', generation, download, user, workspaceId);
     return this.options.request(nodeId, 'download', generation, download, user);
@@ -403,13 +411,19 @@ export class BrowserWorkbenchService {
     const isConnected = () =>
       this.options.workbench.ownsActiveConnection(browserUser(identity), identity.connectionId);
     if (!isConnected()) return undefined;
-    const allowed = await this.options.authorize(
-      identity.userId,
-      nodeId,
-      'browser.resource',
-      { workspaceId },
-      workspaceId
-    );
+    const chat = conversationBrowserTarget(workspaceId);
+    const allowed = chat
+      ? await this.options.authorizeConversationBrowser?.(browserUser(identity), nodeId, chat).then(
+          () => true,
+          () => false
+        )
+      : await this.options.authorize(
+          identity.userId,
+          nodeId,
+          'browser.resource',
+          { workspaceId },
+          workspaceId
+        );
     if (!isConnected()) return undefined;
     if (!allowed) throw new BrowserScopeRevoked();
     const capability = this.options.capability(nodeId);

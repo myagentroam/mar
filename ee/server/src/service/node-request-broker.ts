@@ -143,6 +143,7 @@ export class NodeRequestBroker {
     private readonly services: {
       readonly usageGrants: Pick<ModelUsageGrants, 'issue'>;
       readonly gitForwarding: Pick<GitExecutionForwarding, 'prepare'>;
+      readonly browserUseEnabled?: (userId: number) => Promise<boolean>;
       readonly browserUseAllowed?:
         | ((nodeId: string, scope: { userId: number; workspaceId: string }) => Promise<boolean>)
         | undefined;
@@ -463,6 +464,13 @@ export class NodeRequestBroker {
     ]);
     let operationData = gitPrepared;
     let preparedExecution = user.preparedExecution;
+    if (operation === 'conversation.runtime.message' && this.services.browserUseEnabled) {
+      const enabled = await this.services.browserUseEnabled(user.userId);
+      preparedExecution = {
+        ...preparedExecution,
+        dispatchHints: { ...preparedExecution?.dispatchHints, browserUseEnabled: enabled }
+      };
+    }
     if (isWorkspaceSessionExecution(operation) && record(gitPrepared)) {
       const { gitConfiguration, ...body } = gitPrepared;
       operationData = body;

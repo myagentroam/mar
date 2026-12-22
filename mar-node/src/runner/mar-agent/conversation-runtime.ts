@@ -77,6 +77,7 @@ import {
   type MarAgentRuntimeModel
 } from './runtime-model-factory.js';
 import { createWebToolsExtensions } from './web-tools-extensions.js';
+import { conversationBrowserExtensions } from './browser-use-extensions.js';
 import { combineExecutionExtensions } from './execution-extensions.js';
 import {
   compactRuntimeConfigurations,
@@ -756,6 +757,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       }
       const webAccess = 'webAccess' in input && input.webAccess;
       const combinedExtensions = combineExecutionExtensions(
+        ...(runInput?.browserUse ? [conversationBrowserExtensions(runInput.browserUse)] : []),
         ...(runInput?.marpa
           ? [
               {

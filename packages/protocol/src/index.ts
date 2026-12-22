@@ -3495,6 +3495,7 @@ function makeConversationSnapshot<
     .object({
       nodeAppVersion: z.string().trim().min(1).max(128).optional(),
       conversation: summary,
+      browser: browserCapabilitySchema.optional(),
       queue: conversationQueueSchema.optional(),
       template: conversationTemplateSummarySchema,
       run: z

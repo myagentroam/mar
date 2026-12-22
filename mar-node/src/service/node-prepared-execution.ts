@@ -72,6 +72,7 @@ export function projectPreparedExecution(
     __marAgentCompact: _hostedCompact,
     __marAgentRuntimeScopeId: _hostedScope,
     __searchBackendAvailable: _hostedSearch,
+    __browserUseEnabled: _browserUse,
     ...input
   } = operationInput;
   const model = prepared?.model;
@@ -133,6 +134,10 @@ export function projectPreparedExecution(
       ...(model?.runtimeScopeId === undefined
         ? {}
         : { __marAgentRuntimeScopeId: model.runtimeScopeId }),
+      ...(operation === 'conversation.runtime.message' &&
+      prepared?.dispatchHints?.browserUseEnabled === true
+        ? { __browserUseEnabled: true }
+        : {}),
       ...(search === undefined ? {} : { __searchBackendAvailable: search }),
       ...(operation !== 'conversation.runtime.message' || prepared?.connectors === undefined
         ? {}

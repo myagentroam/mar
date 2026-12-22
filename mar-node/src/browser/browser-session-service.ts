@@ -15,6 +15,7 @@ type Session<T> = {
 type Entry<T> = {
   id: string;
   opening: Promise<string>;
+  scope: BrowserSessionKey;
   session?: Session<T>;
   closing?: Promise<void>;
   lastActivity?: number | undefined;
@@ -58,7 +59,7 @@ export class BrowserSessionService<T> {
 
     const id = randomUUID();
     const opening = Promise.resolve().then(() => this.start(resource, key, id, preserveLogin));
-    this.entries.set(key, { id, opening });
+    this.entries.set(key, { id, opening, scope: resource });
     return opening;
   }
 
@@ -123,6 +124,15 @@ export class BrowserSessionService<T> {
     const key = this.key(resource);
     const entry = this.entries.get(key);
     if (entry?.id === id) await this.stopEntry(key, entry);
+  }
+
+  // Include pending launches so deletion cannot race a late profile writer.
+  async closeMatching(matches: (scope: BrowserSessionKey) => boolean) {
+    await Promise.all(
+      [...this.entries]
+        .filter(([, entry]) => matches(entry.scope))
+        .map(([key, entry]) => this.stopEntry(key, entry))
+    );
   }
 
   async shutdown(): Promise<void> {

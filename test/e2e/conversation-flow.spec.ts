@@ -34,6 +34,7 @@ import {
   type Page
 } from '@playwright/test';
 import {
+  conversationBrowserKey,
   type ConversationFileProjection,
   type ConversationFiles,
   type ConversationSnapshot
@@ -534,6 +535,30 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       expect(saved.status()).toBe(200);
     }
     adminWatch = await openWorkbenchWatch(browser, webUrl, admin.cookie);
+    const browserRequest = async (page: Page, request: Record<string, unknown>) => {
+      const requestId = randomUUID();
+      await page.evaluate(
+        (message) => {
+          const client = globalThis as typeof globalThis & {
+            __marConversationWatchSocket: WebSocket;
+          };
+          client.__marConversationWatchSocket.send(JSON.stringify(message));
+        },
+        { type: 'browser.request', requestId, request }
+      );
+      return waitForWatchFrame(
+        page,
+        (frame) => frame.type === 'browser.response' && frame.requestId === requestId
+      );
+    };
+    const openBrowser = (id: string, binding = templateId, page = adminWatch!.page) =>
+      browserRequest(page, {
+        action: 'resource',
+        nodeId,
+        workspaceId: conversationBrowserKey(id, binding),
+        command: { action: 'open', preserveLogin: true }
+      });
+    expect((await openBrowser(adminConversation.id)).error).toBeTruthy();
     await startConversationWatch(
       admin,
       nodeId,
@@ -659,6 +684,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       modelRequests.find((request) => JSON.stringify(request).includes('Use template version one.'))
     );
     expect(JSON.parse(firstRequest).reasoning.effort).toBe('low');
+    expect(firstRequest).not.toMatch(/mar_browser|mar-browser-use|playwright-cli|MAR_PLAYWRIGHT/);
     expect(firstRequest).toContain('PRIVATE_CHAT_HINT');
     expect(firstRequest).toContain('PRIVATE_INBOX_ONE');
     expect(firstRequest).not.toMatch(/WORK_ONLY_HINT|RUNNER_ONLY_HINT/);
@@ -1015,9 +1041,17 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         JSON.stringify(snapshot).includes('Second hosted reply')
     );
     expect(upgradedSnapshot.conversation.status).toBe('ACTIVE');
+    expect(upgradedSnapshot.browser?.apiVersion).toBe(1);
+    expect((await openBrowser(memberConversation.id)).error).toBeTruthy();
+    expect(await openBrowser(adminConversation.id)).toMatchObject({
+      result: { browserId: expect.any(String) }
+    });
     const upgradedRequests = JSON.stringify(modelRequests.slice(requestsAfterImageCopy));
     expect(upgradedRequests).toMatch(/mar.node.conversation.preferences.{0,180}\(none\)/);
     expect(upgradedRequests).toContain('cr-speech-tools-tts');
+    expect(upgradedRequests).toContain('mar_browser');
+    expect(upgradedRequests).toContain('mar-browser-use');
+    expect(upgradedRequests).not.toMatch(/playwright-cli|MAR_PLAYWRIGHT|--mar-resource/);
     expect(upgradedRequests).not.toMatch(/hosted-(asr|tts)-fixture/u);
     const resumedWorkCommand = upgradedSnapshot.turns
       .flatMap((turn) => turn.items)
@@ -1142,6 +1176,14 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     const memberRules = 'Use concrete examples.\n'.repeat(1500) + 'MEMBER_FINAL_RULE';
     await writeFile(memberPrefs, memberRules);
+    const setMemberBrowserUse = async (enabled: boolean) => {
+      const response = await member!.context.put('/api/auth/preferences/browser-use', {
+        headers: { 'x-csrf-token': member!.csrfToken },
+        data: { enabled }
+      });
+      expect(response.status()).toBe(204);
+    };
+    await setMemberBrowserUse(false);
     const requestsBeforeMemberRun = modelRequests.length;
     await sendMessage(
       member,
@@ -1160,6 +1202,36 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         JSON.stringify(snapshot).includes('Recovered member reply')
     );
     expect(recoveredMember.conversation.status).toBe('ACTIVE');
+    const memberRequest = JSON.stringify(modelRequests.slice(requestsBeforeMemberRun));
+    expect(memberRequest).toContain('playwright-cli');
+    expect(memberRequest).not.toMatch(/mar_browser|mar-browser-use/);
+    // A member with only template access must be able to use the entire lease lifecycle.
+    const memberClient = await openWorkbenchWatch(browser, webUrl, member.cookie);
+    try {
+      const opened = await openBrowser(memberConversation.id, templateId, memberClient.page);
+      expect(opened.error).toBeUndefined();
+      const browserId = record(opened.result)?.browserId;
+      expect(typeof browserId).toBe('string');
+      const attached = await browserRequest(memberClient.page, {
+        action: 'attach',
+        nodeId,
+        workspaceId: conversationBrowserKey(memberConversation.id, templateId),
+        browserId
+      });
+      expect(attached.error).toBeUndefined();
+      const attachmentId = record(attached.result)?.attachmentId;
+      expect(typeof attachmentId).toBe('string');
+      const renew = { action: 'renew', attachmentId };
+      expect((await browserRequest(adminWatch.page, renew)).error).toBeTruthy();
+      expect((await browserRequest(memberClient.page, renew)).error).toBeUndefined();
+      expect(
+        (await browserRequest(memberClient.page, { action: 'release', attachmentId })).error
+      ).toBeUndefined();
+      expect((await browserRequest(memberClient.page, renew)).error).toBeTruthy();
+    } finally {
+      await closeWorkbenchWatch(memberClient);
+      await setMemberBrowserUse(true);
+    }
     expect(JSON.stringify(modelRequests.slice(requestsBeforeMemberRun))).toContain(
       'MEMBER_FINAL_RULE'
     );
@@ -1555,6 +1627,9 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       admin.context,
       `/api/nodes/${nodeId}/conversations/${adminConversation.id}`
     );
+    expect(afterSwitch.browser).toBeUndefined();
+    expect((await openBrowser(adminConversation.id)).error).toBeTruthy();
+    expect((await openBrowser(adminConversation.id, switchTarget.template.id)).error).toBeTruthy();
     expect(afterSwitch.turns).toEqual(beforeSwitch.turns);
     expect(afterSwitch.files).toEqual(beforeSwitch.files);
     const requestsBeforeSwitchedRun = modelRequests.length;
@@ -1717,7 +1792,11 @@ function startNodeConnector(
     ],
     {
       cwd: process.cwd(),
-      env: isolatedRunnerEnvironment(join(dirname(configPath), 'runner-home'), process.env),
+      env: isolatedRunnerEnvironment(join(dirname(configPath), 'runner-home'), {
+        ...process.env,
+        PLAYWRIGHT_BROWSERS_PATH:
+          process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(process.env.HOME!, '.cache', 'ms-playwright')
+      }),
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     }
   );

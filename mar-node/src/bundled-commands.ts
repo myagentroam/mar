@@ -35,10 +35,14 @@ export function bundledCommands(): Command[] {
 }
 
 /** Resolve the command metadata, mounts and environment once for the same Run. */
-export function sandboxCommands(sourceWorkspacePath?: string) {
-  const browser = sandboxPlaywright(sourceWorkspacePath);
+export function sandboxCommands(
+  sourceWorkspacePath?: string,
+  mode: 'none' | 'shared' | 'cli' = 'cli'
+) {
+  const browser =
+    mode === 'none' ? undefined : sandboxPlaywright(sourceWorkspacePath, undefined, mode === 'cli');
   const commands = bundledCommands();
-  if (browser) {
+  if (browser && mode === 'cli') {
     const { name, source, version } = browser;
     commands.push({ name, source, version });
   }

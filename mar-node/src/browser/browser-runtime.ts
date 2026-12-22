@@ -1,3 +1,4 @@
+import { conversationBrowserTarget } from '@myagentroam/protocol';
 import type { BrowserContext, CDPSession } from 'playwright';
 import {
   BROWSER_TAB_LIMIT,
@@ -21,6 +22,7 @@ import { BrowserSessionService, type BrowserSessionKey } from './browser-session
 import { BrowserTabs } from './browser-tabs.js';
 
 type RunningBrowser = {
+  endpoint?: string;
   context: BrowserContext;
   data?: BrowserProfileData;
   directory?: string;
@@ -57,6 +59,10 @@ export class BrowserRuntime {
       profileUnused: (path: string) => Promise<boolean>;
       workspacePath?: (workspaceId: string) => string | undefined;
       workspaceFilesChanged?: (workspaceId: string) => void;
+      launchConversation?: (
+        userId: number,
+        target: { conversationId: string; templateId: string }
+      ) => Promise<RunningBrowser>;
       launch: (profilePath?: string) => Promise<RunningBrowser>;
       failed: (error: unknown) => void;
     }
@@ -70,10 +76,14 @@ export class BrowserRuntime {
       limit: options.maxBrowsers,
       onCloseFailed: () => options.failed(new Error('BROWSER_CLOSE_FAILED')),
       launch: async (scope, id, preserveLogin) => {
-        const profile = preserveLogin ? await this.profiles.acquire(scope) : undefined;
+        const chat = conversationBrowserTarget(scope.workspaceId);
+        const profile = !chat && preserveLogin ? await this.profiles.acquire(scope) : undefined;
         let browser: RunningBrowser;
         try {
-          browser = await options.launch(profile?.path);
+          if (chat) {
+            if (!options.launchConversation) throw new Error('BROWSER_NOT_AUTHORIZED');
+            browser = await options.launchConversation(scope.userId, chat);
+          } else browser = await options.launch(profile?.path);
         } catch (error) {
           // The boundary may reject launch only after disposing partial resources.
           await profile?.release();
@@ -92,6 +102,7 @@ export class BrowserRuntime {
           limit: BROWSER_TAB_LIMIT,
           failed: options.failed,
           directory: browser.directory,
+          remoteDownloads: browser.endpoint ? browser.directory : undefined,
           downloads: browser.downloads,
           onDownloadBytesReceived: () => this.sessions.touch(scope, id),
           favicon: browser.data?.favicon.bind(browser.data),
@@ -105,7 +116,8 @@ export class BrowserRuntime {
             tabs.markAgentActivity();
             return true;
           },
-          options.failed
+          options.failed,
+          browser.endpoint
         );
         browser.context.once('close', () => {
           void this.close(scope, id).catch(options.failed);
@@ -114,13 +126,14 @@ export class BrowserRuntime {
           resource: {
             tabs,
             access,
-            persistent: preserveLogin,
+            persistent: !!chat || preserveLogin,
             ...(cache && { cache }),
             ...(browser.data ? { data: browser.data } : {})
           },
           agentConnected: () => access.hasClients(),
           hasActiveDownloads: () => tabs.activeDownloadCount > 0,
           close: async () => {
+            tabs.beginClose();
             await access.close();
             // Revocation fences every attachment synchronously. In-flight Playwright
             // calls may only settle when Chromium exits, so drain them after close.
@@ -207,7 +220,14 @@ export class BrowserRuntime {
     execution: BrowserAgentExecution,
     signal: AbortSignal
   ) {
+    // One current permission check per action, before any instance is created.
+    // BrowserAgentAccess owns subsequent revocation of the connected client.
     signal.throwIfAborted();
+    execution.signal.throwIfAborted();
+    const allowed = await execution.allowed(signal);
+    signal.throwIfAborted();
+    execution.signal.throwIfAborted();
+    if (!allowed) throw new Error('BROWSER_USE_DISABLED');
     const id = command.action === 'describe' ? await this.open(scope, true) : this.lookup(scope);
     if (!id) throw new Error('BROWSER_SESSION_ENDED');
     return this.sessions.use(scope, id, async ({ tabs, access }) => {
@@ -231,6 +251,7 @@ export class BrowserRuntime {
       return this.sessions.use(scope, id, async ({ data, persistent }) =>
         data ? { id, kind: 'live', persistent } : undefined
       );
+    if (conversationBrowserTarget(scope.workspaceId)) return;
     const stored = await this.profiles.inspect(scope);
     if (stored) return { id: stored, kind: 'stored', persistent: true };
   }
@@ -248,6 +269,7 @@ export class BrowserRuntime {
         return run(data);
       });
     }
+    if (conversationBrowserTarget(scope.workspaceId)) throw new Error('BROWSER_PROFILE_CHANGED');
     const key = JSON.stringify([scope.workspaceId, scope.userId]);
     const result = (this.maintenance.get(key) ?? Promise.resolve()).then(async () => {
       if (this.stopped) throw new Error('BROWSER_STOPPED');
@@ -278,6 +300,13 @@ export class BrowserRuntime {
       if (this.maintenance.get(key) === drain) this.maintenance.delete(key);
     });
     return result;
+  }
+
+  closeConversation(id?: string) {
+    return this.sessions.closeMatching(({ workspaceId }) => {
+      const target = conversationBrowserTarget(workspaceId);
+      return !!target && (id === undefined || target.conversationId === id);
+    });
   }
 
   async close(scope: BrowserSessionKey, id: string): Promise<void> {

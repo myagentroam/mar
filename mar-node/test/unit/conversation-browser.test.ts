@@ -1,0 +1,228 @@
+import { conversationBrowserKey } from '@myagentroam/protocol';
+import { BrowserNodeService } from '../../src/browser/browser-node-service.js';
+import { prepareConversationBrowser } from '../../src/hosting/conversation-browser-access.js';
+import { conversationSandboxProfile } from '../../src/hosting/conversation-sandbox-profile.js';
+import { BubblewrapSandboxExecutor } from '@myagentroam/agent/sandbox/linux';
+import { expect, it, vi } from 'vitest';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { chromium } from 'playwright';
+import { launchConversationBrowser } from '../../src/browser/conversation-browser.js';
+
+it.runIf(
+  process.platform === 'linux' &&
+    existsSync('/usr/bin/bwrap') &&
+    existsSync(chromium.executablePath())
+)(
+  'retires the Chat browser after process exit even if Playwright disconnect fails',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-chat-exit-'));
+    const failed = vi.fn();
+    try {
+      const location = {
+        dataDirectory: join(root, 'data'),
+        temporaryRootDirectory: root,
+        maxMemoryBytes: 1073741824
+      };
+      const instance = await launchConversationBrowser(location, failed);
+      const error = new Error('transport already gone');
+      vi.spyOn(instance.context.browser()!, 'close').mockRejectedValueOnce(error);
+      await instance.close();
+      expect(failed).toHaveBeenCalledWith(error);
+      expect(existsSync(instance.directory)).toBe(false);
+      const reopened = await launchConversationBrowser(location, failed);
+      await reopened.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30000
+);
+
+it.runIf(
+  process.platform === 'linux' &&
+    existsSync('/usr/bin/bwrap') &&
+    existsSync(chromium.executablePath())
+)(
+  'keeps browser state within one conversation across process restarts',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-browser-chat-'));
+    const failed = vi.fn();
+    const open = (id: string) =>
+      launchConversationBrowser(
+        {
+          dataDirectory: join(root, id),
+          temporaryRootDirectory: root,
+          maxMemoryBytes: 1073741824
+        },
+        failed
+      );
+    try {
+      for (const id of ['first', 'second', 'first']) {
+        const instance = await open(id);
+        try {
+          const context = instance.context;
+          const cookies = await context.cookies();
+          if (id === 'first' && !cookies.length && !existsSync(join(root, 'second')))
+            await context.addCookies([
+              {
+                name: 'test',
+                value: 'one',
+                url: 'https://example.test/',
+                expires: Date.now() / 1000 + 3600
+              }
+            ]);
+          expect((await context.cookies()).length).toBe(id === 'first' ? 1 : 0);
+          const page = context.pages()[0]!;
+          await page.setContent('<title>Shared</title>');
+          const client = await chromium.connect(instance.endpoint);
+          try {
+            expect(await client.contexts()[0]!.pages()[0]!.title()).toBe('Shared');
+          } finally {
+            await client.close();
+          }
+        } finally {
+          await instance.close();
+        }
+      }
+      expect(failed).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  60000
+);
+
+it.runIf(
+  process.platform === 'linux' &&
+    existsSync('/usr/bin/bwrap') &&
+    existsSync(chromium.executablePath())
+)(
+  'lets only the authorized Chat execution use the displayed browser without a CLI',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-browser-access-'));
+    const lifetime = new AbortController();
+    const service = new BrowserNodeService({
+      root: join(root, 'browser'),
+      generation: 'generation',
+      requireWorkspace: () => {
+        throw new Error('Unexpected Workspace access');
+      },
+      workspacePath: () => undefined,
+      failed: vi.fn(),
+      conversationLocation: async () => ({
+        dataDirectory: join(root, 'data'),
+        temporaryRootDirectory: root,
+        maxMemoryBytes: 1073741824
+      })
+    });
+    const allowed = vi.fn(async () => true);
+    const owner = {
+      capability: () => ({ apiVersion: 1 as const, nodeGeneration: 'generation', ice: false }),
+      close: async () => {},
+      allowed,
+      execute: service.agentAction.bind(service)
+    };
+    const input = {
+      owner,
+      network: 'UNRESTRICTED' as const,
+      enabled: true,
+      interactive: true,
+      userId: 15,
+      conversation: { id: 'one', templateId: 'template' },
+      root: join(root, 'host'),
+      sourceWorkspacePath: '/mar-browser',
+      signal: lifetime.signal
+    };
+    try {
+      const offline = await prepareConversationBrowser({ ...input, network: 'NONE' });
+      expect(offline.browserUse).toBeUndefined();
+      expect(offline.bundled.mounts).toEqual([]);
+      const separate = await prepareConversationBrowser({ ...input, enabled: false });
+      expect(separate.browserUse).toBeUndefined();
+      expect(separate.bundled.commands.some((cmd) => cmd.name === 'playwright-cli')).toBe(true);
+      const { bundled, browserUse } = await prepareConversationBrowser(input);
+      expect(browserUse).toBeDefined();
+      const request = (command: object) =>
+        service.execute('resource', {
+          generation: 'generation',
+          __requestUserId: 15,
+          payload: { workspaceId: conversationBrowserKey('one', 'template'), command }
+        });
+      const displayed = await request({ action: 'open', preserveLogin: true });
+      const describe = async () =>
+        JSON.parse(String((await browserUse!({ action: 'describe' }, lifetime.signal)).content));
+      const resource = await describe();
+      expect(displayed).toEqual({ browserId: resource.browserId });
+      const workspaceDirectory = join(root, 'workspace');
+      const scratchDirectory = join(root, 'scratch');
+      const filesDirectory = join(root, 'files');
+      const temporaryDirectory = join(root, 'tmp');
+      const sandboxHomeDirectory = join(root, 'home');
+      for (const directory of [
+        join(workspaceDirectory, 'files'),
+        join(workspaceDirectory, 'scratch'),
+        scratchDirectory,
+        filesDirectory,
+        temporaryDirectory,
+        sandboxHomeDirectory
+      ])
+        await mkdir(directory, { recursive: true });
+      const profile = conversationSandboxProfile({
+        workspaceDirectory,
+        scratchDirectory,
+        filesDirectory,
+        temporaryDirectory,
+        sandboxHomeDirectory,
+        sourceWorkspacePath: input.sourceWorkspacePath,
+        bundled,
+        networkMode: 'UNRESTRICTED'
+      });
+      const child = await new BubblewrapSandboxExecutor({ profile }).spawn({
+        cwd: workspaceDirectory,
+        command: `
+    set -e
+    test ! -e /runtime/.commands/playwright-cli
+    test ! -e /node_modules/playwright/playwright-cli
+    node --input-type=commonjs <<'JS'
+    (async()=>{
+      const endpoint = require('node:fs').readFileSync(${JSON.stringify(resource.endpointFile)},'utf8');
+      const client = await require('playwright').chromium.connect(endpoint);
+      await client.contexts()[0].pages()[0].setContent('<title>Agent operated</title>');
+      await client.close();
+    })().catch(()=>process.exit(1));
+JS`,
+        environment: bundled.environment,
+        environmentKeys: Object.keys(bundled.environment),
+        shell: '/bin/bash',
+        shellLogin: false,
+        detached: true
+      });
+      child.stdout.resume();
+      child.stderr.resume();
+      child.stdin.end();
+      expect(await new Promise((resolve) => child.once('close', resolve))).toBe(0);
+      await vi.waitFor(async () =>
+        expect(JSON.stringify(await describe())).toContain('Agent operated')
+      );
+      allowed.mockResolvedValue(false);
+      await expect(describe()).rejects.toThrow('BROWSER_USE_DISABLED');
+      lifetime.abort();
+      await vi.waitFor(() =>
+        expect(
+          existsSync(join(input.root, 'browser-access', `shared-${resource.resourceId}`))
+        ).toBe(false)
+      );
+      expect(await request({ action: 'lookup' })).toEqual(displayed);
+      await service.closeConversation('one');
+      expect(await request({ action: 'lookup' })).toEqual({});
+    } finally {
+      lifetime.abort();
+      await service.shutdown();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  45000
+);

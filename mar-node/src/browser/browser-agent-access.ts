@@ -14,11 +14,14 @@ export const browserAgentActionSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('select'), tabId: z.string().uuid() })
 ]);
 export type BrowserAgentAction = z.infer<typeof browserAgentActionSchema>;
+export type BrowserToolAction = (
+  command: BrowserAgentAction,
+  signal: AbortSignal
+) => Promise<import('@myagentroam/agent').ToolExecutionResult>;
 export type BrowserAgentExecution = {
-  cliScope: string;
   signal: AbortSignal;
   allowed: (signal: AbortSignal) => Promise<boolean>;
-};
+} & ({ cliScope: string } | { sandboxDirectory: string });
 
 let registry: string | undefined;
 
@@ -37,6 +40,9 @@ function privateRegistry(): string {
   registry = path;
   return path;
 }
+
+// The Playwright mount already excludes source workspace aliases under /node_modules.
+export const sandboxBrowserAccessPath = '/node_modules/.mar-browser-access';
 
 type Resource = { resourceId: string; endpointFile: string };
 type Access = {
@@ -57,7 +63,8 @@ export class BrowserAgentAccess {
   constructor(
     private readonly browser: () => Browser | null,
     private readonly activity: () => boolean,
-    private readonly failed: (error: unknown) => void
+    private readonly failed: (error: unknown) => void,
+    private readonly sandboxEndpoint?: string
   ) {}
 
   hasClients(): boolean {
@@ -78,12 +85,15 @@ export class BrowserAgentAccess {
     const abort = () => stop.abort();
     execution.signal.addEventListener('abort', abort, { once: true });
     const resourceId = randomUUID();
-    const dir = join(browserCliRoot(execution.cliScope), `shared-${resourceId}`);
+    const sandbox = 'sandboxDirectory' in execution;
+    const dir = join(
+      sandbox ? execution.sandboxDirectory : browserCliRoot(execution.cliScope),
+      `shared-${resourceId}`
+    );
     const endpointFile = join(dir, 'endpoint');
     const secretPath = `/${randomUUID()}`;
     let server: WebSocketServer | undefined;
     const ready = (async () => {
-      if (!(await execution.allowed(stop.signal))) throw new Error('BROWSER_USE_DISABLED');
       stop.signal.throwIfAborted();
       const upstream = await (this.binding ??= this.bind().catch((error: unknown) => {
         this.binding = undefined;
@@ -132,20 +142,27 @@ export class BrowserAgentAccess {
       const address = proxy.address();
       if (!address || typeof address !== 'object') throw new Error('BROWSER_USE_ACCESS_FAILED');
       const endpoint = `ws://127.0.0.1:${address.port}${secretPath}`;
-      const servers = join(dir, 'servers');
       await mkdir(dir, { mode: 0o700 });
-      await mkdir(servers);
-      await writeFile(
-        join(servers, resourceId),
-        JSON.stringify({
-          ...upstream.descriptor,
-          title: resourceId,
-          endpoint
-        })
-      );
+      if (!sandbox) {
+        const servers = join(dir, 'servers');
+        await mkdir(servers);
+        await writeFile(
+          join(servers, resourceId),
+          JSON.stringify({
+            ...upstream.descriptor,
+            title: resourceId,
+            endpoint
+          })
+        );
+      }
       await writeFile(endpointFile, endpoint, { mode: 0o600 });
       stop.signal.throwIfAborted();
-      return { resourceId, endpointFile };
+      return {
+        resourceId,
+        endpointFile: sandbox
+          ? `${sandboxBrowserAccessPath}/shared-${resourceId}/endpoint`
+          : endpointFile
+      };
     })();
     const closed = (async () => {
       await once(stop.signal, 'abort');
@@ -183,6 +200,7 @@ export class BrowserAgentAccess {
   }
 
   private async bind(): Promise<Binding> {
+    if (this.sandboxEndpoint) return { endpoint: this.sandboxEndpoint, descriptor: {} };
     const browser = this.browser();
     if (!browser) throw new Error('BROWSER_USE_ACCESS_FAILED');
     const directory = privateRegistry();

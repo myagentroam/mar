@@ -9,6 +9,33 @@ import { recordBrowserRun, retireBrowserRun, sweepBrowserRuns } from './browser-
 
 const HTTP_CACHE_BYTES = 128 * 1024 * 1024;
 
+export function browserLaunchOptions(extension: string, downloadsPath: string) {
+  return {
+    channel: 'chromium',
+    headless: true,
+    chromiumSandbox: false,
+    viewport: BROWSER_VIEWPORT,
+    deviceScaleFactor: BROWSER_DEVICE_SCALE_FACTOR,
+    acceptDownloads: true,
+    downloadsPath,
+    // Keep native scrollbars in the interactive screencast.
+    ignoreDefaultArgs: ['--disable-extensions', '--hide-scrollbars'],
+    args: [
+      // Screencast uses the native scale; deviceScaleFactor alone only changes emulation.
+      `--force-device-scale-factor=${BROWSER_DEVICE_SCALE_FACTOR}`,
+      `--disk-cache-size=${HTTP_CACHE_BYTES}`,
+      `--disable-extensions-except=${extension}`,
+      `--load-extension=${extension}`
+    ]
+  };
+}
+
+export async function initializeBrowserContext(context: import('playwright').BrowserContext) {
+  await installBrowserContextMenu(context);
+  await installBrowserTouchSelection(context);
+  return attachBrowserProfileData(context);
+}
+
 /** Owns one managed Chromium process and its run directory. The session registry
  * supplies the optional durable profile path and owns all scope/capacity rules. */
 export function createBrowserLauncher(
@@ -36,29 +63,13 @@ export function createBrowserLauncher(
     const downloadsPath = join(run, 'downloads');
     let context: Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined;
     try {
-      context = await chromium.launchPersistentContext(profilePath ?? join(run, 'profile'), {
-        channel: 'chromium',
-        headless: true,
-        chromiumSandbox: false,
-        viewport: BROWSER_VIEWPORT,
-        deviceScaleFactor: BROWSER_DEVICE_SCALE_FACTOR,
-        acceptDownloads: true,
-        downloadsPath,
-        // Keep native scrollbars in the interactive screencast.
-        ignoreDefaultArgs: ['--disable-extensions', '--hide-scrollbars'],
-        args: [
-          // Screencast uses the native scale; deviceScaleFactor alone only changes emulation.
-          `--force-device-scale-factor=${BROWSER_DEVICE_SCALE_FACTOR}`,
-          `--disk-cache-size=${HTTP_CACHE_BYTES}`,
-          `--disable-extensions-except=${extension}`,
-          `--load-extension=${extension}`
-        ]
-      });
+      context = await chromium.launchPersistentContext(
+        profilePath ?? join(run, 'profile'),
+        browserLaunchOptions(extension, downloadsPath)
+      );
       const owned = context;
       await recordBrowserRun(run, profileRoot, profilePath).catch(failed);
-      await installBrowserContextMenu(owned);
-      await installBrowserTouchSelection(owned);
-      const data = await attachBrowserProfileData(owned);
+      const data = await initializeBrowserContext(owned);
       const downloads = await (async () => {
         const session = await owned.browser()?.newBrowserCDPSession();
         if (!session) return;

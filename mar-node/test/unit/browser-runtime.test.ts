@@ -8,6 +8,42 @@ import { BrowserRuntime } from '../../src/browser/browser-runtime.js';
 
 const scope = { workspaceId: 'workspace', userId: 1 };
 
+it('does not open a Chat browser when the command was cancelled during authorization', async () => {
+  const profileRoot = await mkdtemp(join(tmpdir(), 'mar-browser-cancel-'));
+  const launchConversation = vi.fn(async () => {
+    throw new Error('Unexpected launch');
+  });
+  const runtime = new BrowserRuntime({
+    maxBrowsers: 1,
+    profileRoot,
+    profileUnused: async () => true,
+    launch: launchConversation,
+    launchConversation,
+    failed: vi.fn()
+  });
+  const command = new AbortController();
+  const permission = Promise.withResolvers<boolean>();
+  try {
+    const operation = runtime.agentAction(
+      { userId: 1, workspaceId: '@conversation/chat/template' },
+      { action: 'describe' },
+      {
+        signal: new AbortController().signal,
+        sandboxDirectory: profileRoot,
+        allowed: () => permission.promise
+      },
+      command.signal
+    );
+    command.abort();
+    permission.resolve(true);
+    await expect(operation).rejects.toBe(command.signal.reason);
+    expect(launchConversation).not.toHaveBeenCalled();
+  } finally {
+    await runtime.shutdown();
+    await rm(profileRoot, { recursive: true, force: true });
+  }
+});
+
 it('revokes access before closing Chromium without waiting for commands that need its exit', async () => {
   const profileRoot = await mkdtemp(join(tmpdir(), 'mar-browser-drain-'));
   const context = Object.assign(new EventEmitter(), { pages: () => [] });

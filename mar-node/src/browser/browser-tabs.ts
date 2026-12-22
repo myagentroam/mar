@@ -51,6 +51,11 @@ function restorableAddress(value: string): string | undefined {
  */
 export class BrowserTabs {
   private readonly tabs = new Map<string, Tab>();
+  // Remote contexts can publish page closure before their own close event.
+  private closing = false;
+  beginClose() {
+    this.closing = true;
+  }
   private readonly closedAddresses: string[] = [];
   private activeId: string | undefined;
   private viewVersion = 1;
@@ -105,6 +110,7 @@ export class BrowserTabs {
       limit: number;
       failed: (error: unknown) => void;
       directory?: string | undefined;
+      remoteDownloads?: string | undefined;
       downloads?: { session: CDPSession; directory: string } | undefined;
       onDownloadBytesReceived?: () => void;
       workspacePath?: () => string | undefined;
@@ -464,7 +470,7 @@ export class BrowserTabs {
     };
     this.tabs.set(id, tab);
     this.files.listen(page);
-    if (!this.options.downloads) this.downloads.listen(page);
+    if (!this.options.downloads) this.downloads.listen(page, this.options.remoteDownloads);
     this.activeId = id;
     page.on('request', (request) => {
       if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
@@ -496,12 +502,12 @@ export class BrowserTabs {
           tab.restoreOnClose && this.tabs.has(tab.restoreOnClose)
             ? tab.restoreOnClose
             : [...this.tabs.keys()].at(-1);
-      if (this.tabs.size === 0 && !this.context.isClosed() && !this.replacing) {
+      if (this.tabs.size === 0 && !this.closing && !this.context.isClosed() && !this.replacing) {
         this.replacing = this.context
           .newPage()
           .then(() => undefined)
           .catch((error: unknown) => {
-            if (!this.context.isClosed()) this.options.failed(error);
+            if (!this.closing && !this.context.isClosed()) this.options.failed(error);
           })
           .finally(() => {
             this.replacing = undefined;

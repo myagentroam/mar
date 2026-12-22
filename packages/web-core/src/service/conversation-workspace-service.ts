@@ -530,9 +530,15 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         return;
       if (payload.upgrade.error !== null && !validSnapshotError(payload.upgrade.error)) return;
       const conversation = mergeConversationSummary(parsed.data, current.conversation);
+      // Apply the new network policy in sequence without replacing the Watch
+      // that also delivers the following Run events.
+      const browser = conversationSnapshotSchema
+        .innerType()
+        .shape.browser.safeParse(payload.upgrade.browser);
       replaceSnapshot({
         ...current,
         conversation,
+        browser: payload.upgrade.status === 'SUCCEEDED' ? browser.data : current.browser,
         error: payload.upgrade.error as ConversationSnapshot['error']
       });
       upsertConversation(conversation);

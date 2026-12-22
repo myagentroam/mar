@@ -1,3 +1,4 @@
+import { ConversationTemplates } from '../../src/hosting/conversation-templates.js';
 import * as bundledCommands from '../../src/bundled-commands.js';
 import { serializeComposerTag } from '@myagentroam/protocol';
 import { execFile } from 'node:child_process';
@@ -3485,6 +3486,67 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
+  it('rejects a browser policy read across an accepted network downgrade', async () => {
+    const fixture = await watchFixture(undefined, undefined, undefined, 'UNRESTRICTED');
+    const conversationId = await createConversation(fixture);
+    const previous = fixture.store.requireConversation(7, conversationId).activeVersionId;
+    await seedUpgradeVersion(fixture.database, fixture.store, { networkMode: 'NONE' });
+    const operations = fixture.service.operations();
+    const target = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
+    await expect(operations['conversation.runtime.get']!(target)).resolves.toMatchObject({
+      browser: { apiVersion: 1 }
+    });
+    const original = ConversationTemplates.prototype.loadTemplateVersion;
+    const load = vi
+      .spyOn(ConversationTemplates.prototype, 'loadTemplateVersion')
+      .mockImplementation(async function (this: ConversationTemplates, id, templateId) {
+        const version = await original.call(this, id, templateId);
+        if (id === previous) {
+          load.mockRestore();
+          await operations['conversation.runtime.message']!({
+            ...target,
+            clientMessageId: 'upgrade-during-read',
+            prompt: 'Continue offline.',
+            attachmentIds: []
+          });
+        }
+        return version;
+      });
+    try {
+      await expect(operations['conversation.runtime.get']!(target)).rejects.toThrow(
+        'CONVERSATION_TEMPLATE_CONFLICT'
+      );
+      expect(fixture.store.requireConversation(7, conversationId).activeVersionId).toBe(
+        'version-2'
+      );
+      const current = await operations['conversation.runtime.get']!(target);
+      expect(current).not.toHaveProperty('browser');
+    } finally {
+      load.mockRestore();
+      fixture.completeRun({ status: 'SUCCEEDED', completedAt: 4000 });
+      await fixture.service.dispose();
+    }
+  });
+
+  it('settles an accepted Run even if the offline upgrade cannot finish browser cleanup', async () => {
+    const fixture = await watchFixture(undefined, undefined, undefined, 'UNRESTRICTED');
+    const conversationId = await createConversation(fixture);
+    await seedUpgradeVersion(fixture.database, fixture.store, { networkMode: 'NONE' });
+    fixture.browserClose.mockRejectedValueOnce(new Error('BROWSER_CLOSE_FAILED'));
+    await fixture.service.operations()['conversation.runtime.message']!({
+      conversationId,
+      clientMessageId: 'browser-close-failure',
+      prompt: 'Continue offline.',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModels: [model]
+    });
+    expect(fixture.browserClose).toHaveBeenCalledWith(conversationId);
+    expect(fixture.store.requireConversation(7, conversationId).activeVersionId).toBe('version-2');
+    fixture.completeRun({ status: 'SUCCEEDED', completedAt: 4000 });
+    await vi.waitFor(() => expect(fixture.service.active).toBe(false));
+  });
+
   it('publishes self-contained configuration and template upgrade events', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
@@ -3783,7 +3845,8 @@ const draft: ConversationTemplateDraft = {
 async function watchFixture(
   now?: () => number,
   projectQuota?: import('../../src/hosting/conversation-quota.js').ConversationQuota,
-  temporaryEnvironment?: import('../../src/mcp/secret-environment.js').TemporaryEnvironmentReader
+  temporaryEnvironment?: import('../../src/mcp/secret-environment.js').TemporaryEnvironmentReader,
+  networkMode: ConversationTemplateDraft['networkMode'] = draft.networkMode
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'mar-node-hosted-watch-'));
   directories.push(directory);
@@ -3797,7 +3860,7 @@ async function watchFixture(
     database
   });
   await store.initialize();
-  await seedVersion(database, store);
+  await seedVersion(database, store, networkMode);
   let completeRun!: (completion: {
     status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
     completedAt: number;
@@ -3875,7 +3938,14 @@ async function watchFixture(
     ) => ({ spawn: vi.fn() }) as never
   );
   const automationTool = vi.fn();
+  const browserClose = vi.fn(async (_id?: string): Promise<void> => {});
   const service = new ConversationNodeService({
+    browser: {
+      capability: () => ({ apiVersion: 1, nodeGeneration: 'generation-hosted', ice: false }),
+      close: browserClose,
+      allowed: async () => false,
+      execute: vi.fn()
+    },
     ...(temporaryEnvironment ? { temporaryEnvironment } : {}),
     scheduling,
     personalAgentTool: async (request) => request,
@@ -3896,6 +3966,7 @@ async function watchFixture(
     readImage: vi.fn(async () => undefined)
   });
   return {
+    browserClose,
     automationTool,
     processExecutorFactory,
     database,
@@ -4059,7 +4130,11 @@ async function seedUpgradeVersion(
     );
 }
 
-async function seedVersion(database: NodeDatabase, store: ConversationStore) {
+async function seedVersion(
+  database: NodeDatabase,
+  store: ConversationStore,
+  networkMode: ConversationTemplateDraft['networkMode']
+) {
   const storageKey = 'template_version_1';
   const directory = store.templateVersionDirectory(storageKey);
   await Promise.all(
@@ -4100,7 +4175,7 @@ async function seedVersion(database: NodeDatabase, store: ConversationStore) {
     hostPolicyVersion: 1,
     publishedByUserId: 1,
     publishedAt: 1_001,
-    draft,
+    draft: { ...draft, networkMode },
     directories,
     entries,
     contentHash

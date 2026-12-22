@@ -49,6 +49,33 @@ test('tracks active downloads and deletes a completed temporary file only after 
   }
 });
 
+test('pulls a remote artifact to a private path independent of the suggested name', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mar-browser-remote-'));
+  const downloads = new BrowserDownloads(vi.fn(), vi.fn());
+  try {
+    const native = {
+      suggestedFilename: () => '../a\u0000b\u007f.txt',
+      failure: async () => null,
+      saveAs: vi.fn(async (path: string) => writeFile(path, 'chat'))
+    };
+    downloads.listen(
+      {
+        on: (_event: string, callback: (value: unknown) => void) => callback(native)
+      } as unknown as Page,
+      directory
+    );
+    await vi.waitFor(() => expect(downloads.activeCount).toBe(0));
+    const entry = browserDownloadPageSchema.parse(
+      await downloads.execute({ action: 'list', offset: 0 })
+    ).items[0]!;
+    expect(entry).toMatchObject({ name: 'ab.txt', size: 4, state: 'ready' });
+    expect(native.saveAs).toHaveBeenCalledWith(join(directory, entry.id));
+  } finally {
+    downloads.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 function observeDownloads() {
   const changed = vi.fn();
   const failed = vi.fn();

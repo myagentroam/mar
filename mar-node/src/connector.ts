@@ -670,6 +670,15 @@ export class NodeConnector {
           })
       },
       host: {
+        browser: {
+          capability: () => this.browserCapability().browser,
+          close: async (id) => this.browserService?.closeConversation(id),
+          allowed: (scope, signal) => this.browserUse.allowed(scope, signal),
+          execute: async (...args) => {
+            if (!this.browserService) throw new Error('BROWSER_UNAVAILABLE');
+            return this.browserService.agentAction(...args);
+          }
+        },
         temporaryEnvironment: (target) =>
           this.scheduledRunAuthorization.temporaryEnvironment(target),
         personalAgentTool: (request, signal) =>
@@ -961,7 +970,6 @@ export class NodeConnector {
           // The dispatch snapshot controls exposure; every actual use still checks current access.
           const execution = { cliScope, signal, allowed };
           return async (action, actionSignal) => {
-            if (!(await allowed(actionSignal))) throw new Error('BROWSER_USE_DISABLED');
             const result = await browser.agentAction(scope, action, execution, actionSignal);
             return { content: JSON.stringify(result) };
           };
@@ -2790,6 +2798,8 @@ export class NodeConnector {
     }
     const service = new BrowserNodeService({
       root: resolve(nodeDataDirectory(config, this.configPath), 'browser'),
+      conversationLocation: (userId, target) =>
+        this.conversationHosting.browserLocation(userId, target),
       generation: this.nodeGeneration,
       requireWorkspace: (id) => {
         this.workspaceCoordinator.require(id);

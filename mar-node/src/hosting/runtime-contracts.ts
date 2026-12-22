@@ -99,6 +99,7 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   readonly reserveExecution?: () => void;
   /** Cancels preparation before the SDK Execution takes over. */
   readonly signal?: AbortSignal;
+  readonly browserUse?: import('../browser/browser-agent-access.js').BrowserToolAction;
   readonly searchBackendAvailable?: boolean;
   readonly onPerformance?: (value: RunPerformance) => void;
   readonly onModelUsage?: import('@myagentroam/agent').ModelUsageObserver;

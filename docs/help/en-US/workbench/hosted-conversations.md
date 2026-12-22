@@ -76,7 +76,7 @@ If a new file is missing, open **Related files** and select **Refresh files** to
 
 ### Preview an HTML page
 
-Before opening a page, you can ask the Agent to test its buttons or take a mobile screenshot. If Playwright is available, the Agent can run the page in an isolated browser under the chat’s network rules. It can’t use your Workspace browser sign-ins. If the check can’t run, you can still preview the file yourself.
+You can preview files yourself even if the environment has no browser.
 
 Only preview trusted files. Page scripts can read other files in **Related files** in this chat. Click an `.html` or `.htm` link in a reply. The side panel tab shows the page title or, if there is none, the filename. Opening another HTML file replaces the page and discards unsaved input. Close the preview tab to return to **Related files**.
 
@@ -89,6 +89,14 @@ Follow relative HTML links in this chat, then use **Back**, **Forward** or **Rel
 External sites and network resources are unavailable. If styles or charts are missing, ask the Agent to embed them or use relative paths to files in this chat.
 
 Each page can load up to 512 files totaling 16 MiB, counting each file once. If the page fails to open or some content is missing, ask the Agent to check relative paths, compress images, or reduce the file count, then select **Reload**.
+
+## Open the browser in a chat {#chat-browser}
+
+In an existing chat with network access, select **… → Browser** at the top right and enter a URL in the side panel. If the option is missing, check that the environment allows network access and the Node is online and supports the browser. If you still need help, contact your administrator. HTML links to chat files still open in the preview tab without using your website sign-ins.
+
+**Sign in only if you trust the environment.** With **Browser Use** enabled in **Settings → Browser**, the Agent can see and interact with signed-in pages in this chat. Sign in on the website yourself, then ask the Agent to continue. Never send passwords or verification codes in chat. With Browser Use off, you can still browse manually and the Agent can test pages separately using Playwright.
+
+Other chats and Workspaces do not share this chat’s website data. **Switching environments keeps sign-ins.** Switching to an environment without network access closes the browser, but you may still be signed in when access returns. Sign out first or start a new chat to keep the new environment separate. Closing the panel does not sign you out. Permanently deleting the chat also removes its browser data.
 
 ## Switch environments in a conversation
 

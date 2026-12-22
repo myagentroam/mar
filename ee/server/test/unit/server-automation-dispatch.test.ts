@@ -150,6 +150,10 @@ test(
               throw new Error('Git forwarding was not expected');
             }
           },
+          browserUseEnabled: async () => false,
+          authorizeConversationBrowser: async () => {
+            throw new Error('Unexpected conversation browser access');
+          },
           browserSettings: async () => {
             throw new Error('A browser was not expected');
           }

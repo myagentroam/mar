@@ -22,6 +22,7 @@ export type WorkbenchFileStreamRequest =
       readonly descriptor: Extract<DirectTransferDescriptor, { direction: 'DOWNLOAD' }>;
     };
 export type BrowserFileStreamRequest = {
+  readonly conversationId?: string;
   /** Each path attempt needs its own unconsumed Browser file ticket. */
   readonly issueTicket: (signal: AbortSignal) => Promise<string>;
 } & ({ readonly kind: 'browser-file-download' } | { readonly kind: 'browser-file-upload' });
@@ -30,6 +31,7 @@ export type WorkbenchStreamRequest =
   | WorkbenchFileStreamRequest
   | {
       readonly kind: 'browser-rfb';
+      readonly conversationId?: string;
       readonly prepare: (
         transportId: string | undefined,
         signal: AbortSignal
@@ -128,7 +130,10 @@ export function createWorkbenchNodeConnectionService(options: {
     const admission = {
       signal,
       conversationId:
-        request.kind === 'conversation-file-upload'
+        request.kind === 'conversation-file-upload' ||
+        request.kind === 'browser-rfb' ||
+        request.kind === 'browser-file-upload' ||
+        request.kind === 'browser-file-download'
           ? request.conversationId
           : request.kind === 'conversation-file-download'
             ? request.descriptor.conversationId

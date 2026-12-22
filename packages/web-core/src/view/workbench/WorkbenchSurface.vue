@@ -1429,6 +1429,12 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :directory-open="directoryOpen"
       :activity-now="page.conversation.sessionActivityClockNow"
       :strip="page.selection.strip"
+      :browser="page.browser"
+      :browser-connected="page.browserConnectionReady()"
+      @browser-settings="
+        page.application.selectNavigation('settings');
+        page.application.selectSettingsSection('browser');
+      "
       :aside-width="page.aside.asideWidth"
       @resize-aside="page.layout.setPanelWidth('compact', $event)"
       :connected="page.application.liveConnected && !page.application.networkUnavailable"

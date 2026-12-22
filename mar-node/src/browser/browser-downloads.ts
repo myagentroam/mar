@@ -121,11 +121,19 @@ export class BrowserDownloads {
     });
   }
 
-  listen(page: Page): void {
+  listen(page: Page, remoteDirectory?: string): void {
     page.on('download', (native) => {
       if (this.disposed) return;
       const entry = this.begin(native.suggestedFilename(), () => native.cancel());
-      void this.settle(entry, async () => ((await native.failure()) ? undefined : native.path()));
+      void this.settle(entry, async () => {
+        if (await native.failure()) return;
+        if (!remoteDirectory) return native.path();
+        // Remote Playwright paths are inside Bubblewrap. Pull the completed
+        // artifact to a Node-owned file, never follow a sandbox-supplied path.
+        const path = join(remoteDirectory, entry.info.id);
+        await native.saveAs(path);
+        return path;
+      });
     });
   }
 
@@ -290,7 +298,7 @@ export class BrowserDownloads {
       suggestedFilename
         .split(/[\\/]/u)
         .at(-1)
-        ?.replace(/[\u0000-\u001f\u007f]/gu, '')
+        ?.replace(/\p{Cc}/gu, (char) => (char.charCodeAt(0) <= 127 ? '' : char))
         .slice(0, 255)
         .toWellFormed() || 'download';
     const entry: Entry = { cancel, info: { id, name, state: 'downloading' } };

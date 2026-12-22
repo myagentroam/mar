@@ -26,6 +26,10 @@ export function createNodeControl(
   brokerServices: {
     readonly usageGrants: Pick<ModelUsageGrants, 'issue'>;
     readonly gitForwarding: Pick<GitExecutionForwarding, 'prepare'>;
+    readonly browserUseEnabled: (userId: number) => Promise<boolean>;
+    readonly authorizeConversationBrowser: NonNullable<
+      ConstructorParameters<typeof BrowserWorkbenchService>[0]['authorizeConversationBrowser']
+    >;
     readonly browserSettings: (userId: number) => Promise<BrowserSettingsSnapshot>;
   },
   log?: (event: string, fields: Record<string, unknown>) => void,
@@ -254,6 +258,7 @@ export function createNodeControl(
         const browser = new BrowserWorkbenchService({
           workbench: workbenchRelay,
           direct: directTransfers,
+          authorizeConversationBrowser: brokerServices.authorizeConversationBrowser,
           request: requestBroker.requestBrowser.bind(requestBroker),
           authorize,
           capability: (nodeId) => {

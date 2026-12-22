@@ -28,6 +28,7 @@ interface Options {
   readonly runtime: ConstructorParameters<typeof MarAgentConversationRuntime>[0];
   readonly host: Pick<
     ConstructorParameters<typeof ConversationNodeService>[0],
+    | 'browser'
     | 'temporaryEnvironment'
     | 'scheduling'
     | 'personalAgentTool'
@@ -71,6 +72,11 @@ export class ConversationHostingLifecycleService {
   private closing: Promise<void> | undefined;
   private closed = false;
   constructor(private readonly options: Options) {}
+
+  async browserLocation(userId: number, target: { conversationId: string; templateId: string }) {
+    if (!this.resources) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+    return this.resources.service.browserLocation(userId, target);
+  }
 
   handler(operation: string): NodeOperationHandler | undefined {
     return this.resources?.operations[operation];

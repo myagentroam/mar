@@ -104,7 +104,13 @@ import WorkspaceTextFilePage from '../workspace/WorkspaceTextFilePage.vue';
 import WorkspaceFormatFilePage from '../workspace/WorkspaceFormatFilePage.vue';
 import FilePreviewSurface from '../workspace/FilePreviewSurface.vue';
 
+import { conversationBrowserKey } from '@myagentroam/protocol';
+import ConversationNodeBrowser from './ConversationNodeBrowser.vue';
+import type { WorkbenchBrowserService } from '../../service/workbench-browser-service.js';
+
 const props = defineProps<{
+  readonly browser?: WorkbenchBrowserService;
+  readonly browserConnected?: boolean;
   readonly activityNow?: number;
   readonly automationOwner?: number | undefined;
   readonly automationInvalidation?: AutomationInvalidation | undefined;
@@ -156,6 +162,7 @@ async function openChangeSourceFile(path: string): Promise<void> {
   if (filePreview.visible.value) toolReview.clear();
 }
 const emit = defineEmits<{
+  browserSettings: [];
   schedule: [target: { nodeId: string; id: string; title: string }];
   resizeAside: [width: number];
   closeMobileHistory: [];
@@ -380,18 +387,57 @@ const content = ref<HTMLElement>();
 const available = ref(0);
 const collapsed = ref(new Set<string>());
 const width = computed(() => props.asideWidth('compact', available.value, 360));
+const browserTarget = computed(() => {
+  const snapshot = props.workspace.snapshot.value;
+  if (
+    !props.browser ||
+    !snapshot?.browser ||
+    conversationKey(snapshot.conversation) !== selectedConversationKey.value
+  )
+    return;
+  const { nodeId, id, templateId } = snapshot.conversation;
+  return {
+    scope: { nodeId, workspaceId: conversationBrowserKey(id, templateId) },
+    capability: snapshot.browser
+  };
+});
+const browserOpen = ref(false);
+const browserActive = ref(false);
+function closeBrowser() {
+  browserOpen.value = false;
+  browserActive.value = false;
+}
+watch([selectedConversationKey, () => browserTarget.value?.scope.workspaceId], closeBrowser, {
+  flush: 'sync'
+});
+function revealAside() {
+  if (props.mobileViewport) {
+    closeMobileHistory();
+    mobileFilesOpen.value = true;
+  } else collapsed.value.delete(selectedConversationKey.value);
+}
+function openConversationBrowser() {
+  if (!browserTarget.value) return;
+  browserOpen.value = true;
+  browserActive.value = true;
+  html.active.value = false;
+  revealAside();
+}
 const html = useConversationHtmlPreview({
   conversation: () => props.workspace.snapshot.value?.conversation.id,
   selection: () => selectedConversationKey.value,
   reveal: () => {
-    if (props.mobileViewport) {
-      closeMobileHistory();
-      mobileFilesOpen.value = true;
-    } else collapsed.value.delete(selectedConversationKey.value);
+    browserActive.value = false;
+    revealAside();
   }
 });
+function selectAsideTool(tool: string) {
+  browserActive.value = tool === 'node-browser';
+  html.active.value = tool === 'html';
+}
 const narrowPreview = computed(
-  () => !props.mobileViewport && width.value === undefined && !!html.target.value
+  () =>
+    !props.mobileViewport && width.value === undefined && (browserOpen.value || !!html.target.value)
 );
 const filesVisible = computed(
   () =>
@@ -2535,6 +2581,24 @@ const timeline = computed<WindowTimeline | undefined>(() => {
             }}</span>
           </span>
         </div>
+        <MarDropdown v-if="browserTarget && titleTarget" trigger="click" placement="bottom-end">
+          <button
+            type="button"
+            class="mar-icon-button mar-icon-action conversation-header-tool"
+            :aria-label="
+              translate('conversations.moreActions', { title: conversationTitle(titleTarget) })
+            "
+          >
+            <MarIcon name="more" />
+          </button>
+          <template #dropdown
+            ><MarDropdownMenu>
+              <MarDropdownItem icon="web" @click="openConversationBrowser">{{
+                translate('browser.title')
+              }}</MarDropdownItem>
+            </MarDropdownMenu></template
+          >
+        </MarDropdown>
         <button
           v-if="mobileViewport || width !== undefined"
           type="button"
@@ -2615,20 +2679,22 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :mobile="mobileViewport || narrowPreview"
         :class="{ 'narrow-preview': narrowPreview }"
         :state="{
-          tools: html.target.value ? ['files', 'node-browser'] : ['files'],
-          browserOpen: !!html.target.value,
+          tools: ['files', 'node-browser', 'html'],
+          browserOpen,
+          htmlPath: html.target.value?.relativePath,
           sessions: [],
           active: {
             kind: 'tool',
-            id: html.active.value && html.target.value ? 'node-browser' : 'files'
+            id: browserActive ? 'node-browser' : html.active.value ? 'html' : 'files'
           }
         }"
         :tools="[
           { id: 'files', label: translate('conversations.filesTitle') },
-          { id: 'node-browser', label: html.label.value.label }
+          { id: 'node-browser', label: translate('browser.title') },
+          { id: 'html', label: html.label.value.label }
         ]"
-        @select-local-tool="html.active.value = $event === 'node-browser'"
-        @close-local-tool="closeHtmlPreview"
+        @select-local-tool="selectAsideTool"
+        @close-local-tool="$event === 'node-browser' ? closeBrowser() : closeHtmlPreview()"
         :sessions="[]"
         :tab-label="translate('generated.workbenchAside.tabs')"
         :close-label="(title) => translate('generated.workbenchAside.close', { value0: title })"
@@ -2648,17 +2714,32 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         "
         mode="compact"
         @resize="emit('resizeAside', $event)"
-        @close-surface="narrowPreview ? closeHtmlPreview() : (mobileFilesOpen = false)"
+        @close-surface="
+          narrowPreview ? (closeBrowser(), closeHtmlPreview()) : (mobileFilesOpen = false)
+        "
       >
         <template #label="{ tab }">
-          <BrowserTabLabel v-if="tab.name === 'tool:node-browser'" v-bind="html.label.value" />
+          <BrowserTabLabel
+            v-if="tab.name === 'tool:html' && html.target.value"
+            v-bind="html.label.value"
+          />
           <span v-else class="workbench-aside-label mar-tab-label">{{ tab.label }}</span>
         </template>
         <template #tool="{ tool, visible }">
+          <ConversationNodeBrowser
+            v-if="tool === 'node-browser' && visible && browserOpen && browser && browserTarget"
+            :key="browserTarget.scope.workspaceId + browserTarget.capability.nodeGeneration"
+            v-bind="browserTarget"
+            :connected="!!browserConnected"
+            :browser="browser"
+            :label="workspace.snapshot.value?.conversation.title ?? ''"
+            @closed="closeBrowser"
+            @settings="emit('browserSettings')"
+          />
           <ConversationHtmlBrowser
             :visible="visible"
             :ref="html.browser"
-            v-if="tool === 'node-browser' && html.target.value"
+            v-else-if="tool === 'html' && html.target.value"
             :key="html.key.value"
             :file="html.target.value"
             :open="workspace.openHtmlPreview"

@@ -2446,12 +2446,14 @@ describe('Web Conversation Workspace Service', () => {
             targetVersionId: 'version-2',
             activeVersionId: 'version-2',
             conversation: upgraded,
+            browser: { apiVersion: 1, nodeGeneration: 'upgraded', ice: false },
             error: null
           }
         }
       }
     });
     expect(workspace.snapshot.value?.error).toBeNull();
+    expect(workspace.snapshot.value?.browser?.nodeGeneration).toBe('upgraded');
 
     workspace.handleWatchEvent({
       type: 'watch.conversation.event',

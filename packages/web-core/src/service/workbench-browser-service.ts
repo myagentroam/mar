@@ -1,6 +1,7 @@
 import { computed, shallowRef } from 'vue';
 import {
   browserAttachmentOpenSchema,
+  conversationBrowserTarget,
   browserDownloadPageSchema,
   type BrowserAttachmentMessage,
   type BrowserCapability,
@@ -30,6 +31,10 @@ import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stre
 import { receiveFileDownloadBody } from './workspace-download-stream.js';
 
 type Scope = { nodeId: string; workspaceId: string };
+function relayTarget(scope: Scope) {
+  const chat = conversationBrowserTarget(scope.workspaceId);
+  return chat ? { conversationId: chat.conversationId } : {};
+}
 export type BrowserDestination = { url: string };
 type Request = BrowserControlRequest['request'];
 type Path = 'ice' | 'relay';
@@ -233,6 +238,7 @@ export function createWorkbenchBrowserService(options: {
         scope.nodeId,
         {
           kind: 'browser-rfb',
+          ...relayTarget(scope),
           prepare: async (transportId, signal) => {
             if (transportId !== undefined && !capability.ice) return undefined;
             const next = admission.then(async () => {
@@ -581,7 +587,7 @@ export function createWorkbenchBrowserService(options: {
           if (!options.openStream) throw new Error('NODE_CONNECTION_UNAVAILABLE');
           return options.openStream(
             connection.scope.nodeId,
-            { kind: 'browser-file-upload', issueTicket },
+            { kind: 'browser-file-upload', issueTicket, ...relayTarget(connection.scope) },
             signal
           );
         },
@@ -664,6 +670,7 @@ export function createWorkbenchBrowserService(options: {
   async function saveDownload({ id, name, size, state }: BrowserDownloadInfo): Promise<void> {
     const target = downloadTarget();
     const nodeId = current?.scope.nodeId;
+    const relay = current ? relayTarget(current.scope) : {};
     const { http, openStream, activeDownloadWorker } = options;
     if (!target || !nodeId || !http || !openStream) throw new Error('BROWSER_LEASE_ENDED');
     if (state !== 'ready' || size === undefined) throw new Error('BROWSER_DOWNLOAD_NOT_READY');
@@ -691,7 +698,12 @@ export function createWorkbenchBrowserService(options: {
       ...(activeDownloadWorker === undefined ? {} : { activeWorker: activeDownloadWorker }),
       download: (sink, cancellation = new AbortController().signal) =>
         receiveFileDownloadBody(
-          () => openStream(nodeId, { kind: 'browser-file-download', issueTicket }, cancellation),
+          () =>
+            openStream(
+              nodeId,
+              { kind: 'browser-file-download', issueTicket, ...relay },
+              cancellation
+            ),
           sink,
           size,
           cancellation

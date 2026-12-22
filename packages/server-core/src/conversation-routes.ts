@@ -91,9 +91,19 @@ import type { UserNodeAuthorization } from './node-access-contracts.js';
 export async function authorizeConversationRelayTarget(
   input: Pick<ConversationRouteDependencies, 'templates' | 'nodeControl'>,
   actor: UserNodeAuthorization,
-  target: { readonly nodeId: string; readonly conversationId: string }
+  target: { readonly nodeId: string; readonly conversationId: string },
+  browserTemplateId?: string
 ): Promise<string> {
-  const { conversation } = await conversationOwnerSnapshot(input.nodeControl, actor, target);
+  const { conversation, browser } = await conversationOwnerSnapshot(
+    input.nodeControl,
+    actor,
+    target
+  );
+  if (
+    browserTemplateId !== undefined &&
+    (!browser || browserTemplateId !== conversation.templateId)
+  )
+    throw new Error('BROWSER_NOT_AUTHORIZED');
   const template = await input.templates.assertCanUse(actor.userId, conversation.templateId);
   if (template.id !== conversation.templateId || template.nodeId !== target.nodeId)
     throw new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED');

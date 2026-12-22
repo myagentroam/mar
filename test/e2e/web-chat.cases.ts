@@ -3434,6 +3434,7 @@ for (const mobile of [false, true])
     const source = mobile ? undefined : await previewFiles(page);
     const chatSnapshot = {
       ...snapshot,
+      browser: { apiVersion: 1, nodeGeneration: 'hosted-browser', ice: false },
       files: [...snapshot.files, ...(source?.projections ?? [])],
       turns: snapshot.turns.map((turn) => ({
         ...turn,
@@ -3595,6 +3596,19 @@ for (const mobile of [false, true])
     const prompt = page.locator('.mar-message-box');
     await expect(prompt.locator('input')).toHaveValue(conversation.title);
     await prompt.getByRole('button', { name: '取消' }).click();
+    const browserMenu = header.getByRole('button', { name: /更多操作/ });
+    await browserMenu.click();
+    const openBrowser = page.getByRole('menuitem', { name: '浏览器', exact: true });
+    await expect(openBrowser).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(browserMenu).toBeFocused();
+    await browserMenu.click();
+    await openBrowser.click();
+    const aside = page.locator('#conversation-aside');
+    await expect(aside.locator('.node-browser')).toBeVisible();
+    await aside.getByRole('tab', { name: /文件/ }).click();
+    await expect(aside.locator('.node-browser')).toHaveCount(0);
+    if (mobile) await aside.locator('.workbench-aside-back').click();
     await text.fill('再核对一下变更清单');
     const files = page.locator('#conversation-pane-files');
     const toggle = page.locator('.chat-main-title [aria-controls="conversation-aside"]');
@@ -3633,6 +3647,7 @@ for (const mobile of [false, true])
     await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
     await expect(text).toHaveValue('');
     await expect(text).toBeEnabled();
+    await expect(browserMenu).toHaveCount(0);
     await text.fill('第二个对话');
     await expect(page.locator('.workspace-tab')).toHaveCount(3);
     if (!mobile) await expect(files).toBeVisible();
@@ -3698,7 +3713,6 @@ for (const mobile of [false, true])
         await expect.poll(async () => Math.abs((await offset()) - expected)).toBeLessThan(1);
       }
     }
-    const aside = page.locator('#conversation-aside');
     if (!mobile) {
       await timeline.getByText('Report', { exact: true }).click();
       await expect(aside.getByRole('tab', { name: /Ready: two.htm/ })).toBeVisible();

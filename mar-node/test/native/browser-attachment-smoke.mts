@@ -31,6 +31,8 @@ import {
   BROWSER_DEVICE_SCALE_FACTOR,
   browserStreamSize
 } from '../../src/browser/browser-capture-config.js';
+import { conversationBrowserKey } from '@myagentroam/protocol';
+import { launchConversationBrowser } from '../../src/browser/conversation-browser.js';
 import { BrowserRuntime } from '../../src/browser/browser-runtime.js';
 import { createBrowserResourceOperation } from '../../src/browser/browser-resource-operations.js';
 declare global {
@@ -93,7 +95,11 @@ const listening = once(server, 'listening');
 const wss = new WebSocketServer({ server, maxPayload: MAX_NODE_STREAM_FRAME_BYTES });
 const errors: unknown[] = [];
 const failed = (error: unknown) => errors.push(error);
-const scope = { workspaceId: 'isolated-test', userId: 1 };
+const hosted = process.env.MAR_TEST_CONVERSATION_BROWSER === '1';
+const scope = {
+  workspaceId: hosted ? conversationBrowserKey('chat', 'template') : 'isolated-test',
+  userId: 1
+};
 const identity = {
   userId: scope.userId,
   sessionFingerprint: 'test-session',
@@ -108,6 +114,19 @@ const runtime = new BrowserRuntime({
   maxBrowsers: 1,
   profileRoot,
   profileUnused: async () => true,
+  launchConversation: async () => {
+    const instance = await launchConversationBrowser(
+      {
+        dataDirectory: profileRoot,
+        temporaryRootDirectory: profileRoot,
+        maxMemoryBytes: 1073741824
+      },
+      failed
+    );
+    targetPage = instance.context.pages()[0]!;
+    await targetPage.setContent('<button onclick="window.browserClicked = true">Click me</button>');
+    return instance;
+  },
   launch: async (profilePath) => {
     if (profilePath) {
       const context = await chromium.launchPersistentContext(profilePath, {

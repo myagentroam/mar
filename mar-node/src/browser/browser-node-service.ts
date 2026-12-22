@@ -1,3 +1,8 @@
+import { conversationBrowserTarget } from '@myagentroam/protocol';
+import {
+  launchConversationBrowser,
+  type ConversationBrowserLocation
+} from './conversation-browser.js';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { z } from 'zod';
@@ -40,6 +45,10 @@ export class BrowserNodeService {
       root: string;
       generation: string;
       requireWorkspace: (id: string) => void;
+      conversationLocation?: (
+        userId: number,
+        target: { conversationId: string; templateId: string }
+      ) => Promise<ConversationBrowserLocation>;
       workspacePath: (id: string) => string | undefined;
       workspaceFilesChanged?: (id: string) => void;
       failed: (error: unknown) => void;
@@ -51,15 +60,34 @@ export class BrowserNodeService {
       maxBrowsers: 16,
       profileRoot,
       profileUnused: async (path) => (await chromiumProfileLock(path)) !== 'live',
-      workspacePath: options.workspacePath,
+      workspacePath: (id) =>
+        conversationBrowserTarget(id) ? undefined : options.workspacePath(id),
+      launchConversation: async (userId, target) => {
+        if (!options.conversationLocation) throw new Error('BROWSER_NOT_AUTHORIZED');
+        return launchConversationBrowser(
+          await options.conversationLocation(userId, target),
+          options.failed
+        );
+      },
       ...(options.workspaceFilesChanged && {
         workspaceFilesChanged: options.workspaceFilesChanged
       }),
       launch: this.launcher.launch,
       failed: options.failed
     });
-    this.resource = createBrowserResourceOperation(this.browser, options.requireWorkspace);
-    this.profile = createBrowserProfileOperation(this.browser, options.requireWorkspace);
+    this.resource = createBrowserResourceOperation(this.browser, this.requireScope);
+    this.profile = createBrowserProfileOperation(this.browser, this.requireScope);
+  }
+
+  // Hosted ownership is resolved inside launch. Every other command requires an
+  // exact live instance/grant and cannot resolve ordinary Workspace paths.
+  private readonly requireScope = (id: string) => {
+    if (!conversationBrowserTarget(id)) this.options.requireWorkspace(id);
+    else if (!this.options.conversationLocation) throw new Error('BROWSER_NOT_AUTHORIZED');
+  };
+
+  closeConversation(id?: string) {
+    return this.browser.closeConversation(id);
   }
 
   async probe(): Promise<boolean> {
@@ -107,12 +135,12 @@ export class BrowserNodeService {
       const stream = browserDownloadStreamSchema.safeParse(filePayload);
       if (stream.success) {
         const input = stream.data;
-        this.options.requireWorkspace(input.workspaceId);
+        this.requireScope(input.workspaceId);
         return Promise.resolve({
           grant: this.fileGrants.issue(
             'browser-file-download',
             (file, signal) => {
-              this.options.requireWorkspace(input.workspaceId);
+              this.requireScope(input.workspaceId);
               return this.browser.streamDownload(__requestUserId, input, file, signal);
             },
             binding
@@ -175,7 +203,7 @@ export class BrowserNodeService {
     if (command.action === 'revoke') return this.browser.revokeAttachment(userId, command);
     const { grant } = command;
     if (grant.userId !== userId) throw new Error('BROWSER_NOT_AUTHORIZED');
-    this.options.requireWorkspace(grant.workspaceId);
+    this.requireScope(grant.workspaceId);
     await this.browser.syncSettings(
       { userId, workspaceId: grant.workspaceId },
       grant.browserId,

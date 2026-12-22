@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -17,6 +17,21 @@ it('keeps the pinned Playwright version and runtime subpaths in Chat', () => {
   expect(sandbox.version).toBe(upstream.version);
   const runtime = Object.keys(upstream.exports).filter((key) => !key.startsWith('./types/'));
   expect(Object.keys(sandbox.exports).sort()).toEqual(runtime.sort());
+});
+
+it('selects exactly one hosted browser entry without touching template skills', () => {
+  const shared = sandboxCommands(undefined, 'shared');
+  const none = sandboxCommands(undefined, 'none');
+  expect(commandVersions(shared.commands)).not.toHaveProperty('playwright-cli');
+  expect(commandVersions(none.commands)).not.toHaveProperty('playwright-cli');
+  expect(none.mounts).toEqual([]);
+  expect(none.environment).toEqual({});
+  if (sandboxPlaywright()) {
+    expect(shared.mounts.length).toBeGreaterThan(0);
+    expect(commandVersions(sandboxCommands(undefined, 'cli').commands)).toHaveProperty(
+      'playwright-cli'
+    );
+  }
 });
 
 it('omits the optional command if the browser is absent', () => {
@@ -47,6 +62,9 @@ it.runIf(process.platform === 'linux')(
       await writeFile(join(playwright, 'cli.js'), '');
       await writeFile(join(core, 'package.json'), '{}');
       await writeFile(chrome, '#!/bin/sh\n', { mode: 0o755 });
+      await chmod(chrome, 0o644);
+      expect(sandboxPlaywright(undefined, join(root, 'main.js'), false)).toBeUndefined();
+      await chmod(chrome, 0o755);
       const bundle = sandboxPlaywright(undefined, join(root, 'main.js'));
       expect(bundle?.mounts.filter(({ source }) => source.startsWith(root))).toEqual([
         { source: playwright, destination: '/node_modules/.mar-playwright' }

@@ -1,3 +1,5 @@
+import { conversationBrowserCapability } from './conversation-browser-access.js';
+import { DEFAULT_CONVERSATION_MEMORY_BYTES } from '@myagentroam/protocol';
 import { ConversationHtmlPreview } from './conversation-html-preview.js';
 import {
   conversationPreviewSchema,
@@ -111,6 +113,7 @@ import { connectorReferencesMatch, connectorsForScene } from '../connectors/vers
 const RECENT_HISTORY_TURN_LIMIT = 6;
 
 interface ConversationNodeServiceOptions {
+  readonly browser?: import('./conversation-browser-access.js').ConversationBrowserAccess;
   readonly temporaryEnvironment?: import('../mcp/secret-environment.js').TemporaryEnvironmentReader;
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
@@ -231,6 +234,7 @@ export class ConversationNodeService {
       }
     });
     this.runs = new ConversationRuns({
+      browser: options.browser,
       temporaryEnvironment: options.temporaryEnvironment,
       notify: options.notify,
       scheduling: options.scheduling,
@@ -641,6 +645,24 @@ export class ConversationNodeService {
     }
   }
 
+  async browserLocation(userId: number, target: { conversationId: string; templateId: string }) {
+    if (this.disablePrepared || this.closing) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+    const current = this.requireWritableConversation(userId, target.conversationId);
+    if (current.templateId !== target.templateId) throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
+    const version = await this.templates.loadTemplateVersion(
+      current.activeVersionId,
+      current.templateId
+    );
+    if (version.draft.networkMode !== 'UNRESTRICTED') throw new Error('BROWSER_NOT_AUTHORIZED');
+    const paths = this.options.store.pathsForManifest(current);
+    const scratch = await this.options.store.prepareScratch(current);
+    return {
+      dataDirectory: paths.dataDirectory,
+      temporaryRootDirectory: scratch.root,
+      maxMemoryBytes: version.draft.quotas.maxMemoryBytes ?? DEFAULT_CONVERSATION_MEMORY_BYTES
+    };
+  }
+
   private async readSnapshot(
     userId: number,
     conversationId: string,
@@ -667,6 +689,11 @@ export class ConversationNodeService {
       displayVersionId,
       conversation.templateId
     );
+    // Browser policy follows the accepted version, not a pending publication.
+    const active =
+      version.id === activeVersionId
+        ? version
+        : await this.templates.loadTemplateVersion(activeVersionId, templateId);
     const models = networkModels(
       allowedModels(version, availableModels),
       version.draft.networkMode
@@ -702,11 +729,16 @@ export class ConversationNodeService {
     const current = this.options.store.requireConversation(userId, conversationId);
     if (current.templateId !== templateId || current.activeVersionId !== activeVersionId)
       throw new Error('CONVERSATION_TEMPLATE_CONFLICT');
+    const browser =
+      current.status === 'ACTIVE'
+        ? conversationBrowserCapability(this.options.browser, active.draft.networkMode)
+        : undefined;
     return conversationRuntimeSnapshotSchema.parse({
       nodeAppVersion: this.options.nodeAppVersion?.() ?? 'unknown',
       // Always publish the current runtime summary after the history read.
       conversation: this.runs.summary(current),
       ...(!ownerProbe ? { queue: this.runs.queue(current.id) } : {}),
+      ...(browser && { browser }),
       template: templateSummary(current, version.draft),
       run: this.runs.current(current.id)?.run ?? null,
       turns: history.turns,
@@ -780,6 +812,7 @@ export class ConversationNodeService {
   }
 
   async releaseConversationForCleanup(conversation: ConversationManifest): Promise<void> {
+    await this.options.browser?.close(conversation.id);
     const paths = this.options.store.pathsForManifest(conversation);
     await this.options.runtime
       .releaseSession({
@@ -801,6 +834,7 @@ export class ConversationNodeService {
     this.closing = (async () => {
       const results = await Promise.allSettled([
         runs,
+        this.options.browser?.close(),
         (async () => {
           await this.fileOperations.close();
           await this.conversationUploads.close();
@@ -1177,6 +1211,7 @@ export class ConversationNodeService {
         const scratch = await this.options.store.prepareScratch(current);
         this.templates.pathMounts(paths, version, scratch);
         this.templates.processExecutor(paths, version, scratch);
+        await this.options.browser?.close(current.id);
         await this.options.runtime.releaseSession({
           conversationId: current.id,
           sessionId: current.sessionId,
@@ -1491,6 +1526,7 @@ export class ConversationNodeService {
         .catch(() => undefined);
       await this.runs.settlement(conversation.id)?.catch(() => undefined);
       this.conversationWatch.removeConversation(conversation.id);
+      await this.options.browser?.close(conversation.id);
       await this.options.store.permanentDeleteConversation(conversation.id);
       this.options.runtime.invalidateWebStorage?.(paths.homeDirectory);
       this.options.recentRuns?.forgetConversation(payload.userId, conversation.id);
@@ -1565,6 +1601,7 @@ interface ConversationRequestPayload extends SnapshotContext {
   readonly processResources?: HostedProcessResources;
   readonly personalInstructions?: string;
   readonly intelligentUi?: boolean;
+  readonly browserUseEnabled?: boolean;
   readonly searchBackendAvailable?: boolean;
   readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
   readonly compact?: unknown;
@@ -1596,6 +1633,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __marAgentCompact,
     __marAgentRuntimeScopeId,
     __marAgentConnectors,
+    __browserUseEnabled,
     __searchBackendAvailable,
     __memory,
     __workWake,
@@ -1662,6 +1700,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     ...(__memory ? { memory: preparedMemorySchema.parse(__memory) } : {}),
     ...(typeof personalInstructions === 'string' ? { personalInstructions } : {}),
     ...(__intelligentUi === true ? { intelligentUi: true } : {}),
+    ...(__browserUseEnabled === true ? { browserUseEnabled: true } : {}),
     ...(__searchBackendAvailable === undefined
       ? {}
       : { searchBackendAvailable: __searchBackendAvailable }),
