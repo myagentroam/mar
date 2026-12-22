@@ -144,10 +144,10 @@ export class ConnectorSyncService {
   async acquire(packageId: string, version: string): Promise<ConnectorVersionReference> {
     await this.initialize();
     const current = this.active.get(packageId);
-    if (current?.version === version) return this.requireStore().acquire(current.contentHash);
+    if (current?.version === version) return this.requireStore().acquire(current);
     const previous = this.previous.get(packageId);
     if (previous?.pkg.version === version && previous.until > this.now())
-      return this.requireStore().acquire(previous.pkg.contentHash);
+      return this.requireStore().acquire(previous.pkg);
     throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
   }
 
@@ -223,7 +223,8 @@ export class ConnectorSyncService {
             if (!this.isCurrent(generation, signal)) return;
             installed = await this.requireStore().install(descriptor, archive);
           }
-          nextActive.set(descriptor.id, installed.package);
+          // Only the distribution label can change independently of the verified bytes.
+          nextActive.set(descriptor.id, { ...installed.package, version: descriptor.version });
         } catch (error) {
           if (signal.aborted || !this.isCurrent(generation, signal)) return;
           nextFailures.set(descriptor.id, errorCode(error));
@@ -237,7 +238,7 @@ export class ConnectorSyncService {
       for (const [id, current] of this.active) {
         if (nextFailures.has(id)) nextActive.set(id, current);
         const next = nextActive.get(id);
-        if (next?.contentHash === current.contentHash) continue;
+        if (next?.contentHash === current.contentHash && next.version === current.version) continue;
         this.snapshotDirty = true;
         if (!next) this.previous.delete(id);
         else if (next.version !== current.version)
@@ -258,6 +259,10 @@ export class ConnectorSyncService {
           this.snapshotDirty = false;
         } catch {
           nodeLog('connector.sync.failed', { code: 'CONNECTOR_SNAPSHOT_WRITE_FAILED' });
+          // Until the retry succeeds, restart still depends on the last committed index.
+          for (const pkg of await this.requireStore().readActive()) {
+            if (this.active.has(pkg.id)) retained.add(pkg.contentHash);
+          }
         }
       }
       await this.requireStore().removeExpired(retained);

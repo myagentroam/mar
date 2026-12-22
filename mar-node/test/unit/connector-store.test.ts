@@ -32,7 +32,7 @@ describe('ConnectorStore', () => {
     const restarted = new ConnectorStore(path.join(root, 'server'));
     await restarted.initialize();
     expect(restarted.get(descriptor.contentHash)?.package.contentHash).toBe(descriptor.contentHash);
-    const reference = restarted.acquire(descriptor.contentHash);
+    const reference = restarted.acquire(descriptor);
     expect(await restarted.remove(descriptor.contentHash)).toBe(false);
     await reference.release();
     await reference.release();

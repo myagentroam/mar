@@ -13,6 +13,7 @@ import {
 
 const INSTALL_RECORD = '.connector-install.json';
 const ACTIVE_VERSIONS = 'active.json';
+const activeLabelSchema = connectorPackageSchema.pick({ version: true, contentHash: true });
 
 interface ConnectorInstallRecord {
   readonly apiVersion: number;
@@ -93,10 +94,18 @@ export class ConnectorStore {
     const active: ConnectorPackage[] = [];
     try {
       const index = JSON.parse(await readFile(path.join(this.root, ACTIVE_VERSIONS), 'utf8'));
-      for (const [id, hash] of Object.entries(index)) {
-        if (typeof hash !== 'string') continue;
-        const stored = this.get(hash);
-        if (stored?.package.id === id) active.push(stored.package);
+      for (const [id, entry] of Object.entries(index)) {
+        // Older indexes only stored the hash. In that case the manifest supplies the label.
+        if (typeof entry === 'string') {
+          const stored = this.get(entry);
+          if (stored?.package.id === id) active.push(stored.package);
+          continue;
+        }
+        const label = activeLabelSchema.safeParse(entry);
+        if (!label.success) continue;
+        const stored = this.get(label.data.contentHash);
+        if (stored?.package.id === id)
+          active.push({ ...stored.package, version: label.data.version });
       }
     } catch {
       // With no readable snapshot, only a fresh catalog can establish activation.
@@ -105,7 +114,9 @@ export class ConnectorStore {
   }
 
   async writeActive(packages: Iterable<ConnectorPackage>): Promise<void> {
-    const index = Object.fromEntries(Array.from(packages, (pkg) => [pkg.id, pkg.contentHash]));
+    const index = Object.fromEntries(
+      Array.from(packages, ({ id, version, contentHash }) => [id, { version, contentHash }])
+    );
     const temporary = path.join(this.root, `.active-${randomUUID()}`);
     try {
       await openWriteExclusive(temporary, JSON.stringify(index));
@@ -121,14 +132,16 @@ export class ConnectorStore {
     return this.versions.get(contentHash);
   }
 
-  acquire(key: string): ConnectorVersionReference {
+  acquire(pkg: ConnectorPackage): ConnectorVersionReference {
+    const key = pkg.contentHash;
     this.assertInitialized();
     const stored = this.versions.get(key);
-    if (!stored) throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
+    if (stored?.package.id !== pkg.id) throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
     this.references.set(key, (this.references.get(key) ?? 0) + 1);
     let released = false;
     return {
       ...stored,
+      package: pkg,
       release: async () => {
         if (released) return;
         released = true;
@@ -216,7 +229,7 @@ export class ConnectorStore {
         }
       }
       const installedAt = Date.now();
-      // The catalog label locates the download. Pins and restart records use the verified manifest.
+      // The immutable install records the manifest version. Distribution labels live in the active index.
       const pkg = { ...descriptor, version: manifest.version };
       const record: ConnectorInstallRecord = { apiVersion: 1, package: pkg, installedAt };
       await openWriteExclusive(path.join(temporary, INSTALL_RECORD), JSON.stringify(record));

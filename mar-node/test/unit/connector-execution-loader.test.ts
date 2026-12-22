@@ -848,6 +848,24 @@ describe('ConnectorExecutionLoader', () => {
     }
   });
 
+  it('loads a pin with a new distribution label without rewriting the manifest', async () => {
+    const { root, reference, release } = await fixture();
+    const version = '2.0.0';
+    try {
+      const loaded = await loader().load(
+        [{ ...prepared, version }],
+        context({
+          ...reference,
+          package: { ...reference.package, version }
+        })
+      );
+      await loaded.dispose();
+      expect(release).toHaveBeenCalledOnce();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('rejects a missing exact-version pin and releases all supplied references', async () => {
     const fixtureResult = await fixture();
     try {

@@ -376,6 +376,7 @@ function resolveActiveConnectors(
   scene: ConnectorScene
 ): ActiveConnector[] {
   if (references.length !== prepared.length) throw connectorError('CONNECTOR_VERSION_UNAVAILABLE');
+  // Admission matches the pinned distribution label, not the immutable manifest version.
   const refs = new Map(
     references.map((reference) => [
       `${reference.package.id}\0${reference.package.version}`,
@@ -410,7 +411,6 @@ function validateManifest(
     !parsed.success ||
     parsed.data.id !== selection.packageId ||
     (manifest.sourceId !== undefined && manifest.sourceId !== selection.sourceId) ||
-    parsed.data.version !== selection.version ||
     parsed.data.configVersion !== selection.configVersion ||
     parsed.data.runtimeApiVersion !== reference.package.runtimeApiVersion ||
     parsed.data.runtimeApiVersion !== CONNECTOR_RUNTIME_API_VERSION

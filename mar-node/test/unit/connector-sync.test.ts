@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { ConnectorPackage } from '@myagentroam/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeConfig } from '../../src/config.js';
+import { ConnectorStore } from '../../src/connectors/store.js';
 import { ConnectorSyncService } from '../../src/connectors/sync.js';
 
 const roots: string[] = [];
@@ -223,7 +224,7 @@ describe('ConnectorSyncService', () => {
     await restarted.stop();
   });
 
-  it('uses the verified manifest version on first download and after restart even when the catalog label differs', async () => {
+  it('persists the catalog version independently of the verified manifest on first download', async () => {
     const root = await temporaryRoot();
     const artifact = makePackage('1.0.0');
     const target = { ...artifact.descriptor, version: '2.0.0' };
@@ -236,11 +237,12 @@ describe('ConnectorSyncService', () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const service = await createService(root, fetcher);
       try {
-        if (attempt) expect(service.capability().packages).toEqual([artifact.descriptor]);
+        if (attempt) expect(service.capability().packages).toEqual([target]);
         await refresh(service);
-        expect(service.capability()).toEqual({ apiVersion: 1, packages: [artifact.descriptor] });
-        const pin = await service.acquire('imagegen', '1.0.0');
-        expect(pin.package.version).toBe(pin.manifest.version);
+        expect(service.capability()).toEqual({ apiVersion: 1, packages: [target] });
+        const pin = await service.acquire('imagegen', target.version);
+        expect(pin.package).toEqual(target);
+        expect(pin.manifest.version).toBe(artifact.descriptor.version);
         await pin.release();
       } finally {
         await service.stop();
@@ -251,24 +253,105 @@ describe('ConnectorSyncService', () => {
     ]);
   });
 
-  it('reuses verified content under its installed version when only the catalog label changes', async () => {
+  it('updates and persists only metadata when the catalog version changes without new bytes', async () => {
     const artifact = makePackage('1.0.0');
     let descriptor = artifact.descriptor;
     let downloads = 0;
-    const service = await createService(await temporaryRoot(), async (url) => {
-      if (String(url).endsWith('/packages')) return json({ packages: [descriptor] });
-      downloads++;
-      return new Response(artifact.archive);
-    });
+    const root = await temporaryRoot();
+    const changed = vi.fn();
+    const service = await createService(
+      root,
+      async (url) => {
+        if (String(url).endsWith('/packages')) return json({ packages: [descriptor] });
+        downloads++;
+        return new Response(artifact.archive);
+      },
+      Date.now,
+      changed
+    );
     try {
       await refresh(service);
+      const old = await service.acquire('imagegen', '1.0.0');
+      changed.mockClear();
       descriptor = { ...descriptor, version: '2.0.0' };
       await refresh(service);
       expect(downloads).toBe(1);
-      expect(service.capability()).toEqual({ apiVersion: 1, packages: [artifact.descriptor] });
-      const pin = await service.acquire('imagegen', '1.0.0');
+      expect(service.capability()).toEqual({ apiVersion: 1, packages: [descriptor] });
+      expect(changed).toHaveBeenCalledOnce();
+      const pin = await service.acquire('imagegen', descriptor.version);
+      expect(pin.package.version).toBe('2.0.0');
+      expect(pin.directory).toBe(old.directory);
+      expect(old.package.version).toBe('1.0.0');
+      await old.release();
+      await (await service.acquire('imagegen', '1.0.0')).release();
       expect(pin.manifest.version).toBe('1.0.0');
       await pin.release();
+      await refresh(service);
+      expect(changed).toHaveBeenCalledOnce();
+      expect(downloads).toBe(1);
+    } finally {
+      await service.stop();
+    }
+    const restarted = await createService(root, async () => new Response(null, { status: 503 }));
+    try {
+      await refresh(restarted);
+      expect(restarted.capability().packages).toEqual([descriptor]);
+    } finally {
+      await restarted.stop();
+    }
+  });
+
+  it('keeps the last persisted content through failed index writes without retaining removed packages', async () => {
+    const root = await temporaryRoot();
+    const original = makePackage('1.0.0');
+    const removed = makePackage('1.0.0', 'other', 'other');
+    const replacement = makePackage('2.0.0', 'hotfix');
+    let catalog = [original.descriptor, removed.descriptor];
+    let current = original;
+    let now = 0;
+    const service = await createService(
+      root,
+      async (url) => {
+        if (String(url).endsWith('/packages')) return json({ packages: catalog });
+        return new Response(String(url).includes('/other/') ? removed.archive : current.archive);
+      },
+      () => now
+    );
+    const label = { ...original.descriptor, version: '2.0.0' };
+    const write = vi.spyOn(ConnectorStore.prototype, 'writeActive');
+    try {
+      await refresh(service);
+      catalog = [label, removed.descriptor];
+      await refresh(service);
+      write.mockRejectedValue(new Error('Disk full'));
+      now += 600_000;
+      current = replacement;
+      catalog = [replacement.descriptor];
+      await refresh(service);
+      expect(service.capability().packages).toEqual([replacement.descriptor]);
+    } finally {
+      write.mockRestore();
+      await service.stop();
+    }
+    const restarted = await createService(root, async () => new Response(null, { status: 503 }));
+    try {
+      await refresh(restarted);
+      expect(restarted.capability().packages).toEqual([label]);
+    } finally {
+      await restarted.stop();
+    }
+  });
+
+  it('does not reuse a cached archive under another package ID', async () => {
+    const artifact = makePackage('1.0.0');
+    let descriptor = artifact.descriptor;
+    const service = await createService(await temporaryRoot(), async (url) =>
+      String(url).endsWith('/packages')
+        ? json({ packages: [descriptor] })
+        : new Response(artifact.archive)
+    );
+    try {
+      await refresh(service);
       descriptor = { ...descriptor, id: 'another' };
       await refresh(service);
       expect(service.capability()).toMatchObject({
