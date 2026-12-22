@@ -80,7 +80,6 @@ export const workspaceInspectorZhCN = {
       files3: '文件',
       search: '搜索',
       refreshFiles: '刷新文件',
-      refreshFiles2: '刷新文件',
       uploadFiles: '上传文件',
       uploadFiles2: '上传文件',
       foldersCannotBeDroppedCompressThemBefore: '不支持拖入文件夹，请先压缩后上传。',

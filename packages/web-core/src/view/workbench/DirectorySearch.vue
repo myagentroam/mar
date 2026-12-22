@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { MarButton } from '@myagentroam/mar-ui/button';
 import { marIcon } from '@myagentroam/mar-ui/icons';
+import SearchInputAction from './SearchInputAction.vue';
 import { MarInput } from '@myagentroam/mar-ui/input';
 
 const query = defineModel<string>({ required: true });
@@ -27,16 +27,11 @@ defineEmits<{ refresh: [] }>();
       :clear-icon="marIcon('clear-input')"
     >
       <template #suffix>
-        <span class="directory-search-divider" aria-hidden="true" />
-        <MarButton
-          v-tooltip="refreshLabel"
-          class="directory-refresh-button directory-search-action mar-icon-action mar-icon-action--inline mar-workbench-action"
-          :aria-label="refreshLabel"
-          :disabled="disabled || refreshing"
+        <SearchInputAction
+          class="directory-refresh-button"
+          :label="refreshLabel"
+          :disabled="disabled"
           :loading="refreshing"
-          :aria-busy="refreshing"
-          :icon="marIcon('refresh')"
-          text
           @click="$emit('refresh')"
         />
       </template>

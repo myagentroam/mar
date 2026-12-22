@@ -18,8 +18,8 @@
   min-height: calc(var(--composer-toolbar-row-height) + 2 * var(--composer-toolbar-padding-block));
   align-items: center;
   gap: var(--composer-config-gap);
-  padding: var(--composer-toolbar-padding-block) 0.75rem var(--composer-toolbar-padding-block)
-    0.25rem;
+  padding-block: var(--composer-toolbar-padding-block);
+  padding-inline: 0.75rem;
 }
 
 /* Match the Composer dropdown triggers without replacing the Select or Dropdown interaction. */
@@ -202,7 +202,7 @@
     --composer-dropdown-trigger-gap: 0.125rem;
     --composer-toolbar-row-height: 36px;
     --composer-toolbar-padding-block: 0.18rem;
-    padding-right: var(--composer-toolbar-padding-block);
+    padding-inline: var(--composer-toolbar-padding-block);
   }
 
   /* A 28px painted circle inside a 36px target keeps equal optical insets. */

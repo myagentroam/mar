@@ -90,7 +90,6 @@ export const workspaceInspectorEnUS = {
       files3: 'Files',
       search: 'Search',
       refreshFiles: 'Refresh files',
-      refreshFiles2: 'Refresh files',
       uploadFiles: 'Upload files',
       uploadFiles2: 'Upload files',
       foldersCannotBeDroppedCompressThemBefore:

@@ -688,6 +688,7 @@ for (const theme of ['daylight', 'dark']) {
       .getByRole('button', { name: /node-1/ })
       .click();
     await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+    await page.getByRole('tab', { name: '文件', exact: true }).click();
     await expect(page.getByRole('treeitem', { name: 'src/main.ts', exact: true })).toBeVisible();
     await expect(page.locator('html')).toHaveCSS(
       'color-scheme',
@@ -798,7 +799,14 @@ for (const theme of ['daylight', 'dark']) {
       for (const [height, selectors] of [
         [44, ['.session-heading', '.conversation-panel .conversation-header']],
         [30, ['.session-search .mar-ui-input', '.session-search-button']],
-        [30, ['.file-display-filter', '.explorer-toolbar > button']]
+        [
+          30,
+          [
+            '.file-display-filter',
+            '.file-display-filter .directory-search-action',
+            '.explorer-toolbar > button'
+          ]
+        ]
       ] as const) {
         const boxes = await Promise.all(
           selectors.map((s) => page.locator(s).first().boundingBox())
@@ -2153,6 +2161,7 @@ test('Files filtering affects only loaded tree entries and clearing restores the
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
 
   const tree = page.getByRole('tree', { name: '文件树' });
   const filter = page.getByRole('textbox', { name: '显示过滤' });
@@ -2180,7 +2189,9 @@ test('Files filtering affects only loaded tree entries and clearing restores the
   await filter.fill('missing');
   await expect(tree.getByRole('treeitem', { name: /main\.ts/ })).toHaveCount(0);
   await expect(page.locator('.file-explorer').getByText('没有匹配的文件或目录。')).toBeVisible();
-  await filter.clear();
+  await page.locator('.file-display-filter .mar-ui-input__clear').click();
+  await expect(filter).toHaveValue('');
+  await expect(filter).toBeFocused();
   await expect(tree.getByRole('treeitem', { name: /main\.ts/ })).toBeVisible();
 });
 

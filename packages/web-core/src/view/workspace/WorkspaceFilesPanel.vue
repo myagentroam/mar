@@ -4,6 +4,7 @@ import './git-inline-loading.css';
 import '@myagentroam/mar-ui/region-status.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
+import SearchInputAction from '../workbench/SearchInputAction.vue';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
@@ -374,25 +375,23 @@ defineExpose({
       />
       <MarInput
         v-model="fileDisplayFilter"
+        prefix-icon="search"
         class="file-display-filter mar-quick-filter"
         :aria-label="translate('workspaceDisplayFilter.label')"
         clearable
         :placeholder="translate('workspaceDisplayFilter.placeholder')"
         :clear-icon="marIcon('clear-input')"
       >
-        <template #prefix><MarIcon name="search" /></template>
+        <template #suffix>
+          <SearchInputAction
+            class="file-explorer-utility-button"
+            :label="translate('generated.workspaceInspector.refreshFiles')"
+            :disabled="filesBusy"
+            :loading="buttonLoading"
+            @click="emit('refresh')"
+          />
+        </template>
       </MarInput>
-      <button
-        v-tooltip="translate('generated.workspaceInspector.refreshFiles2')"
-        class="file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
-        :disabled="filesBusy"
-        :aria-label="translate('generated.workspaceInspector.refreshFiles')"
-        :aria-busy="buttonLoading || undefined"
-        type="button"
-        @click="emit('refresh')"
-      >
-        <MarIcon :name="buttonLoading ? 'loading-action' : 'refresh'" />
-      </button>
       <button
         v-tooltip="translate('generated.workspaceInspector.uploadFiles2')"
         class="file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"

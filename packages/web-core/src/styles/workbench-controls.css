@@ -32,7 +32,7 @@
   text-overflow: ellipsis;
 }
 
-.directory-search .mar-quick-filter .mar-ui-input__body {
+.mar-quick-filter .mar-ui-input__body:has(.directory-search-action) {
   padding-inline-end: 1px;
 }
 .directory-search-divider {

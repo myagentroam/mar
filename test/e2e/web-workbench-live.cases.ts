@@ -979,13 +979,16 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   await expect(page.getByRole('button', { name: '返回上级', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '返回根目录' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '搜索文件' })).toHaveCount(0);
-  const refreshFilesButton = page.getByRole('button', { name: '刷新文件' });
+  const refreshFilesButton = page
+    .locator('.file-display-filter')
+    .getByRole('button', { name: '刷新文件', exact: true });
   await expect(refreshFilesButton).toBeVisible();
   await expect(page.getByRole('button', { name: '上传文件' })).toBeVisible();
   await expect(refreshFilesButton).toHaveAttribute('type', 'button');
   await expect(refreshFilesButton).toHaveClass(/file-explorer-utility-button/u);
   await expect(refreshFilesButton).toHaveClass(/mar-icon-action/u);
-  await expect(refreshFilesButton).not.toHaveClass(/mar-ui-button/u);
+  await refreshFilesButton.hover();
+  await expect(refreshFilesButton).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(page.getByRole('button', { name: '.. 返回上级目录' })).toHaveCount(0);
   await expect(page.getByRole('treeitem', { name: 'project' })).toHaveAttribute(
     'aria-expanded',

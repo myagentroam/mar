@@ -951,12 +951,12 @@ for (const theme of ['daylight', 'dark']) {
       },
       {
         panel: 'Files',
-        selector: '.explorer-toolbar > button',
+        selector: '.file-display-filter .directory-search-action',
         path: '/fixture/files'
       },
       {
         panel: 'Search',
-        selector: '.content-search-button',
+        selector: '.content-search-toolbar .mar-ui-input .content-search-button',
         path: '/content/search'
       }
     ]) {
@@ -1094,7 +1094,12 @@ for (const theme of ['daylight', 'dark']) {
             expect(input!.x - bounds!.x).toBeGreaterThanOrEqual(6);
             expect(bounds!.x + bounds!.width - action!.x - action!.width).toBeGreaterThanOrEqual(6);
             expect(bounds!.y + bounds!.height - input!.y - input!.height).toBeGreaterThanOrEqual(6);
+            const refresh = toolbar.locator('.mar-ui-input .directory-search-action');
+            await expect(refresh).toBeVisible();
+            const initial = await refresh.boundingBox();
             await toolbar.getByRole('textbox').fill('workspace');
+            await expect(toolbar.locator('.mar-ui-input__clear')).toBeVisible();
+            expect(await refresh.boundingBox()).toEqual(initial);
             await toolbar.getByRole('textbox').focus();
             await expect(toolbar.getByRole('textbox')).toBeFocused();
           }

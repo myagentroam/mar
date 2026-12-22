@@ -191,6 +191,7 @@ const request = async <T,>(): Promise<T> => ({}) as T;
       />
     </section>
     <WorkspaceSessionList
+      active
       :sessions="[]"
       :selected-session-id="undefined"
       :mobile-viewport="false"

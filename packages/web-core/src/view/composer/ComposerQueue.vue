@@ -842,6 +842,7 @@ onMounted(() => {
 }
 
 .goal-card {
+  background: var(--work-item-fill, transparent);
   display: grid;
   align-items: center;
   gap: 8px;
@@ -855,6 +856,7 @@ onMounted(() => {
 
 .queue-item {
   position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr) max-content;
   align-items: center;
@@ -902,12 +904,23 @@ onMounted(() => {
 
 @media (any-hover: hover) {
   .work-item:not(.editing):hover {
-    background: var(--mar-fill-row-hover);
+    --work-item-fill: var(--mar-fill-row-hover);
   }
 }
 
 .work-item:not(.editing):focus-within {
-  background: var(--mar-fill-subtle);
+  --work-item-fill: var(--mar-fill-subtle);
+}
+
+/* Inset only the highlight, keeping the whole row available for drag and drop. */
+.queue-item:not(.editing, [data-drop-edge])::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 3px 0 2px;
+  border-radius: inherit;
+  background: var(--work-item-fill, transparent);
+  pointer-events: none;
 }
 
 .work-item-kind {

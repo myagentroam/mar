@@ -896,6 +896,22 @@ for (const width of [1280, 390]) {
             precision
           );
           expect(layout.scrolls).toBe(count === 8);
+          if (width >= 768 && count === 3) {
+            const middle = rows.nth(1);
+            await middle.hover();
+            const highlight = await middle.evaluate((row) => {
+              const fill = getComputedStyle(row, '::after');
+              const divider = getComputedStyle(row, '::before');
+              return {
+                color: fill.backgroundColor,
+                above: parseFloat(fill.top) - parseFloat(divider.borderTopWidth),
+                below: parseFloat(fill.bottom)
+              };
+            });
+            expect(highlight.color).not.toBe('rgba(0, 0, 0, 0)');
+            expect(highlight.above).toBe(2);
+            expect(highlight.below).toBe(2);
+          }
           await queue.screenshot({
             path: testInfo.outputPath(`pending-work-${theme}-${width}-${count}.png`)
           });

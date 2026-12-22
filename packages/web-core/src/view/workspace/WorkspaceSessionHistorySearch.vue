@@ -6,6 +6,7 @@ import './inspector-row.css';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import SearchInputAction from '../workbench/SearchInputAction.vue';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
@@ -215,17 +216,17 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
           :aria-label="translate('generated.workspaceInspector.searchSessionHistory')"
           :placeholder="translate('generated.workspaceInspector.searchSessionHistory')"
           maxlength="256"
-        />
-        <button
-          v-tooltip="translate('generated.workspaceInspector.runSessionHistorySearch')"
-          class="file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
-          :aria-label="translate('generated.workspaceInspector.runSessionHistorySearch')"
-          :aria-busy="buttonLoading || undefined"
-          :disabled="loading"
-          type="submit"
         >
-          <MarIcon :name="buttonLoading ? 'loading-action' : 'refresh'" />
-        </button>
+          <template #suffix>
+            <SearchInputAction
+              class="file-explorer-utility-button"
+              :label="translate('generated.workspaceInspector.runSessionHistorySearch')"
+              :disabled="loading"
+              :loading="buttonLoading"
+              native-type="submit"
+            />
+          </template>
+        </MarInput>
       </form>
 
       <!-- Keep retry reachable without scrolling away from the current hits. -->
@@ -363,10 +364,6 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
 }
 
 .session-history-search__landmark {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.25rem;
   border-bottom: 1px solid var(--mar-workbench-divider);
   padding-block: 0.375rem;
 }

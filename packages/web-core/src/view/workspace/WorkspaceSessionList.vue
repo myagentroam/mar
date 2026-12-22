@@ -13,6 +13,7 @@ import '../session/session-markers.css';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarTag } from '@myagentroam/mar-ui/tag';
+import SearchInputAction from '../workbench/SearchInputAction.vue';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -481,19 +482,14 @@ function submitSessionSearch(): void {
         :clear-icon="marIcon('clear-input')"
       >
         <template #suffix>
-          <span class="directory-search-divider" aria-hidden="true" />
-          <button
-            v-tooltip="searchActionLabel"
-            class="session-search-button directory-search-action mar-icon-action mar-icon-action--inline mar-workbench-action"
-            :aria-label="searchActionLabel"
-            :aria-busy="searchActionLoading || undefined"
+          <SearchInputAction
+            class="session-search-button"
+            :label="searchActionLabel"
             :disabled="!nodeReady || searching || refreshing"
-            type="submit"
-          >
-            <MarIcon
-              :name="searchActionLoading ? 'loading-action' : pendingSearch ? 'search' : 'refresh'"
-            />
-          </button>
+            :loading="searchActionLoading"
+            :icon="pendingSearch ? 'search' : 'refresh'"
+            native-type="submit"
+          />
         </template>
       </MarInput>
     </form>

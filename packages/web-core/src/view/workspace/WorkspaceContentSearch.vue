@@ -5,6 +5,7 @@ import './inspector-row.css';
 import '@myagentroam/mar-ui/region-status.css';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
+import SearchInputAction from '../workbench/SearchInputAction.vue';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { computed, nextTick, ref } from 'vue';
@@ -93,21 +94,22 @@ defineExpose({
           ref="contentSearchInput"
           v-model="contentQuery"
           prefix-icon="search"
+          clearable
           :aria-label="translate('generated.workspaceInspector.searchFileContents')"
           maxlength="256"
           :placeholder="translate('generated.workspaceInspector.searchFileContents')"
           class="mar-quick-filter"
-        />
-        <button
-          v-tooltip="translate('generated.workspaceInspector.runContentSearch')"
-          class="content-search-button file-explorer-utility-button mar-workbench-action mar-icon-button mar-icon-action"
-          :disabled="contentSearchLoading"
-          :aria-label="translate('generated.workspaceInspector.runContentSearch')"
-          :aria-busy="buttonLoading || undefined"
-          type="submit"
         >
-          <MarIcon :name="buttonLoading ? 'loading-action' : 'refresh'" />
-        </button>
+          <template #suffix>
+            <SearchInputAction
+              class="content-search-button file-explorer-utility-button"
+              :label="translate('generated.workspaceInspector.runContentSearch')"
+              :disabled="contentSearchLoading"
+              :loading="buttonLoading"
+              native-type="submit"
+            />
+          </template>
+        </MarInput>
       </form>
       <div class="content-search-options">
         <MarCheckbox v-model="contentUseRegex">{{
@@ -231,10 +233,6 @@ defineExpose({
 }
 
 .content-search-toolbar form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.25rem;
   margin: 0;
 }
 

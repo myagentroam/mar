@@ -918,7 +918,9 @@ test('Search opens the main-session hit, pages in both directions and returns to
   await expect(search).not.toHaveAttribute('required');
   await expect(aside.getByText('搜索会话历史', { exact: true })).toHaveCount(0);
   await expect(aside.getByText(/不包含子会话/)).toHaveCount(0);
-  const refresh = aside.getByRole('button', { name: '执行会话历史搜索', exact: true });
+  const refresh = aside
+    .locator('.session-history-search .mar-ui-input')
+    .getByRole('button', { name: '执行会话历史搜索', exact: true });
   await expect(refresh).toHaveAttribute('type', 'submit');
   await expect(refresh).toHaveText('');
   await expect(refresh.locator('[data-mar-icon="refresh"]')).toBeVisible();

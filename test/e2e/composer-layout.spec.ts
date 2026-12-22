@@ -70,6 +70,12 @@ for (const theme of ['daylight', 'dark']) {
         );
         const hostedBox = (await hostedToolbar.boundingBox())!;
         const workspaceBox = (await workspaceToolbar.boundingBox())!;
+        for (const toolbar of [hostedToolbar, workspaceToolbar]) {
+          const bounds = (await toolbar.boundingBox())!;
+          const plus = (await toolbar.locator('.mar-composer-attachment').boundingBox())!;
+          const last = (await toolbar.locator('.mar-composer-action').last().boundingBox())!;
+          expect(plus.x - bounds.x).toBeCloseTo(bounds.x + bounds.width - last.x - last.width, 1);
+        }
         expect(hostedBox.height).toBeCloseTo(workspaceBox.height, 1);
         if (width < 768) expect(hostedBox.height).toBeCloseTo(36 + 2 * 0.18 * 16, 1);
         if (state === 'ready') {
