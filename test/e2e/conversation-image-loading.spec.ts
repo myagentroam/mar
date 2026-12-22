@@ -7,6 +7,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/file-preview/src/providers/ImagePreviewViewport.vue
 // @test-covers packages/web-core/src/view/workspace/DecodedPreviewImage.vue
 // @test-covers packages/web-core/src/view/conversation/ConversationImageThumbnail.vue
+// @test-covers packages/web-core/src/view/conversation/conversation-thumbnail.css
 // @test-covers packages/web-core/src/view/conversation/ImagePreviewDialogs.vue
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 let images: Server;
@@ -254,7 +255,8 @@ test('a pending thumbnail survives streaming and fades only on its first load', 
     gate.resolve();
     await expect(image).toHaveCSS('opacity', '1');
     await expect(frame).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    expect(await frame.boundingBox()).toEqual(reserved);
+    expect(await frame.boundingBox()).toMatchObject({ width: 160, height: 100 });
+    expect(await image.boundingBox()).toEqual(await frame.boundingBox());
     await expect.poll(() => pending.evaluate(({ fades }) => fades)).toBe(1);
     await input.fill('![Waiting](pending.png) more text and another update');
     expect(await pending.evaluate(({ element, fades }) => [element.isConnected, fades])).toEqual([
@@ -272,7 +274,7 @@ test('a pending thumbnail survives streaming and fades only on its first load', 
   expect(requests).toBe(1);
 });
 
-test('a linked thumbnail keeps its frame when a tiny image loads', async ({ page }) => {
+test('a linked thumbnail shrinks to a tiny image without enlarging it', async ({ page }) => {
   const gate = Promise.withResolvers<void>();
   await page.route('**/images/tiny.png?**', async (route) => {
     await gate.promise;
@@ -292,10 +294,80 @@ test('a linked thumbnail keeps its frame when a tiny image loads', async ({ page
     await expect(image.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(image).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(image).toHaveCSS('border-top-width', '0px');
-    expect(await image.boundingBox()).toEqual(pending);
+    expect(await image.boundingBox()).toMatchObject({ width: 12, height: 24 });
+    expect(await image.locator('..').boundingBox()).toEqual(await image.boundingBox());
     expect(pending).toMatchObject({ width: 160, height: 120 });
   } finally {
     gate.resolve();
+  }
+});
+
+test('an attachment-only flex row takes only the displayed thumbnail width', async ({ page }) => {
+  await page.goto(`${fixture.url}conversation-image-loading.html`);
+  const image = page.locator('.conversation-user-image');
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  const row = page.locator('main');
+  await row.evaluate((main) => {
+    main.style.cssText = 'display: flex; flex-wrap: wrap; width: fit-content';
+    for (const sibling of main.querySelectorAll<HTMLElement>(
+      ':scope > :not(.conversation-user-image-button)'
+    ))
+      sibling.style.display = 'none';
+  });
+  expect(await row.boundingBox()).toEqual(await image.boundingBox());
+  await row.evaluate((main) => (main.style.maxWidth = '80px'));
+  expect(await image.boundingBox()).toMatchObject({ width: 80, height: 50 });
+  expect(await row.boundingBox()).toEqual(await image.boundingBox());
+});
+
+test('extreme aspect ratios keep a nonzero preview target', async ({ page }) => {
+  await page.route('**/images/strip*', (route) => {
+    const [width, height] = route.request().url().includes('wide') ? [30000, 1] : [1, 30000];
+    return route.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>`
+    });
+  });
+  await page.goto(`${fixture.url}conversation-image-loading.html?stream&first=strip`);
+  await page
+    .getByLabel('Reply')
+    .fill('![Wide](strip-wide.png) [![Tall](strip.png)](https://example.org)');
+  const images = page.locator('main img[data-image-state="ready"]');
+  await expect(images).toHaveCount(3);
+  for (const image of await images.all()) {
+    const box = await image.boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(1);
+    expect(box!.height).toBeGreaterThanOrEqual(1);
+    expect(await image.locator('..').boundingBox()).toEqual(box);
+  }
+});
+
+test('mixed thumbnails fit their images and resize with a narrow message', async ({ page }) => {
+  await page.goto(`${fixture.url}conversation-image-loading.html?stream&first=portrait`);
+  await page
+    .getByLabel('Reply')
+    .fill('![Wide](picture.png) [![Tall](portrait)](https://example.org)');
+  const images = page.locator('.agent-markdown img');
+  await expect(page.locator('.agent-markdown img[data-image-state="ready"]')).toHaveCount(2);
+  const attachment = page.locator('.conversation-user-image');
+  await expect(attachment).toHaveAttribute('data-image-state', 'ready');
+  for (const width of [260, 48, 160]) {
+    await page.locator('main').evaluate((main, width) => {
+      main.style.boxSizing = 'content-box';
+      main.style.width = `${width}px`;
+    }, width);
+    for (const [node, w, h] of [
+      [attachment, 60, 120],
+      [images.first(), 160, 100],
+      [images.last(), 60, 120]
+    ] as const) {
+      const box = await node.boundingBox();
+      expect(box).toMatchObject({
+        width: Math.min(width, w),
+        height: (Math.min(width, w) * h) / w
+      });
+      expect(await node.locator('..').boundingBox()).toEqual(box);
+    }
   }
 });
 
@@ -501,7 +573,12 @@ for (const [name, width, height] of [
         (window as unknown as { imageDecodeState: { block: boolean } }).imageDecodeState.block =
           false;
       });
-      await page.locator('.conversation-user-image').click();
+      const thumbnailImage = page.locator('.conversation-user-image');
+      await expect(thumbnailImage).toHaveAttribute('data-image-state', 'ready');
+      const bounds = await thumbnailImage.boundingBox();
+      expect(bounds).toMatchObject({ width: (120 * width) / height, height: 120 });
+      expect(await thumbnailImage.locator('..').boundingBox()).toEqual(bounds);
+      await thumbnailImage.click();
       const dialog = page.getByRole('dialog', { name: 'Image preview', exact: true });
       const image = dialog.locator('img');
       await expect(image).toBeVisible();

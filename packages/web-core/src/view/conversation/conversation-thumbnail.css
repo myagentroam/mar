@@ -1,26 +1,33 @@
-/* A stable frame for message thumbnails with no intrinsic dimensions in the
-   payload. Fit, never crop or enlarge, and keep failures in the same slot. */
+/* Reserve the fallback frame only until the image is ready. The actual
+   thumbnail must size its own hit target, including in mixed flex rows. */
 button.conversation-user-image-button,
 .agent-markdown button.agent-markdown-image[data-image-preview],
 .agent-markdown a:has(> img[data-image-source]:only-child) {
-  width: 160px;
-  max-width: 100%;
-  aspect-ratio: 4 / 3;
+  max-width: min(160px, 100%);
+  align-self: flex-start;
   box-sizing: border-box;
   align-items: center;
   justify-content: center;
   background: transparent;
   &:not(:has(> img[data-image-state='ready'])) {
+    width: 160px;
+    aspect-ratio: 4 / 3;
     background-color: color-mix(in srgb, var(--mar-text-primary, CanvasText) 8%, transparent);
   }
 }
-button.conversation-user-image-button > img.conversation-user-image,
-.agent-markdown button.agent-markdown-image > img {
+:is(.conversation-user-image, .agent-markdown img[data-image-source])[data-image-state='ready'] {
+  /* Extreme aspect ratios can round the short side down to zero. */
+  min-width: 1px;
+  min-height: 1px;
+  object-fit: scale-down;
+}
+button.conversation-user-image-button > img.conversation-user-image:not([data-image-state]),
+.agent-markdown button.agent-markdown-image > img:not([data-image-state]) {
   max-width: 100%;
   max-height: 100%;
   object-fit: scale-down;
 }
-.agent-markdown a > img[data-image-source] {
+.agent-markdown a > img[data-image-source]:not([data-image-state='ready']) {
   width: 160px;
   height: auto;
   aspect-ratio: 4/3;

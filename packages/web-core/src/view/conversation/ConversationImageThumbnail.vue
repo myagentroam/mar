@@ -74,7 +74,6 @@ function onImageEvent(event: Event): void {
 <style scoped>
 .conversation-user-image-button {
   display: inline-flex;
-  max-width: 160px;
   max-height: 120px;
   padding: 0;
   overflow: hidden;
@@ -85,6 +84,7 @@ function onImageEvent(event: Event): void {
 .conversation-user-image {
   display: block;
   box-sizing: border-box;
+  /* A percentage cap is indefinite when the message measures its fit-content width. */
   max-width: 160px;
   max-height: 120px;
   border-radius: 6px;
