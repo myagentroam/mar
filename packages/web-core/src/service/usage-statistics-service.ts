@@ -68,6 +68,7 @@ export class UsageStatisticsService {
       }
       this.interacting = false;
       this.state.overview = undefined;
+      this.state.refreshFailed = false;
       this.state.recordsStale = false;
       this.recordsQuery = undefined;
     }

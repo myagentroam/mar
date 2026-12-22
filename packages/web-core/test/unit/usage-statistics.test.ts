@@ -579,6 +579,30 @@ describe('usage statistics service', () => {
     service.dispose();
   });
 
+  it('clears the previous automatic refresh warning as soon as the purpose changes', async () => {
+    vi.useFakeTimers();
+    const request = vi.fn(async (path: string): Promise<unknown> =>
+      path.includes('/overview') ? overview() : { records: [], total: '0', nextCursor: null }
+    );
+    const service = new UsageStatisticsService(request as Requester, vi.fn());
+    try {
+      await service.load(query({ purpose: 'compact' }));
+      service.startAutoRefresh(
+        Object.assign(new EventTarget(), { visibilityState: 'visible' as const })
+      );
+      request.mockRejectedValueOnce(new Error('offline'));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(service.state.refreshFailed).toBe(true);
+
+      const loading = service.load(query({ purpose: 'conversation' }), { reset: true });
+      expect(service.state.loading).toBe(true);
+      expect(service.state.refreshFailed).toBe(false);
+      expect(await loading).toBe(true);
+    } finally {
+      service.dispose();
+    }
+  });
+
   it('does not replace records when interaction starts during an automatic request', async () => {
     vi.useFakeTimers();
     const visibility = Object.assign(new EventTarget(), {
