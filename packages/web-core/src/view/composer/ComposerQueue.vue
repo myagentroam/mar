@@ -901,12 +901,12 @@ onMounted(() => {
 }
 
 @media (any-hover: hover) {
-  .work-item:hover {
+  .work-item:not(.editing):hover {
     background: var(--mar-fill-row-hover);
   }
 }
 
-.work-item:focus-within {
+.work-item:not(.editing):focus-within {
   background: var(--mar-fill-subtle);
 }
 
@@ -928,9 +928,8 @@ onMounted(() => {
   line-height: 1.5;
 }
 
-.composer-queue li.editing {
-  align-items: center;
-  background: var(--mar-fill-subtle);
+.composer-queue-input {
+  background: transparent;
 }
 
 .queue-item-content {
@@ -939,11 +938,12 @@ onMounted(() => {
 }
 
 .composer-queue-input :deep(textarea) {
-  min-height: 28px !important;
+  --queue-input-min-height: 28px;
+  min-height: var(--queue-input-min-height) !important;
   resize: none;
   color: var(--mar-text-primary);
   font-size: var(--mar-font-size-meta);
-  padding: 4px 6px;
+  padding: max(4px, (var(--queue-input-min-height) - 1lh) / 2) 6px;
   line-height: 1.55;
 }
 
@@ -960,6 +960,8 @@ onMounted(() => {
 }
 
 .queue-item.editing {
+  --queue-editor-inset: 3px;
+  padding-block: var(--queue-editor-inset);
   -webkit-user-select: text;
   user-select: text;
 }
@@ -1039,12 +1041,12 @@ onMounted(() => {
   }
 
   .composer-queue-input :deep(textarea) {
-    /* The actions share the editor row; only the source and pinned content take extra height. */
+    /* Keep the editor and actions visible below pinned content, including the row insets. */
     max-height: calc(
-      var(--composer-work-max-height) - 6px - var(--queue-source-space, 0px) -
-        var(--queue-goal-space, 0px) - var(--queue-paused-space, 0px)
+      var(--composer-work-max-height) - 6px - 2 * var(--queue-editor-inset) -
+        var(--queue-source-space, 0px) - var(--queue-goal-space, 0px) -
+        var(--queue-paused-space, 0px)
     );
-    padding-block: 2px;
   }
 
   .work-item {

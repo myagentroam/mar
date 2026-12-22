@@ -1219,6 +1219,9 @@ for (const theme of ['daylight', 'dark']) {
             await expect(input).toHaveCSS('font-weight', typography.weight);
             if (kind === 'queue') {
               const editor = queue.locator('.composer-queue-input');
+              const row = queue.locator('.queue-item.editing');
+              await expect(row).toHaveCSS('padding-block', '3px');
+              await expect(editor).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
               await expect(input).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
               await page.mouse.move(0, 0);
               await input.blur();
@@ -1234,6 +1237,7 @@ for (const theme of ['daylight', 'dark']) {
                 );
               }
               await input.focus();
+              await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
               await expect(editor).toHaveCSS(
                 'box-shadow',
                 `${colors.inputBorderFocus} 0px 0px 0px 1px inset`

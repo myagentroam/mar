@@ -652,14 +652,14 @@ onBeforeUnmount(() => {
     <Transition name="conversation-latest">
       <MarButton
         v-if="showLatest"
+        v-tooltip="translate('generated.conversationScroll.jumpToLatest')"
+        :aria-label="translate('generated.conversationScroll.jumpToLatest')"
         class="conversation-latest"
-        icon="to-bottom"
-        round
+        icon="arrow-down"
+        circle
         native-type="button"
         @click="emit('latest')"
-      >
-        {{ translate('generated.conversationScroll.jumpToLatest') }}
-      </MarButton>
+      />
     </Transition>
     <div v-if="$slots.status" class="conversation-status" :class="{ 'has-latest': showLatest }">
       <slot name="status" />
@@ -687,6 +687,7 @@ onBeforeUnmount(() => {
 }
 
 .conversation-scroll-region {
+  --latest-button-size: 32px;
   position: relative;
   flex: 1;
   min-width: 0;
@@ -924,6 +925,7 @@ onBeforeUnmount(() => {
 }
 
 .conversation-latest {
+  --mar-ui-button-icon-size: 18px;
   --mar-ui-button-fg: var(--mar-text-secondary);
   --mar-ui-button-bg: var(--mar-control-bg-color-overlay);
   --mar-ui-button-border: var(--mar-border-default);
@@ -937,7 +939,9 @@ onBeforeUnmount(() => {
   right: 1rem;
   bottom: calc(0.75rem + var(--working-overlap, 0px));
   z-index: 2;
-  min-height: 28px;
+  width: var(--latest-button-size);
+  height: var(--latest-button-size);
+  padding: 0;
   margin: 0;
   box-shadow: 0 2px 8px var(--mar-shadow-soft);
 }
@@ -974,7 +978,7 @@ onBeforeUnmount(() => {
 }
 
 .conversation-status.has-latest {
-  bottom: calc(0.75rem + var(--mar-utility-control-size) + 0.5rem + var(--working-overlap, 0px));
+  bottom: calc(0.75rem + var(--latest-button-size) + 0.5rem + var(--working-overlap, 0px));
 }
 
 @media (max-width: 767px) {

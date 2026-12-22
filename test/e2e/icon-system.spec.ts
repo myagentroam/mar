@@ -961,6 +961,16 @@ for (const theme of ['dark', 'light']) {
       const menu = page.getByRole('menu', { name: '添加附件' });
       const labels = [...(capture ? ['拍照'] : []), ...(photos ? ['照片'] : []), '文件'];
       await expect(menu.getByRole('menuitem')).toHaveText(labels);
+      const clip = menu
+        .getByRole('menuitem', { name: '文件' })
+        .locator('svg[data-mar-icon="attachment"]');
+      await expect(clip).toBeVisible();
+      await expect(clip).toHaveAttribute('aria-hidden', 'true');
+      const aspect = await clip.evaluate((svg: SVGSVGElement) => {
+        const { width, height } = svg.getBBox();
+        return height / width;
+      });
+      expect(aspect).toBeGreaterThan(1.8);
       await menu.screenshot({ path: info.outputPath('attachment-menu.png') });
       await page.keyboard.press('Escape');
       await expect(trigger).toBeFocused();

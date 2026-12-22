@@ -53,7 +53,7 @@ function choose(source: Source) {
         <MarDropdownItem v-if="supportsPhotos" command="photos" icon="image">{{
           translate('generated.composerToolbar.photos')
         }}</MarDropdownItem>
-        <MarDropdownItem v-if="supportsFiles" command="files" icon="document">{{
+        <MarDropdownItem v-if="supportsFiles" command="files" icon="attachment">{{
           translate('generated.composerToolbar.files')
         }}</MarDropdownItem>
       </MarDropdownMenu>

@@ -2480,13 +2480,14 @@ for (const theme of ['daylight', 'dark']) {
         await expect(latest).toBeVisible();
         const status = page.locator('.conversation-status');
         await expect(status).toHaveClass(/\bhas-latest\b/);
-        await expect(latest).toHaveClass(/\bmar-ui-button--round\b/);
+        await expect(latest).toHaveClass(/\bmar-ui-button--circle\b/);
+        await expect(latest).toHaveText('');
         await latest.scrollIntoViewIfNeeded();
         const tokens = await latest.evaluate((element) => {
           const icon = element
-            .querySelector('[data-mar-icon="to-bottom"]')!
+            .querySelector('[data-mar-icon="arrow-down"]')!
             .getBoundingClientRect();
-          const label = element.querySelector('.mar-ui-button__label')!.getBoundingClientRect();
+          const button = element.getBoundingClientRect();
           const probe = document.createElement('span');
           element.append(probe);
           const color = (token: string) => {
@@ -2501,12 +2502,18 @@ for (const theme of ['daylight', 'dark']) {
             pressed: color('--mar-fill-selection'),
             border: color('--mar-border-default'),
             focus: color('--mar-control-focus'),
-            iconGap: label.left - icon.right
+            width: button.width,
+            height: button.height,
+            offsetX: icon.x + icon.width / 2 - button.x - button.width / 2,
+            offsetY: icon.y + icon.height / 2 - button.y - button.height / 2
           };
           probe.remove();
           return result;
         });
-        expect(tokens.iconGap).toBeGreaterThanOrEqual(5);
+        expect(tokens.width).toBe(tokens.height);
+        expect(tokens.width).toBeGreaterThanOrEqual(32);
+        expect(Math.abs(tokens.offsetX)).toBeLessThan(1);
+        expect(Math.abs(tokens.offsetY)).toBeLessThan(1);
         await page.mouse.move(0, 0);
         await expect(latest).toHaveCSS('color', tokens.text);
         await expect(latest).toHaveCSS('background-color', tokens.background);
