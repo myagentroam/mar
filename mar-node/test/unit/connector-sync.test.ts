@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ConnectorPackage } from '@myagentroam/protocol';
@@ -7,6 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeConfig } from '../../src/config.js';
 import { ConnectorStore } from '../../src/connectors/store.js';
 import { ConnectorSyncService } from '../../src/connectors/sync.js';
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, stat: vi.fn(fs.stat) };
+});
 
 const roots: string[] = [];
 
@@ -222,6 +227,101 @@ describe('ConnectorSyncService', () => {
     );
     expect(restarted.capability().packages).toEqual([artifact.descriptor]);
     await restarted.stop();
+  });
+
+  it('recovers a temporarily unreadable install on the same service without downloading again', async () => {
+    const root = await temporaryRoot();
+    const artifact = makePackage('1.0.0');
+    let downloads = 0;
+    const fetcher: typeof fetch = async (url) => {
+      if (String(url).endsWith('/packages')) return json({ packages: [artifact.descriptor] });
+      downloads++;
+      return new Response(artifact.archive);
+    };
+    const first = await createService(root, fetcher);
+    await refresh(first);
+    await first.stop();
+
+    const unavailable = Object.assign(new Error('Temporary I/O failure'), { code: 'EIO' });
+    vi.mocked(stat).mockRejectedValue(unavailable);
+    const service = await createService(root, fetcher);
+    try {
+      expect(service.capability().packages).toEqual([]);
+      await refresh(service);
+      expect(service.capability()).toMatchObject({ packages: [], failures: [{ id: 'imagegen' }] });
+      vi.mocked(stat).mockReset();
+      await refresh(service);
+      expect(service.capability()).toEqual({ apiVersion: 1, packages: [artifact.descriptor] });
+      const pin = await service.acquire('imagegen', '1.0.0');
+      await pin.release();
+      expect(downloads).toBe(1);
+    } finally {
+      vi.mocked(stat).mockReset();
+      await service.stop();
+    }
+  });
+
+  it('preserves an install that recovers while the replacement downloads', async () => {
+    const root = await temporaryRoot();
+    const artifact = makePackage('1.0.0');
+    let restore: (() => Promise<void>) | undefined;
+    const fetcher: typeof fetch = async (url) => {
+      if (String(url).endsWith('/packages')) return json({ packages: [artifact.descriptor] });
+      await restore?.();
+      return new Response(artifact.archive);
+    };
+    const first = await createService(root, fetcher);
+    await refresh(first);
+    const pin = await first.acquire('imagegen', '1.0.0');
+    await pin.release();
+    await first.stop();
+    const entry = path.join(pin.directory, 'index.js');
+    const record = path.join(pin.directory, '.connector-install.json');
+    const original = (await readFile(record, 'utf8')) + '\n';
+    await writeFile(record, original);
+    const saved = path.join(root, 'saved.js');
+    await rename(entry, saved);
+    restore = () => rename(saved, entry);
+    const service = await createService(root, fetcher);
+    try {
+      await refresh(service);
+      expect(service.capability().packages).toEqual([artifact.descriptor]);
+      expect(await readFile(record, 'utf8')).toBe(original);
+    } finally {
+      await service.stop();
+    }
+  });
+
+  it('does not repair a digest through a redirected package directory', async () => {
+    const root = await temporaryRoot();
+    const artifact = makePackage('1.0.0');
+    const fetcher: typeof fetch = async (url) =>
+      String(url).endsWith('/packages')
+        ? json({ packages: [artifact.descriptor] })
+        : new Response(artifact.archive);
+    const first = await createService(root, fetcher);
+    await refresh(first);
+    const pin = await first.acquire('imagegen', '1.0.0');
+    await pin.release();
+    await first.stop();
+    const parent = path.dirname(pin.directory);
+    const outside = path.join(root, 'outside');
+    await rm(path.join(pin.directory, 'index.js'));
+    await rename(parent, outside);
+    await symlink(outside, parent, 'junction');
+    const service = await createService(root, fetcher);
+    try {
+      await refresh(service);
+      expect(service.capability().packages).toEqual([]);
+      await expect(
+        readFile(path.join(outside, path.basename(pin.directory), 'index.js'))
+      ).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(
+        await readFile(path.join(outside, path.basename(pin.directory), 'connector.json'), 'utf8')
+      ).toContain('imagegen');
+    } finally {
+      await service.stop();
+    }
   });
 
   it.each(['.connector-install.json', 'connector.json', 'index.js'])(

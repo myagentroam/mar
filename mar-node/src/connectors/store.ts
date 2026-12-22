@@ -1,7 +1,7 @@
 import { HOST_CATALOG_SKILL_MAX_BYTES } from '@myagentroam/agent/host';
 import { CORE_SCHEMA, dump, load } from 'js-yaml';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   connectorArchiveSchema,
@@ -36,7 +36,6 @@ export interface ConnectorVersionReference extends StoredConnectorVersion {
 export class ConnectorStore {
   private readonly versions = new Map<string, StoredConnectorVersion>();
   private readonly references = new Map<string, number>();
-  private readonly incomplete = new Set<string>();
   private initialized = false;
 
   constructor(private readonly root: string) {}
@@ -53,47 +52,81 @@ export class ConnectorStore {
       }
       const packageDirectory = path.join(this.root, packageId);
       for (const versionName of await directories(packageDirectory)) {
-        let version: string;
         try {
-          version = safeSegment(versionName);
+          await this.loadInstall(packageId, safeSegment(versionName));
         } catch {
-          continue;
-        }
-        const directory = path.join(packageDirectory, version);
-        try {
-          const record = parseInstallRecord(
-            JSON.parse(await readFile(path.join(directory, INSTALL_RECORD), 'utf8'))
-          );
-          const manifest = connectorManifestSchema.parse(
-            JSON.parse(await readFile(path.join(directory, 'connector.json'), 'utf8'))
-          );
-          if (
-            manifest.id !== record.package.id ||
-            manifest.version !== record.package.version ||
-            packageId !== safeSegment(record.package.id) ||
-            (version !== safeSegment(record.package.version) &&
-              version !== installName(record.package))
-          )
-            throw new Error('CONNECTOR_INSTALL_RECORD_INVALID');
-          for (const file of requiredFiles(manifest)) {
-            if (!(await stat(path.join(directory, file))).isFile())
-              throw new Error('CONNECTOR_MANIFEST_FILE_MISSING');
-          }
-          this.versions.set(record.package.contentHash, {
-            package: record.package,
-            manifest,
-            directory,
-            installedAt: record.installedAt
-          });
-        } catch (error) {
-          // Transient I/O errors are not evidence of a broken installation.
-          const code = (error as NodeJS.ErrnoException).code;
-          if (!code || code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR')
-            this.incomplete.add(directory);
+          // An unreadable install must not block startup. Catalog lookup retries it on demand.
         }
       }
     }
     this.initialized = true;
+  }
+
+  /** A scan can miss a package or its parent. Probe only the requested digest before downloading. */
+  async findInstalled(pkg: ConnectorPackage): Promise<StoredConnectorVersion | undefined> {
+    const cached = this.get(pkg.contentHash);
+    if (cached) return cached;
+    const installed = await this.probeInstall(pkg);
+    return installed === 'incomplete' ? undefined : installed;
+  }
+
+  private async probeInstall(
+    pkg: ConnectorPackage
+  ): Promise<StoredConnectorVersion | 'incomplete' | undefined> {
+    const packageId = safeSegment(pkg.id);
+    const version = installName(pkg);
+    const directory = path.join(this.root, packageId, version);
+    try {
+      // Match the startup scan: neither directory may redirect cache reads or replacement.
+      if (
+        !(await lstat(path.dirname(directory))).isDirectory() ||
+        !(await lstat(directory)).isDirectory()
+      )
+        throw new Error('CONNECTOR_INSTALL_RECORD_INVALID');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
+    return (await this.loadInstall(packageId, version)) ?? 'incomplete';
+  }
+
+  private async loadInstall(
+    packageId: string,
+    version: string
+  ): Promise<StoredConnectorVersion | undefined> {
+    const directory = path.join(this.root, packageId, version);
+    try {
+      const record = parseInstallRecord(
+        JSON.parse(await readFile(path.join(directory, INSTALL_RECORD), 'utf8'))
+      );
+      const manifest = connectorManifestSchema.parse(
+        JSON.parse(await readFile(path.join(directory, 'connector.json'), 'utf8'))
+      );
+      if (
+        manifest.id !== record.package.id ||
+        manifest.version !== record.package.version ||
+        packageId !== safeSegment(record.package.id) ||
+        (version !== safeSegment(record.package.version) && version !== installName(record.package))
+      )
+        throw new Error('CONNECTOR_INSTALL_RECORD_INVALID');
+      for (const file of requiredFiles(manifest)) {
+        if (!(await stat(path.join(directory, file))).isFile())
+          throw new Error('CONNECTOR_MANIFEST_FILE_MISSING');
+      }
+      const stored = {
+        package: record.package,
+        manifest,
+        directory,
+        installedAt: record.installedAt
+      };
+      this.versions.set(record.package.contentHash, stored);
+      return stored;
+    } catch (error) {
+      // Propagate transient I/O to the sync loop: neither download nor replace an unreadable install.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code && code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EISDIR') throw error;
+      return undefined;
+    }
   }
 
   /** A retained directory may belong to a pending run or a rolled-back release. */
@@ -249,10 +282,12 @@ export class ConnectorStore {
       const pkg = { ...descriptor, version: manifest.version };
       const record: ConnectorInstallRecord = { apiVersion: 1, package: pkg, installedAt };
       await openWriteExclusive(path.join(temporary, INSTALL_RECORD), JSON.stringify(record));
-      // Only replace a known incomplete cache after its verified replacement is ready.
-      if (this.incomplete.has(target)) {
-        await rm(target, { recursive: true, force: true });
-        this.incomplete.delete(target);
+      // A download can outlive a storage fault. Never delete based on a pre-download observation.
+      const current = await this.probeInstall(descriptor);
+      if (current === 'incomplete') await rm(target, { recursive: true, force: true });
+      else if (current) {
+        await rm(temporary, { recursive: true, force: true });
+        return current;
       }
       await rename(temporary, target);
       const stored = { package: pkg, manifest, directory: target, installedAt };

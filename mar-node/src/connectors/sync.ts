@@ -206,7 +206,8 @@ export class ConnectorSyncService {
           continue;
         }
         try {
-          let installed = store.get(descriptor.contentHash);
+          let installed = await store.findInstalled(descriptor);
+          if (!this.isCurrent(generation, signal)) return;
           if (installed && installed.package.id !== descriptor.id) {
             nextFailures.set(descriptor.id, 'CONNECTOR_MANIFEST_MISMATCH');
             continue;
