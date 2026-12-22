@@ -145,6 +145,7 @@ downloadTest(
   async ({ page }) => {
     await page.addInitScript(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture-csrf'));
     const bytes = Buffer.from('Hosted snapshot z\u00e9ro\n');
+    const previous = Buffer.alloc(8192, 65);
     const filePath = '**/api/nodes/node/conversations/conversation/files/file';
     const descriptors: Array<{ range?: { offset: number; length: number } }> = [];
     let carriers = 0;
@@ -162,7 +163,7 @@ downloadTest(
           relativePath: 'file.txt',
           displayName: 'file.txt',
           mimeType: 'text/plain',
-          size: bytes.byteLength,
+          size: descriptors.length === 0 ? previous.length : bytes.length,
           source: 'USER',
           createdAt: 1,
           updatedAt: 2
@@ -189,7 +190,8 @@ downloadTest(
           if (kind !== 'conversation-file-download' || descriptor === undefined) return undefined;
           return async (stream) => {
             const { offset, length } = descriptor.range ?? { offset: 0, length: bytes.byteLength };
-            await stream.write(bytes.subarray(offset, offset + length));
+            const current = grant === '0' ? previous : bytes;
+            await stream.write(current.subarray(offset, offset + length));
             await stream.endWrite();
             for await (const chunk of stream)
               throw new Error(`Unexpected reverse DATA (${chunk.byteLength} bytes)`);
@@ -210,6 +212,7 @@ downloadTest(
     expect(download.suggestedFilename()).toBe('file.txt');
     expect(await readFile(await download.path())).toEqual(bytes);
     expect(descriptors.map((descriptor) => descriptor.range)).toEqual([
+      { offset: 0, length: 4096 },
       { offset: 0, length: bytes.byteLength },
       undefined
     ]);

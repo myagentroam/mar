@@ -1,3 +1,6 @@
+import { NodeStream } from '@myagentroam/protocol/node-stream';
+import * as objects from '../../src/service/workspace-direct-object-url-service.js';
+import { MAX_BINARY_PREVIEW_BYTES } from '../../src/util/file-preview.js';
 import { stubNodeRelay } from './support/node-relay.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encodeNodeRelayHandshake } from '@myagentroam/protocol/node-stream-wire';
@@ -115,6 +118,61 @@ describe('Public Hosted Conversation Boundaries', () => {
     expect(firstRequests).toEqual(['/api/conversation-templates']);
     expect(secondRequests).toEqual(['/api/conversation-templates']);
   });
+
+  it.each(['growth', 'shrink', 'over budget'])(
+    'bounds binary previews by received bytes rather than the previous length: %s',
+    async (change) => {
+      const over = change === 'over budget';
+      const payload = over ? new Uint8Array(MAX_BINARY_PREVIEW_BYTES) : Uint8Array.of(1, 2, 3);
+      const stream = new NodeStream(
+        1,
+        async () => {},
+        () => {}
+      );
+      vi.spyOn(stream, Symbol.asyncIterator).mockImplementation(async function* () {
+        yield payload;
+        if (over) yield Uint8Array.of(4);
+      });
+      vi.spyOn(stream, 'endWrite').mockResolvedValue(undefined);
+      vi.spyOn(stream, 'close').mockImplementation(() => {});
+      const downloads = createConversationFileDownloadService({
+        http: { request: vi.fn() },
+        openStream: async () => stream
+      });
+      const write = vi.fn();
+      const abort = vi.fn(async () => {});
+      vi.spyOn(objects, 'readWorkspaceFileObjectUrl').mockImplementation(
+        async (_name, _signal, download) => {
+          await download({ write, async close() {}, abort });
+          return 'blob:preview';
+        }
+      );
+      const file = {
+        id: 'document',
+        displayName: 'doc.pdf',
+        relativePath: 'doc.pdf',
+        conversationId: 'conversation',
+        category: 'FILE',
+        mimeType: 'application/pdf',
+        createdAt: 1,
+        updatedAt: 2,
+        size: change === 'shrink' ? 9 : 1,
+        logicalPath: '/tmp/doc.pdf'
+      } as const;
+      const signal = new AbortController().signal;
+      expect(
+        await downloads.objectUrl('node', { ...file, size: MAX_BINARY_PREVIEW_BYTES + 1 }, signal)
+      ).toBeUndefined();
+      const url = downloads.objectUrl('node', file, signal);
+      if (over) {
+        await expect(url).rejects.toThrow('CONVERSATION_FILE_TOO_LARGE');
+        expect(abort).toHaveBeenCalledOnce();
+        expect(stream.close).toHaveBeenCalledOnce();
+      } else await expect(url).resolves.toBe('blob:preview');
+      expect(write).toHaveBeenCalledOnce();
+      expect(write.mock.calls[0]![0]).toBe(payload);
+    }
+  );
 
   it.each([undefined, '/tmp/a b.png'])(
     'downloads the current Hosted file without pinning its metadata: %s',

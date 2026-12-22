@@ -48,7 +48,7 @@ interface ConversationFilePreviewOptions {
   readonly onDownloadError?: (error: unknown) => void;
 }
 
-/** Adapts stable Hosted file IDs to the shared read-only file preview shell. */
+/** Adapts Hosted file references to the shared read-only file preview shell. */
 export function createConversationFilePreviewService(options: ConversationFilePreviewOptions) {
   const visible = ref(false);
   const loading = ref(false);
@@ -104,11 +104,7 @@ export function createConversationFilePreviewService(options: ConversationFilePr
     try {
       if (text) {
         const result = await readFilePreview(
-          async (
-            limit
-          ): Promise<
-            ConversationPreviewContent & { nextOffset: number | null; revision: string }
-          > => {
+          async (limit): Promise<ConversationPreviewContent & { nextOffset: number | null }> => {
             const read = await options.source.readFile(
               fileReference(nextFile),
               0,
@@ -121,11 +117,11 @@ export function createConversationFilePreviewService(options: ConversationFilePr
               size: read.file.size,
               ...decoded,
               truncated: decoded.encoding === 'utf-8' && !read.eof,
-              nextOffset: decoded.encoding === 'base64' ? null : read.nextOffset,
-              revision: String(read.file.updatedAt)
+              nextOffset: decoded.encoding === 'base64' ? null : read.nextOffset
             };
           },
-          () => matchesPreview(sequence, nextFile)
+          () => matchesPreview(sequence, nextFile),
+          'live'
         );
         if (!matchesPreview(sequence, nextFile)) return;
         content.value = result;

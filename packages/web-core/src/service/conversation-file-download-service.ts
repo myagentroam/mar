@@ -46,7 +46,6 @@ export function createConversationFileDownloadService(options: {
     { nodeId, ...source }: ConversationFileTarget,
     sink: WorkspaceDownloadSink,
     signal: AbortSignal,
-    size: number | null,
     range?: ConversationFileStreamInput['range']
   ): Promise<void> {
     return receiveFileDownloadBody(
@@ -60,7 +59,7 @@ export function createConversationFileDownloadService(options: {
           signal
         ),
       sink,
-      size,
+      range?.length ?? null,
       signal
     );
   }
@@ -87,7 +86,6 @@ export function createConversationFileDownloadService(options: {
         async abort() {}
       },
       signal,
-      length,
       { offset, length }
     );
     return bytes;
@@ -108,8 +106,7 @@ export function createConversationFileDownloadService(options: {
         receive(
           target,
           sink,
-          sinkSignal === undefined ? signal : AbortSignal.any([signal, sinkSignal]),
-          null
+          sinkSignal === undefined ? signal : AbortSignal.any([signal, sinkSignal])
         )
     });
   }
@@ -120,14 +117,22 @@ export function createConversationFileDownloadService(options: {
     signal: AbortSignal
   ): Promise<string | undefined> {
     if (file.size > MAX_BINARY_PREVIEW_BYTES) return Promise.resolve(undefined);
-    return readWorkspaceFileObjectUrl(file.displayName, signal, (sink) =>
-      receive(
+    return readWorkspaceFileObjectUrl(file.displayName, signal, (sink) => {
+      // Enforce the preview budget on the live stream, not equality with an earlier size.
+      let remaining = MAX_BINARY_PREVIEW_BYTES;
+      return receive(
         fileTarget({ nodeId, conversationId: file.conversationId }, fileReference(file)),
-        sink,
-        signal,
-        file.size
-      )
-    );
+        {
+          ...sink,
+          write(chunk) {
+            remaining -= chunk.byteLength;
+            if (remaining < 0) throw new Error('CONVERSATION_FILE_TOO_LARGE');
+            return sink.write(chunk);
+          }
+        },
+        signal
+      );
+    });
   }
 
   return { describe, readRange, download, objectUrl };

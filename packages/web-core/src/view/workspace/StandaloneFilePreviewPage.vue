@@ -466,29 +466,38 @@ async function loadConversationFile(nodeId: string, path: string): Promise<void>
   try {
     if (conversationFiles === undefined) throw new Error('NODE_CONNECTION_UNAVAILABLE');
     const signal = conversationLifetime.signal;
-    const snapshot = await conversationFiles.describe(target, signal);
-    signal.throwIfAborted();
-    const revision = `${snapshot.updatedAt}-${snapshot.size}`;
     if (!textPreview) {
-      file.value = { ...file.value, size: snapshot.size, revision };
+      const snapshot = await conversationFiles.describe(target, signal);
+      signal.throwIfAborted();
+      file.value = { ...file.value, size: snapshot.size };
       objectUrl.value = await conversationFiles.objectUrl(nodeId, snapshot, signal);
       contentUrl.value = objectUrl.value;
       return;
     }
-    file.value = await readFilePreview(async (limit): Promise<FileRead> => {
-      const bytes = await conversationFiles.readRange(nodeId, snapshot, 0, limit, signal);
-      const readSize = snapshot.size;
-      const decoded = decodeFilePreviewContent(bytes, path, bytes.byteLength >= readSize, mimeType);
-      return {
-        path,
-        size: readSize,
-        revision,
-        ...decoded,
-        truncated: decoded.encoding === 'utf-8' && bytes.byteLength < readSize,
-        nextOffset:
-          decoded.encoding === 'utf-8' && bytes.byteLength < readSize ? bytes.byteLength : null
-      };
-    });
+    file.value = await readFilePreview(
+      async (limit): Promise<FileRead> => {
+        const snapshot = await conversationFiles.describe(target, signal);
+        signal.throwIfAborted();
+        const bytes = await conversationFiles.readRange(nodeId, snapshot, 0, limit, signal);
+        const readSize = snapshot.size;
+        const decoded = decodeFilePreviewContent(
+          bytes,
+          path,
+          bytes.byteLength >= readSize,
+          mimeType
+        );
+        return {
+          path,
+          size: readSize,
+          ...decoded,
+          truncated: decoded.encoding === 'utf-8' && bytes.byteLength < readSize,
+          nextOffset:
+            decoded.encoding === 'utf-8' && bytes.byteLength < readSize ? bytes.byteLength : null
+        };
+      },
+      () => !signal.aborted,
+      'live'
+    );
   } catch {
     errorKey.value = 'generated.standaloneFilePreviewPage.unableToReadTheFileCheckYour';
   } finally {

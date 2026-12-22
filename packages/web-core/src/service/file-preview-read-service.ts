@@ -20,11 +20,14 @@ interface FilePreviewReadResult {
 /** Probe first; only confirmed, incomplete text needs a larger independent read. */
 export async function readFilePreview<T extends FilePreviewReadResult>(
   read: (limit: number) => Promise<T>,
-  isCurrent: () => boolean = () => true
+  isCurrent: () => boolean = () => true,
+  consistency: 'snapshot' | 'live' = 'snapshot'
 ): Promise<T> {
   const probe = await read(FILE_TYPE_PROBE_LIMIT_BYTES);
   if (probe.encoding !== 'utf-8' || probe.nextOffset === null || !isCurrent()) return probe;
   const preview = await read(TEXT_FILE_PREVIEW_LIMIT_BYTES);
+  // Hosted reads restart at byte zero. The probe only selects the reader, not a version.
+  if (consistency === 'live') return preview;
   if (
     (probe.size !== undefined && preview.size !== undefined && probe.size !== preview.size) ||
     (probe.revision !== undefined &&

@@ -953,7 +953,7 @@ describe('Web Conversation Workspace Service', () => {
     );
   });
 
-  it('rejects same-size hosted text changes between the probe and full preview read', async () => {
+  it('shows the latest Hosted text after a same-size replacement and allows retry after a failed read', async () => {
     const file = {
       id: 'file-changing-text',
       conversationId: 'conversation-1',
@@ -994,7 +994,11 @@ describe('Web Conversation Workspace Service', () => {
     await preview.openFile(file);
 
     expect(readFile).toHaveBeenCalledTimes(2);
-    expect(preview.error.value).toEqual(new Error('FILE_PREVIEW_REVISION_CHANGED'));
+    expect(preview.error.value).toBeUndefined();
+    expect(preview.content.value?.content).toBe('after!');
+    readFile.mockRejectedValueOnce(new Error('READ_FAILED'));
+    await preview.openFile(file);
+    expect(preview.error.value).toEqual(new Error('READ_FAILED'));
     expect(preview.visible.value).toBe(true);
     expect(preview.loading.value).toBe(false);
     expect(preview.content.value?.content).toBe('');
