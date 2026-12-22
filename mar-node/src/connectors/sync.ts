@@ -270,7 +270,9 @@ export class ConnectorSyncService {
           }
         }
       }
-      await store.removeExpired(retained);
+      const failures = await store.removeExpired(retained);
+      if (failures)
+        nodeLog('connector.sync.failed', { code: 'CONNECTOR_CLEANUP_FAILED', failures });
     } catch {
       if (signal.aborted || !this.isCurrent(generation, signal)) return;
       // A network failure is not a removal signal and must preserve the last known good snapshot.

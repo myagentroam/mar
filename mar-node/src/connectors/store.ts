@@ -286,15 +286,26 @@ export class ConnectorStore {
     return removal;
   }
 
-  async removeExpired(retain: ReadonlySet<string>): Promise<void> {
+  async removeExpired(retain: ReadonlySet<string>): Promise<number> {
     this.assertInitialized();
-    // Commit retention before any fallible deletion or concurrent pin release.
+    // Decide all retirements before any I/O. A failed removal reinserts the digest
+    // into versions and must not be retried in the same pass.
+    const unused: string[] = [];
     for (const key of retain) this.expired.delete(key);
     for (const key of this.versions.keys()) {
       if (retain.has(key)) continue;
       if (this.references.has(key)) this.expired.add(key);
-      else await this.remove(key);
+      else unused.push(key);
     }
+    let failures = 0;
+    for (const key of unused) {
+      try {
+        await this.remove(key);
+      } catch {
+        failures++;
+      }
+    }
+    return failures;
   }
 
   list(): readonly StoredConnectorVersion[] {

@@ -454,6 +454,54 @@ describe('ConnectorSyncService', () => {
     }
   );
 
+  it('isolates cleanup failures from other withdrawals and retries the failed removal', async () => {
+    const root = await temporaryRoot();
+    const packages = ['busy', 'pinned', 'idle'].map((id) => makePackage('1.0.0', id, id));
+    let catalog = packages.map((item) => item.descriptor);
+    const service = await createService(root, async (url) => {
+      if (String(url).endsWith('/packages')) return json({ packages: catalog });
+      const item = packages.find(({ descriptor }) =>
+        String(url).includes('/' + descriptor.id + '/')
+      )!;
+      return new Response(item.archive);
+    });
+    await refresh(service);
+    const busy = await service.acquire('busy', '1.0.0');
+    const pinned = await service.acquire('pinned', '1.0.0');
+    const idle = await service.acquire('idle', '1.0.0');
+    await busy.release();
+    await idle.release();
+    const write = vi
+      .spyOn(ConnectorStore.prototype, 'writeActive')
+      .mockRejectedValueOnce(new Error('Disk full'));
+    const remove = vi
+      .spyOn(ConnectorStore.prototype, 'remove')
+      .mockRejectedValueOnce(new Error('Busy'));
+    try {
+      catalog = [];
+      await refresh(service);
+      expect(service.capability().packages).toEqual([]);
+      expect(remove).toHaveBeenNthCalledWith(1, busy.package.contentHash);
+      expect(await readFile(path.join(busy.directory, 'index.js'), 'utf8')).toContain('busy');
+      expect(await readFile(path.join(pinned.directory, 'index.js'), 'utf8')).toContain('pinned');
+      await pinned.release();
+      for (const pin of [pinned, idle]) {
+        await expect(readFile(path.join(pin.directory, 'index.js'))).rejects.toMatchObject({
+          code: 'ENOENT'
+        });
+      }
+      await refresh(service);
+      await expect(readFile(path.join(busy.directory, 'index.js'))).rejects.toMatchObject({
+        code: 'ENOENT'
+      });
+    } finally {
+      remove.mockRestore();
+      write.mockRestore();
+      await pinned.release();
+      await service.stop();
+    }
+  });
+
   it('does not reuse a cached archive under another package ID', async () => {
     const artifact = makePackage('1.0.0');
     let descriptor = artifact.descriptor;
