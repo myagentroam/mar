@@ -1,3 +1,16 @@
+/** Retain only the short public label with a cell, not the original arguments. */
+export function codeActivity(input: unknown): string | undefined {
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    !('activity' in input) ||
+    typeof input.activity !== 'string'
+  )
+    return;
+  const text = input.activity.replace(/\s+/gu, ' ').trim();
+  return (text.length > 240 ? `${text.slice(0, 239)}…` : text).toWellFormed() || undefined;
+}
+
 /** Keep display metadata in the original call, never in approvals or executable input. */
 export function executableCodeInput(input: unknown): unknown {
   if (!input || typeof input !== 'object' || Array.isArray(input) || !('activity' in input))

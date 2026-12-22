@@ -94,8 +94,7 @@ Built-in namespaces:
       activity: {
         type: 'string',
         minLength: 1,
-        description:
-          "A brief user-facing description of what this call aims to accomplish, in the user's language."
+        description: "A short action title in the user's language describing the goal of this call."
       },
       code: { type: 'string', description: 'JavaScript source for orchestrating tool calls.' }
     },

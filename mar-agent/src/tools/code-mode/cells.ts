@@ -3,6 +3,7 @@ import type { ModelMedia } from '../../model/media.js';
 import { THOUGHT_TOOL_NAME } from '../../runtime/context/thought-contract.js';
 import { permissionStopFromError } from '../permissions.js';
 import { RuntimeResourceHandles } from '../runtime-resource-handles.js';
+import { codeActivity } from '../shared/code-input.js';
 import { parseCodeInput, type CodeProgram } from './source.js';
 import { AgentError, describeAgentError } from '../../error.js';
 import { truncateModelText } from '../../runtime/token-budget.js';
@@ -247,10 +248,12 @@ export class CodeCells {
         .filter((tool) => tool.eventObservation === 'success')
         .map((tool) => tool.name)
     );
+    const activity = context.codeMode?.activity ?? codeActivity(value);
     const cell: Cell = {
       deliveredThoughts: new Set(),
       source: {
         kind: 'CODE',
+        ...(activity ? { activity } : {}),
         text: source.slice(0, 10_000),
         truncated: source.length > 10_000,
         inputPresentation: { language: 'javascript', ...(heredocRanges ? { heredocRanges } : {}) }

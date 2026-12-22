@@ -1980,7 +1980,7 @@ describe('Conversation Show Aggregation', () => {
               }
             }
           };
-          const expected = `wait ${preview ?? targetId}`;
+          const expected = `wait <${preview ?? targetId}>`;
           const record = JSON.stringify(payload);
           const detail = conversationItemDetail('command_execution', payload);
           for (const status of ['IN_PROGRESS', 'COMPLETED', 'FAILED'] as const) {

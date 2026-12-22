@@ -98,6 +98,26 @@ describe('QuickJS Code Mode', () => {
       );
       expect(observedValues(result)).toEqual(['42']);
       expect(result.content).not.toContain('Inspect the result');
+      const onExecutionSource = vi.fn();
+      const wait = await host.executeTool(
+        {
+          name: 'run_code_wait',
+          arguments: { cellId: (result.data as { cellId: string }).cellId }
+        },
+        { ...context(), executionId: 'another', onExecutionSource }
+      );
+      expect(onExecutionSource).toHaveBeenCalledWith(
+        expect.objectContaining({ activity: 'Inspect the result' })
+      );
+      expect(wait.eventData).toMatchObject({ executionSource: { activity: 'Inspect the result' } });
+      expect(wait.content).not.toContain('Inspect the result');
+      const long = await host.executeTool(
+        { name: 'run_code', arguments: { activity: 'x'.repeat(241), code: 'observe.text(1)' } },
+        context()
+      );
+      expect(long.eventData).toMatchObject({
+        executionSource: { activity: 'x'.repeat(239) + '…' }
+      });
     } finally {
       await host.dispose();
     }

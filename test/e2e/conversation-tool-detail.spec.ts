@@ -1426,10 +1426,10 @@ for (const width of [1280, 390]) {
     const source = `pnpm test --filter fixture ${'long-argument-'.repeat(24)}`;
     const code = `await tools.run_command({ command: "${source}" });\nawait tools.agent_wait({ agentId: "peer" });`;
     for (const [targetId, toolName, title] of [
-      ['p_known', 'run_command_wait', `wait ${source}`],
-      ['c_known', 'run_code_wait', `wait ${code}`],
-      ['p_unknown', 'run_command_wait', 'wait p_unknown'],
-      ['c_unknown', 'run_code_wait', 'wait c_unknown']
+      ['p_known', 'run_command_wait', `wait <${source}>`],
+      ['c_known', 'run_code_wait', `wait <${code}>`],
+      ['p_unknown', 'run_command_wait', 'wait <p_unknown>'],
+      ['c_unknown', 'run_code_wait', 'wait <c_unknown>']
     ] as const) {
       const row = page.locator('.conversation-command-detail').filter({
         has: page.locator('.conversation-command-preview', { hasText: title })

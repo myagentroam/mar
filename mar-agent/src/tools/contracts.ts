@@ -51,6 +51,7 @@ export interface ToolExecutionContext {
   modelId?: string;
   recentImages?: readonly { readonly mimeType: string; readonly data: Buffer }[];
   codeMode?: {
+    readonly activity?: string | undefined;
     subscribeToolOutput?(listener: (output: ExecOutputSnapshot) => void): () => void;
     retainSession?(): Promise<() => Promise<void>>;
     onSettled?(result: CodeCellEventData): Promise<void>;
@@ -141,6 +142,8 @@ export interface ExecDisplayOutput {
 
 /** Bounded original input for public presentation, never added to model results. */
 export interface ExecutionSource {
+  /** Display-only label of the originating cell, including on subsequent waits. */
+  activity?: string;
   kind: 'SHELL' | 'CODE';
   text: string;
   /** Owner-provided public JSON hints, independent of the model and execution. */

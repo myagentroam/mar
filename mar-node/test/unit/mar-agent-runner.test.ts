@@ -141,6 +141,30 @@ function codeModeEvents(
 }
 
 describe('MAR Agent Node Runner', () => {
+  it('restores the original activity from a replayed code result without its start', () => {
+    const normalizer = new MarAgentConversationNormalizer();
+    const [, end] = codeModeEvents('run_code', 'replay', 'completed', []);
+    if (end.type !== 'tool.completed') throw Error('Expected a result');
+    const [item] = normalizer.normalize({
+      ...end,
+      data: {
+        cellId: 'c_replay',
+        status: 'completed',
+        observations: [],
+        executionSource: {
+          kind: 'CODE',
+          text: 'observe.text(42)',
+          truncated: false,
+          activity: 'Check the result'
+        }
+      }
+    });
+    expect(item?.payload).toMatchObject({
+      activity: 'Check the result',
+      command: 'observe.text(42)'
+    });
+  });
+
   it('relays bounded live activity separately from source and reasoning through the wire schema', () => {
     const normalizer = new MarAgentConversationNormalizer();
     const [start, end] = codeModeEvents('run_code', 'step', 'completed', [], {
@@ -172,7 +196,7 @@ describe('MAR Agent Node Runner', () => {
       })
     ).toMatchObject({ activityMode: true });
     expect(wire(start)).toMatchObject({ command: 'observe.text(42)', activity: 'Inspect changes' });
-    expect(wire(end)).not.toHaveProperty('activity');
+    expect(wire(end)).toMatchObject({ activity: 'Inspect changes', command: 'observe.text(42)' });
     for (const activity of [null, undefined, '  ']) {
       expect(
         wire(

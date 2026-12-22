@@ -195,10 +195,10 @@ export function conversationWorkProcessProjection(
         if (item.processGroup.isStart) group.partial = false;
         const pending = item.status === 'PENDING' || item.status === 'IN_PROGRESS';
         if (pending) activeMembers.add(key);
-        // Project before aggregation and windowing: the last still-active call owns the line.
+        // Source order, not completion order, determines the latest step in the open process.
         if (item.kind === 'reasoning' && conversationPayload(item.payload)?.activityMode === true)
           group.activity ??= null;
-        if (pending && item.kind === 'command_execution') {
+        if (item.kind === 'command_execution' && group.runId && activeRuns.has(group.runId)) {
           const activity = conversationPayload(item.payload)?.activity;
           if (typeof activity === 'string' || activity === null) group.activity = activity;
         }

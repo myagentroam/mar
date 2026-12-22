@@ -29,7 +29,7 @@ import type { ToolRuntimeContext, ToolRuntimeImage } from './runtime-context.js'
 import { publishModelResources } from '../runtime/resource-publication.js';
 import { executeRegisteredTool } from './runtime.js';
 import { failedToolResultExtensions } from './result-extensions.js';
-import { executableCodeInput } from './shared/code-input.js';
+import { codeActivity, executableCodeInput } from './shared/code-input.js';
 import { permissionStopFromError } from './permissions.js';
 import {
   createToolCallScheduler,
@@ -101,6 +101,7 @@ export async function createRoundToolRuntimeContext(
     signal,
     codeMode: {
       ...codeMode,
+      ...(call.name === 'run_code' ? { activity: codeActivity(call.arguments) } : {}),
       subscribeToolOutput: (listener) => {
         outputListeners.add(listener);
         return () => outputListeners.delete(listener);

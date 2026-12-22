@@ -189,7 +189,11 @@ describe('Auto execution and ordinary-message continuation', () => {
     expect(approvals).toHaveLength(1);
     expect(JSON.stringify(approvals)).not.toContain(activity);
     expect(events).toContainEqual(
-      expect.objectContaining({ type: 'tool.completed', toolName: 'run_code' })
+      expect.objectContaining({
+        type: 'tool.completed',
+        toolName: 'run_code',
+        data: expect.objectContaining({ executionSource: expect.objectContaining({ activity }) })
+      })
     );
     const result = f.requests[1]!.messages.find((m) => m.role === 'tool');
     expect(result?.content).toContain('42');

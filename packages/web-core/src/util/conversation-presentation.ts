@@ -591,11 +591,16 @@ export function conversationItemText(
           source?.kind === 'SHELL' || source?.kind === 'CODE'
             ? rawTextField(source, 'text').trim()
             : '';
-        const target = sourceText || rawTextField(execution, 'targetId').trim();
-        return translate('toolPresentation.executionWait', { target }).trimEnd();
+        const activity = stringField(value, 'waitActivity');
+        const target = activity || sourceText || rawTextField(execution, 'targetId').trim();
+        return translate('toolPresentation.executionWait', {
+          target: target ? `<${target}>` : ''
+        }).trimEnd();
       }
       return stringField(execution, 'toolName');
     }
+    const activity = stringField(value, 'activity');
+    if (activity) return activity;
     const command = stringField(value, 'command');
     if (command.length > 0) return command;
     return (readToolOutput(value)?.blocks.some((block) => block.text.length > 0) ?? false) ||

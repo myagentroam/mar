@@ -368,7 +368,7 @@ The greeting script only prints `hello` and needs no handle. If you later add ru
 
 ## Code Mode tool orchestration
 
-With Code Mode on, a short description above the status line may show what the Agent aims to do. If no description appears, follow the status line. Expand the reasoning row to read any public reasoning. Check the tool records to see whether the action succeeded.
+With Code Mode on, the goal of the latest code call stays above the status line until the next call or the end of that work segment. If no goal appears, follow the status line. A goal does not indicate success. Expand the command group to check each call’s status and source code. `wait <target>` means the Agent is waiting for an existing task, not running it again. Expand the reasoning row to read any public reasoning.
 
 `run_code` takes JSON arguments, for example `{"activity":"Verify the calculation","code":"observe.text(1);"}`. `activity` is a required short description of the action, and `code` contains the JavaScript source. `apply_patch` takes the complete Patch text in `input`, including in `tools.apply_patch({ input: patchText })`; `patch` is not a supported field for new calls. When `apply_patch` is exposed as freeform, send its text directly without a JSON wrapper. Missing-field and type errors identify the required field or the expected and actual types without echoing argument values. Existing completed tool calls retain their recorded arguments during history replay and are not executed again.
 

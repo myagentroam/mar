@@ -2846,6 +2846,7 @@ const commandExecutionItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('command_execution'),
   payload: z.object({
     activity: z.string().min(1).max(240).nullable().optional(),
+    waitActivity: z.string().min(1).max(240).optional(),
     toolName: z.string().min(1).max(128).optional(),
     title: z.string().min(1).max(128).optional(),
     command: z.string().max(10000),

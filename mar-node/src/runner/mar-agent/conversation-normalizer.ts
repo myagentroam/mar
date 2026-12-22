@@ -1784,6 +1784,11 @@ function visibleRead(
   return { input: kept.length ? { reads: kept } : undefined, results, summary };
 }
 
+function activityLabel(value: unknown) {
+  const text = typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';
+  return text ? compactRunnerText(text, 240).toWellFormed() : null;
+}
+
 function genericToolItem(
   id: string,
   toolName: string,
@@ -1857,14 +1862,12 @@ function genericToolItem(
       toolName,
       resultData?.executionSource
     );
-    // A missing description still supersedes older concurrent calls. Waits never inherit it.
-    if (status === 'IN_PROGRESS' && structured) {
-      const text =
-        typeof structured.activity === 'string'
-          ? structured.activity.replace(/\s+/gu, ' ').trim()
-          : '';
-      item.payload.activity = text ? compactRunnerText(text, 240).toWellFormed() : null;
-    }
+    // Preserve the label on final snapshots, including calls that finish before the first paint.
+    const origin = record(resultData?.executionSource);
+    const activity =
+      activityLabel(structured?.activity) ??
+      (origin?.kind === 'CODE' ? activityLabel(origin.activity) : null);
+    if (structured || activity) item.payload.activity = activity;
     if (codeOutput === undefined && errorCode === null && outputSummary !== null) {
       item.payload.outputSummary = compactRunnerText(outputSummary, 10_000);
       if (summaryTruncated || outputSummary.length > 10_000)
@@ -1953,6 +1956,11 @@ function genericToolItem(
       toolName,
       resultData?.executionSource
     );
+    const source = record(resultData?.executionSource);
+    if (toolName === 'run_code_wait' && action === 'poll' && source?.kind === 'CODE') {
+      const label = activityLabel(source.activity);
+      if (label) item.payload.waitActivity = label;
+    }
     if (
       display === undefined &&
       legacyBlocks.length === 0 &&

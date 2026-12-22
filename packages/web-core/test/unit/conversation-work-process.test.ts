@@ -586,13 +586,28 @@ describe('Live action previews', () => {
       ),
       sync
     );
-  it('selects only the newest active intent without falling back to reasoning', () => {
+  it('keeps the newest intent until the process closes without falling back to reasoning', () => {
     const first = action('a', 'First');
     expect(preview([])).toBeUndefined();
     expect(preview([first, action('b', 'Next'), thought])).toBe('Next');
     expect(preview([first, action('b', null)])).toBeUndefined();
-    expect(preview([first, action('b', 'Next', 'COMPLETED')])).toBe('First');
-    expect(preview([action('a', 'First', 'FAILED')])).toBeUndefined();
+    expect(preview([first, action('b', 'Next', 'COMPLETED')])).toBe('Next');
+    const completed = Array.from({ length: 5 }, (_, i) =>
+      action(String(i), `Step ${i}`, 'COMPLETED')
+    );
+    expect(preview([...completed, thought])).toBe('Step 4');
+    expect(preview(completed, 'SUCCEEDED')).toBeUndefined();
+    expect(preview([...completed, action('empty', null, 'COMPLETED')])).toBeUndefined();
+    expect(preview([first, action('b', 'Next', 'FAILED')])).toBe('Next');
+    expect(
+      preview([
+        ...completed,
+        item('wait', 'command_execution', {
+          processGroup: group,
+          payload: { waitActivity: 'Step 0' }
+        })
+      ])
+    ).toBe('Step 4');
     expect(preview([first], 'RUNNING', false)).toBeUndefined();
     expect(preview([first], 'CANCELLED')).toBeUndefined();
   });

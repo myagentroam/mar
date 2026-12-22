@@ -1,3 +1,4 @@
+import { codeActivity } from './shared/code-input.js';
 import { AgentError } from '../error.js';
 import { parseApplyPatchResult, parseApplyPatchPartialResult } from './shared/patch-result.js';
 import { AGENT_EXECUTION_POLICY } from '../runtime/execution-policy.js';
@@ -326,7 +327,8 @@ export function structuredToolEventData(
     (toolName === 'run_code' || toolName === 'run_code_wait') &&
     typeof value.cellId === 'string' &&
     ['running', 'completed', 'failed', 'cancelled'].includes(String(value.status))
-  )
+  ) {
+    const activity = codeActivity(value.executionSource);
     return publicCodeObservations(value.observations, {
       cellId: value.cellId,
       ...(isRecord(value.executionSource) &&
@@ -335,6 +337,7 @@ export function structuredToolEventData(
         ? {
             executionSource: {
               kind: 'CODE' as const,
+              ...(activity ? { activity } : {}),
               text: value.executionSource.text.slice(0, 10_000),
               ...publicInputPresentation(value.executionSource.inputPresentation),
               truncated:
@@ -401,6 +404,7 @@ export function structuredToolEventData(
           }
         : {})
     });
+  }
   if (
     toolName === 'read' &&
     value.mode === 'batch' &&

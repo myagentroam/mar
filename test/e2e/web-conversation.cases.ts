@@ -1891,15 +1891,17 @@ test('Live Code Mode shows action text independently of folded reasoning and cle
     representation: 'summary',
     activityMode: true
   });
-  const snapshot = (event?: AgentEvent) =>
-    watchedConversation([
+  const records = new Map<string, NonNullable<typeof thought>>();
+  const snapshot = (event?: AgentEvent) => {
+    if (event) for (const item of normalizer.normalize(event)) records.set(item.itemId, item);
+    return watchedConversation([
       {
         id: 'turn-code:segment:0',
         turnId: base.turnId,
         index: 0,
         runId: run.id,
         status: 'RUNNING',
-        items: [thought!, ...(event ? normalizer.normalize(event) : [])].map((item, index) => ({
+        items: [thought!, ...records.values()].map((item, index) => ({
           id: item.itemId,
           kind: item.kind,
           payload: item.payload,
@@ -1908,6 +1910,7 @@ test('Live Code Mode shows action text independently of folded reasoning and cle
         }))
       }
     ]);
+  };
   await page.route('**/api/agent-sessions/session-1/watch*', (route) =>
     fulfillMockSessionWatch(
       page,
@@ -1942,7 +1945,8 @@ test('Live Code Mode shows action text independently of folded reasoning and cle
       },
       segments: (snapshot(event).conversation as { segments: unknown[] }).segments
     });
-  for (const [index, activity] of ['Read files', 'Check <b>files</b>', null].entries()) {
+  const steps = ['Read files', 'Check <b>files</b>', null, 'Run tests', 'Check results'];
+  for (const [index, activity] of steps.entries()) {
     const call = {
       ...base,
       toolName: 'run_code',
@@ -1960,9 +1964,43 @@ test('Live Code Mode shows action text independently of folded reasoning and cle
       summary: 'done',
       truncated: false
     });
-    await expect(line).toHaveCount(0);
+    if (activity) await expect(line).toHaveText(activity);
+    else await expect(line).toHaveCount(0);
     await expect(row).toHaveText('Read files');
   }
+  const waiter = { ...base, toolName: 'run_code_wait', callId: 'wait-first', sequence: 12 };
+  await update({ ...waiter, type: 'tool.started', input: { cellId: 'c_first' } });
+  await update({
+    ...waiter,
+    type: 'tool.updated',
+    sequence: 13,
+    data: {
+      executionSource: {
+        kind: 'CODE',
+        activity: 'Read files',
+        text: 'observe.text(42)',
+        truncated: false
+      }
+    }
+  });
+  await expect(line).toHaveText('Check results');
+  await process.locator('.conversation-record-heading').filter({ hasText: '命令' }).click();
+  const titles = process.locator('.conversation-command-preview');
+  const labels = [...steps.map((step) => step ?? 'observe.text(42)'), 'wait <Read files>'];
+  await expect(titles).toHaveText(labels);
+  await update({
+    ...waiter,
+    type: 'tool.completed',
+    sequence: 14,
+    summary: 'done',
+    truncated: false
+  });
+  await expect(titles).toHaveText(labels);
+  await expect(line).toHaveText('Check results');
+  await titles.nth(4).click();
+  await expect(process.locator('.conversation-command-detail').nth(4)).toContainText(
+    'observe.text(42)'
+  );
 });
 
 test('Work processes preserve manual disclosure, static reasoning and authoritative Run completion', async ({
