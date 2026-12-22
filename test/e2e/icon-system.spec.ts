@@ -844,10 +844,15 @@ for (const theme of ['dark', 'light']) {
       await attachmentButton.focus();
       await expect(attachmentButton).toBeFocused();
       await expect(attachmentButton).toHaveCSS('outline-style', 'solid');
-      const [fileChooser] = await Promise.all([
-        page.waitForEvent('filechooser'),
-        attachmentButton.press('Enter')
-      ]);
+      await expect(attachment).toHaveAttribute('data-mar-icon', 'plus');
+      await attachmentButton.press('Enter');
+      const files = page.getByRole('menuitem', { name: 'Files', exact: true });
+      await expect(files).toBeVisible();
+      const chooserOpened = page.waitForEvent('filechooser');
+      await page.keyboard.press('End');
+      await expect(files).toBeFocused();
+      await page.keyboard.press('Enter');
+      const fileChooser = await chooserOpened;
       expect(fileChooser.isMultiple()).toBe(true);
       await fileChooser.setFiles([]);
       await attachmentButton.evaluate((button) => button.blur());
@@ -930,6 +935,55 @@ for (const theme of ['dark', 'light']) {
     expect(errors).toEqual([]);
   });
 
+  for (const photos of [true, false]) {
+    test(`Attachment menu detects image filtering (${photos}) and capture independently: ${theme}`, async ({
+      page
+    }, info) => {
+      const capture = theme === 'dark';
+      await page.addInitScript(
+        ({ capture, photos }) => {
+          if (capture)
+            Object.defineProperty(HTMLInputElement.prototype, 'capture', {
+              configurable: true,
+              value: ''
+            });
+          else Reflect.deleteProperty(HTMLInputElement.prototype, 'capture');
+          if (!photos) Reflect.deleteProperty(HTMLInputElement.prototype, 'accept');
+        },
+        { capture, photos }
+      );
+      await page.setViewportSize({ width: 390, height: 720 });
+      await page.goto(
+        `${fixture.url}icon-system.html?composer-icons=1&locale=zh-CN&theme=${theme}`
+      );
+      const trigger = page.getByRole('button', { name: '添加附件' });
+      await trigger.click();
+      const menu = page.getByRole('menu', { name: '添加附件' });
+      const labels = [...(capture ? ['拍照'] : []), ...(photos ? ['照片'] : []), '文件'];
+      await expect(menu.getByRole('menuitem')).toHaveText(labels);
+      await menu.screenshot({ path: info.outputPath('attachment-menu.png') });
+      await page.keyboard.press('Escape');
+      await expect(trigger).toBeFocused();
+      for (const label of labels) {
+        await trigger.click();
+        const [picker] = await Promise.all([
+          page.waitForEvent('filechooser'),
+          menu.getByRole('menuitem', { name: label }).click()
+        ]);
+        expect(picker.isMultiple()).toBe(label !== '拍照');
+        expect(await picker.element().getAttribute('capture')).toBe(
+          label === '拍照' ? 'environment' : null
+        );
+        expect(await picker.element().getAttribute('accept')).toBe(
+          label === '文件' ? null : 'image/*'
+        );
+        await picker.setFiles([]);
+        await expect(menu).toBeHidden();
+      }
+      await expect(page.getByTestId('sends')).toHaveText('0');
+    });
+  }
+
   test(`Mobile draft attachment stays reachable beside long configuration: ${theme}`, async ({
     browser
   }, testInfo) => {
@@ -971,9 +1025,10 @@ for (const theme of ['dark', 'light']) {
         expect(action.x + action.width).toBeLessThanOrEqual(width);
         expect(action.width).toBeGreaterThanOrEqual(36);
         expect(action.height).toBeGreaterThanOrEqual(36);
+        await attachment.tap();
         const [fileChooser] = await Promise.all([
           page.waitForEvent('filechooser'),
-          attachment.tap()
+          page.getByRole('menuitem', { name: 'Photos' }).tap()
         ]);
         expect(fileChooser.isMultiple()).toBe(true);
         await fileChooser.setFiles([]);

@@ -20,6 +20,7 @@ import { serializeComposerMessage } from '../../service/composer-skill-token-ser
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import ComposerAttachmentMenu from '../composer/ComposerAttachmentMenu.vue';
 import ComposerAttachmentList from '../composer/ComposerAttachmentList.vue';
 import ImagePreviewDialogs from './ImagePreviewDialogs.vue';
 import ComposerQueue from '../composer/ComposerQueue.vue';
@@ -1124,16 +1125,14 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
           @cancel="filePicker.cancel"
           @change="filePicker.change"
         />
-        <button
-          v-tooltip="translate('conversations.addAttachment')"
-          class="conversation-icon-button mar-composer-attachment mar-icon-action"
-          type="button"
+        <ComposerAttachmentMenu
+          :key="`menu-${filePicker.key}`"
+          class="conversation-attachment-menu"
+          button-class="conversation-icon-button"
+          :input="fileInput"
           :disabled="composerReadonly"
-          :aria-label="translate('conversations.addAttachment')"
-          @click="fileInput?.click()"
-        >
-          <MarIcon name="attachment" />
-        </button>
+          :label="translate('conversations.addAttachment')"
+        />
         <ComposerModelEffortSelect
           v-if="snapshot || (draft && draftTemplateId)"
           ref="modelSelect"
@@ -1299,7 +1298,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
   margin-inline-start: auto;
 }
 
-.conversation-icon-button:disabled {
+.conversation-attachment-menu :deep(.conversation-icon-button:disabled) {
   cursor: not-allowed;
   opacity: 0.45;
 }
@@ -1393,7 +1392,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     grid-template-columns: auto minmax(0, max-content) fit-content(40%) 1fr;
   }
 
-  .conversation-icon-button {
+  .conversation-attachment-menu {
     grid-column: 1;
     grid-row: 1;
   }

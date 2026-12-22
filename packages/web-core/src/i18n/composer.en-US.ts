@@ -200,7 +200,9 @@ export const composerEnUS = {
     },
     composerToolbar: {
       addAttachment: 'Add attachment',
-      addAttachment2: 'Add attachment',
+      takePhoto: 'Take photo',
+      photos: 'Photos',
+      files: 'Files',
       fastModeIsEnabled: 'Fast Mode is enabled',
       modelAndReasoningEffort: 'Model and reasoning effort',
       access: 'Access',

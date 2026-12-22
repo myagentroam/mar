@@ -73,6 +73,8 @@ export const iconShapes = {
     '<path d="m9.95 10.15-3.1-3.6m3.1 7.3-3.1 3.6M14 12h4"/><circle cx="5.55" cy="5" r="1.9"/><circle cx="5.55" cy="19" r="1.9"/><circle cx="11.5" cy="12" r="2.5"/><circle cx="19.9" cy="12" r="1.9"/>',
   'locate-current':
     '<path d="M8.9 4.25H4.25V8.9m10.85-4.65h4.65V8.9m0 6.2v4.65H15.1m-6.2 0H4.25V15.1"/><circle cx="12" cy="12" r="2.8"/>',
+  camera:
+    '<path d="M5 7h2.25l1.5-2.5h6.5l1.5 2.5H19a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="3.5"/>',
   image:
     '<rect x="3.75" y="3.75" width="16.5" height="16.5" rx="2.75"/><circle cx="8.55" cy="8.65" r="1.62" fill="currentColor" stroke="none"/><path d="m4 16.85 4.85-4.5 4 3.65 2.85-2.85 4.3 3.7"/>',
   key: '<circle cx="8.35" cy="8.35" r="4.3"/><path d="m11.4 11.4 8.75 8.75m-5.55-5.55 2.15-2.15m.95 5.25 2.15-2.15"/>',

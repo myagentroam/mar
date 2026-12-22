@@ -114,7 +114,7 @@
   min-width: var(--mar-compact-control-size);
   height: var(--mar-compact-control-size);
   place-items: center;
-  border-radius: var(--mar-radius-control);
+  border-radius: 50%;
   padding: 0;
 }
 

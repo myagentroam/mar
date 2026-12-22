@@ -983,7 +983,13 @@ test('New sessions open Composer directly and submit settings with the first mes
   await expect(page.getByText('附件仍在上传或上传失败，完成后才能发送。')).toHaveCount(0);
   expect(writes.some((entry) => entry.url === '/api/agent-sessions/start')).toBe(false);
   firstUpload.resolve();
-  await page.locator('.attachment-file-input').setInputFiles([
+  await page.getByRole('button', { name: '添加附件' }).click();
+  const chooserOpened = page.waitForEvent('filechooser');
+  await page.getByRole('menuitem', { name: '文件', exact: true }).click();
+  const chooser = await chooserOpened;
+  expect(chooser.isMultiple()).toBe(true);
+  await expect(page.locator('.attachment-file-input')).not.toHaveAttribute('accept');
+  await chooser.setFiles([
     {
       name: 'diagram.png',
       mimeType: 'image/png',

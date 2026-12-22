@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createComposerAttachmentService } from '../../src/service/composer-attachment-service.js';
 import * as imageCompatibility from '../../src/util/composer-image-compatibility.js';
 
-function fixture() {
+function fixture(sizeError?: (file: File, otherBytes: number) => string | undefined) {
   const request = vi.fn(async () => undefined);
   const sendBody = vi.fn<Parameters<typeof createComposerAttachmentService>[0]['sendBody']>(
     async () => undefined
@@ -11,6 +11,7 @@ function fixture() {
   const service = createComposerAttachmentService({
     context: () => ({ kind: 'workspace', nodeId: 'node-1', workspaceId: 'workspace-1' }),
     notice: vi.fn(),
+    ...(sizeError ? { sizeError } : {}),
     request: request as never,
     sendBody
   });
@@ -56,19 +57,35 @@ describe('Public Composer Attachment Upload', () => {
     expect(f.request).not.toHaveBeenCalled();
   });
 
-  it('blocks upload when converted PNG would exceed the message total', async () => {
-    vi.stubGlobal('window', { setTimeout: vi.fn() });
-    vi.spyOn(imageCompatibility, 'normalizeComposerImage').mockResolvedValue(
-      new File([new Uint8Array(5 * 1024 * 1024)], 'scope.png', { type: 'image/png' })
-    );
-    const f = fixture();
-    const sibling = new File([new Uint8Array(3 * 1024 * 1024)], 'a.txt');
-    f.service.add([sibling, sibling, new File(['bmp'], 'scope.bmp', { type: 'image/bmp' })]);
-    await vi.waitFor(() => expect(f.service.attachments.value[2]?.status).toBe('FAILED'));
-    await vi.waitFor(() => expect(f.sendBody).toHaveBeenCalledTimes(2));
-    expect(f.request).not.toHaveBeenCalled();
-    expect(f.service.attachments.value[2]?.error).toContain('BMP');
-  });
+  it.each([false, true])(
+    'checks the converted PNG against the configured message total (limited: %s)',
+    async (limited) => {
+      vi.stubGlobal('window', { setTimeout: vi.fn() });
+      vi.spyOn(imageCompatibility, 'normalizeComposerImage').mockResolvedValue(
+        new File([new Uint8Array(5 * 1024 * 1024)], 'scope.png', { type: 'image/png' })
+      );
+      const f = fixture(
+        limited
+          ? (file, otherBytes) =>
+              otherBytes + file.size > 10 * 1024 * 1024
+                ? 'BMP conversion exceeds the message limit'
+                : undefined
+          : undefined
+      );
+      const sibling = new File([new Uint8Array(3 * 1024 * 1024)], 'a.txt');
+      f.service.add([sibling, sibling, new File(['bmp'], 'scope.bmp', { type: 'image/bmp' })]);
+      if (!limited) {
+        await vi.waitFor(() => expect(f.service.attachments.value[2]?.status).toBe('COMPLETED'));
+        await vi.waitFor(() => expect(f.sendBody).toHaveBeenCalledTimes(3));
+        expect(f.service.attachments.value[2]?.file.name).toBe('scope.png');
+        return;
+      }
+      await vi.waitFor(() => expect(f.service.attachments.value[2]?.status).toBe('FAILED'));
+      await vi.waitFor(() => expect(f.sendBody).toHaveBeenCalledTimes(2));
+      expect(f.request).not.toHaveBeenCalled();
+      expect(f.service.attachments.value[2]?.error).toContain('BMP');
+    }
+  );
 
   it('includes the shared full-file checksum in the Composer upload stream', async () => {
     const sendBody = vi.fn(async () => undefined);

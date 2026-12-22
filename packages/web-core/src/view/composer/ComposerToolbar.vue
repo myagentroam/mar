@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ComposerAttachmentMenu from './ComposerAttachmentMenu.vue';
 import ComposerModelEffortSelect from './ComposerModelEffortSelect.vue';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
@@ -117,15 +118,13 @@ function selectFiles(event: Event): void {
       @change="selectFiles"
     />
     <div :class="['composer-configuration', { 'has-runner-select': draftSessionOpen }]">
-      <button
-        v-tooltip="translate('generated.composerToolbar.addAttachment2')"
-        class="composer-attachment-button mar-composer-attachment mar-icon-action"
-        type="button"
-        :aria-label="translate('generated.composerToolbar.addAttachment')"
-        @click="fileInput?.click()"
-      >
-        <MarIcon name="attachment" />
-      </button>
+      <ComposerAttachmentMenu
+        :key="contextKey ?? ''"
+        class="composer-attachment-menu"
+        button-class="composer-attachment-button"
+        :input="fileInput"
+        :label="translate('generated.composerToolbar.addAttachment')"
+      />
       <div
         v-if="draftSessionOpen"
         class="composer-select-slot composer-runner-slot"
@@ -364,7 +363,7 @@ function selectFiles(event: Event): void {
     flex-wrap: nowrap;
   }
 
-  .composer-configuration > .composer-attachment-button {
+  .composer-configuration > .composer-attachment-menu {
     flex: none;
   }
 

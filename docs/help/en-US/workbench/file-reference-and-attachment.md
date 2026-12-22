@@ -17,7 +17,9 @@ A Session reference retains the Session ID and name as they were when selected, 
 
 ## Add attachments
 
-Use the attachment action for files outside the Workspace, images, or standalone text. In **Work**, each message accepts up to five files. Size limits are the same as for Workspace file uploads. Wait for every upload to finish before sending. Review the attachment list and do not upload credentials or secret files. In [Chat](hosted-conversations.md), you can attach up to 32 files per message, subject to the template’s per-file upload limit.
+Select **+** at the bottom left of the message box and choose **Files**. Depending on your browser, you may also see **Take photo** for a single shot or **Photos** for selecting images. Your device controls the picker. If there’s no camera option, take a photo with the camera app and upload it through **Files**.
+
+In **Work**, each message accepts up to five files. Size limits are the same as for Workspace file uploads. Wait for every upload to finish before sending. Review the attachment list and do not upload credentials or secret files. In [Chat](hosted-conversations.md), you can attach up to 32 files per message, subject to the template’s per-file upload limit.
 
 The Agent receives ordinary files and large images by path. Vision models can also receive PNG, JPEG, GIF, and WebP images directly (up to five images, 5 MiB each and 10 MiB total). These are not upload limits. Reduce larger images if you need the model to see them directly.
 
@@ -39,7 +41,7 @@ A quote saves the text you currently see as a snapshot. Unlike an `@` file refer
 
 ## Attachment retention
 
-These time limits apply to attachments in regular Workspaces in **Work**. In [Chat](hosted-conversations.md), uploaded files appear under **Related files** for that conversation.
+These time limits apply to attachments in regular Workspaces in **Work**. In [Chat](hosted-conversations.md), message attachments are temporary. Upload files separately to **Related files** to keep them.
 
 Sent attachments remain available while the Session is preparing, queued, or executing work, then for 30 minutes after it becomes idle. Completed uploads that have not been sent expire after one hour. Removing an attachment deletes its temporary upload early. Viewing history, switching Sessions, or opening a preview does not extend retention.
 

@@ -1462,7 +1462,7 @@ for (const theme of ['daylight', 'dark']) {
       const colors = await palette(page);
       await control.hover();
       await expect(control).toHaveCSS('background-color', colors.actionHover);
-      await expect(control).toHaveCSS('border-radius', width < 768 ? '8px' : '6px');
+      await expect(control).toHaveCSS('border-radius', '50%');
       await expect(control).toHaveCSS('color', colors.primary);
       await page.mouse.move(0, 0);
       await page.keyboard.press('Tab');

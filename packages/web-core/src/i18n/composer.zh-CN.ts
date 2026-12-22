@@ -189,7 +189,9 @@ export const composerZhCN = {
     },
     composerToolbar: {
       addAttachment: '添加附件',
-      addAttachment2: '添加附件',
+      takePhoto: '拍照',
+      photos: '照片',
+      files: '文件',
       fastModeIsEnabled: 'Fast Mode 已开启',
       modelAndReasoningEffort: '模型与思考强度',
       access: '权限',

@@ -1064,10 +1064,39 @@ for (const [timing, panel] of [
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       'base64'
     );
+    const cancelCamera = !panel && timing === 'after';
+    if (cancelCamera) {
+      await page.addInitScript(() => {
+        Object.defineProperty(HTMLInputElement.prototype, 'capture', {
+          configurable: true,
+          value: ''
+        });
+      });
+    }
     await openHostedSend(page);
     if (panel) await page.locator('[aria-controls="conversation-aside"]').click();
     const button = page.locator(panel ? '.files-drop-target' : '.mar-composer-attachment');
-    const [picker] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+    if (cancelCamera) {
+      await button.click();
+      const opened = page.waitForEvent('filechooser');
+      await page.getByRole('menuitem', { name: 'Take photo' }).click();
+      const camera = await opened;
+      expect(camera.isMultiple()).toBe(false);
+      expect(await camera.element().getAttribute('capture')).toBe('environment');
+      await camera.element().dispatchEvent('cancel', { bubbles: true });
+      await expect(page.locator('.conversation-attachments')).toHaveCount(0);
+      expect(uploads.size).toBe(0);
+    }
+    if (!panel) await button.click();
+    const [picker] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      panel ? button.click() : page.getByRole('menuitem', { name: 'Photos' }).click()
+    ]);
+    if (!panel) {
+      expect(picker.isMultiple()).toBe(true);
+      expect(await picker.element().getAttribute('capture')).toBeNull();
+      expect(await picker.element().getAttribute('accept')).toBe('image/*');
+    }
     const choose = () =>
       picker.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: photo });
     await page.evaluate(() => {
@@ -4348,7 +4377,7 @@ for (const width of [1280, 390]) {
         const toolbar = page.locator('.conversation-composer-toolbar');
         const attachment = (await toolbar.locator('.conversation-icon-button').boundingBox())!;
         if (width < 768) {
-          const icon = toolbar.locator('.conversation-icon-button [data-mar-icon="attachment"]');
+          const icon = toolbar.locator('.conversation-icon-button [data-mar-icon="plus"]');
           await expect(icon).toHaveCSS('width', '16px');
           await expect(icon).toHaveCSS('height', '16px');
         }
