@@ -193,7 +193,7 @@ If the project was deleted, look under **Chats** for the conversation. If it has
 
 ## Titles, pinning, and deletion
 
-Your first text message may appear as a temporary title. If you send only attachments, the title starts as **New conversation**. Select the title with the down arrow above the messages or **…** beside the chat in history. Both open the same menu to edit the title, pin the chat, or unpin it. Manual titles take precedence over automatic ones. Renaming or pinning doesn't update the last interaction time or back up the conversation.
+Your first text message may appear as a temporary title. If you send only attachments, the title starts as **New conversation**. Select the title above the messages and choose **Edit title**. This menu also offers **Chat automations** and any available Personal Agent actions. To pin, unpin, reorder, move, or delete a chat, select **…** beside it in history. Manual titles take precedence over automatic ones. Renaming or pinning doesn't update the last interaction time or back up the conversation.
 
 **Deleting a conversation stops active tasks and uploads and permanently removes history and related files. There is no recovery period.** Deletion doesn’t clear your [personal memory](#review-and-update-personal-memory) summary or retrieval notes. Download what you need before confirming **… → Delete**. Inactive conversations can also be permanently removed under the Node's cleanup policy. The default automatic cleanup threshold is 60 days. Viewing or downloading files doesn't reset it.
 

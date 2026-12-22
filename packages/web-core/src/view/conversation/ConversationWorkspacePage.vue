@@ -1221,15 +1221,6 @@ const conversationActions = computed(() => ({
 const titleTarget = computed(() =>
   draftingNewConversation.value ? undefined : selectedSummary.value
 );
-const titleNeighbors = computed(() => {
-  const target = titleTarget.value;
-  if (!target || !pins.canMove(target)) return;
-  const items = historyItems(
-    target.projectId === null ? ungroupedScope : projectScope(target.projectId)
-  );
-  const index = items.findIndex((item) => conversationKey(item) === conversationKey(target));
-  return { previous: items[index - 1], next: items[index + 1] };
-});
 
 const persistentRowActions = usePersistentRowActions();
 const contextMenus = useRowContextMenu();
@@ -2384,6 +2375,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                         </button>
                         <template #dropdown>
                           <ConversationActionsMenu
+                            surface="history"
                             :conversation="conversation"
                             :actions="conversationActions"
                             :previous="section.items[chatIndex - 1]"
@@ -2528,10 +2520,9 @@ const timeline = computed<WindowTimeline | undefined>(() => {
             </button>
             <template #dropdown>
               <ConversationActionsMenu
+                surface="title"
                 :conversation="titleTarget"
                 :actions="conversationActions"
-                :previous="titleNeighbors?.previous"
-                :next="titleNeighbors?.next"
               />
             </template>
           </MarDropdown>

@@ -3546,6 +3546,20 @@ for (const mobile of [false, true])
     expect(await filterAppearance('.history-search-row .mar-ui-input')).toEqual(treeFilter);
     await shot('directory');
     expect(starts).toEqual([]);
+    if (mobile) await row(conversation.title).focus();
+    else await row(conversation.title).hover();
+    const more = history.getByRole('button', {
+      name: `“${conversation.title}”的更多操作`,
+      exact: true
+    });
+    await more.click();
+    const historyActions = page.getByRole('menu');
+    for (const name of ['取消置顶', '上移', '下移', '移动到项目', '删除']) {
+      await expect(historyActions.getByRole('menuitem', { name, exact: true })).toBeVisible();
+    }
+    await page.keyboard.press('Escape');
+    await expect(historyActions).toHaveCount(0);
+    await expect(more).toBeFocused();
     await row(conversation.title).click();
     const tab = page.locator('[data-type=chat]').filter({ hasText: conversation.title });
     await expect(page.locator('.workspace-tab').first()).toContainText('project');
@@ -3567,9 +3581,16 @@ for (const mobile of [false, true])
     await expect(titleButton.locator('svg')).toHaveCount(2);
     await titleButton.click();
     const actions = page.getByRole('menu');
-    await expect(actions.getByRole('menuitem', { name: '取消置顶', exact: true })).toBeVisible();
-    await expect(actions.getByRole('menuitem', { name: '删除', exact: true })).toBeVisible();
+    await expect(actions.getByRole('menuitem')).toHaveText([
+      '设为个人助理',
+      '对话自动化',
+      '编辑标题'
+    ]);
     await shot('title-menu');
+    await page.keyboard.press('Escape');
+    await expect(actions).toHaveCount(0);
+    await expect(titleButton).toBeFocused();
+    await titleButton.press('Enter');
     await actions.getByRole('menuitem', { name: '编辑标题', exact: true }).click();
     const prompt = page.locator('.mar-message-box');
     await expect(prompt.locator('input')).toHaveValue(conversation.title);
