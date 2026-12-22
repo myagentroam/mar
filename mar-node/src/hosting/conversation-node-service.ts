@@ -221,6 +221,7 @@ export class ConversationNodeService {
           __marAgentModels: lease.models
         }),
       snapshot: (userId, conversationId, models) => this.snapshot(userId, conversationId, models),
+      performance: (id) => this.runs.current(id)?.performance,
       mayRefresh: (conversationId, completedRunId) => {
         const activeRunId = this.runs.current(conversationId)?.run.id;
         return !(

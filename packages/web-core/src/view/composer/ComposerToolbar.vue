@@ -3,14 +3,11 @@ import ComposerAttachmentMenu from './ComposerAttachmentMenu.vue';
 import ComposerModelEffortSelect from './ComposerModelEffortSelect.vue';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import ComposerKeyboardHint from './ComposerKeyboardHint.vue';
 import ComposerSendButton from './ComposerSendButton.vue';
 import './composer-toolbar.css';
 import { translate } from '../../service/locale-preference-service.js';
-import {
-  composerSendKeys,
-  shortcutKeyLabel,
-  shortcutTooltip
-} from '../../service/console-shortcut-keys.js';
+import { composerSendKeys, shortcutTooltip } from '../../service/console-shortcut-keys.js';
 import { computed, ref, useTemplateRef } from 'vue';
 import type { AgentRun, RunnerProfile, Session } from '../../model/workbench.js';
 
@@ -207,18 +204,11 @@ function selectFiles(event: Event): void {
       <i aria-hidden="true" />
       <span>{{ Math.round(contextPercentage * 10) / 10 }}%</span>
     </button>
-    <span v-if="!mobileViewport && !submitting" class="composer-hint">
-      <span class="composer-keyboard-hint">{{
-        activeRun
-          ? translate('generated.composerToolbar.enterToSendCtrlEnterToSteer', {
-              send: shortcutKeyLabel(composerSendKeys[0]),
-              steer: shortcutKeyLabel(composerSendKeys[1])
-            })
-          : translate('generated.composerToolbar.enterToSendShiftAltEnterFor', {
-              send: shortcutKeyLabel(composerSendKeys[0])
-            })
-      }}</span>
-    </span>
+    <ComposerKeyboardHint
+      :mobile-viewport="mobileViewport"
+      :disabled="submitting"
+      :steer="!!activeRun"
+    />
     <button
       v-tooltip="
         activeRun?.status === 'CANCELLING'
@@ -298,20 +288,6 @@ function selectFiles(event: Event): void {
   grid-area: 1 / 1;
   width: 100%;
   max-width: 100%;
-}
-
-.composer-hint {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  flex-shrink: 0;
-  margin-left: auto;
-  white-space: nowrap;
-}
-
-@container (max-width: 680px) {
-  .composer-hint {
-    display: none;
-  }
 }
 
 .composer-context-button {

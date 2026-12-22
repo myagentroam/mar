@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-22
 ---
 
 # Conversations, Tools, and Notifications
@@ -87,7 +87,7 @@ If the composer is empty both when you start Rollback and when the history reloa
 
 ## Live performance
 
-A conversation segment may show **Latency** and **TPS** in its heading. Hover over, focus, or tap **Info** to see **Input**, **Output**, and **Cache Hit Rate**. Clicking shows the details immediately. Clicking again neither closes nor pins the tooltip. Move the pointer away or press Esc to dismiss it. These are observations for an individual model request, not totals for a turn or Session. Missing values show `—`, not zero. While a Run is active, **Waiting for First Response** and **Last Visible Response** show time awaiting the first response or visible progress. A long wait alone does not mean the model is stuck. Metrics are available only on the current page and Run; they are not conversation history.
+In both Work and Chat, the latest process segment for the run shows **Latency** and **TPS** as they become available. You don’t need to expand the segment. If the numbers don’t fit, the status and duration stay visible. Tap **Info** next to the duration to see both metrics. Hover over, focus, or tap **Info** to see **Input**, **Output**, and **Cache Hit Rate**. Clicking shows the details immediately. Clicking again neither closes nor pins the tooltip. Move the pointer away or press Esc to dismiss it. These are observations for an individual model request, not totals for a turn or Session. Missing values show `—`, not zero. While a Run is active, **Waiting for First Response** and **Last Visible Response** show time awaiting the first response or visible progress. A long wait alone does not mean the model is stuck. Metrics are available only on the current page and Run; they are not conversation history.
 
 ## Clear a MAR Agent session history
 

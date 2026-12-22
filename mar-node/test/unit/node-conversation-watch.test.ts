@@ -2488,6 +2488,61 @@ describe('Node hosted conversation watch', () => {
     ).rejects.toThrow('CONVERSATION_UPGRADE_FAILED');
   });
 
+  it('restores active performance only to the new hosted Watch, outside history', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      const operations = f.service.operations();
+      const context = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
+      const watch = (id: string) =>
+        operations['conversation.runtime.watch']!({
+          ...context,
+          mode: 'initial',
+          workbenchConnectionId: id,
+          watchId: id,
+          __workspaceWatchSessionHash: 'session-hash'
+        });
+      await watch('watch-first');
+      await vi.waitFor(() => expect(f.frames).toHaveLength(1));
+      const performance = { runId: 'run-1', latencyMs: 420, tokensPerSecond: 42 };
+      const start = f.runtime.startRun.getMockImplementation()!;
+      f.runtime.startRun.mockImplementationOnce(async (input) => {
+        input.onPerformance?.(performance);
+        return { ...(await start(input)), performance };
+      });
+      await operations['conversation.runtime.message']!({
+        ...context,
+        clientMessageId: 'metrics',
+        prompt: 'Measure',
+        attachmentIds: [],
+        __marAgentModel: model
+      });
+      const metrics = () =>
+        f.frames.filter(
+          (frame) =>
+            frame.type === 'watch.conversation.event' &&
+            (frame.event as { payload: { kind: string } }).payload.kind === 'performance'
+        );
+      expect(metrics()).toMatchObject([
+        { watchId: 'watch-first', event: { payload: { performance } } }
+      ]);
+      await watch('watch-second');
+      await vi.waitFor(() =>
+        expect(metrics()).toMatchObject([
+          { watchId: 'watch-first' },
+          { watchId: 'watch-second', event: { payload: { performance } } }
+        ])
+      );
+      expect(await operations['conversation.runtime.get']!(context)).not.toHaveProperty(
+        'performance'
+      );
+    } finally {
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await f.service.dispose();
+      f.database.close();
+    }
+  });
+
   it('coalesces hosted text without crossing snapshot, phase, event or settlement boundaries', async () => {
     const f = await watchFixture();
     try {

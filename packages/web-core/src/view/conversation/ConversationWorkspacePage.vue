@@ -1883,6 +1883,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
   if (!snapshot) return;
   return {
     runs: snapshot.run ? [snapshot.run] : [],
+    performance: props.workspace.performance.value,
     turns: timelineTurns.value,
     workspaceRoot: undefined,
     loading: historyPending.value || !!deciding.value,

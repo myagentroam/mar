@@ -114,6 +114,15 @@ async function expectFullWidthProcessHeading(process: Locator) {
   expect(rowBounds!.width).toBeCloseTo(processBounds!.width, 1);
 }
 
+async function expectCompactMetrics(block: Locator) {
+  await expect(block.locator('.process-performance')).toBeHidden();
+  await expect(block.locator('.session-performance-info')).toBeVisible();
+  await expect(block.locator('.process-heading-row')).toHaveCSS(
+    'height',
+    await block.locator('.process-heading').evaluate((el) => getComputedStyle(el).height)
+  );
+}
+
 async function expectMetricsAndInfoOnSameLine(metrics: Locator, info: Locator) {
   const metricsBounds = await metrics.boundingBox();
   const infoBounds = await info.boundingBox();
@@ -316,7 +325,7 @@ for (const theme of ['dark', 'daylight'] as const) {
     });
     await page.setViewportSize({ width: 1280, height: 900 });
     await expectFullWidthProcessHeading(latestBlock);
-    await expectMetricsAndInfoOnSameLine(inline, info);
+    await expectCompactMetrics(latestBlock);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);
@@ -506,7 +515,7 @@ for (const theme of ['dark', 'daylight'] as const) {
         const mobileMetrics = mobileBlock.locator('.process-performance');
         await expect(mobileInfo).toBeVisible();
         await expect(mobileMetrics).toContainText('Latency: 420 ms · TPS: 42.0');
-        await expectMetricsAndInfoOnSameLine(mobileMetrics, mobileInfo);
+        await expectCompactMetrics(mobileBlock);
         await expectFullWidthProcessHeading(mobileBlock);
         expect(mobileRun.id).toBe(initialPerformance.runId);
         await expect
@@ -526,6 +535,7 @@ for (const theme of ['dark', 'daylight'] as const) {
           .getByRole('tooltip')
           .filter({ hasText: 'Cache Hit Rate: 80.0%' });
         await expect(mobileTooltip).toBeVisible();
+        await expect(mobileTooltip).toContainText('Latency: 420 ms · TPS: 42.0');
         await expect(mobileTooltip).toContainText(/Last Visible Response: 1m \d+s ago/u);
         await expect(mobileHeading).toHaveAttribute('aria-expanded', 'false');
         await mobilePage.screenshot({

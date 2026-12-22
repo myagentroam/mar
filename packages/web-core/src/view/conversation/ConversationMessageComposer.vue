@@ -26,6 +26,7 @@ import ImagePreviewDialogs from './ImagePreviewDialogs.vue';
 import ComposerQueue from '../composer/ComposerQueue.vue';
 import { createComposerQueueService } from '../../service/composer-queue-service.js';
 import type { ConversationQueueCommand } from '@myagentroam/protocol';
+import ComposerKeyboardHint from '../composer/ComposerKeyboardHint.vue';
 import ComposerSendButton from '../composer/ComposerSendButton.vue';
 import '../composer/composer-toolbar.css';
 import {
@@ -41,11 +42,7 @@ import {
   registerComposerShortcuts
 } from '../../service/composer-shortcut-service.js';
 import type { ComposerDeliveryIntent } from '../../model/workbench.js';
-import {
-  composerSendKeys,
-  shortcutKeysLabel,
-  shortcutTooltip
-} from '../../service/console-shortcut-keys.js';
+import { composerSendKeys, shortcutTooltip } from '../../service/console-shortcut-keys.js';
 import { createComposerAttachmentInputService } from '../../service/composer-attachment-input-service.js';
 import { createWorkbenchClockService } from '../../service/workbench-clock-service.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -1227,17 +1224,11 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
           {{ translate('conversations.modelUnavailable') }}
         </span>
         <div class="conversation-composer-actions">
-          <span
-            v-if="!mobileViewport && canReplaceCurrent && !composerReadonly"
-            class="conversation-replace-hint"
-            role="status"
-          >
-            {{
-              translate('conversations.replaceCurrentHint', {
-                keys: shortcutKeysLabel([composerSendKeys[1]])
-              })
-            }}
-          </span>
+          <ComposerKeyboardHint
+            :mobile-viewport="mobileViewport"
+            :disabled="composerReadonly"
+            :steer="canReplaceCurrent"
+          />
           <button
             v-tooltip="
               stopStatus === 'CANCELLING'
@@ -1370,19 +1361,6 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
   font-size: var(--mar-font-size-meta);
   line-height: 1.35;
   overflow-wrap: anywhere;
-}
-
-.conversation-replace-hint {
-  min-width: 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.35;
-}
-
-@container (max-width: 680px) {
-  .conversation-replace-hint {
-    display: none;
-  }
 }
 
 @media (max-width: 767px) {

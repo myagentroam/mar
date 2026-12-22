@@ -202,7 +202,6 @@ export const conversationsEnUS = {
     stop: 'Stop',
     stopWithEsc: 'Stop (Esc)',
     runActive: 'A task is already in progress.',
-    replaceCurrentHint: 'While working, press {keys} to steer with this message.',
     replaceCurrentUnsupported: 'This host does not support steering an in-progress task.',
     forkTitle: 'Create a chat branch?',
     fork: 'Create branch',

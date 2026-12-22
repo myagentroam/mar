@@ -914,7 +914,9 @@ test('Hosted process activity stops on disconnect and resumes after synchronizat
   await page
     .locator('html')
     .evaluate((root) => root.style.setProperty('--mar-conversation-activity-fg', '#ff00ff'));
-  await expect(page.locator('.conversation-replace-hint')).toHaveCount(0);
+  await expect(page.locator('.conversation-composer-actions .composer-keyboard-hint')).toHaveCount(
+    0
+  );
   let releaseWatch!: () => void;
   const watchGate = new Promise<void>((resolve) => (releaseWatch = resolve));
   await page.route('**/conversations/conversation-1/watch', async (route) => {
@@ -993,7 +995,9 @@ test('Hosted process activity stops on disconnect and resumes after synchronizat
     } else await expect(composerStatus).toHaveCount(0);
     await expect(page.locator('.conversation-reload')).toBeVisible();
     await expect(page.locator('.composer-input')).not.toBeEditable();
-    await expect(page.locator('.conversation-replace-hint')).toHaveCount(0);
+    await expect(
+      page.locator('.conversation-composer-actions .composer-keyboard-hint')
+    ).toHaveCount(0);
     await page.screenshot({
       path: testInfo.outputPath(
         code === 'NODE_OFFLINE' ? 'chat-node-offline.png' : 'chat-retry.png'

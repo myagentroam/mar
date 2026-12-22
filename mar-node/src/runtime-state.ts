@@ -1,3 +1,4 @@
+import { RunPerformanceState, type PerformanceRequest } from './service/run-performance.js';
 import { randomUUID } from 'node:crypto';
 import { SessionInputQueue } from './session/runtime/input-queue.js';
 import { RuntimeApprovals } from './session/runtime/approvals.js';
@@ -33,15 +34,6 @@ import type {
 } from './runtime-model.js';
 
 type RuntimeRunEvent = Omit<NodeRunEvent, 'id'>;
-
-interface RunPerformanceState {
-  value?: RunPerformance;
-  requests?: {
-    executionId: string;
-    entries: Map<string, { order: number; revision: number }>;
-    usageOrder: number;
-  };
-}
 
 export interface AgentSessionLookup {
   getAgentSessionById(id: string): NodeAgentSession | undefined;
@@ -909,52 +901,19 @@ export class NodeRuntimeState {
   updateRunPerformance(id: string, performance: RunPerformance): boolean {
     const run = this.performanceRun(id);
     if (run === undefined || performance.runId !== run.id) return false;
-    const state = this.runPerformance.get(run.id) ?? {};
-    // Another Execution starting within the Run must not restart its first-response wait.
-    if (
-      performance.lastVisibleResponseAt === null &&
-      state.value?.lastVisibleResponseAt !== undefined
-    )
-      return false;
-    state.value = {
-      ...state.value,
-      runId: performance.runId,
-      ...(performance.lastVisibleResponseAt === undefined
-        ? {}
-        : { lastVisibleResponseAt: performance.lastVisibleResponseAt }),
-      ...(performance.latencyMs === undefined ? {} : { latencyMs: performance.latencyMs }),
-      ...(performance.tokensPerSecond === undefined
-        ? {}
-        : { tokensPerSecond: performance.tokensPerSecond }),
-      ...(performance.usage === undefined ? {} : { usage: { ...performance.usage } })
-    };
+    const state = this.runPerformance.get(run.id) ?? new RunPerformanceState();
     this.runPerformance.set(run.id, state);
-    return true;
+    return state.update(performance);
   }
 
   /** Revision/order markers share the transient metrics' Run and execution lifetime. */
-  updateRunRequestUsage(
-    id: string,
-    request: { readonly requestId: string; readonly revision: number },
-    usage: RunPerformance['usage']
-  ): boolean {
+  updateRunRequestUsage(id: string, request: PerformanceRequest): boolean {
     const run = this.performanceRun(id);
     if (run === undefined) return false;
-    const state = this.runPerformance.get(run.id) ?? {};
+    const state = this.runPerformance.get(run.id) ?? new RunPerformanceState();
     const executionId = this.currentExecutionId(run.id) ?? run.id;
-    if (state.requests?.executionId !== executionId)
-      state.requests = { executionId, entries: new Map(), usageOrder: -1 };
     this.runPerformance.set(run.id, state);
-    const requests = state.requests;
-    let entry = requests.entries.get(request.requestId);
-    if (entry !== undefined && request.revision <= entry.revision) return false;
-    if (entry === undefined) {
-      entry = { order: requests.entries.size, revision: request.revision };
-      requests.entries.set(request.requestId, entry);
-    } else entry.revision = request.revision;
-    if (usage === undefined || entry.order < requests.usageOrder) return false;
-    requests.usageOrder = entry.order;
-    return this.updateRunPerformance(id, { runId: run.id, usage });
+    return state.updateUsage(run.id, executionId, request);
   }
 
   private performanceRun(id: string): NodeAgentRun | undefined {

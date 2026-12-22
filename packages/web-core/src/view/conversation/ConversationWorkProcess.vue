@@ -50,6 +50,26 @@ const observedPerformance = computed(() =>
 );
 const performanceDetails = computed(() => sessionTiming(observedPerformance.value, true));
 const heading = ref<HTMLButtonElement>();
+const timingSlot = ref<HTMLElement>();
+// Keep both widths measurable while hidden. Reordering the slot lets Info sit next
+// to the duration without changing the space used to decide whether timing fits.
+watch(
+  timingSlot,
+  (slot, _, cleanup) => {
+    if (!slot) return;
+    const text = slot.firstElementChild!;
+    const observer = new ResizeObserver(() => {
+      slot.classList.toggle(
+        'is-compact',
+        text.getBoundingClientRect().width > slot.getBoundingClientRect().width
+      );
+    });
+    observer.observe(slot);
+    observer.observe(text);
+    cleanup(() => observer.disconnect());
+  },
+  { flush: 'post' }
+);
 // Reveal a new preview or metric once, not on text changes, ticks or history mount.
 let wasSynchronized = false;
 onUpdated(() => {
@@ -128,11 +148,13 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
         "
         class="process-metrics"
       >
-        <span v-if="performanceDetails.length" class="process-performance"
-          ><span v-for="(field, i) in performanceDetails" :key="field.key" v-process-text
-            >{{ i ? ' · ' : '· ' }}{{ field.text }}</span
-          ></span
-        >
+        <span v-if="performanceDetails.length" ref="timingSlot" class="process-performance">
+          <span class="process-timing-text"
+            ><span v-for="(field, i) in performanceDetails" :key="field.key" v-process-text
+              >{{ i ? ' · ' : '· ' }}{{ field.text }}</span
+            ></span
+          >
+        </span>
         <SessionPerformanceInfo
           :performance="observedPerformance"
           :response-since="responseSince"
@@ -167,7 +189,7 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
 .process-heading-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -220,19 +242,27 @@ watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previous
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
-  max-width: 100%;
+  flex: 1 1 0;
+  min-width: 24px;
   font-size: var(--mar-font-size-body);
   line-height: 20px;
 }
 .process-performance {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 100%;
+  overflow-x: clip;
+}
+.process-performance.is-compact {
+  visibility: hidden;
+  order: 1;
+}
+.process-timing-text {
+  display: block;
+  width: max-content;
+  white-space: nowrap;
   color: var(--mar-text-secondary);
   font-variant-numeric: tabular-nums;
   text-box: trim-both cap alphabetic;
-  overflow-wrap: anywhere;
 }
 .process-summary {
   margin: 0 var(--conversation-item-inset, 12px) 6px;

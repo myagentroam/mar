@@ -1,14 +1,8 @@
 import { TextDeltaBuffer } from './text-delta-buffer.js';
-import { isDeepStrictEqual } from 'node:util';
-import type { NodeConversationTurn } from '../runtime-model.js';
-import { runConversationItemId } from '../session/runtime/conversation-projection.js';
+import { advancesVisibleResponse, performanceRequest } from './run-performance.js';
 import { sessionGroup } from '../session/session-presentation-service.js';
 import type { RunEvent, WorkbenchEventCategory } from '@myagentroam/protocol';
-import {
-  permissionStopSchema,
-  runPerformanceSchema,
-  runPerformanceUsageSchema
-} from '@myagentroam/protocol';
+import { permissionStopSchema, runPerformanceSchema } from '@myagentroam/protocol';
 import type { NodeAgentSession } from '../session/contracts.js';
 import type { RunnerExecutionStatus } from '../runner/contracts.js';
 import { NodeMetrics, nodeLog } from '../operational.js';
@@ -20,49 +14,6 @@ import type {
   ExecutionTerminalInput,
   ExecutionTerminalResult
 } from './continuous-run-coordinator.js';
-
-// Compare projected public content, not event arrival, revisions or bookkeeping timestamps.
-function advancesVisibleResponse(
-  event: RunEvent,
-  previous: NodeConversationTurn | undefined,
-  current: NodeConversationTurn | undefined
-): boolean {
-  if (!current || !isPlainRecord(event.payload)) return false;
-  if (event.eventType === 'text.delta')
-    return typeof event.payload.text === 'string' && !!event.payload.text.trim();
-  if (event.eventType !== 'conversation.item' || typeof event.payload.itemId !== 'string')
-    return false;
-  const id = runConversationItemId(event.runId, event.payload.itemId);
-  const item = current.items.find((candidate) => candidate.id === id);
-  if (!item || !isPlainRecord(item.payload)) return false;
-  const before = previous?.items.find((candidate) => candidate.id === id);
-  const prior = isPlainRecord(before?.payload) ? before.payload : undefined;
-  switch (item.kind) {
-    case 'assistant_message':
-      return (
-        typeof item.payload.text === 'string' &&
-        !!item.payload.text.trim() &&
-        item.payload.text !== prior?.text
-      );
-    case 'reasoning':
-      return (
-        Array.isArray(item.payload.sections) &&
-        item.payload.sections.some(
-          (section) =>
-            isPlainRecord(section) && typeof section.text === 'string' && section.text.trim()
-        ) &&
-        !isDeepStrictEqual(item.payload.sections, prior?.sections)
-      );
-    case 'command_execution':
-    case 'tool_call':
-    case 'file_change':
-    case 'plan':
-    case 'todo_list':
-      return before?.status !== item.status || !isDeepStrictEqual(prior, item.payload);
-    default:
-      return false;
-  }
-}
 
 export interface RunEventServiceOptions {
   readonly workSignals?: import('../service/work-signals.js').WorkSignals;
@@ -160,41 +111,9 @@ export class RunEventService {
 
   /** Projects normalized request facts before accounting; ordering belongs to Runtime. */
   private emitRequestUsage(id: string, payload: unknown): void {
-    if (
-      !isPlainRecord(payload) ||
-      payload.purpose !== 'conversation' ||
-      payload.agentRole !== 'root' ||
-      typeof payload.requestId !== 'string' ||
-      payload.requestId.length === 0 ||
-      payload.requestId.length > 256 ||
-      typeof payload.revision !== 'number' ||
-      !Number.isSafeInteger(payload.revision) ||
-      payload.revision < 1 ||
-      !['running', 'succeeded', 'failed', 'cancelled', 'interrupted'].some(
-        (state) => state === payload.state
-      )
-    )
-      return;
-    const parsed =
-      payload.state === 'running'
-        ? undefined
-        : runPerformanceUsageSchema.safeParse({
-            inputTokens: payload.inputTokens,
-            outputTokens: payload.outputTokens,
-            cacheReadTokens: payload.cacheReadTokens
-          });
-    const usage = parsed?.success ? parsed.data : undefined;
-    if (
-      !this.options.runtime.updateRunRequestUsage(
-        id,
-        {
-          requestId: payload.requestId,
-          revision: payload.revision
-        },
-        usage
-      )
-    )
-      return;
+    const request = performanceRequest(payload);
+    if (!request || !this.options.runtime.updateRunRequestUsage(id, request)) return;
+    const { usage } = request;
     const run = this.options.runtime.getRun(id)!;
     this.pendingText.flush(id);
     this.options.emitWorkbench('conversation', {

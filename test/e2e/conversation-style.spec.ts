@@ -152,6 +152,7 @@ for (const width of [1280, 390]) {
 
 for (const [width, columnWidth] of [
   [390, undefined],
+  [440, undefined],
   [1280, undefined],
   [1280, 300]
 ] as const)
@@ -166,10 +167,32 @@ for (const [width, columnWidth] of [
         (element as HTMLElement).style.width = `${size}px`;
       }, columnWidth);
     await expect(heading).not.toContainText('420 ms');
+    if (width === 440) {
+      await page.getByTestId('latency-only').click();
+      await expect(heading.locator('.process-performance')).toBeVisible();
+      await expect(heading.locator('.process-performance')).toHaveText('· Latency: 300 ms');
+    }
     await page.getByTestId('update-performance').click();
     await expect(heading).toContainText('420 ms');
     await expect(heading).toContainText('TPS: 42.0');
     const metrics = heading.locator('.process-performance');
+    const info = heading.locator('.session-performance-info');
+    await expect(info).toBeVisible();
+    if (width < 768 || columnWidth) {
+      await expect(metrics).toBeHidden();
+      const button = (await heading.locator('.process-heading').boundingBox())!;
+      const icon = (await info.boundingBox())!;
+      expect(icon.x).toBeGreaterThanOrEqual(button.x + button.width);
+      expect(icon.x - button.x - button.width).toBeLessThanOrEqual(12);
+      expect(icon.y + icon.height / 2).toBeCloseTo(button.y + button.height / 2, 0);
+      await expect(info).toHaveAttribute('aria-label', /Latency: 420 ms · TPS: 42.0/u);
+      await page.setViewportSize({ width: 1280, height: 900 });
+      if (columnWidth)
+        await page
+          .locator('.conversation-timeline')
+          .evaluate((element) => (element as HTMLElement).style.removeProperty('width'));
+    }
+    await expect(metrics).toBeVisible();
     expect(await metrics.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
       true
     );

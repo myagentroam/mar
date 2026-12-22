@@ -1,3 +1,8 @@
+import {
+  advancesVisibleResponse,
+  performanceRequest,
+  RunPerformanceState
+} from '../../service/run-performance.js';
 import { matchesSteerConfiguration } from './execution-input.js';
 import { ConversationSandboxes, type ConversationSandbox } from './conversation-sandboxes.js';
 import { composerVisibleText } from '@myagentroam/protocol';
@@ -399,7 +404,17 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         input.onApproval?.(executionId, String(item.payload.approvalId));
     }, this.#now);
     const { agent, closeConnectors, models, sandbox } = await this.#createRuntime(
-      input,
+      {
+        ...input,
+        onModelUsage: (observation) => {
+          const request = performanceRequest(observation);
+          const runId = observation.executionId;
+          if (request && runId && projection.performance.updateUsage(runId, runId, request)) {
+            input.onPerformance?.(projection.performance.value!);
+          }
+          return input.onModelUsage?.(observation);
+        }
+      },
       input.signal,
       approvals.request
     );
@@ -511,6 +526,15 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
           if (event.type === 'input.committed' && titlePrompt.trim().length > 0)
             titleInputCommitted.resolve(true);
           await this.#onEvent?.(input.conversationId, event);
+          if (event.type === 'model.performance') {
+            projection.performance.update({
+              runId: event.executionId,
+              latencyMs: event.latencyMs,
+              tokensPerSecond: event.tokensPerSecond
+            });
+            input.onPerformance?.(projection.performance.value!);
+            continue;
+          }
           for (const projected of projectHostedEvent(
             normalizer,
             projection,
@@ -560,6 +584,9 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     const model = input.models.find((m) => m.id === input.modelId);
     const handle: ConversationRuntimeHandle = {
       approvals,
+      get performance() {
+        return projection.performance.value;
+      },
       acceptsImages: model?.inputCapabilities.includes('IMAGE') ?? false,
       run: {
         id: execution.executionId,
@@ -1038,6 +1065,7 @@ function activeHostedTurn(
 
 /** Adapt Hosted wire identities to the same immutable Turn projector used by Workspace Runs. */
 class HostedTurnProjection {
+  readonly performance = new RunPerformanceState();
   sequence = 1;
   turn: NodeConversationTurn | undefined;
   constructor(private readonly sessionId: string) {}
@@ -1071,12 +1099,15 @@ class HostedTurnProjection {
     this.start(event);
     const runId = event.executionId,
       sessionId = this.sessionId;
+    const previous = this.turn;
     this.turn = projectConversationEvent(
       this.turn!,
       { sessionId, status: 'RUNNING' },
       { runId, sequence: event.sequence, createdAt: event.createdAt, eventType, payload },
       false
     );
+    if (advancesVisibleResponse({ runId, eventType, payload }, previous, this.turn))
+      this.performance.update({ runId, lastVisibleResponseAt: event.createdAt });
     return this.turn;
   }
 }
@@ -1104,6 +1135,7 @@ function projectHostedEvent(
   };
   if (event.type === 'execution.started') {
     projection.start(base);
+    projection.performance.update({ runId: base.executionId, lastVisibleResponseAt: null });
     const startedAt = marInputTime(userMessage.timestamp);
     return [
       { ...base, kind: 'RUN', payload: { status: 'RUNNING' } },

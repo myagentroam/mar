@@ -44,6 +44,7 @@ import {
 import { conversationMessageInputSchema, steerComposerMessage } from '@myagentroam/protocol';
 import type { ConversationUploads } from './conversation-uploads.js';
 import {
+  type RunPerformance,
   conversationRuntimeSummarySchema,
   type ConversationAutomation,
   type ConversationActivity,
@@ -62,12 +63,14 @@ import type {
   ConversationRuntimeRunInput
 } from './runtime-contracts.js';
 
+type HostedObservation = ConversationRuntimeEvent | RunPerformance;
+
 /** Keep startup events private until the run has been admitted. */
 class HostedRunEvents {
   private accepted = false;
-  private readonly pending: ConversationRuntimeEvent[] = [];
-  constructor(private readonly deliver: (event: ConversationRuntimeEvent) => void) {}
-  readonly emit = (event: ConversationRuntimeEvent): void => {
+  private readonly pending: HostedObservation[] = [];
+  constructor(private readonly deliver: (event: HostedObservation) => void) {}
+  readonly emit = (event: HostedObservation): void => {
     if (this.accepted) this.deliver(event);
     else this.pending.push(event);
   };
@@ -210,6 +213,15 @@ export class ConversationRuns {
 
   runtimeEvents(conversationId: string): HostedRunEvents {
     return new HostedRunEvents((event) => {
+      if ('runId' in event) {
+        this.text.flush(conversationId);
+        this.options.conversationWatch.publishEvent(conversationId, {
+          conversationId,
+          kind: 'performance',
+          performance: event
+        });
+        return;
+      }
       const { payload } = event;
       if (event.kind === 'DELTA' && isPlainRecord(payload) && typeof payload.text === 'string') {
         this.text.enqueue(conversationId, { ...event, payload }, payload.text);
@@ -221,9 +233,19 @@ export class ConversationRuns {
   }
 
   private publishRuntimeEvent(conversationId: string, event: ConversationRuntimeEvent): void {
+    // Coalesced text carries only the public progress clock, not repeated request usage.
+    const progress = this.current(conversationId)?.performance;
     this.options.conversationWatch.publishEvent(conversationId, {
       conversationId,
       kind: 'runtime',
+      ...(progress?.runId === event.executionId && progress.lastVisibleResponseAt !== undefined
+        ? {
+            performance: {
+              runId: progress.runId,
+              lastVisibleResponseAt: progress.lastVisibleResponseAt
+            }
+          }
+        : {}),
       runtimeEvent: event
     });
   }
@@ -544,6 +566,7 @@ export class ConversationRuns {
             attentionId: id,
             notificationId: `approval:${this.options.nodeId()}:${conversation.id}:${runId}:${id}`
           }),
+        onPerformance: runtimeEvents.emit,
         onEvent: runtimeEvents.emit
       };
       // Enforce reductions before the SDK can write. Increases wait for acceptance so a

@@ -1,4 +1,4 @@
-import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
+import type { RunPerformance, MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
 import type { LocalProcessExecutor, WorkspacePathMount } from '@myagentroam/agent/host';
 import type { PreparedConnector } from '@myagentroam/protocol';
 import type { ConnectorBindingIdentity } from '../runner/contracts.js';
@@ -41,6 +41,7 @@ export interface ConversationRuntimeHandle {
     }
   ) => Promise<import('@myagentroam/agent').SteerResult>;
   readonly run: ConversationRuntimeRun;
+  readonly performance?: RunPerformance | undefined;
   /** Resolves with the durable SDK title independently of the Run's terminal result. */
   readonly automaticTitle?: Promise<string | undefined>;
   readonly completion: Promise<{
@@ -99,6 +100,7 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   /** Cancels preparation before the SDK Execution takes over. */
   readonly signal?: AbortSignal;
   readonly searchBackendAvailable?: boolean;
+  readonly onPerformance?: (value: RunPerformance) => void;
   readonly onModelUsage?: import('@myagentroam/agent').ModelUsageObserver;
   readonly compact?: unknown;
   readonly connectors?: readonly PreparedConnector[];

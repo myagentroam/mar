@@ -488,6 +488,7 @@ test('Hosted startup offers normal send before the active Run can steer', async 
 });
 test('Hosted mobile taps send normally while running', async ({ page }) => {
   await page.goto(`${fixture.url}workbench-style.html?hosted-gesture=1`);
+  await expect(page.locator('.composer-keyboard-hint')).toHaveCount(0);
   await page.locator('textarea.composer-input').fill('Queue this');
   const steer = page.getByRole('button', { name: 'Send', exact: true });
   const stop = page.getByRole('button', { name: 'Stop', exact: true });
@@ -503,7 +504,7 @@ test('Hosted desktop retains the Ctrl+Enter steering hint while running', async 
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.goto(`${fixture.url}workbench-style.html?hosted-gesture=1&desktop-composer=1`);
   await expect(
-    page.getByText('While working, press Ctrl+Enter to steer with this message.', { exact: true })
+    page.getByText('Enter to send · Ctrl + Enter to steer', { exact: true })
   ).toBeVisible();
   await page.getByRole('button', { name: 'Stop', exact: true }).hover();
   await expect(page.getByRole('tooltip')).toHaveText('Stop');

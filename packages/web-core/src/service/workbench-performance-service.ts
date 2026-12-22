@@ -19,21 +19,30 @@ export function createWorkbenchPerformanceService(options: {
 
   function receive(sessionId: string, payload: unknown): void {
     if (options.view.value !== 'nodes' || sessionId !== options.sessionId.value) return;
-    const parsed = runPerformanceSchema.safeParse(payload);
-    if (parsed.success)
-      current.value = {
-        ...(current.value?.runId === parsed.data.runId ? current.value : {}),
-        runId: parsed.data.runId,
-        ...(parsed.data.lastVisibleResponseAt === undefined
-          ? {}
-          : { lastVisibleResponseAt: parsed.data.lastVisibleResponseAt }),
-        ...(parsed.data.latencyMs === undefined ? {} : { latencyMs: parsed.data.latencyMs }),
-        ...(parsed.data.tokensPerSecond === undefined
-          ? {}
-          : { tokensPerSecond: parsed.data.tokensPerSecond }),
-        ...(parsed.data.usage === undefined ? {} : { usage: parsed.data.usage })
-      };
+    receiveRunPerformance(current, payload);
   }
 
   return { current, receive, dispose: stop };
+}
+
+/** Content frames update the progress clock independently of model observations. */
+export function receiveRunPerformance(
+  current: Ref<RunPerformance | undefined>,
+  payload: unknown,
+  runId?: string
+): void {
+  const parsed = runPerformanceSchema.safeParse(payload);
+  if (!parsed.success || (runId !== undefined && parsed.data.runId !== runId)) return;
+  current.value = {
+    ...(current.value?.runId === parsed.data.runId ? current.value : {}),
+    runId: parsed.data.runId,
+    ...(parsed.data.lastVisibleResponseAt === undefined
+      ? {}
+      : { lastVisibleResponseAt: parsed.data.lastVisibleResponseAt }),
+    ...(parsed.data.latencyMs === undefined ? {} : { latencyMs: parsed.data.latencyMs }),
+    ...(parsed.data.tokensPerSecond === undefined
+      ? {}
+      : { tokensPerSecond: parsed.data.tokensPerSecond }),
+    ...(parsed.data.usage === undefined ? {} : { usage: parsed.data.usage })
+  };
 }

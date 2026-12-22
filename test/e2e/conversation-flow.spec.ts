@@ -595,7 +595,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       adminConversation.id,
       (snapshot) => JSON.stringify(snapshot).includes('First hosted reply')
     );
-    await waitForWatchFrame(
+    const startedFrame = await waitForWatchFrame(
       adminWatch.page,
       (frame) =>
         conversationWatchPayload(frame, adminConversation.id)?.kind === 'run' &&
@@ -613,6 +613,19 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       (frame) =>
         conversationWatchPayload(frame, adminConversation.id)?.kind === 'run' &&
         record(conversationWatchPayload(frame, adminConversation.id)?.run)?.status === 'SUCCEEDED'
+    );
+    const startedRun = record(conversationWatchPayload(startedFrame, adminConversation.id)?.run);
+    const observed = (await watchFrames(adminWatch.page)).map((frame) =>
+      conversationWatchPayload(record(frame)!, adminConversation.id)
+    );
+    expect(observed).toContainEqual(
+      expect.objectContaining({
+        kind: 'performance',
+        performance: expect.objectContaining({
+          runId: startedRun?.id,
+          latencyMs: expect.any(Number)
+        })
+      })
     );
     const adminContext = admin.context;
     const activitySnapshot = () =>

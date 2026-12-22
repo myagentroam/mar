@@ -1,4 +1,5 @@
 import type {
+  RunPerformance,
   ConversationPreviewIdentity,
   MarAgentRuntimeModelConfiguration,
   WorkbenchEvent
@@ -52,6 +53,7 @@ interface WatchOptions {
     conversationId: string,
     models: readonly MarAgentRuntimeModelConfiguration[]
   ) => Promise<unknown>;
+  readonly performance?: (conversationId: string) => RunPerformance | undefined;
   readonly mayRefresh: (conversationId: string, completedRunId: string) => boolean;
 }
 
@@ -271,6 +273,13 @@ export class ConversationWatch {
       lease.ready = true;
       for (const event of lease.pendingEvents) this.emitEvent(lease, event);
       lease.pendingEvents.length = 0;
+      // Restore only this lease, after buffered frames, without adding metrics to history.
+      const { conversationId } = lease;
+      const performance = this.options.performance?.(conversationId);
+      if (performance) {
+        const event = this.options.nextEvent({ conversationId, kind: 'performance', performance });
+        if (event) this.emitEvent(lease, event);
+      }
       if (lease.pendingSettlement !== undefined)
         await this.refreshSettlement(lease, lease.pendingSettlement);
     } catch (error) {

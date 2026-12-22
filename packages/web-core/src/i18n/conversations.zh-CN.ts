@@ -181,7 +181,6 @@ export const conversationsZhCN = {
     stop: '停止',
     stopWithEsc: '停止（Esc）',
     runActive: '当前任务仍在进行中。',
-    replaceCurrentHint: '任务进行中，按 {keys} 可插入消息。',
     replaceCurrentUnsupported: '当前节点暂不支持在任务进行中发送替换消息。',
     forkTitle: '创建对话分支？',
     fork: '创建分支',

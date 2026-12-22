@@ -1,3 +1,4 @@
+import { receiveRunPerformance } from './workbench-performance-service.js';
 import { composerSecretClient, type SecretTarget } from './composer-secret-service.js';
 import { createUuid } from '../util/uuid.js';
 import { createConversationDraftService } from './conversation-draft-service.js';
@@ -8,6 +9,7 @@ import {
   targetKey
 } from './conversation-directory-service.js';
 import {
+  type RunPerformance,
   type MarAgentReasoningEffort,
   conversationQueueSchema,
   type ConversationQueueCommand,
@@ -72,6 +74,8 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   const selectedNodeId = ref<string>();
   const selectedConversationId = ref<string>();
   const historyPruned = ref(false);
+  // Only the selected Watch owns live metrics; parked windows never retain them.
+  const performance = ref<RunPerformance>();
   const snapshotMetadata = ref<Omit<ConversationSnapshot, 'turns'>>();
   const loadingOlderHistory = ref(false);
   const olderHistoryError = ref<unknown>();
@@ -251,6 +255,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     historyPruned.value = false;
     effortOverride.value = undefined;
     selectedConversationId.value = undefined;
+    performance.value = undefined;
     snapshotMetadata.value = undefined;
     conversationProjection.restoreWindow([], null);
     loadingOlderHistory.value = false;
@@ -277,6 +282,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     stopSelectedConversationWatch();
     selectedConversationId.value = undefined;
     selectedNodeId.value = undefined;
+    performance.value = undefined;
     snapshotMetadata.value = undefined;
     conversationProjection.restoreWindow([], null);
     loadingOlderHistory.value = false;
@@ -298,8 +304,14 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     // History epochs survive missed Watch frames and change when the Node owner restarts.
     const historyReset = value.historyVersion !== snapshot.value?.historyVersion;
     replaceHistory ||= historyReset;
+    // Settled catalog turns omit Run IDs. Keep only a live association witnessed on this page.
+    const observedRun =
+      watchReady.value && !historyReset && !value.run ? performance.value?.runId : undefined;
+    const observedTurn = observedRun
+      ? projectedTurns.value.findLast((turn) => turn.runId === observedRun)
+      : undefined;
     const page = {
-      turns: projectHostedTurns(value.turns),
+      turns: projectHostedTurns(value.turns, observedTurn),
       nextCursor: value.historyNextCursor,
       source: 'official' as const,
       snapshotSequence: value.snapshotSequence,
@@ -321,6 +333,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       );
       if (!result.accepted) return;
     }
+    if (!watchReady.value || historyReset) performance.value = undefined;
     if (replaceHistory || value.pruned) historyPruned.value = value.pruned === true;
     const keepRun = !replaceHistory && value.snapshotSequence < runSequence;
     if (!keepRun) runSequence = value.snapshotSequence;
@@ -471,6 +484,13 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       void refreshTemplateBinding(requireSelectedContext(), selectedWatchId());
       return;
     }
+    if (
+      (payload.kind === 'performance' || payload.kind === 'runtime') &&
+      payload.performance !== undefined &&
+      current.run &&
+      sourceSequence > runSequence
+    )
+      receiveRunPerformance(performance, payload.performance, current.run.id);
     if (payload.kind === 'runtime' && record(payload.runtimeEvent)) {
       applyRuntimeEvent(current, payload.runtimeEvent, sourceSequence);
       return;
@@ -1149,6 +1169,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     selectedConversationId,
     historyPruned,
     snapshot,
+    performance,
     effortOverride,
     turns: projectedTurns,
     historyNextCursor: projectionNextCursor,
@@ -1277,12 +1298,15 @@ function validSnapshotError(value: unknown): boolean {
   );
 }
 
-function projectHostedTurns(turns: ConversationSnapshot['turns']): WorkbenchConversationTurn[] {
+function projectHostedTurns(
+  turns: ConversationSnapshot['turns'],
+  observedTurn?: WorkbenchConversationTurn
+): WorkbenchConversationTurn[] {
   return turns.map((turn) => {
     const projected: WorkbenchConversationTurn = {
       id: turn.id,
       sessionId: turn.sessionId,
-      runId: turn.runId,
+      runId: turn.runId ?? (observedTurn?.id === turn.id ? observedTurn.runId : null),
       status: turn.status,
       ...(turn.rewind === undefined ? {} : { rewind: turn.rewind }),
       items: turn.items.map((item) => {

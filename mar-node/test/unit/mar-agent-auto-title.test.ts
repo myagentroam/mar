@@ -687,7 +687,9 @@ describe('Node host auto title', () => {
           await expect(first.completion).resolves.toMatchObject({
             status: cancellation === 'none' ? 'SUCCEEDED' : 'INTERRUPTED'
           });
+          const onPerformance = vi.fn();
           const second = await hosted.startRun({
+            onPerformance,
             ...runInput,
             clientMessageId: 'second',
             prompt: 'Continue',
@@ -697,6 +699,16 @@ describe('Node host auto title', () => {
             status: 'SUCCEEDED'
           });
           await expect(second.automaticTitle).resolves.toBe('Project inspection');
+          expect(second.performance).toMatchObject({
+            runId: second.run.id,
+            latencyMs: expect.any(Number),
+            tokensPerSecond: expect.any(Number),
+            lastVisibleResponseAt: expect.any(Number),
+            usage: { inputTokens: '10', outputTokens: '2' }
+          });
+          expect(onPerformance).toHaveBeenCalledWith(
+            expect.objectContaining({ runId: second.run.id, tokensPerSecond: expect.any(Number) })
+          );
         }
         const catalog = await openAgentSessionCatalog({ homeDirectory: f.home });
         try {

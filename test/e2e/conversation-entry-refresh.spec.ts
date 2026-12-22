@@ -2055,14 +2055,19 @@ test('Hosted chat drafts survive navigation and reload independently', async ({ 
 test('Hosted timeline shows Running and recovers the final reply without reloading', async ({
   page
 }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
   const f = await openHostedSend(page);
   try {
     await f.input.fill(f.prompt);
+    const hint = f.composer.locator('.composer-keyboard-hint');
+    await expect(hint).toHaveText('Enter to send · Shift/Alt + Enter for a new line');
+    await expect(hint).toBeVisible();
     await f.send.click();
     await expect.poll(() => f.requests.length).toBe(1);
     await f.emitRun();
     f.reply();
     await expect(f.message).toBeVisible();
+    await expect(hint).toHaveText('Enter to send · Ctrl + Enter to steer');
     const turn = conversationHistoryTurn('session-1', f.prompt);
     const work = {
       ...turn.items[0]!,
@@ -2073,6 +2078,7 @@ test('Hosted timeline shows Running and recovers the final reply without reloadi
     };
     await f.emit({
       kind: 'runtime',
+      performance: { runId: 'run-1', lastVisibleResponseAt: Date.now() },
       runtimeEvent: {
         kind: 'ITEM',
         executionId: 'run-1',
@@ -2090,9 +2096,27 @@ test('Hosted timeline shows Running and recovers the final reply without reloadi
         }
       }
     });
-    const heading = page.locator('[data-process-id="work-1"] .process-heading');
+    const heading = page.locator('[data-process-id="work-1"] .process-heading-row');
     await expect(heading.locator('.process-activity-indicator')).toBeVisible();
     await expect(heading.locator('.process-activity-label')).toHaveText('Reasoning');
+    const info = heading.locator('.session-performance-info');
+    await f.emit({ kind: 'performance', performance: { runId: 'other', latencyMs: 999 } });
+    await expect(info).toHaveAttribute('aria-label', /Last Visible Response/u);
+    await expect(heading).not.toContainText('999 ms');
+    await f.emit({
+      kind: 'performance',
+      performance: {
+        runId: 'run-1',
+        latencyMs: 420,
+        tokensPerSecond: 42,
+        usage: { inputTokens: '100', outputTokens: '20', cacheReadTokens: '80' }
+      }
+    });
+    await expect(heading).toContainText('Latency: 420 ms · TPS: 42.0');
+    await expect(info).toHaveAttribute('aria-label', /Last Visible Response/u);
+    await info.click();
+    await expect(page.getByRole('tooltip')).toContainText('Cache Hit Rate: 80.0%');
+    await page.keyboard.press('Escape');
     await f.emitRun('SUCCEEDED');
     await f.settle([
       {
@@ -2115,6 +2139,8 @@ test('Hosted timeline shows Running and recovers the final reply without reloadi
     await expect(heading).toBeVisible();
     await expect(heading.locator('.process-activity-indicator')).toHaveCount(0);
     await expect(heading.locator('.process-activity-label')).toHaveText('Completed');
+    await expect(heading).toContainText('Latency: 420 ms · TPS: 42.0');
+    await expect(info).not.toHaveAttribute('aria-label', /Last Visible Response/u);
     await expect(f.message).toHaveCount(1);
   } finally {
     f.release();
