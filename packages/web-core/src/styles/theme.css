@@ -313,6 +313,12 @@ html.console-ui[data-theme='dark'],
   --mar-scrollbar-thumb: #707070;
 }
 
+/* Brighten small Daylight markers without changing text or control colors. */
+html.console-ui:not([data-theme='dark'], [data-custom-theme]) {
+  --mar-marker-success-tint: #16bb6459;
+  --mar-marker-warning-tint: #ffb41069;
+}
+
 /* Custom palettes own their text and surfaces; derive accents without new preference fields. */
 html.console-ui[data-custom-theme] {
   --mar-workbench-divider: var(--mar-border-subtle);

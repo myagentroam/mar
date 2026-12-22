@@ -41,16 +41,12 @@
 
 .mar-icon-status-badge,
 .mar-session-activity i {
+  --marker-tint: var(--mar-marker-success-tint);
   width: var(--mar-icon-status-size, 6px);
   height: var(--mar-icon-status-size, 6px);
   border-radius: 50%;
   background-color: var(--mar-control-color-success);
-  background-image: radial-gradient(
-    circle at 38% 24%,
-    rgb(255 255 255 / 42%),
-    transparent 48%,
-    rgb(0 0 0 / 16%) 82%
-  );
+  background-image: linear-gradient(var(--marker-tint, rgb(255 255 255 / 12%)), transparent 150%);
 }
 .mar-icon-status-badge {
   position: absolute;

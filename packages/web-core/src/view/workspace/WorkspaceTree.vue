@@ -1100,6 +1100,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 }
 
 .state-dot.offline {
+  --marker-tint: var(--mar-marker-warning-tint);
   background-color: var(--mar-color-warning-text);
 }
 
