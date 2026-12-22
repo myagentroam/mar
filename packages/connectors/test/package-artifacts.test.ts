@@ -56,6 +56,14 @@ describe('built-in connector artifacts', () => {
       connectorPackageSchema.parse(item)
     );
     expect(packages).toHaveLength(2);
+    const lock = JSON.parse(
+      await readFile(new URL('../archive-lock.json', import.meta.url), 'utf8')
+    );
+    expect(
+      Object.fromEntries(
+        packages.map(({ id, version, contentHash }) => [id, { version, contentHash }])
+      )
+    ).toEqual(lock);
     for (const descriptor of packages) {
       const result = getBuiltInConnectorPackage(descriptor.id, descriptor.version);
       expect(result).toBeDefined();

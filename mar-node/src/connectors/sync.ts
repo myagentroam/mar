@@ -8,7 +8,7 @@ import {
 } from '@myagentroam/protocol';
 import { nodeLog } from '../operational.js';
 import { nodeDataDirectory, type NodeConfig } from '../config.js';
-import { ConnectorStore, connectorVersionKey, type ConnectorVersionReference } from './store.js';
+import { ConnectorStore, type ConnectorVersionReference } from './store.js';
 
 export type { ConnectorVersionReference } from './store.js';
 
@@ -30,20 +30,20 @@ export interface ConnectorSyncServiceOptions {
   readonly onCapabilityChange?: () => void;
 }
 
-/** Synchronizes immutable Server connector versions and exposes exact-version local pins. */
+/** Activates verified Server packages and resolves version labels to immutable local pins. */
 export class ConnectorSyncService {
   private readonly refreshMs: number;
   private readonly fetcher: typeof fetch;
   private readonly now: () => number;
   private store: ConnectorStore | undefined;
-  private readonly previous = new Map<string, number>();
-  private readonly active = new Map<string, ConnectorPackage>();
-  private readonly failures = new Map<string, string>();
+  private readonly previous = new Map<string, { pkg: ConnectorPackage; until: number }>();
+  private active = new Map<string, ConnectorPackage>();
+  private failures = new Map<string, string>();
   private interval: NodeJS.Timeout | undefined;
   private request: AbortController | undefined;
   private inFlight: Promise<void> | undefined;
   private generation = 0;
-  private initialized = false;
+  private snapshotDirty = false;
   private started = false;
   private online = false;
 
@@ -56,6 +56,13 @@ export class ConnectorSyncService {
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
+    // Include the last activation in the initial capability report, before network I/O.
+    if (this.options.config()?.nodeId !== undefined) {
+      await this.initialize().catch(() =>
+        nodeLog('connector.sync.failed', { code: 'CONNECTOR_STORE_UNAVAILABLE' })
+      );
+    }
+    if (!this.started) return;
     this.interval = setInterval(() => void this.syncNow(), this.refreshMs);
     this.interval.unref();
   }
@@ -99,7 +106,7 @@ export class ConnectorSyncService {
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     timeout.unref();
     const work = (async () => {
-      // Store initialization is background work too. An unavailable directory must not stop text Runs.
+      // Retry unavailable storage without blocking text runs.
       try {
         await this.initialize();
       } catch {
@@ -136,20 +143,16 @@ export class ConnectorSyncService {
 
   async acquire(packageId: string, version: string): Promise<ConnectorVersionReference> {
     await this.initialize();
-    const key = connectorVersionKey(packageId, version);
-    const expiresAt = this.previous.get(key);
-    if (!this.active.has(key) && (expiresAt === undefined || expiresAt <= this.now()))
-      throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
-    const reference = this.requireStore().acquire(packageId, version);
-    if (reference.package.runtimeApiVersion !== CONNECTOR_RUNTIME_API_VERSION) {
-      await reference.release();
-      throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
-    }
-    return reference;
+    const current = this.active.get(packageId);
+    if (current?.version === version) return this.requireStore().acquire(current.contentHash);
+    const previous = this.previous.get(packageId);
+    if (previous?.pkg.version === version && previous.until > this.now())
+      return this.requireStore().acquire(previous.pkg.contentHash);
+    throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
   }
 
   private async initialize(): Promise<void> {
-    if (this.initialized) return;
+    if (this.store) return;
     const config = this.options.config();
     if (config?.nodeId === undefined) throw new Error('NODE_UNAUTHENTICATED');
     const store = new ConnectorStore(
@@ -160,8 +163,12 @@ export class ConnectorSyncService {
       )
     );
     await store.initialize();
-    this.store ??= store;
-    this.initialized = true;
+    const restored = await store.readActive();
+    if (this.store) return;
+    this.store = store;
+    for (const pkg of restored) {
+      if (pkg.runtimeApiVersion === CONNECTOR_RUNTIME_API_VERSION) this.active.set(pkg.id, pkg);
+    }
   }
 
   private requireStore(): ConnectorStore {
@@ -184,23 +191,18 @@ export class ConnectorSyncService {
       if (!response.ok) throw new Error('CONNECTOR_SYNC_FAILED');
       const catalog = await readCatalog(response);
       if (!this.isCurrent(generation, signal)) return;
-      const byId = new Map(catalog.map((descriptor) => [descriptor.id, descriptor]));
 
       const nextActive = new Map<string, ConnectorPackage>();
       const nextFailures = new Map<string, string>();
-      const contentConflicts = new Set<string>();
-      const now = this.now();
       for (const descriptor of catalog) {
         if (!this.isCurrent(generation, signal)) return;
-        const key = connectorVersionKey(descriptor.id, descriptor.version);
         if (descriptor.runtimeApiVersion !== CONNECTOR_RUNTIME_API_VERSION) {
           nextFailures.set(descriptor.id, 'RUNTIME_API_INCOMPATIBLE');
           continue;
         }
-        const installed = this.requireStore().get(descriptor.id, descriptor.version);
+        const installed = this.requireStore().get(descriptor.contentHash);
         if (installed && !samePackage(installed.package, descriptor)) {
-          contentConflicts.add(key);
-          nextFailures.set(descriptor.id, 'CONTENT_CONFLICT');
+          nextFailures.set(descriptor.id, 'CONNECTOR_MANIFEST_MISMATCH');
           continue;
         }
         try {
@@ -218,7 +220,7 @@ export class ConnectorSyncService {
             if (!this.isCurrent(generation, signal)) return;
             await this.requireStore().install(descriptor, archive);
           }
-          nextActive.set(key, descriptor);
+          nextActive.set(descriptor.id, descriptor);
         } catch (error) {
           if (signal.aborted || !this.isCurrent(generation, signal)) return;
           nextFailures.set(descriptor.id, errorCode(error));
@@ -226,52 +228,40 @@ export class ConnectorSyncService {
       }
       if (!this.isCurrent(generation, signal)) return;
 
-      for (const key of this.previous.keys()) {
-        const packageId = key.slice(0, key.indexOf('\0'));
-        const error = nextFailures.get(packageId);
-        if (
-          !byId.has(packageId) ||
-          error === 'CONTENT_CONFLICT' ||
-          error === 'RUNTIME_API_INCOMPATIBLE'
-        )
-          this.previous.delete(key);
+      const now = this.now();
+      // Only a complete catalog can retire a package. Failed replacements keep serving
+      // the active digest, including when the publisher reused the version label.
+      for (const [id, current] of this.active) {
+        if (nextFailures.has(id)) nextActive.set(id, current);
+        const next = nextActive.get(id);
+        if (next?.contentHash === current.contentHash) continue;
+        this.snapshotDirty = true;
+        if (!next) this.previous.delete(id);
+        else if (next.version !== current.version)
+          this.previous.set(id, { pkg: current, until: now + this.refreshMs });
       }
-
-      // A successful full catalog is the only evidence that a package was removed.
-      for (const [key, current] of this.active) {
-        const next = nextActive.get(connectorVersionKey(current.id, current.version));
-        if (!next) {
-          const packageStillPresent = byId.has(current.id);
-          if (packageStillPresent) {
-            // A newer version replaces the current one but preserves exactly the previous version.
-            const newer = byId.get(current.id);
-            if (newer && newer.version !== current.version) {
-              for (const priorKey of this.previous.keys()) {
-                if (priorKey.startsWith(`${current.id}\0`)) this.previous.delete(priorKey);
-              }
-              this.previous.set(key, now + this.refreshMs);
-            }
-          }
+      this.snapshotDirty ||= nextActive.size !== this.active.size;
+      this.active = nextActive;
+      this.failures = nextFailures;
+      const retained = new Set(Array.from(this.active.values(), (pkg) => pkg.contentHash));
+      for (const [id, { pkg, until }] of this.previous) {
+        if (until > now) retained.add(pkg.contentHash);
+        else this.previous.delete(id);
+      }
+      if (before !== JSON.stringify(this.capability())) this.options.onCapabilityChange?.();
+      if (this.snapshotDirty) {
+        try {
+          await this.requireStore().writeActive(this.active.values());
+          this.snapshotDirty = false;
+        } catch {
+          nodeLog('connector.sync.failed', { code: 'CONNECTOR_SNAPSHOT_WRITE_FAILED' });
         }
-      }
-      this.active.clear();
-      for (const [key, value] of nextActive) this.active.set(key, value);
-      this.failures.clear();
-      for (const [id, code] of nextFailures) this.failures.set(id, code);
-
-      const retained = new Set<string>(this.active.keys());
-      for (const key of contentConflicts) retained.add(key);
-      for (const [key, until] of this.previous) {
-        if (until > now) retained.add(key);
-        else this.previous.delete(key);
       }
       await this.requireStore().removeExpired(retained);
     } catch {
       if (signal.aborted || !this.isCurrent(generation, signal)) return;
       // A network failure is not a removal signal and must preserve the last known good snapshot.
     }
-    if (this.isCurrent(generation, signal) && before !== JSON.stringify(this.capability()))
-      this.options.onCapabilityChange?.();
   }
 
   private isCurrent(generation: number, signal: AbortSignal): boolean {

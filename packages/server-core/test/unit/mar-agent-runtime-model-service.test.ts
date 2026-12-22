@@ -720,8 +720,6 @@ describe('Server MAR Agent runtime model service', () => {
   it('budgets the signed connector payload as a whole and continues after an oversized package', async () => {
     const selections = [17, 9, 9, 1].map((size, index) => ({
       packageId: `custom-${index}`,
-      version: '1.0.0',
-      configVersion: 1,
       instanceId: `instance-${index}`,
       bindingRevision: 1,
       config: Object.fromEntries(
@@ -731,7 +729,7 @@ describe('Server MAR Agent runtime model service', () => {
     }));
     const packages = selections.map((s) => ({
       id: s.packageId,
-      version: s.version,
+      version: '1.0.0',
       contentHash: 'a'.repeat(64),
       size: 123,
       configVersion: 1,
@@ -750,7 +748,6 @@ describe('Server MAR Agent runtime model service', () => {
       connectors: {
         selectForExecution: async () => selections
       },
-      packages,
       tickets: { issue: vi.fn(), issueConnectorStaticCredential: vi.fn(async () => 'ticket') },
       capability: () => ({
         apiVersion: 1,
@@ -790,7 +787,7 @@ describe('Server MAR Agent runtime model service', () => {
     ]);
   });
 
-  it('prepares selected connector resources once, outside model entries, only for a ready descriptor', async () => {
+  it('uses the active Node version during built-in and uploaded connector upgrades', async () => {
     const descriptor: ConnectorPackage = {
       id: 'voice-asr',
       version: '1.0.0',
@@ -801,8 +798,6 @@ describe('Server MAR Agent runtime model service', () => {
     };
     const selection = {
       packageId: 'voice-asr',
-      version: '1.0.0',
-      configVersion: 1,
       instanceId: 'instance-1',
       bindingRevision: 4,
       config: { modelId: 'gpt-transcribe' },
@@ -813,6 +808,7 @@ describe('Server MAR Agent runtime model service', () => {
       packages: [descriptor]
     };
     const issueStatic = vi.fn(async () => 'signed-static-ticket');
+    const selectForExecution = vi.fn(async () => [selection]);
     const service = new MarAgentRuntimeModelService({
       models: {
         storedConfigurationsForUser: vi.fn(async () => [
@@ -822,10 +818,7 @@ describe('Server MAR Agent runtime model service', () => {
           }
         ])
       },
-      connectors: {
-        selectForExecution: vi.fn(async () => [selection])
-      },
-      packages: [descriptor],
+      connectors: { selectForExecution },
       tickets: { issue: vi.fn(), issueConnectorStaticCredential: issueStatic },
       capability: () => ({
         apiVersion: 1,
@@ -893,7 +886,6 @@ describe('Server MAR Agent runtime model service', () => {
       workspaceId: 'workspace-1',
       runtimeScopeId: 'runtime-scope',
       packageId: 'voice-asr',
-      packageVersion: '1.0.0',
       instanceId: 'instance-1',
       bindingRevision: 4,
       name: 'apiKey',
@@ -901,32 +893,33 @@ describe('Server MAR Agent runtime model service', () => {
       scene: 'RUN'
     });
 
-    const pendingService = new MarAgentRuntimeModelService({
-      models: {
-        storedConfigurationsForUser: vi.fn(async () => [
-          {
-            ...model('main', { type: 'INLINE_API_KEY', value: 'model-secret' }),
-            responsesPreviousResponseId: false
-          }
-        ])
-      },
-      connectors: {
-        selectForExecution: vi.fn(async () => [selection])
-      },
-      packages: [descriptor],
-      tickets: { issue: vi.fn(), issueConnectorStaticCredential: issueStatic },
-      capability: () => ({
-        apiVersion: 1,
-        websocket: true,
-        httpVersions: ['1.1']
-      }),
-      nodeCapabilities: () =>
-        ({ connectors: { apiVersion: 1, packages: [] } }) as unknown as NodeCapabilities
-    });
-    await expect(
-      pendingService.prepare({ userId: 7, nodeId: 'node-1', workspaceId: 'workspace-1' })
-    ).resolves.not.toHaveProperty('connectors');
+    capabilities.packages = [];
+    await expect(service.prepare(target)).resolves.not.toHaveProperty('connectors');
     expect(issueStatic).toHaveBeenCalledTimes(3);
+
+    const previous = {
+      ...descriptor,
+      version: '0.9.0',
+      configVersion: 2,
+      contentHash: 'b'.repeat(64)
+    };
+    capabilities.packages = [previous];
+    capabilities.failures = [{ id: previous.id, code: 'SYNC_FAILED' }];
+    const upload = { ...selection, sourceId: 'uploaded-asr' };
+    selectForExecution.mockResolvedValueOnce([upload]);
+    const active = {
+      ...result.connectors![0],
+      version: previous.version,
+      configVersion: previous.configVersion
+    };
+    expect((await service.prepare(target)).connectors).toEqual([
+      { ...active, sourceId: upload.sourceId }
+    ]);
+    expect((await service.prepare(target)).connectors).toEqual([active]);
+    delete capabilities.failures;
+    capabilities.packages = [descriptor];
+    expect((await service.prepare(target)).connectors).toEqual(result.connectors);
+    expect(issueStatic).toHaveBeenCalledTimes(6);
   });
 
   it('preserves explicit model-level runtime capabilities', async () => {

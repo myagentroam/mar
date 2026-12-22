@@ -12,6 +12,7 @@ import {
 } from '@myagentroam/protocol';
 
 const INSTALL_RECORD = '.connector-install.json';
+const ACTIVE_VERSIONS = 'active.json';
 
 interface ConnectorInstallRecord {
   readonly apiVersion: number;
@@ -30,7 +31,7 @@ export interface ConnectorVersionReference extends StoredConnectorVersion {
   release(): Promise<void>;
 }
 
-/** Owns immutable, server-provided connector directories and local execution pins. */
+/** Owns immutable installs and pins by archive digest. A version label can be republished. */
 export class ConnectorStore {
   private readonly versions = new Map<string, StoredConnectorVersion>();
   private readonly references = new Map<string, number>();
@@ -68,10 +69,11 @@ export class ConnectorStore {
             manifest.id !== record.package.id ||
             manifest.version !== record.package.version ||
             packageId !== safeSegment(record.package.id) ||
-            version !== safeSegment(record.package.version)
+            (version !== safeSegment(record.package.version) &&
+              version !== installName(record.package))
           )
             continue;
-          this.versions.set(versionKey(record.package.id, record.package.version), {
+          this.versions.set(record.package.contentHash, {
             package: record.package,
             manifest,
             directory,
@@ -85,14 +87,42 @@ export class ConnectorStore {
     this.initialized = true;
   }
 
-  get(packageId: string, version: string): StoredConnectorVersion | undefined {
+  /** A retained directory may belong to a pending run or a rolled-back release. */
+  async readActive(): Promise<ConnectorPackage[]> {
     this.assertInitialized();
-    return this.versions.get(versionKey(packageId, version));
+    const active: ConnectorPackage[] = [];
+    try {
+      const index = JSON.parse(await readFile(path.join(this.root, ACTIVE_VERSIONS), 'utf8'));
+      for (const [id, hash] of Object.entries(index)) {
+        if (typeof hash !== 'string') continue;
+        const stored = this.get(hash);
+        if (stored?.package.id === id) active.push(stored.package);
+      }
+    } catch {
+      // With no readable snapshot, only a fresh catalog can establish activation.
+    }
+    return active;
   }
 
-  acquire(packageId: string, version: string): ConnectorVersionReference {
+  async writeActive(packages: Iterable<ConnectorPackage>): Promise<void> {
+    const index = Object.fromEntries(Array.from(packages, (pkg) => [pkg.id, pkg.contentHash]));
+    const temporary = path.join(this.root, `.active-${randomUUID()}`);
+    try {
+      await openWriteExclusive(temporary, JSON.stringify(index));
+      await rename(temporary, path.join(this.root, ACTIVE_VERSIONS));
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
+  }
+
+  get(contentHash: string): StoredConnectorVersion | undefined {
     this.assertInitialized();
-    const key = versionKey(packageId, version);
+    return this.versions.get(contentHash);
+  }
+
+  acquire(key: string): ConnectorVersionReference {
+    this.assertInitialized();
     const stored = this.versions.get(key);
     if (!stored) throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
     this.references.set(key, (this.references.get(key) ?? 0) + 1);
@@ -114,13 +144,9 @@ export class ConnectorStore {
     archiveBytes: Uint8Array
   ): Promise<StoredConnectorVersion> {
     this.assertInitialized();
-    const key = versionKey(descriptor.id, descriptor.version);
+    const key = descriptor.contentHash;
     const existing = this.versions.get(key);
-    if (existing) {
-      if (existing.package.contentHash !== descriptor.contentHash)
-        throw new Error('CONNECTOR_CONTENT_CONFLICT');
-      return existing;
-    }
+    if (existing) return existing;
     if (archiveBytes.byteLength !== descriptor.size) throw new Error('CONNECTOR_ARCHIVE_INVALID');
     const actualHash = createHash('sha256').update(archiveBytes).digest('hex');
     if (actualHash !== descriptor.contentHash) throw new Error('CONNECTOR_CONTENT_HASH_MISMATCH');
@@ -175,7 +201,7 @@ export class ConnectorStore {
     }
 
     const packageDirectory = path.join(this.root, safeSegment(descriptor.id));
-    const target = path.join(packageDirectory, safeSegment(descriptor.version));
+    const target = path.join(packageDirectory, installName(descriptor));
     await mkdir(packageDirectory, { recursive: true, mode: 0o700 });
     const temporary = path.join(packageDirectory, `.install-${randomUUID()}`);
     await mkdir(temporary, { mode: 0o700 });
@@ -200,18 +226,14 @@ export class ConnectorStore {
       return stored;
     } catch (error) {
       await rm(temporary, { recursive: true, force: true });
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-        const concurrent = this.versions.get(key);
-        if (concurrent?.package.contentHash === descriptor.contentHash) return concurrent;
-        throw new Error('CONNECTOR_CONTENT_CONFLICT');
-      }
+      const concurrent = this.versions.get(key);
+      if (concurrent) return concurrent;
       throw error;
     }
   }
 
-  async remove(packageId: string, version: string): Promise<boolean> {
+  async remove(key: string): Promise<boolean> {
     this.assertInitialized();
-    const key = versionKey(packageId, version);
     const stored = this.versions.get(key);
     if (!stored || (this.references.get(key) ?? 0) !== 0) return false;
     this.versions.delete(key);
@@ -226,9 +248,8 @@ export class ConnectorStore {
 
   async removeExpired(retain: ReadonlySet<string>): Promise<void> {
     this.assertInitialized();
-    for (const [key, stored] of this.versions) {
-      if (!retain.has(key) && (this.references.get(key) ?? 0) === 0)
-        await this.remove(stored.package.id, stored.package.version);
+    for (const key of this.versions.keys()) {
+      if (!retain.has(key) && (this.references.get(key) ?? 0) === 0) await this.remove(key);
     }
   }
 
@@ -242,8 +263,9 @@ export class ConnectorStore {
   }
 }
 
-export function connectorVersionKey(packageId: string, version: string): string {
-  return versionKey(packageId, version);
+// The prefix keeps new directories distinct from legacy version names (max 64 chars).
+function installName(pkg: ConnectorPackage): string {
+  return 'sha256-' + safeSegment(pkg.contentHash);
 }
 
 async function directories(directory: string): Promise<string[]> {
@@ -350,8 +372,4 @@ function safeSegment(value: string): string {
   if (!/^[A-Za-z0-9._+-]+$/u.test(value) || value === '.' || value === '..')
     throw new Error('CONNECTOR_ID_INVALID');
   return value;
-}
-
-function versionKey(packageId: string, version: string): string {
-  return `${packageId}\0${version}`;
 }

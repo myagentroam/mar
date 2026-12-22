@@ -43,10 +43,7 @@ type StoredConnectorConfig = Record<string, StoredConnectorValue>;
 export interface ConnectorSelection {
   readonly displayName?: string;
   readonly sourceId?: string;
-  readonly descriptor?: ConnectorPackage;
   readonly packageId: string;
-  readonly version: string;
-  readonly configVersion: number;
   readonly instanceId: string;
   readonly bindingRevision: number;
   readonly config: Readonly<Record<string, string | boolean>>;
@@ -604,11 +601,8 @@ export class ConnectorConfigurationService {
           config[key] = value;
       selected.push({
         displayName: manifest.name,
-        ...(item.upload ? { descriptor: item.upload.descriptor } : {}),
         packageId,
         ...(item.upload ? { sourceId: item.upload.sourceId } : {}),
-        version: manifest.version,
-        configVersion: manifest.configVersion,
         instanceId: item.id,
         bindingRevision: item.bindingRevision,
         config,
@@ -625,13 +619,10 @@ export class ConnectorConfigurationService {
       readonly name: string;
       readonly type: 'API_KEY' | 'SOCKS5_URL';
       readonly credentialId?: string;
-      readonly packageVersion?: string;
     }
   ): Promise<{ type: 'API_KEY' | 'SOCKS5_URL'; value: string }> {
     const item = await this.#authorizedCurrent(input);
     const manifest = this.#requiredManifest(item);
-    if (item.upload && manifest.version !== input.packageVersion)
-      throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     const binding = manifest.credentials?.[input.name];
     if (
       !binding ||

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -24,17 +24,20 @@ describe('ConnectorStore', () => {
       'export default 1;'
     );
 
+    // Nodes upgrading from a version-keyed installation can reuse the verified bytes.
+    await rename(
+      installed.directory,
+      path.join(path.dirname(installed.directory), descriptor.version)
+    );
     const restarted = new ConnectorStore(path.join(root, 'server'));
     await restarted.initialize();
-    expect(restarted.get(descriptor.id, descriptor.version)?.package.contentHash).toBe(
-      descriptor.contentHash
-    );
-    const reference = restarted.acquire(descriptor.id, descriptor.version);
-    expect(await restarted.remove(descriptor.id, descriptor.version)).toBe(false);
+    expect(restarted.get(descriptor.contentHash)?.package.contentHash).toBe(descriptor.contentHash);
+    const reference = restarted.acquire(descriptor.contentHash);
+    expect(await restarted.remove(descriptor.contentHash)).toBe(false);
     await reference.release();
     await reference.release();
-    expect(await restarted.remove(descriptor.id, descriptor.version)).toBe(true);
-    expect(restarted.get(descriptor.id, descriptor.version)).toBeUndefined();
+    expect(await restarted.remove(descriptor.contentHash)).toBe(true);
+    expect(restarted.get(descriptor.contentHash)).toBeUndefined();
   });
 
   it.each(['normal', 'full', 'expanded'])(
@@ -81,7 +84,7 @@ describe('ConnectorStore', () => {
         await expect(store.install(descriptor, archive)).rejects.toThrow(
           'CONNECTOR_MANIFEST_INVALID'
         );
-        expect(store.get(descriptor.id, descriptor.version)).toBeUndefined();
+        expect(store.get(descriptor.contentHash)).toBeUndefined();
         return;
       }
       const installed = await store.install(descriptor, archive);
@@ -98,7 +101,7 @@ describe('ConnectorStore', () => {
     }
   );
 
-  it('rejects path traversal and same-version content replacement without exposing a partial install', async () => {
+  it('rejects path traversal and malformed same-version updates without exposing a partial install', async () => {
     const root = await temporaryRoot();
     const store = new ConnectorStore(path.join(root, 'server'));
     await store.initialize();
@@ -112,14 +115,14 @@ describe('ConnectorStore', () => {
       })
     );
     const changed = packageFor(conflict);
-    await expect(store.install(changed, conflict)).rejects.toThrow('CONNECTOR_CONTENT_CONFLICT');
+    await expect(store.install(changed, conflict)).rejects.toThrow('CONNECTOR_MANIFEST_INVALID');
 
     const unsafe = makeArchive('../outside');
     const unsafeDescriptor = packageFor(unsafe, '2.0.0');
     await expect(store.install(unsafeDescriptor, unsafe)).rejects.toThrow(
       'CONNECTOR_ARCHIVE_PATH_INVALID'
     );
-    expect(store.get('imagegen', '2.0.0')).toBeUndefined();
+    expect(store.get(unsafeDescriptor.contentHash)).toBeUndefined();
   });
 });
 

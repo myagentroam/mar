@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes and Workspaces
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-22
 ---
 
 # Manage Nodes and Workspaces
@@ -53,7 +53,9 @@ Node managers can edit the same [Node secrets](secrets.md) from Node or Workspac
 
 In Node or Workspace details, find the connector and change **Activation**. You must be able to manage the target and use the connector. Choose **Default** to remove the local setting: a Workspace follows its Node, and a Node uses the instance default. Choose **On** or **Off** to override it for this target.
 
-Check **Effective** and **Node sync** after saving. If names match, hover over or tap the name to check the owner and, for custom packages, the source ID. If you see **Not distributed to this target**, check whether the target is on, the instance is enabled, and the new version has been approved. Choosing **On** cannot restore revoked access or make a connector available on an incompatible or unsynchronized Node.
+Check **Effective** and **Node sync** after saving. If names match, hover over or tap the name to check the owner and, for custom packages, the source ID. If you see **Not distributed to this target**, check that the target and instance are enabled and that you still have access.
+
+**Node sync** tracks delivery of the new version. The connector is unavailable until its first installation. While an update is pending or if it fails, the Node keeps using the previous version. New tasks switch automatically once the update succeeds. To stop new tasks from using the old version immediately, turn off the connector for that target.
 
 ## Unregister a Workspace or Node
 

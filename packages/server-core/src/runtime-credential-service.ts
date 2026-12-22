@@ -79,7 +79,6 @@ interface StaticConnectorCredentialTicket {
   readonly workspaceId?: string;
   readonly runtimeScopeId: string;
   readonly packageId: string;
-  readonly packageVersion: string;
   readonly instanceId: string;
   readonly bindingRevision: number;
   readonly name: string;
@@ -136,7 +135,6 @@ export class RuntimeCredentialService {
     readonly workspaceId?: string;
     readonly runtimeScopeId: string;
     readonly packageId: string;
-    readonly packageVersion: string;
     readonly instanceId: string;
     readonly bindingRevision: number;
     readonly name: string;
@@ -156,7 +154,6 @@ export class RuntimeCredentialService {
       ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
       runtimeScopeId: input.runtimeScopeId,
       packageId: input.packageId,
-      packageVersion: input.packageVersion,
       instanceId: input.instanceId,
       bindingRevision: input.bindingRevision,
       name: input.name,
@@ -192,7 +189,6 @@ export class RuntimeCredentialService {
       userId: ticket.userId,
       nodeId: ticket.nodeId,
       ...(ticket.workspaceId === undefined ? {} : { workspaceId: ticket.workspaceId }),
-      packageVersion: ticket.packageVersion,
       instanceId: ticket.instanceId,
       bindingRevision: ticket.bindingRevision,
       name: ticket.name,

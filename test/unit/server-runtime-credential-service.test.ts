@@ -357,7 +357,6 @@ describe('Server MAR Agent runtime credential service', () => {
       workspaceId: 'workspace-1',
       runtimeScopeId: 'scope-connector',
       packageId: 'voice-asr',
-      packageVersion: '1.0.0',
       instanceId: 'instance-1',
       bindingRevision: 3,
       name: 'apiKey',

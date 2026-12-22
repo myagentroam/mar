@@ -20,7 +20,6 @@ import type { MarAgentModelService } from './mar-agent-model-service.js';
 import type { RuntimeCredentialService } from './runtime-credential-service.js';
 import type { MarAgentCompactService } from './mar-agent-compact-service.js';
 import type { ConnectorConfigurationService } from './connector-configuration-service.js';
-import { connectorPackageStatus } from './connector-package-status.js';
 export { MarAgentCompactService } from './mar-agent-compact-service.js';
 import type { MarAgentRuntimeCompactConfiguration } from '@myagentroam/protocol';
 
@@ -35,7 +34,6 @@ interface MarAgentRuntimeModelServiceOptions {
   readonly capability: (nodeId: string) => MarAgentRuntimeCredentialCapability | undefined;
   readonly nodeCapabilities?: (nodeId: string) => NodeCapabilities | undefined;
   readonly onConnectorBudgetExceeded?: (packageId: string, version: string) => void;
-  readonly packages?: readonly ConnectorPackage[];
   readonly id?: () => string;
 }
 
@@ -79,7 +77,6 @@ export class MarAgentRuntimeModelService {
   readonly #capability: MarAgentRuntimeModelServiceOptions['capability'];
   readonly #nodeCapabilities: MarAgentRuntimeModelServiceOptions['nodeCapabilities'];
   readonly #onConnectorBudgetExceeded: MarAgentRuntimeModelServiceOptions['onConnectorBudgetExceeded'];
-  readonly #packages: NonNullable<MarAgentRuntimeModelServiceOptions['packages']>;
   readonly #id: () => string;
 
   constructor(options: MarAgentRuntimeModelServiceOptions) {
@@ -91,7 +88,6 @@ export class MarAgentRuntimeModelService {
     this.#capability = options.capability;
     this.#nodeCapabilities = options.nodeCapabilities;
     this.#onConnectorBudgetExceeded = options.onConnectorBudgetExceeded;
-    this.#packages = options.packages ?? [];
     this.#id = options.id ?? randomUUID;
   }
 
@@ -137,12 +133,11 @@ export class MarAgentRuntimeModelService {
       );
     }
     const scene = context.scene ?? 'RUN';
-    const nodeCapabilities = this.#nodeCapabilities?.(context.nodeId);
-    const connectorApiAvailable = nodeCapabilities?.connectors?.apiVersion === 1;
+    const report = this.#nodeCapabilities?.(context.nodeId)?.connectors;
     const connectors =
-      context.connectorsEnabled === false || !connectorApiAvailable
+      context.connectorsEnabled === false || report?.apiVersion !== 1
         ? undefined
-        : await this.#prepareConnectors({ ...context, scene }, runtimeScopeId, nodeCapabilities);
+        : await this.#prepareConnectors({ ...context, scene }, runtimeScopeId, report.packages);
     const runtimeModels = new Map(
       stored.map((model) => [
         model.id,
@@ -174,7 +169,7 @@ export class MarAgentRuntimeModelService {
   async #prepareConnectors(
     context: RuntimeModelContext & { readonly scene: ConnectorScene },
     runtimeScopeId: string,
-    nodeCapabilities: NodeCapabilities | undefined
+    packages: readonly ConnectorPackage[]
   ): Promise<PreparedConnector[] | undefined> {
     if (
       this.#connectors === undefined ||
@@ -192,20 +187,16 @@ export class MarAgentRuntimeModelService {
     // Plan may be selected locally after workspace preparation. Never mix workspace
     // grants with a conversation grant, even on a Node supporting all modes.
     const scenes: ConnectorScene[] = context.scene === 'RUN' ? ['RUN', 'PLAN'] : [context.scene];
+    // The Node owns activation. A distribution target or update failure says nothing
+    // about which package is currently serving this authorized instance.
+    const active = new Map(packages.map((pkg) => [pkg.id, pkg]));
     const result: PreparedConnector[] = [];
     let bytes = 2; // Array brackets; measure each signed entry once, including the comma.
     for (const selection of selections) {
       if (context.scene === 'HOSTED' && !context.connectorIds?.includes(selection.instanceId))
         continue;
-      const descriptor =
-        selection.descriptor ??
-        this.#packages.find(
-          (candidate) =>
-            candidate.id === selection.packageId && candidate.version === selection.version
-        );
-      const status =
-        descriptor === undefined ? undefined : connectorPackageStatus(descriptor, nodeCapabilities);
-      if (status?.syncStatus !== 'READY') continue;
+      const installed = active.get(selection.packageId);
+      if (!installed) continue;
       try {
         const credentialBindings: NonNullable<PreparedConnector['credentialBindings']> = {};
         for (const binding of selection.bindings) {
@@ -244,7 +235,6 @@ export class MarAgentRuntimeModelService {
               workspaceId: context.workspaceId,
               runtimeScopeId,
               packageId: selection.packageId,
-              packageVersion: selection.version,
               instanceId: selection.instanceId,
               bindingRevision: selection.bindingRevision,
               name: binding.name,
@@ -260,8 +250,8 @@ export class MarAgentRuntimeModelService {
         const entry: PreparedConnector = {
           ...(selection.sourceId ? { sourceId: selection.sourceId } : {}),
           packageId: selection.packageId,
-          version: selection.version,
-          configVersion: selection.configVersion,
+          version: installed.version,
+          configVersion: installed.configVersion,
           instanceId: selection.instanceId,
           bindingRevision: selection.bindingRevision,
           config: { ...selection.config },

@@ -119,6 +119,47 @@ describe('ConnectorSyncService', () => {
     await service.stop();
   });
 
+  it('keeps serving the active package through failed updates until replacement or removal', async () => {
+    const first = makePackage('1.0.0');
+    const update = makePackage('2.0.0');
+    let catalog = [first.descriptor];
+    let archive: Response | undefined;
+    let now = 0;
+    const service = await createService(
+      await temporaryRoot(),
+      async (url) => {
+        if (String(url).endsWith('/packages')) return json({ packages: catalog });
+        return archive ?? new Response(first.archive);
+      },
+      () => now
+    );
+    await refresh(service);
+    catalog = [update.descriptor];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      now += 600_000;
+      archive = new Response(null, { status: 503 });
+      await refresh(service);
+      expect(service.capability()).toMatchObject({
+        packages: [first.descriptor],
+        failures: [{ id: 'imagegen', code: 'SYNC_FAILED' }]
+      });
+      await (await service.acquire('imagegen', '1.0.0')).release();
+    }
+    archive = new Response(update.archive);
+    await refresh(service);
+    expect(service.capability()).toEqual({ apiVersion: 1, packages: [update.descriptor] });
+    catalog = [{ ...update.descriptor, version: '3.0.0', runtimeApiVersion: 2 }];
+    await refresh(service);
+    expect(service.capability().packages).toEqual([update.descriptor]);
+    catalog = [];
+    await refresh(service);
+    expect(service.capability().packages).toEqual([]);
+    await expect(service.acquire('imagegen', '2.0.0')).rejects.toThrow(
+      'CONNECTOR_VERSION_UNAVAILABLE'
+    );
+    await service.stop();
+  });
+
   it('reuses the installed exact version after restart without fetching the archive again', async () => {
     const root = await temporaryRoot();
     const artifact = makePackage('1.0.0');
@@ -144,7 +185,42 @@ describe('ConnectorSyncService', () => {
     await restarted.stop();
   });
 
-  it('keeps a same-version content conflict immutable and removes prior-version admission on conflict or package removal', async () => {
+  it('restores only the last active version before the first successful sync after restart', async () => {
+    const root = await temporaryRoot();
+    const first = makePackage('1.0.0');
+    const second = makePackage('2.0.0');
+    let target = first;
+    const service = await createService(root, async (url) =>
+      String(url).endsWith('/packages')
+        ? json({ packages: [target.descriptor] })
+        : new Response(target.archive)
+    );
+    await refresh(service);
+    target = second;
+    await refresh(service);
+    // A rollback leaves the most recently installed directory as a grace pin only.
+    target = first;
+    await refresh(service);
+    await service.stop();
+
+    let removed = false;
+    const fetcher = async () =>
+      removed ? json({ packages: [] }) : new Response(null, { status: 503 });
+    const restarted = await createService(root, fetcher);
+    expect(restarted.capability().packages).toEqual([first.descriptor]);
+    await refresh(restarted);
+    const pin = await restarted.acquire('imagegen', first.descriptor.version);
+    removed = true;
+    await refresh(restarted);
+    await pin.release();
+    await restarted.stop();
+    removed = false;
+    const afterRemoval = await createService(root, fetcher);
+    expect(afterRemoval.capability().packages).toEqual([]);
+    await afterRemoval.stop();
+  });
+
+  it('replaces same-version content atomically without changing pinned files', async () => {
     const root = await temporaryRoot();
     const original = makePackage('1.0.0', 'original');
     const upgraded = makePackage('2.0.0', 'upgraded');
@@ -159,33 +235,41 @@ describe('ConnectorSyncService', () => {
     catalog = [upgraded.descriptor];
     archive = upgraded.archive;
     await refresh(service);
-    const originalPath = path.join(
-      root,
-      'connectors',
-      createHash('sha256').update('https://example.test\0node-1').digest('hex'),
-      'imagegen',
-      '2.0.0',
-      'index.js'
-    );
+    const old = await service.acquire('imagegen', '2.0.0');
+    const originalPath = path.join(old.directory, 'index.js');
     expect(await readFile(originalPath, 'utf8')).toBe('export default "upgraded";');
 
     catalog = [changed.descriptor];
+    await refresh(service);
+    expect(service.capability().packages).toEqual([upgraded.descriptor]);
+    expect(service.capability().failures?.[0]?.id).toBe('imagegen');
     archive = changed.archive;
     await refresh(service);
-    await refresh(service);
-    expect(service.capability().packages).toEqual([]);
-    expect(service.capability().failures).toEqual([{ id: 'imagegen', code: 'CONTENT_CONFLICT' }]);
+    expect(service.capability()).toEqual({ apiVersion: 1, packages: [changed.descriptor] });
+    const active = await service.acquire('imagegen', '2.0.0');
+    expect(active.package.contentHash).toBe(changed.descriptor.contentHash);
+    expect(await readFile(path.join(active.directory, 'index.js'), 'utf8')).toBe(
+      'export default "changed";'
+    );
     expect(await readFile(originalPath, 'utf8')).toBe('export default "upgraded";');
-    await expect(service.acquire('imagegen', '1.0.0')).rejects.toThrow(
-      'CONNECTOR_VERSION_UNAVAILABLE'
-    );
-    await expect(service.acquire('imagegen', '2.0.0')).rejects.toThrow(
-      'CONNECTOR_VERSION_UNAVAILABLE'
-    );
+    // A hotfix for v2 must not cut short the grace period for pending v1 requests.
+    const pending = await service.acquire('imagegen', '1.0.0');
+    expect(pending.package).toEqual(original.descriptor);
+    await pending.release();
+    await old.release();
+    await refresh(service);
+    await expect(readFile(originalPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    await active.release();
 
     catalog = [];
     await refresh(service);
+    await expect(service.acquire('imagegen', '1.0.0')).rejects.toThrow(
+      'CONNECTOR_VERSION_UNAVAILABLE'
+    );
     expect(service.capability().failures).toBeUndefined();
+    await expect(service.acquire('imagegen', '2.0.0')).rejects.toThrow(
+      'CONNECTOR_VERSION_UNAVAILABLE'
+    );
     await service.stop();
   });
 

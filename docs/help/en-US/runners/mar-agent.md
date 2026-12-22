@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-22
 ---
 
 # Configure and Use MAR Agent
@@ -256,7 +256,9 @@ Switch off **Enabled** to disable the instance on all nodes and workspaces. If y
 
 **ImageGen** uses either an OpenAI API key or Codex OAuth. API keys support an optional SOCKS5 proxy. Codex OAuth selects an existing Codex credential. Changing the owner during creation clears entered secrets and the selected credential. Changing the authentication type discards values and validation state from the inactive branch. If your saved provider is no longer supported, select a new authentication method and supply its credentials.
 
-In Node or Workspace details, set **Activation** to **Default**, **On**, or **Off**. With **Default**, a Workspace follows its Node and a Node uses the instance default. These settings do not change instance parameters or grants. Shared targets omit personal instances, but your personal image generation default can still take precedence over organization defaults. If **Effective** shows **Shadowed**, the instance is not active. A disabled, unauthorized, incompatible, or unsynchronized connector remains unavailable.
+In Node or Workspace details, set **Activation** to **Default**, **On**, or **Off**. With **Default**, a Workspace follows its Node and a Node uses the instance default. These settings do not change instance parameters or grants. Shared targets omit personal instances, but your personal image generation default can still take precedence over organization defaults. If **Effective** shows **Shadowed**, the instance is not active. You cannot use a disabled connector, one you lack access to, or one the Node has not installed yet.
+
+For both built-in and custom connectors, the Node keeps using the previous version while an update is pending, in progress, or has failed. Publishing an update does not revoke the previous version’s access to authorized credentials. If the old version cannot handle the current settings, check **Node sync** in Node or Workspace details and retry after the update succeeds.
 
 Run preparation resolves connectors by user authorization, target scope, and overrides. Workspace settings take precedence over node settings, then defaults. Within the highest enabled layer, a personal instance wins over an organization instance, and a child organization wins over its ancestors. If unrelated organizations still tie, the instance with the lowest organization ID wins. Other enabled instances appear as **Shadowed**. Custom connectors compete by manifest ID and never replace built-ins. An unavailable connector or failed tool call never falls back to another owner, provider, or API; other available connectors and text tasks can continue. The built-in `cr-imagegen-imagegen` Skill guides image generation and editing, which the Agent performs only when requested or explicitly authorized.
 

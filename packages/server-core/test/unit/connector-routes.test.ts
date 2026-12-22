@@ -260,6 +260,20 @@ describe('Connector routes', () => {
     const cap = { connectors: { apiVersion: 1, packages: [descriptor] } };
     expect(connectorPackageStatus(descriptor, undefined).syncStatus).toBe('OFFLINE');
     expect(connectorPackageStatus(descriptor, {}).syncStatus).toBe('INCOMPATIBLE');
+    const previous = { ...descriptor, version: '0.9.0' };
+    expect(
+      connectorPackageStatus(descriptor, {
+        connectors: {
+          apiVersion: 1,
+          packages: [previous],
+          failures: [{ id: descriptor.id, code: 'SYNC_FAILED' }]
+        }
+      })
+    ).toEqual({
+      syncStatus: 'FAILED',
+      installedVersion: previous.version,
+      targetVersion: descriptor.version
+    });
     expect(connectorPackageStatus(descriptor, cap).syncStatus).toBe('READY');
     expect(
       connectorPackageStatus(descriptor, { connectors: { apiVersion: 1, packages: [] } }).syncStatus
@@ -268,6 +282,6 @@ describe('Connector routes', () => {
       connectorPackageStatus(descriptor, {
         connectors: { apiVersion: 1, packages: [{ ...descriptor, contentHash: 'b'.repeat(64) }] }
       }).syncStatus
-    ).toBe('FAILED');
+    ).toBe('PENDING');
   });
 });

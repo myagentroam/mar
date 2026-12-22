@@ -704,7 +704,7 @@ describe('ConnectorConfigurationService', () => {
     ).rejects.toThrow('NETWORK_PROXY_INVALID');
   });
 
-  it('keeps an existing ZIP credential bound to the published version after removing review', async () => {
+  it('resolves ZIP credentials across package updates but rejects stale binding revisions', async () => {
     const descriptor = {
       id: 'custom-demo',
       version: '1.1.0',
@@ -757,11 +757,12 @@ describe('ConnectorConfigurationService', () => {
       name: 'auth',
       type: 'API_KEY' as const
     };
+    await expect(service.resolveCredentialBinding(request)).resolves.toEqual({
+      type: 'API_KEY',
+      value: 'fixture'
+    });
     await expect(
-      service.resolveCredentialBinding({ ...request, packageVersion: '1.1.0' })
-    ).resolves.toEqual({ type: 'API_KEY', value: 'fixture' });
-    await expect(
-      service.resolveCredentialBinding({ ...request, packageVersion: '1.0.0' })
+      service.resolveCredentialBinding({ ...request, bindingRevision: 2 })
     ).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     // Previous Nodes reject these custom manifests even if the requested execution is RUN.
     for (const scenes of [

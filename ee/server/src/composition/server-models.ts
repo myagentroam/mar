@@ -67,7 +67,6 @@ export function composeServerModels(input: {
     models,
     compact: new MarAgentCompactService(database, models),
     connectors,
-    packages: connectorCatalog.packages,
     onConnectorBudgetExceeded: input.onConnectorBudgetExceeded,
     nodeCapabilities: input.nodeCapabilities,
     tickets: runtimeCredentials,
