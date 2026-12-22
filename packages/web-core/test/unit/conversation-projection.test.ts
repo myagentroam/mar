@@ -911,7 +911,7 @@ describe('Web Conversation Projection State', () => {
         }
       ]
     };
-    const { turns, nextCursor, controller } = state([previous, active]);
+    const { turns, controller } = state([previous, active]);
     const replaceCached = vi.fn();
     controller.onWindowCommit(replaceCached);
     controller.applySnapshot(
@@ -1280,6 +1280,45 @@ describe('Web Conversation Projection State', () => {
       5
     );
     expect(turns.value[0]?.items[0]?.status).toBe('COMPLETED');
+  });
+
+  it.each([
+    ['live steer', {}, true],
+    ['another Turn', { turnId: 'other' }, false],
+    ['another Run', { runId: 'other' }, false],
+    ['a gap', { segmentIndex: 2 }, false],
+    ['a terminal Run', { status: 'SUCCEEDED' }, false],
+    ['an empty Segment', { items: [] }, false]
+  ] as const)('checks the owner of a pre-steer delta across %s', (_, override, accepted) => {
+    const previous = {
+      ...turn('SUCCEEDED'),
+      id: 'prior',
+      turnId: 'turn-1',
+      segmentIndex: 0,
+      items: [
+        {
+          id: 'reply',
+          kind: 'assistant_message',
+          status: 'IN_PROGRESS',
+          payload: { text: 'First' }
+        }
+      ]
+    };
+    const current = {
+      ...turn(),
+      id: 'next',
+      turnId: 'turn-1',
+      segmentIndex: 1,
+      items: [
+        { id: 'steer', kind: 'user_message', status: 'COMPLETED', payload: { text: 'Continue' } }
+      ],
+      ...override
+    };
+    const { controller } = state([previous, current]);
+    expect(
+      controller.mergeTextDelta('run-1', { segmentId: 'prior', itemId: 'reply', text: ' more' }, 3)
+    ).toBe(accepted);
+    controller.flushPendingTextDeltas();
   });
 
   it('keeps a post-steer reply open when the previous reply receives its final body', () => {

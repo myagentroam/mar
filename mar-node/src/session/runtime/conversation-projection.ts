@@ -6,11 +6,7 @@ import {
   type PermissionStop,
   type AgentRunStatus
 } from '@myagentroam/protocol';
-import {
-  installsBlockedCompaction,
-  isAgentCollaborationMessage,
-  projectConversationWorkProcesses
-} from './work-process.js';
+import { installsBlockedCompaction, projectConversationWorkProcesses } from './work-process.js';
 import type {
   NodeAgentRun,
   NodeConversationItem,
@@ -57,6 +53,23 @@ export function publicConversationTurn(turn: NodeConversationTurn): NodeConversa
   };
 }
 
+// A steer or Compact can split the display without ending the current model reply.
+function affectsStreamingReply({ kind }: { kind: string }): boolean {
+  return kind !== 'user_message' && kind !== 'context_compaction';
+}
+
+function closeTrailingReply(
+  turn: NodeConversationTurn,
+  at: number,
+  trailing = turn.items.findLast(affectsStreamingReply)
+) {
+  if (trailing?.kind !== 'assistant_message' || !activeConversationItem(trailing.status))
+    return turn.items;
+  return turn.items.map((item) =>
+    item === trailing ? { ...item, status: 'COMPLETED', completedAt: at, updatedAt: at } : item
+  );
+}
+
 export function projectConversationEvent(
   turn: NodeConversationTurn,
   run: Pick<NodeAgentRun, 'sessionId' | 'status'>,
@@ -76,18 +89,17 @@ export function projectConversationEvent(
           : undefined;
       const stableItemId =
         nativeItemId === undefined ? undefined : `${event.runId}:${nativeItemId}`;
-      const lastItem = turn.items.findLast(
-        (item) =>
-          item.kind !== 'context_compaction' && !isAgentCollaborationMessage(item, turn.userItemId)
-      );
-      const existing =
+      const candidate =
         stableItemId === undefined
-          ? lastItem?.kind === 'assistant_message' && activeConversationItem(lastItem.status)
-            ? lastItem
-            : undefined
+          ? turn.items.findLast(affectsStreamingReply)
           : turn.items.find(
               (item) => item.id === stableItemId && item.kind === 'assistant_message'
             );
+      const reply = candidate?.kind === 'assistant_message' ? candidate : undefined;
+      // An identified late delta cannot reopen a terminal body. Anonymous text may start a new one.
+      if (stableItemId !== undefined && reply && completedConversationItem(reply.status))
+        return turn;
+      const existing = reply && activeConversationItem(reply.status) ? reply : undefined;
       const text = `${existing === undefined ? '' : readableText(existing.payload)}${event.payload.text}`;
       const sourceItemId = conversationSourceItemId(event.payload) ?? existing?.sourceItemId;
       needsProcessProjection =
@@ -117,35 +129,16 @@ export function projectConversationEvent(
         startedAt: turn.startedAt ?? event.createdAt,
         items:
           existing === undefined
-            ? [...turn.items, item]
+            ? [...closeTrailingReply(turn, event.createdAt), item]
             : turn.items.map((value) => (value.id === item.id ? item : value))
       };
     }
     const projected = conversationItemFromEvent(event);
     if (projected !== undefined) {
       const itemId = runConversationItemId(event.runId, projected.itemId, projected.kind);
-      const trailingItem = turn.items.findLast(
-        (item) =>
-          item.kind !== 'context_compaction' && !isAgentCollaborationMessage(item, turn.userItemId)
-      );
-      const orderedItems =
-        projected.kind !== 'user_message' &&
-        projected.kind !== 'context_compaction' &&
-        trailingItem?.kind === 'assistant_message' &&
-        activeConversationItem(trailingItem.status)
-          ? turn.items.map((item) =>
-              item.id === trailingItem.id
-                ? {
-                    ...item,
-                    status: 'COMPLETED',
-                    completedAt: event.createdAt,
-                    updatedAt: event.createdAt
-                  }
-                : item
-            )
-          : turn.items;
+      const trailingItem = turn.items.findLast(affectsStreamingReply);
       const existing =
-        orderedItems.find((item) => item.id === itemId) ??
+        turn.items.find((item) => item.id === itemId) ??
         (projected.kind === 'assistant_message' &&
         projected.itemId.startsWith('codex:') &&
         trailingItem?.kind === 'assistant_message' &&
@@ -153,6 +146,17 @@ export function projectConversationEvent(
         activeConversationItem(trailingItem.status)
           ? trailingItem
           : undefined);
+      const updatesReply = projected.kind === 'assistant_message' && existing !== undefined;
+      if (
+        updatesReply &&
+        completedConversationItem(existing.status) &&
+        activeConversationItem(projected.status)
+      )
+        return turn;
+      const orderedItems =
+        !updatesReply && affectsStreamingReply(projected)
+          ? closeTrailingReply(turn, event.createdAt, trailingItem)
+          : turn.items;
       const status = projected.status;
       const sourceItemId = projected.sourceItemId ?? existing?.sourceItemId;
       const parentItemId =

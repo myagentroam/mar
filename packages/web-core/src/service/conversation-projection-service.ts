@@ -44,6 +44,13 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function activeReply(item: ConversationItem | undefined): boolean {
+  return (
+    item?.kind === 'assistant_message' &&
+    (item.status === 'IN_PROGRESS' || item.status === 'PENDING')
+  );
+}
+
 // Steer, collaboration and Compact can arrive while the same reply is still streaming.
 function affectsStreamingReply({ kind }: { kind: string }): boolean {
   return kind !== 'context_compaction' && kind !== 'user_message';
@@ -150,19 +157,18 @@ export function createConversationProjectionService(options: {
   const snapshotSequences = new Map<string, number>();
   let latestSequence = 0;
   let pendingDeltaBytes = 0;
-  const pendingTextDeltas = new Map<
-    string,
-    {
-      readonly runId: string;
-      readonly itemId?: string;
-      readonly turnId?: string;
-      readonly segmentId?: string;
-      readonly segmentIndex?: number;
-      text: string;
-      sequence?: number;
-      createdAt: number;
-    }
-  >();
+  // Only coalesce adjacent fragments. Grouping A, B, A by ID would move a late A before B.
+  const pendingTextDeltas: Array<{
+    readonly key: string;
+    readonly runId: string;
+    readonly itemId?: string;
+    readonly turnId?: string;
+    readonly segmentId?: string;
+    readonly segmentIndex?: number;
+    text: string;
+    sequence?: number;
+    createdAt: number;
+  }> = [];
   let cancelTextDeltaFlush: (() => void) | undefined;
   let textDeltaFlushScheduled = false;
 
@@ -454,9 +460,7 @@ export function createConversationProjectionService(options: {
       completedAt: terminal ? createdAt : null,
       items: terminal
         ? turn.items.map((item) =>
-            item.kind === 'assistant_message' && item.status === 'IN_PROGRESS'
-              ? { ...item, status: 'COMPLETED', completedAt: createdAt }
-              : item
+            activeReply(item) ? { ...item, status: 'COMPLETED', completedAt: createdAt } : item
           )
         : turn.items
     };
@@ -571,15 +575,45 @@ export function createConversationProjectionService(options: {
     return turns().findIndex((turn) => turn.id === segmentId && turn.runId === runId);
   }
 
+  // A steer starts a new display Segment, but the live reply still belongs to the
+  // preceding one. Never cross a gap, Turn or Run to infer that relationship.
+  function precedingReplySegment(index: number): ConversationTurn | undefined {
+    const current = turns()[index];
+    const prior = turns()[index - 1];
+    if (
+      !current ||
+      prior?.segmentIndex === undefined ||
+      current.segmentIndex !== prior.segmentIndex + 1 ||
+      prior.sessionId !== current.sessionId ||
+      prior.turnId !== current.turnId ||
+      prior.runId !== current.runId ||
+      current.items.some(affectsStreamingReply)
+    )
+      return undefined;
+    return prior;
+  }
+
   function streamingTarget(runId: string, payload: Record<string, unknown>, sequence?: number) {
     const turnIndex = resolveProjection(runId, payload, sequence);
     const turn = turns()[turnIndex];
-    if (turn === undefined || isTerminalRunStatus(turn.status)) return undefined;
+    if (turn === undefined) return undefined;
     const itemId = typeof payload.itemId === 'string' ? payload.itemId : undefined;
     const current =
       itemId === undefined
         ? undefined
         : turn.items.find((item) => item.id === itemId && item.kind === 'assistant_message');
+    if (isTerminalRunStatus(turn.status)) {
+      const next = turns()[turnIndex + 1];
+      if (
+        turn.status !== 'SUCCEEDED' ||
+        !activeReply(current) ||
+        !next ||
+        isTerminalRunStatus(next.status) ||
+        precedingReplySegment(turnIndex + 1) !== turn ||
+        !next.items.some((item) => item.kind === 'user_message')
+      )
+        return undefined;
+    }
     if (current !== undefined && completedConversationStatus(current.status)) return undefined;
     if (
       itemId !== undefined &&
@@ -588,6 +622,35 @@ export function createConversationProjectionService(options: {
     )
       return undefined;
     return { turnIndex, turn };
+  }
+
+  // The first observation of a reply may be an Item or just its first delta.
+  function prepareItemUpdate(
+    turnIndex: number,
+    boundary: boolean,
+    eventAt: number,
+    sequence?: number
+  ) {
+    const turn = turns()[turnIndex]!;
+    const previous = boundary ? precedingReplySegment(turnIndex) : undefined;
+    const owner = previous ?? turn;
+    const trailingIndex = boundary ? owner.items.findLastIndex(affectsStreamingReply) : -1;
+    const trailingItem = owner.items[trailingIndex];
+    const items = [...turn.items];
+    const next = [...turns()];
+    if (trailingItem && activeReply(trailingItem)) {
+      const updated = previous ? [...previous.items] : items;
+      updated[trailingIndex] = {
+        ...trailingItem,
+        status: 'COMPLETED',
+        completedAt: eventAt
+      };
+      if (previous) {
+        next[turnIndex - 1] = { ...previous, items: updated };
+        markLive(previous, sequence);
+      }
+    }
+    return { next, items };
   }
 
   function mergeItem(
@@ -621,15 +684,9 @@ export function createConversationProjectionService(options: {
       return false;
     const eventAt = validConversationTime(createdAt) ? createdAt : Date.now();
     // A final body updates its own reply; non-text events still delimit streaming segments.
-    const trailingItem =
-      affectsStreamingReply({ kind }) && (kind !== 'assistant_message' || current === undefined)
-        ? turn.items.findLast(affectsStreamingReply)
-        : undefined;
-    const items = turn.items.map((item) =>
-      item === trailingItem && item.kind === 'assistant_message' && item.status === 'IN_PROGRESS'
-        ? { ...item, status: 'COMPLETED', completedAt: eventAt }
-        : item
-    );
+    const boundary =
+      affectsStreamingReply({ kind }) && (kind !== 'assistant_message' || current === undefined);
+    const { next, items } = prepareItemUpdate(turnIndex, boundary, eventAt, sequence);
     const itemStartedAt = validConversationTime(event.startedAt)
       ? event.startedAt
       : (current?.startedAt ?? eventAt);
@@ -659,11 +716,7 @@ export function createConversationProjectionService(options: {
     };
     if (existingIndex < 0) items.push(item);
     else items.splice(existingIndex, 1, item);
-    const next = turns().map((candidate, index) =>
-      index === turnIndex
-        ? { ...candidate, items, startedAt: candidate.startedAt ?? item.startedAt }
-        : candidate
-    );
+    next[turnIndex] = { ...turn, items, startedAt: turn.startedAt ?? item.startedAt };
     if (sequence !== undefined) itemSequences.set(sequenceKey, sequence);
     markLive(turn, sequence);
     publishBounded(next);
@@ -688,7 +741,7 @@ export function createConversationProjectionService(options: {
     const lastItem = turn.items[lastIndex];
     const existingIndex =
       nativeItemId === undefined
-        ? lastItem?.kind === 'assistant_message' && lastItem.status === 'IN_PROGRESS'
+        ? activeReply(lastItem)
           ? lastIndex
           : -1
         : turn.items.findIndex(
@@ -720,14 +773,15 @@ export function createConversationProjectionService(options: {
         model: null
       }
     };
-    const items = [...turn.items];
-    if (existingIndex < 0) items.push(item);
-    else items.splice(existingIndex, 1, item);
-    const next = turns().map((candidate, index) =>
-      index === turnIndex
-        ? { ...candidate, items, startedAt: candidate.startedAt ?? item.startedAt }
-        : candidate
+    const { next, items } = prepareItemUpdate(
+      turnIndex,
+      existingIndex < 0,
+      item.startedAt,
+      sequence
     );
+    if (existingIndex < 0) items.push(item);
+    else items[existingIndex] = item;
+    next[turnIndex] = { ...turn, items, startedAt: turn.startedAt ?? item.startedAt };
     if (sequence !== undefined) itemSequences.set(sequenceKey, sequence);
     liveAppends.set(item.payload, { text, at: performance.now() });
     pendingDeltaBytes += deltaEncoder.encode(text).byteLength;
@@ -747,9 +801,7 @@ export function createConversationProjectionService(options: {
   }
 
   function drainPendingTextDeltas(): void {
-    if (pendingTextDeltas.size === 0) return;
-    const pending = [...pendingTextDeltas.values()];
-    pendingTextDeltas.clear();
+    const pending = pendingTextDeltas.splice(0);
     for (const delta of pending)
       applyTextDelta(delta.runId, delta, delta.sequence, delta.createdAt);
   }
@@ -758,7 +810,7 @@ export function createConversationProjectionService(options: {
     cancelTextDeltaFlush?.();
     cancelTextDeltaFlush = undefined;
     textDeltaFlushScheduled = false;
-    pendingTextDeltas.clear();
+    pendingTextDeltas.length = 0;
   }
 
   function mergeTextDelta(
@@ -777,11 +829,13 @@ export function createConversationProjectionService(options: {
     if (target === undefined) return false;
     const turn = target.turn;
     const key = `${runId}\u0000${turn.id}\u0000${itemId ?? ''}`;
-    const pending = pendingTextDeltas.get(key);
+    const last = pendingTextDeltas.at(-1);
+    const pending = last?.key === key ? last : undefined;
     if (pending !== undefined && sequence !== undefined && sequence <= (pending.sequence ?? -1))
       return false;
     if (pending === undefined) {
-      pendingTextDeltas.set(key, {
+      pendingTextDeltas.push({
+        key,
         runId,
         ...(itemId === undefined ? {} : { itemId }),
         turnId: turn.turnId ?? turn.id,
