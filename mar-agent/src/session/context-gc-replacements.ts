@@ -1,4 +1,4 @@
-import { recordedCodeInput } from '../tools/shared/code-input.js';
+import { codeActivity, recordedCodeInput } from '../tools/shared/code-input.js';
 import { previewCodeSource } from './context-gc-code-preview.js';
 import { historyMarkup } from './context-gc-markup.js';
 import { modelTokenBudgetBytes } from '../runtime/token-budget.js';
@@ -29,6 +29,7 @@ import type { ContextGcWebToolName } from './context-gc-contract.js';
 export type { ContextGcWebToolName } from './context-gc-contract.js';
 
 export interface ContextGcCodeModeInput {
+  readonly activity?: string;
   readonly permission?: unknown;
   readonly code: string;
   readonly inputMode: 'freeform' | 'json';
@@ -39,7 +40,9 @@ export function normalizeContextGcCodeModeInput(
 ): ContextGcCodeModeInput | undefined {
   const input = recordedCodeInput(arguments_);
   if (!input?.code) return;
-  return { ...input, inputMode: typeof arguments_ === 'string' ? 'freeform' : 'json' };
+  if (typeof arguments_ === 'string') return { ...input, inputMode: 'freeform' };
+  const activity = codeActivity(arguments_);
+  return { ...(activity ? { activity } : {}), ...input, inputMode: 'json' };
 }
 
 /** Planning and checkpoint validation preview submitted source, never generated JavaScript. */
@@ -58,9 +61,11 @@ export function contextGcCodeModeInputReplacement(
     ? [preview.source, ...retainedInputs.map((input) => JSON.stringify(input))].join('\n')
     : input.code;
   if (input.inputMode === 'freeform') return content;
-  return 'permission' in input
-    ? { code: content, permission: input.permission }
-    : { code: content };
+  return {
+    ...(input.activity ? { activity: input.activity } : {}),
+    code: content,
+    ...('permission' in input ? { permission: input.permission } : {})
+  };
 }
 
 export function contextGcCodeModeOutputReplacement(

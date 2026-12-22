@@ -8,6 +8,7 @@ import {
   renderObservations,
   type CodeObservation
 } from '../../src/session/code-observation-projection.js';
+import { contextGcReclaimedTokens } from '../../src/runtime/context/gc-tokens.js';
 import { inspectContextGc, planContextGc } from '../../src/runtime/context/gc.js';
 import {
   applyContextGcReplacementsToMessages,
@@ -758,6 +759,11 @@ describe('context GC planner', () => {
   it.each([
     ['freeform', (code: string) => code, 'run_code'],
     ['auto code', (code: string) => ({ code, permission: null }), 'run_code'],
+    [
+      'activity',
+      (code: string) => ({ activity: 'Verify restored connectors', code, permission: null }),
+      'run_code'
+    ],
     ['json', (code: string) => ({ code }), 'run_code']
   ] as const)(
     'collects successful Code Mode %s input and output after the protection period',
@@ -823,6 +829,9 @@ describe('context GC planner', () => {
       expect(inputReplacement?.replacementArguments).toEqual(
         contextGcCodeModeInputReplacement({
           code,
+          ...(_inputMode === 'activity'
+            ? { activity: 'Verify restored connectors', permission: null }
+            : {}),
           ...(_inputMode === 'auto code' ? { permission: null } : {}),
           inputMode: _inputMode === 'freeform' ? 'freeform' : 'json'
         })
@@ -850,6 +859,41 @@ describe('context GC planner', () => {
         (r) => r.kind === 'TOOL_CALL_INPUT'
       );
       if (legacy?.kind !== 'TOOL_CALL_INPUT') throw Error('Missing legacy input');
+      if (_inputMode === 'activity') {
+        const args = legacy.replacementArguments as Record<string, unknown>;
+        expect(Object.keys(args)).toEqual(['activity', 'code', 'permission']);
+        Reflect.deleteProperty(legacy, 'codePreview');
+        expect(
+          validateContextGcCheckpoint([...fixture.values.slice(0, -1), old], old)
+        ).toBeUndefined();
+        Object.assign(legacy, { codePreview: 'quickjs-v1' });
+        args.activity = 'Unrelated goal';
+        expect(
+          validateContextGcCheckpoint([...fixture.values.slice(0, -1), old], old)
+        ).toBeUndefined();
+        delete args.activity;
+        const before = requestProjection(fixture.values.slice(0, -1));
+        const budget = { modelId: 'coding', system: 'System.', tools: [] };
+        const savings = (draft: ContextGcCheckpointPayload) =>
+          contextGcReclaimedTokens(
+            budget,
+            before.messages,
+            applyContextGcReplacementsToMessages(
+              before.messages,
+              before.messageSources,
+              draft.replacements
+            ).messages
+          );
+        expect(selected!.metrics.reclaimedTokens).toBe(
+          savings(checkpoint.payload as ContextGcCheckpointPayload)
+        );
+        expect(selected!.metrics.reclaimedTokens).toBeLessThan(
+          savings(old.payload as ContextGcCheckpointPayload)
+        );
+        expect(
+          validateContextGcCheckpoint([...fixture.values.slice(0, -1), old], old)
+        ).toBeDefined();
+      }
       Reflect.deleteProperty(legacy, 'codePreview');
       expect(validateContextGcCheckpoint([...fixture.values.slice(0, -1), old], old)).toBeDefined();
       const altered = structuredClone(checkpoint);

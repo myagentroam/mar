@@ -650,6 +650,7 @@ function replacementMatchesRecords(
       replacement.evidenceSequence,
       replacement.toolName
     );
+    const args = replacement.replacementArguments;
     const input = normalizeContextGcCodeModeInput(source.payload.arguments);
     const completion = evidence && codeCellCompletionSequence(records, evidence.completed);
     if (
@@ -663,13 +664,17 @@ function replacementMatchesRecords(
     if (!preview) return false;
     // Source may itself contain any JSON line. Only the suffix after the exact
     // recomputed preview can select a summary; the full replacement must match below.
-    const content = normalizeContextGcCodeModeInput(replacement.replacementArguments)?.code;
+    const content = normalizeContextGcCodeModeInput(args)?.code;
     if (!content?.startsWith(preview.source)) return false;
     const retained = new Set(content.slice(preview.source.length).split('\n'));
+    // Acorn never retained activity; earlier QuickJS checkpoints omitted it too.
+    const retainsActivity =
+      replacement.codePreview === 'quickjs-v1' && isRecord(args) && 'activity' in args;
+    const { activity: _activity, ...legacyInput } = input;
     return isDeepStrictEqual(
       replacement.replacementArguments,
       contextGcCodeModeInputReplacement(
-        input,
+        retainsActivity ? input : legacyInput,
         observationsFromRecord(evidence.result)
           ? retainedCodeInputs(
               records,

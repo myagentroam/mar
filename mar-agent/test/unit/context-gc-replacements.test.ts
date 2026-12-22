@@ -88,14 +88,26 @@ describe('context GC structured records and message placeholders', () => {
     );
   });
 
-  it('recognizes structured activity without including it in compacted source', () => {
+  it('keeps a bounded activity separate from compacted source and permission', () => {
     const code = 'observe.text(1)';
     const input = normalizeContextGcCodeModeInput({
       activity: 'Display a number',
       code,
       permission: null
     });
-    expect(input).toEqual({ code, inputMode: 'json', permission: null });
+    expect(input).toEqual({
+      activity: 'Display a number',
+      code,
+      inputMode: 'json',
+      permission: null
+    });
+    expect(normalizeContextGcCodeModeInput({ activity: '  ', code })).toEqual({
+      code,
+      inputMode: 'json'
+    });
+    expect(normalizeContextGcCodeModeInput({ activity: 'x'.repeat(300), code })?.activity).toBe(
+      'x'.repeat(239) + '…'
+    );
     expect(normalizeContextGcCodeModeInput({ activity: null, code, extra: true })).toBeUndefined();
   });
 
