@@ -5,10 +5,15 @@ import { definiteNodeRejection } from '@myagentroam/server-core/node-request-err
 
 type TicketIdentity = { readonly nodeId: string; readonly user: UserNodeAuthorization };
 
-/** Owns single-use Relay tickets and active revocation, not resource authorization or bytes. */
+/** Owns single-use file tickets and active revocation, not resource authorization or bytes. */
 export class FileStreamTickets<Ticket extends TicketIdentity> {
   private readonly pending = new Map<string, { ticket: Ticket; timer: NodeJS.Timeout }>();
   private readonly active = new Map<Ticket, { scope: AbortController; prepared: boolean }>();
+  private readonly directFiles = new Map<
+    string,
+    { user: UserNodeAuthorization; scope: AbortController }
+  >();
+
   private closed = false;
 
   constructor(
@@ -89,6 +94,64 @@ export class FileStreamTickets<Ticket extends TicketIdentity> {
     return { code: 'NODE_STREAM_UNAVAILABLE' };
   }
 
+  async openDirect(
+    kind: string,
+    ticket: string,
+    nodeId: string,
+    user: UserNodeAuthorization,
+    prepare: (ticket: Ticket, signal: AbortSignal) => Promise<unknown>,
+    {
+      denied = 'RESOURCE_DENIED',
+      revoked = 'RESOURCE_DENIED',
+      lifetime
+    }: { denied?: string; revoked?: string; lifetime?: AbortSignal } = {}
+  ) {
+    if (lifetime?.aborted) return { available: false as const };
+    if (this.directFiles.size >= 1024 || this.directFiles.has(ticket))
+      throw new Error('NODE_STREAM_LIMIT');
+    const scope = new AbortController();
+    this.directFiles.set(ticket, { user, scope });
+    const end = () => scope.abort(lifetime);
+    lifetime?.addEventListener('abort', end, { once: true });
+    scope.signal.addEventListener(
+      'abort',
+      () => {
+        this.directFiles.delete(ticket);
+        lifetime?.removeEventListener('abort', end);
+      },
+      { once: true }
+    );
+    try {
+      const admission = await this.authorize(
+        kind,
+        ticket,
+        nodeId,
+        user,
+        scope.signal,
+        (target, signal) => {
+          // Observe revocation before awaiting the grant. The first cancellation wins.
+          signal.addEventListener('abort', () => scope.abort(), { once: true });
+          return prepare(target, signal);
+        }
+      );
+      // No OPEN has been dispatched. Only loss of the bound carrier permits a new path.
+      if (lifetime && scope.signal.reason === lifetime) return { available: false as const };
+      if (admission === undefined) throw new Error(denied);
+      if ('code' in admission) throw new Error(admission.code);
+      if (admission.revoked.aborted) throw new Error(revoked);
+      return { grant: admission.grant };
+    } catch (error) {
+      scope.abort();
+      throw error;
+    }
+  }
+
+  closeDirect(ticket: string, user: UserNodeAuthorization): void {
+    const current = this.directFiles.get(ticket);
+    if (current?.user.userId === user.userId && current.user.sessionHash === user.sessionHash)
+      current.scope.abort();
+  }
+
   async revalidate(matches: (ticket: Ticket) => boolean): Promise<void> {
     await Promise.all(
       [...this.active].map(async ([ticket, { scope, prepared }]) => {
@@ -122,6 +185,7 @@ export class FileStreamTickets<Ticket extends TicketIdentity> {
 
   close(): void {
     this.closed = true;
+    for (const { scope } of this.directFiles.values()) scope.abort();
     for (const { timer } of this.pending.values()) clearTimeout(timer);
     this.pending.clear();
     for (const { scope } of this.active.values()) scope.abort();

@@ -31,8 +31,7 @@ export function createStandaloneRemoteDesktopService(options: {
   let closing: Promise<boolean> | undefined;
   const lifetime = new AbortController();
   const directTransport = createWorkspaceDirectTransferService({
-    send: (message) => live.sendDirect(message),
-    shouldRetryProbe: () => false
+    send: (message) => live.sendDirect(message)
   });
   const direct = createRemoteDesktopDirectClient({
     send: (message) => live.sendDesktopDirect(message),
@@ -61,9 +60,6 @@ export function createStandaloneRemoteDesktopService(options: {
     onResyncRequired: () => undefined,
     onNodeConnection: (nodeId, connected) => {
       if (nodeId === options.nodeId && !connected) terminate('NODE_OFFLINE');
-    },
-    onNodeReplaced: (nodeId) => {
-      if (nodeId === options.nodeId) terminate('NODE_OFFLINE');
     },
     onReconnect: () => undefined,
     onDisconnected: () => terminate('DESKTOP_CONTROL_UNAVAILABLE'),

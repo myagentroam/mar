@@ -10,7 +10,7 @@ export type NodeStreamOpen = Pick<Extract<NodeStreamFrame, { type: 'OPEN' }>, 'k
 export type NodeStreamHandler = (stream: NodeStream, signal: AbortSignal) => Promise<void>;
 type Entry = {
   stream: NodeStream;
-  pending?: PromiseWithResolvers<NodeStream>;
+  pending?: PromiseWithResolvers<NodeStream | undefined>;
   opening?: Promise<void>;
   scope: AbortController;
   accepting?: boolean;
@@ -20,6 +20,7 @@ type Options = {
   /** Carriers with synchronous peer delivery must signal submission before reentrant receive. */
   send(bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal, submitted?: () => void): Promise<void>;
   maxStreams: number;
+  onOpenTimeout?: () => void;
   adaptive?: boolean | 'relay';
   /** Authorize only. The returned handler starts after the stream is accepted. */
   accept?(request: NodeStreamOpen, signal: AbortSignal): Promise<NodeStreamHandler | undefined>;
@@ -48,13 +49,23 @@ export class NodeStreamMux {
 
     const id = ++this.#lastStreamId;
     const entry = this.#create(id);
-    const opened = (entry.pending = Promise.withResolvers<NodeStream>());
+    const opened = (entry.pending = Promise.withResolvers<NodeStream | undefined>());
     const abort = () => entry.stream.close();
     signal?.addEventListener('abort', abort, { once: true });
     // A carrier may confirm handoff inline or after draining. Until then the
     // send result decides whether cancellation needs a RESET at all.
     let submitted = false;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     const markSubmitted = () => {
+      if (submitted) return;
+      // Backpressure is local. Start the peer response deadline only at carrier handoff.
+      const timeout = this.options.onOpenTimeout;
+      if (timeout && entry.pending && !entry.scope.signal.aborted)
+        deadline = setTimeout(() => {
+          // Only this unanswered OPEN can select Relay. Disconnect fails every other stream.
+          opened.resolve(undefined);
+          timeout();
+        }, 3000);
       submitted = true;
       delete entry.opening;
     };
@@ -70,6 +81,7 @@ export class NodeStreamMux {
     try {
       return await opened.promise;
     } finally {
+      clearTimeout(deadline);
       signal?.removeEventListener('abort', abort);
     }
   }

@@ -180,9 +180,12 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
 
   // Transport discovery consumes the current Node read. It does not own the
   // Workspace projection or publish a result from an invalidated generation.
-  async function discoverNodeManifest(nodeId: string): Promise<NodeWorkbenchManifest | undefined> {
+  async function discoverNodeManifest(
+    nodeId: string,
+    fresh = false
+  ): Promise<NodeWorkbenchManifest | undefined> {
     const pending = manifestRequestsByNode.get(nodeId);
-    if (!pending) return restoreNodeManifest(nodeId) ?? readManifest(nodeId);
+    if (!pending) return (!fresh && restoreNodeManifest(nodeId)) || readManifest(nodeId);
     await pending;
     return restoreNodeManifest(nodeId);
   }

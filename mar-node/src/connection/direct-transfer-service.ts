@@ -8,6 +8,7 @@ import {
 } from '@myagentroam/protocol';
 import {
   bindNodeDirectPath,
+  bindNodePeerState,
   NODE_STREAM_CHANNEL_LABEL,
   rtcNodeStreamCarrier
 } from '@myagentroam/protocol/node-stream-path';
@@ -45,6 +46,7 @@ export interface DirectTransferServiceOptions {
   readonly terminalManager?: TerminalManager;
   readonly sendTerminalReady?: (directSessionId: string, phase?: 'ATTACHED') => void;
   readonly desktop?: Omit<DirectDesktopOptions, 'peer' | 'now' | 'nodeGeneration'>;
+  readonly acceptConversationFile?: DirectTransferServiceOptions['acceptBrowserFile'];
   readonly acceptBrowserFile?: (
     kind: string,
     grant: string,
@@ -349,11 +351,11 @@ export class DirectTransferService {
       });
     };
     peer.ondatachannel = (event) => this.attachPendingChannel(transport, event.channel);
-    peer.onconnectionstatechange = () => {
-      if (peer.connectionState === 'connected') this.announceTransportReady(transport);
-      if (peer.connectionState === 'failed' || peer.connectionState === 'closed')
-        this.removeTransport(transport, 'DIRECT_CONNECTION_FAILED');
-    };
+    bindNodePeerState(
+      peer,
+      () => this.announceTransportReady(transport),
+      () => this.removeTransport(transport, 'DIRECT_CONNECTION_FAILED')
+    );
   }
 
   private announceTransportReady(transport: ActiveTransport): void {
@@ -456,31 +458,35 @@ export class DirectTransferService {
         return;
       }
       // One generic carrier per admitted ICE peer. The domain consumes only its own bound grants.
+      const carrier = rtcNodeStreamCarrier(channel);
       const path = bindNodeDirectPath({
-        carrier: rtcNodeStreamCarrier(channel),
+        carrier,
         maxStreams: 32,
         accept: async ({ kind, grant }, signal) =>
           kind === 'terminal'
             ? this.terminalDirect?.consume(transport.command.directSessionId, grant, signal)
             : kind === 'file-download' || kind === 'file-upload'
               ? this.acceptFile(transport, kind, grant, signal)
-              : kind === 'browser-rfb'
-                ? this.acceptBrowserPicture(transport, grant)
-                : kind === 'browser-file-upload' || kind === 'browser-file-download'
-                  ? this.options.acceptBrowserFile?.(
-                      kind,
-                      grant,
-                      transport.command.directSessionId,
-                      signal
-                    )
-                  : undefined
+              : kind === 'conversation-file-upload' || kind === 'conversation-file-download'
+                ? this.options.acceptConversationFile?.(
+                    kind,
+                    grant,
+                    transport.command.directSessionId,
+                    signal
+                  )
+                : kind === 'browser-rfb'
+                  ? this.acceptBrowserPicture(transport, grant)
+                  : kind === 'browser-file-upload' || kind === 'browser-file-download'
+                    ? this.options.acceptBrowserFile?.(
+                        kind,
+                        grant,
+                        transport.command.directSessionId,
+                        signal
+                      )
+                    : undefined
       });
       transport.stream = { channel, path };
-      channel.addEventListener(
-        'close',
-        () => this.removeTransport(transport, 'DIRECT_CHANNEL_CLOSED'),
-        { once: true }
-      );
+      carrier.onClose(() => this.removeTransport(transport, 'DIRECT_CHANNEL_CLOSED'));
       if (channel.readyState === 'open') this.announceTransportReady(transport);
       else
         channel.addEventListener('open', () => this.announceTransportReady(transport), {

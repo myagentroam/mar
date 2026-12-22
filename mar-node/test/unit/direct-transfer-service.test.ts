@@ -98,7 +98,10 @@ class FakePeerConnection extends EventTarget {
     );
   }
   connected(): void {
-    this.connectionState = 'connected';
+    this.changeState('connected');
+  }
+  changeState(state: RTCPeerConnectionState): void {
+    this.connectionState = state;
     this.onconnectionstatechange?.call(
       this as unknown as RTCPeerConnection,
       new Event('connectionstatechange')
@@ -328,6 +331,19 @@ describe('Node direct transfer service', () => {
     }
   });
 
+  it('releases the carrier on peer loss without a Server disconnect or DataChannel close', async () => {
+    const f = await createFixture();
+    try {
+      await connectTransport(f);
+      const channel = openUploadCarrier(f);
+      expect(channel.readyState).toBe('open');
+      f.peer.changeState('disconnected');
+      expect(channel.readyState).toBe('closed');
+      expect(f.peer.connectionState).toBe('closed');
+    } finally {
+      f.service.dispose();
+    }
+  });
   it('suspends only Remote Desktop and leaves the shared RTC transport running', async () => {
     let release!: () => void;
     const cleanup = new Promise<void>((resolve) => {

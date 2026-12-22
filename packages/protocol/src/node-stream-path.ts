@@ -16,18 +16,39 @@ export type NodeStreamCarrier = {
   onClose(disconnect: () => void): void;
 };
 
+/** ICE detects silent peer loss even if signaling stays up. Retire all streams together. */
+export function bindNodePeerState(
+  peer: Pick<RTCPeerConnection, 'connectionState' | 'onconnectionstatechange'>,
+  connected: () => void,
+  disconnected: () => void
+): void {
+  peer.onconnectionstatechange = () => {
+    switch (peer.connectionState) {
+      case 'connected':
+        connected();
+        break;
+      case 'disconnected':
+      case 'failed':
+      case 'closed':
+        peer.onconnectionstatechange = null;
+        disconnected();
+    }
+  };
+}
+
 /** WebRTC adapter shared by the browser and the Node's RTC implementation. */
 export function rtcNodeStreamCarrier(channel: RTCDataChannel): NodeStreamCarrier {
   channel.binaryType = 'arraybuffer';
   channel.bufferedAmountLowThreshold = highWater / 4;
   const waiting = new Set<() => boolean>();
-  let closed = false;
+  // Local teardown is final even when the RTC close event arrives later.
+  const lifetime = new AbortController();
   const wake = () => {
     // Submit in arrival order before a new OPEN can overtake a resumed one.
     for (const resume of waiting) if (!resume()) break;
   };
   const stop = () => {
-    closed = true;
+    lifetime.abort();
     wake();
   };
   const close = () => {
@@ -41,7 +62,7 @@ export function rtcNodeStreamCarrier(channel: RTCDataChannel): NodeStreamCarrier
     adaptive: channel.protocol === NODE_STREAM_RTC_PROTOCOL,
     async send(bytes, signal, submitted) {
       signal?.throwIfAborted();
-      if (closed) throw new Error('NODE_STREAM_DISCONNECTED');
+      if (lifetime.signal.aborted) throw new Error('NODE_STREAM_DISCONNECTED');
       const fits = () => channel.bufferedAmount + bytes.length <= highWater;
       const submit = () => {
         channel.send(bytes);
@@ -50,12 +71,12 @@ export function rtcNodeStreamCarrier(channel: RTCDataChannel): NodeStreamCarrier
       if (!waiting.size && fits()) return submit();
       return new Promise<void>((resolve, reject) => {
         const resume = () => {
-          if (!closed && !signal?.aborted && !fits()) return false;
+          if (!lifetime.signal.aborted && !signal?.aborted && !fits()) return false;
           waiting.delete(resume);
           signal?.removeEventListener('abort', resume);
           try {
             signal?.throwIfAborted();
-            if (closed) throw new Error('NODE_STREAM_DISCONNECTED');
+            if (lifetime.signal.aborted) throw new Error('NODE_STREAM_DISCONNECTED');
             submit();
             resolve();
           } catch (error) {
@@ -69,13 +90,14 @@ export function rtcNodeStreamCarrier(channel: RTCDataChannel): NodeStreamCarrier
     },
     close,
     onMessage: (receive) => channel.addEventListener('message', (event) => receive(event.data)),
-    onClose: (disconnect) => channel.addEventListener('close', disconnect, { once: true })
+    onClose: (disconnect) => lifetime.signal.addEventListener('abort', disconnect, { once: true })
   };
 }
 
 /** Bind one carrier to the common byte-stream protocol. Handshake and authorization stay outside. */
 export function bindNodeStreamPath(input: {
   carrier: Pick<NodeStreamCarrier, 'send' | 'close' | 'adaptive'>;
+  disconnectOnOpenTimeout?: boolean;
   maxStreams: number;
   accept?(request: NodeStreamOpen, signal: AbortSignal): Promise<NodeStreamHandler | undefined>;
 }) {
@@ -83,6 +105,7 @@ export function bindNodeStreamPath(input: {
   const mux = new NodeStreamMux({
     maxStreams: input.maxStreams,
     adaptive: carrier.adaptive ?? false,
+    ...(input.disconnectOnOpenTimeout && { onOpenTimeout: () => close() }),
     send: async (bytes, signal, submitted) => {
       try {
         await carrier.send(bytes, signal, submitted);
@@ -124,7 +147,7 @@ export function bindNodeDirectPath(input: {
   maxStreams: number;
   accept?(request: NodeStreamOpen, signal: AbortSignal): Promise<NodeStreamHandler | undefined>;
 }): NodeConnectionPath<NodeStreamOpen, NodeStream> {
-  const endpoint = bindNodeStreamPath(input);
+  const endpoint = bindNodeStreamPath({ ...input, disconnectOnOpenTimeout: true });
   input.carrier.onClose(endpoint.disconnect);
   input.carrier.onMessage(endpoint.receive);
   return endpoint.path;

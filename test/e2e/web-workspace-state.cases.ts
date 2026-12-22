@@ -2501,6 +2501,28 @@ test('Main and Aside keep independent session watches through width constraints 
   await expect(page.getByRole('menuitem', { name: '终端', exact: true })).toBeVisible();
 });
 
+test('Chat tab shares the direct indicator only while selected and connected', async ({ page }) => {
+  for (const placement of ['body', 'header']) {
+    await page.goto(
+      '/@fs/' + resolve('test/e2e/support/workspace-tabs.html') + '?chat&placement=' + placement
+    );
+    const chat = page.locator('.workspace-tab[data-type=chat]');
+    await expect(chat.locator('.workspace-tab-direct-icon')).toHaveCount(0);
+    await chat.getByRole('tab').click();
+    await expect(chat.locator('.workspace-tab-direct-icon')).toBeVisible();
+    await expect(chat.locator('.direct-available-node')).toHaveAttribute(
+      'aria-description',
+      /Private network/
+    );
+    await expect(
+      page.locator('.workspace-tab[data-type=workspace] .workspace-tab-direct-icon')
+    ).toHaveCount(0);
+    await expect(page.locator('.workspace-tab-direct-icon:visible')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Toggle connection' }).click();
+    await expect(page.locator('.workspace-tab-direct-icon')).toHaveCount(0);
+  }
+});
+
 test('Workspace tab direct Link icon preserves hover and compact status layout', async ({
   page
 }) => {

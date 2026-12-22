@@ -54,11 +54,6 @@ export class BrowserWorkbenchService {
     allowed: (ticket) => this.canTransfer(ticket),
     prepare: (ticket, signal) => this.prepareFileStream(ticket, signal)
   });
-  private readonly directFiles = new Map<
-    string,
-    { user: UserNodeAuthorization; scope: AbortController }
-  >();
-
   private async prepareFileStream(ticket: FileTicket, signal: AbortSignal, transportId?: string) {
     if (!(await this.canTransfer(ticket))) throw new Error('BROWSER_LEASE_ENDED');
     signal.throwIfAborted();
@@ -305,42 +300,25 @@ export class BrowserWorkbenchService {
     return this.fileTickets.authorize(kind, grant, nodeId, user, signal);
   }
 
-  async openDirectFile(
+  openDirectFile(
     kind: FileTicket['kind'],
     ticket: string,
     nodeId: string,
     transportId: string,
     user: UserNodeAuthorization
   ) {
-    if (this.directFiles.size >= 1024 || this.directFiles.has(ticket))
-      throw new Error('NODE_STREAM_LIMIT');
-    const scope = new AbortController();
-    this.directFiles.set(ticket, { user, scope });
-    scope.signal.addEventListener('abort', () => this.directFiles.delete(ticket), { once: true });
-    try {
-      const admission = await this.fileTickets.authorize(
-        kind,
-        ticket,
-        nodeId,
-        user,
-        scope.signal,
-        (target, signal) => this.prepareFileStream(target, signal, transportId)
-      );
-      if (admission === undefined) throw new Error('BROWSER_NOT_AUTHORIZED');
-      if ('code' in admission) throw new Error(admission.code);
-      if (admission.revoked.aborted) throw new Error('BROWSER_LEASE_ENDED');
-      admission.revoked.addEventListener('abort', () => scope.abort(), { once: true });
-      return { grant: admission.grant };
-    } catch (error) {
-      scope.abort();
-      throw error;
-    }
+    return this.fileTickets.openDirect(
+      kind,
+      ticket,
+      nodeId,
+      user,
+      (target, signal) => this.prepareFileStream(target, signal, transportId),
+      { denied: 'BROWSER_NOT_AUTHORIZED', revoked: 'BROWSER_LEASE_ENDED' }
+    );
   }
 
-  closeDirectFile(ticket: string, user: UserNodeAuthorization): void {
-    const current = this.directFiles.get(ticket);
-    if (current?.user.userId === user.userId && current.user.sessionHash === user.sessionHash)
-      current.scope.abort();
+  closeDirectFile(ticket: string, user: UserNodeAuthorization) {
+    this.fileTickets.closeDirect(ticket, user);
   }
 
   async revalidateAuthorizations(scope: NodeOperationScope): Promise<void> {
@@ -402,7 +380,6 @@ export class BrowserWorkbenchService {
 
   close(): void {
     this.fileTickets.close();
-    for (const { scope } of this.directFiles.values()) scope.abort();
     void this.attachments.shutdown().catch(this.options.failed);
   }
 

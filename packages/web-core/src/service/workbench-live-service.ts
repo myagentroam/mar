@@ -42,7 +42,8 @@ interface WorkbenchLiveConnectionOptions {
   /** Returns true if the inventory also observed a transition from offline. */
   readonly onNodeConnection: (nodeId: string, connected: boolean) => boolean | void;
   readonly onNodeUpgrade?: (nodeId: string, snapshot: unknown) => void;
-  readonly onNodeReplaced: (nodeId: string) => void;
+  /** UI notice only; transport consumers already saw the disconnect and reconnect. */
+  readonly onNodeReplaced?: (nodeId: string) => void;
   readonly onReconnect: () => void;
   readonly onConnectionRestored?: (resumed: boolean) => void;
   readonly onDisconnected?: () => void;
@@ -247,6 +248,10 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
       typeof message.nodeId === 'string' &&
       typeof message.connected === 'boolean'
     ) {
+      const replaced = message.reason === 'CONNECTION_REPLACED';
+      // A replacement can arrive without an offline frame. Normalize it before publishing readiness.
+      if (replaced && message.connected && !disconnectedNodes.has(message.nodeId))
+        options.onNodeConnection(message.nodeId, false);
       let needsResync = false;
       if (!message.connected) {
         disconnectedNodes.add(message.nodeId);
@@ -256,10 +261,10 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
         needsResync = true;
       }
       const restored = options.onNodeConnection(message.nodeId, message.connected);
-      if (message.reason === 'CONNECTION_REPLACED') {
+      if (replaced) {
         options.diagnostics?.resetActiveRuns();
         sequences.delete(message.nodeId);
-        options.onNodeReplaced(message.nodeId);
+        options.onNodeReplaced?.(message.nodeId);
         needsResync = true;
       }
       if (needsResync || restored) options.onResyncRequired(message.nodeId);

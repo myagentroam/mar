@@ -381,7 +381,11 @@ describe('Public Workbench Real-Time Connection', () => {
         })
       })
     );
-    expect(onNodeConnection).toHaveBeenCalledWith('node-a', true);
+    expect(onNodeConnection.mock.calls).toEqual([
+      ['node-a', false],
+      ['node-a', true]
+    ]);
+    expect(onResyncRequired).toHaveBeenCalledTimes(1);
     expect(onNodeReplaced).toHaveBeenCalledWith('node-a');
     expect(onResyncRequired).toHaveBeenCalledWith('node-a');
     service.close();

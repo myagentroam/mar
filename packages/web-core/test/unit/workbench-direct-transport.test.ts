@@ -1,3 +1,4 @@
+import { ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeWorkbenchManifest } from '../../src/model/workbench.js';
 import { createWorkbenchDirectTransportCoordinator } from '../../src/service/workbench-direct-transport-coordinator.js';
@@ -65,6 +66,70 @@ afterEach(() => {
 });
 
 describe('Workbench direct transport coordination', () => {
+  it('prewarms a Chat-only Node without requesting a Workspace manifest', async () => {
+    const discover = vi.fn();
+    const http = vi.fn().mockResolvedValue({ nodeGeneration: 'generation' });
+    const selected = ref('owned');
+    const coordinator = createWorkbenchDirectTransportCoordinator({
+      nodes: () => [],
+      selectedNode: () => undefined,
+      conversation: () => ({ nodeId: 'chat', conversationId: selected.value }),
+      http,
+      discover,
+      sendDirect: () => true,
+      sendTerminalDirect: () => true
+    });
+    try {
+      coordinator.connectionReady('page', false);
+      await coordinator.refresh('chat');
+      expect(discover).not.toHaveBeenCalled();
+      expect(http).toHaveBeenCalledWith('/api/nodes/chat/conversations/owned/direct-transport');
+      expect(clients.workspace.ensureTransport).toHaveBeenCalledWith('chat', 'generation');
+      expect(coordinator.workspaceDirectAvailable('chat')).toBe(true);
+      http.mockRejectedValueOnce(new Error('conversation removed'));
+      selected.value = 'removed';
+      await coordinator.refresh('chat');
+      expect(clients.workspace.invalidateNode).not.toHaveBeenCalledWith('chat');
+      expect(coordinator.workspaceDirectAvailable('chat')).toBe(true);
+      coordinator.connectionLost();
+      expect(coordinator.workspaceDirectAvailable('chat')).toBe(false);
+    } finally {
+      coordinator.dispose();
+    }
+  });
+  it('reads current Terminal capability when reusing a path opened by Chat', async () => {
+    const chat = ref(true);
+    const coordinator = createWorkbenchDirectTransportCoordinator({
+      nodes: () => [{ id: 'one', connected: true, disabled: false }],
+      selectedNode: () => (chat.value ? undefined : 'one'),
+      conversation: () => (chat.value ? { nodeId: 'one', conversationId: 'owned' } : undefined),
+      http: vi.fn().mockResolvedValue({ nodeGeneration: 'generation' }),
+      discover: async () => manifest(),
+      sendDirect: () => true,
+      sendTerminalDirect: () => true
+    });
+    clients.workspace.ensureTransport.mockResolvedValue('DIRECT_AVAILABLE');
+    clients.workspace.acquireTerminalTransport.mockReturnValue({
+      nodeGeneration: 'generation',
+      transportSessionId: 'peer',
+      streamPath: { closed: false },
+      release: vi.fn()
+    });
+    try {
+      coordinator.connectionReady('page', false);
+      const signal = new AbortController().signal;
+      const path = await coordinator.connectNodePath('one', signal);
+      const request = { kind: 'terminal', terminalId: 'term', afterSequence: 0 } as const;
+      await path.openStream(request, signal);
+      expect(clients.terminal.openStream).not.toHaveBeenCalled();
+      chat.value = false;
+      await coordinator.refresh('one');
+      await path.openStream(request, signal);
+      expect(clients.terminal.openStream).toHaveBeenCalledOnce();
+    } finally {
+      coordinator.dispose();
+    }
+  });
   it('waits for ready, coalesces discovery and ignores inactive Nodes', async () => {
     const f = fixture();
     f.coordinator.selectNode('one');

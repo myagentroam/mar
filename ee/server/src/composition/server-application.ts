@@ -348,6 +348,23 @@ export async function composeServerApplication(
         )
     });
     constructedIdleUpgradeScheduler = nodeIdleUpgradeScheduler;
+    function canAccessConversation(
+      user: { userId: number; sessionHash: string },
+      nodeId: string,
+      conversationId: string
+    ): Promise<boolean> {
+      return authorizeConversationRelayTarget(
+        { templates: conversationTemplates, nodeControl },
+        user,
+        {
+          nodeId,
+          conversationId
+        }
+      ).then(
+        () => true,
+        () => false
+      );
+    }
     const authorizeNodeRequest: NodeRequestAuthorization = resources.canRelay.bind(resources);
     const personalGit = new PersonalGitService(database);
     const modelUsage = new ModelUsageStore(
@@ -480,6 +497,7 @@ export async function composeServerApplication(
         usageGrants: modelUsage.grants,
         gitForwarding: new GitExecutionForwarding(personalGit),
         browserUseEnabled: (userId) => database.browserUseEnabled(userId),
+        authorizeConversationTransport: canAccessConversation,
         authorizeConversationBrowser: async (actor, nodeId, target) => {
           await authorizeConversationRelayTarget(
             { templates: conversationTemplates, nodeControl },
@@ -882,18 +900,7 @@ export async function composeServerApplication(
         canUseNode: (userId, nodeId) => resources.canUseNode(userId, nodeId),
         canAccessNodeContainer: (userId, nodeId) =>
           resources.canAccessNodeContainer(userId, nodeId),
-        canAccessConversation: (user, nodeId, conversationId) =>
-          authorizeConversationRelayTarget(
-            { templates: conversationTemplates, nodeControl },
-            user,
-            {
-              nodeId,
-              conversationId
-            }
-          ).then(
-            () => true,
-            () => false
-          )
+        canAccessConversation
       },
       attachMarctlLive: marctl.attachLive
     });
@@ -1205,6 +1212,15 @@ export async function composeServerApplication(
         directory: conversationDirectory,
         app,
         database,
+        directFiles: {
+          generation: async (user, nodeId, conversationId) => {
+            const ok = await canAccessConversation(user, nodeId, conversationId);
+            const caps = nodeControl.nodeCapabilities(nodeId);
+            return ok ? caps?.conversationDirectGeneration : undefined;
+          },
+          open: (target, user) => nodeControl.openConversationDirectFile(target, user),
+          close: (ticket, user) => nodeControl.closeConversationDirectFile(ticket, user)
+        },
         issueFileStreamTicket: (ticket) => nodeControl.createConversationFileStreamTicket(ticket),
         publicOrigin
       });

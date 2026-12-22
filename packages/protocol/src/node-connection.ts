@@ -1,6 +1,6 @@
 export interface NodeConnectionPath<Request, Stream> {
   readonly closed: boolean;
-  /** Return undefined only if OPEN was not dispatched. All other failures are final. */
+  /** Decline before dispatch or on a timed-out Direct OPEN. Rejections are final. */
   openStream(request: Request, signal: AbortSignal): Promise<Stream | undefined>;
   /** Release the adapter's resources even if the underlying carrier is already closed. */
   close(): void;
@@ -60,7 +60,7 @@ export class NodeConnection<Request, Stream extends { close(): void }> {
     const opened = await attempt(first.path);
     if (opened !== undefined) return opened;
 
-    // An adapter can return no stream only before the dispatch boundary.
+    // One alternate at most; an opened stream never returns to path selection.
     const alternate = this.#paths.find((slot) => slot !== first.slot);
     if (alternate !== undefined) {
       if (alternate.failed) delete alternate.attempt;

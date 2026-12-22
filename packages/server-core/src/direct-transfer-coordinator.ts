@@ -41,6 +41,7 @@ interface DirectSessionBase extends DirectTransferBrowserIdentity {
 
 interface DirectTransportSession extends DirectSessionBase {
   readonly purpose: 'TRANSPORT';
+  readonly lifetime: AbortController;
   readonly fileTicketKey: string;
   browserFingerprint?: string;
   nodeFingerprint?: string;
@@ -66,6 +67,12 @@ export interface DirectTransferCoordinatorOptions {
     nodeId: string,
     workspaceId: string | undefined
   ) => boolean | Promise<boolean>;
+  readonly authorizeConversationTransport?: (
+    identity: DirectTransferBrowserIdentity,
+    nodeId: string,
+    conversationId: string,
+    generation: string
+  ) => Promise<boolean>;
   readonly authorizeTransport?: (userId: number, nodeId: string) => boolean | Promise<boolean>;
   readonly ownsPage: (identity: DirectTransferBrowserIdentity) => boolean;
   readonly sendNode: (nodeId: string, type: string, payload: unknown) => boolean;
@@ -291,6 +298,17 @@ export class DirectTransferCoordinator {
     return this.authorizedTransport(identity, transportSessionId, nodeId, nodeGeneration);
   }
 
+  transportLifetime(
+    identity: DirectTransferBrowserIdentity,
+    id: string,
+    nodeId: string,
+    generation: string
+  ): AbortSignal | undefined {
+    if (!this.authorizedTransport(identity, id, nodeId, generation)) return;
+    const session = this.sessions.get(id);
+    return session?.purpose === 'TRANSPORT' ? session.lifetime.signal : undefined;
+  }
+
   /** Borrow only a ready transport owned by this page and Node generation. */
   authorizedTransport(
     identity: DirectTransferBrowserIdentity,
@@ -326,9 +344,16 @@ export class DirectTransferCoordinator {
     const workspaceId =
       request.purpose === 'TRANSFER' ? request.transfer.resource.workspaceId : undefined;
     const allowed =
-      request.purpose === 'TRANSPORT' && this.options.authorizeTransport
-        ? await this.options.authorizeTransport(identity.userId, request.nodeId)
-        : await this.options.authorize(identity.userId, request.nodeId, workspaceId);
+      request.purpose === 'TRANSPORT' && request.conversationId !== undefined
+        ? await this.options.authorizeConversationTransport?.(
+            identity,
+            request.nodeId,
+            request.conversationId,
+            request.nodeGeneration
+          )
+        : request.purpose === 'TRANSPORT' && this.options.authorizeTransport
+          ? await this.options.authorizeTransport(identity.userId, request.nodeId)
+          : await this.options.authorize(identity.userId, request.nodeId, workspaceId);
     // Revocation may have retired the page before this preparation could register a session.
     if (!this.options.ownsPage(identity)) return;
     if (!allowed) {
@@ -376,6 +401,7 @@ export class DirectTransferCoordinator {
       nodeId: request.nodeId,
       nodeGeneration: request.nodeGeneration,
       purpose: 'TRANSPORT',
+      lifetime: new AbortController(),
       fileTicketKey: randomBytes(32).toString('base64url'),
       createdAt,
       expiresAt: createdAt + TRANSPORT_LEASE_MS,
@@ -587,6 +613,7 @@ export class DirectTransferCoordinator {
     notifyBrowser = true
   ): Promise<void> {
     if (!this.sessions.delete(session.directSessionId)) return;
+    if (session.purpose === 'TRANSPORT') session.lifetime.abort();
     if (session.purpose === 'TRANSPORT')
       for (const child of [...this.sessions.values()])
         if (child.purpose === 'TRANSFER' && child.transportSessionId === session.directSessionId)

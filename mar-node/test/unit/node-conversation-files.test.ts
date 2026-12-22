@@ -988,6 +988,29 @@ describe('Node hosted conversation files', () => {
     const operations = fixture.service.operations();
     const target = { conversationId, fileId: file!.id, __requestUserId: 7 };
     const prepare = operations['conversation.runtime.file.stream.prepare']!;
+    const direct = (await prepare({ ...target, __transportId: 'transport-one' })) as {
+      grant: string;
+    };
+    const consume = (binding?: string) =>
+      fixture.service.consumeFileStream(
+        'conversation-file-download',
+        direct.grant,
+        binding ? { binding, signal: new AbortController().signal } : undefined
+      );
+    expect(consume()).toBeUndefined();
+    expect(consume('transport-two')).toBeUndefined();
+    const accepted = consume('transport-one')!;
+    await operations['conversation.runtime.file.stream.revoke']!({
+      __requestUserId: 7,
+      grant: direct.grant
+    });
+    const resets: string[] = [];
+    await accepted(
+      { reset: (code: string) => resets.push(code) } as unknown as Parameters<typeof accepted>[0],
+      new AbortController().signal
+    );
+    expect(resets).toEqual(['RESOURCE_DENIED']);
+    expect(consume('transport-one')).toBeUndefined();
     const open = async (extra: Record<string, unknown> = {}) => {
       const { grant } = (await prepare({ ...target, ...extra })) as { grant: string };
       expect(fixture.service.consumeFileStream('file-download', grant)).toBeUndefined();

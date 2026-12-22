@@ -243,6 +243,7 @@ const CONVERSATION_OPERATIONS = [
   'conversation.runtime.html.preview',
   'conversation.runtime.html.read',
   'conversation.runtime.file.stream.prepare',
+  'conversation.runtime.file.stream.revoke',
   'conversation.runtime.file.delete',
   'conversation.runtime.directory.delete',
   'conversation.runtime.files.upload.preflight',
@@ -2197,6 +2198,7 @@ export class NodeConnector {
         })),
       mergeCapabilities: (detected) => ({
         ...detected,
+        ...(this.directTransferService && { conversationDirectGeneration: this.nodeGeneration }),
         connectors: this.connectorSync.capability(),
         systemStatus: { apiVersion: 1 }
       }),
@@ -2603,6 +2605,7 @@ export class NodeConnector {
     this.capabilities = await this.conversationHosting.project(this.capabilities);
     await this.initializeDesktopRuntime();
     this.directTransferService ??= await this.createDirectTransferService();
+    this.capabilities = { ...this.capabilities, conversationDirectGeneration: this.nodeGeneration };
     await this.initializeBrowser();
     this.initializeDesktopRelay();
     this.capabilities = this.projectRemoteDesktopCapability(this.capabilities);
@@ -2730,6 +2733,8 @@ export class NodeConnector {
     return DirectTransferService.create({
       nodeGeneration: () => nodeGeneration,
       send: (type, payload) => this.send(type, payload),
+      acceptConversationFile: (kind, grant, binding, signal) =>
+        this.conversationHosting.consumeFileStream(kind, grant, { binding, signal }),
       acceptBrowserFile: (kind, grant, binding, signal) =>
         this.browserService?.consumeFileStream(kind, grant, { binding, signal }),
       acceptBrowserPicture: (grant, route) =>

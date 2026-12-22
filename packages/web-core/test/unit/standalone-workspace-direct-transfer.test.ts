@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStream } from '@myagentroam/protocol/node-stream';
 
+type LiveCallbacks = Pick<
+  Parameters<
+    typeof import('../../src/service/workbench-live-service.js').createWorkbenchLiveService
+  >[0],
+  'onReady' | 'onNodeConnection'
+>;
 const mocks = vi.hoisted(() => {
   const direct = {
     ensureTransport: vi.fn(
@@ -27,10 +33,10 @@ const mocks = vi.hoisted(() => {
     invalidateNetwork: vi.fn(),
     close: vi.fn()
   };
-  let liveOptions: Record<string, (...args: never[]) => unknown> | undefined;
+  let liveOptions: LiveCallbacks | undefined;
   const live = {
     connect: vi.fn(() => {
-      void liveOptions?.['onReady']?.();
+      liveOptions?.onReady?.('page', false);
     }),
     sendDirect: vi.fn(() => true),
     close: vi.fn()
@@ -58,7 +64,7 @@ const mocks = vi.hoisted(() => {
       port.postMessage({ type: 'created' });
       port.postMessage({ type: 'pull' });
     }),
-    createLive: vi.fn((options: Record<string, (...args: never[]) => unknown>) => {
+    createLive: vi.fn((options: LiveCallbacks) => {
       liveOptions = options;
       return live;
     })
@@ -72,6 +78,7 @@ vi.mock('../../src/service/workbench-live-service.js', () => ({
   createWorkbenchLiveService: mocks.createLive
 }));
 import { createStandaloneWorkspaceDirectTransferService as createTransfer } from '../../src/service/standalone-workspace-direct-transfer-service.js';
+import { createStandaloneFileConnection } from '../../src/service/standalone-file-connection.js';
 import { createScopedHttpService } from '../../src/service/scoped-http-service.js';
 
 function createStandaloneWorkspaceDirectTransferService(
@@ -102,7 +109,10 @@ beforeEach(() => {
     body: { append: vi.fn() },
     createElement: () => ({ style: {}, remove: vi.fn(), click: vi.fn() })
   });
-  vi.stubGlobal('window', { location: { origin: 'http://test.local' } });
+  vi.stubGlobal(
+    'window',
+    Object.assign(new EventTarget(), { location: { origin: 'http://test.local' } })
+  );
   // Here the mock ICE carrier is ready; Relay-only is covered by the browser fixture.
   vi.stubGlobal(
     'WebSocket',
@@ -123,6 +133,82 @@ afterEach(() => {
 });
 
 describe('Standalone Workspace direct transfer', () => {
+  function capability(mode: string, nodeGeneration: string) {
+    return Response.json(
+      mode === 'chat'
+        ? { nodeGeneration }
+        : {
+            manifest: {
+              nodeGeneration,
+              directTransfer: { apiVersion: 3, transport: true, download: true }
+            }
+          }
+    );
+  }
+  it.each(['chat', 'workspace'])(
+    'resumes %s discovery when the network returns without a new control handshake',
+    async (mode) => {
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(capability(mode, 'before'))
+        .mockResolvedValueOnce(capability(mode, 'after'));
+      vi.stubGlobal('fetch', fetch);
+      const service = createStandaloneFileConnection({
+        http: createScopedHttpService(),
+        nodeId: 'one',
+        ...(mode === 'chat' && { conversationId: 'chat' })
+      });
+      try {
+        await vi.waitFor(() =>
+          expect(mocks.direct.ensureTransport).toHaveBeenCalledWith('one', 'before')
+        );
+        window.dispatchEvent(new Event('offline'));
+        expect(fetch).toHaveBeenCalledTimes(1);
+        window.dispatchEvent(new Event('online'));
+        await vi.waitFor(() =>
+          expect(mocks.direct.ensureTransport).toHaveBeenCalledWith('one', 'after')
+        );
+      } finally {
+        service.close();
+      }
+    }
+  );
+  it.each(['chat', 'workspace'])(
+    'rediscovers the %s peer and fences a late response after disconnect',
+    async (mode) => {
+      const late = Promise.withResolvers<Response>();
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockReturnValueOnce(late.promise)
+          .mockResolvedValueOnce(capability(mode, 'replacement'))
+          .mockResolvedValueOnce(capability(mode, 'restored'))
+      );
+      const service = createStandaloneFileConnection({
+        http: createScopedHttpService(),
+        nodeId: 'one',
+        ...(mode === 'chat' && { conversationId: 'chat' })
+      });
+      const live = mocks.createLive.mock.calls.at(-1)![0];
+      try {
+        live.onNodeConnection('one', false);
+        live.onNodeConnection('one', true);
+        late.resolve(capability(mode, 'obsolete'));
+        await vi.waitFor(() =>
+          expect(mocks.direct.ensureTransport).toHaveBeenCalledWith('one', 'replacement')
+        );
+        live.onNodeConnection('one', false);
+        live.onNodeConnection('one', true);
+        await vi.waitFor(() =>
+          expect(mocks.direct.ensureTransport).toHaveBeenCalledWith('one', 'restored')
+        );
+        expect(mocks.direct.ensureTransport).toHaveBeenCalledTimes(2);
+      } finally {
+        service.close();
+      }
+    }
+  );
   it.each(['manifest-failure', 'transport-relay-only'] as const)(
     'ignores obsolete %s while the replacement transport becomes ready',
     async (phase) => {
@@ -176,7 +262,7 @@ describe('Standalone Workspace direct transfer', () => {
           await vi.waitFor(() =>
             expect(mocks.direct.ensureTransport).toHaveBeenCalledWith('node-1', 'generation-1')
           );
-        mocks.createLive.mock.calls.at(-1)?.[0]?.['onReady']?.();
+        mocks.createLive.mock.calls.at(-1)?.[0]?.onReady?.('page', false);
         await vi.waitFor(() =>
           expect(mocks.direct.ensureTransport).toHaveBeenCalledWith('node-1', 'generation-2')
         );
@@ -259,7 +345,7 @@ describe('Standalone Workspace direct transfer', () => {
       if (action === 'close') service.close();
       else {
         const options = mocks.createLive.mock.calls[0]![0]!;
-        options['onReady']!();
+        options.onReady!('page', false);
         await vi.waitFor(() =>
           expect(mocks.direct.ensureTransport).toHaveBeenCalledWith('node-1', 'generation-2')
         );

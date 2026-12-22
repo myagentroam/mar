@@ -7,6 +7,7 @@ import {
 import { sendWorkspaceUpload } from './workspace-upload-stream.js';
 import {
   bindNodeDirectPath,
+  bindNodePeerState,
   NODE_STREAM_CHANNEL_LABEL,
   NODE_STREAM_RTC_PROTOCOL,
   rtcNodeStreamCarrier
@@ -21,7 +22,6 @@ import type {
 
 const TRANSPORT_TIMEOUT_MS = 3_000;
 const PREPARE_TIMEOUT_MS = 3_000;
-const RETRY_DELAYS_MS = [30_000, 60_000, 120_000, 300_000] as const;
 const MAX_HOST_CANDIDATES = 32;
 const HEARTBEAT_MS = 10_000;
 
@@ -35,13 +35,12 @@ export interface DirectTransportNetworkInfo {
 }
 
 interface TransportRequest {
-  requestId: string;
+  readonly requestId: string;
   readonly nodeId: string;
   readonly nodeGeneration: string;
   readonly resolve: (result: Exclude<TransportResult, 'STALE'>) => void;
   readonly promise: Promise<Exclude<TransportResult, 'STALE'>>;
   timer: ReturnType<typeof setTimeout>;
-  attempt: number;
 }
 
 interface TransportSession {
@@ -113,11 +112,11 @@ export interface WorkspaceDirectTransferServiceOptions {
   readonly probeTimeoutMs?: number;
   readonly onProbeResultChange?: () => void;
   readonly onTransportReady?: (nodeId: string) => void;
-  readonly shouldRetryProbe?: (nodeId: string, nodeGeneration: string) => boolean;
-  readonly probeRetryDelaysMs?: readonly number[];
+  readonly conversationId?: (nodeId: string) => string | undefined;
+  readonly onTransportLost?: (nodeId: string, generation: string) => void;
 }
 
-/** Owns Web Direct peers, carrier readiness, and probe retries; callers own logical path selection. */
+/** Owns one Direct attempt per Node. Only the owner may request a new connection. */
 export function createWorkspaceDirectTransferService(
   options: WorkspaceDirectTransferServiceOptions
 ) {
@@ -129,16 +128,10 @@ export function createWorkspaceDirectTransferService(
   const networkInfoByNode = new Map<string, DirectTransportNetworkInfo>();
   const deferredReleaseNodes = new Set<string>();
   const channelReferences = new Map<string, number>();
-  const retries = new Map<
-    string,
-    { generation: string; attempt: number; timer: ReturnType<typeof setTimeout> | undefined }
-  >();
   const createPeerConnection =
     options.createPeerConnection ?? (() => new RTCPeerConnection({ iceServers: [] }));
   const randomId = options.randomId ?? (() => createUuid().replaceAll('-', ''));
   const transportTimeoutMs = options.probeTimeoutMs ?? TRANSPORT_TIMEOUT_MS;
-  const retryDelaysMs = options.probeRetryDelaysMs ?? RETRY_DELAYS_MS;
-
   function result(nodeId: string, nodeGeneration: string): TransportResult {
     const transport = transportsByNode.get(nodeId);
     if (transport === undefined || transport.request.nodeGeneration !== nodeGeneration)
@@ -291,22 +284,13 @@ export function createWorkspaceDirectTransferService(
     nodeId: string,
     nodeGeneration: string
   ): Promise<'DIRECT_AVAILABLE' | 'RELAY_ONLY'> {
-    // Starting a probe consumes its timer, not the same-generation failure history.
-    const retry = retries.get(nodeId);
-    if (retry !== undefined) {
-      if (retry.generation !== nodeGeneration) clearRetry(nodeId);
-      else if (retry.timer !== undefined) {
-        clearTimeout(retry.timer);
-        retry.timer = undefined;
-      }
-    }
     deferredReleaseNodes.delete(nodeId);
     const current = transportsByNode.get(nodeId);
     if (current !== undefined && current.request.nodeGeneration === nodeGeneration) {
       if (transportReady(current)) return Promise.resolve('DIRECT_AVAILABLE');
       return current.request.promise;
     }
-    if (current !== undefined) closeTransport(current, 'DIRECT_NODE_GENERATION_MISMATCH', false);
+    if (current !== undefined) retireTransport(current, 'DIRECT_NODE_GENERATION_MISMATCH', false);
     for (const request of transportRequests.values()) {
       if (request.nodeId !== nodeId) continue;
       if (request.nodeGeneration === nodeGeneration) return request.promise;
@@ -323,8 +307,7 @@ export function createWorkspaceDirectTransferService(
       nodeGeneration,
       resolve,
       promise,
-      timer: undefined as unknown as ReturnType<typeof setTimeout>,
-      attempt: 1
+      timer: undefined as unknown as ReturnType<typeof setTimeout>
     };
     beginTransport(request);
     return promise;
@@ -336,11 +319,13 @@ export function createWorkspaceDirectTransferService(
       transportTimeoutMs
     );
     transportRequests.set(request.requestId, request);
+    const conversationId = options.conversationId?.(request.nodeId);
     const prepare: DirectPrepareRequest = {
       type: 'direct.prepare',
       requestId: request.requestId,
       nodeId: request.nodeId,
       nodeGeneration: request.nodeGeneration,
+      ...(conversationId && { conversationId }),
       purpose: 'TRANSPORT'
     };
     if (!options.send(prepare))
@@ -473,21 +458,27 @@ export function createWorkspaceDirectTransferService(
 
   async function startTransport(requestId: string, directSessionId: string): Promise<void> {
     const request = transportRequests.get(requestId);
-    if (request === undefined) return;
+    if (transportsBySession.has(directSessionId)) return;
+    if (request === undefined) {
+      options.send({ type: 'direct.cancel', directSessionId });
+      return;
+    }
+    let peer: RTCPeerConnection | undefined;
     try {
-      const peer = createPeerConnection();
+      peer = createPeerConnection();
       // The SDP bootstrap is also the carrier; byte streams do not create their own channels.
       const streamChannel = peer.createDataChannel(NODE_STREAM_CHANNEL_LABEL, {
         ordered: true,
         protocol: NODE_STREAM_RTC_PROTOCOL
       });
+      const carrier = rtcNodeStreamCarrier(streamChannel);
       const transport: TransportSession = {
         request,
         directSessionId,
         peer,
         streamChannel,
         streamPath: bindNodeDirectPath({
-          carrier: rtcNodeStreamCarrier(streamChannel),
+          carrier,
           maxStreams: 32
         }),
         sentCandidateKeys: new Set(),
@@ -503,14 +494,12 @@ export function createWorkspaceDirectTransferService(
       streamChannel.addEventListener('open', () => finishTransportIfReady(transport), {
         once: true
       });
-      streamChannel.addEventListener(
-        'close',
-        () => closeTransport(transport, 'DIRECT_CHANNEL_CLOSED', false),
-        { once: true }
-      );
+      carrier.onClose(() => closeTransport(transport, 'DIRECT_CHANNEL_CLOSED'));
       configureTransport(transport);
       const offer = await peer.createOffer();
+      if (transportsBySession.get(directSessionId) !== transport) return;
       await peer.setLocalDescription(offer);
+      if (transportsBySession.get(directSessionId) !== transport) return;
       const localSdp = peer.localDescription?.sdp;
       const sdp = stripIceCandidates(localSdp, transport.sentCandidateKeys);
       const localFingerprint = fingerprint(localSdp);
@@ -524,7 +513,12 @@ export function createWorkspaceDirectTransferService(
     } catch (error) {
       const transport = transportsBySession.get(directSessionId);
       if (transport !== undefined) closeTransport(transport, errorCode(error));
-      else failTransportRequest(requestId, errorCode(error));
+      else if (transportRequests.get(requestId) === request) {
+        // The Server lease exists before the local peer and channel are registered.
+        peer?.close();
+        options.send({ type: 'direct.cancel', directSessionId });
+        failTransportRequest(requestId, errorCode(error));
+      }
     }
   }
 
@@ -559,15 +553,15 @@ export function createWorkspaceDirectTransferService(
         }
       });
     };
-    peer.onconnectionstatechange = () => {
-      if (peer.connectionState === 'connected') {
+    bindNodePeerState(
+      peer,
+      () => {
         transport.peerConnected = true;
         options.send({ type: 'direct.connected', directSessionId });
         finishTransportIfReady(transport);
-      }
-      if (peer.connectionState === 'failed' || peer.connectionState === 'closed')
-        closeTransport(transport, 'DIRECT_CONNECTION_FAILED', false);
-    };
+      },
+      () => closeTransport(transport, 'DIRECT_CONNECTION_FAILED')
+    );
   }
 
   function handleTransportMessage(transport: TransportSession, message: DirectServerMessage): void {
@@ -595,7 +589,6 @@ export function createWorkspaceDirectTransferService(
     if (transportRequests.delete(transport.request.requestId)) {
       // Keep the existing deadline until the shared byte carrier is usable, not just the ICE peer.
       clearTimeout(transport.request.timer);
-      clearRetry(transport.request.nodeId);
       // Keep the bootstrap channel owned by the transport until transport teardown.
       transport.heartbeat = setInterval(() => {
         if (!options.send({ type: 'direct.heartbeat', directSessionId: transport.directSessionId }))
@@ -651,6 +644,7 @@ export function createWorkspaceDirectTransferService(
       scope: new AbortController()
     };
     // A transfer session starts with OPEN, not while waiting for the file ticket.
+    clearTimeout(request.timer);
     transfers.set(directSessionId, session);
     void openTransfer(session, grant);
   }
@@ -669,13 +663,12 @@ export function createWorkspaceDirectTransferService(
     try {
       const kind =
         session.request.descriptor.direction === 'UPLOAD' ? 'file-upload' : 'file-download';
-      // A rejected OPEN is final. Undefined means no OPEN reached the carrier.
+      // Only an explicit decline from the path can select Relay.
       const stream = await session.path.openStream({ kind, grant }, signal);
       if (signal.aborted) {
         stream?.close();
         return;
       }
-      clearTimeout(session.request.timer);
       if (stream === undefined) {
         options.send({ type: 'direct.cancel', directSessionId: session.directSessionId });
         session.request.resolve(undefined);
@@ -708,22 +701,26 @@ export function createWorkspaceDirectTransferService(
     clearTimeout(request.timer);
     const transport = [...transportsBySession.values()].find((item) => item.request === request);
     if (transport !== undefined) removeTransport(transport, code, true);
-    if (request.attempt === 1) {
-      request.attempt = 2;
-      request.requestId = randomId();
-      beginTransport(request);
-      return;
-    }
     request.resolve('RELAY_ONLY');
-    scheduleRetry(request.nodeId, request.nodeGeneration);
+    options.onTransportLost?.(request.nodeId, request.nodeGeneration);
     options.onProbeResultChange?.();
   }
 
+  // Only unexpected carrier loss should restart discovery, not owner-initiated teardown.
   function closeTransport(transport: TransportSession, code: string, notifyServer = true): void {
-    if (!removeTransport(transport, code, notifyServer)) return;
+    if (retireTransport(transport, code, notifyServer))
+      options.onTransportLost?.(transport.request.nodeId, transport.request.nodeGeneration);
+  }
+
+  function retireTransport(
+    transport: TransportSession,
+    code: string,
+    notifyServer = true
+  ): boolean {
+    if (!removeTransport(transport, code, notifyServer)) return false;
     transport.request.resolve('RELAY_ONLY');
-    scheduleRetry(transport.request.nodeId, transport.request.nodeGeneration);
     options.onProbeResultChange?.();
+    return true;
   }
 
   function receiveDesktopChannel(transport: TransportSession, channel: RTCDataChannel): void {
@@ -793,6 +790,8 @@ export function createWorkspaceDirectTransferService(
     transport.desktopChannels.clear();
     transport.desktopTaken.clear();
     transport.peer.ondatachannel = null;
+    transport.peer.onicecandidate = null;
+    transport.peer.onconnectionstatechange = null;
     if (transportsByNode.get(transport.request.nodeId) === transport)
       transportsByNode.delete(transport.request.nodeId);
     networkInfoByNode.delete(transport.request.nodeId);
@@ -800,8 +799,9 @@ export function createWorkspaceDirectTransferService(
     clearTimeout(transport.request.timer);
     if (transport.heartbeat !== undefined) clearInterval(transport.heartbeat);
     transport.streamPath.close();
+    // Let openTransfer settle pending OPENs from the mux, including its timeout decline.
     for (const transfer of [...transfers.values()])
-      if (transfer.request.transportSessionId === transport.directSessionId)
+      if (transfer.stream && transfer.request.transportSessionId === transport.directSessionId)
         finishTransfer(transfer, code);
     if (notifyServer)
       options.send({ type: 'direct.cancel', directSessionId: transport.directSessionId });
@@ -815,7 +815,7 @@ export function createWorkspaceDirectTransferService(
     const session = [...transfers.values()].find((item) => item.request === request);
     if (session !== undefined) {
       options.send({ type: 'direct.cancel', directSessionId: session.directSessionId });
-      finishTransfer(session, code === 'DIRECT_PREPARE_TIMEOUT' ? 'DIRECT_OPEN_TIMEOUT' : code);
+      finishTransfer(session, code);
       return;
     }
     transferRequests.delete(requestId);
@@ -850,31 +850,7 @@ export function createWorkspaceDirectTransferService(
       : undefined;
   }
 
-  function scheduleRetry(nodeId: string, generation: string): void {
-    if (options.shouldRetryProbe?.(nodeId, generation) !== true || retryDelaysMs.length === 0)
-      return;
-    const previous = retries.get(nodeId);
-    const attempt = previous?.generation === generation ? previous.attempt + 1 : 0;
-    const delay = retryDelaysMs[Math.min(attempt, retryDelaysMs.length - 1)];
-    if (delay === undefined) return;
-    if (previous?.timer !== undefined) clearTimeout(previous.timer);
-    const entry = {
-      generation,
-      attempt,
-      timer: undefined as ReturnType<typeof setTimeout> | undefined
-    };
-    entry.timer = setTimeout(() => void ensureTransport(nodeId, generation), delay);
-    retries.set(nodeId, entry);
-  }
-
-  function clearRetry(nodeId: string): void {
-    const retry = retries.get(nodeId);
-    if (retry?.timer !== undefined) clearTimeout(retry.timer);
-    retries.delete(nodeId);
-  }
-
   function releaseTransport(nodeId: string): void {
-    clearRetry(nodeId);
     if (
       [...transferRequests.values()].some((request) => request.nodeId === nodeId) ||
       (channelReferences.get(nodeId) ?? 0) > 0
@@ -897,7 +873,6 @@ export function createWorkspaceDirectTransferService(
 
   function releaseTransportNow(nodeId: string): void {
     deferredReleaseNodes.delete(nodeId);
-    clearRetry(nodeId);
     const transport = transportsByNode.get(nodeId);
     if (transport !== undefined) {
       removeTransport(transport, 'DIRECT_TRANSPORT_RELEASED', true);
@@ -910,21 +885,16 @@ export function createWorkspaceDirectTransferService(
 
   function invalidateNode(nodeId: string): void {
     deferredReleaseNodes.delete(nodeId);
-    clearRetry(nodeId);
     const transport = transportsByNode.get(nodeId);
-    if (transport !== undefined) closeTransport(transport, 'DIRECT_NODE_INVALIDATED');
+    if (transport !== undefined) retireTransport(transport, 'DIRECT_NODE_INVALIDATED');
     for (const request of [...transportRequests.values()])
-      if (request.nodeId === nodeId)
-        failTransportRequest(request.requestId, 'DIRECT_NODE_INVALIDATED');
+      if (request.nodeId === nodeId) retireTransportRequest(request);
   }
 
   function invalidateNetwork(): void {
-    for (const retry of retries.values()) if (retry.timer !== undefined) clearTimeout(retry.timer);
-    retries.clear();
     for (const transport of [...transportsBySession.values()])
-      closeTransport(transport, 'DIRECT_NETWORK_CHANGED');
-    for (const request of [...transportRequests.values()])
-      failTransportRequest(request.requestId, 'DIRECT_NETWORK_CHANGED');
+      retireTransport(transport, 'DIRECT_NETWORK_CHANGED');
+    for (const request of [...transportRequests.values()]) retireTransportRequest(request);
   }
 
   function invalidateControlConnection(): void {

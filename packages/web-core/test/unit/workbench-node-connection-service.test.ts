@@ -7,7 +7,7 @@ import {
 import { NodeStream } from '@myagentroam/protocol/node-stream';
 import { NodeStreamMux } from '@myagentroam/protocol/node-stream-mux';
 import { createActiveNodeTransportService } from '../../src/service/active-node-transport-service.js';
-import { openBrowserDirectFile } from '../../src/service/browser-direct-file-stream.js';
+import { openDirectFile } from '../../src/service/direct-file-stream.js';
 import type { WorkbenchHttpService } from '../../src/service/workbench-http-service.js';
 import {
   createWorkbenchNodeConnectionService,
@@ -214,6 +214,105 @@ it('uses recovered Direct only for new streams and does not start another probe 
   }
 });
 
+it.each([
+  { kind: 'conversation-file-upload', conversationId: 'chat', uploadId: 'upload' },
+  {
+    kind: 'conversation-file-download',
+    descriptor: { conversationId: 'chat', fileId: 'file', range: { offset: 4, length: 12 } }
+  }
+] as const)('uses a new Relay ticket when the peer disappears before $kind OPEN', async (input) => {
+  const path = { closed: false, openStream: vi.fn() };
+  const tickets: string[] = [];
+  const request: WorkbenchHttpService['request'] = async <T>(url: string, init?: RequestInit) => {
+    if (url === '/api/conversations/direct-file-streams') {
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        ticket: 'ticket-1',
+        connectionId: 'page'
+      });
+      return { available: false } as T;
+    }
+    tickets.push(url + ':' + init?.body);
+    return { ticket: 'ticket-' + tickets.length } as T;
+  };
+  const { service, sockets } = fixture({
+    http: { request },
+    connectDirect: async () => ({
+      closed: false,
+      close() {},
+      openStream: (target, signal) => {
+        if (target.kind !== input.kind) throw new Error('Unexpected request');
+        return openDirectFile(request, path, 'node', 'transport', target, signal, 'page');
+      }
+    })
+  });
+  try {
+    const pending = service.openRoutedStream('node', input, new AbortController().signal);
+    await vi.waitFor(() => expect(tickets).toHaveLength(1));
+    sockets[0]!.inbound(encodeNodeRelayHandshake({ type: 'RELAY_READY' }));
+    const opened = await pending;
+    expect(opened.transport).toBe('relay');
+    expect(tickets).toEqual([tickets[0], tickets[0]]);
+    expect(path.openStream).not.toHaveBeenCalled();
+    expect(sockets[0]!.opened).toEqual(['ticket-2']);
+    opened.close();
+  } finally {
+    service.reset();
+  }
+});
+
+it('silently opens Relay once with a fresh Chat ticket on Direct OPEN timeout', async () => {
+  vi.useFakeTimers();
+  const sent: string[] = [];
+  const direct = new NodeStreamMux({
+    maxStreams: 2,
+    send: async (bytes) => {
+      const frame = decodeNodeStreamFrame(bytes);
+      if (frame.type === 'OPEN') sent.push(frame.grant);
+    },
+    onOpenTimeout: () => direct.disconnect()
+  });
+  let tickets = 0;
+  const released: string[] = [];
+  const request: WorkbenchHttpService['request'] = async <T>(url: string, init?: RequestInit) => {
+    if (url.endsWith('/stream-ticket')) return { ticket: 'ticket-' + ++tickets } as T;
+    if (init?.method === 'DELETE') released.push(JSON.parse(String(init.body)).ticket);
+    return { grant: 'direct-grant' } as T;
+  };
+  const { service, sockets } = fixture({
+    http: { request },
+    connectDirect: async () => ({
+      get closed() {
+        return direct.closed;
+      },
+      close: () => direct.disconnect(),
+      openStream: (target, signal) => {
+        if (target.kind !== 'conversation-file-upload') throw new Error('Unexpected request');
+        return openDirectFile(request, direct, 'node', 'peer', target, signal, 'page');
+      }
+    })
+  });
+  try {
+    const pending = service.openRoutedStream(
+      'node',
+      { kind: 'conversation-file-upload', conversationId: 'chat', uploadId: 'upload' },
+      new AbortController().signal
+    );
+    const result = expect(pending).resolves.toMatchObject({ transport: 'relay' });
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0]!.inbound(encodeNodeRelayHandshake({ type: 'RELAY_READY' }));
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(sent).toEqual(['direct-grant']);
+    expect(sockets[0]!.opened).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await result;
+    expect(released).toEqual(['ticket-1']);
+    expect(sockets[0]!.opened).toEqual(['ticket-2']);
+    (await pending).close();
+  } finally {
+    service.reset();
+  }
+});
+
 it('reports Relay for a file stream when Direct declines before OPEN', async () => {
   const openStream = vi.fn(async () => undefined);
   const { sockets, service } = fixture({
@@ -296,7 +395,7 @@ it.each([
       close: () => direct.disconnect(),
       openStream: (request, signal) => {
         if (request.kind !== kind) throw new Error('Unexpected request kind');
-        return openBrowserDirectFile(http, direct, 'node', 'transport', request, signal);
+        return openDirectFile(http, direct, 'node', 'transport', request, signal);
       }
     })
   });

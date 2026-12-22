@@ -1,4 +1,5 @@
 import { createTooltipApp as createApp } from './tooltip-app.js';
+import { chatTab } from '../../src/service/workbench-tab-collection.js';
 import { h, ref } from 'vue';
 import '../../src/styles.css';
 import WorkspaceTabs from '../../src/view/workspace/WorkspaceTabs.vue';
@@ -110,7 +111,9 @@ const app = createApp({
 function renderWorkspaceTabs() {
   const content = h(WorkspaceTabs, {
     placement: inHeader ? 'header' : 'body',
-    tabs: tabs.value,
+    tabs: parameters.has('chat')
+      ? [tabs.value[0]!, chatTab('node-1', 'conversation', 'Chat one')]
+      : tabs.value,
     activeTabId: activeTabId.value,
     nodeLabel: (tab: WorkspaceTab) =>
       longMenuNode && tab.workspaceId !== 'workspace-3'

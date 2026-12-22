@@ -256,7 +256,6 @@ export function createSessionShareConversationService(options: {
       if (value) queueWatchRestart();
       else sessionWatch.pauseSelectedSessionWatch();
     },
-    onNodeReplaced: () => undefined,
     onResyncRequired: () => {
       queueWatchRestart();
     },

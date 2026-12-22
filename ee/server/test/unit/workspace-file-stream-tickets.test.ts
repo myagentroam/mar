@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { DirectTransferDescriptor } from '@myagentroam/protocol';
 import { NodeRequestAdmissionError } from '@myagentroam/server-core/node-request-error';
+import { FileStreamTickets } from '../../src/service/file-stream-tickets.js';
 import { WorkspaceFileStreamTickets } from '../../src/service/workspace-file-stream-tickets.js';
 
 const user = { userId: 7, sessionHash: 'test-session' };
@@ -12,6 +13,39 @@ const descriptor = {
   size: 1,
   revision: 'revision'
 } satisfies DirectTransferDescriptor;
+
+describe('Direct file admission', () => {
+  it.each(['disconnect', 'revoke', 'revoked then disconnected'])(
+    'distinguishes %s while a grant is pending before OPEN',
+    async (reason) => {
+      const kind = 'conversation-file-download';
+      const tickets = new FileStreamTickets({
+        kind: () => kind,
+        allowed: () => true,
+        prepare: vi.fn()
+      });
+      const lifetime = new AbortController();
+      const pending = Promise.withResolvers<{ grant: string }>();
+      try {
+        const ticket = await tickets.issue({ nodeId: 'node', user });
+        const opening = tickets.openDirect(kind, ticket, 'node', user, () => pending.promise, {
+          lifetime: lifetime.signal
+        });
+        if (reason === 'disconnect') lifetime.abort();
+        else tickets.revokeUser(user.userId);
+        if (reason === 'revoked then disconnected') lifetime.abort();
+        pending.resolve({ grant: randomUUID() });
+        if (reason === 'disconnect') await expect(opening).resolves.toEqual({ available: false });
+        else await expect(opening).rejects.toThrow();
+        await expect(
+          tickets.authorize(kind, ticket, 'node', user, new AbortController().signal)
+        ).resolves.toBeUndefined();
+      } finally {
+        tickets.close();
+      }
+    }
+  );
+});
 
 describe('Workspace file stream tickets', () => {
   it('binds share tickets to their principal and stops pending and admitted share access on revocation', async () => {

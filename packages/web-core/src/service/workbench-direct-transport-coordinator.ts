@@ -1,12 +1,13 @@
+import { conversationGeneration } from './conversation-file-transport.js';
 import { computed, ref, watch } from 'vue';
 import { translate } from './locale-preference-service.js';
 import type { NodeWorkbenchManifest } from '../model/workbench.js';
 import type { DirectBrowserMessage, TerminalDirectBrowserMessage } from '@myagentroam/protocol';
 import { createActiveNodeTransportService } from './active-node-transport-service.js';
-import { createWorkspaceDirectTransferService } from './workspace-direct-transfer-service.js';
+import { createMaintainedDirectTransport } from './direct-transport-recovery.js';
 import { createTerminalDirectClient } from './terminal-direct-client.js';
 import type { WorkbenchHttpService } from './workbench-http-service.js';
-import { openBrowserDirectFile } from './browser-direct-file-stream.js';
+import { openDirectFile } from './direct-file-stream.js';
 import type { WorkbenchNodePath } from './workbench-node-connection-service.js';
 
 interface TransportNode {
@@ -18,9 +19,13 @@ interface TransportNode {
 interface Options {
   readonly http?: WorkbenchHttpService['request'];
   readonly nodes: () => readonly TransportNode[];
-  readonly discover: (nodeId: string) => Promise<NodeWorkbenchManifest | undefined>;
+  readonly discover: (
+    nodeId: string,
+    fresh?: boolean
+  ) => Promise<NodeWorkbenchManifest | undefined>;
   readonly sendDirect: (message: DirectBrowserMessage) => boolean;
   readonly sendTerminalDirect: (message: TerminalDirectBrowserMessage) => boolean;
+  readonly conversation?: () => { nodeId: string; conversationId: string } | undefined;
   readonly selectedNode: () => string | undefined;
   readonly onLeaseExpired?: (nodeId: string) => void;
   readonly onDirectReady?: (nodeId: string) => void;
@@ -32,15 +37,19 @@ export function createWorkbenchDirectTransportCoordinator(options: Options) {
   const onChange = () => {
     workspaceDirectProbeRevision.value += 1;
   };
+  // Keep the admission source for exactly the same retention period as its Node.
+  const conversations = new Map<string, string>();
   const capabilities = new Map<string, { generation: string; terminalDirect: boolean }>();
   // Promise identity fences stale replies and cleanup, including across reset/re-login.
   const requests = new Map<string, Promise<void>>();
   let connectionId: { readonly id: string } | undefined;
   let disposed = false;
-  const workspace = createWorkspaceDirectTransferService({
+  const workspace = createMaintainedDirectTransport({
     send: (message) => connectionId !== undefined && !disposed && options.sendDirect(message),
+    conversationId: (nodeId) => conversations.get(nodeId),
     onProbeResultChange: onChange,
     onTransportReady: (nodeId) => options.onDirectReady?.(nodeId),
+    rediscover: (nodeId) => refresh(nodeId),
     shouldRetryProbe: (nodeId, generation) =>
       eligible(nodeId) && capabilities.get(nodeId)?.generation === generation
   });
@@ -55,18 +64,48 @@ export function createWorkbenchDirectTransportCoordinator(options: Options) {
     release: (nodeId) => {
       requests.delete(nodeId);
       capabilities.delete(nodeId);
+      conversations.delete(nodeId);
       workspace.releaseTransport(nodeId);
       options.onLeaseExpired?.(nodeId);
       onChange();
     }
   });
 
+  function reachable(nodeId: string) {
+    const node = options.nodes().find((entry) => entry.id === nodeId);
+    return node ? node.connected && !node.disabled : conversations.has(nodeId);
+  }
+
+  async function discover(nodeId: string) {
+    const conversationId = conversations.get(nodeId);
+    if (conversationId !== undefined) {
+      if (!options.http) return;
+      const generation = await conversationGeneration(options.http, nodeId, conversationId);
+      if (!generation) return;
+      const previous = capabilities.get(nodeId);
+      return {
+        generation,
+        terminalDirect: previous?.generation === generation && previous.terminalDirect
+      };
+    }
+    const recovering = capabilities.has(nodeId) && !isConnected(nodeId);
+    const manifest = recovering
+      ? await options.discover(nodeId, true)
+      : await options.discover(nodeId);
+    if (
+      manifest?.directTransfer?.apiVersion === 3 &&
+      manifest.directTransfer.transport &&
+      typeof manifest.nodeGeneration === 'string'
+    )
+      return {
+        generation: manifest.nodeGeneration,
+        terminalDirect: manifest.terminalDirect?.apiVersion === 1
+      };
+  }
+
   function eligible(nodeId: string): boolean {
     return (
-      !disposed &&
-      connectionId !== undefined &&
-      activeNodes.isActive(nodeId) &&
-      options.nodes().some((node) => node.id === nodeId && node.connected && !node.disabled)
+      !disposed && connectionId !== undefined && activeNodes.isActive(nodeId) && reachable(nodeId)
     );
   }
 
@@ -90,26 +129,22 @@ export function createWorkbenchDirectTransportCoordinator(options: Options) {
           !eligible(nodeId)
         )
           return;
-        const manifest = await options.discover(nodeId).catch(() => undefined);
+        const capability = await discover(nodeId).catch(() => undefined);
         if (
           requests.get(nodeId) !== task ||
           connectionId !== currentConnection ||
           !eligible(nodeId)
         )
           return;
-        if (
-          manifest?.directTransfer?.apiVersion !== 3 ||
-          manifest.directTransfer.transport !== true ||
-          typeof manifest.nodeGeneration !== 'string'
-        ) {
+        if (!capability) {
+          // A lookup failure neither closes a shared Chat carrier nor cancels pending backoff.
+          if (capabilities.has(nodeId) && (conversations.has(nodeId) || !isConnected(nodeId)))
+            return;
           nodeInvalidated(nodeId);
           return;
         }
-        capabilities.set(nodeId, {
-          generation: manifest.nodeGeneration,
-          terminalDirect: manifest.terminalDirect?.apiVersion === 1
-        });
-        void workspace.ensureTransport(nodeId, manifest.nodeGeneration);
+        capabilities.set(nodeId, capability);
+        void workspace.ensureTransport(nodeId, capability.generation);
         onChange();
       })
       .finally(() => {
@@ -127,15 +162,11 @@ export function createWorkbenchDirectTransportCoordinator(options: Options) {
       // Expired Nodes may still own a transport retained by a file task or Terminal.
       ...workspace.transportNodeIds()
     ])) {
-      const node = options.nodes().find((entry) => entry.id === nodeId);
-      if (node === undefined || !node.connected || node.disabled) nodeInvalidated(nodeId);
+      if (!reachable(nodeId)) nodeInvalidated(nodeId);
     }
     const currentConnection = connectionId;
     if (currentConnection === undefined) return;
-    const eligibleIds = options
-      .nodes()
-      .filter((node) => eligible(node.id))
-      .map((node) => node.id);
+    const eligibleIds = activeNodes.activeNodeIds().filter(eligible);
     for (let index = 0; index < eligibleIds.length; index += 3) {
       if (disposed || connectionId !== currentConnection) return;
       await Promise.all(eligibleIds.slice(index, index + 3).map((nodeId) => refresh(nodeId)));
@@ -209,8 +240,14 @@ export function createWorkbenchDirectTransportCoordinator(options: Options) {
   );
   const stopNodeWatch = watch(directTransportEligibilityKey, () => void reconcileNodes());
   const stopSelectionWatch = watch(
-    options.selectedNode,
-    (nodeId) => {
+    [options.selectedNode, () => options.conversation?.()] as const,
+    ([workspaceNodeId, chat]) => {
+      const nodeId = chat?.nodeId ?? workspaceNodeId;
+      if (nodeId && conversations.get(nodeId) !== chat?.conversationId) {
+        requests.delete(nodeId);
+        if (chat) conversations.set(nodeId, chat.conversationId);
+        else conversations.delete(nodeId);
+      }
       activeNodes.select(nodeId);
     },
     { immediate: true, flush: 'sync' }
@@ -301,19 +338,27 @@ export function createWorkbenchDirectTransportCoordinator(options: Options) {
             if (grant !== undefined) return path.openStream({ kind: request.kind, grant }, opening);
             return undefined;
           }
-          if (request.kind === 'browser-file-upload' || request.kind === 'browser-file-download') {
+          if (
+            request.kind === 'browser-file-upload' ||
+            request.kind === 'browser-file-download' ||
+            request.kind === 'conversation-file-upload' ||
+            request.kind === 'conversation-file-download'
+          ) {
             if (!options.http) return undefined;
-            return openBrowserDirectFile(
+            return openDirectFile(
               options.http,
               path,
               nodeId,
               transportSessionId,
               request,
-              opening
+              opening,
+              control?.id
             );
           }
           if (request.kind !== 'terminal') return undefined;
-          if (!capability.terminalDirect) return undefined;
+          // A path first opened by Chat can be reused after selecting a Workspace.
+          const current = capabilities.get(nodeId);
+          if (current?.generation !== generation || !current.terminalDirect) return undefined;
           const { terminalId, workspaceId, afterSequence } = request;
           return terminal.openStream(
             nodeId,

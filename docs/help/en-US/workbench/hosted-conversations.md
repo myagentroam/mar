@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 ---
 
 # Choose an Environment and Start a Chat
@@ -54,6 +54,8 @@ Chats always use **Auto**. Unlike work session automations, both scheduled and W
 New tasks run without completion notifications by default. To get a notification after each run, edit the task, turn on **Task notifications**, and save. Approval requests and reminders you ask the Agent to send are independent of this setting. Offline delivery follows your notification preferences. A successful submission confirms an in-app notification, not email or push delivery.
 
 ## Manage related files
+
+When you select a chat, your browser tries to connect directly to the node. A link icon on the active tab means the connection is ready. Hover over it for connection details. You can upload, preview, or download files without waiting for the icon. If a direct connection is unavailable when a transfer starts, the server relays it. A transfer interrupted midway won’t automatically switch to the relay. If you’re unsure whether an upload finished, refresh **Related files** before retrying to avoid duplicates.
 
 Use the split-pane button beside the chat title to open **Related files**. On a narrow desktop, collapse the left sidebar or widen the window first. On mobile, tap the back arrow to return to messages.
 

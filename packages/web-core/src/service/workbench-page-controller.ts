@@ -447,7 +447,10 @@ export function createWorkbenchPageController<
         conversationWorkspace.clearActivity(nodeId);
         directTransport.nodeInvalidated(nodeId);
         nodeConnections.closeNode(nodeId);
-      } else void refreshNodes();
+      } else {
+        void directTransport.refresh(nodeId);
+        void refreshNodes();
+      }
       return connected && !wasConnected;
     },
     onNodeUpgrade: (nodeId, snapshot) => {
@@ -456,11 +459,6 @@ export function createWorkbenchPageController<
       workbenchCapabilityService.applyUpgrade(nodeId, progress);
     },
     onNodeReplaced: (nodeId) => {
-      conversationWorkspace.clearActivity(nodeId);
-      directTransport.nodeInvalidated(nodeId);
-      nodeConnections.closeNode(nodeId);
-      // Replacement does not toggle eligibility, unlike an offline -> online transition.
-      void directTransport.refresh(nodeId);
       if (nodeId !== workspaceNodeId.value) return;
       showMessage(
         translate('generated.workbenchPageController.aNewerInstanceWithTheSameIdentity'),
@@ -526,7 +524,13 @@ export function createWorkbenchPageController<
   const directTransport = createWorkbenchDirectTransportCoordinator({
     http: workbenchHttpService.request,
     nodes: () => nodes.value,
-    selectedNode: () => workspaceNodeId.value,
+    selectedNode: () => (view.value === 'conversations' ? undefined : workspaceNodeId.value),
+    conversation: () => {
+      if (view.value !== 'conversations') return;
+      const nodeId = conversationWorkspace.selectedNodeId.value;
+      const conversationId = conversationWorkspace.selectedConversationId.value;
+      return nodeId && conversationId ? { nodeId, conversationId } : undefined;
+    },
     onLeaseExpired: (nodeId) => nodeConnections.expireNode(nodeId),
     onDirectReady: (nodeId) => void nodeConnections.directReady(nodeId),
     discover: workbenchCapabilityService.discoverNodeManifest,

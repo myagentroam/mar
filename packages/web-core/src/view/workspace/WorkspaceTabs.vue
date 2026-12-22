@@ -474,11 +474,13 @@ function activate(tab: WorkbenchTab): void {
             <small class="workspace-tab-meta">
               <span
                 v-tooltip="directDescription(tab.nodeId)"
-                v-if="'workspaceId' in tab && activeTabId === tab.id && directAvailable(tab.nodeId)"
+                v-if="activeTabId === tab.id && directAvailable(tab.nodeId)"
                 class="workspace-tab-node direct-available-node"
                 :aria-description="directDescription(tab.nodeId)"
               >
-                <span class="workspace-tab-node-label">{{ nodeLabel(tab) }}</span>
+                <span class="workspace-tab-node-label">{{
+                  'workspaceId' in tab ? nodeLabel(tab) : translate('navigation.conversations')
+                }}</span>
                 <MarIcon name="link" class="workspace-tab-direct-icon" aria-hidden="true" />
               </span>
               <span v-else-if="'workspaceId' in tab" class="workspace-tab-node">{{
@@ -572,13 +574,13 @@ function activate(tab: WorkbenchTab): void {
               <small class="workspace-tab-meta">
                 <span
                   v-tooltip="directDescription(tab.nodeId)"
-                  v-if="
-                    'workspaceId' in tab && activeTabId === tab.id && directAvailable(tab.nodeId)
-                  "
+                  v-if="activeTabId === tab.id && directAvailable(tab.nodeId)"
                   class="workspace-tab-node direct-available-node"
                   :aria-description="directDescription(tab.nodeId)"
                 >
-                  <span class="workspace-tab-node-label">{{ nodeLabel(tab) }}</span>
+                  <span class="workspace-tab-node-label">{{
+                    'workspaceId' in tab ? nodeLabel(tab) : translate('navigation.conversations')
+                  }}</span>
                   <MarIcon name="link" class="workspace-tab-direct-icon" aria-hidden="true" />
                 </span>
                 <span v-else-if="'workspaceId' in tab" class="workspace-tab-node">{{

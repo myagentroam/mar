@@ -151,6 +151,7 @@ test(
             }
           },
           browserUseEnabled: async () => false,
+          authorizeConversationTransport: async () => false,
           authorizeConversationBrowser: async () => {
             throw new Error('Unexpected conversation browser access');
           },

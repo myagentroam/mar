@@ -25,7 +25,7 @@ import MarkdownFilePreview from './MarkdownFilePreview.vue';
 import { markdownPreviewPreferenceService } from '../../service/markdown-preview-preference-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { createStandaloneWorkspaceDirectTransferService } from '../../service/standalone-workspace-direct-transfer-service.js';
-import { createWorkbenchNodeConnectionService } from '../../service/workbench-node-connection-service.js';
+import { createStandaloneFileConnection } from '../../service/standalone-file-connection.js';
 import { createConversationFileDownloadService } from '../../service/conversation-file-download-service.js';
 import { usePwaApplicationService } from '../../service/pwa-application-service.js';
 import { createStandaloneFileWindowService } from '../../service/standalone-file-window-service.js';
@@ -136,16 +136,22 @@ const http =
     renewCsrfToken: renewCsrfToken
   });
 const conversationLifetime = new AbortController();
-const conversationConnections =
-  conversationMode && shareAccess === undefined
-    ? createWorkbenchNodeConnectionService({ http })
-    : undefined;
+let conversationConnection: ReturnType<typeof createStandaloneFileConnection> | undefined;
 const conversationFiles =
-  conversationConnections === undefined
+  !conversationMode || shareAccess !== undefined
     ? undefined
     : createConversationFileDownloadService({
         http,
-        openStream: conversationConnections.openStream,
+        openStream: (nodeId, request, signal) => {
+          const target = conversationTarget(nodeId);
+          if (!target) throw new Error('NODE_CONNECTION_UNAVAILABLE');
+          conversationConnection ??= createStandaloneFileConnection({
+            http,
+            nodeId,
+            conversationId: target.conversationId
+          });
+          return conversationConnection.connections.openStream(nodeId, request, signal);
+        },
         activeWorker: pwaApplication.activeWorker
       });
 const error = computed(() => (errorKey.value === '' ? '' : translate(errorKey.value)));
@@ -340,8 +346,6 @@ restoreStandaloneTabs();
 onMounted(async () => {
   if (renderedPreviewMode) windowInteraction.mount();
   else window.addEventListener('mar-before-standalone-navigation', captureDirtyDrafts);
-  window.addEventListener('online', handleNetworkChange);
-  window.addEventListener('offline', handleNetworkChange);
   const nodeId = query.get('nodeId');
   const workspaceId = query.get('workspaceId');
   const path = query.get('path');
@@ -555,12 +559,10 @@ async function saveFile(content: string, expectedRevision: string): Promise<stri
 
 onBeforeUnmount(() => {
   conversationLifetime.abort();
-  conversationConnections?.reset();
+  conversationConnection?.close();
 
   if (renderedPreviewMode) windowInteraction.dispose();
   else window.removeEventListener('mar-before-standalone-navigation', captureDirtyDrafts);
-  window.removeEventListener('online', handleNetworkChange);
-  window.removeEventListener('offline', handleNetworkChange);
   directTransfer?.close();
   if (objectUrl.value !== undefined) revokeWorkspaceDirectObjectUrl(objectUrl.value);
 });
@@ -588,10 +590,6 @@ async function download(): Promise<void> {
   } finally {
     downloading.value = false;
   }
-}
-
-function handleNetworkChange(): void {
-  directTransfer?.networkChanged();
 }
 
 async function readRange(path: string, limit: number): Promise<FileRead> {

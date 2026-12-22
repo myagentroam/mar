@@ -36,7 +36,6 @@ function open(url: string) {
     :connected="connected"
     :capability="{
       ...capability,
-      ice: false,
       vnc: true,
       resizeViewport: true,
       tabIcons: true,

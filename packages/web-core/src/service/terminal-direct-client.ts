@@ -140,7 +140,7 @@ export function createTerminalDirectClient(options: TerminalDirectClientOptions)
     const opening = AbortSignal.any([signal, session.scope.signal]);
     try {
       opening.throwIfAborted();
-      // Beyond this boundary an uncertain OPEN must never fall back to Relay.
+      // The path distinguishes an OPEN timeout from a final rejection.
       const stream = await path.openStream({ kind: 'terminal', grant: prepared.grant }, opening);
       if (opening.aborted) {
         stream?.close();

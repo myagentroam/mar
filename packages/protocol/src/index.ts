@@ -485,6 +485,10 @@ export const nodeCapabilitiesSchema = z
     connectors: connectorCapabilitySchema.optional(),
     promptCompletion: promptCompletionCapabilitySchema.optional(),
     chatgptLogin: chatgptLoginCapabilitySchema.optional(),
+    conversationDirectGeneration: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{8,128}$/)
+      .optional(),
     workspaceDirectTransfer: workspaceDirectTransferCapabilitySchema.optional(),
     terminalDirect: terminalDirectCapabilitySchema.optional(),
     browser: browserCapabilitySchema.optional(),
@@ -4963,6 +4967,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'conversation.runtime.html.preview',
   'conversation.runtime.html.read',
   'conversation.runtime.file.stream.prepare',
+  'conversation.runtime.file.stream.revoke',
   'conversation.runtime.file.delete',
   'conversation.runtime.directory.delete',
   'conversation.runtime.files.upload.preflight',

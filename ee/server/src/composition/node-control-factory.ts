@@ -27,6 +27,11 @@ export function createNodeControl(
     readonly usageGrants: Pick<ModelUsageGrants, 'issue'>;
     readonly gitForwarding: Pick<GitExecutionForwarding, 'prepare'>;
     readonly browserUseEnabled: (userId: number) => Promise<boolean>;
+    readonly authorizeConversationTransport: (
+      actor: { userId: number; sessionHash: string },
+      nodeId: string,
+      conversationId: string
+    ) => Promise<boolean>;
     readonly authorizeConversationBrowser: NonNullable<
       ConstructorParameters<typeof BrowserWorkbenchService>[0]['authorizeConversationBrowser']
     >;
@@ -76,6 +81,9 @@ export function createNodeControl(
               workspaceId
             );
           },
+          authorizeConversationTransport: async (actor, nodeId, conversationId, generation) =>
+            transport.capabilities(nodeId)?.conversationDirectGeneration === generation &&
+            brokerServices.authorizeConversationTransport(actor, nodeId, conversationId),
           authorizeTransport: async (userId, nodeId) => {
             const capabilities = transport.capabilities(nodeId);
             if (

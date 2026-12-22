@@ -1,3 +1,4 @@
+import { build } from 'esbuild';
 import { speechFixture } from './support/speech-connector.js';
 import { createHmac, randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -458,6 +459,30 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       memberConversation.id,
       adminConversation.id
     );
+    const peerClient = await openWorkbenchWatch(browser, webUrl, member.cookie);
+    try {
+      const bundle = await build({
+        entryPoints: ['test/e2e/support/conversation-peer.ts'],
+        bundle: true,
+        write: false,
+        format: 'iife',
+        globalName: 'chatPeer',
+        platform: 'browser'
+      });
+      await peerClient.page.addScriptTag({ content: bundle.outputFiles[0]!.text });
+      const paths = await peerClient.page.evaluate(
+        ([node, chat, connection, csrf]) =>
+          (
+            globalThis as typeof globalThis & {
+              chatPeer: typeof import('./support/conversation-peer.js');
+            }
+          ).chatPeer.exercise(node, chat, connection, csrf),
+        [nodeId, memberConversation.id, peerClient.connectionId, member.csrfToken] as const
+      );
+      expect(paths).toEqual(['ice', 'ice', 'ice']);
+    } finally {
+      await closeWorkbenchWatch(peerClient);
+    }
     await expectTemplateMemberUploads(
       webUrl,
       member,

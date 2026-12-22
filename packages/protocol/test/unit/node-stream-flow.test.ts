@@ -305,6 +305,89 @@ describe('RTC send pressure', () => {
     return { path, channel, frames, attach };
   }
 
+  it('disconnects the Direct carrier only after a submitted OPEN goes unanswered', async () => {
+    vi.useFakeTimers();
+    const { path, channel, frames, attach } = connection();
+    try {
+      const active = await attach(1);
+      channel.bufferedAmount = 1024 * 1024;
+      const pending = path.openStream(
+        { kind: 'file', grant: 'ticket' },
+        new AbortController().signal
+      );
+      const declined = expect(pending).resolves.toBeUndefined();
+      const reading = expect(active[Symbol.asyncIterator]().next()).rejects.toThrow(
+        'NODE_STREAM_DISCONNECTED'
+      );
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(path.closed).toBe(false);
+      channel.bufferedAmount = 0;
+      channel.dispatchEvent(new Event('bufferedamountlow'));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(path.closed).toBe(true);
+      await Promise.all([declined, reading]);
+      expect(channel.close).toHaveBeenCalledOnce();
+      expect(frames.map((f) => f.type)).toEqual(['OPEN', 'OPEN']);
+    } finally {
+      path.close();
+      vi.useRealTimers();
+    }
+  });
+  it('declines only the timed-out OPEN and ignores late replies after carrier loss', async () => {
+    vi.useFakeTimers();
+    const { path, channel, frames } = connection();
+    try {
+      const signal = new AbortController().signal;
+      const first = path.openStream({ kind: 'conversation-file-upload', grant: 'one' }, signal);
+      const declined = expect(first).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(100);
+      const second = path.openStream({ kind: 'file-download', grant: 'two' }, signal);
+      const disconnected = expect(second).rejects.toThrow('NODE_STREAM_DISCONNECTED');
+      await vi.advanceTimersByTimeAsync(2899);
+      expect(path.closed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await Promise.all([declined, disconnected]);
+      for (const streamId of [1, 2]) {
+        channel.dispatchEvent(
+          new MessageEvent('message', {
+            data: encodeNodeStreamFrame({ type: 'OPENED', streamId })
+          })
+        );
+      }
+      await vi.advanceTimersByTimeAsync(100);
+      expect(path.closed).toBe(true);
+      expect(channel.close).toHaveBeenCalledOnce();
+      expect(frames.map(({ type }) => type)).toEqual(['OPEN', 'OPEN']);
+    } finally {
+      path.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the peer after a rejected or cancelled OPEN', async () => {
+    vi.useFakeTimers();
+    const { path, channel, attach } = connection();
+    try {
+      const request = { kind: 'file', grant: 'ticket' };
+      const controller = new AbortController();
+      const denied = path.openStream(request, controller.signal);
+      channel.dispatchEvent(
+        new MessageEvent('message', {
+          data: encodeNodeStreamFrame({ type: 'RESET', streamId: 1, code: 'RESOURCE_DENIED' })
+        })
+      );
+      await expect(denied).rejects.toThrow('RESOURCE_DENIED');
+      const cancelled = path.openStream(request, controller.signal);
+      controller.abort();
+      await expect(cancelled).rejects.toThrow();
+      await attach(3);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(path.closed).toBe(false);
+    } finally {
+      path.close();
+      vi.useRealTimers();
+    }
+  });
   it('keeps OPEN IDs increasing when a new writer arrives on the low-water event', async () => {
     const { path, channel, frames } = connection();
     channel.bufferedAmount = 1024 * 1024;

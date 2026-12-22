@@ -173,7 +173,12 @@ const directPrepareBaseSchema = z
   })
   .strict();
 export const directPrepareRequestSchema = z.discriminatedUnion('purpose', [
-  directPrepareBaseSchema.extend({ purpose: z.literal('TRANSPORT') }).strict(),
+  directPrepareBaseSchema
+    .extend({
+      purpose: z.literal('TRANSPORT'),
+      conversationId: resourceIdentifierSchema.optional()
+    })
+    .strict(),
   directPrepareBaseSchema
     .extend({
       purpose: z.literal('TRANSFER'),

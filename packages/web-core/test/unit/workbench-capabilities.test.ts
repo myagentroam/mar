@@ -272,6 +272,18 @@ describe('Public workbench capabilities', () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it('bypasses the cached generation for a disconnected peer without changing Workspace state', async () => {
+    const first = { manifestVersion: 1, nodeGeneration: 'first' };
+    const current = { manifestVersion: 1, nodeGeneration: 'new' };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ manifest: first })
+      .mockResolvedValueOnce({ manifest: current });
+    const { service } = state(request);
+    await service.refreshNodeManifest('node');
+    expect(await service.discoverNodeManifest('node', true)).toEqual(current);
+    expect(service.restoreNodeManifest('node')).toEqual(first);
+  });
   it('does not restore a manifest from a request invalidated by Node disconnection', async () => {
     let resolveRequest!: (value: unknown) => void;
     const current = state(

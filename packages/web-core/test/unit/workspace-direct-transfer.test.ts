@@ -1,3 +1,4 @@
+import { createMaintainedDirectTransport } from '../../src/service/direct-transport-recovery.js';
 import { createHash } from 'node:crypto';
 import { encodeUploadOffset } from '@myagentroam/protocol/file-upload-stream';
 import {
@@ -141,7 +142,10 @@ class FakePeerConnection extends EventTarget {
     this.connectionState = 'closed';
   }
   connected(): void {
-    this.connectionState = 'connected';
+    this.changeState('connected');
+  }
+  changeState(state: RTCPeerConnectionState): void {
+    this.connectionState = state;
     this.onconnectionstatechange?.call(
       this as unknown as RTCPeerConnection,
       new Event('connectionstatechange')
@@ -158,7 +162,7 @@ class FakePeerConnection extends EventTarget {
 function fixture(ids: string[], overrides: Record<string, unknown> = {}) {
   const sent: unknown[] = [];
   const peers: FakePeerConnection[] = [];
-  const service = createWorkspaceDirectTransferService({
+  const options: Parameters<typeof createWorkspaceDirectTransferService>[0] = {
     send: (message) => {
       sent.push(message);
       return true;
@@ -170,7 +174,18 @@ function fixture(ids: string[], overrides: Record<string, unknown> = {}) {
       return peer as unknown as RTCPeerConnection;
     },
     ...overrides
-  });
+  };
+  const service: ReturnType<typeof createWorkspaceDirectTransferService> =
+    overrides.shouldRetryProbe
+      ? createMaintainedDirectTransport({
+          ...options,
+          shouldRetryProbe: () => true,
+          rediscover: async (nodeId) => {
+            void service.ensureTransport(nodeId, 'generation-1');
+          },
+          ...overrides
+        })
+      : createWorkspaceDirectTransferService(options);
   return { service, sent, peers };
 }
 
@@ -231,12 +246,24 @@ describe('Workspace direct transfer browser service', () => {
     }
   });
 
-  it('expires both bounded attempts when signaling succeeds but the DataChannel never opens', async () => {
+  it('makes only one prepare attempt without an owner requesting reconnection', async () => {
+    vi.useFakeTimers();
+    const f = fixture(['only', 'unexpected'], { probeTimeoutMs: 10 });
+    try {
+      const pending = f.service.ensureTransport('node-1', 'generation-1');
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(f.sent).toHaveLength(1);
+      await expect(pending).resolves.toBe('RELAY_ONLY');
+    } finally {
+      f.service.close();
+    }
+  });
+  it('expires each owner-requested attempt when signaling succeeds but the DataChannel never opens', async () => {
     vi.useFakeTimers();
     const f = fixture(['transport-request-1', 'transport-request-2'], { probeTimeoutMs: 100 });
     try {
-      const pending = f.service.ensureTransport('node-1', 'generation-1');
       for (const attempt of [1, 2]) {
+        const pending = f.service.ensureTransport('node-1', 'generation-1');
         const session = `transport-session-${attempt}`;
         prepareTransport(f, `transport-request-${attempt}`, session);
         const peer = f.peers[attempt - 1]!;
@@ -248,8 +275,8 @@ describe('Workspace direct transfer browser service', () => {
         expect(channel.readyState).toBe('connecting');
         await vi.advanceTimersByTimeAsync(1);
         expect(channel.readyState).toBe('closed');
+        await expect(pending).resolves.toBe('RELAY_ONLY');
       }
-      await expect(pending).resolves.toBe('RELAY_ONLY');
       expect(f.service.acquireTerminalTransport('node-1', 'generation-1')).toBeUndefined();
     } finally {
       f.service.releaseTransport('node-1');
@@ -257,6 +284,49 @@ describe('Workspace direct transfer browser service', () => {
     }
   });
 
+  it.each(['peer', 'channel'])('releases a prepared lease if %s creation fails', async (stage) => {
+    const peer = new FakePeerConnection();
+    const lost = vi.fn();
+    const fail = () => {
+      throw new Error('DIRECT_CONNECTION_FAILED');
+    };
+    vi.spyOn(peer, 'createDataChannel').mockImplementation(fail);
+    const f = fixture(['transport-request'], {
+      createPeerConnection: stage === 'peer' ? fail : () => peer,
+      onTransportLost: lost
+    });
+    try {
+      const pending = f.service.ensureTransport('node-1', 'generation-1');
+      prepareTransport(f);
+      await expect(pending).resolves.toBe('RELAY_ONLY');
+      expect(f.sent).toContainEqual({
+        type: 'direct.cancel',
+        directSessionId: 'transport-session'
+      });
+      if (stage === 'channel') expect(peer.connectionState).toBe('closed');
+      expect(lost).toHaveBeenCalledExactlyOnceWith('node-1', 'generation-1');
+    } finally {
+      f.service.close();
+    }
+  });
+  it('does not signal a retired peer when local description completes late', async () => {
+    const f = fixture(['transport-request']);
+    try {
+      const pending = f.service.ensureTransport('node-1', 'generation-1');
+      prepareTransport(f);
+      const peer = f.peers[0]!;
+      f.service.releaseTransport('node-1');
+      await expect(pending).resolves.toBe('RELAY_ONLY');
+      peer.connected();
+      await Promise.resolve();
+      expect(f.sent.map((message) => (message as { type: string }).type)).toEqual([
+        'direct.prepare',
+        'direct.cancel'
+      ]);
+    } finally {
+      f.service.close();
+    }
+  });
   it('does not let a late prepare from the old Node generation replace the new carrier', async () => {
     vi.useFakeTimers();
     const f = fixture(['old-request', 'new-request'], { probeTimeoutMs: 20 });
@@ -271,6 +341,7 @@ describe('Workspace direct transfer browser service', () => {
       f.service.handle({ type: 'direct.opened', directSessionId: 'new-session', offset: 0 });
 
       prepareTransport(f, 'old-request', 'old-session');
+      expect(f.sent).toContainEqual({ type: 'direct.cancel', directSessionId: 'old-session' });
       expect(f.peers).toHaveLength(1);
       await expect(old).resolves.toBe('RELAY_ONLY');
 
@@ -353,6 +424,77 @@ describe('Workspace direct transfer browser service', () => {
     expect(f.peers[0]!.channels[0]?.readyState).toBe('closed');
   });
 
+  it('fails active reads and starts one recovery on peer loss without a Server broadcast', async () => {
+    vi.useFakeTimers();
+    const rediscover = vi.fn(async () => {});
+    const f = fixture(['transport-request'], {
+      rediscover,
+      shouldRetryProbe: () => true,
+      probeRetryDelaysMs: [10]
+    });
+    await connect(f);
+    const binding = f.service.acquireTerminalTransport('node-1', 'generation-1')!;
+    try {
+      const peer = f.peers[0]!;
+      const path = binding.streamPath!;
+      const opening = path.openStream(
+        { kind: 'conversation-file-download', grant: 'grant' },
+        new AbortController().signal
+      );
+      peer.channels[0]!.receive(encodeNodeStreamFrame({ type: 'OPENED', streamId: 1 }).buffer);
+      const stream = (await opening)!;
+      const read = expect(stream[Symbol.asyncIterator]().next()).rejects.toThrow(
+        'NODE_STREAM_DISCONNECTED'
+      );
+      peer.changeState('disconnected');
+      expect(path.closed).toBe(true);
+      await read;
+      expect(f.service.result('node-1', 'generation-1')).toBe('STALE');
+      await vi.advanceTimersByTimeAsync(10);
+      expect(rediscover).toHaveBeenCalledExactlyOnceWith('node-1');
+      expect(peer.channels[0]!.sent.map(decodeNodeStreamFrame)).toHaveLength(1);
+    } finally {
+      binding.release();
+      f.service.close();
+    }
+  });
+  it.each(['sync', 'delayed'])(
+    'reports a silent OPEN timeout once with %s channel close and does not replay it after release',
+    async (delivery) => {
+      vi.useFakeTimers();
+      const rediscover = vi.fn(async () => {});
+      const f = fixture(['transport-request'], {
+        shouldRetryProbe: () => true,
+        rediscover,
+        probeRetryDelaysMs: [10]
+      });
+      await connect(f);
+      const channel = f.peers[0]!.channels[0]!;
+      if (delivery === 'delayed')
+        vi.spyOn(channel, 'close').mockImplementation(() => {
+          channel.readyState = 'closing';
+        });
+      const binding = f.service.acquireTerminalTransport('node-1', 'generation-1')!;
+      try {
+        const pending = binding.streamPath!.openStream(
+          { kind: 'conversation-file-download', grant: 'grant' },
+          new AbortController().signal
+        );
+        const declined = expect(pending).resolves.toBeUndefined();
+        await vi.advanceTimersByTimeAsync(3000);
+        await declined;
+        expect(f.service.isConnected('node-1', 'generation-1')).toBe(false);
+        expect(f.peers[0]!.connectionState).toBe('closed');
+        expect(f.peers[0]!.channels[0]!.sent).toHaveLength(1);
+        f.service.releaseTransport('node-1');
+        await vi.advanceTimersByTimeAsync(11);
+        expect(rediscover).not.toHaveBeenCalled();
+      } finally {
+        binding.release();
+        f.service.close();
+      }
+    }
+  );
   it('opens separate byte streams on the channel that established ICE', async () => {
     const f = fixture(['transport-request']);
     await connect(f);
@@ -445,6 +587,39 @@ describe('Workspace direct transfer browser service', () => {
     f.service.close();
   });
 
+  it('retires a pending probe without preparing the invalidated generation again', async () => {
+    const f = fixture(['first', 'second']);
+    const pending = f.service.ensureTransport('node-1', 'generation-1');
+    f.service.invalidateNode('node-1');
+    try {
+      expect(f.sent).toHaveLength(1);
+      await expect(pending).resolves.toBe('RELAY_ONLY');
+    } finally {
+      f.service.close();
+    }
+  });
+
+  it.each(['invalidateNode', 'invalidateNetwork', 'close'] as const)(
+    'does not restart a retired peer after %s',
+    async (action) => {
+      vi.useFakeTimers();
+      const rediscover = vi.fn(async () => {});
+      const f = fixture(['transport-request'], {
+        shouldRetryProbe: () => true,
+        probeRetryDelaysMs: [10],
+        rediscover
+      });
+      try {
+        await connect(f);
+        f.service[action]('node-1');
+        await vi.advanceTimersByTimeAsync(11);
+        expect(rediscover).not.toHaveBeenCalled();
+      } finally {
+        f.service.close();
+      }
+    }
+  );
+
   it('releases an idle transport without scheduling a retry', async () => {
     vi.useFakeTimers();
     const f = fixture(['transport-request'], {
@@ -466,7 +641,7 @@ describe('Workspace direct transfer browser service', () => {
   it('notifies the connection owner once when a failed probe later recovers', async () => {
     vi.useFakeTimers();
     const onTransportReady = vi.fn();
-    const f = fixture(['failed-one', 'failed-two', 'transport-request'], {
+    const f = fixture(['failed-one', 'transport-request'], {
       onTransportReady,
       probeTimeoutMs: 100,
       probeRetryDelaysMs: [10],
@@ -474,7 +649,7 @@ describe('Workspace direct transfer browser service', () => {
     });
     try {
       const failed = f.service.ensureTransport('node-1', 'generation-1');
-      await vi.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(100);
       await expect(failed).resolves.toBe('RELAY_ONLY');
       expect(onTransportReady).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(10);
@@ -486,6 +661,34 @@ describe('Workspace direct transfer browser service', () => {
     }
   });
 
+  it('rediscovers after a missed Node event without retrying the retired generation', async () => {
+    vi.useFakeTimers();
+    const rediscover = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async () => {
+        void f.service.ensureTransport('node-1', 'generation-2');
+      });
+    const f = fixture(['first', 'replacement'], {
+      probeTimeoutMs: 10,
+      probeRetryDelaysMs: [25, 100],
+      shouldRetryProbe: () => true,
+      rediscover
+    });
+    try {
+      const first = f.service.ensureTransport('node-1', 'generation-1');
+      await vi.advanceTimersByTimeAsync(35);
+      await expect(first).resolves.toBe('RELAY_ONLY');
+      expect(rediscover).toHaveBeenCalledExactlyOnceWith('node-1');
+      await vi.advanceTimersByTimeAsync(99);
+      expect(f.sent).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.sent.at(-1)).toMatchObject({ nodeGeneration: 'generation-2' });
+      expect(rediscover).toHaveBeenCalledTimes(2);
+    } finally {
+      f.service.close();
+    }
+  });
   it('increases the background retry delay and resets it after the probe succeeds', async () => {
     vi.useFakeTimers();
     const f = fixture([], {
@@ -501,28 +704,28 @@ describe('Workspace direct transfer browser service', () => {
       f.sent.filter((value) => (value as { type?: string }).type === 'direct.prepare');
     try {
       const pending = f.service.ensureTransport('node-1', 'generation-1');
-      await vi.advanceTimersByTimeAsync(20);
+      await vi.advanceTimersByTimeAsync(10);
       await expect(pending).resolves.toBe('RELAY_ONLY');
       await vi.advanceTimersByTimeAsync(25);
+      expect(prepares()).toHaveLength(2);
+
+      await vi.advanceTimersByTimeAsync(10);
+      expect(prepares()).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(99);
+      expect(prepares()).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
       expect(prepares()).toHaveLength(3);
 
-      await vi.advanceTimersByTimeAsync(20);
-      expect(prepares()).toHaveLength(4);
-      await vi.advanceTimersByTimeAsync(99);
-      expect(prepares()).toHaveLength(4);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(prepares()).toHaveLength(5);
-
-      prepareTransport(f, 'request-5');
+      prepareTransport(f, 'request-3');
       const peer = f.peers[0]!;
       peer.connected();
       f.service.handle({ type: 'direct.opened', directSessionId: 'transport-session', offset: 0 });
       expect(f.service.result('node-1', 'generation-1')).toBe('DIRECT_AVAILABLE');
       peer.channels[0]!.close();
       await vi.advanceTimersByTimeAsync(24);
-      expect(prepares()).toHaveLength(5);
+      expect(prepares()).toHaveLength(3);
       await vi.advanceTimersByTimeAsync(1);
-      expect(prepares()).toHaveLength(6);
+      expect(prepares()).toHaveLength(4);
     } finally {
       f.service.releaseTransport('node-1');
       f.service.close();
@@ -695,11 +898,10 @@ describe('Workspace direct transfer browser service', () => {
     f.service.close();
   });
 
-  it('retries one failed transport immediately before falling back to the Server path', async () => {
+  it('closes a failed handshake and waits for the owner to request another', async () => {
     vi.useFakeTimers();
     const f = fixture(['transport-request-1', 'transport-request-2'], {
-      probeTimeoutMs: 100,
-      probeRetryDelaysMs: []
+      probeTimeoutMs: 100
     });
     const pending = f.service.ensureTransport('node-1', 'generation-1');
     f.service.handle({
@@ -713,7 +915,9 @@ describe('Workspace direct transfer browser service', () => {
     });
 
     await vi.advanceTimersByTimeAsync(100);
-
+    await expect(pending).resolves.toBe('RELAY_ONLY');
+    expect(f.sent.filter((m) => (m as { type: string }).type === 'direct.prepare')).toHaveLength(1);
+    const next = f.service.ensureTransport('node-1', 'generation-1');
     expect(
       f.sent.filter((value) => (value as { type?: string }).type === 'direct.prepare')
     ).toEqual([
@@ -723,10 +927,49 @@ describe('Workspace direct transfer browser service', () => {
     expect(f.peers[0]?.connectionState).toBe('closed');
 
     await vi.advanceTimersByTimeAsync(100);
-    await expect(pending).resolves.toBe('RELAY_ONLY');
+    await expect(next).resolves.toBe('RELAY_ONLY');
     f.service.close();
   });
 
+  it('lets the logical connection select Relay on Workspace OPEN timeout only', async () => {
+    vi.useFakeTimers();
+    const f = fixture(['transport-request', 'download']);
+    try {
+      await connect(f);
+      const pending = f.service.openFileStream(
+        'node-1',
+        'generation-1',
+        {
+          direction: 'DOWNLOAD',
+          resource: { kind: 'WORKSPACE_FILE', workspaceId: 'workspace', path: 'file' },
+          fileName: 'file',
+          size: 1,
+          revision: 'revision'
+        },
+        new AbortController().signal
+      );
+      const declined = expect(pending).resolves.toBeUndefined();
+      f.service.handle({
+        type: 'direct.prepared',
+        requestId: 'download',
+        directSessionId: 'download-session',
+        transportSessionId: 'transport-session',
+        nodeId: 'node-1',
+        nodeGeneration: 'generation-1',
+        purpose: 'TRANSFER',
+        grant: 'g'.repeat(32),
+        expiresAt: Date.now() + 60000
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+      await declined;
+      expect(
+        f.peers[0]!.channels[0]!.sent.map(decodeNodeStreamFrame).map((frame) => frame.type)
+      ).toEqual(['OPEN']);
+      expect(f.service.isConnected('node-1', 'generation-1')).toBe(false);
+    } finally {
+      f.service.close();
+    }
+  });
   it('opens independent upload streams over one carrier', async () => {
     const f = fixture(['transport-request', 'upload-request-1', 'upload-request-2']);
     await connect(f);

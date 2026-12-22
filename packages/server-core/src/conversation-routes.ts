@@ -145,6 +145,13 @@ export type ConversationFileStreamTicket = {
       readonly descriptor: ConversationFileStreamInput;
     }
 );
+const directFileSchema = z.strictObject({
+  ticket: z.string().uuid(),
+  nodeId: z.string().min(1).max(512),
+  connectionId: z.string().min(1).max(512),
+  transportId: z.string().min(1).max(128),
+  kind: z.enum(['conversation-file-upload', 'conversation-file-download'])
+});
 interface ConversationRouteDependencies extends ConversationProcessResources {
   readonly htmlPreviewOrigin?: { read(): Promise<string> };
   readonly directory: ConversationDirectory;
@@ -158,6 +165,18 @@ interface ConversationRouteDependencies extends ConversationProcessResources {
   readonly models: MarAgentModelService;
   readonly marAgentRuntimeModels?: MarAgentRuntimeModelService;
   readonly nodeControl: ConversationNodeControl;
+  readonly directFiles?: {
+    generation(
+      user: UserNodeAuthorization,
+      nodeId: string,
+      conversationId: string
+    ): Promise<string | undefined>;
+    open(
+      target: z.infer<typeof directFileSchema>,
+      user: UserNodeAuthorization
+    ): Promise<{ grant: string } | { available: false }> | { available: false };
+    close(ticket: string, user: UserNodeAuthorization): void;
+  };
   readonly issueFileStreamTicket?: (input: ConversationFileStreamTicket) => Promise<string>;
   readonly publicOrigin: string | undefined;
 }
@@ -1040,6 +1059,48 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
     }
   });
 
+  const direct = input.directFiles;
+  if (direct) {
+    app.get<{ Params: { nodeId: string; conversationId: string } }>(
+      '/api/nodes/:nodeId/conversations/:conversationId/direct-transport',
+      async (request, reply) => {
+        const actor = protectedAdmin(database, request, reply);
+        if (!actor) return;
+        try {
+          const { nodeId, conversationId } = request.params;
+          const nodeGeneration = await direct.generation(actor, nodeId, conversationId);
+          return reply.header('Cache-Control', 'private, no-store').send({ nodeGeneration });
+        } catch (error) {
+          return databaseError(reply, error);
+        }
+      }
+    );
+    app.post('/api/conversations/direct-file-streams', async (request, reply) => {
+      const actor = writableActor(database, request, reply, publicOrigin);
+      if (!actor) return;
+      try {
+        const target = parsePublic(directFileSchema, request.body);
+        return reply
+          .header('Cache-Control', 'private, no-store')
+          .send(
+            await direct.open(target, { userId: actor.userId, sessionHash: actor.sessionHash })
+          );
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    });
+    app.delete('/api/conversations/direct-file-streams', async (request, reply) => {
+      const actor = writableActor(database, request, reply, publicOrigin);
+      if (!actor) return;
+      try {
+        const { ticket } = parsePublic(directFileSchema.pick({ ticket: true }), request.body);
+        direct.close(ticket, actor);
+        return reply.code(204).send();
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    });
+  }
   const issueFileStreamTicket = input.issueFileStreamTicket;
   if (issueFileStreamTicket !== undefined) {
     app.post<{

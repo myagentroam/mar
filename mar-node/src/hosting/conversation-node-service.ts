@@ -308,6 +308,13 @@ export class ConversationNodeService {
       'conversation.runtime.html.read': (raw) => this.readHtmlPreview(raw),
       'conversation.runtime.file.read': (raw) => this.readFile(raw),
       'conversation.runtime.file.describe': (raw) => this.describeFile(raw),
+      'conversation.runtime.file.stream.revoke': async (raw) => {
+        const { data } = conversationRequest(raw);
+        if (!record(data) || typeof data.grant !== 'string')
+          throw new Error('CONVERSATION_INPUT_INVALID');
+        this.fileStreamGrants.revoke(data.grant);
+        return { accepted: true };
+      },
       'conversation.runtime.file.stream.prepare': (raw) => this.prepareFileDownload(raw),
       'conversation.runtime.directory.delete': (raw) =>
         this.fileWrite(
@@ -862,8 +869,12 @@ export class ConversationNodeService {
     );
   }
 
-  consumeFileStream(kind: string, grant: string): NodeStreamHandler | undefined {
-    return this.fileStreamGrants.consume(kind, grant);
+  consumeFileStream(
+    kind: string,
+    grant: string,
+    direct?: { binding: string; signal: AbortSignal }
+  ): NodeStreamHandler | undefined {
+    return this.fileStreamGrants.consume(kind, grant, direct);
   }
 
   clearFileStreamGrants(): void {
@@ -876,17 +887,21 @@ export class ConversationNodeService {
     this.assertUploadStreamContext(payload, conversationId, uploadId);
     // Preparing a grant does not acquire the writer or open the temporary file.
     return {
-      grant: this.fileStreamGrants.issue('conversation-file-upload', async (stream, signal) => {
-        try {
-          this.assertUploadStreamContext(payload, conversationId, uploadId);
-          await this.receiveUploadStream(raw, stream, signal);
-        } catch (error) {
-          if (!signal.aborted) {
-            const code = safeErrorCode(error, 'FILE_STREAM_FAILED');
-            stream.reset(code.length <= 96 ? code : 'FILE_STREAM_FAILED');
+      grant: this.fileStreamGrants.issue(
+        'conversation-file-upload',
+        async (stream, signal) => {
+          try {
+            this.assertUploadStreamContext(payload, conversationId, uploadId);
+            await this.receiveUploadStream(raw, stream, signal);
+          } catch (error) {
+            if (!signal.aborted) {
+              const code = safeErrorCode(error, 'FILE_STREAM_FAILED');
+              stream.reset(code.length <= 96 ? code : 'FILE_STREAM_FAILED');
+            }
           }
-        }
-      })
+        },
+        payload.transportId
+      )
     };
   }
 
@@ -1447,25 +1462,29 @@ export class ConversationNodeService {
       this.options.store.requireConversation(payload.userId, target.conversationId)
     );
     return {
-      grant: this.fileStreamGrants.issue('conversation-file-download', async (stream, signal) => {
-        const lifetime = this.fileStreamLifetime.signal;
-        const close = () => stream.reset('CONVERSATION_HOSTING_UNAVAILABLE');
-        lifetime.addEventListener('abort', close, { once: true });
-        try {
-          if (this.disablePrepared) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
-          const { path } = await this.fileLocation(payload, target);
-          await withConversationFileRange(path, target.range, async (chunks, length) => {
-            await sendFileDownload(stream, chunks, length, signal);
-          });
-        } catch (error) {
-          if (!signal.aborted) {
-            const code = safeErrorCode(error, 'FILE_STREAM_FAILED');
-            stream.reset(code.length <= 96 ? code : 'FILE_STREAM_FAILED');
+      grant: this.fileStreamGrants.issue(
+        'conversation-file-download',
+        async (stream, signal) => {
+          const lifetime = this.fileStreamLifetime.signal;
+          const close = () => stream.reset('CONVERSATION_HOSTING_UNAVAILABLE');
+          lifetime.addEventListener('abort', close, { once: true });
+          try {
+            if (this.disablePrepared) throw new Error('CONVERSATION_HOSTING_UNAVAILABLE');
+            const { path } = await this.fileLocation(payload, target);
+            await withConversationFileRange(path, target.range, async (chunks, length) => {
+              await sendFileDownload(stream, chunks, length, signal);
+            });
+          } catch (error) {
+            if (!signal.aborted) {
+              const code = safeErrorCode(error, 'FILE_STREAM_FAILED');
+              stream.reset(code.length <= 96 ? code : 'FILE_STREAM_FAILED');
+            }
+          } finally {
+            lifetime.removeEventListener('abort', close);
           }
-        } finally {
-          lifetime.removeEventListener('abort', close);
-        }
-      })
+        },
+        payload.transportId
+      )
     };
   }
 
@@ -1586,6 +1605,7 @@ export class ConversationNodeService {
 interface SnapshotContext {
   readonly ownerProbe?: boolean;
   readonly templateDeleted?: boolean;
+  readonly transportId?: string;
   readonly sourceTemplateId?: string;
 }
 
@@ -1646,6 +1666,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __conversationDirectoryBaseline,
     __conversationOwnerProbe,
     __templateDeleted,
+    __transportId,
     __sourceTemplateId,
     ...data
   } = raw;
@@ -1704,6 +1725,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     ...(__searchBackendAvailable === undefined
       ? {}
       : { searchBackendAvailable: __searchBackendAvailable }),
+    ...(typeof __transportId === 'string' ? { transportId: __transportId } : {}),
     ...(__sourceTemplateId === undefined ? {} : { sourceTemplateId: __sourceTemplateId }),
     ...(__usageGrant === undefined
       ? {}

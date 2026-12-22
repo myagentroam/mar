@@ -714,7 +714,9 @@ describe('Workbench controller composition behavior', () => {
   it('clears conversation activity when the same Node reconnects without an offline frame', () => {
     const { page } = controller(undefined, 'conversations');
     const clear = vi.spyOn(page.conversation.conversationWorkspace, 'clearActivity');
-    captured.live!.onNodeReplaced(node.id);
+    captured.live!.onNodeConnection(node.id, false);
+    captured.live!.onNodeConnection(node.id, true);
+    captured.live!.onNodeReplaced?.(node.id);
     expect(clear).toHaveBeenCalledExactlyOnceWith(node.id);
   });
 

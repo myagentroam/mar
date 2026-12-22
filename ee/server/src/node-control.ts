@@ -350,30 +350,7 @@ export class NodeControl extends NodeIdentityControl {
     this.conversationFileTickets = new FileStreamTickets({
       kind: (ticket) => ticket.kind,
       allowed: (ticket) => ticket.allowed(),
-      prepare: async (ticket, signal) => {
-        const { nodeId, user, templateId, allowed } = ticket;
-        if (!(await allowed().catch(() => false)))
-          throw new NodeRequestAdmissionError('RESOURCE_DENIED');
-        signal.throwIfAborted();
-        const [operation, data] =
-          ticket.kind === 'conversation-file-upload'
-            ? ([
-                'conversation.runtime.files.upload.stream.prepare',
-                { conversationId: ticket.conversationId, uploadId: ticket.uploadId }
-              ] as const)
-            : (['conversation.runtime.file.stream.prepare', ticket.descriptor] as const);
-        return this.requestBroker.requestConversation(
-          nodeId,
-          operation,
-          {
-            ...data,
-            __sourceTemplateId: templateId
-          },
-          user,
-          undefined,
-          signal
-        );
-      }
+      prepare: (ticket, signal) => this.prepareConversationStream(ticket, signal)
     });
     this.workbenchRelay = components.workbenchRelay;
     this.directTransfers = components.directTransfers;
@@ -737,6 +714,89 @@ export class NodeControl extends NodeIdentityControl {
     share: { sessionId: string; allowed: () => Promise<boolean> }
   ) {
     return this.fileStreamTickets.issue({ nodeId, user, descriptor, share });
+  }
+
+  private async prepareConversationStream(
+    ticket: ConversationFileStreamTicket,
+    signal: AbortSignal,
+    transportId?: string
+  ) {
+    const { nodeId, user, templateId, allowed } = ticket;
+    if (!(await allowed().catch(() => false)))
+      throw new NodeRequestAdmissionError('RESOURCE_DENIED');
+    signal.throwIfAborted();
+    const [operation, data] =
+      ticket.kind === 'conversation-file-upload'
+        ? ([
+            'conversation.runtime.files.upload.stream.prepare',
+            { conversationId: ticket.conversationId, uploadId: ticket.uploadId }
+          ] as const)
+        : (['conversation.runtime.file.stream.prepare', ticket.descriptor] as const);
+    const result = await this.requestBroker.requestConversation(
+      nodeId,
+      operation,
+      {
+        ...data,
+        ...(transportId && { __transportId: transportId }),
+        __sourceTemplateId: templateId
+      },
+      user,
+      undefined,
+      transportId ? undefined : signal
+    );
+    // A direct OPEN outlives HTTP. Even a late reply must be revoked on cancellation.
+    if (
+      transportId &&
+      result &&
+      typeof result === 'object' &&
+      'grant' in result &&
+      typeof result.grant === 'string'
+    ) {
+      const grant = result.grant;
+      const revoke = () => {
+        void this.requestBroker
+          .requestConversation(nodeId, 'conversation.runtime.file.stream.revoke', { grant }, user)
+          .catch(() => undefined);
+      };
+      if (signal.aborted) revoke();
+      else signal.addEventListener('abort', revoke, { once: true });
+    }
+    return result;
+  }
+
+  openConversationDirectFile(
+    input: {
+      nodeId: string;
+      connectionId: string;
+      ticket: string;
+      transportId: string;
+      kind: string;
+    },
+    user: UserNodeAuthorization
+  ) {
+    const { nodeId, connectionId, ticket, transportId, kind } = input;
+    const generation = this.nodeCapabilities(nodeId)?.conversationDirectGeneration;
+    const lifetime =
+      generation &&
+      this.directTransfers.transportLifetime(
+        { ...user, workbenchConnectionId: connectionId },
+        transportId,
+        nodeId,
+        generation
+      );
+    if (!lifetime) return { available: false as const };
+    return this.conversationFileTickets.openDirect(
+      kind,
+      ticket,
+      nodeId,
+      user,
+      (target, signal) => this.prepareConversationStream(target, signal, transportId),
+      { lifetime }
+    );
+  }
+
+  closeConversationDirectFile(ticket: string, user: UserNodeAuthorization) {
+    this.conversationFileTickets.closeDirect(ticket, user);
   }
 
   createConversationFileStreamTicket(ticket: ConversationFileStreamTicket): Promise<string> {

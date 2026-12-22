@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { NodeStreamHandler } from '@myagentroam/protocol/node-stream-mux';
 
-/** Holds short-lived, one-use Relay grants; callers supply the authorized business handler. */
+/** Holds short-lived, one-use Relay or transport-bound grants; callers supply the authorized business handler. */
 export class NodeStreamGrants {
   private readonly pending = new Map<
     string,

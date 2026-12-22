@@ -1,4 +1,4 @@
-import { conversationFileUrl } from '../util/conversation-file-reference.js';
+import { issueConversationFileTicket } from './conversation-file-transport.js';
 import { NodeConnection, type NodeConnectionPath } from '@myagentroam/protocol/node-connection';
 import { openNodeRelayPath } from '@myagentroam/protocol/node-relay-path';
 import type { NodeStream } from '@myagentroam/protocol/node-stream';
@@ -249,17 +249,9 @@ async function connectRelay(
         const { kind: _kind, terminalId, ...options } = request;
         url = `/api/terminals/${encodeURIComponent(terminalId)}/attach-ticket`;
         input = { nodeId, ...options };
-      } else if (kind === 'conversation-file-upload') {
-        const { conversationId, uploadId } = request;
-        url = `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/uploads/${encodeURIComponent(uploadId)}/stream-ticket`;
-        input = {};
-      } else if (kind === 'conversation-file-download') {
-        const descriptor = request.descriptor;
-        url = conversationFileUrl({ nodeId, ...descriptor }, 'stream-ticket');
-        input = {
-          range: descriptor.range,
-          ...('path' in descriptor ? { path: descriptor.path } : {})
-        };
+      } else if (kind === 'conversation-file-upload' || kind === 'conversation-file-download') {
+        const ticket = await issueConversationFileTicket(http.request, nodeId, request, signal);
+        return path.openStream({ kind, grant: ticket }, signal);
       } else {
         const { descriptor } = request;
         url = `/api/workspaces/${encodeURIComponent(descriptor.resource.workspaceId)}/file-stream-ticket`;
