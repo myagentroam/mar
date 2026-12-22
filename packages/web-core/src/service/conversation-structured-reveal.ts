@@ -1,5 +1,6 @@
 import {
   animateContent,
+  contentReveal,
   textReveal,
   revealBatchLimit,
   revealDelay,
@@ -12,7 +13,14 @@ import {
 const rangeBudget = textReveal.limit;
 // Retain logical positions, not DOM ranges: Markdown may rebuild the tree
 // and a syntax tokenizer can repartition an existing line on every patch.
-type Group = { animation: Animation; index: number; row?: number; tag: string; text: string };
+type Group = {
+  animation: Animation;
+  index: number;
+  row?: number;
+  item?: number;
+  tag: string;
+  text: string;
+};
 type Slice = {
   index: number;
   row?: number;
@@ -51,18 +59,22 @@ export function captureStructure(body: HTMLElement) {
   const blocks = structures(body);
   const last = blocks[blocks.length - 1];
   const header = trailingParagraph(body);
-  const children = body.querySelector('[data-reply]')?.childElementCount ?? 0;
+  const reply = body.querySelector('[data-reply]');
+  const children = reply?.childElementCount ?? 0;
+  const list = reply?.lastElementChild;
+  const items = list?.matches('ul,ol') ? list.childElementCount : undefined;
   if (last instanceof HTMLTableElement) {
     const row = last.rows[last.rows.length - 1];
     return {
       count: blocks.length,
       children,
+      items,
       header,
       rows: last.rows.length,
       cells: row ? Array.from(row.cells, (cell) => cell.textContent) : []
     };
   }
-  return { count: blocks.length, children, header, code: last?.textContent };
+  return { count: blocks.length, children, items, header, code: last?.textContent };
 }
 
 type Boundary = ReturnType<typeof captureStructure>;
@@ -116,27 +128,60 @@ function addedBlocks(body: HTMLElement, before: Boundary | undefined, tail: Text
   const added: HTMLElement[] = [];
   const start = before?.children ?? 0;
   if (!reply || reply.childElementCount - start > revealBatchLimit) return added;
-  for (let i = start; i < reply.childElementCount; i++) {
-    const child = reply.children[i]!;
+  // A list can grow in place. Fade only direct new items; the trailing prose
+  // already owns its text, and nested lists stay inside their parent item.
+  const first = before?.items === undefined ? start : start - 1;
+  function include(node: Element) {
     if (
-      child instanceof HTMLElement &&
-      child.matches('p,h1,h2,h3,h4,h5,h6,blockquote,ul,ol') &&
-      !(tail && child.contains(tail)) &&
-      !child.querySelector('pre,table,img,svg,button,input,[data-fence-key]')
+      node instanceof HTMLElement &&
+      !node.contains(tail ?? null) &&
+      !node.querySelector('pre,table,img,svg,button,input,[data-fence-key]')
     )
-      added.push(child);
+      added.push(node);
+  }
+  for (let i = first; i < reply.childElementCount; i++) {
+    const child = reply.children[i]!;
+    if (child.matches('ul,ol')) {
+      const from = i < start ? before!.items! : 0;
+      if (child.childElementCount - from + added.length > revealBatchLimit) continue;
+      for (let j = from; j < child.childElementCount; j++) include(child.children[j]!);
+    } else if (i >= start && child.matches('p,h1,h2,h3,h4,h5,h6,blockquote')) include(child);
+    if (added.length > revealBatchLimit) return [];
   }
   return added;
 }
 
+function proseGroup(el: HTMLElement, animation: Animation): Group {
+  const item = el instanceof HTMLLIElement;
+  const block = item ? el.parentElement! : el;
+  return {
+    animation,
+    index: Array.prototype.indexOf.call(block.parentElement!.children, block),
+    ...(item ? { item: Array.prototype.indexOf.call(block.children, el) } : {}),
+    tag: el.tagName,
+    text: el.textContent
+  };
+}
+
 // A complete live message has no delta. Only fade its prose, never the row or embeds.
 export function revealFinalProse(body: HTMLElement) {
-  for (const block of addedBlocks(body, undefined, undefined)) {
-    block.animate(
+  const blocks = addedBlocks(body, undefined, undefined);
+  if (!blocks.length) return;
+  const groups = new Set<Group>();
+  for (const [order, block] of blocks.entries()) {
+    const animation = block.animate(
       { opacity: [textReveal.opacity, 1] },
-      { id: 'mar-reply-final', duration: textReveal.duration, easing: 'ease-out' }
+      {
+        id: 'mar-reply-final',
+        duration: textReveal.duration,
+        easing: contentReveal.easing,
+        delay: revealDelay(order),
+        fill: 'backwards'
+      }
     );
+    groups.add(proseGroup(block, animation));
   }
+  trackPaint(body, groups, [], []);
 }
 
 export function revealStructure(
@@ -166,7 +211,8 @@ export function revealStructure(
   // the row opacity by a second text fade inside the same cell.
   const carriedRows = new Set<HTMLTableRowElement>();
   for (const group of priorPaint?.groups ?? []) {
-    const node = resolve(group.index, group.row);
+    const parent = resolve(group.index, group.row);
+    const node = group.item === undefined ? parent : parent?.children[group.item];
     const effect = group.animation.effect as KeyframeEffect;
     if (
       !node ||
@@ -360,19 +406,30 @@ export function revealStructure(
   }
   for (const [i, el] of fresh.entries()) {
     const row = el instanceof HTMLTableRowElement;
-    const index = row
-      ? Array.prototype.indexOf.call(blocks, el.closest('table'))
-      : Array.prototype.indexOf.call(reply!.children, el);
     const animation = animateContent(el, row ? 'mar-reply-row' : 'mar-reply-block', i);
-    groups.add({
-      index,
-      ...(row ? { row: el.rowIndex } : {}),
-      animation,
-      tag: el.tagName,
-      text: el.textContent
-    });
+    groups.add(
+      row
+        ? {
+            animation,
+            index: Array.prototype.indexOf.call(blocks, el.closest('table')),
+            row: el.rowIndex,
+            tag: el.tagName,
+            text: el.textContent
+          }
+        : proseGroup(el, animation)
+    );
   }
   if (!runs.length && !groups.size) return;
+  const slices = runs.length
+    ? Array.from(targets.values())
+        .flat()
+        .filter((slice) => !settled.has(slice))
+    : [];
+  trackPaint(body, groups, slices, runs);
+}
+
+// One-shot replies have no append boundary, but must share motion and unmount cleanup.
+function trackPaint(body: HTMLElement, groups: Set<Group>, slices: Slice[], runs: InkRun[]) {
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let stopText: (() => void) | undefined;
   function cancel() {
@@ -385,15 +442,7 @@ export function revealStructure(
     for (const { animation } of groups) animation.onfinish = animation.oncancel = null;
     active.delete(body);
   }
-  const paint = {
-    groups,
-    slices: runs.length
-      ? Array.from(targets.values())
-          .flat()
-          .filter((slice) => !settled.has(slice))
-      : [],
-    stop
-  };
+  const paint = { groups, slices, stop };
   active.set(body, paint);
   motion.addEventListener('change', cancel);
   document.addEventListener('visibilitychange', cancel);

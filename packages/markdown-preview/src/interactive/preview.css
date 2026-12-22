@@ -61,6 +61,26 @@
     box-sizing: border-box;
   }
 
+  /* Only dimensioned images can reserve their author's layout. The preview
+     layer stays below authored styles, including transitions and opacity. */
+  :where(img[width][height][src]:not([data-mar-loaded])) {
+    background-color: color-mix(in srgb, var(--fg) 8%, transparent);
+    color: transparent;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :where(img[width][height][src]:not([data-mar-loaded])) {
+      opacity: 0.5;
+      background-color: color-mix(in srgb, var(--fg) 16%, transparent);
+      transition: opacity 0s 50ms;
+      @starting-style {
+        opacity: 1;
+      }
+    }
+    :where(img[width][height][data-mar-loaded='load']) {
+      transition: opacity var(--mar-content-motion);
+    }
+  }
+
   :where(h1, h2, h3, h4, h5, h6, p, fieldset, table, details, section) {
     margin: 0 0 0.65rem;
   }

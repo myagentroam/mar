@@ -1,20 +1,41 @@
-/* Shared by message attachments and rich replies. Only the pixels fade, not the control. */
-:is(.conversation-user-image-button, .agent-markdown-image):has(
-  > img:not([data-image-state='ready'])
-) {
-  min-width: min(2.5rem, 100%);
-  min-height: 2.5rem;
+/* A stable frame for message thumbnails with no intrinsic dimensions in the
+   payload. Fit, never crop or enlarge, and keep failures in the same slot. */
+button.conversation-user-image-button,
+.agent-markdown button.agent-markdown-image[data-image-preview],
+.agent-markdown a:has(> img[data-image-source]:only-child) {
+  width: 160px;
+  max-width: 100%;
+  aspect-ratio: 4 / 3;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
-  background: var(--mar-fill-soft);
+  background: transparent;
+  &:not(:has(> img[data-image-state='ready'])) {
+    background-color: color-mix(in srgb, var(--mar-text-primary, CanvasText) 8%, transparent);
+  }
 }
-
+button.conversation-user-image-button > img.conversation-user-image,
+.agent-markdown button.agent-markdown-image > img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: scale-down;
+}
+.agent-markdown a > img[data-image-source] {
+  width: 160px;
+  height: auto;
+  aspect-ratio: 4/3;
+  object-fit: scale-down;
+}
+.agent-markdown a:has(> img[data-image-source]:only-child) {
+  display: inline-block;
+  vertical-align: middle;
+  border-radius: 6px;
+  line-height: 0;
+}
 :is(.conversation-user-image, .agent-markdown img[data-image-source]):not([data-image-state]) {
   /* Keep the accessible name and lazy-load intersection while masking undecoded pixels. */
   filter: opacity(0);
   opacity: var(--mar-content-start);
-  width: 2.5rem;
-  height: 2.5rem;
 }
 
 @media (prefers-reduced-motion: no-preference) {

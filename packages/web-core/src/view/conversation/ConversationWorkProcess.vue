@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUpdated, ref, watch } from 'vue';
-import { animateContent, textReveal } from '@myagentroam/markdown-preview/reveal';
+import { animateContent, contentReveal, textReveal } from '@myagentroam/markdown-preview/reveal';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import ConversationProcessDuration from './ConversationProcessDuration.vue';
@@ -63,7 +63,7 @@ function revealText(node: HTMLElement) {
     return;
   node.animate(
     { opacity: [textReveal.opacity, 1] },
-    { id: 'mar-process-text', duration: textReveal.duration, easing: 'ease-out' }
+    { id: 'mar-process-text', duration: textReveal.duration, easing: contentReveal.easing }
   );
 }
 // Decide before insertion, while synchronization still describes the previous render.

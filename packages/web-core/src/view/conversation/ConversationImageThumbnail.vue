@@ -80,17 +80,13 @@ function onImageEvent(event: Event): void {
   overflow: hidden;
   border: 0;
   border-radius: 6px;
-  background: transparent;
   cursor: pointer;
 }
 .conversation-user-image {
   display: block;
   box-sizing: border-box;
-  width: auto;
-  height: auto;
   max-width: 160px;
   max-height: 120px;
-  border: 1px solid var(--mar-conversation-border);
   border-radius: 6px;
 }
 .conversation-user-image-button.is-unavailable {

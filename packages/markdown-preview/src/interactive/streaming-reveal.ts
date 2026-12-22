@@ -24,7 +24,10 @@ function additions(
       if (!(node instanceof HTMLElement) || !node.isConnected || node.hidden || active.has(node))
         continue;
       if (records.length > revealBatchLimit && !node.matches('tr,li,section,article')) return batch;
-      if (node.closest('.recharts-wrapper,.katex') || node.matches('style,script,link,template'))
+      if (
+        node.closest('.recharts-wrapper,.katex') ||
+        node.matches('style,script,link,template,img[width][height]')
+      )
         continue;
       let parent = node.parentElement;
       while (parent && parent !== surface && !batch.has(parent) && !active.has(parent))
@@ -86,6 +89,82 @@ export function observeStreamingReveal(surface: HTMLElement, holder: HTMLElement
     viewport.disconnect();
   }
   viewport.observe(surface);
+  function watchMotion() {
+    motion.addEventListener('change', cancel);
+    document.addEventListener('visibilitychange', cancel);
+  }
+  function animate(targets: HTMLElement[]) {
+    for (const [order, node] of targets.entries()) {
+      const animation = animateContent(node, 'mar-stream-reveal', order);
+      active.set(node, animation);
+      animation.onfinish = animation.oncancel = () => {
+        if (active.get(node) === animation) active.delete(node);
+        release();
+      };
+    }
+  }
+  function visibleTargets(firstFrame = false) {
+    // A long preview can intersect the viewport while its new rows are still
+    // below the internal scroll boundary. Never queue them for later replay.
+    const bounds = surface.getBoundingClientRect();
+    // The host can still move the first frame into view during bottom-follow.
+    // Only the preview's own clipping rectangle is stable at that point.
+    const { top, bottom, left, right } = firstFrame
+      ? bounds
+      : {
+          top: Math.max(0, bounds.top),
+          bottom: Math.min(innerHeight, bounds.bottom),
+          left: Math.max(0, bounds.left),
+          right: Math.min(innerWidth, bounds.right)
+        };
+    // Read styles as a batch before starting effects. Respect authored animation
+    // and opacity, including the built-in disabled-control treatment.
+    return (node: HTMLElement) => {
+      const rect = node.getBoundingClientRect();
+      if (
+        !rect.width ||
+        !rect.height ||
+        rect.bottom <= top ||
+        rect.top >= bottom ||
+        rect.right <= left ||
+        rect.left >= right
+      )
+        return false;
+      const style = getComputedStyle(node);
+      return (
+        style.opacity === '1' &&
+        style.display !== 'none' &&
+        style.visibility === 'visible' &&
+        !node.getAnimations().length
+      );
+    };
+  }
+  // The first streaming commit may already contain a composite card. Pick
+  // one level of siblings instead of multiplying a holder and child fade.
+  function firstFrame() {
+    const root = surface.childElementCount === 1 ? surface.firstElementChild! : surface;
+    if (
+      !root.matches('main,section,article,div') ||
+      root.childElementCount < 3 ||
+      root.childElementCount > revealBatchLimit ||
+      root.childNodes.length > revealBatchLimit * 2
+    )
+      return false;
+    if (Array.from(root.childNodes).some((node) => node instanceof Text && node.data.trim()))
+      return false;
+    const visible = visibleTargets(true);
+    const targets = Array.from(root.children).filter(
+      (node): node is HTMLElement =>
+        node instanceof HTMLElement &&
+        !node.hidden &&
+        !node.matches('style,script,template,img[width][height],.recharts-wrapper,.katex') &&
+        visible(node)
+    );
+    if (targets.length < 3) return false;
+    watchMotion();
+    animate(targets);
+    return true;
+  }
   function commit(final: boolean) {
     const records = observer.takeRecords();
     if (final) stop();
@@ -114,34 +193,7 @@ export function observeStreamingReveal(surface: HTMLElement, holder: HTMLElement
       }
     }
     if (!batch.size && !changes.size && !ink.length) return;
-    // A long preview can intersect the viewport while its new rows are still
-    // below the internal scroll boundary. Never queue them for later replay.
-    const bounds = surface.getBoundingClientRect();
-    const top = Math.max(0, bounds.top),
-      bottom = Math.min(innerHeight, bounds.bottom);
-    const left = Math.max(0, bounds.left),
-      right = Math.min(innerWidth, bounds.right);
-    // Read styles as a batch before starting effects. Respect authored animation
-    // and opacity, including the built-in disabled-control treatment.
-    function visible(node: HTMLElement) {
-      const rect = node.getBoundingClientRect();
-      if (
-        !rect.width ||
-        !rect.height ||
-        rect.bottom <= top ||
-        rect.top >= bottom ||
-        rect.right <= left ||
-        rect.left >= right
-      )
-        return false;
-      const style = getComputedStyle(node);
-      return (
-        style.opacity === '1' &&
-        style.display !== 'none' &&
-        style.visibility === 'visible' &&
-        !node.getAnimations().length
-      );
-    }
+    const visible = visibleTargets();
     const targets = Array.from(batch).filter(visible);
     const now = performance.now();
     const next = ink.filter(
@@ -171,26 +223,17 @@ export function observeStreamingReveal(surface: HTMLElement, holder: HTMLElement
     }
     clearInk();
     ink = next.slice(-revealBatchLimit);
-    if (ink.length || targets.length) {
-      motion.addEventListener('change', cancel);
-      document.addEventListener('visibilitychange', cancel);
-    }
+    if (ink.length || targets.length) watchMotion();
     if (ink.length)
       stopInk = paintText(ink, () => {
         ink = [];
         stopInk = undefined;
         release();
       });
-    for (const [order, node] of targets.entries()) {
-      const animation = animateContent(node, 'mar-stream-reveal', order);
-      active.set(node, animation);
-      animation.onfinish = animation.oncancel = () => {
-        if (active.get(node) === animation) active.delete(node);
-        release();
-      };
-    }
+    animate(targets);
   }
   return {
+    firstFrame,
     commit,
     dispose() {
       stop();

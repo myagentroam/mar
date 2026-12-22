@@ -60,6 +60,40 @@ async function flushDiagrams(): Promise<void> {
   }
 }
 
+// A successful parse can still be an empty diagram or TeX spacing. Inspect
+// the sanitized visual layer, not SVG definitions or the MathML source.
+function hasPreviewContent(kind: 'math' | 'mermaid', content: DocumentFragment) {
+  if (kind === 'mermaid') {
+    return !!content.querySelector(
+      'svg :is(path[d],rect,circle,ellipse,line,polyline,polygon,text:not(:empty),use):not(defs *,marker *,clipPath *,mask *)'
+    );
+  }
+  const visual = content.querySelector('.katex-html');
+  if (!visual) return false;
+  const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (
+      /[^\s\u200b]/u.test(node.textContent ?? '') &&
+      !node.parentElement?.closest('[style*="transparent"]')
+    )
+      return true;
+  }
+  // A phantom fraction has a line, but it is transparent. A zero-width
+  // rule is a common TeX strut, not a painted shape.
+  for (const mark of visual.querySelectorAll<HTMLElement>(
+    'svg path,.katex-rule,.frac-line,.overline-line,.underline-line'
+  )) {
+    if (mark.closest('[style*="transparent"]')) continue;
+    if (
+      !mark.classList.contains('katex-rule') ||
+      (parseFloat(mark.style.borderRightWidth) > 0 && parseFloat(mark.style.borderTopWidth) > 0)
+    )
+      return true;
+  }
+  return false;
+}
+
 /** Owns static fence fragments and schedules at most one render per fence at a time. */
 export function createStaticFencePreviews(
   kind: 'mermaid' | 'math',
@@ -151,7 +185,8 @@ export function createStaticFencePreviews(
           if (!currentFence()) return;
           // A queued fence can receive a newer source or palette while waiting.
           input = fence.input;
-          content = await render(input.source, root);
+          const rendered = await render(input.source, root);
+          if (hasPreviewContent(kind, rendered)) content = rendered;
         }
       } catch {
         // A partial parse failure is not a failed fence; keep its last usable frame.

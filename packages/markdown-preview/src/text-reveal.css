@@ -23,3 +23,39 @@
 [style*='--mar-batch-ink:']::highlight(mar-reply-batch8) {
   color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-8), transparent);
 }
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch9) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-9), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch10) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-10), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch11) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-11), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch12) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-12), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch13) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-13), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch14) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-14), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch15) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-15), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch16) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-16), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch17) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-17), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch18) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-18), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch19) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-19), transparent);
+}
+[style*='--mar-batch-ink:']::highlight(mar-reply-batch20) {
+  color: color-mix(in srgb, var(--mar-batch-ink) var(--mar-ink-20), transparent);
+}

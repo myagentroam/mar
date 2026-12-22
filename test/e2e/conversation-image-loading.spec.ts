@@ -167,8 +167,11 @@ test('message images fade once after loading and keep a stable failure placehold
   const attachment = page.locator('.conversation-user-image');
   for (const node of [image, attachment]) {
     await expect(node).toHaveAttribute('data-image-state', 'ready');
+    await expect(node.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(node).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(node).toHaveCSS('border-top-width', '0px');
     await expect(node).toHaveCSS('transition-property', 'opacity');
-    await expect(node).toHaveCSS('transition-duration', '0.2s');
+    await expect(node).toHaveCSS('transition-duration', '0.36s');
     await expect(node).toHaveCSS('opacity', '1');
   }
   await input.fill('![Different label](picture.png) after loading');
@@ -243,9 +246,15 @@ test('a pending thumbnail survives streaming and fades only on its first load', 
     expect(await pending.evaluate(({ element }) => element.isConnected)).toBe(true);
     await expect(image).toHaveCSS('filter', 'opacity(0)');
     await expect(page.getByRole('img', { name: 'Waiting', exact: true })).toHaveCount(1);
-    await expect(image).toHaveCSS('opacity', '0.35');
+    await expect(image).toHaveCSS('opacity', '0.2');
+    const frame = image.locator('..');
+    const reserved = await frame.boundingBox();
+    expect(reserved).toMatchObject({ width: 160, height: 120 });
+    await expect(frame).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     gate.resolve();
     await expect(image).toHaveCSS('opacity', '1');
+    await expect(frame).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    expect(await frame.boundingBox()).toEqual(reserved);
     await expect.poll(() => pending.evaluate(({ fades }) => fades)).toBe(1);
     await input.fill('![Waiting](pending.png) more text and another update');
     expect(await pending.evaluate(({ element, fades }) => [element.isConnected, fades])).toEqual([
@@ -261,6 +270,33 @@ test('a pending thumbnail survives streaming and fades only on its first load', 
   await expect(image).toHaveCSS('opacity', '1');
   await expect(image).toHaveAttribute('alt', 'Replacement');
   expect(requests).toBe(1);
+});
+
+test('a linked thumbnail keeps its frame when a tiny image loads', async ({ page }) => {
+  const gate = Promise.withResolvers<void>();
+  await page.route('**/images/tiny.png?**', async (route) => {
+    await gate.promise;
+    await route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="24"/>'
+    });
+  });
+  try {
+    await page.goto(`${fixture.url}conversation-image-loading.html?stream`);
+    await page.getByLabel('Reply').fill('[![Tiny](tiny.png)](https://example.org)');
+    const image = page.locator('.agent-markdown a > img');
+    await expect(image).toBeAttached();
+    const pending = await image.boundingBox();
+    gate.resolve();
+    await expect(image).toHaveAttribute('data-image-state', 'ready');
+    await expect(image.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(image).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(image).toHaveCSS('border-top-width', '0px');
+    expect(await image.boundingBox()).toEqual(pending);
+    expect(pending).toMatchObject({ width: 160, height: 120 });
+  } finally {
+    gate.resolve();
+  }
 });
 
 test('streaming preserves duplicate pictures, linked images and live GIF bindings', async ({

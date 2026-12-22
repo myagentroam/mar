@@ -1081,9 +1081,9 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
       ['metrics', 'note'].map((id, i) => ({
         tag: i ? 'p' : 'section',
         id,
-        duration: 200,
+        duration: 360,
         delay: 24 * i,
-        from: '0.35'
+        from: '0.2'
       }))
     );
     const chart =
@@ -1101,7 +1101,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     expect(added.length).toBeGreaterThan(0);
     expect(added.length).toBeLessThanOrEqual(12);
     expect(added.every((x) => x.tag === 'tr')).toBe(true);
-    expect(added.every((x, i) => x.delay === Math.min(72, 24 * i))).toBe(true);
+    expect(added.every((x, i) => x.delay === Math.min(96, 24 * i))).toBe(true);
     await expect(field).toBeFocused();
     await expect(field).toHaveValue('active');
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1179,7 +1179,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
             return;
           }
           anim.pause();
-          const positions = [0, 100, 200].map((time) => {
+          const positions = [0, 100, 360].map((time) => {
             anim.currentTime = time;
             return Number(getComputedStyle(section).opacity);
           });
@@ -1197,9 +1197,9 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await expect(view.getByText('Added')).toBeVisible();
     const values = (await sample.evaluate((s) => s.result)) as number[];
     expect(values[0]).toBe(1);
-    expect(values[1]).toBeCloseTo(0.35);
-    expect(values[2]).toBeGreaterThan(0.75);
-    expect(values[2]).toBeLessThan(1);
+    expect(values[1]).toBeCloseTo(0.2);
+    expect(values[2]).toBeGreaterThan(0.44);
+    expect(values[2]).toBeLessThan(0.5);
     expect(values[3]).toBe(1);
     await expect(view.getByText('Live')).toHaveCSS('animation-name', 'pulse');
   });
@@ -1224,7 +1224,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
       await field.fill('draft');
       const holder = page.locator('#rich .markdown-interactive');
       await holder.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-      const expected = initial === 'reduce' ? [] : [200];
+      const expected = initial === 'reduce' ? [] : [360];
       expect(await starts.jsonValue()).toEqual(expected);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await expect(holder).toHaveCSS('animation-name', 'none');
@@ -1238,6 +1238,84 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     });
   }
 
+  test('React images keep authored dimensions and a quiet placeholder until ready', async ({
+    page
+  }) => {
+    const { view, update } = await livePreview(page);
+    const gate = Promise.withResolvers<void>();
+    await page.route('**/landscape.svg', async (route) => {
+      await gate.promise;
+      await route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"/>'
+      });
+    });
+    try {
+      await update(
+        'export default function Demo(){return <div><img width="144" height="81" alt="Lake" src="/landscape.svg"/><p>Caption</p></div>}',
+        true
+      );
+      const image = view.getByRole('img');
+      await expect(image).toBeVisible({ timeout: 15000 });
+      const bounds = await image.boundingBox();
+      expect(bounds!.width).toBeCloseTo(144, 2);
+      expect(bounds!.height).toBeCloseTo(81, 2);
+      await expect(image).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      gate.resolve();
+      await expect(image).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      expect(await image.boundingBox()).toEqual(bounds);
+    } finally {
+      gate.resolve();
+    }
+  });
+
+  test('React keeps a decoded image visible when dimensions arrive later', async ({ page }) => {
+    const { view, update } = await livePreview(page);
+    await update(
+      `export default function Demo(){const [sized,set]=React.useState(false);return <section><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="Dot" width={sized?96:undefined} height={sized?96:undefined}/><button onClick={()=>set(true)}>Resize</button></section>}`,
+      true
+    );
+    const image = view.getByRole('img');
+    await expect
+      .poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 15000 })
+      .toBe(1);
+    await view.getByRole('button').click();
+    await expect(image).toHaveCSS('width', '96px');
+    await expect(image).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)', { timeout: 1000 });
+    await expect(image).toHaveCSS('opacity', '1');
+  });
+
+  test('React layers the first composite card without fading the holder or blocking interaction', async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const { view, update } = await livePreview(page);
+    const starts = await page.evaluateHandle(() => {
+      const events: [string, number][] = [];
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const a = animate.apply(this, args);
+        if (a.id === 'mar-stream-reveal')
+          events.push([this.localName, Number(a.effect!.getTiming().delay)]);
+        return a;
+      };
+      return events;
+    });
+    const source =
+      'export default function Demo(){const [n,set]=React.useState(0);return <section><h3>Today</h3><aside style={{visibility:"hidden"}}>Reserved</aside><p>Count: {n}</p><button onClick={()=>set(n+1)}>Add</button><footer style={{marginTop:1800}}>Below</footer>';
+    await update(source);
+    await expect(view.getByText('Today')).toBeVisible();
+    expect(await starts.jsonValue()).toEqual([
+      ['h3', 0],
+      ['p', 24],
+      ['button', 48]
+    ]);
+    await expect(page.locator('#rich .markdown-interactive')).toHaveCSS('opacity', '1');
+    await view.getByRole('button').click();
+    await update(source + '<small>Done</small></section>}', true);
+    await expect(view.getByText('Count: 1')).toBeVisible();
+  });
+
   test('React groups rapid insertions into the ongoing first reveal', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     const { view, update } = await livePreview(page);
@@ -1248,7 +1326,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await update(prefix);
     await view.scrollIntoViewIfNeeded();
     const holder = page.locator('#rich .markdown-interactive');
-    await expect(holder).toHaveCSS('opacity', '0.35');
+    await expect(holder).toHaveCSS('opacity', '0.2');
     const count = await view.evaluateHandle((root) => {
       const calls: string[] = [];
       const animate = Element.prototype.animate;
@@ -1299,7 +1377,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     await update(start);
     await view.getByRole('button').click();
     const holder = page.locator('#rich .markdown-interactive');
-    await expect(holder).toHaveCSS('opacity', '0.35');
+    await expect(holder).toHaveCSS('opacity', '0.2');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(holder).toHaveCSS('opacity', '1');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -1354,6 +1432,7 @@ export default function Example(){const [n,set]=React.useState(0);const [saved]=
     const input = view.getByRole('textbox');
     await input.fill('keep');
     await expect(page.locator('#rich .markdown-interactive')).toHaveCSS('opacity', '1');
+    await input.scrollIntoViewIfNeeded();
     await expect(input).toBeInViewport();
     const effects = await view.evaluateHandle((root) => {
       const ids: string[] = [];

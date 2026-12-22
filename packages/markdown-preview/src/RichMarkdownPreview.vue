@@ -106,6 +106,22 @@ renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
       : interactiveFence.test(kind)
         ? 'interactive'
         : undefined;
+  // A callback can end halfway through the opening language. Do not mount
+  // a copyable code card that will disappear as soon as the label completes.
+  if (
+    props.streamingFences &&
+    props.previewFences &&
+    !previewKind &&
+    !token.content &&
+    token.map &&
+    token.map[1] === token.map[0] + 1 &&
+    !/[\r\n]$/u.test(props.content) &&
+    props.content
+      .slice(Math.max(props.content.lastIndexOf('\n'), props.content.lastIndexOf('\r')) + 1)
+      .endsWith(token.markup + token.info) &&
+    ['ui/tsx', 'mermaid', 'math'].some((name) => name.startsWith(info.toLowerCase()))
+  )
+    return '';
   // Keep cached HTML independent of the reply phase; the host and renderer own visibility.
   let previewAttrs = '';
   if (previewKind && token.map) {
@@ -570,10 +586,10 @@ watch(
         block.append(holder);
         view = mount(
           holder,
-          () => {
-            if (streaming) revealFirstFrame(holder);
+          (revealGroups) => {
             block.dataset.fenceReady = '';
             block.querySelector('pre')?.setAttribute('hidden', '');
+            if (streaming) revealFirstFrame(holder, revealGroups);
           },
           fallback
         );
@@ -749,7 +765,6 @@ function onLinkClick(event: MouseEvent): void {
   height: auto;
   max-width: min(160px, 100%);
   max-height: 120px;
-  border: 1px solid var(--mar-conversation-border);
   border-radius: 6px;
   object-fit: contain;
 }
@@ -769,7 +784,19 @@ function onLinkClick(event: MouseEvent): void {
   color: var(--mar-text-secondary);
 }
 
-.agent-markdown :deep(> :last-child) {
+.agent-markdown :deep(> :last-child),
+.agent-markdown[data-fence-previews]:not([data-interactive-disabled])
+  :deep(> :has(+ [data-fence-preview]:last-child:not([data-fence-ready], [data-fence-failed]))),
+.agent-markdown[data-fence-previews][data-interactive-disabled]
+  :deep(
+    > :has(
+      + [data-fence-preview]:last-child:not(
+          [data-fence-preview='interactive'],
+          [data-fence-ready],
+          [data-fence-failed]
+        )
+    )
+  ) {
   margin-bottom: 0;
 }
 
@@ -1145,6 +1172,10 @@ function onLinkClick(event: MouseEvent): void {
 @media (prefers-reduced-motion: no-preference) {
   .agent-markdown :deep([data-fence-ready] > [data-streaming-reveal]) {
     animation: agent-markdown-fence-reveal var(--mar-content-motion) both;
+  }
+  .agent-markdown
+    :deep([data-fence-ready] > :is(.markdown-math, .markdown-mermaid)[data-streaming-reveal]) {
+    animation-duration: 560ms;
   }
 }
 

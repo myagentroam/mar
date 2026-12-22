@@ -1877,7 +1877,7 @@ function stepDuration(item: ConversationItem): string | undefined {
 <style scoped>
 /* Only active text parents need highlight styles, not the entire restored timeline. */
 :global([style*='--mar-edge-ink:']::highlight(mar-reply-tail)) {
-  color: transparent;
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-tail-ink), transparent);
 }
 
 /* Paint the text range without changing the line box or the message's keyboard focus. */
@@ -1904,6 +1904,42 @@ function stepDuration(item: ConversationItem): string | undefined {
 }
 :global([style*='--mar-edge-ink:']::highlight(mar-reply-edge8)) {
   color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-8), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge9)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-9), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge10)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-10), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge11)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-11), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge12)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-12), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge13)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-13), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge14)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-14), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge15)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-15), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge16)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-16), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge17)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-17), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge18)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-18), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge19)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-19), transparent);
+}
+:global([style*='--mar-edge-ink:']::highlight(mar-reply-edge20)) {
+  color: color-mix(in srgb, var(--mar-edge-ink) var(--mar-ink-20), transparent);
 }
 :global(::highlight(mar-history-match)) {
   color: var(--mar-color-warning-text);

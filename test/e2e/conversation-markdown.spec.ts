@@ -49,11 +49,11 @@ test('Live Markdown keeps completed blocks mounted but revisits late references'
 });
 
 // @test-covers packages/web-core/src/service/conversation-reply-reveal.ts
-test('Live prose reveals graphemes and releases hidden text without cutting off the final fade', async ({
+test('Live prose reveals graphemes and releases the light tail without cutting off the final fade', async ({
   page
 }) => {
   const input = await openTextStream(page);
-  const hidden = () =>
+  const lightTail = () =>
     page.evaluate(() => {
       const range = CSS.highlights.get('mar-reply-tail')?.values().next().value;
       return range?.toString() ?? '';
@@ -62,13 +62,13 @@ test('Live prose reveals graphemes and releases hidden text without cutting off 
   const text = '👩🏽‍💻自然流畅的文字输出';
   await input.fill(text);
   await expect(reply).toHaveText(text);
-  expect(await hidden()).toBe('自然流畅的文字输出');
+  expect(await lightTail()).toBe('自然流畅的文字输出');
   const tailColor = () =>
     reply.locator('p').evaluate((p) => getComputedStyle(p, '::highlight(mar-reply-tail)').color);
-  expect(await tailColor()).toBe('rgba(0, 0, 0, 0)');
+  expect(await tailColor()).not.toBe('rgba(0, 0, 0, 0)');
   const paragraph = await reply.locator('p').elementHandle();
-  await page.clock.runFor(96);
-  const middle = await hidden();
+  await page.clock.runFor(32);
+  const middle = await lightTail();
   expect(middle.length).toBeGreaterThan(0);
   expect(middle.length).toBeLessThan('自然流畅的文字输出'.length);
   const edge = () =>
@@ -79,20 +79,20 @@ test('Live prose reveals graphemes and releases hidden text without cutting off 
         .join('')
     );
   expect(await edge()).not.toBe('');
-  await page.clock.runFor(104);
-  expect(await hidden()).toBe('');
+  await page.clock.runFor(392);
+  expect(await lightTail()).toBe('');
   expect(await edge()).not.toBe('');
   expect(await paragraph!.evaluate((node) => node.isConnected)).toBe(true);
   await input.fill(' another sentence');
-  expect(await hidden()).toBe('nother sentence');
+  expect(await lightTail()).toBe('nother sentence');
   expect(await edge()).toContain('出');
   expect(await edge()).not.toContain('自然');
   await input.fill(' fast batch');
-  expect(await hidden()).toBe('ast batch');
+  expect(await lightTail()).toBe('ast batch');
   await page.getByTestId('finish-text').click();
-  expect(await hidden()).toBe('');
+  expect(await lightTail()).toBe('');
   expect(await edge()).toContain('fast batch');
-  await page.clock.runFor(192);
+  await page.clock.runFor(432);
   expect(await edge()).toBe('');
   expect(await tailColor()).not.toBe('rgba(0, 0, 0, 0)');
   await expect(reply).toHaveText(text + ' another sentence fast batch');
@@ -103,7 +103,7 @@ test('Live prose keeps the reading edge when the last delta and completion share
 }) => {
   const input = await openTextStream(page);
   await input.fill('Settled. ');
-  await page.clock.runFor(400);
+  await page.clock.runFor(480);
   await input.fill('Recent');
   await page.clock.runFor(48);
   await input.evaluate((node: HTMLTextAreaElement) => {
@@ -124,7 +124,7 @@ test('Live prose keeps the reading edge when the last delta and completion share
   const ranges = await paint();
   expect(ranges.map((r) => r.key)).not.toContain('mar-reply-tail');
   expect(ranges.map((r) => r.text).join('')).toBe('Recent suffix');
-  await page.clock.runFor(192);
+  await page.clock.runFor(432);
   expect(await paint()).toEqual([]);
 });
 
@@ -192,7 +192,7 @@ test('Live flow ignores non-rendering appends without suppressing identical new 
     ['heading', '## guide']
   ] as const) {
     await append('\n\n' + source);
-    await page.clock.runFor(400);
+    await page.clock.runFor(480);
     await append('\n\n[' + id + ']: https://example.org/guide');
     expect(await highlights()).toEqual([]);
     await append('\n\nguide');
@@ -210,7 +210,7 @@ test('Live flow recognizes repeated text at new positions inside the same block'
     ['Repeat\nRepeat', '\nRepeat']
   ] as const) {
     await append('\n\n' + initial);
-    await page.clock.runFor(400);
+    await page.clock.runFor(480);
     await append(repeat);
     const pending = await page.evaluate(() => {
       const range = CSS.highlights.get('mar-reply-tail')?.values().next().value;
@@ -238,7 +238,7 @@ test('Live flow never hides a settled label when a reference URL ends with the s
 }) => {
   const append = streamBatch(await openTextStream(page));
   await append('See [guide]');
-  await page.clock.runFor(400);
+  await page.clock.runFor(480);
   await append('\n\n[guide]: https://example.org/guide');
   await expect(page.locator('[data-reply] a')).toHaveText('guide');
   expect(
@@ -315,15 +315,17 @@ test('Live flow carries the reading edge through a burst and softens short repli
   await append('溪水流过石桥。');
   expect(await shade()).toBe(before);
   expect(await fading()).toContain('春');
-  await page.clock.runFor(320);
+  await page.clock.runFor(480);
   expect(await fading()).toBe('');
   await append('好');
   expect(await fading()).toBe('好');
-  await page.clock.runFor(176);
+  await append('继续阅读');
+  expect(await fading()).toContain('继续阅读');
+  await page.clock.runFor(432);
   expect(await fading()).toBe('');
   await append('\n\n第一段。\n\n第二段。');
   expect(await fading()).toContain('第');
-  await page.clock.runFor(400);
+  await page.clock.runFor(480);
   await expect(page.locator('[data-reply] p')).toHaveCount(3);
 });
 
@@ -346,7 +348,7 @@ for (const [theme, gaps] of [
           ctx.fillRect(0, 0, 1, 1);
           return ctx.getImageData(0, 0, 1, 1).data[3]! / 255;
         });
-    expect(await alpha()).toBeCloseTo(0.3);
+    expect(await alpha()).toBeCloseTo(0.15);
     await page.clock.runFor(gaps[0]);
     await append('慢慢走。');
     await page.clock.runFor(gaps[1]);
@@ -372,7 +374,7 @@ for (const [theme, gaps] of [
     await expect(reply.locator('pre')).toContainText('const x = 2;');
     await expect(reply.locator('p').last()).toHaveText('旅途愉快 👋🏽');
     await page.getByTestId('finish-text').click();
-    await page.clock.runFor(320);
+    await page.clock.runFor(432);
     await expect
       .poll(() =>
         page.evaluate(() =>
@@ -409,12 +411,30 @@ test('Live flow keeps row and paragraph order and caps the stagger without delay
       };
     })
   );
-  expect(samples.map((x) => x?.delay ?? null)).toEqual([0, 24, 48, 72, 72, null]);
+  expect(samples.map((x) => x?.delay ?? null)).toEqual([0, 24, 48, 72, 96, null]);
   for (const sample of samples.slice(0, -1)) {
-    expect(sample).toMatchObject({ duration: 200, from: 0.35, visible: true });
-    expect(sample!.middle).toBeGreaterThan(0.75);
-    expect(sample!.middle).toBeLessThan(1);
+    expect(sample).toMatchObject({ duration: 360, from: 0.2, visible: true });
+    expect(sample!.middle).toBeGreaterThan(0.44);
+    expect(sample!.middle).toBeLessThan(0.5);
   }
+});
+
+test('Live list rows reveal once across appends without fading the prose edge twice', async ({
+  page
+}) => {
+  const append = streamBatch(await openTextStream(page));
+  await holdBatch(page);
+  await append('- First\n- Second\n- Third\n- Fourth');
+  const rows = page.locator('[data-reply] li');
+  const delays = () =>
+    rows.evaluateAll((els) =>
+      els.map((el) => el.getAnimations().map((a) => a.effect!.getTiming().delay))
+    );
+  expect(await delays()).toEqual([[0], [24], [48], []]);
+  await append('\n- Fifth\n- Sixth');
+  expect(await delays()).toEqual([[0], [24], [48], [], [0], []]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(delays).toEqual([[], [], [], [], [], []]);
 });
 
 test('Live flow carries the same paragraph and row clocks across replaced DOM', async ({
@@ -441,7 +461,7 @@ test('Live flow carries the same paragraph and row clocks across replaced DOM', 
     const before = await sample(time);
     expect(before.every((x) => x < 1)).toBe(true);
     await append(delta);
-    expect(await sample()).toEqual([...before, 0.35]);
+    expect(await sample()).toEqual([...before, 0.2]);
   }
   const ending = await sample();
   await page.getByTestId('finish-text').click();
@@ -507,7 +527,7 @@ test('Live flow staggers physical code lines and carries old ink through token c
       ['mar-reply-batch', '34;']
     ])
   );
-  await page.clock.runFor(240);
+  await page.clock.runFor(432);
   expect(await bands()).toEqual([]);
 });
 
@@ -558,7 +578,7 @@ test('Live code fades only appended glyphs after syntax retokenization', async (
   const code = page.locator('[data-reply] pre code');
   await append('~~~ts\nconst n = 1');
   expect(await batchText(page)).toBe('const n = 1');
-  await page.clock.runFor(200);
+  await page.clock.runFor(432);
   await append('23;\n  return n;');
   expect(await batchText(page)).toBe('23;\n  return n;');
   await expect(code).toContainText('const n = 123;\n  return n;');
@@ -576,8 +596,8 @@ test('Live code fades only appended glyphs after syntax retokenization', async (
       };
     });
   for (const [step, alpha] of [
-    [0, 0.3],
-    [77, 0.72656]
+    [0, 0.15],
+    [77, 0.29376]
   ] as const) {
     await page.clock.runFor(step);
     const value = await sample();
@@ -587,7 +607,7 @@ test('Live code fades only appended glyphs after syntax retokenization', async (
   }
   await append('\n~~~');
   expect(await sample()).not.toBeNull();
-  await page.clock.runFor(160);
+  await page.clock.runFor(432);
   expect(await sample()).toBeNull();
   expect(await batchText(page)).toBe('');
 });
@@ -625,7 +645,7 @@ test('Live cells fade only added text even across inline markup and rapid batche
   expect(await tableFade(page)).toBe('er boldnextcelllastrow');
   expect(await starts.jsonValue()).toEqual(['TR', 'TR', 'TR', 'TR']);
   await settleRows(page);
-  await page.clock.runFor(160);
+  await page.clock.runFor(432);
   await expect.poll(() => tableFade(page)).toBe('');
   await append('\n|one|more|');
   await page.getByTestId('finish-text').click();
@@ -705,7 +725,7 @@ test('Live table headers in the same quote keep old labels without suppressing a
   await append(' | Count\n> --- | ---\n> Apple | 3');
   expect(await tableFade(page)).toBe('CountApple3');
   await settleRows(page);
-  await page.clock.runFor(180);
+  await page.clock.runFor(432);
   await append('\n\n> Name');
   await append('\n\n> Name | Count\n> --- | ---\n> Pear | 2');
   expect(await tableFade(page)).toBe('NameCountPear2');
@@ -801,12 +821,12 @@ for (const phase of ['completion', 'history restore']) {
         await expect(image).toHaveCount(0);
         await toggle.click();
       }
-      await expect(image).toHaveCSS('opacity', '0.35');
+      await expect(image).toHaveCSS('opacity', '0.2');
     } finally {
       gate.resolve();
     }
     await expect(image).toHaveAttribute('data-image-state', 'ready');
-    await expect(image).toHaveCSS('transition-duration', '0.2s');
+    await expect(image).toHaveCSS('transition-duration', '0.36s');
     await expect.poll(() => fades.jsonValue()).toEqual(['Delayed']);
   });
 }
@@ -885,6 +905,17 @@ test('Live final replies after a process appear without animating the message ro
       .locator('[data-reply] p')
       .evaluateAll((nodes) => nodes.map((el) => el.getAnimations().map((a) => a.id)))
   ).toEqual([[], ['mar-reply-final']]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect
+    .poll(
+      () =>
+        page
+          .locator('[data-reply] p')
+          .last()
+          .evaluate((el) => el.getAnimations().length),
+      { timeout: 1200 }
+    )
+    .toBe(0);
   await expect(page.getByText('Finished reviewing files.', { exact: true })).toBeVisible();
   expect(await starts.jsonValue()).toEqual([]);
 });
@@ -916,7 +947,7 @@ test('Live table thumbnails own their fade without a second table or row fade', 
   await expect(images.first()).toHaveAttribute('data-image-state', 'ready');
   await append('\n|B|![B](cell.svg)|');
   await expect(images.nth(1)).toHaveAttribute('data-image-state', 'ready');
-  await expect(images.nth(1)).toHaveCSS('transition-duration', '0.2s');
+  await expect(images.nth(1)).toHaveCSS('transition-duration', '0.36s');
   expect(await starts.jsonValue()).toEqual(['TR']);
   await append('\n|C|No image|');
   expect(await starts.jsonValue()).toEqual(['TR', 'TR']);
@@ -931,8 +962,8 @@ test('Dense live batches leave room for a new row and a new code suffix at the l
   await page.clock.runFor(77);
   await append('next|row');
   expect(await batchText(page)).toBe('AB' + '12'.repeat(127));
-  await expect(page.locator('[data-reply] tr').last()).toHaveCSS('opacity', '0.35');
-  await page.clock.runFor(240);
+  await expect(page.locator('[data-reply] tr').last()).toHaveCSS('opacity', '0.2');
+  await page.clock.runFor(432);
   await append('\n\n~~~text\n' + 'x\n'.repeat(255) + 'end');
   await append('!');
   const ranges = await page.evaluate(() =>
@@ -1016,7 +1047,7 @@ test('A delta continuing a grapheme displays in full without suppressing later b
 }) => {
   const input = await openTextStream(page);
   const reply = page.locator('[data-reply]');
-  const hidden = () =>
+  const lightTail = () =>
     page.evaluate(
       () => CSS.highlights.get('mar-reply-tail')?.values().next().value?.toString() ?? ''
     );
@@ -1032,10 +1063,10 @@ test('A delta continuing a grapheme displays in full without suppressing later b
     await input.fill(suffix + '自然流畅');
     text += prefix + suffix + '自然流畅';
     await expect(reply).toHaveText(text);
-    expect(await hidden()).toBe('');
+    expect(await lightTail()).toBe('');
     await input.fill('正常输出测试');
     text += '正常输出测试';
-    expect(await hidden()).toBe('常输出测试');
+    expect(await lightTail()).toBe('常输出测试');
   }
 });
 
@@ -1429,6 +1460,80 @@ test('Mermaid defaults stay compact and readable in the conversation theme', asy
       });
     }
   }
+});
+
+for (const [kind, blank, visible] of [
+  ['math', '\\quad \\phantom{x} \\phantom{\\frac{1}{2}} \\rule{0pt}{1em}', ' + y'],
+  ['mermaid', 'flowchart LR\n', ' A --> B']
+] as const) {
+  test(`Live ${kind} waits for visible output before using its first reveal`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(fixture.url + 'conversation-style.html?text-stream');
+    const append = streamBatch(page.getByTestId('stream-text'));
+    const block = page.locator(`[data-reply] [data-fence-preview="${kind}"]`).last();
+    // A closed, empty render must not be mistaken for a usable preview.
+    await append(`~~~${kind}\n${blank}\n~~~\n\n`);
+    await expect(block.locator('pre')).toBeVisible();
+    await append(`~~~${kind}\n${blank}`);
+    await expect(block).toHaveCSS('height', '0px');
+    await expect(block.locator('[data-fence-view]')).toHaveCount(0);
+    await append(visible);
+    await expect(block.locator('[data-fence-view]')).toBeVisible();
+    await expect(block.locator('pre')).toBeHidden();
+  });
+}
+
+test('Streaming preview headers never flash an empty code card between batches', async ({
+  page
+}) => {
+  await page.goto(fixture.url + 'conversation-style.html?text-stream');
+  const append = streamBatch(page.getByTestId('stream-text'));
+  const reply = page.locator('[data-reply]');
+  await append('### Panel');
+  const height = () => reply.evaluate((el) => el.getBoundingClientRect().height);
+  const initial = await height();
+  for (const fragment of ['\n\n~~~', 'ui', '/t', 'sx', '\nexport default function Panel(){']) {
+    await append(fragment);
+    await expect(reply.locator('[data-code-block]:visible')).toHaveCount(0);
+    expect(await height()).toBe(initial);
+  }
+  await append('return <p>Ready</p>}\n~~~\n\n```ma');
+  await expect(reply.getByText('Ready', { exact: true })).toBeVisible({ timeout: 15000 });
+  await expect(reply.locator('pre:visible')).toHaveCount(0);
+  await append('ke\nall: build\n```\n\n~~~');
+  await expect(reply.locator('pre:visible')).toHaveText('all: build');
+  await page.getByTestId('finish-text').click();
+  await expect(reply.locator('pre:visible')).toHaveCount(2);
+});
+
+test('Live formulas and diagrams reveal only their first valid preview', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(fixture.url + 'conversation-style.html?text-stream');
+  const append = streamBatch(page.getByTestId('stream-text'));
+  const reply = page.locator('[data-reply]');
+  const events = await page.evaluateHandle(() => {
+    const starts: string[] = [];
+    document.addEventListener('animationstart', (event) => {
+      const node = event.target as Element;
+      if (node.closest('.markdown-math,.markdown-mermaid'))
+        starts.push(node.className + ' ' + getComputedStyle(node).animationDuration);
+    });
+    return starts;
+  });
+  await append('~~~math\n\\frac{1}{2}');
+  await expect.poll(() => events.jsonValue()).toEqual(['markdown-math 0.56s']);
+  await append(' + \\frac{3}{4}');
+  await expect(reply.locator('math mfrac')).toHaveCount(2);
+  await append('\n~~~\n\n~~~mermaid\nflowchart LR\n A --> B\n');
+  const diagram = reply.locator('.markdown-mermaid');
+  await expect(diagram).toBeVisible();
+  await expect(diagram).not.toHaveAttribute('data-streaming-reveal', '');
+  await append(' B --> C\n~~~');
+  await expect(diagram.locator('svg')).toContainText('C');
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  );
+  expect(await events.jsonValue()).toEqual(['markdown-math 0.56s', 'markdown-mermaid 0.56s']);
 });
 
 test('Open Mermaid prefixes keep their scale until the closing fence', async ({ page }) => {

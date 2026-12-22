@@ -1,7 +1,7 @@
 declare module 'virtual:mar-interactive-preview-runtime' {
   export function mountPreview(
     holder: HTMLElement,
-    reveal: () => void,
+    reveal: (revealGroups?: () => boolean) => void,
     fallback: () => void
   ): {
     dispose(): void;

@@ -35,13 +35,25 @@ const sheet = new CSSStyleSheet();
 sheet.replaceSync(styles + textStyles);
 
 /** One fence owns its renderer, streaming revisions and first-content observers. */
-export function mountPreview(holder: HTMLElement, reveal: () => void, fallback: () => void) {
+export function mountPreview(
+  holder: HTMLElement,
+  reveal: (revealGroups?: () => boolean) => void,
+  fallback: () => void
+) {
   const shadow = holder.attachShadow({ mode: 'open' });
   shadow.adoptedStyleSheets = [sheet];
   const surface = document.createElement('div');
   surface.id = 'preview';
   surface.setAttribute('role', 'group');
   shadow.append(surface);
+  // Capture native events once per surface; never wrap or replace React nodes.
+  function imageSettled(event: Event) {
+    const image = event.target;
+    // React may add dimensions after decoding, without another load event.
+    if (image instanceof HTMLImageElement) image.dataset.marLoaded = event.type;
+  }
+  surface.addEventListener('load', imageSettled, true);
+  surface.addEventListener('error', imageSettled, true);
   // Cancel navigation before a local handler can stop propagation. Keep React's submit
   // handlers and native dialog dismissal, neither of which needs a page navigation.
   surface.addEventListener(
@@ -89,8 +101,8 @@ export function mountPreview(holder: HTMLElement, reveal: () => void, fallback: 
     mutations.disconnect();
     if (!ready) {
       ready = true;
-      reveal();
       if (!finalRequested) additions = observeStreamingReveal(surface, holder);
+      reveal(additions?.firstFrame);
     }
     if (finished) clearTimeout(deadline);
   }

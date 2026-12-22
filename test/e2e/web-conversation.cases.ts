@@ -1,6 +1,12 @@
+import {
+  stationReport,
+  inspectionReport,
+  panelStart,
+  panelEnd
+} from './support/streaming-conversation.js';
 import { mockWorkspaceUploadRelay } from './support/mock-workspace-upload-relay.js';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
-import { expect, test, type Locator, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import type { AgentEvent } from '../../mar-agent/src/index.js';
 import { MarAgentConversationNormalizer } from '../../mar-node/src/runner/mar-agent/conversation-normalizer.js';
 import {
@@ -278,9 +284,7 @@ test('Assistant Markdown images use compact thumbnails and the conversation imag
   await expect(gifDialog.getByRole('button', { name: '查看原图' })).toHaveCount(0);
 });
 
-test('Live handoff follows the tail from idle through command and final reply', async ({
-  page
-}, testInfo) => {
+async function startLiveReply(page: Page, prompt: string) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.addInitScript(() => localStorage.setItem('mar.theme', 'dark'));
@@ -341,7 +345,7 @@ test('Live handoff follows the tail from idle through command and final reply', 
   await expect(scroll).toContainText('Earlier reply.');
   await expect.poll(gap).toBeLessThanOrEqual(1);
   const input = page.getByRole('textbox', { name: '输入消息' });
-  await input.fill('检查文件树的交互测试结果。');
+  await input.fill(prompt);
   const sent = page.waitForResponse((res) => res.url().endsWith('/session-1/messages'));
   await input.press('Enter');
   const request = (await sent).request().postDataJSON();
@@ -351,25 +355,6 @@ test('Live handoff follows the tail from idle through command and final reply', 
     kind: 'user_message',
     status: 'COMPLETED',
     payload: { text: request.content, clientMessageId: request.clientMessageId }
-  };
-  const reasoning = {
-    id: 'plan-read',
-    kind: 'reasoning',
-    status: 'COMPLETED',
-    startedAt: run.startedAt,
-    processGroup: { id: 'check', isStart: true },
-    payload: {
-      representation: 'summary',
-      sections: [{ index: 0, text: '正在核对目录展开和选中状态' }]
-    }
-  };
-  const command = {
-    id: 'test',
-    kind: 'command_execution',
-    processGroup: { id: 'check' },
-    payload: { command: 'pnpm test', exitCode: 0 },
-    startedAt: Date.now(),
-    status: 'IN_PROGRESS'
   };
   const publish = async (items: Record<string, unknown>[]) => {
     const turn = {
@@ -390,6 +375,45 @@ test('Live handoff follows the tail from idle through command and final reply', 
       }
     ]).conversation.segments;
     await emitMockSessionEvent(page, 'conversation', { sessionId: session.id, turn, segments });
+  };
+  const finish = async () => {
+    await emitMockSessionEvent(page, 'run', {
+      run: {
+        ...run,
+        status: 'SUCCEEDED',
+        completedAt: Date.now(),
+        clientMessageId: request.clientMessageId
+      }
+    });
+    await emitMockSessionEvent(page, 'session', { session });
+  };
+  return { scroll, gap, run, session, user, publish, finish };
+}
+test('Live handoff follows the tail from idle through command and final reply', async ({
+  page
+}, testInfo) => {
+  const { scroll, gap, run, session, user, publish, finish } = await startLiveReply(
+    page,
+    '检查文件树的交互测试结果。'
+  );
+  const reasoning = {
+    id: 'plan-read',
+    kind: 'reasoning',
+    status: 'COMPLETED',
+    startedAt: run.startedAt,
+    processGroup: { id: 'check', isStart: true },
+    payload: {
+      representation: 'summary',
+      sections: [{ index: 0, text: '正在核对目录展开和选中状态' }]
+    }
+  };
+  const command = {
+    id: 'test',
+    kind: 'command_execution',
+    processGroup: { id: 'check' },
+    payload: { command: 'pnpm test', exitCode: 0 },
+    startedAt: Date.now(),
+    status: 'IN_PROGRESS'
   };
   await publish([user]);
   await expect(scroll.locator('.user_message')).toBeVisible();
@@ -419,15 +443,7 @@ test('Live handoff follows the tail from idle through command and final reply', 
     }
   ]);
   await expect(label).toHaveText('已完成');
-  await emitMockSessionEvent(page, 'run', {
-    run: {
-      ...run,
-      status: 'SUCCEEDED',
-      completedAt: Date.now(),
-      clientMessageId: request.clientMessageId
-    }
-  });
-  await emitMockSessionEvent(page, 'session', { session });
+  await finish();
   await expect(scroll.locator('.process-content')).toHaveCount(0);
   await expect(page.locator('.composer-working')).toHaveCount(0);
   await expect.poll(gap).toBeLessThanOrEqual(1);
@@ -583,16 +599,19 @@ test('Sending an image in an idle session follows the latest message after its t
     await expect(thumbnail).toHaveCount(1);
     await expect(thumbnail).toHaveCSS('filter', 'opacity(0)');
     await expect.poll(bottomGap).toBeLessThanOrEqual(1);
+    const frame = thumbnail.locator('..');
+    await expect(frame).toHaveCSS('height', '120px');
     const height = await region.evaluate((el) => el.scrollHeight);
     thumbnailPending.resolve();
     await expect
       .poll(() => thumbnail.evaluate((el: HTMLImageElement) => el.naturalWidth))
       .toBe(320);
-    await expect.poll(() => region.evaluate((el) => el.scrollHeight)).toBeGreaterThan(height);
+    await expect(frame).toHaveCSS('height', '120px');
+    await expect.poll(() => region.evaluate((el) => el.scrollHeight)).toBe(height);
     await expect.poll(bottomGap).toBeLessThanOrEqual(1);
     await expect(thumbnail).toBeInViewport();
     await expect(thumbnail).toHaveCSS('filter', 'none');
-    await expect(thumbnail).toHaveCSS('transition-duration', '0.2s');
+    await expect(thumbnail).toHaveCSS('transition-duration', '0.36s');
   } finally {
     thumbnailPending.resolve();
   }
@@ -5262,3 +5281,154 @@ for (const recovery of ['切换会话', '断线重连', '可见性恢复'] as co
     await page.screenshot({ path: testInfo.outputPath('realtime-recovery.png'), fullPage: true });
   });
 }
+
+test.describe('Streaming UI replay', () => {
+  const replay = test.extend({ video: { mode: 'on', size: { width: 1440, height: 900 } } });
+  async function startReport(page: Page, releaseImages?: Promise<void>) {
+    test.setTimeout(90000);
+    const { scroll, gap, run, session, user, publish, finish } = await startLiveReply(
+      page,
+      '生成城市观测站巡检报告。'
+    );
+    await page.route('https://example.org/station*.svg', async (route) => {
+      const url = route.request().url();
+      if (url.endsWith('offline.svg')) return route.fulfill({ status: 404 });
+      await releaseImages;
+      const square = url.endsWith('2.svg');
+      const portrait = url.endsWith('1.svg');
+      await new Promise((resolve) => setTimeout(resolve, portrait ? 600 : 1300));
+      await route.fulfill({
+        contentType: 'image/svg+xml',
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="${square || portrait ? 240 : 360}" height="${portrait ? 360 : 240}" viewBox="0 0 360 240" preserveAspectRatio="xMidYMid slice"><rect width="360" height="240" fill="#cde8ef"/><circle cx="250" cy="80" r="40" fill="white"/><path d="M0 160L120 100L240 180L300 120L360 160V240H0Z" fill="#598779"/></svg>`
+      });
+    });
+    let text = '';
+    const message = (status: string) => ({
+      id: 'final',
+      kind: 'assistant_message',
+      status,
+      payload: { text }
+    });
+    await publish([user, message('IN_PROGRESS')]);
+    const reply = scroll.locator('[data-quote-message-id="final"]');
+    const append = async (batch: string) => {
+      text += batch;
+      await emitMockSessionEvent(page, 'conversation', {
+        sessionId: session.id,
+        delta: {
+          runId: run.id,
+          turnId: 'answer',
+          segmentId: 'answer:segment:0',
+          segmentIndex: 0,
+          itemId: 'final',
+          text: batch,
+          createdAt: Date.now()
+        }
+      });
+    };
+    const complete = async (counter: Locator) => {
+      await append('巡检结束。');
+      await publish([user, message('COMPLETED')]);
+      await finish();
+      await expect(page.locator('.composer-working')).toHaveCount(0);
+      await expect(counter).toBeVisible();
+      await expect(reply.getByText('巡检结束。')).toBeInViewport();
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+    };
+    return { scroll, gap, append, reply, complete };
+  }
+  replay(
+    'Mixed streaming report keeps previews, interaction and reading position stable',
+    async ({ page }) => {
+      const { reply, append, complete } = await startReport(page);
+      for (const batch of stationReport) {
+        const started = Date.now();
+        await append(batch);
+        if (batch.endsWith('交互面板\n\n~~~')) {
+          await expect(reply.getByText('04 · 交互面板')).toBeVisible();
+          await expect(reply.locator('pre:visible')).toHaveCount(1);
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.max(0, started + 200 - Date.now()))
+        );
+      }
+      await expect(reply.locator('tbody tr')).toHaveCount(3);
+      await expect(reply.locator('.markdown-math')).toBeVisible();
+      await expect(reply.locator('.markdown-mermaid svg').first()).toBeVisible();
+      await expect(reply.locator('img[data-image-state="ready"]')).toHaveCount(2);
+      for (const image of await reply.locator('img').all()) {
+        await expect(image.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(image).toHaveCSS('border-top-width', '0px');
+      }
+      await reply.getByRole('button', { name: '复核下一站' }).click();
+      const counter = reply.getByText('已复核 1 个站点');
+      await expect(counter).toBeVisible();
+      await append('\n备用相机：![离线](https://example.org/stationoffline.svg)\n\n');
+      await expect(reply.locator('img[data-image-state="failed"]')).toHaveCount(1);
+      await complete(counter);
+    }
+  );
+  replay(
+    'Long inspection preserves an unfinished panel and manual scroll through burst updates',
+    async ({ page }) => {
+      const images = Promise.withResolvers<void>();
+      const { scroll, gap, reply, append, complete } = await startReport(page, images.promise);
+      // Measure before releasing any response, even on a slow runner. Bottom
+      // following can mask layout shifts in viewport coordinates.
+      const caption = reply.getByText('依次为河岸、林荫、城区。');
+      const position = () =>
+        caption.evaluate(
+          (el) => el.getBoundingClientRect().top + el.closest('.conversation-scroll')!.scrollTop
+        );
+      let baseline: number;
+      try {
+        for (const batch of inspectionReport) {
+          await append(batch);
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        await expect(reply.locator('tbody tr')).toHaveCount(12);
+        await expect(reply.locator('input[type=checkbox]')).toHaveCount(3);
+        await expect(reply.locator('.markdown-math')).toBeVisible();
+        await expect(reply.locator('.markdown-mermaid')).toContainText('生成报告');
+        await expect(caption).toBeVisible();
+        await expect(reply.locator('img:not([data-image-state])')).toHaveCount(3);
+        await expect.poll(gap).toBeLessThanOrEqual(1);
+        baseline = await position();
+      } finally {
+        images.resolve();
+      }
+      await expect(reply.locator('img[data-image-state="ready"]')).toHaveCount(3);
+      expect(await position()).toBeCloseTo(baseline, 0);
+      await append(panelStart);
+      const button = reply.getByRole('button', { name: '复核下一站' });
+      await button.click();
+      await button.click();
+      const counter = reply.getByText('已复核 2 个站点');
+      await expect(counter).toBeVisible();
+      for (const batch of panelEnd) {
+        await append(batch);
+        await expect(counter).toBeVisible();
+      }
+      await expect(reply.locator('progress')).toHaveAttribute('value', '2');
+      await append('### 08 · 逐站记录\n\n');
+      for (let i = 1; i <= 20; i++) {
+        await append(`**记录 ${i}** · 每 15 分钟更新一次。\n\n`);
+        await new Promise((resolve) => setTimeout(resolve, 65));
+      }
+      await expect(reply.getByText('记录 20', { exact: true })).toBeAttached();
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+      await scroll.hover();
+      await page.mouse.wheel(0, -500);
+      await expect.poll(gap).toBeGreaterThan(300);
+      const top = () => scroll.evaluate((el) => el.scrollTop);
+      const anchor = await top();
+      for (let i = 1; i <= 10; i++) await append(`**观察 ${i}** · 复核站点记录。\n\n`);
+      await expect(reply.getByText('观察 10', { exact: true })).toBeAttached();
+      expect(await top()).toBeCloseTo(anchor, 0);
+      await page.mouse.wheel(0, 6000);
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+      await append('### 09 · 总结\n\n');
+      await complete(counter);
+    }
+  );
+});

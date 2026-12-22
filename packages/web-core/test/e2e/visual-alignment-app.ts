@@ -1,3 +1,7 @@
+import {
+  composerSecretClient,
+  type SecretTarget
+} from '../../src/service/composer-secret-service.js';
 import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
 import { createTooltipApp as createApp } from './tooltip-app.js';
 import {
@@ -119,6 +123,11 @@ const conversationSnapshot = ref({
       ]
 });
 const conversationWorkspace = {
+  effortOverride: ref(undefined),
+  secretClient: (target: SecretTarget) =>
+    composerSecretClient(async () => {
+      throw new Error('Unexpected secret request');
+    }, target),
   composerDraft: createConversationDraftService(),
   templateChanging: ref(false),
   snapshot: conversationSnapshot,
