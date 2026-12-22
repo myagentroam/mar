@@ -43,6 +43,8 @@ export class ConnectorSyncService {
   private request: AbortController | undefined;
   private inFlight: Promise<void> | undefined;
   private generation = 0;
+  // Only a successful read or atomic write establishes what a restart can still need.
+  private persisted: readonly ConnectorPackage[] | undefined;
   private snapshotDirty = false;
   private started = false;
   private online = false;
@@ -166,7 +168,9 @@ export class ConnectorSyncService {
     const restored = await store.readActive();
     if (this.store) return;
     this.store = store;
-    for (const pkg of restored) {
+    this.persisted = restored;
+    this.snapshotDirty = restored === undefined;
+    for (const pkg of restored ?? []) {
       if (pkg.runtimeApiVersion === CONNECTOR_RUNTIME_API_VERSION) this.active.set(pkg.id, pkg);
     }
     // Startup includes the snapshot in registration. A later storage recovery must
@@ -185,6 +189,7 @@ export class ConnectorSyncService {
     signal: AbortSignal
   ): Promise<void> {
     const before = JSON.stringify(this.capability());
+    const store = this.requireStore();
     try {
       const response = await this.fetcher(`${baseUrl(config.serverUrl)}/api/connectors/packages`, {
         headers: { ...nodeHeaders(config), accept: 'application/x-ndjson' },
@@ -203,12 +208,9 @@ export class ConnectorSyncService {
           nextFailures.set(descriptor.id, 'RUNTIME_API_INCOMPATIBLE');
           continue;
         }
-        let installed = this.requireStore().get(descriptor.contentHash);
-        if (installed && installed.package.id !== descriptor.id) {
-          nextFailures.set(descriptor.id, 'CONNECTOR_MANIFEST_MISMATCH');
-          continue;
-        }
         try {
+          let installed = await store.stageCached(descriptor);
+          if (!this.isCurrent(generation, signal)) return;
           if (!installed) {
             const packageUrl =
               `${baseUrl(config.serverUrl)}/api/connectors/packages/` +
@@ -221,7 +223,7 @@ export class ConnectorSyncService {
             if (!packageResponse.ok) throw new Error('SYNC_FAILED');
             const archive = await readBoundedBytes(packageResponse, descriptor.size);
             if (!this.isCurrent(generation, signal)) return;
-            installed = await this.requireStore().install(descriptor, archive);
+            installed = await store.install(descriptor, archive);
           }
           // Only the distribution label can change independently of the verified bytes.
           nextActive.set(descriptor.id, { ...installed.package, version: descriptor.version });
@@ -255,20 +257,25 @@ export class ConnectorSyncService {
       if (before !== JSON.stringify(this.capability())) this.options.onCapabilityChange?.();
       if (this.snapshotDirty) {
         try {
-          await this.requireStore().writeActive(this.active.values());
+          const snapshot = [...this.active.values()];
+          await store.writeActive(snapshot);
+          this.persisted = snapshot;
           this.snapshotDirty = false;
         } catch {
           nodeLog('connector.sync.failed', { code: 'CONNECTOR_SNAPSHOT_WRITE_FAILED' });
           // Until the retry succeeds, restart still depends on the last committed index.
-          for (const pkg of await this.requireStore().readActive()) {
+          if (!this.persisted) return;
+          for (const pkg of this.persisted) {
             if (this.active.has(pkg.id)) retained.add(pkg.contentHash);
           }
         }
       }
-      await this.requireStore().removeExpired(retained);
+      await store.removeExpired(retained);
     } catch {
       if (signal.aborted || !this.isCurrent(generation, signal)) return;
       // A network failure is not a removal signal and must preserve the last known good snapshot.
+    } finally {
+      await store.finishStaging();
     }
   }
 

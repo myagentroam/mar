@@ -36,6 +36,9 @@ export interface ConnectorVersionReference extends StoredConnectorVersion {
 export class ConnectorStore {
   private readonly versions = new Map<string, StoredConnectorVersion>();
   private readonly references = new Map<string, number>();
+  private readonly expired = new Set<string>();
+  private readonly stagingPins: ConnectorVersionReference[] = [];
+  private readonly removals = new Map<string, Promise<boolean>>();
   private initialized = false;
 
   constructor(private readonly root: string) {}
@@ -89,7 +92,7 @@ export class ConnectorStore {
   }
 
   /** A retained directory may belong to a pending run or a rolled-back release. */
-  async readActive(): Promise<ConnectorPackage[]> {
+  async readActive(): Promise<ConnectorPackage[] | undefined> {
     this.assertInitialized();
     const active: ConnectorPackage[] = [];
     try {
@@ -107,8 +110,9 @@ export class ConnectorStore {
         if (stored?.package.id === id)
           active.push({ ...stored.package, version: label.data.version });
       }
-    } catch {
-      // With no readable snapshot, only a fresh catalog can establish activation.
+    } catch (error) {
+      // A missing index has no dependencies. An unreadable one may still be recoverable.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
     }
     return active;
   }
@@ -132,6 +136,22 @@ export class ConnectorStore {
     return this.versions.get(contentHash);
   }
 
+  /** A pending reactivation must not cancel retirement before the catalog commits. */
+  async stageCached(pkg: ConnectorPackage): Promise<StoredConnectorVersion | undefined> {
+    const key = pkg.contentHash;
+    const removing = this.removals.get(key);
+    if (removing) await removing;
+    const stored = this.get(key);
+    if (stored && stored.package.id !== pkg.id) throw new Error('CONNECTOR_MANIFEST_MISMATCH');
+    if (stored && this.expired.has(key)) this.stagingPins.push(this.acquire(stored.package));
+    return stored;
+  }
+
+  /** End the single catalog pass, whether it committed or was interrupted. */
+  async finishStaging(): Promise<void> {
+    await Promise.allSettled(this.stagingPins.splice(0).map((pin) => pin.release()));
+  }
+
   acquire(pkg: ConnectorPackage): ConnectorVersionReference {
     const key = pkg.contentHash;
     this.assertInitialized();
@@ -146,8 +166,12 @@ export class ConnectorStore {
         if (released) return;
         released = true;
         const count = this.references.get(key) ?? 0;
-        if (count <= 1) this.references.delete(key);
-        else this.references.set(key, count - 1);
+        if (count > 1) {
+          this.references.set(key, count - 1);
+          return;
+        }
+        this.references.delete(key);
+        if (this.expired.delete(key)) await this.remove(key);
       }
     };
   }
@@ -251,19 +275,25 @@ export class ConnectorStore {
     const stored = this.versions.get(key);
     if (!stored || (this.references.get(key) ?? 0) !== 0) return false;
     this.versions.delete(key);
-    try {
-      await rm(stored.directory, { recursive: true, force: true });
-    } catch (error) {
-      this.versions.set(key, stored);
-      throw error;
-    }
-    return true;
+    const removal = rm(stored.directory, { recursive: true, force: true })
+      .then(() => true)
+      .catch((error) => {
+        this.versions.set(key, stored);
+        throw error;
+      })
+      .finally(() => this.removals.delete(key));
+    this.removals.set(key, removal);
+    return removal;
   }
 
   async removeExpired(retain: ReadonlySet<string>): Promise<void> {
     this.assertInitialized();
+    // Commit retention before any fallible deletion or concurrent pin release.
+    for (const key of retain) this.expired.delete(key);
     for (const key of this.versions.keys()) {
-      if (!retain.has(key) && (this.references.get(key) ?? 0) === 0) await this.remove(key);
+      if (retain.has(key)) continue;
+      if (this.references.has(key)) this.expired.add(key);
+      else await this.remove(key);
     }
   }
 

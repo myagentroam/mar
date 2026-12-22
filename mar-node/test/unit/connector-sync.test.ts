@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ConnectorPackage } from '@myagentroam/protocol';
@@ -341,6 +341,118 @@ describe('ConnectorSyncService', () => {
       await restarted.stop();
     }
   });
+
+  it.each([false, true])(
+    'preserves the restart package when the index is unreadable and unwritable (cold start: %s)',
+    async (cold) => {
+      const root = await temporaryRoot();
+      const first = makePackage('1.0.0', 'first');
+      const next = makePackage('1.0.0', 'next');
+      let current = first;
+      const start = () =>
+        createService(root, async (url) =>
+          String(url).endsWith('/packages')
+            ? json({ packages: [current.descriptor] })
+            : new Response(current.archive)
+        );
+      let service = await start();
+      await refresh(service);
+      const pin = await service.acquire('imagegen', '1.0.0');
+      const index = path.resolve(pin.directory, '../../active.json');
+      await pin.release();
+      if (cold) await service.stop();
+      // A directory blocks both reading and atomically replacing the index, even as root.
+      await rename(index, index + '.bak');
+      await mkdir(index);
+      try {
+        current = next;
+        if (cold) service = await start();
+        await refresh(service);
+        expect(service.capability().packages).toEqual([next.descriptor]);
+      } finally {
+        await service.stop();
+        await rm(index, { recursive: true });
+        await rename(index + '.bak', index);
+      }
+      let offline = true;
+      const restarted = await createService(root, async (url) => {
+        if (offline) return new Response(null, { status: 503 });
+        return String(url).endsWith('/packages')
+          ? json({ packages: [next.descriptor] })
+          : new Response(next.archive);
+      });
+      try {
+        await refresh(restarted);
+        expect(restarted.capability().packages).toEqual([first.descriptor]);
+        offline = false;
+        await refresh(restarted);
+        expect(restarted.capability().packages).toEqual([next.descriptor]);
+        await expect(readFile(path.join(pin.directory, 'index.js'))).rejects.toMatchObject({
+          code: 'ENOENT'
+        });
+      } finally {
+        await restarted.stop();
+      }
+    }
+  );
+
+  it.each(['withdrawn', 'reactivated', 'interrupted'])(
+    'reclaims withdrawn pins after failed index writes unless reactivation commits (%s)',
+    async (scenario) => {
+      const root = await temporaryRoot();
+      const artifact = makePackage('1.0.0');
+      const other = makePackage('1.0.0', 'other', 'other');
+      let catalog = [artifact.descriptor];
+      let stagedFile: string | undefined;
+      const service = await createService(root, async (url) => {
+        if (String(url).endsWith('/packages')) return json({ packages: catalog });
+        if (String(url).includes('/other/')) {
+          // The last task finishes while the next catalog is still being staged.
+          await last.release();
+          stagedFile = await readFile(file, 'utf8');
+          if (scenario === 'interrupted') service.disconnected();
+          return new Response(null, { status: 503 });
+        }
+        return new Response(artifact.archive);
+      });
+      await refresh(service);
+      const first = await service.acquire('imagegen', '1.0.0');
+      const last = await service.acquire('imagegen', '1.0.0');
+      const file = path.join(last.directory, 'index.js');
+      const write = vi
+        .spyOn(ConnectorStore.prototype, 'writeActive')
+        .mockRejectedValue(new Error('Disk full'));
+      try {
+        catalog = [];
+        await refresh(service);
+        await expect(service.acquire('imagegen', '1.0.0')).rejects.toThrow(
+          'CONNECTOR_VERSION_UNAVAILABLE'
+        );
+        await first.release();
+        expect(await readFile(file, 'utf8')).toContain('1.0.0');
+        if (scenario !== 'withdrawn') {
+          catalog = [artifact.descriptor, other.descriptor];
+          await refresh(service);
+          expect(stagedFile).toContain('1.0.0');
+        }
+        await last.release();
+        if (scenario === 'reactivated') expect(await readFile(file, 'utf8')).toContain('1.0.0');
+        else await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
+      } finally {
+        write.mockRestore();
+        await service.stop();
+      }
+      const restarted = await createService(root, async () => new Response(null, { status: 503 }));
+      try {
+        await refresh(restarted);
+        expect(restarted.capability().packages).toEqual(
+          scenario === 'reactivated' ? [artifact.descriptor] : []
+        );
+      } finally {
+        await restarted.stop();
+      }
+    }
+  );
 
   it('does not reuse a cached archive under another package ID', async () => {
     const artifact = makePackage('1.0.0');
