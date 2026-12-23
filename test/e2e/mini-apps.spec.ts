@@ -884,13 +884,18 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await refresh.hover();
   await expect(refresh).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   const tabBox = (await selected.boundingBox())!;
+  const selectedSurface = (await selected.locator('..').boundingBox())!;
+  expect(selectedSurface.height).toBe(24);
+  expect(tabBox.height).toBeGreaterThanOrEqual(24);
+  const toolbarBox = (await notebookFrame.locator('header').boundingBox())!;
+  expect(toolbarBox.height).toBe(29);
   let previousRight: number | undefined;
   for (const control of [more, notebookFrame.locator('#add'), refresh]) {
     const box = (await control.boundingBox())!;
     expect(box.width).toBe(box.height);
     expect(box.width).toBeGreaterThanOrEqual(24);
     expect(box.y + box.height / 2).toBeCloseTo(tabBox.y + tabBox.height / 2, 0);
-    expect(tabBox.y + tabBox.height - box.y - box.height).toBeGreaterThanOrEqual(4);
+    expect(toolbarBox.y + toolbarBox.height - 1 - box.y - box.height).toBeGreaterThanOrEqual(4);
     if (previousRight !== undefined) expect(box.x - previousRight).toBeCloseTo(4, 0);
     previousRight = box.x + box.width;
   }
