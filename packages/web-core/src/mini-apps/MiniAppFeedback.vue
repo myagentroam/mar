@@ -8,7 +8,6 @@ import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarMessage } from '@myagentroam/mar-ui/message';
-import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { useMarUiLocale } from '@myagentroam/mar-ui/locale';
 import type { MiniAppFeedbackOptions } from './mini-app-feedback.js';
 const props = defineProps<{ kind: string; options: MiniAppFeedbackOptions; source: string }>();
@@ -41,7 +40,7 @@ function choose(value: unknown) {
     :width="420"
     @closed="emit('finish', result)"
   >
-    <div v-if="source"><MarIcon name="tool" /> {{ source }}</div>
+    <div v-if="source">{{ source }}</div>
     <p v-if="options.message">{{ options.message }}</p>
     <MarInput
       v-if="kind === 'prompt'"

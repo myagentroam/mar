@@ -873,6 +873,9 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(page.getByText('本次运行已结束，请从工作台重新打开。')).toHaveCount(0);
   await expect(page.getByText(/未确认小窗/)).toHaveCount(0);
   await notebookFrame.locator('#add').click();
+  const source = dialog.getByText('便签', { exact: true });
+  await expect(source).toBeVisible();
+  await expect(source.locator('svg')).toHaveCount(0);
   await dialog.getByRole('textbox').fill('second');
   await dialog.getByRole('button', { name: '确定', exact: true }).click();
   await expect(notebookFrame.getByRole('tab', { selected: true })).toHaveText('second');
@@ -905,8 +908,8 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(more).toBeFocused();
   await expect(notebookFrame.getByRole('menu')).toBeHidden();
   await more.click();
-  await notebookFrame.locator('#rename').click();
-  await dialog.getByRole('textbox').fill('renamed');
+  await notebookFrame.getByRole('menuitem', { name: '重命名' }).click();
+  await dialog.getByRole('textbox', { name: '重命名' }).fill('renamed');
   await dialog.getByRole('button', { name: '确定', exact: true }).click();
   await expect(notebookFrame.getByRole('tab', { selected: true })).toHaveText('renamed');
   await notebookFrame.locator('#add').click();
