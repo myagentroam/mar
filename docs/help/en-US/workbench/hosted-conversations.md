@@ -98,7 +98,7 @@ In an existing chat with network access, open the **Related files** panel, selec
 
 When you switch to another chat or Workspace and back, the Browser tab stays open as long as you keep the original chat tab open and use the same environment. If Browser was selected, it reconnects when the side panel is visible. If you were viewing files, select **Browser** to return to it.
 
-When the Agent shows you a page, the browser opens in the active chat. You can both use the same page. To [switch between desktop and mobile sites](browser.md#site-mode), save your work first because the page may reload. Each chat remembers its own choice per hostname.
+When the Agent shows you a page, the browser opens in the active chat. You can both use the same page. All sites and tabs in this chat’s browser, including new tabs, share the same mode. Save your work before you [switch between desktop and mobile sites](browser.md#site-mode). Only the current tab may reload automatically.
 
 **Sign in only if you trust the environment.** With **Browser Use** enabled in **Settings → Browser**, the Agent can see and interact with signed-in pages in this chat. Sign in on the website yourself, then ask the Agent to continue. Never send passwords or verification codes in chat. With Browser Use off, you can still browse manually and the Agent can test pages separately using Playwright.
 
