@@ -482,22 +482,8 @@ export function conversationGroupPreview(
           : translate('presentation.agentMessageReceived');
         break;
       }
-      const board = whiteboardOperation(value);
-      if (board) {
-        text = whiteboardOperationTitle(board);
-        break;
-      }
-      const operation = agentOperation(payload);
-      if (!operation) {
-        text = subagentOperationText(payload);
-        break;
-      }
-      text = [
-        translate(`presentation.agentOperation.${operation.action}`),
-        agentOperationContext(operation)
-      ]
-        .filter(Boolean)
-        .join(' · ');
+      // Reuse the call heading for Agent and whiteboard tools, never the received message body.
+      text = conversationItemText(kind, payload, status);
       break;
     }
   }
@@ -704,15 +690,12 @@ export function conversationItemText(
   if (kind === 'tool_call') {
     const board = whiteboardOperation(value);
     if (board) return whiteboardOperationTitle(board);
-    if (!isSubagentToolCall(value) && isImageGenerationPayload(value))
+    const heading = subagentCallHeading(value);
+    if (heading) return heading;
+    if (isImageGenerationPayload(value))
       return imageGenerationStatus(status ?? 'COMPLETED', 'full');
     const toolName = stringField(value, 'toolName');
     const title = stringField(value, 'title');
-    if (isSubagentToolCall(value)) {
-      return [subagentOperationShortText(value), subagentTaskTitle(value)]
-        .filter(Boolean)
-        .join(' ');
-    }
     if (toolPresentation(payload)) return toolPresentationText(payload, status ?? 'COMPLETED');
     if (toolName.length > 0) return toolName;
     if (title.length > 0) return title;
@@ -921,20 +904,26 @@ export function subagentOperationText(payload: unknown): string {
   );
 }
 
-function subagentOperationShortText(payload: unknown): string {
-  const agent = agentOperation(payload);
-  if (agent) return translate(`presentation.agentOperationShort.${agent.action}`);
-  const value = conversationPayload(payload);
+function subagentCallHeading(value: Record<string, unknown>): string {
+  const agent = agentOperation(value);
+  const action = agent?.action ?? legacySubagentAction(value);
+  if (!action) return '';
+  const context = agent ? agentOperationContext(agent) : legacySubagentTaskTitle(value);
+  return [translate(`presentation.agentOperationShort.${action}`), context]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function legacySubagentAction(value: Record<string, unknown>) {
   const operation = subagentOperation(value);
-  if (!operation) return '';
-  const action = {
+  if (!operation) return undefined;
+  return {
     START: 'START',
     MESSAGE: 'SEND',
     CANCEL: 'STOP',
     RESUME: 'RESUME',
-    STATUS: value?.subagentWait === true ? 'WAIT' : 'VIEW'
+    STATUS: value.subagentWait === true ? 'WAIT' : 'VIEW'
   }[operation];
-  return translate(`presentation.agentOperationShort.${action}`);
 }
 
 function subagentToolDetail(value: Record<string, unknown>): string {
@@ -954,7 +943,7 @@ function subagentToolDetail(value: Record<string, unknown>): string {
     ]),
     ...(operation
       ? []
-      : [detailField(conversationUiEnUS.presentation.task, subagentTaskTitle(value))]),
+      : [detailField(conversationUiEnUS.presentation.task, legacySubagentTaskTitle(value))]),
     detailField(conversationUiEnUS.presentation.model, stringField(value, 'subagentModelName')),
     detailField(conversationUiEnUS.presentation.modelId, stringField(value, 'subagentModelId')),
     detailField(
@@ -1001,9 +990,7 @@ function agentOperationContext(agent: AgentOperationPresentation): string {
   );
 }
 
-function subagentTaskTitle(value: Record<string, unknown>): string {
-  const agent = agentOperation(value);
-  if (agent) return agentOperationContext(agent);
+function legacySubagentTaskTitle(value: Record<string, unknown>): string {
   const toolName = rawTextField(value, 'toolName').trim();
   const title = rawTextField(value, 'title').trim();
   if (title.length > 0 && title.toLowerCase() !== toolName.toLowerCase()) return title;

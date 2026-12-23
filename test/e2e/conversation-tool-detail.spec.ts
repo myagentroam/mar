@@ -222,10 +222,11 @@ for (const [width, theme, locale] of [
     await process.locator('.process-heading').click();
     await process.locator('.conversation-file-change-details > summary').click();
     const agentGroup = process.locator('.subagent-group');
-    await expect(agentGroup.locator('.conversation-group-preview')).toHaveText(
-      locale === 'en-US' ? 'List · tree' : '查询列表 · tree'
-    );
+    await expect(agentGroup.locator('.conversation-group-preview')).toHaveText('list tree');
     await agentGroup.locator('.conversation-record-group > summary').click();
+    await expect(agentGroup.locator('.conversation-tool-detail > summary')).toContainText(
+      'list tree'
+    );
     await agentGroup.locator('.conversation-tool-detail > summary').click();
     const tasks = process.locator('.task-list-items');
     const files = process.locator('.conversation-file-change-list');
@@ -1174,7 +1175,7 @@ for (const [width, theme] of [
       await expect(previews).toHaveText([
         'conversation-presentation.ts',
         'tool_search',
-        '等待 · Luna',
+        'wait Luna',
         'ConversationTimeline.vue',
         'site:developer.mozilla.org Map.groupBy JavaScript reference',
         '读取 MDN 集合分组文档',

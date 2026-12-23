@@ -164,12 +164,35 @@ describe('Collapsed timeline previews', () => {
     const results = [{ agentId: 'child', title: 'Returned task' }];
     for (const targets of [results, []]) {
       const payload = { agentOperation: { action: 'LIST', scope: 'active', targets } };
-      expect(preview('tool_call', payload)).toBe('List · active');
+      expect(preview('tool_call', payload)).toBe('list active');
       expect(conversationItemText('tool_call', payload)).toBe('list active');
     }
     const legacy = { agentOperation: { action: 'LIST', targets: results } };
-    expect(preview('tool_call', legacy)).toBe('List');
+    expect(preview('tool_call', legacy)).toBe('list');
     expect(conversationItemText('tool_call', legacy)).toBe('list');
+  });
+  it.each(['zh-CN', 'en-US'] as const)('shares Agent call headings in %s', (locale) => {
+    localePreferenceService().setLocale(locale);
+    const targets = [{ agentId: 'child', title: 'MAR Mini Apps (Copy 1)' }];
+    for (const action of ['START', 'SEND', 'WAIT', 'VIEW', 'STOP']) {
+      const payload = { agentOperation: { action, targets } };
+      const heading = action.toLowerCase() + ' MAR Mini Apps (Copy 1)';
+      expect(conversationItemText('tool_call', payload)).toBe(heading);
+      expect(preview('tool_call', payload)).toBe(heading);
+      expect(preview('tool_call', payload, heading)).toBe('');
+    }
+    expect(preview('tool_call', { subagentOperation: 'RESUME', title: 'Review' })).toBe(
+      'resume Review'
+    );
+    expect(
+      preview('tool_call', {
+        subagentOperation: 'MESSAGE',
+        toolName: 'send_message',
+        title: 'send_message',
+        subagentId: 'child',
+        inputSummary: 'private'
+      })
+    ).toBe('send');
   });
   it('shows collaboration actions and public names without message bodies', () => {
     localePreferenceService().setLocale('zh-CN');
@@ -183,7 +206,7 @@ describe('Collapsed timeline previews', () => {
           ]
         }
       })
-    ).toBe('等待 · Luna, Terra');
+    ).toBe('wait Luna, Terra');
     expect(
       preview('user_message', {
         text:
