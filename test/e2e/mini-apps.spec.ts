@@ -89,6 +89,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
         JSON.stringify({
           name: v === 'next' ? 'Config 2' : 'Config',
           icon: 'brand.svg',
+          chat: v === 'next',
           settings: {
             key: { type: 'secret', required: true },
             flag: { type: 'boolean', default: true }
@@ -296,6 +297,19 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   Object.assign(auth, await headers());
   const readSettings = async () => (await request.get(app + '/settings')).json();
   const settings = await readSettings();
+  expect(settings).not.toHaveProperty('chat');
+  const agentUrl = '/api/experimental/app-runtime/' + run.runtimeId + '/agent';
+  expect(
+    (await request.get(agentUrl + '?requestId=unknown', { headers: creds(run) })).status()
+  ).toBe(400);
+  expect(
+    (
+      await request.post(agentUrl, {
+        headers: creds(run),
+        data: { requestId: 'blocked', text: 'blocked', callback: false }
+      })
+    ).status()
+  ).toBe(400);
   const patch = () =>
     request.patch(app + '/settings', {
       headers: auth,
@@ -434,6 +448,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
     .getByRole('button', { name: '配置', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('关联对话', { exact: true })).toBeVisible();
   await expect(dialog.getByText('已配置', { exact: true })).toBeVisible();
   await expect(dialog.locator('input[type=password]')).toHaveValue('');
   await dialog.getByRole('button', { name: '取消' }).click();
@@ -659,6 +674,11 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await page.evaluate(() => localStorage.setItem('mar.locale.v2', 'zh-CN'));
   await page.reload();
   await expect(notes).toBeVisible();
+  await notes.getByRole('button', { name: '配置', exact: true }).click();
+  await expect(dialog.getByRole('status')).toHaveText('此小程序无需配置');
+  await expect(dialog.getByRole('textbox')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: '保存' })).toHaveCount(0);
+  await dialog.getByText('关闭', { exact: true }).click();
   const openNotebook = async () => {
     await launcher.click();
     await page.getByRole('link', { name: '便签', exact: true }).click();
@@ -724,7 +744,23 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   const phone = await page.context().newPage();
   try {
     await phone.setViewportSize({ width: 390, height: 844 });
-    await phone.goto((await page.locator('.mini-app-widget a').getAttribute('href'))!);
+    const releaseSdk = Promise.withResolvers<void>();
+    await phone.route('**/mini-app-sdk.js', async (route) => {
+      await releaseSdk.promise;
+      await route.continue();
+    });
+    const waiting = phone.waitForRequest('**/mini-app-sdk.js');
+    try {
+      await phone.goto((await page.locator('.mini-app-widget a').getAttribute('href'))!, {
+        waitUntil: 'domcontentloaded'
+      });
+      await waiting;
+      await expect(phone.locator('iframe')).toHaveCSS('visibility', 'hidden');
+      await expect(phone.locator('html')).toHaveCSS('color-scheme', 'dark');
+    } finally {
+      releaseSdk.resolve();
+    }
+    await expect(phone.locator('iframe')).toBeVisible();
     const mobile = phone.frameLocator('iframe');
     await mobile.getByRole('button', { name: 'renamed' }).click();
     await expect(mobile.locator('#body')).toHaveValue('first draft');
