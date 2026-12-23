@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserNodeService } from '../browser/browser-node-service.js';
 import {
+  browserTool,
   sandboxBrowserAccessPath,
   type BrowserToolAction
 } from '../browser/browser-agent-access.js';
@@ -30,6 +31,7 @@ export async function prepareConversationBrowser(input: {
   network: 'UNRESTRICTED' | 'NONE';
   enabled: boolean;
   interactive: boolean;
+  present: () => void;
   userId: number;
   conversation: { id: string; templateId: string };
   root: string;
@@ -66,9 +68,9 @@ export async function prepareConversationBrowser(input: {
   };
   return {
     bundled,
-    browserUse: async (action, call) => {
-      const result = await owner.execute(scope, action, execution, call);
-      return { content: JSON.stringify(result) };
-    }
+    browserUse: browserTool(
+      (action, call) => owner.execute(scope, action, execution, call),
+      input.present
+    )
   };
 }

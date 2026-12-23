@@ -175,7 +175,8 @@ async function publishRun(
 async function openSessionPerformancePage(
   page: Page,
   theme: string,
-  viewport: { width: number; height: number }
+  viewport: { width: number; height: number },
+  withBrowser = false
 ) {
   await page.setViewportSize(viewport);
   await page.addInitScript(
@@ -187,6 +188,18 @@ async function openSessionPerformancePage(
   );
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
 
+  if (withBrowser)
+    await page.route('**/api/nodes/node-1/workbench-capabilities', (route) =>
+      json(route, {
+        manifest: {
+          manifestVersion: 1,
+          observedAt: 1900000000000,
+          conversation: { available: true, reasonCode: null },
+          files: { available: true, reasonCode: null },
+          browser: { apiVersion: 1, nodeGeneration: 'mock-node-generation', ice: false }
+        }
+      })
+    );
   const sessions = sessionIds.map((id) => ({
     id,
     workspaceId: 'workspace-1',
@@ -257,6 +270,32 @@ async function openSessionPerformancePage(
     createRun(id, index === 0 ? 'run-1' : `run-${id}`, index + 3)
   );
 }
+
+test('Work presents a shared page only to the foreground session', async ({ page }) => {
+  await openSessionPerformancePage(page, 'dark', { width: 1680, height: 900 }, true);
+  const aside = page.locator('.workspace-aside');
+  const present = (sessionId: string) =>
+    emitMockSessionEvent(page, 'conversation', { kind: 'browser-present', sessionId, userId: 1 });
+  await present('session-2');
+  await expect(aside.locator('.node-browser')).toHaveCount(0);
+  await present('session-1');
+  await expect(aside.locator('.node-browser')).toBeVisible();
+  await expect(aside).toHaveCSS('width', '640px');
+  await page.setViewportSize({ width: 880, height: 900 });
+  const back = aside.locator('.workbench-aside-back');
+  await expect(back).toBeInViewport();
+  await back.click();
+  await expect(aside).toBeHidden();
+  await present('session-1');
+  await expect(aside.locator('.node-browser')).toBeInViewport();
+  await back.click();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(aside).toBeHidden();
+  await present('session-1');
+  await expect(aside.locator('.node-browser')).toBeInViewport();
+  await back.click();
+  await expect(aside).toBeHidden();
+});
 
 for (const theme of ['dark', 'daylight'] as const) {
   test(`Session performance follows the latest Run and keeps independent metrics: ${theme}`, async ({

@@ -3,6 +3,7 @@ import { presentConversationWatch, type ReadConversationItem } from './conversat
 import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import {
+  browserPresentationSchema,
   directBrowserMessageSchema,
   browserControlRequestSchema,
   type BrowserControlRequest,
@@ -281,6 +282,24 @@ export class WorkbenchRelayService {
               conversationTarget.templateId
             ));
     if (!allowed) return 'authorization-revoked';
+    // Shared sessions can have other viewers. A browser belongs to the initiating account.
+    if (
+      record(message) &&
+      message.type === 'watch.event' &&
+      record(message.event) &&
+      record(message.event.event)
+    ) {
+      const payload = message.event.event.payload;
+      if (record(payload) && payload.kind === 'browser-present') {
+        const presentation = browserPresentationSchema.safeParse(payload);
+        if (
+          !presentation.success ||
+          connection.share ||
+          presentation.data.userId !== connection.user.userId
+        )
+          return 'unavailable';
+      }
+    }
     if (conversationTarget && this.options.readConversationItem)
       message = await presentConversationWatch(
         this.options.readConversationItem,

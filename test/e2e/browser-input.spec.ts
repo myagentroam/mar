@@ -712,6 +712,64 @@ test('Browser page dialogs fit long prompts and file selection actions without h
   }
 });
 
+test('Browser site mode submenu supports touch in a phone viewport', async ({ browser }) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html');
+  const context = await browser.newContext({
+    hasTouch: true,
+    viewport: { width: 390, height: 740 }
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${fixture.url}browser-input.html?mode&locale=en-US`);
+    await page.getByRole('button', { name: 'Browser commands' }).tap();
+    await page.getByRole('menuitem', { name: 'Desktop site', exact: true }).tap();
+    await page.getByRole('menuitemradio', { name: 'Mobile site' }).tap();
+    await page.locator('.mar-message-box').getByRole('button', { name: 'Reload' }).tap();
+    await page.getByRole('button', { name: 'Browser commands' }).tap();
+    await expect(page.getByRole('menuitem', { name: 'Mobile site', exact: true })).toBeInViewport();
+  } finally {
+    await context.close();
+    await fixture.close();
+  }
+});
+
+test('Browser site mode confirms reload and reflects the Node selection', async ({
+  page
+}, testInfo) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html');
+  try {
+    await page.setViewportSize({ width: 680, height: 640 });
+    await page.goto(`${fixture.url}browser-input.html?mode&locale=zh-CN`);
+    const trigger = page.getByRole('button', { name: '浏览器命令' });
+    await trigger.click();
+    const desktop = page.getByRole('menuitem', { name: '桌面版', exact: true });
+    await desktop.press('ArrowRight');
+    await expect(page.getByRole('menuitemradio', { name: '桌面版' })).toBeChecked();
+    const mobile = page.getByRole('menuitemradio', { name: '移动版' });
+    await page.mouse.move(1, 1);
+    await page.screenshot({ path: testInfo.outputPath('site-menu.png'), animations: 'disabled' });
+    await mobile.click();
+    const box = page.locator('.mar-message-box');
+    await expect(box).toContainText('未提交');
+    await page.screenshot({
+      path: testInfo.outputPath('site-confirm.png'),
+      animations: 'disabled'
+    });
+    await box.getByRole('button', { name: '取消' }).click();
+    await trigger.click();
+    await desktop.click();
+    await expect(mobile).not.toBeChecked();
+    await mobile.click();
+    await box.getByRole('button', { name: '刷新' }).click();
+    await trigger.click();
+    await page.getByRole('menuitem', { name: '移动版', exact: true }).click();
+    await expect(mobile).toBeChecked();
+    await page.screenshot({ path: testInfo.outputPath('site-mobile.png'), animations: 'disabled' });
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Browser zoom is a single menu row that stays open while adjusting', async ({
   page
 }, testInfo) => {

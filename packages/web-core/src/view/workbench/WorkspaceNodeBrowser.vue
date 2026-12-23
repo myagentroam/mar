@@ -45,6 +45,7 @@ import {
   shortcutTooltip
 } from '../../service/console-shortcut-keys.js';
 import { translate as t } from '../../service/locale-preference-service.js';
+import { MarMessageBox } from '../../service/message-box-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 
 const props = defineProps<{
@@ -625,7 +626,31 @@ function zoomPage(direction: 'in' | 'out' | 'reset'): void {
   if (viewVersion !== undefined && !zoomUnavailable(direction))
     props.browser.send({ type: 'page.zoom', viewVersion, direction });
 }
+async function changePageMode(mode: 'desktop' | 'mobile') {
+  const current = snapshot.value;
+  if (!current?.tabControls?.pageMode || current.tabControls.pageMode === mode) return;
+  const browserId = props.browser.browserId();
+  try {
+    await MarMessageBox.confirm(t('browser.modeWarning'), t('browser.pageMode'), {
+      confirmButtonText: t('browser.reload'),
+      cancelButtonText: t('browser.cancel'),
+      signal: lifetime.signal
+    });
+  } catch {
+    return;
+  }
+  if (
+    !lifetime.signal.aborted &&
+    browserId === props.browser.browserId() &&
+    snapshot.value?.viewVersion === current.viewVersion
+  )
+    props.browser.send({ type: 'page.mode', viewVersion: current.viewVersion, mode });
+}
 function command(value: string | number | object): void {
+  if (value === 'desktop' || value === 'mobile') {
+    void changePageMode(value);
+    return;
+  }
   if (value === 'find') {
     // The command menu restores its trigger immediately after emitting the command.
     void nextTick(openFind);
@@ -1368,6 +1393,32 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
             <MarDropdownItem command="history" icon="clock" :disabled="!browser.browserId()">{{
               t('browser.history')
             }}</MarDropdownItem>
+            <MarDropdown
+              v-if="snapshot?.tabControls?.pageMode"
+              submenu
+              :persistent="false"
+              @command="command"
+            >
+              <MarDropdownItem icon="desktop">{{
+                snapshot.tabControls.pageMode === 'mobile'
+                  ? t('browser.mobileSite')
+                  : t('browser.desktopSite')
+              }}</MarDropdownItem>
+              <template #dropdown>
+                <MarDropdownMenu :aria-label="t('browser.pageMode')">
+                  <MarDropdownItem
+                    command="desktop"
+                    :checked="snapshot.tabControls.pageMode === 'desktop'"
+                    >{{ t('browser.desktopSite') }}</MarDropdownItem
+                  >
+                  <MarDropdownItem
+                    command="mobile"
+                    :checked="snapshot.tabControls.pageMode === 'mobile'"
+                    >{{ t('browser.mobileSite') }}</MarDropdownItem
+                  >
+                </MarDropdownMenu>
+              </template>
+            </MarDropdown>
             <template v-if="snapshot?.tabControls">
               <MarDropdownItem
                 command="reopen"

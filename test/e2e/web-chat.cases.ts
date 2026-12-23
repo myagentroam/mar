@@ -3601,6 +3601,28 @@ for (const mobile of [false, true])
     if (mobile) await toggle.click();
     const aside = page.locator('#conversation-aside');
     const browserMenu = aside.getByRole('button', { name: '添加辅助面标签页' });
+    if (mobile) await aside.locator('.workbench-aside-back').click();
+    else await toggle.click();
+    await expect(aside).toHaveCount(0);
+    await emitMockConversationEvent(page, {
+      kind: 'browser-present',
+      conversationId: conversation.id,
+      userId: 1
+    });
+    await expect(aside.locator('.node-browser')).toBeVisible();
+    if (!mobile) await expect(aside).toHaveCSS('width', '640px');
+    await aside.getByRole('tab', { name: /文件/ }).click();
+    await expect(aside.locator('.node-browser')).toHaveCount(0);
+    await emitMockConversationEvent(page, {
+      kind: 'browser-present',
+      conversationId: conversation.id,
+      userId: 1
+    });
+    await expect(aside.locator('.node-browser')).toBeVisible();
+    await aside
+      .getByRole('button', { name: /^关闭\s*浏览器$/u })
+      .first()
+      .click();
     if (!mobile) {
       const chat = page.locator('.conversation-workspace');
       const contentWidth = () => chat.evaluate((element) => element.clientWidth);

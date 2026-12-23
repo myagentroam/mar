@@ -36,10 +36,14 @@ const SIDEBAR_STORAGE_KEY = 'mar.workbench.sidebar-collapsed.v1';
 export const WORKBENCH_PANEL_LIMITS = {
   sidebar: { min: 220, max: 420 },
   compact: { min: 275, max: 600, defaultWidth: 320 },
-  content: { min: 480, max: 960, defaultWidth: 640 }
+  content: { min: 480, max: 1280, defaultWidth: 640 }
 } as const;
 export type WorkbenchPanel = keyof typeof WORKBENCH_PANEL_LIMITS;
 export type AsideViewMode = 'compact' | 'content';
+// Web pages use the content preference but may still fit beside Main at compact width.
+export function webPageAsideMode(contentWidth: number | undefined): AsideViewMode {
+  return contentWidth === undefined ? 'compact' : 'content';
+}
 type PanelWidths = Partial<Record<WorkbenchPanel, number>>;
 
 function panelWidth(panel: WorkbenchPanel, value: unknown): number | undefined {

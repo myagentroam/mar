@@ -69,6 +69,45 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('does not replay presentation from snapshots, a duplicate live frame or a hidden page', () => {
+  const document = { visibilityState: 'visible' };
+  vi.stubGlobal('document', document);
+  const browser = createWorkbenchBrowserService({ connectionId: () => 'c', send: () => true });
+  const frame = {
+    type: 'watch.session.event',
+    watchId: 'live',
+    workspaceId: 'one',
+    sessionId: 's',
+    nodeId: 'n',
+    event: {
+      category: 'conversation',
+      sequence: 1,
+      payload: { kind: 'browser-present', sessionId: 's', userId: 1 }
+    }
+  };
+  browser.presentFromWatch({ ...frame, type: 'watch.session.snapshot' }, 's');
+  browser.presentFromWatch({ ...frame, sessionId: 'other' }, 'other');
+  expect(browser.presentation.value).toBeUndefined();
+  frame.event.sequence++;
+  browser.presentFromWatch(frame, 'other-main-session');
+  expect(browser.presentation.value).toBeUndefined();
+  frame.event.sequence++;
+  browser.presentFromWatch(frame, 's');
+  const first = browser.presentation.value;
+  expect(first).toEqual({ nodeId: 'n', workspaceId: 'one' });
+  browser.presentFromWatch(frame, 's');
+  expect(browser.presentation.value).toBe(first);
+  document.visibilityState = 'hidden';
+  frame.event.sequence++;
+  browser.presentFromWatch(frame, 's');
+  document.visibilityState = 'visible';
+  browser.presentFromWatch(frame, 's');
+  expect(browser.presentation.value).toBe(first);
+  frame.event.sequence++;
+  browser.presentFromWatch(frame, 's');
+  expect(browser.presentation.value).not.toBe(first);
+});
+
 it.each([true, undefined])(
   'reports presence only for a visible, active attachment (capability: %s)',
   async (supported) => {

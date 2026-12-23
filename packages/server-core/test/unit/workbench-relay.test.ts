@@ -351,6 +351,40 @@ describe('public page-level Workbench relay', () => {
     }
   });
 
+  it('only presents a browser to the initiating account on authorized Watches', async () => {
+    const { relay, attach } = fixture(async () => true);
+    try {
+      const socket = attach();
+      const id = String(socket.sent[0]!.workbenchConnectionId);
+      for (const target of [
+        { type: 'watch.conversation.event', templateId: 'template-1', conversationId: 'chat' },
+        { type: 'watch.session.event', workspaceId: 'workspace-1', sessionId: 'session' }
+      ]) {
+        const present = (userId: number) =>
+          relay.sendConnection(id, {
+            type: 'watch.event',
+            event: {
+              ...target,
+              nodeId: 'node-1',
+              event: {
+                category: 'conversation',
+                payload: {
+                  kind: 'browser-present',
+                  userId,
+                  ...('conversationId' in target
+                    ? { conversationId: 'chat' }
+                    : { sessionId: 'session' })
+                }
+              }
+            }
+          });
+        expect(await present(2)).toBe('unavailable');
+        expect(await present(1)).toBe('delivered');
+      }
+    } finally {
+      relay.close();
+    }
+  });
   it('Hosted Watch uses only its independent template authorization', async () => {
     const authorize = vi.fn(async () => true);
     const { relay, database, attach } = fixture(authorize);

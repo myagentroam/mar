@@ -130,6 +130,7 @@ it.runIf(
       network: 'UNRESTRICTED' as const,
       enabled: true,
       interactive: true,
+      present: vi.fn(),
       userId: 15,
       conversation: { id: 'one', templateId: 'template' },
       root: join(root, 'host'),
@@ -207,7 +208,14 @@ JS`,
       await vi.waitFor(async () =>
         expect(JSON.stringify(await describe())).toContain('Agent operated')
       );
+      expect(input.present).not.toHaveBeenCalled();
+      const select = { action: 'select' as const, tabId: (await describe()).activeTabId };
+      await browserUse!(select, lifetime.signal);
+      await browserUse!(select, lifetime.signal);
+      expect(input.present).toHaveBeenCalledTimes(2);
       allowed.mockResolvedValue(false);
+      await expect(browserUse!(select, lifetime.signal)).rejects.toThrow('BROWSER_USE_DISABLED');
+      expect(input.present).toHaveBeenCalledTimes(2);
       await expect(describe()).rejects.toThrow('BROWSER_USE_DISABLED');
       lifetime.abort();
       await vi.waitFor(() =>

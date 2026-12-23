@@ -117,6 +117,7 @@ import {
 import { NodeFileChannel } from './service/node-file-channel.js';
 import { NodeDataChannel } from './service/node-data-channel.js';
 import { WorkspaceWorkbenchService } from './workspace/workspace-workbench-service.js';
+import { browserTool } from './browser/browser-agent-access.js';
 import { NativeSessionWatchService } from './service/native-session-watch-service.js';
 import { SessionWatchSlotCoordinator } from './service/session-watch-slot-coordinator.js';
 import { SessionContextService } from './session/session-context-service.js';
@@ -970,10 +971,18 @@ export class NodeConnector {
             this.browserService === browser && (await this.browserUse.allowed(scope, checkSignal));
           // The dispatch snapshot controls exposure; every actual use still checks current access.
           const execution = { cliScope, signal, allowed };
-          return async (action, actionSignal) => {
-            const result = await browser.agentAction(scope, action, execution, actionSignal);
-            return { content: JSON.stringify(result) };
-          };
+          return browserTool(
+            (action, actionSignal) => browser.agentAction(scope, action, execution, actionSignal),
+            () => {
+              const event = this.workbenchEventService.next('conversation', {
+                kind: 'browser-present',
+                sessionId: run.sessionId,
+                userId: scope.userId
+              });
+              // No broadcast fallback or history entry when no live pane owns this run.
+              if (event) this.nativeSessionWatchService.emitRealtime(run.sessionId, event);
+            }
+          );
         },
         registerGeneratedImages: (runId, nativeSessionId, images) => {
           const turn = this.runtime.conversationTurnForRun(runId);
@@ -2832,6 +2841,7 @@ export class NodeConnector {
       ? {
           browserSettings: true,
           browser: {
+            pageMode: true,
             apiVersion: 1,
             nodeGeneration: this.nodeGeneration,
             ice: this.directTransferService !== undefined

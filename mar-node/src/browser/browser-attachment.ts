@@ -135,6 +135,7 @@ export class BrowserAttachment {
     }
     if (message.type === 'tab.controls.observe') {
       this.tabControlsSubscribed = true;
+      this.modeSubscribed = message.pageMode === true;
       this.refresh();
       return;
     }
@@ -288,6 +289,7 @@ export class BrowserAttachment {
   private downloadProgressSubscribed = false;
   private agentActivitySubscribed = false;
   private tabControlsSubscribed = false;
+  private modeSubscribed = false;
 
   private refresh(): void {
     if (this.closed) return;
@@ -297,7 +299,9 @@ export class BrowserAttachment {
         type: 'snapshot',
         snapshot: {
           ...snapshot,
-          ...(this.tabControlsSubscribed && { tabControls: this.borrow.resource.tabControls() }),
+          ...(this.tabControlsSubscribed && {
+            tabControls: this.borrow.resource.tabControls(this.modeSubscribed)
+          }),
           ...(this.agentActivitySubscribed &&
             this.borrow.resource.agentActive && { agentActive: true }),
           ...(this.downloadsSubscribed && {
@@ -480,6 +484,10 @@ export class BrowserAttachment {
         return tabs.close(command.tabId);
       case 'tab.reopen':
         return tabs.reopen();
+      case 'page.mode':
+        return tabs.setPageMode(command.viewVersion, command.mode, (commit, page) =>
+          this.trackPageNavigation(page, commit)
+        );
       case 'page.zoom':
         return tabs.zoom(command.viewVersion, command.direction);
       case 'tab.restore':
@@ -547,26 +555,32 @@ export class BrowserAttachment {
         return tabs.navigateWithViewport(
           page,
           async () => {
-            const revision = ++this.navigationRevision;
             if (
               command.type === 'navigation' &&
               (command.action === 'back' || command.action === 'forward')
-            )
+            ) {
+              this.navigationRevision++;
               return page.travel(command.action === 'back' ? -1 : 1);
+            }
             if (command.type === 'navigation' && command.action !== 'reload') return;
             // Order viewport changes and dispatch, not the network commit. The page belongs
             // to the session: neither a later command nor detaching may wait for its server.
             const navigation =
               command.type === 'navigate' ? page.navigate(command.address) : page.reload();
-            this.trackNavigation(navigation, (error) => {
-              if (revision === this.navigationRevision && tabs.activeView === page)
-                this.commandFailed(error);
-            });
+            this.trackPageNavigation(page, navigation);
           },
           () => !this.closed && tabs.navigationView(command.viewVersion) === page
         );
       }
     }
+  }
+
+  private trackPageNavigation(page: BrowserPageView, commit: Promise<void>) {
+    const revision = ++this.navigationRevision;
+    this.trackNavigation(commit, (error) => {
+      if (revision === this.navigationRevision && this.borrow.resource.activeView === page)
+        this.commandFailed(error);
+    });
   }
 
   private trackNavigation(commit: Promise<void>, failed: (error: unknown) => void): void {

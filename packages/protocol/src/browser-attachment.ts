@@ -49,7 +49,17 @@ export function isBrowserWorkspacePreview(url: string): boolean {
   return URL.parse(url)?.hostname.endsWith(BROWSER_WORKSPACE_PREVIEW_SUFFIX) ?? false;
 }
 
+// A presentation is a live Watch intent, never part of browser state or conversation history.
+export const browserPresentationSchema = z.strictObject({
+  kind: z.literal('browser-present'),
+  userId: z.number().int().positive(),
+  sessionId: opaque.optional(),
+  conversationId: opaque.optional()
+});
+export const browserPageModeSchema = z.enum(['desktop', 'mobile']);
+export type BrowserPageMode = z.infer<typeof browserPageModeSchema>;
 export const browserCapabilitySchema = z.object({
+  pageMode: z.literal(true).optional(),
   apiVersion: z.literal(1),
   nodeGeneration: opaque,
   ice: z.boolean()
@@ -191,7 +201,12 @@ export const browserAttachmentMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('tab.open'), address: z.string().min(1).max(8192).optional() }),
   z.strictObject({ type: z.literal('tab.select'), tabId }),
   z.strictObject({ type: z.literal('tab.close'), tabId }),
-  z.strictObject({ type: z.literal('tab.controls.observe') }),
+  z.strictObject({ type: z.literal('tab.controls.observe'), pageMode: z.literal(true).optional() }),
+  z.strictObject({
+    type: z.literal('page.mode'),
+    viewVersion: positiveUint32,
+    mode: browserPageModeSchema
+  }),
   z.strictObject({ type: z.literal('tab.reopen') }),
   z.strictObject({
     type: z.literal('page.zoom'),
@@ -214,7 +229,11 @@ export type BrowserAttachmentMessage = z.infer<typeof browserAttachmentMessageSc
 
 export const browserTabSnapshotSchema = z.strictObject({
   tabControls: z
-    .strictObject({ reopen: z.boolean(), zoom: z.number().int().min(50).max(200) })
+    .strictObject({
+      pageMode: browserPageModeSchema.optional(),
+      reopen: z.boolean(),
+      zoom: z.number().int().min(50).max(200)
+    })
     .optional(),
   agentActive: z.literal(true).optional(),
   activeId: tabId.optional(),

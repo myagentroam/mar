@@ -490,6 +490,12 @@ export class ConversationRuns {
       this.assertRuntimeAdmission(conversation.id);
       const { bundled, browserUse } = await prepareConversationBrowser({
         owner: this.options.browser,
+        present: () =>
+          this.options.conversationWatch.publishEvent(conversation.id, {
+            kind: 'browser-present',
+            conversationId: conversation.id,
+            userId: payload.userId
+          }),
         network: version.draft.networkMode,
         enabled: payload.browserUseEnabled === true,
         interactive: !payload.automation,

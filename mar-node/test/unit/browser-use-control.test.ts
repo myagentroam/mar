@@ -52,14 +52,17 @@ describe('Browser Use account authorization', () => {
 it('guides Chat through the sandbox SDK without Workspace CLI instructions', async () => {
   const extensions = conversationBrowserExtensions(vi.fn());
   expect(extensions.environment).toBeUndefined();
-  expect(extensions.tools).toMatchObject([{ name: 'mar_browser', allowedCallers: ['direct'] }]);
+  expect(extensions.tools).toMatchObject([
+    { name: 'mar_browser', allowedCallers: ['direct', 'programmatic'] }
+  ]);
   const [skill] = extensions.skills!;
   expect(skill).toMatchObject({
     name: 'mar-browser-use',
     requiredTools: ['run_command', 'mar_browser']
   });
   const instructions = await skill!.load();
-  expect(instructions).toContain('directly');
+  expect(instructions).toContain('tools.mar_browser');
+  expect(instructions).not.toContain('More → Browser');
   expect(instructions).toContain('endpointFile');
   expect(instructions).toContain('chromium.connect');
   expect(instructions).toContain('separate filesystems');
@@ -95,7 +98,7 @@ it('publishes a model-compatible shared tool for access and tab selection, not p
   });
   expect(definition).toMatchObject({
     name: 'mar_browser',
-    allowedCallers: ['direct'],
+    allowedCallers: ['direct', 'programmatic'],
     inputSchema: { type: 'object', required: ['command'], additionalProperties: false }
   });
   const signal = new AbortController().signal;

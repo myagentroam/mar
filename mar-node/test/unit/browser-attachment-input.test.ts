@@ -56,7 +56,9 @@ async function fixture(navigation?: {
     pickElement,
     releaseInput
   } as unknown as BrowserPageView;
+  const setPageMode = vi.fn<BrowserTabs['setPageMode']>();
   const tabs = {
+    setPageMode,
     activeView: page,
     get viewport() {
       return viewport;
@@ -118,6 +120,8 @@ async function fixture(navigation?: {
   await vi.waitFor(() => expect(input).toHaveBeenCalledWith(key('down')));
   return {
     attachment,
+    setPageMode,
+    page,
     select,
     send,
     input,
@@ -259,6 +263,30 @@ it('stops a capture that finishes starting after its view was replaced', async (
     expect(f.failed).not.toHaveBeenCalled();
   } finally {
     late.resolve({ stop });
+    await f.attachment.close();
+  }
+});
+
+it('keeps tab selection responsive and ignores a late mode reload failure from another page', async () => {
+  const f = await fixture();
+  const pending = Promise.withResolvers<void>();
+  const tabId = randomUUID();
+  try {
+    f.setPageMode.mockImplementationOnce(async (_version, _mode, track) => {
+      track!(pending.promise, { ...f.page } as BrowserPageView);
+    });
+    f.blocked.resolve();
+    f.attachment.receive({ type: 'page.mode', viewVersion: 1, mode: 'mobile' });
+    f.attachment.receive({ type: 'tab.select', tabId });
+    await vi.waitFor(() => expect(f.select).toHaveBeenCalledExactlyOnceWith(tabId));
+    expect(f.setPageMode).toHaveBeenCalledWith(1, 'mobile', expect.any(Function));
+    pending.reject(new Error('BROWSER_NAVIGATION_FAILED'));
+    await pending.promise.catch(() => {});
+    expect(f.sendControl).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'command.failed' })
+    );
+  } finally {
+    pending.resolve();
     await f.attachment.close();
   }
 });

@@ -1,6 +1,6 @@
 ---
 title: Use the Workspace Browser
-lastUpdated: 2026-12-21
+lastUpdated: 2026-12-23
 ---
 
 # Use the Workspace Browser
@@ -12,6 +12,14 @@ In **Work**, open the side pane and select **+ → Browser**. Pages run in Chrom
 **Browser Use** is on by default under **Settings → Browser**. It lets MAR Agent use this Workspace’s shared browser, including your open pages and sign-ins. If a task needs you to sign in, do so in the MAR browser, then ask the Agent to continue. You can use the page at the same time. A brief indicator shows Agent activity without blocking your input.
 
 Turning Browser Use off disconnects the Agent from the shared browser without closing your tabs. MAR Agent can still test pages with Playwright in a separate Chromium instance that doesn’t use your shared browser sign-ins.
+
+When the Agent shows you a page, the browser opens in the active Session. If you missed it, select **+ → Browser**. Enter passwords and verification codes only on the website, never in chat.
+
+## Switch between desktop and mobile sites {#site-mode}
+
+Save unfinished work first. In the browser toolbar, select **… → Desktop site → Mobile site** and confirm the reload. To switch back, choose **… → Mobile site → Desktop site**. This changes the website view, not your workbench layout. Not every site provides a mobile layout.
+
+The browser remembers the choice for that hostname, including when an Agent opens it. Subdomains and other browser profiles have separate settings. Temporary browsers forget the choice when closed. If the menu is missing, open a website and wait for it to load, then check that the Node supports site modes.
 
 ## Browse pages
 

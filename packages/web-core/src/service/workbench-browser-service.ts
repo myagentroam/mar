@@ -1,5 +1,6 @@
 import { computed, shallowRef } from 'vue';
 import {
+  browserPresentationSchema,
   browserAttachmentOpenSchema,
   conversationBrowserTarget,
   browserDownloadPageSchema,
@@ -70,6 +71,41 @@ export function createWorkbenchBrowserService(options: {
   activeDownloadWorker?: () => Promise<ServiceWorker | undefined>;
 }) {
   const pending = new Map<string, (message: BrowserControlResponse) => void>();
+  // Only the Watch coordinator may feed accepted live frames. Never replay on mount.
+  const presentation = shallowRef<
+    { nodeId: string; workspaceId: string } | { nodeId: string; conversationId: string }
+  >();
+  let lastPresentation: { watchId: string; sequence: number } | undefined;
+  function presentFromWatch(value: unknown, mainSessionId: string | undefined) {
+    const frame = value as import('@myagentroam/protocol').WatchEvent;
+    if (frame.type !== 'watch.session.event' && frame.type !== 'watch.conversation.event') return;
+    // The coordinator also accepts live events for the secondary pane.
+    if (frame.type === 'watch.session.event' && frame.sessionId !== mainSessionId) return;
+    const { sequence, payload, category } = frame.event;
+    if (
+      category !== 'conversation' ||
+      !payload ||
+      typeof payload !== 'object' ||
+      !('kind' in payload) ||
+      payload.kind !== 'browser-present'
+    )
+      return;
+    const request = browserPresentationSchema.safeParse(payload);
+    if (
+      !request.success ||
+      (lastPresentation?.watchId === frame.watchId && sequence <= lastPresentation.sequence)
+    )
+      return;
+    lastPresentation = { watchId: frame.watchId, sequence };
+    if (document.visibilityState === 'hidden') return;
+    if (frame.type === 'watch.session.event' && request.data.sessionId === frame.sessionId)
+      presentation.value = { nodeId: frame.nodeId, workspaceId: frame.workspaceId };
+    if (
+      frame.type === 'watch.conversation.event' &&
+      request.data.conversationId === frame.conversationId
+    )
+      presentation.value = { nodeId: frame.nodeId, conversationId: frame.conversationId };
+  }
   const snapshot = shallowRef<BrowserTabSnapshot>();
   const frame = shallowRef<BrowserDrawnView>();
   const tabIcons = shallowRef(new Map<string, { url: string; png: string }>());
@@ -321,6 +357,7 @@ export function createWorkbenchBrowserService(options: {
     connection.data = new BrowserAttachmentClient(new BrowserRecordLink(stream), canvas, {
       ...(capability.resizeViewport && { viewportElement }),
       downloadManagement: capability.downloadManagement === true,
+      pageMode: capability.pageMode === true,
       tabControls: capability.tabControls === true,
       agentActivity: capability.agentActivity === true,
       ...(capability.tabIcons && {
@@ -728,6 +765,8 @@ export function createWorkbenchBrowserService(options: {
     uploadStatus,
     uploadProgress,
     error,
+    presentation,
+    presentFromWatch,
     destination,
     openDestination: (scope: Scope, target: BrowserDestination) => {
       destination.value = { scope, target };

@@ -48,6 +48,7 @@ export class BrowserAttachmentClient {
       frame(frame: BrowserDrawnView): void;
       sample(value: BrowserStreamSample): void;
       downloadProgress?: boolean;
+      pageMode?: boolean;
       tabControls?: boolean;
       failed(code: string): void;
       ended(code: string): void;
@@ -110,7 +111,11 @@ export class BrowserAttachmentClient {
           this.observeSize(element);
         }
         if (this.options.tabIcon) this.sendText({ type: 'tab.icons' });
-        if (this.options.tabControls) this.sendText({ type: 'tab.controls.observe' });
+        if (this.options.tabControls)
+          this.sendText({
+            type: 'tab.controls.observe',
+            ...(this.options.pageMode && { pageMode: true as const })
+          });
         if (this.options.agentActivity) this.sendText({ type: 'agent.activity.observe' });
         if (this.options.downloadManagement)
           this.sendText({

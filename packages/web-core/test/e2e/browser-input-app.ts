@@ -39,10 +39,12 @@ const browser = createWorkbenchBrowserService({
 browser.snapshot.value = { tabs: [], viewVersion: 1 };
 const picker = fixtureOptions.has('pick');
 const blankTab = fixtureOptions.has('blank-tab');
-if (fixtureOptions.has('zoom') || picker || blankTab) {
+const modeTest = fixtureOptions.has('mode');
+if (modeTest) browser.browserId = () => 'mode-test';
+if (modeTest || fixtureOptions.has('zoom') || picker || blankTab) {
   browser.snapshot.value = {
     viewVersion: 1,
-    tabControls: { zoom: 100, reopen: false },
+    tabControls: { zoom: 100, reopen: false, ...(modeTest && { pageMode: 'desktop' as const }) },
     activeId: 'page',
     tabs: [
       {
@@ -231,6 +233,13 @@ browser.send = (message) => {
   if (message.type === 'tab.select' && blankTab && browser.snapshot.value)
     browser.snapshot.value = { ...browser.snapshot.value, activeId: message.tabId };
   if (message.type === 'context.paste') void fixturePaste(message);
+  if (message.type === 'page.mode' && browser.snapshot.value?.tabControls) {
+    const snapshot = browser.snapshot.value;
+    browser.snapshot.value = {
+      ...snapshot,
+      tabControls: { ...snapshot.tabControls!, pageMode: message.mode }
+    };
+  }
   if (message.type === 'page.zoom') {
     const snapshot = browser.snapshot.value;
     const current = snapshot?.tabControls;
@@ -270,14 +279,16 @@ createTooltipApp(
           requested.value = undefined;
           document.body.dataset.consumed = 'true';
         },
-        connected: reconnect || picker,
+        connected: modeTest || reconnect || picker,
         ...(picker && { quoteTarget: quoteTarget.value }),
         ...(reconnect && { restoreId: 'old-browser' }),
         capability: {
           apiVersion: 1,
           nodeGeneration: 'fixture',
           ice: false,
-          tabControls: reconnect,
+          tabControls: modeTest || reconnect,
+          find: modeTest,
+          ...(modeTest && { pageMode: true }),
           nativeTouch,
           elementPick: picker,
           contextMenu: !location.search.includes('legacy')

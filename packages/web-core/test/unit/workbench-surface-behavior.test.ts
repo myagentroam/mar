@@ -167,6 +167,7 @@ vi.mock('../../src/view/composer/ConversationComposer.vue?unit-render', async ()
   };
 });
 
+type FileTools = ReturnType<typeof createWorkspaceFileToolsController>;
 function pageFixture() {
   const tabs = ['one', 'two'].map((id) => ({
     id,
@@ -195,6 +196,7 @@ function pageFixture() {
   const page = {
     browser: { destination: ref(undefined), clearDestination: vi.fn() },
     browserCapability: () => undefined,
+    browserConnectionReady: () => false,
     application: shallowReactive({
       view: 'nodes',
       managementSection: 'overview',
@@ -268,7 +270,13 @@ function pageFixture() {
       workspaceRegistrationReady: false,
       selectedWorkspaceDirectoryPath: ''
     }),
-    files: shallowReactive({ filesReady: false, contentSearchReady: false }) as Record<string, any>,
+    files: shallowReactive({ filesReady: false, contentSearchReady: false }) as {
+      filesReady: boolean;
+      contentSearchReady: boolean;
+      workspaceGit: FileTools['git'];
+      workspaceSearch: FileTools['search'];
+      workspaceFiles: FileTools['files'];
+    },
     search: shallowReactive({
       activeSegment: 'files',
       selectSegment: vi.fn(),
@@ -293,7 +301,7 @@ function pageFixture() {
       onBranch: vi.fn(),
       http: { request: () => new Promise(() => {}) } as ScopedHttpService
     }),
-    mainPaneController: undefined as any
+    mainPaneController: undefined as unknown
   };
   const tools = createWorkspaceFileToolsController({
     target: computed(() => page.selection.workspaceTarget),
@@ -314,7 +322,8 @@ function pageFixture() {
     isGit: () => page.resources.selectedWorkspace?.kind === 'GIT_WORKSPACE',
     historySupported: () =>
       page._test.historyReady === true &&
-      (page.resources.nodeManifest as any)?.git?.supportsHistory !== false,
+      (page.resources.nodeManifest as { git?: { supportsHistory?: boolean } } | undefined)?.git
+        ?.supportsHistory !== false,
     workspace: () =>
       page.resources.selectedWorkspace === undefined
         ? undefined
@@ -338,7 +347,8 @@ function extendPage(
   page: ReturnType<typeof pageFixture>,
   groups: Record<string, Record<string, unknown>>
 ) {
-  for (const [name, values] of Object.entries(groups)) Object.assign((page as any)[name], values);
+  for (const [name, values] of Object.entries(groups))
+    Object.assign((page as Record<string, object>)[name]!, values);
   return page;
 }
 
@@ -355,6 +365,17 @@ function inactiveAnchoredHistory(scroll: ReturnType<typeof createConversationScr
   });
 }
 
+function installTerminalWorkspace(page: ReturnType<typeof pageFixture>) {
+  extendPage(page, {
+    resources: {
+      workspaceKindLabel: () => '',
+      workspaceBranchLabel: () => '',
+      selectedWorkspace: { id: 'one', kind: 'DIRECTORY', path: '/workspace' }
+    }
+  });
+  page.resources.workspaceHost = { connected: true };
+  installMainPane(page);
+}
 function installMainPane(page: ReturnType<typeof pageFixture>): void {
   Object.assign(page, {
     mainPaneController: {
@@ -532,7 +553,9 @@ describe('Workbench surface composition behavior', () => {
         const offline = await renderUnavailable();
         expect(offline).toContain(translate('generated.workbenchSurface.offlineWorkspace'));
         expect(offline).not.toContain('workspace-tool-unavailable');
-        expect(offline).not.toContain('role="tree"');
+        // Keep the disconnected tree behind the inert Aside without issuing reads.
+        expect(offline).toContain('role="tree"');
+        expect(offline).toMatch(/<div(?=[^>]*class="workspace-aside")(?=[^>]*inert)/u);
         page.resources.workspaceHost = { connected: true };
         page.resources.nodeManifestLoading = true;
         for (const tool of ['files', 'search', 'changes', 'history']) {
@@ -591,7 +614,7 @@ describe('Workbench surface composition behavior', () => {
         page.resources.workspaceHost = { connected: true };
         page.resources.nodeManifestLoading = true;
         await nextTick();
-        expect(textContent(view.root)).toContain(translate('generated.workspaceInspector.loading'));
+        expect(textContent(view.root)).toContain(translate('conversationActivity.reconnecting'));
         page.resources.nodeManifestLoading = false;
         page.resources.nodeManifest = {
           files: { available: false, reasonCode: 'FILES_UNSUPPORTED' }
@@ -1229,10 +1252,15 @@ describe('Workbench surface composition behavior', () => {
         loading: ref(false),
         mobileViewport: ref(false),
         completion: ref(undefined),
+        secretClient: ref(undefined),
         sessionContextKey: ref('main'),
         attachmentInput: { bindings: () => ({}) }
       };
-      const view = renderComponent(SessionPane, { pane: 'main', controller: paneController });
+      const view = renderComponent(SessionPane, {
+        pane: 'main',
+        connection: 'ready',
+        controller: paneController
+      });
       try {
         const composer = () => view.findAll('composer-fixture')[0]!.props;
         expect(page._test.mainPane.setInputFocus).toHaveBeenCalledOnce();
@@ -1326,6 +1354,7 @@ describe('Workbench surface composition behavior', () => {
     lifetime.mounted = 0;
     lifetime.unmounted = 0;
     const page = pageFixture();
+    installTerminalWorkspace(page);
     const view = renderComponent(Surface, { page });
     try {
       expect(lifetime.mounted).toBe(2);
@@ -1343,6 +1372,9 @@ describe('Workbench surface composition behavior', () => {
       ).toBe(true);
       expect(docks().every((node) => node.parent?.style.display === 'none')).toBe(true);
       expect(lifetime).toEqual({ mounted: 2, unmounted: 0 });
+      // Detach the simulated Teleport target before destroying its host tree.
+      page.application.view = 'settings';
+      await flushComponent();
       page.selection.workspaceTabs = page.selection.workspaceTabs.slice(1);
       await flushComponent();
       expect(lifetime.unmounted).toBe(1);
@@ -1356,6 +1388,7 @@ describe('Workbench surface composition behavior', () => {
     lifetime.mounted = 0;
     lifetime.unmounted = 0;
     const page = pageFixture();
+    installTerminalWorkspace(page);
     const view = renderComponent(Surface, { page });
     try {
       const instances = [...page.terminal.terminalDocks.values()];

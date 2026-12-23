@@ -221,6 +221,15 @@ export class NativeSessionWatchService {
   emitRealtime(sessionId: string, event: WorkbenchEvent): boolean {
     const watch = this.watches.get(sessionId);
     const leases = [...this.leases.values()].filter((lease) => lease.sessionId === sessionId);
+    // Presentation is a live intent, not transcript content to buffer across a snapshot.
+    if (
+      event.category === 'conversation' &&
+      isPlainRecord(event.payload) &&
+      event.payload.kind === 'browser-present'
+    ) {
+      for (const lease of leases) if (lease.ready) this.emitLeaseEvent(lease, event);
+      return leases.length > 0;
+    }
     const transition = watch?.observation.observe(event);
     if (transition !== undefined && watch !== undefined) {
       for (const lease of leases) lease.ready = false;

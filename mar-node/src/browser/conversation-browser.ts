@@ -100,6 +100,7 @@ export async function launchConversationBrowser(
       context,
       data,
       endpoint,
+      modeDirectory: home,
       directory: run,
       close: async () => {
         await stop?.();

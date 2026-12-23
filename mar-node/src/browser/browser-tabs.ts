@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import {
   BROWSER_CONTROL_MAX_BYTES,
   isBrowserWorkspacePreview,
+  type BrowserPageMode,
   type BrowserTabSnapshot,
   type BrowserUpload,
   type BrowserUploadStream
@@ -12,6 +13,7 @@ import type { BrowserContext, CDPSession, Frame, Page, Request } from 'playwrigh
 import { BrowserDownloads } from './browser-downloads.js';
 import { BrowserDialogs } from './browser-dialogs.js';
 import { BrowserFileChooser } from './browser-file-chooser.js';
+import { BrowserSiteModes, mobileViewport } from './browser-site-modes.js';
 import { BrowserPageView } from './browser-page-view.js';
 import { BROWSER_VIEWPORT, type BrowserSize } from './browser-capture-config.js';
 
@@ -88,7 +90,8 @@ export class BrowserTabs {
         id,
         title,
         url,
-        pageIndex: pages.indexOf(this.get(id).page)
+        pageIndex: pages.indexOf(this.get(id).page),
+        pageMode: this.modes.get(url)
       }))
     };
   }
@@ -103,10 +106,12 @@ export class BrowserTabs {
   private readonly dialogs: BrowserDialogs;
   private readonly downloads: BrowserDownloads;
   private readonly files: BrowserFileChooser;
+  private readonly modes: BrowserSiteModes;
 
   constructor(
     private readonly context: BrowserContext,
     private readonly options: {
+      modes?: BrowserSiteModes;
       limit: number;
       failed: (error: unknown) => void;
       directory?: string | undefined;
@@ -118,6 +123,7 @@ export class BrowserTabs {
       favicon?: ((url: string) => Promise<string | undefined>) | undefined;
     }
   ) {
+    this.modes = options.modes ?? new BrowserSiteModes();
     context.once('close', () => {
       clearTimeout(this.agentActivity);
       this.agentActivity = undefined;
@@ -145,7 +151,7 @@ export class BrowserTabs {
   }
 
   get viewport(): Readonly<BrowserSize> {
-    return this.size;
+    return this.activeView?.mobileMode ? mobileViewport : this.size;
   }
 
   canPickElement(tabId: string): boolean {
@@ -161,6 +167,7 @@ export class BrowserTabs {
   resize(size: BrowserSize): void {
     if (size.width === this.size.width && size.height === this.size.height) return;
     this.size = size;
+    if (this.activeView?.mobileMode) return;
     this.viewVersion++;
     this.changed(false);
   }
@@ -381,8 +388,12 @@ export class BrowserTabs {
     });
   }
 
-  tabControls(): NonNullable<BrowserTabSnapshot['tabControls']> {
+  tabControls(includeMode = false): NonNullable<BrowserTabSnapshot['tabControls']> {
+    const active = this.activeId && this.tabs.get(this.activeId);
+    const pageMode =
+      includeMode && active && !active.navigation && this.modes.get(active.page.url());
     return {
+      ...(pageMode && { pageMode }),
       reopen: this.closedAddresses.length > 0 && this.tabs.size < this.options.limit,
       zoom: this.activeView?.zoomPercent ?? 100
     };
@@ -436,6 +447,60 @@ export class BrowserTabs {
     });
   }
 
+  async setPageMode(
+    target: number | string,
+    mode: BrowserPageMode,
+    track?: (commit: Promise<void>, page: BrowserPageView) => void
+  ): Promise<void> {
+    // Serialize device changes and dispatch, never the network wait shared with other tabs.
+    let commit: Promise<void> | undefined;
+    await this.orderInput(async () => {
+      const tab =
+        typeof target === 'string'
+          ? this.get(target)
+          : this.activeId && this.tabs.get(this.activeId);
+      if (!tab || (typeof target === 'number' && target !== this.viewVersion) || tab.navigation)
+        throw new Error('BROWSER_TAB_ENDED');
+      const address = tab.page.url();
+      const previous = this.modes.get(address);
+      if (!previous) throw new Error('BROWSER_INVALID_ADDRESS');
+      if (previous === mode && tab.view.mobileMode === (mode === 'mobile')) return;
+      // Only the requested tab gates persistence. A closing sibling must not fail the switch.
+      try {
+        await this.syncMode(tab, mode);
+        if (tab.page.url() !== address || tab.navigation || tab.page.isClosed())
+          throw new Error('BROWSER_TAB_ENDED');
+        await this.modes.set(this.context, address, mode);
+      } catch (error) {
+        if (!tab.page.isClosed()) await this.followSiteMode(tab);
+        throw error;
+      }
+      this.changed(false);
+      await Promise.all([...this.tabs.values()].map((item) => this.followSiteMode(item)));
+      if (tab.page.isClosed() || tab.page.url() !== address || tab.navigation) return;
+      const reload = tab.view.reload();
+      if (track) track(reload, tab.view);
+      else commit = reload;
+    });
+    await commit;
+  }
+
+  private async followSiteMode(tab: Tab) {
+    try {
+      await this.syncMode(tab);
+    } catch (error) {
+      if (!tab.page.isClosed()) this.options.failed(error);
+    }
+  }
+
+  private async syncMode(tab: Tab, mode = this.modes.get(tab.page.url())) {
+    const mobile = mode === 'mobile';
+    if (mobile === tab.view.mobileMode) return;
+    const ready = tab.view.setMobileMode(mobile, mobile ? mobileViewport : this.size);
+    if (this.activeId === tab.id) this.changed(true);
+    await ready;
+  }
+
   async zoom(version: number, direction: 'in' | 'out' | 'reset'): Promise<void> {
     return this.orderInput(async () => {
       const view = this.navigationView(version);
@@ -472,6 +537,7 @@ export class BrowserTabs {
     this.files.listen(page);
     if (!this.options.downloads) this.downloads.listen(page, this.options.remoteDownloads);
     this.activeId = id;
+    if (this.modes.enabled) void this.followSiteMode(tab);
     page.on('request', (request) => {
       if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
       tab.navigation = request;
@@ -491,6 +557,7 @@ export class BrowserTabs {
     page.on('framenavigated', (frame: Frame) => {
       if (frame !== page.mainFrame()) return;
       tab.errorUrl = '';
+      void this.followSiteMode(tab);
       this.changed(this.activeId === id);
       this.updatePresentation(tab);
     });

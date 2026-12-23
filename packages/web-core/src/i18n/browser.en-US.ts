@@ -16,6 +16,11 @@ export const browserEnUS = {
   pickUnavailable: 'Could not read this element. Select it again.',
   pickUnsupported: 'Element picking inside frames or canvas is not supported.',
   reopenTab: 'Reopen closed tab',
+  pageMode: 'Change site mode',
+  desktopSite: 'Desktop site',
+  mobileSite: 'Mobile site',
+  modeWarning:
+    'Remember this mode for this hostname and reload the current page? Unsaved changes may be lost.',
   zoomIn: 'Zoom in',
   zoom: 'Zoom',
   zoomOut: 'Zoom out',

@@ -2,6 +2,22 @@ import { describe, expect, it } from 'vitest';
 import { browserAttachmentMessageSchema, browserPageInputSchema } from '../../src/index.js';
 
 describe('Browser page input wire format', () => {
+  it('keeps page modes opt-in and bound to the displayed version', () => {
+    for (const request of [
+      { type: 'tab.controls.observe' },
+      { type: 'tab.controls.observe', pageMode: true },
+      { type: 'page.mode', viewVersion: 1, mode: 'mobile' }
+    ])
+      expect(browserAttachmentMessageSchema.parse(request)).toEqual(request);
+    for (const mode of ['tablet', 'mobile'])
+      expect(
+        browserAttachmentMessageSchema.safeParse({
+          type: 'page.mode',
+          viewVersion: mode === 'mobile' ? 0 : 1,
+          mode
+        }).success
+      ).toBe(false);
+  });
   it('accepts odd CSS viewport sizes and rejects invalid dimensions', () => {
     const message = { type: 'viewport.resize', width: 391, height: 655 };
     expect(browserAttachmentMessageSchema.parse(message)).toEqual(message);

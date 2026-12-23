@@ -3,6 +3,7 @@ import type { BrowserPageInput } from '@myagentroam/protocol';
 import type { CDPSession, Page } from 'playwright';
 import { BrowserContextMenu } from './browser-context-menu.js';
 import { BrowserPageFind } from './browser-page-find.js';
+import { BrowserDevice } from './browser-site-modes.js';
 import { BrowserPageZoom } from './browser-page-zoom.js';
 import { pickBrowserElement, type BrowserPickPoint } from './browser-element-pick.js';
 import { BROWSER_DEVICE_SCALE_FACTOR, type BrowserSize } from './browser-capture-config.js';
@@ -43,9 +44,19 @@ export class BrowserPageView {
   private loadRevision = 0;
   readonly contextMenu: BrowserContextMenu;
   readonly find: BrowserPageFind;
+  private readonly device: BrowserDevice;
+  private mobile = false;
+  get mobileMode() {
+    return this.mobile;
+  }
+  setMobileMode(mobile: boolean, size: BrowserSize) {
+    this.mobile = mobile;
+    return this.resize(size);
+  }
   private readonly layoutZoom = new BrowserPageZoom();
 
   constructor(private readonly page: Page) {
+    this.device = new BrowserDevice(page, () => this.navigation());
     this.contextMenu = new BrowserContextMenu(page);
     this.find = new BrowserPageFind(page);
   }
@@ -105,11 +116,8 @@ export class BrowserPageView {
   }
 
   resize(size: BrowserSize): Promise<void> {
-    const operation = this.pendingViewport.then(async () => {
-      const current = this.page.viewportSize();
-      if (current?.width !== size.width || current.height !== size.height)
-        await this.page.setViewportSize(size);
-    });
+    const mobile = this.mobile;
+    const operation = this.pendingViewport.then(() => this.device.apply(size, mobile));
     this.pendingViewport = operation.catch(() => undefined);
     return operation;
   }

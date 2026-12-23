@@ -4,6 +4,7 @@ import type {
   MarAgentRuntimeModelConfiguration,
   WorkbenchEvent
 } from '@myagentroam/protocol';
+import { isPlainRecord } from '../util/records.js';
 import { safeErrorCode } from '../util/safe-error.js';
 import type {
   SessionWatchSlotCoordinator,
@@ -195,8 +196,9 @@ export class ConversationWatch {
     const event = this.options.nextEvent(payload);
     if (event === undefined) return false;
     for (const lease of leases) {
-      if (!lease.ready) lease.pendingEvents.push(event);
-      else this.emitEvent(lease, event);
+      if (lease.ready) this.emitEvent(lease, event);
+      else if (!isPlainRecord(payload) || payload.kind !== 'browser-present')
+        lease.pendingEvents.push(event);
     }
     return true;
   }

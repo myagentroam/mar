@@ -96,6 +96,8 @@ Each page can load up to 512 files totaling 16 MiB, counting each file once. If 
 
 In an existing chat with network access, open the **Related files** panel, select **+ → Browser** on its tab bar, and enter a URL. If the panel is hidden, use the split-pane button beside the chat title first. If the option is missing, check that the environment allows network access and the Node is online and supports the browser. If you still need help, contact your administrator. HTML links to chat files still open in the preview tab without using your website sign-ins.
 
+When the Agent shows you a page, the browser opens in the active chat. You can both use the same page. To [switch between desktop and mobile sites](browser.md#site-mode), save your work before reloading. Each chat remembers its own choice per hostname.
+
 **Sign in only if you trust the environment.** With **Browser Use** enabled in **Settings → Browser**, the Agent can see and interact with signed-in pages in this chat. Sign in on the website yourself, then ask the Agent to continue. Never send passwords or verification codes in chat. With Browser Use off, you can still browse manually and the Agent can test pages separately using Playwright.
 
 Other chats and Workspaces do not share this chat’s website data. **Switching environments keeps sign-ins.** Switching to an environment without network access closes the browser, but you may still be signed in when access returns. Sign out first or start a new chat to keep the new environment separate. Closing the panel does not sign you out. Permanently deleting the chat also removes its browser data.

@@ -506,7 +506,8 @@ export function createWorkbenchPageController<
       beginVisibleWatches();
     },
     onWatchEvent: (event) => {
-      watchCoordinator.current?.handleEvent(event);
+      if (watchCoordinator.current?.handleEvent(event))
+        browser.presentFromWatch(event, selectedSessionId.value);
     },
     onDirectMessage: (message) => directTransport.handleDirect(message),
     onTerminalDirectMessage: (message) => directTransport.handleTerminalDirect(message),

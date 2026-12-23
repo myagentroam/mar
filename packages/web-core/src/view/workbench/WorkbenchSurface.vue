@@ -63,7 +63,10 @@ import {
   routeWorkbenchBrowserLink,
   type WorkbenchBrowserLink
 } from '../../service/browser-link-routing.js';
-import { WORKBENCH_PANEL_LIMITS } from '../../service/workbench-layout-service.js';
+import {
+  WORKBENCH_PANEL_LIMITS,
+  webPageAsideMode
+} from '../../service/workbench-layout-service.js';
 import type { OpenSessionReference } from '../../util/session-reference.js';
 
 const loadingComponent = {
@@ -144,6 +147,20 @@ function openBrowserData(kind: 'cache' | 'history', browserId: string): void {
   const scope = props.page.selection.workspaceTarget;
   if (scope) browserData.value = { ...scope, browserId, kind };
 }
+watch(
+  () => props.page.browser.presentation?.value,
+  (target) => {
+    if (
+      target &&
+      'workspaceId' in target &&
+      props.page.application.view === 'nodes' &&
+      atBrowserScope(target) &&
+      browserCapability.value
+    )
+      props.page.aside.selectAsideTool({ ...target, id: 'node-browser' });
+  },
+  { flush: 'sync' }
+);
 function openInNodeBrowser(scope: AsideWorkspace | undefined, url: string): void {
   if (!scope || !atBrowserScope(scope)) return;
   if (!browserCapability.value) {
@@ -301,12 +318,8 @@ watch(
 );
 const asideMode = computed(() => {
   const active = props.page.aside.asideState?.active;
-  if (
-    active?.kind === 'tool' &&
-    (active.id === 'node-browser' || active.id === 'html') &&
-    desktopAsideWidth('content') === undefined
-  )
-    return 'compact';
+  if (active?.kind === 'tool' && (active.id === 'node-browser' || active.id === 'html'))
+    return webPageAsideMode(desktopAsideWidth('content'));
   return props.page.aside.asideViewMode(active);
 });
 const workspaceCapabilitiesLoading = computed(
@@ -400,9 +413,33 @@ const workspaceFilesRestriction = computed(() => {
     ? fallback
     : errorSummary(new ApiError(capability.reasonCode, fallback));
 });
-const asideWidth = computed(() =>
-  props.page.layout.mobileViewport ? asideAvailableWidth.value : desktopAsideWidth(asideMode.value)
+const narrowAside = computed(
+  () =>
+    !props.page.layout.mobileViewport &&
+    asideAvailableWidth.value > 0 &&
+    desktopAsideWidth('compact') === undefined
 );
+const narrowOpen = ref(false);
+watch(
+  [narrowAside, () => props.page.selection.workspaceTarget, () => props.page.application.view],
+  () => {
+    narrowOpen.value = false;
+  }
+);
+const asideWidth = computed(() =>
+  props.page.layout.mobileViewport || narrowAside.value
+    ? asideAvailableWidth.value
+    : desktopAsideWidth(asideMode.value)
+);
+function closeAsideSurface() {
+  if (!narrowAside.value) return props.page.layout.closeMobileWorkspaceSurface();
+  narrowOpen.value = false;
+  const target = props.page.selection.workspaceTarget;
+  const active = props.page.aside.asideState?.active;
+  if (!target || active?.kind !== 'tool') return;
+  if (active.id === 'node-browser') props.page.aside.closeAsideBrowser(target);
+  if (active.id === 'html') props.page.aside.closeHtml(target);
+}
 function desktopAsideWidth(mode: 'compact' | 'content'): number | undefined {
   return props.page.aside.asideWidth(mode, asideAvailableWidth.value, mainMinWidth);
 }
@@ -439,12 +476,17 @@ const asideDisplayed = computed(
       ? !workspacePaused.value &&
         (props.page.layout.mobileWorkspaceSurface === 'inspector' ||
           props.page.layout.mobileWorkspaceSurface === 'terminal')
-      : !props.page.aside.asideState.collapsed)
+      : narrowAside.value
+        ? narrowOpen.value ||
+          (!props.page.aside.asideState.collapsed &&
+            props.page.aside.asideState.active?.kind === 'tool' &&
+            ['node-browser', 'html'].includes(props.page.aside.asideState.active.id))
+        : !props.page.aside.asideState.collapsed)
 );
 const asideInteractive = computed(() => !workspacePaused.value && asideDisplayed.value);
 const workspaceGridStyle = computed(() => ({
   '--main-min-width': `${mainMinWidth}px`,
-  '--aside-width': `${asideDisplayed.value ? (asideWidth.value ?? 0) : 0}px`
+  '--aside-width': `${asideDisplayed.value && !narrowAside.value ? (asideWidth.value ?? 0) : 0}px`
 }));
 watch(asideInteractive, (visible) => props.page.aside.setAsideSurfaceVisible(visible), {
   immediate: true
@@ -462,6 +504,7 @@ const terminalVisible = computed(
 function openPaneSurface(surface: 'sessions' | 'inspector' | 'terminal'): void {
   if (surface === 'terminal') props.page.aside.toggleAsideTerminal();
   else if (props.page.layout.mobileViewport) props.page.layout.openMobileWorkspaceSurface(surface);
+  else if (surface === 'inspector' && narrowAside.value) narrowOpen.value = true;
   else if (surface === 'inspector') {
     const target = props.page.selection.workspaceTarget;
     if (target) props.page.aside.setAsideCollapsed(target, asideDisplayed.value);
@@ -1044,6 +1087,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           <WorkspaceSessionPane
             v-if="page.resources.selectedWorkspace !== undefined"
             v-show="!workspacePaused || retainedSession"
+            :inert="narrowAside && asideDisplayed"
             pane="main"
             :connection="connection"
             :controller="page.mainPaneController"
@@ -1102,6 +1146,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
               :inert="!asideInteractive"
               :id="asideSurfaceId"
               class="workspace-aside"
+              :class="{ 'narrow-aside': narrowAside }"
               tabindex="-1"
               :aria-hidden="!asideDisplayed"
             >
@@ -1118,7 +1163,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                 "
                 :resize-label="translate('generated.workbenchAside.resize')"
                 :width="asideWidth ?? WORKBENCH_PANEL_LIMITS[asideMode].min"
-                :mobile="page.layout.mobileViewport"
+                :mobile="page.layout.mobileViewport || narrowAside"
                 :close-surface-label="translate('workbench.closeWorkspaceTools')"
                 :min-width="WORKBENCH_PANEL_LIMITS[asideMode].min"
                 :max-width="
@@ -1138,7 +1183,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                 @close-browser="page.aside.closeAsideBrowser"
                 @close-terminal="page.aside.closeAsideTerminal"
                 @resize="page.layout.setPanelWidth(asideMode, $event)"
-                @close-surface="page.layout.closeMobileWorkspaceSurface"
+                @close-surface="closeAsideSurface"
               >
                 <template #label="{ tab }">
                   <BrowserTabLabel v-if="tab.name === 'tool:html'" v-bind="htmlLabel" />
@@ -1436,7 +1481,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         page.application.selectSettingsSection('browser');
       "
       :aside-width="page.aside.asideWidth"
-      @resize-aside="page.layout.setPanelWidth('compact', $event)"
+      @resize-aside="(width, mode) => page.layout.setPanelWidth(mode, width)"
       :connected="page.application.liveConnected && !page.application.networkUnavailable"
       :node-offline="
         page.resources.nodes.some(
@@ -1723,7 +1768,17 @@ onBeforeUnmount(mobileToolsFocus.dispose);
   grid-template-columns: var(--mar-session-sidebar-width) minmax(0, 1fr) var(--aside-width, 0px);
 }
 
+.workspace-aside.narrow-aside {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: v-bind('asideAvailableWidth + "px"');
+  z-index: 6;
+}
+.workspace-aside.narrow-aside :deep(.workbench-aside-resize) {
+  display: none;
+}
 .workspace-grid {
+  position: relative;
   display: grid;
   height: 0;
   width: 100%;

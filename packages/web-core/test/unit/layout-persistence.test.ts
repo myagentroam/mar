@@ -106,6 +106,10 @@ describe('Public Workbench Layout Persistence', () => {
     expect(f.local.setItem).not.toHaveBeenCalled();
     expect(f.service.panelWidths.value.content).toBe(760);
     expect(f.service.panelWidths.value.compact).toBe(510);
+    f.service.setPanelWidth('content', 1500);
+    expect(f.service.asideWidth('content', 1800, 360)).toBe(1280);
+    expect(f.service.asideWidth('content', 1384, 360)).toBe(1024);
+    expect(f.service.asideWidth('compact', 1800, 360)).toBe(510);
   });
 
   it('restores pins beyond the normal quota and rejects malformed pin flags', () => {

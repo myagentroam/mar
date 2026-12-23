@@ -37,7 +37,10 @@ import ConversationActionsMenu from './ConversationActionsMenu.vue';
 import ConversationBranch from './ConversationBranch.vue';
 import WorkbenchAside from '../workbench/WorkbenchAside.vue';
 import WorkbenchAsideTransition from '../workbench/WorkbenchAsideTransition.vue';
-import { WORKBENCH_PANEL_LIMITS } from '../../service/workbench-layout-service.js';
+import {
+  WORKBENCH_PANEL_LIMITS,
+  webPageAsideMode
+} from '../../service/workbench-layout-service.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { conversationAttachmentId } from '@myagentroam/protocol';
 import type {
@@ -164,7 +167,7 @@ async function openChangeSourceFile(path: string): Promise<void> {
 const emit = defineEmits<{
   browserSettings: [];
   schedule: [target: { nodeId: string; id: string; title: string }];
-  resizeAside: [width: number];
+  resizeAside: [width: number, mode: 'compact' | 'content'];
   closeMobileHistory: [];
 }>();
 interface ConversationHistorySection {
@@ -386,7 +389,7 @@ const mobileFilesOpen = defineModel<boolean>('mobileFilesOpen', { default: false
 const content = ref<HTMLElement>();
 const available = ref(0);
 const collapsed = ref(new Set<string>());
-const width = computed(() => props.asideWidth('compact', available.value, 360));
+
 const browserTarget = computed(() => {
   const snapshot = props.workspace.snapshot.value;
   if (
@@ -429,6 +432,30 @@ function selectAsideTool(tool: string) {
   browserActive.value = tool === 'node-browser';
   html.active.value = tool === 'html';
 }
+watch(
+  () => props.browser?.presentation?.value,
+  (target) => {
+    if (
+      !props.active ||
+      !browserTarget.value ||
+      !target ||
+      !('conversationId' in target) ||
+      target.nodeId !== browserTarget.value.scope.nodeId ||
+      target.conversationId !== props.workspace.selectedConversationId.value
+    )
+      return;
+    selectAsideTool('node-browser');
+    if (narrowDesktop.value) narrowFilesOpen.value = true;
+    else revealAside();
+  },
+  { flush: 'sync' }
+);
+const asideMode = computed(() =>
+  browserActive.value || html.active.value
+    ? webPageAsideMode(props.asideWidth('content', available.value, 360))
+    : 'compact'
+);
+const width = computed(() => props.asideWidth(asideMode.value, available.value, 360));
 const narrowDesktop = computed(() => !props.mobileViewport && width.value === undefined);
 // An explicit overlay is temporary; it must not overwrite the tab's split-pane preference.
 const narrowFilesOpen = ref(false);
@@ -2699,17 +2726,17 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :width="
           mobileViewport || narrowDesktop
             ? available
-            : (width ?? WORKBENCH_PANEL_LIMITS.compact.min)
+            : (width ?? WORKBENCH_PANEL_LIMITS[asideMode].min)
         "
-        :min-width="WORKBENCH_PANEL_LIMITS.compact.min"
+        :min-width="WORKBENCH_PANEL_LIMITS[asideMode].min"
         :max-width="
           Math.max(
-            WORKBENCH_PANEL_LIMITS.compact.min,
-            Math.min(WORKBENCH_PANEL_LIMITS.compact.max, available - 360)
+            WORKBENCH_PANEL_LIMITS[asideMode].min,
+            Math.min(WORKBENCH_PANEL_LIMITS[asideMode].max, available - 360)
           )
         "
-        mode="compact"
-        @resize="emit('resizeAside', $event)"
+        :mode="asideMode"
+        @resize="emit('resizeAside', $event, asideMode)"
         @close-surface="closeAsideSurface"
       >
         <template #label="{ tab }">

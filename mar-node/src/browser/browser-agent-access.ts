@@ -6,18 +6,35 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright';
 import WebSocket, { WebSocketServer } from 'ws';
+import { browserPageModeSchema } from '@myagentroam/protocol';
 import { z } from 'zod';
 import { browserCliRoot } from './browser-cli-scope.js';
 
 export const browserAgentActionSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('describe') }),
-  z.strictObject({ action: z.literal('select'), tabId: z.string().uuid() })
+  z.strictObject({ action: z.literal('select'), tabId: z.string().uuid() }),
+  z.strictObject({
+    action: z.literal('mode'),
+    tabId: z.string().uuid(),
+    mode: z.enum(browserPageModeSchema.options)
+  })
 ]);
 export type BrowserAgentAction = z.infer<typeof browserAgentActionSchema>;
 export type BrowserToolAction = (
   command: BrowserAgentAction,
   signal: AbortSignal
 ) => Promise<import('@myagentroam/agent').ToolExecutionResult>;
+/** Only explicit successful selection asks a live client to reveal the shared browser. */
+export function browserTool(
+  execute: (action: BrowserAgentAction, signal: AbortSignal) => Promise<unknown>,
+  present: () => void
+): BrowserToolAction {
+  return async (action, signal) => {
+    const result = await execute(action, signal);
+    if (action.action === 'select' && !signal.aborted) present();
+    return { content: JSON.stringify(result) };
+  };
+}
 export type BrowserAgentExecution = {
   signal: AbortSignal;
   allowed: (signal: AbortSignal) => Promise<boolean>;
