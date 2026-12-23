@@ -23,6 +23,23 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   frame.sandbox.add('allow-scripts');
   frame.referrerPolicy = 'no-referrer';
   frame.title = options.title;
+  // Keep the host surface visible until the sandbox has applied its initial palette.
+  let revealTimer: ReturnType<typeof setTimeout> | undefined;
+  function reveal() {
+    clearTimeout(revealTimer);
+    frame.style.removeProperty('visibility');
+  }
+  if (!options.staticOnly) {
+    frame.style.visibility = 'hidden';
+    // A cached SDK may not acknowledge appearance. Never leave a loaded page invisible.
+    frame.addEventListener(
+      'load',
+      () => {
+        if (frame.style.visibility === 'hidden') revealTimer = setTimeout(reveal, 1000);
+      },
+      { once: true, signal: lifetime.signal }
+    );
+  }
   let port: MessagePort | undefined,
     closed = false,
     closing = false;
@@ -36,6 +53,7 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
     if (closed) return;
     closed = true;
     lifetime.abort();
+    clearTimeout(revealTimer);
     clearTimeout(timer);
     window.removeEventListener('message', connect);
     port?.close();
@@ -61,6 +79,10 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
     });
     port.onmessage = ({ data }) => {
       if (closed || !data) return;
+      if (data.type === 'appearance-applied') {
+        reveal();
+        return;
+      }
       if (closing && data.type === 'closed') {
         dispose();
         return;
@@ -168,6 +190,7 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
       if (!closed && !closing) {
         closing = true;
         lifetime.abort();
+        clearTimeout(revealTimer);
         frame.hidden = true;
         port?.postMessage({ type: 'close' });
         timer = setTimeout(() => {

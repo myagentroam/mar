@@ -64,11 +64,13 @@
     if (data.type === 'appearance') {
       const root = document.documentElement;
       root.lang = data.locale;
+      root.style.colorScheme = data.theme;
       root.dataset.theme = data.theme;
       root.classList.add('mar-theme-preview');
       root.dataset.marTheme = data.theme;
       for (const [name, value] of Object.entries(data.properties))
         root.style.setProperty(name, value);
+      port1.postMessage({ type: 'appearance-applied' });
       window.dispatchEvent(new CustomEvent('mar:themechange', { detail: { theme: data.theme } }));
       return;
     }
@@ -103,6 +105,7 @@
           ...(task.method === 'agent.send'
             ? {
                 definitelyRejected: [
+                  'CONFIG_UNDECLARED',
                   'APP_CHAT_REQUIRED',
                   'ACCEPTANCE_REJECTED',
                   'REQUEST_ID_CONFLICT',
@@ -115,6 +118,7 @@
           ...(task.method === 'agent.get'
             ? {
                 permanent: [
+                  'CONFIG_UNDECLARED',
                   'APP_RECEIPT_EXPIRED',
                   'ACCEPTANCE_REJECTED',
                   'ACCEPTANCE_UNRECOVERABLE',

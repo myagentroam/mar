@@ -306,3 +306,24 @@ test('receipt reads retry only transient uncertainty and keep the original ID us
     await fixture.close();
   }
 });
+
+test('An SDK without the appearance acknowledgement does not leave a loaded frame hidden', async ({
+  page
+}) => {
+  const fixture = await startMiniAppFixture();
+  try {
+    await page.route('**/mini-app-sdk.js', async (route) => {
+      const response = await route.fetch();
+      const source = await response.text();
+      expect(source).toContain('appearance-applied');
+      await route.fulfill({ response, body: source.replace('appearance-applied', 'legacy-event') });
+    });
+    await page.goto(fixture.url);
+    await page.getByRole('button', { name: 'Open' }).click();
+    const field = page.frameLocator('iframe').getByRole('textbox');
+    await expect(field).toBeVisible();
+    await expect(field).toHaveValue('empty');
+  } finally {
+    await fixture.close();
+  }
+});
