@@ -1,4 +1,5 @@
 import { checkBrowserAsideBudget } from './support/browser-aside.js';
+import { conversationBrowserKey } from '../../packages/protocol/src/browser-control.js';
 import { previewFiles } from './support/conversation-preview.js';
 import { selectMobileMode } from './support/mobile-mode.js';
 import { NodeStreamMux } from '../../packages/protocol/src/node-stream-mux.js';
@@ -3666,8 +3667,15 @@ for (const mobile of [false, true])
       await expect(aside.locator('.node-browser')).toBeVisible();
       await back.click();
       await expect(aside).toHaveCount(0);
+      await expect(toggle).toBeFocused();
+      await toggle.press('Enter');
+      await expect(browserTab).toHaveAttribute('aria-selected', 'true');
+      await expect(aside.locator('.node-browser')).toBeVisible();
+      await back.click();
+      await expect(aside).toHaveCount(0);
       await resizeChat(635);
       await expect(browserMenu).toBeVisible();
+      await expect(browserTab).toHaveAttribute('aria-selected', 'true');
       await expect(back).toHaveCount(0);
       // Opening the temporary overlay must not expand a previously collapsed split pane.
       await toggle.click();
@@ -3727,6 +3735,25 @@ for (const mobile of [false, true])
     const replyTop = () => reply.evaluate((el) => el.getBoundingClientRect().top);
     await expect(reply).toBeInViewport();
     const savedTop = await replyTop();
+    const opens: string[] = [];
+    const scope = conversationBrowserKey(conversation.id, conversation.templateId);
+    await page.exposeFunction('recordChatBrowserOpen', (key: string) => opens.push(key));
+    await page.evaluate(() => {
+      const { __consoleMockWorkbenchWebSocket: Socket, recordChatBrowserOpen } =
+        window as unknown as {
+          __consoleMockWorkbenchWebSocket: typeof WebSocket;
+          recordChatBrowserOpen: (key: string) => Promise<void>;
+        };
+      const send = Socket.prototype.send;
+      Socket.prototype.send = function (data) {
+        if (typeof data === 'string') {
+          const frame = JSON.parse(data);
+          if (frame.type === 'browser.request' && frame.request.command?.action === 'open')
+            void recordChatBrowserOpen(frame.request.workspaceId);
+        }
+        send.call(this, data);
+      };
+    });
     await menu();
     await row(second.title).click();
     const other = page.locator('[data-type=chat]').filter({ hasText: second.title });
@@ -3802,6 +3829,42 @@ for (const mobile of [false, true])
         await expect.poll(async () => Math.abs((await offset()) - expected)).toBeLessThan(1);
       }
     }
+    // A parked browser stays available without stealing focus from Files.
+    const browserTab = aside.getByRole('tab', { name: /浏览器/ });
+    await toggle.click();
+    await expect(browserTab).toHaveAttribute('aria-selected', 'false');
+    await expect(files).toBeVisible();
+    expect(opens).toEqual([]);
+    await browserTab.click();
+    await expect(aside.locator('.node-browser')).toBeVisible();
+    await expect.poll(() => opens).toEqual([scope]);
+    if (mobile) await aside.locator('.workbench-aside-back').click();
+    await other.getByRole('tab').click();
+    await expect(text).toHaveValue('第二个对话');
+    if (mobile) await toggle.click();
+    await expect(files).toBeVisible();
+    await expect(browserTab).toHaveCount(0);
+    if (mobile) await aside.locator('.workbench-aside-back').click();
+    await tab.getByRole('tab').click();
+    await expect(text).toHaveValue('再核对一下变更清单');
+    if (mobile) await toggle.click();
+    await expect(browserTab).toHaveAttribute('aria-selected', 'true');
+    await expect(aside.locator('.node-browser')).toBeVisible();
+    await expect.poll(() => opens).toEqual([scope, scope]);
+    if (mobile) await aside.locator('.workbench-aside-back').click();
+    await workspace.getByRole('tab').click();
+    await expect(page.locator('.conversation-main')).toBeHidden();
+    await tab.getByRole('tab').click();
+    await expect(text).toHaveValue('再核对一下变更清单');
+    if (mobile) await toggle.click();
+    await expect(aside.locator('.node-browser')).toBeVisible();
+    await expect.poll(() => opens).toEqual([scope, scope, scope]);
+    await aside
+      .getByRole('button', { name: /^关闭\s*浏览器$/u })
+      .first()
+      .click();
+    await expect(browserTab).toHaveCount(0);
+    if (mobile) await aside.locator('.workbench-aside-back').click();
     if (!mobile) {
       await timeline.getByText('Report', { exact: true }).click();
       await expect(aside.getByRole('tab', { name: /Ready: two.htm/ })).toBeVisible();
@@ -3811,8 +3874,12 @@ for (const mobile of [false, true])
     await shot('return');
     await tab.getByRole('tab').click();
     await expect(text).toHaveValue('再核对一下变更清单');
+    if (mobile) await toggle.click();
+    await expect(files).toBeVisible();
+    await expect(browserTab).toHaveCount(0);
+    expect(opens).toEqual([scope, scope, scope]);
+    if (mobile) await aside.locator('.workbench-aside-back').click();
     if (!mobile) {
-      await expect(files).toBeVisible();
       await expect(aside.getByRole('tab')).toHaveCount(1);
     }
     await tab.locator('.tab-close').click();

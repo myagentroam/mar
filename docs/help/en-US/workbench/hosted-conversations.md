@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 ---
 
 # Choose an Environment and Start a Chat
@@ -95,6 +95,8 @@ Each page can load up to 512 files totaling 16 MiB, counting each file once. If 
 ## Open the browser in a chat {#chat-browser}
 
 In an existing chat with network access, open the **Related files** panel, select **+ → Browser** on its tab bar, and enter a URL. If the panel is hidden, use the split-pane button beside the chat title first. If the option is missing, check that the environment allows network access and the Node is online and supports the browser. If you still need help, contact your administrator. HTML links to chat files still open in the preview tab without using your website sign-ins.
+
+When you switch to another chat or Workspace and back, the Browser tab stays open as long as you keep the original chat tab open and use the same environment. If Browser was selected, it reconnects when the side panel is visible. If you were viewing files, select **Browser** to return to it.
 
 When the Agent shows you a page, the browser opens in the active chat. You can both use the same page. To [switch between desktop and mobile sites](browser.md#site-mode), save your work first because the page may reload. Each chat remembers its own choice per hostname.
 

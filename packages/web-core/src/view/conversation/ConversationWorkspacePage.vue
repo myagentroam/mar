@@ -404,15 +404,28 @@ const browserTarget = computed(() => {
     capability: snapshot.browser
   };
 });
-const browserOpen = ref(false);
-const browserActive = ref(false);
-function closeBrowser() {
-  browserOpen.value = false;
-  browserActive.value = false;
-}
-watch([selectedConversationKey, () => browserTarget.value?.scope.workspaceId], closeBrowser, {
-  flush: 'sync'
+// Park only the tab selection. The mounted browser owns the live attachment.
+const browserTabs = ref(new Map<string, { workspaceId: string; active: boolean }>());
+const browserTab = computed(() => {
+  const tab = browserTabs.value.get(selectedConversationKey.value);
+  return tab && tab.workspaceId === browserTarget.value?.scope.workspaceId ? tab : undefined;
 });
+const browserActive = computed(() => browserTab.value?.active === true);
+function closeBrowser() {
+  browserTabs.value.delete(selectedConversationKey.value);
+}
+watch(
+  () => props.workspace.snapshot.value,
+  (snapshot) => {
+    if (!snapshot) return;
+    const key = conversationKey(snapshot.conversation);
+    const tab = browserTabs.value.get(key);
+    if (!tab) return;
+    const { id, templateId } = snapshot.conversation;
+    if (!snapshot.browser || tab.workspaceId !== conversationBrowserKey(id, templateId))
+      browserTabs.value.delete(key);
+  }
+);
 function revealAside() {
   if (props.mobileViewport) {
     closeMobileHistory();
@@ -423,14 +436,18 @@ const html = useConversationHtmlPreview({
   conversation: () => props.workspace.snapshot.value?.conversation.id,
   selection: () => selectedConversationKey.value,
   reveal: () => {
-    browserActive.value = false;
+    if (browserTab.value) browserTab.value.active = false;
     revealAside();
   }
 });
 function selectAsideTool(tool: string) {
   if (narrowDesktop.value) narrowFilesOpen.value = true;
-  if (tool === 'node-browser') browserOpen.value = true;
-  browserActive.value = tool === 'node-browser';
+  if (tool === 'node-browser' && browserTarget.value) {
+    browserTabs.value.set(selectedConversationKey.value, {
+      workspaceId: browserTarget.value.scope.workspaceId,
+      active: true
+    });
+  } else if (browserTab.value) browserTab.value.active = false;
   html.active.value = tool === 'html';
 }
 watch(
@@ -468,7 +485,7 @@ const filesVisible = computed(() => {
   if (props.mobileViewport) return mobileFilesOpen.value;
   if (narrowDesktop.value && narrowFilesOpen.value) return true;
   if (collapsed.value.has(selectedConversationKey.value)) return false;
-  return !narrowDesktop.value || browserActive.value || html.active.value;
+  return !narrowDesktop.value || html.active.value;
 });
 function closeAsideSurface() {
   if (props.mobileViewport) {
@@ -476,8 +493,7 @@ function closeAsideSurface() {
     return;
   }
   narrowFilesOpen.value = false;
-  if (browserActive.value) closeBrowser();
-  else if (html.active.value) closeHtmlPreview();
+  if (html.active.value) closeHtmlPreview();
   void nextTick(() => asideToggle.value?.focus({ preventScroll: true }));
 }
 const toggleLabel = computed(() =>
@@ -1867,6 +1883,8 @@ watch(
     );
     for (const key of reading.keys()) if (!retained.has(key)) reading.delete(key);
     for (const key of collapsed.value) if (!retained.has(key)) collapsed.value.delete(key);
+    for (const key of browserTabs.value.keys())
+      if (!retained.has(key)) browserTabs.value.delete(key);
   },
   { flush: 'post' }
 );
@@ -2703,7 +2721,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :class="{ 'narrow-preview': narrowDesktop }"
         :state="{
           tools: browserTarget ? ['files', 'node-browser', 'html'] : ['files', 'html'],
-          browserOpen,
+          browserOpen: !!browserTab,
           htmlPath: html.target.value?.relativePath,
           sessions: [],
           active: {
@@ -2748,8 +2766,12 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         </template>
         <template #tool="{ tool, visible }">
           <ConversationNodeBrowser
-            v-if="tool === 'node-browser' && visible && browserOpen && browser && browserTarget"
-            :key="browserTarget.scope.workspaceId + browserTarget.capability.nodeGeneration"
+            v-if="tool === 'node-browser' && visible && browserTab && browser && browserTarget"
+            :key="
+              selectedConversationKey +
+              browserTarget.scope.workspaceId +
+              browserTarget.capability.nodeGeneration
+            "
             v-bind="browserTarget"
             :connected="!!browserConnected"
             :browser="browser"
