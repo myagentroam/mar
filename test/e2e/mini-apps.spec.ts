@@ -1485,19 +1485,33 @@ test('Mini App management separates audience selection from publishing and prote
     'border-top-style',
     'solid'
   );
-  const checkFooter = async () => {
+  const checkFooter = async (actionHeight: number) => {
     const footer = details.locator('footer');
     const close = footer.getByRole('button', { name: '关闭', exact: true });
-    await expect(close).toBeVisible();
-    const height = (await close.boundingBox())!.height;
-    expect(height).toBeGreaterThanOrEqual(32);
-    for (const button of await footer.getByRole('button').all()) {
+    await expect(close).toBeInViewport({ ratio: 1 });
+    const bounds = (await footer.boundingBox())!;
+    const end = (await close.boundingBox())!;
+    expect(end.height).toBeGreaterThanOrEqual(32);
+    expect(end.x + end.width).toBeCloseTo(bounds.x + bounds.width, 0);
+    const actions = footer.locator('.detail-actions').getByRole('button');
+    await expect(actions.first()).toHaveAccessibleName('配置');
+    let previous: typeof bounds | undefined;
+    for (const button of await actions.all()) {
       await expect(button).toBeInViewport({ ratio: 1 });
-      expect((await button.boundingBox())!.height).toBe(height);
+      const box = (await button.boundingBox())!;
+      expect(box.height).toBe(actionHeight);
+      expect(box.y + box.height).toBeLessThan(end.y);
+      if (previous && box.y === previous.y) {
+        expect(box.x - previous.x - previous.width).toBeCloseTo(8, 0);
+      } else {
+        expect(box.x).toBeCloseTo(bounds.x, 0);
+        if (previous) expect(box.y - previous.y - previous.height).toBeCloseTo(8, 0);
+      }
+      previous = box;
     }
     expect(await footer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   };
-  await checkFooter();
+  await checkFooter(26);
   await details.getByRole('button', { name: '丢弃草稿' }).click();
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(details.getByText('草稿有更改')).toBeVisible();
@@ -1522,7 +1536,7 @@ test('Mini App management separates audience selection from publishing and prote
   await expect(manager.getByRole('switch')).toHaveCount(0);
   await row.getByRole('button', { name: '项目周报' }).click();
   await expect(details.getByRole('button', { name: '发布新版', exact: true })).toBeVisible();
-  await checkFooter();
+  await checkFooter(32);
   await page.keyboard.press('Escape');
   await manager.getByRole('tab', { name: '我的应用' }).click();
   await expect(row.getByText('研发中心 / 产品组', { exact: true })).toBeVisible();
