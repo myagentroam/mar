@@ -19,7 +19,7 @@ import { BrowserCacheMaintenance } from './browser-cache-maintenance.js';
 import { BrowserProfiles } from './browser-profiles.js';
 import type { BrowserProfileData } from './browser-profile-data.js';
 import { BrowserSessionService, type BrowserSessionKey } from './browser-session-service.js';
-import { BrowserSiteModes } from './browser-site-modes.js';
+import { BrowserProfileMode } from './browser-mode.js';
 import { BrowserTabs } from './browser-tabs.js';
 
 type RunningBrowser = {
@@ -100,11 +100,9 @@ export class BrowserRuntime {
             clear: () => data.clear({ range: 'all', categories: ['cache'] }),
             failed: options.failed
           });
-        const modes = await BrowserSiteModes.open(profile?.path ?? browser.modeDirectory).catch(
-          (error) => {
-            options.failed(error);
-            return new BrowserSiteModes();
-          }
+        const modes = await BrowserProfileMode.open(
+          profile?.path ?? browser.modeDirectory,
+          options.failed
         );
         await modes.observe(browser.context).catch(options.failed);
         const tabs = new BrowserTabs(browser.context, {

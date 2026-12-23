@@ -1,26 +1,17 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserPageMode } from '@myagentroam/protocol';
 import type { BrowserContext, CDPSession, Page } from 'playwright';
 import { BROWSER_DEVICE_SCALE_FACTOR, type BrowserSize } from './browser-capture-config.js';
 
-const desktopPlatform =
-  process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux';
-
 function mobileUA(version: string) {
   return `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Mobile Safari/537.36`;
 }
 export const mobileViewport = { width: 390, height: 844 } as const;
 
-function key(address: string) {
-  const url = URL.parse(address);
-  if (!url || !['http:', 'https:'].includes(url.protocol)) return;
-  return createHash('sha256').update(url.hostname).digest('hex');
-}
-
 /** One owner per browser profile. Temporary instances never touch disk. */
-export class BrowserSiteModes {
+export class BrowserProfileMode {
   private session: CDPSession | undefined;
   private readonly documents = new Map<string, () => Promise<void>>();
   registerDocument(page: Page, targetId: string, ready: () => Promise<void>) {
@@ -28,33 +19,29 @@ export class BrowserSiteModes {
     this.documents.set(targetId, ready);
     page.once('close', () => this.documents.delete(targetId));
   }
-  private hosts = new Set<string>();
+  private current: BrowserPageMode = 'desktop';
   constructor(private readonly file?: string) {}
-  static async open(directory: string | undefined) {
-    if (!directory) return new BrowserSiteModes();
-    const file = join(directory, 'mar-mobile-sites.json');
-    const modes = new BrowserSiteModes(file);
+  static async open(directory: string | undefined, failed?: (error: unknown) => void) {
+    if (!directory) return new BrowserProfileMode();
+    // Do not promote a previously saved per-host choice to a browser-wide default.
+    const file = join(directory, 'mar-browser-mode.json');
+    const modes = new BrowserProfileMode(file);
     try {
-      const hosts: unknown = JSON.parse(await readFile(file, 'utf8'));
-      if (Array.isArray(hosts))
-        for (const host of hosts)
-          if (typeof host === 'string' && /^[a-f0-9]{64}$/u.test(host)) modes.hosts.add(host);
+      if (JSON.parse(await readFile(file, 'utf8')) === 'mobile') modes.current = 'mobile';
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      // Fall back to desktop, not to a temporary profile: the next explicit
+      // switch must still repair the file or surface a write failure.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failed?.(error);
     }
     return modes;
   }
-  get enabled() {
-    return this.hosts.size > 0;
-  }
-  get(address: string): BrowserPageMode | undefined {
-    const host = key(address);
-    if (host) return this.hosts.has(host) ? 'mobile' : 'desktop';
+  get mode() {
+    return this.current;
   }
   // A shared browser owns a single context. Page-level listeners arrive too late for
   // an Agent's newPage().goto() or a popup's first navigation. Never replay a POST.
   async observe(context: BrowserContext) {
-    if (!this.enabled) {
+    if (this.current === 'desktop') {
       await this.session?.detach();
       this.session = undefined;
       return;
@@ -66,29 +53,22 @@ export class BrowserSiteModes {
     const browser = context.browser()!;
     const session = await browser.newBrowserCDPSession();
     try {
-      const desktop = (await session.send('Browser.getVersion')).userAgent;
       const mobile = mobileUA(browser.version());
-      session.on('Fetch.requestPaused', async ({ requestId, frameId, request }) => {
-        const mode = this.get(request.url);
-        // Only top-level page targets can inherit a host override, not embedded login frames.
-        const target =
-          mode &&
-          (await session
-            .send('Target.getTargetInfo', { targetId: frameId })
-            .catch(() => undefined));
+      session.on('Fetch.requestPaused', async ({ requestId, request }) => {
+        // Use one device identity for the entire browser. Re-evaluating hostnames
+        // between redirects can bounce forever between mobile and desktop sites.
         const headers =
-          target &&
-          target.targetInfo.type === 'page' &&
+          this.current === 'mobile' &&
           Object.entries(request.headers).map(([name, value]) => {
             switch (name.toLowerCase()) {
               case 'user-agent':
-                value = mode === 'mobile' ? mobile : desktop;
+                value = mobile;
                 break;
               case 'sec-ch-ua-platform':
-                value = JSON.stringify(mode === 'mobile' ? 'Android' : desktopPlatform);
+                value = JSON.stringify('Android');
                 break;
               case 'sec-ch-ua-mobile':
-                value = mode === 'mobile' ? '?1' : '?0';
+                value = '?1';
                 break;
             }
             return { name, value };
@@ -110,27 +90,21 @@ export class BrowserSiteModes {
     this.session = session;
   }
   // BrowserTabs serializes writes with user input and Agent commands.
-  async set(context: BrowserContext, address: string, mode: BrowserPageMode) {
-    const host = key(address);
-    if (!host) throw new Error('BROWSER_INVALID_ADDRESS');
-    const hosts = new Set(this.hosts);
-    if (mode === 'mobile') hosts.add(host);
-    else hosts.delete(host);
-    // Prepare the first-document hook before publishing a preference to disk or other tabs.
-    if (hosts.size) await this.start(context);
+  async set(context: BrowserContext, mode: BrowserPageMode) {
+    if (mode === 'mobile') await this.start(context);
     try {
       if (this.file) {
         const temp = `${this.file}.${randomUUID()}`;
         try {
-          await writeFile(temp, JSON.stringify([...hosts]), { mode: 0o600, flag: 'wx' });
+          await writeFile(temp, JSON.stringify(mode), { mode: 0o600, flag: 'wx' });
           await rename(temp, this.file);
         } finally {
           await rm(temp, { force: true });
         }
       }
-      this.hosts = hosts;
+      this.current = mode;
     } finally {
-      if (!this.enabled) await this.observe(context);
+      if (this.current === 'desktop') await this.observe(context);
     }
   }
 }

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -6,9 +6,26 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { it, expect, vi } from 'vitest';
 import { BrowserTabs } from '../../src/browser/browser-tabs.js';
-import { BrowserSiteModes } from '../../src/browser/browser-site-modes.js';
+import { BrowserProfileMode } from '../../src/browser/browser-mode.js';
 
-it('shares a live page and applies the saved host mode to user and Agent navigations without replay', async () => {
+it('retains the profile destination after a damaged mode file', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'mar-mode-recovery-'));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  try {
+    await writeFile(join(dir, 'mar-browser-mode.json'), '{');
+    const failed = vi.fn();
+    const modes = await BrowserProfileMode.open(dir, failed);
+    expect(failed).toHaveBeenCalledOnce();
+    expect(modes.mode).toBe('desktop');
+    await modes.set(await browser.newContext(), 'mobile');
+    expect((await BrowserProfileMode.open(dir)).mode).toBe('mobile');
+  } finally {
+    await browser.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('shares a live page and applies the saved browser mode to user and Agent navigations without replay', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'mar-modes-'));
   const platforms = new Map<string, string | undefined>();
   let posts = 0;
@@ -50,7 +67,7 @@ it('shares a live page and applies the saved host mode to user and Agent navigat
     const tabs = new BrowserTabs(context, {
       limit: 4,
       failed,
-      modes: await BrowserSiteModes.open(dir)
+      modes: await BrowserProfileMode.open(dir)
     });
     await page.goto(base);
     const desktopPlatform = platforms.get('/');
@@ -64,7 +81,7 @@ it('shares a live page and applies the saved host mode to user and Agent navigat
     expect(
       await page.evaluate(() => [navigator.maxTouchPoints, navigator.userAgent.includes('Mobile')])
     ).toEqual([0, false]);
-    expect((await BrowserSiteModes.open(dir)).get(base)).toBe('desktop');
+    expect((await BrowserProfileMode.open(dir)).mode).toBe('desktop');
     expect(tabs.tabControls(true).pageMode).toBe('desktop');
     const resize = vi
       .spyOn(page, 'setViewportSize')
@@ -73,7 +90,7 @@ it('shares a live page and applies the saved host mode to user and Agent navigat
       'resize failed'
     );
     resize.mockRestore();
-    expect((await BrowserSiteModes.open(dir)).get(base)).toBe('desktop');
+    expect((await BrowserProfileMode.open(dir)).mode).toBe('desktop');
     expect(tabs.viewport.width).not.toBe(390);
     expect(tabs.tabControls(true).pageMode).toBe('desktop');
     await tabs.setPageMode(tabs.snapshot().viewVersion, 'mobile');
@@ -89,8 +106,8 @@ it('shares a live page and applies the saved host mode to user and Agent navigat
     expect(cookies).toContain('fixture=signed-in');
     expect(tabs.tabControls(true).pageMode).toBe('mobile');
     expect(tabs.tabControls().pageMode).toBeUndefined();
-    expect((await BrowserSiteModes.open(dir)).get(base + '/next')).toBe('mobile');
-    expect(new BrowserSiteModes().get(base)).toBe('desktop');
+    expect((await BrowserProfileMode.open(dir)).mode).toBe('mobile');
+    expect(new BrowserProfileMode().mode).toBe('desktop');
     await page.locator('input').focus();
     await tabs.activeView!.input({
       type: 'text',
@@ -102,16 +119,17 @@ it('shares a live page and applies the saved host mode to user and Agent navigat
     expect(tabs.viewport.width).toBe(390);
     await page.goto(other + '/desktop');
     expect(desktopPlatform).toBeTruthy();
-    expect.soft(platforms.get('/desktop')).toBe(desktopPlatform);
-    expect.soft(await page.title()).toBe('[1100,false,false]');
-    await vi.waitFor(async () => expect(await page.evaluate(() => innerWidth)).toBe(1100));
-    expect(await page.locator('p').textContent()).not.toContain('Mobile');
+    expect(desktopPlatform).not.toBe('"Android"');
+    expect.soft(platforms.get('/desktop')).toBe('"Android"');
+    expect.soft(await page.title()).toBe('[390,true,true]');
+    await vi.waitFor(async () => expect(await page.evaluate(() => innerWidth)).toBe(390));
+    expect(await page.locator('p').textContent()).toContain('Mobile');
     await page.goto(other + '/redirect');
     expect.soft(await page.title()).toBe('[390,true,true]');
     await vi.waitFor(async () => expect(await page.evaluate(() => innerWidth)).toBe(390));
     expect(await page.locator('p').textContent()).toContain('Mobile');
     await page.goBack();
-    await vi.waitFor(async () => expect(await page.evaluate(() => innerWidth)).toBe(1100));
+    await vi.waitFor(async () => expect(await page.evaluate(() => innerWidth)).toBe(390));
     await page.goForward();
     await vi.waitFor(async () => expect(await page.evaluate(() => innerWidth)).toBe(390));
     const agentPage = await context.newPage();
@@ -186,7 +204,12 @@ it('shares a live page and applies the saved host mode to user and Agent navigat
         navigator.userAgent.includes('Mobile')
       ])
     ).toEqual([1100, 0, false]);
-    expect((await BrowserSiteModes.open(dir)).get(base)).toBe('desktop');
+    expect((await BrowserProfileMode.open(dir)).mode).toBe('desktop');
+    expect(await agentPage.evaluate(() => navigator.maxTouchPoints)).toBe(0);
+    await agentPage.goto(other + '/restored-desktop');
+    expect(platforms.get('/restored-desktop')).toBe(desktopPlatform);
+    expect(await agentPage.title()).toBe('[1100,false,false]');
+    expect(hits.get('/debugger')).toBe(1);
     await page.getByRole('button').click();
     await page.waitForURL(base + '/result');
     expect(posts).toBe(1);
@@ -198,12 +221,92 @@ it('shares a live page and applies the saved host mode to user and Agent navigat
     expect(posts).toBe(1);
     expect(hits.has('/receipt')).toBe(false);
     await tabs.setPageMode(activeId!, 'mobile');
-    expect((await BrowserSiteModes.open(dir)).get(base)).toBe('mobile');
+    expect((await BrowserProfileMode.open(dir)).mode).toBe('mobile');
     expect(await page.evaluate(() => innerWidth)).toBe(390);
     expect(failed).not.toHaveBeenCalled();
   } finally {
     await context.close();
     server.close();
     await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+it('keeps mobile emulation across a reciprocal redirect and allows switching on error pages', async () => {
+  const server = createServer((req, res) => {
+    const mobile = req.headers['user-agent']?.includes('Mobile');
+    const host = req.headers.host;
+    if (req.url === '/via') return res.writeHead(302, { Location: www.href }).end();
+    if (req.url === '/loop') return res.writeHead(302, { Location: '/loop' }).end();
+    if (req.url === '/' && host !== (mobile ? m.host : www.host))
+      return res.writeHead(302, { Location: mobile ? m.href : www.href }).end();
+    res.setHeader('Content-Type', 'text/html');
+    res.end(
+      `<meta name="viewport" content="width=device-width"><script>document.title = JSON.stringify([innerWidth, navigator.maxTouchPoints > 0, navigator.userAgent.includes('Mobile')])</script>`
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('No local server');
+  const www = new URL(`http://www.example.test:${address.port}/`);
+  const m = new URL(`http://m.example.test:${address.port}/`);
+  const browser = await chromium.launch({
+    channel: 'chromium',
+    args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server']
+  });
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const modes = new BrowserProfileMode();
+    const failed = vi.fn();
+    const tabs = new BrowserTabs(context, { limit: 4, failed, modes });
+    expect(tabs.tabControls(true).pageMode).toBe('desktop');
+    await tabs.setPageMode(tabs.snapshot().viewVersion, 'mobile');
+    expect(page.url()).toBe('about:blank');
+    await tabs.setPageMode(tabs.snapshot().viewVersion, 'desktop');
+    const original = tabs.snapshot().activeId!;
+    const sibling = await context.newPage();
+    await sibling.goto(www.href);
+    const siblingReload = vi.spyOn(sibling, 'reload');
+    tabs.select(original);
+    const failure = new Error('temporary viewport failure');
+    vi.spyOn(sibling, 'setViewportSize').mockRejectedValueOnce(failure);
+    await page.goto(www.href);
+    await tabs.setPageMode(tabs.snapshot().viewVersion, 'mobile');
+    await page.waitForLoadState();
+    expect(page.url()).toBe(m.href);
+    expect(await page.title()).toBe('[390,true,true]');
+    expect(tabs.tabControls(true).pageMode).toBe('mobile');
+    expect(tabs.agentTabs().tabs[0]?.pageMode).toBe('mobile');
+    expect(modes.mode).toBe('mobile');
+    expect(failed).toHaveBeenCalledWith(failure);
+    expect(await sibling.evaluate(() => navigator.maxTouchPoints)).toBeGreaterThan(0);
+    await sibling.goto(www.href);
+    expect(await sibling.title()).toBe('[390,true,true]');
+    await page.reload();
+    expect(page.url()).toBe(m.href);
+    const next = await context.newPage();
+    await next.goto('http://other.example.test:' + www.port + '/via');
+    expect(next.url()).toBe(m.href);
+    expect(await next.title()).toBe('[390,true,true]');
+    await next.close();
+    tabs.select(original);
+    await tabs.setPageMode(tabs.snapshot().viewVersion, 'desktop');
+    await page.waitForLoadState();
+    expect(page.url()).toBe(www.href);
+    expect(modes.mode).toBe('desktop');
+    expect(await sibling.evaluate(() => navigator.maxTouchPoints)).toBe(0);
+    expect(siblingReload).not.toHaveBeenCalled();
+    await sibling.close();
+    await expect(page.goto(www.href + 'loop')).rejects.toThrow('ERR_TOO_MANY_REDIRECTS');
+    await vi.waitFor(() => expect(tabs.snapshot().tabs[0]?.url).toBe(www.href + 'loop'));
+    expect(tabs.tabControls(true).pageMode).toBe('desktop');
+    await tabs.setPageMode(tabs.snapshot().viewVersion, 'mobile');
+    expect(tabs.agentTabs().tabs[0]?.pageMode).toBe('mobile');
+    await tabs.setPageMode(tabs.snapshot().activeId!, 'desktop');
+    expect(tabs.tabControls(true).pageMode).toBe('desktop');
+  } finally {
+    await browser.close();
+    server.close();
   }
 }, 30000);

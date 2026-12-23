@@ -3,7 +3,7 @@ import type { BrowserPageInput } from '@myagentroam/protocol';
 import type { CDPSession, Page } from 'playwright';
 import { BrowserContextMenu } from './browser-context-menu.js';
 import { BrowserPageFind } from './browser-page-find.js';
-import { BrowserDevice } from './browser-site-modes.js';
+import { BrowserDevice } from './browser-mode.js';
 import { BrowserPageZoom } from './browser-page-zoom.js';
 import { pickBrowserElement, type BrowserPickPoint } from './browser-element-pick.js';
 import { BROWSER_DEVICE_SCALE_FACTOR, type BrowserSize } from './browser-capture-config.js';

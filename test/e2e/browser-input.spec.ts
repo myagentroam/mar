@@ -724,6 +724,7 @@ test('Browser site mode submenu supports touch in a phone viewport', async ({ br
     await page.getByRole('button', { name: 'Browser commands' }).tap();
     await page.getByRole('menuitem', { name: 'Desktop site', exact: true }).tap();
     await page.getByRole('menuitemradio', { name: 'Mobile site' }).tap();
+    await expect(page.locator('.mar-message-box')).toContainText('all current and future tabs');
     await page.locator('.mar-message-box').getByRole('button', { name: 'Switch' }).tap();
     await page.getByRole('button', { name: 'Browser commands' }).tap();
     await expect(page.getByRole('menuitem', { name: 'Mobile site', exact: true })).toBeInViewport();
@@ -751,6 +752,7 @@ test('Browser site mode confirms the switch and reflects the Node selection', as
     await mobile.click();
     const box = page.locator('.mar-message-box');
     await expect(box).toContainText('未提交');
+    await expect(box).toContainText('所有标签页');
     await expect(box).toContainText('避免重复提交');
     await page.screenshot({
       path: testInfo.outputPath('site-confirm.png'),

@@ -21,7 +21,9 @@ The page may reload, so save unfinished work first. In the browser toolbar, sele
 
 To avoid duplicate submissions, the browser won’t automatically reload a page returned directly by a POST form. If the layout hasn’t changed, use the site’s navigation to revisit the page instead of submitting the form again.
 
-The browser remembers the choice for that hostname, including when an Agent opens it. Subdomains and other browser profiles have separate settings. Temporary browsers forget the choice when closed. If the menu is missing, open a website and wait for it to load, then check that the Node supports site modes.
+Desktop is the default. Switching affects all sites and tabs in this browser, including new tabs opened by an Agent. Only the current page may reload automatically. Each browser profile remembers its own choice. Temporary browsers forget it when closed.
+
+You can also switch on a blank tab or an error page such as “Too many redirects.” After switching, reopen the original address in the address bar. If the option is missing, wait for navigation to finish and check that the Node supports browser mode switching.
 
 ## Browse pages
 

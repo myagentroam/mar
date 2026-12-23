@@ -12,7 +12,7 @@ import {
 
 const binDirectory = fileURLToPath(new URL('../../../scripts/browser-bin', import.meta.url));
 const name = 'mar_browser';
-const collaboration = `Use tools.mar_browser in Code Mode, or mar_browser directly when exposed. For background work do not select. When asked to show a page or when human input is needed, use {"command":{"action":"select","tabId":"<MAR tab ID>"}} even if already selected. This asks the active workbench to display the same live page without transferring control. For sign-in or MFA, pause and ask the user to finish on the page and tell you when done. Never ask for credentials or codes in chat. Only on explicit request, use {"command":{"action":"mode","tabId":"<MAR tab ID>","mode":"mobile"}} or desktop to remember that host's mode; this may reload the page and discard unsaved input. Never reload a form result to force a mode change.`;
+const collaboration = `Use tools.mar_browser in Code Mode, or mar_browser directly when exposed. For background work do not select. When asked to show a page or when human input is needed, use {"command":{"action":"select","tabId":"<MAR tab ID>"}} even if already selected. This asks the active workbench to display the same live page without transferring control. For sign-in or MFA, pause and ask the user to finish on the page and tell you when done. Never ask for credentials or codes in chat. Only on explicit request, use {"command":{"action":"mode","tabId":"<MAR tab ID>","mode":"mobile"}} or desktop to change the shared browser's mode for all current and future tabs. Only the specified tab may reload and lose unsaved input. Never reload a form result to force a mode change.`;
 const inputSchema = z.strictObject({ command: browserAgentActionSchema });
 // The action literals make the variants disjoint. Publish anyOf instead of the
 // discriminator's oneOf; draft-04 renders the action literals as singleton enums.
@@ -23,7 +23,7 @@ const modelInputSchema = z.toJSONSchema(
 const tool: ClientToolDefinition = {
   name,
   description:
-    'Find this Workspace’s shared MAR browser resource for standard Playwright when a task needs the user’s current page, existing sign-in, or help signing in. Select a tab to show it to the user. Change its site mode only on request. Use Playwright directly for isolated tests.',
+    'Find this Workspace’s shared MAR browser resource for standard Playwright when a task needs the user’s current page, existing sign-in, or help signing in. Select a tab to show it to the user. Change its browser mode only on request. Use Playwright directly for isolated tests.',
   parallelSafety: 'serial',
   allowedCallers: ['direct', 'programmatic'],
   inputSchema: modelInputSchema
@@ -90,7 +90,7 @@ export function conversationBrowserExtensions(
       {
         ...tool,
         description:
-          'Describe this conversation’s shared browser, select a tab to show it to the user, or change site mode only on request. Use the mar-browser-use skill for Playwright access from the command sandbox.'
+          'Describe this conversation’s shared browser, select a tab to show it to the user, or change browser mode only on request. Use the mar-browser-use skill for Playwright access from the command sandbox.'
       }
     ],
     skills: [

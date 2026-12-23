@@ -13,7 +13,7 @@ import type { BrowserContext, CDPSession, Frame, Page, Request } from 'playwrigh
 import { BrowserDownloads } from './browser-downloads.js';
 import { BrowserDialogs } from './browser-dialogs.js';
 import { BrowserFileChooser } from './browser-file-chooser.js';
-import { BrowserSiteModes, mobileViewport } from './browser-site-modes.js';
+import { BrowserProfileMode, mobileViewport } from './browser-mode.js';
 import { BrowserPageView } from './browser-page-view.js';
 import { BROWSER_VIEWPORT, type BrowserSize } from './browser-capture-config.js';
 
@@ -93,7 +93,7 @@ export class BrowserTabs {
         title,
         url,
         pageIndex: pages.indexOf(this.get(id).page),
-        pageMode: this.modes.get(url)
+        pageMode: this.modes.mode
       }))
     };
   }
@@ -108,12 +108,12 @@ export class BrowserTabs {
   private readonly dialogs: BrowserDialogs;
   private readonly downloads: BrowserDownloads;
   private readonly files: BrowserFileChooser;
-  private readonly modes: BrowserSiteModes;
+  private readonly modes: BrowserProfileMode;
 
   constructor(
     private readonly context: BrowserContext,
     private readonly options: {
-      modes?: BrowserSiteModes;
+      modes?: BrowserProfileMode;
       limit: number;
       failed: (error: unknown) => void;
       directory?: string | undefined;
@@ -125,7 +125,7 @@ export class BrowserTabs {
       favicon?: ((url: string) => Promise<string | undefined>) | undefined;
     }
   ) {
-    this.modes = options.modes ?? new BrowserSiteModes();
+    this.modes = options.modes ?? new BrowserProfileMode();
     context.once('close', () => {
       clearTimeout(this.agentActivity);
       this.agentActivity = undefined;
@@ -392,8 +392,7 @@ export class BrowserTabs {
 
   tabControls(includeMode = false): NonNullable<BrowserTabSnapshot['tabControls']> {
     const active = this.activeId && this.tabs.get(this.activeId);
-    const pageMode =
-      includeMode && active && !active.navigation && this.modes.get(active.page.url());
+    const pageMode = includeMode && active && !active.navigation && this.modes.mode;
     return {
       ...(pageMode && { pageMode }),
       reopen: this.closedAddresses.length > 0 && this.tabs.size < this.options.limit,
@@ -464,23 +463,21 @@ export class BrowserTabs {
       if (!tab || (typeof target === 'number' && target !== this.viewVersion) || tab.navigation)
         throw new Error('BROWSER_TAB_ENDED');
       const address = tab.page.url();
-      const previous = this.modes.get(address);
-      if (!previous) throw new Error('BROWSER_INVALID_ADDRESS');
-      if (previous === mode && tab.view.mobileMode === (mode === 'mobile')) return;
+      if (this.modes.mode === mode && tab.view.mobileMode === (mode === 'mobile')) return;
       // Only the requested tab gates persistence. A closing sibling must not fail the switch.
       try {
         await this.syncMode(tab, mode);
         if (tab.page.url() !== address || tab.navigation || tab.page.isClosed())
           throw new Error('BROWSER_TAB_ENDED');
-        await this.modes.set(this.context, address, mode);
+        await this.modes.set(this.context, mode);
       } catch (error) {
-        if (!tab.page.isClosed()) await this.followSiteMode(tab);
+        if (!tab.page.isClosed()) await this.followBrowserMode(tab);
         throw error;
       }
       this.changed(false);
-      await Promise.all([...this.tabs.values()].map((item) => this.followSiteMode(item)));
+      await Promise.all([...this.tabs.values()].map((item) => this.followBrowserMode(item)));
       if (tab.page.isClosed() || tab.page.url() !== address || tab.navigation) return;
-      if (!tab.reloadable) return;
+      if (!tab.reloadable || !/^https?:\/\//iu.test(address)) return;
       const reload = tab.view.reload();
       if (track) track(reload, tab.view);
       else commit = reload;
@@ -488,17 +485,23 @@ export class BrowserTabs {
     await commit;
   }
 
-  private async followSiteMode(tab: Tab) {
-    try {
-      await this.syncMode(tab);
-    } catch (error) {
-      if (!tab.page.isClosed()) this.options.failed(error);
+  private async followBrowserMode(tab: Tab) {
+    if (tab.view.mobileMode === (this.modes.mode === 'mobile')) return;
+    // The view records the requested mode before Chromium confirms it. On a transient
+    // failure reapply only the device settings once, never the navigation.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await this.syncMode(tab, this.modes.mode);
+        return;
+      } catch (error) {
+        if (tab.page.isClosed()) return;
+        this.options.failed(error);
+      }
     }
   }
 
-  private async syncMode(tab: Tab, mode = this.modes.get(tab.page.url())) {
+  private async syncMode(tab: Tab, mode: BrowserPageMode) {
     const mobile = mode === 'mobile';
-    if (mobile === tab.view.mobileMode) return;
     const ready = tab.view.setMobileMode(mobile, mobile ? mobileViewport : this.size);
     if (this.activeId === tab.id) this.changed(true);
     await ready;
@@ -547,7 +550,7 @@ export class BrowserTabs {
     this.files.listen(page);
     if (!this.options.downloads) this.downloads.listen(page, this.options.remoteDownloads);
     this.activeId = id;
-    if (this.modes.enabled) void this.followSiteMode(tab);
+    if (this.modes.mode === 'mobile') void this.followBrowserMode(tab);
     page.on('request', (request) => {
       if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
       tab.reloadable = false;
@@ -569,7 +572,6 @@ export class BrowserTabs {
       if (frame !== page.mainFrame()) return;
       tab.reloadable = tab.navigation?.method() === 'GET';
       tab.errorUrl = '';
-      void this.followSiteMode(tab);
       this.changed(this.activeId === id);
       this.updatePresentation(tab);
     });
