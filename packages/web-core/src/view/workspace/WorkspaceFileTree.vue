@@ -69,6 +69,7 @@ const dropTarget = ref<{
   kind: 'root-upload' | 'directory-upload' | 'directory-move';
 }>();
 const movingNode = ref<WorkspaceFileTreeNode>();
+let expandingSelection: WorkspaceFileTreeNode | undefined;
 let pressedSegment: WorkspaceFileTreeNode | undefined;
 let dragPoint: { x: number; y: number } | undefined;
 let refreshedDrop: { path: string; x: number; y: number } | undefined;
@@ -142,8 +143,10 @@ function openFile(node: WorkspaceFileTreeNode, event?: MouseEvent): void {
   else emit('open', node);
 }
 
-function toggleFromControl(node: WorkspaceFileTreeNode): void {
-  emit('toggle', node, props.viewMode === 'compact' && !node.expanded ? true : undefined);
+function toggleFromControl(node: WorkspaceFileTreeNode, followSelection = false): void {
+  const compactExpansion = props.viewMode === 'compact' && !node.expanded;
+  expandingSelection = compactExpansion && followSelection ? node : undefined;
+  emit('toggle', node, compactExpansion ? true : undefined);
 }
 
 function segmentAt(row: WorkspaceFileTreeVisibleRow, target: EventTarget | null) {
@@ -184,7 +187,7 @@ function clickRow(event: MouseEvent, row: WorkspaceFileTreeVisibleRow): void {
   }
   const target = segmentAt(row, event.target) ?? node;
   selectDirectory(target);
-  if (target.path === node.path) toggleFromControl(node);
+  if (target.path === node.path) toggleFromControl(node, true);
 }
 
 function openRowMenu(event: MouseEvent | KeyboardEvent, row: WorkspaceFileTreeVisibleRow): void {
@@ -379,6 +382,20 @@ watch(
   { flush: 'sync' }
 );
 watch(rows, async (nextRows, previousRows) => {
+  // Follow only a name click through its own expansion, never a refresh or drag hover.
+  let followedPath: string | undefined;
+  const start = expandingSelection;
+  if (start && !start.loading) {
+    expandingSelection = undefined;
+    if (start.expanded && props.selectedPath === start.path && focusedPath.value === start.path) {
+      const merged = nextRows.find((row) => row.segments?.includes(start));
+      const opened = merged?.segments?.findLast((segment) => segment.expanded);
+      if (opened && opened !== start) {
+        followedPath = opened.path;
+        selectDirectory(opened);
+      }
+    }
+  }
   const active = document.activeElement;
   if (!active || !container.value?.contains(active)) return;
   const rowControl = active
@@ -387,7 +404,7 @@ watch(rows, async (nextRows, previousRows) => {
   const rowPath = rowControl?.dataset.filePath;
   const before = previousRows.find((row) => !row.loadMore && row.node.path === rowPath);
   if (before === undefined) return;
-  const originalPath = activeSegment(before).path;
+  const originalPath = followedPath ?? activeSegment(before).path;
   const after = nextRows.find((row) => workspaceFileTreeRowRepresentsPath(row, originalPath));
   if (after && rowStartPath(before) === rowStartPath(after) && after.node.path === rowPath) return;
   const path = after === undefined ? '.' : originalPath;
@@ -723,7 +740,7 @@ defineExpose({ reveal });
             class="file-tree-row-shell"
             :class="{
               'mar-inspector-row': !disabled,
-              selected: row.segments === undefined && row.node.path === selectedPath,
+              selected: workspaceFileTreeRowRepresentsPath(row, selectedPath),
               'drop-target':
                 row.segments === undefined &&
                 dropTarget?.rowPath === row.node.path &&
@@ -1126,14 +1143,17 @@ defineExpose({ reveal });
   line-height: 1.5;
 }
 
+.tree-separator {
+  margin-inline: 3px;
+  color: var(--mar-text-secondary);
+}
+
 .tree-segment {
-  padding: 1px 3px;
   border-radius: var(--mar-radius-marker);
 }
 
-.tree-segment.is-selected:not(.drop-target, .is-upload-drop-target) {
-  background-color: var(--mar-fill-selection);
-  color: var(--mar-link-text);
+.selected .tree-segment:not(.is-selected, .drop-target) {
+  color: var(--mar-text-secondary);
 }
 
 /* Keep the action in the tab order after a pointer click, without a second visible trigger. */
@@ -1178,8 +1198,10 @@ defineExpose({ reveal });
   cursor: pointer;
 }
 @media (forced-colors: active) {
-  .file-tree-row-shell.selected .file-tree-row:is(:not(:focus-visible), [data-mar-quiet-focus]),
-  .tree-segment.is-selected:not(.drop-target, .is-upload-drop-target) {
+  .tree-segment.is-selected {
+    text-decoration: underline;
+  }
+  .file-tree-row-shell.selected .file-tree-row:is(:not(:focus-visible), [data-mar-quiet-focus]) {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
   }

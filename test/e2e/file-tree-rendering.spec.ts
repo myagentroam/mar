@@ -384,7 +384,16 @@ test('File tree selects, moves, uploads and opens menus on individual compact se
       probe.remove();
       return result;
     });
-    await expect(parent).toHaveCSS('background-color', selection);
+    await expect(row.locator('..')).toHaveCSS('background-color', selection);
+    await expect(parent).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(parent).toHaveCSS(
+      'color',
+      await row.locator('.tree-name').evaluate((el) => getComputedStyle(el).color)
+    );
+    await expect(last).not.toHaveCSS(
+      'color',
+      await parent.evaluate((el) => getComputedStyle(el).color)
+    );
     await expect(last).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await file.hover();
     await expect(row.locator('..').locator('button.file-tree-more')).toHaveCSS('opacity', '0');
@@ -393,7 +402,7 @@ test('File tree selects, moves, uploads and opens menus on individual compact se
     await expect(file).toHaveAttribute('aria-selected', 'false');
     await expect(last).not.toHaveClass(/is-selected/u);
     await expect(last).toHaveCSS('text-decoration-line', 'none');
-    await expect(row.locator('..')).not.toHaveClass(/\bselected\b/u);
+    await expect(row.locator('..')).toHaveClass(/\bselected\b/u);
     await expect(row).toHaveAttribute('aria-expanded', 'false');
     await expect(row).toHaveAccessibleName('src');
     // Enter keyboard focus mode before checking the segment's focus-visible outline.

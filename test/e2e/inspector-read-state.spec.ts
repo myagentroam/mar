@@ -1,5 +1,5 @@
 import { grantClipboardPermissions, readCopiedText } from './support/clipboard.js';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
@@ -251,6 +251,61 @@ test.describe('Git History on touch', () => {
       .locator('.git-history')
       .screenshot({ path: testInfo.outputPath('compact-touch.png') });
   });
+});
+
+async function openCompactFolders(page: Page, waitForLoad?: Promise<void>) {
+  await page.addInitScript(() => localStorage.setItem('mar.workspace-files.view-mode', 'compact'));
+  await page.route('**/api/fixture/files?path=scripts', async (route) => {
+    await waitForLoad;
+    await route.fulfill({
+      json: {
+        entries: [{ path: 'scripts/tools', name: 'tools', kind: 'DIRECTORY', size: null }],
+        nextCursor: null,
+        descendantPages: [
+          {
+            path: 'scripts/tools',
+            entries: [{ path: 'scripts/tools/run.ts', name: 'run.ts', kind: 'FILE', size: 10 }],
+            nextCursor: null
+          }
+        ]
+      }
+    });
+  });
+  await page.goto(`${fixture.url}inspector-read-state.html?row-styles&theme=dark`);
+  const panel = page.getByTestId('Files');
+  await panel.locator('[data-file-path="scripts"] .tree-name').click();
+  return panel;
+}
+
+test('Compact folders respect a later arrow toggle while the directory loads', async ({ page }) => {
+  const load = Promise.withResolvers<void>();
+  const panel = await openCompactFolders(page, load.promise);
+  const row = panel.locator('[data-file-path="scripts"]');
+  try {
+    await row.locator('.tree-chevron').click();
+    await expect(row).toHaveAttribute('aria-expanded', 'false');
+    await row.locator('.tree-chevron').click();
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+  } finally {
+    load.resolve();
+  }
+  await expect(panel.locator('[data-file-path="scripts/tools"]')).toHaveAccessibleName('scripts');
+  await expect(panel.locator('[data-segment-path="scripts"]')).toHaveClass(/is-selected/u);
+});
+
+test('Compact folders select the expanded directory and keep the path menu in sync', async ({
+  page
+}) => {
+  const panel = await openCompactFolders(page);
+  const row = panel.locator('[data-file-path="scripts/tools"]');
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await expect(row.locator('[data-segment-path="scripts/tools"]')).toHaveClass(/is-selected/u);
+  await expect(row).toHaveAccessibleName('scripts/tools');
+  await expect(row.locator('..')).toHaveClass(/\bselected\b/u);
+  await row.locator('[data-segment-path="scripts"]').click();
+  await expect(row).toHaveAccessibleName('scripts');
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await expect(row.locator('[data-segment-path="scripts"]')).toHaveClass(/is-selected/u);
 });
 
 test('Files switches directory views without rereading the tree and remembers the choice', async ({
