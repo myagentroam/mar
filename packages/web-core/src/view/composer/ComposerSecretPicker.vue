@@ -25,6 +25,7 @@ const options = ref<SecretOption[]>([]),
   picker = ref<HTMLElement>();
 const controller = new AbortController();
 const now = ref(Date.now());
+let confirmingRemoval = false;
 let tick: ReturnType<typeof setInterval> | undefined;
 const visible = computed(() =>
   options.value.filter(
@@ -57,6 +58,7 @@ async function remove(option: SecretOption) {
   const id = option.temporaryId ?? option.shadowedTemporaryId;
   if (!id) return;
   try {
+    confirmingRemoval = true;
     await MarMessageBox.confirm(
       t(option.shadowedTemporaryId ? 'composerSecret.confirmShadowed' : 'composerSecret.confirm', {
         name: option.name
@@ -84,6 +86,7 @@ async function remove(option: SecretOption) {
   } catch {
     return;
   } finally {
+    confirmingRemoval = false;
     if (!controller.signal.aborted) props.editor.focus({ preventScroll: true });
   }
 }
@@ -116,7 +119,12 @@ function handle(event: KeyboardEvent) {
   } else return false;
   return true;
 }
-defineExpose({ handle });
+defineExpose({
+  handle,
+  get ownsDialog() {
+    return dialog.value || confirmingRemoval;
+  }
+});
 let release: (() => void) | undefined;
 onMounted(() => {
   release = consoleKeyboardShortcutService.register({

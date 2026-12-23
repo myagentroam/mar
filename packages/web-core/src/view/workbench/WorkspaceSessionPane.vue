@@ -287,7 +287,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     onInput: interactions.onComposerInput,
     onKeydown: interactions.onComposerKeydown,
     onCursor: interactions.onComposerCursor,
-    onTextSelection: interactions.onTextSelection,
+    onDismissPickers: interactions.dismissPickers,
     ...attachmentBindings.value,
     onCloseCommand: controller.closeCommandState,
     onRemoveSkill: state.skillTokens.remove,

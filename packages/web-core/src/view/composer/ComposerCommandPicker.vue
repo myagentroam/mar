@@ -92,6 +92,7 @@ function statusText(): string {
     ref="picker"
     class="command-picker mar-composer-candidate-picker mar-compact-overlay"
     role="listbox"
+    @mousedown.prevent
     :aria-label="pickerLabel"
     :aria-labelledby="
       pickerKind === 'quick-prompt' && quickPrompts.length > 0 ? quickPromptHeadingId : undefined

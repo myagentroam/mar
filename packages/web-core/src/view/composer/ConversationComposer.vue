@@ -281,6 +281,7 @@ watch(
     else if (
       wasLocked &&
       editor &&
+      document.activeElement === editor &&
       lockedCursor !== undefined &&
       editor.selectionStart !== lockedCursor
     )
@@ -295,11 +296,20 @@ function forgetSecret(id: string) {
     props.fileReferences.filter((item) => item.type !== 'secret' || item.temporaryId !== id)
   );
 }
+function dismissPickers() {
+  secretMatch.value = undefined;
+  emit('dismissPickers');
+}
+function onComposerFocusOut(event: FocusEvent) {
+  if (event.relatedTarget instanceof Node && composerElement.value?.contains(event.relatedTarget))
+    return;
+  // Secret dialogs move focus outside the composer but still own the pending selection.
+  if (!secretPicker.value?.ownsDialog) dismissPickers();
+}
 function dismissSelectedPickers() {
   const editor = editorElement.value;
   if (!editor || editor.selectionStart === editor.selectionEnd) return false;
-  secretMatch.value = undefined;
-  emit('textSelection');
+  dismissPickers();
   return true;
 }
 function onEditorCursor(event: MouseEvent | KeyboardEvent): void {
@@ -351,7 +361,7 @@ const emit = defineEmits<{
   input: [cursor: number, source: 'keyboard' | 'paste'];
   keydown: [event: KeyboardEvent, replaceBody: (body: string) => boolean];
   cursor: [cursor: number];
-  textSelection: [];
+  dismissPickers: [];
   paste: [event: ClipboardEvent];
   attachText: [files: File[]];
   dragenter: [event: DragEvent];
@@ -372,7 +382,7 @@ const emit = defineEmits<{
     "
     @submit.prevent="emit('submit')"
   >
-    <div ref="composerElement" class="composer">
+    <div ref="composerElement" class="composer" @focusout="onComposerFocusOut">
       <Transition name="working" persisted @after-leave="badge = undefined">
         <span
           v-if="badge"

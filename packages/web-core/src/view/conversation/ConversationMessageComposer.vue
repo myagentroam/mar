@@ -934,7 +934,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
       else updateReference(cursor);
     },
     onCursor: updateReference,
-    onTextSelection: referencePicker.close,
+    onDismissPickers: referencePicker.close,
     onKeydown: (event, replace) => {
       if (event.defaultPrevented) return;
       if (referencePicker.open.value) {

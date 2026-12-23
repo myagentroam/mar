@@ -36,6 +36,56 @@ async function placeCursor(page: Page, position: number) {
     }, position);
 }
 
+test('Composer pickers dismiss on focus leaving without changing the draft', async ({ page }) => {
+  await page.route('**/api/composer-secrets', (route) =>
+    route.fulfill({ json: [{ name: 'TEST_KEY' }] })
+  );
+  await page.goto(`${fixture.url}composer-reference-browser.html`);
+  const editor = page.locator('textarea.composer-input');
+  const list = page.getByRole('listbox');
+  const outside = page.getByTestId('send');
+  for (const query of ['#review', '@alpha', '/compact', '$TEST', '#nonexistent']) {
+    await editor.fill(query);
+    await expect(list).toBeVisible();
+    await outside.focus();
+    await expect(list).toHaveCount(0);
+    await expect(outside).toBeFocused();
+    await expect(editor).toHaveValue(query);
+  }
+  await editor.fill('#review');
+  const option = list.getByRole('option').first();
+  await option.focus();
+  await expect(option).toBeFocused();
+  await outside.focus();
+  await expect(list).toHaveCount(0);
+  await placeCursor(page, 7);
+  await option.click();
+  await expect(editor).toHaveValue('Review\nchanges');
+  await editor.fill('@alpha');
+  await expect(list).toBeVisible();
+  await page.mouse.click(10, 10);
+  await expect(list).toHaveCount(0);
+  await expect(editor).toHaveValue('@alpha');
+});
+
+test('Unlocking a draft with a moved caret does not reopen a picker after focus left', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}composer-reference-browser.html`);
+  const editor = page.locator('textarea.composer-input');
+  const toggle = page.getByTestId('toggle-lock');
+  await editor.fill('#review draft');
+  await toggle.click();
+  await expect(editor).not.toBeEditable();
+  await placeCursor(page, 7);
+  await toggle.click();
+  await expect(editor).toBeEditable();
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(toggle).toBeFocused();
+  await placeCursor(page, 7);
+  await expect(page.getByRole('option', { selected: true })).toContainText('#review');
+});
+
 test('Open Composer pickers preserve native Shift+Arrow text selection', async ({ page }) => {
   await page.goto(`${fixture.url}composer-reference-browser.html`);
   const editor = page.locator('textarea.composer-input');

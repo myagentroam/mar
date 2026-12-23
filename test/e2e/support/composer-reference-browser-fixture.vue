@@ -26,6 +26,7 @@ const client = composerSecretClient(async (path, init) => (await fetch(path, ini
   workspaceId: 'workspace'
 });
 const input = ref('');
+const locked = ref(false);
 const mobile = ref(new URLSearchParams(location.search).get('mobile') === '1');
 const filesReady = ref(true);
 const nodeReady = ref(true);
@@ -239,7 +240,7 @@ function sendMessage() {
       @update:file-references="references.selected.value = $event"
       ref="composer"
       :input="input"
-      :readonly="false"
+      :readonly="locked"
       :loading="false"
       :mobile-viewport="mobile"
       :command-states="[]"
@@ -249,7 +250,7 @@ function sendMessage() {
       @update:input="updateInput"
       @input="interactions.onComposerInput"
       @cursor="interactions.onComposerCursor"
-      @text-selection="interactions.onTextSelection"
+      @dismiss-pickers="interactions.dismissPickers"
       @keydown="interactions.onComposerKeydown"
       @submit="sendMessage"
       @remove-reference="references.remove"
@@ -295,6 +296,7 @@ function sendMessage() {
       </template>
     </ConversationComposer>
     <button data-testid="send" @click="harness.sends++">Send</button>
+    <button data-testid="toggle-lock" @click="locked = !locked">Toggle lock</button>
     <QuickPromptSettings
       v-if="showQuickPromptSettings"
       :prompts="quickPrompts.prompts.value"

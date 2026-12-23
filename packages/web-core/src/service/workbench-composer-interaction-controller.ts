@@ -202,7 +202,7 @@ export function createWorkbenchComposerInteractionController(
   return {
     registerShortcuts,
     onComposerCursor: updatePickers,
-    onTextSelection: dismissPickers,
+    dismissPickers,
     onComposerInput,
     onComposerKeydown,
     onComposerScroll,
