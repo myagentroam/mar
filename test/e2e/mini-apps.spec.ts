@@ -424,6 +424,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await page.goto((await draftPreview.json()).url);
   await expect(page).toHaveTitle('Config 2');
   await expect(page.locator('.preview-heading strong')).toHaveText('Config 2');
+  await expect(page.locator('.preview-heading span')).toHaveText('草稿');
   await expect(page.locator('.preview-heading img')).toBeVisible();
   await expect(previewIcon).toHaveAttribute('href', /^data:image\/png;base64,/);
   expect(await previewIcon.getAttribute('href')).not.toBe(firstIcon);
@@ -1198,6 +1199,19 @@ test('Mini App management separates audience selection from publishing and prote
     'border-top-style',
     'solid'
   );
+  const checkFooter = async () => {
+    const footer = details.locator('footer');
+    const close = footer.getByRole('button', { name: '关闭', exact: true });
+    await expect(close).toBeVisible();
+    const height = (await close.boundingBox())!.height;
+    expect(height).toBeGreaterThanOrEqual(32);
+    for (const button of await footer.getByRole('button').all()) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+      expect((await button.boundingBox())!.height).toBe(height);
+    }
+    expect(await footer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  };
+  await checkFooter();
   await details.getByRole('button', { name: '丢弃草稿' }).click();
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(details.getByText('草稿有更改')).toBeVisible();
@@ -1222,12 +1236,21 @@ test('Mini App management separates audience selection from publishing and prote
   await expect(manager.getByRole('switch')).toHaveCount(0);
   await row.getByRole('button', { name: '项目周报' }).click();
   await expect(details.getByRole('button', { name: '发布新版', exact: true })).toBeVisible();
+  await checkFooter();
   await page.keyboard.press('Escape');
   await manager.getByRole('tab', { name: '我的应用' }).click();
   await expect(row.getByText('研发中心 / 产品组', { exact: true })).toBeVisible();
   team = '产品中心';
   await refresh.click();
   await expect(row.getByText('研发中心 / 产品中心', { exact: true })).toBeVisible();
+  const disable = row.getByRole('button', { name: '停用' });
+  await expect(disable).toHaveClass(/mar-ui-button--warning/);
+  await expect(disable.locator('[data-mar-icon=power]')).toBeInViewport({ ratio: 1 });
+  const settings = row.getByRole('button', { name: '配置', exact: true });
+  await expect(disable).not.toHaveCSS(
+    'color',
+    await settings.evaluate((el) => getComputedStyle(el).color)
+  );
   await manager.getByRole('button', { name: '启用应用' }).click();
   const picker = page.getByRole('dialog', { name: '启用应用' });
   const toggle = picker.getByRole('switch', { name: '启用：项目周报' });
@@ -1239,7 +1262,7 @@ test('Mini App management separates audience selection from publishing and prote
     await expect(picker).not.toBeVisible();
     await manager.getByRole('tab', { name: '管理', exact: true }).click();
     await manager.getByRole('tab', { name: '我的应用' }).click();
-    await expect(row.getByRole('button', { name: '停用' })).toBeDisabled();
+    await expect(disable).toBeDisabled();
     await manager.getByRole('button', { name: '启用应用' }).click();
     await expect(toggle).toBeDisabled();
   } finally {

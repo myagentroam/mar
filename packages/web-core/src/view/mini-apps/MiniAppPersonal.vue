@@ -126,6 +126,8 @@ const choices = computed(() => matching(filter.value));
             }}</MarButton
             ><MarButton
               link
+              type="warning"
+              icon="power"
               :disabled="pending.has(app.appId)"
               @click="emit('enable', app, false)"
               >{{ t('miniApps.disable') }}</MarButton

@@ -404,80 +404,78 @@ function canPublish(app: MiniAppSummary) {
           >{{ detail.audience }}</MarDescriptionsItem
         >
       </MarDescriptions>
-      <template #footer
-        ><div class="detail-actions">
-          <MarButton icon="settings" @click="settings = { app: detail.app, draft: false }">{{
-            t('miniApps.settings')
-          }}</MarButton>
-          <MarButton v-if="detail.app.canManage" icon="play" @click="preview(detail.app)">{{
-            t('miniApps.preview')
-          }}</MarButton>
+      <template #footer>
+        <MarButton icon="settings" @click="settings = { app: detail.app, draft: false }">{{
+          t('miniApps.settings')
+        }}</MarButton>
+        <MarButton v-if="detail.app.canManage" icon="play" @click="preview(detail.app)">{{
+          t('miniApps.preview')
+        }}</MarButton>
+        <MarButton
+          v-if="detail.app.canManage && detail.app.draft.widget"
+          icon="play"
+          @click="preview(detail.app, 'widget')"
+          >{{ t('miniApps.previewWidget') }}</MarButton
+        >
+        <MarButton
+          v-if="canShare(detail.app)"
+          icon="share"
+          :disabled="!writable"
+          @click="sharing = detail.app"
+          >{{ t('miniApps.share') }}</MarButton
+        >
+        <MarButton
+          v-if="detail.app.published && canPublish(detail.app)"
+          icon="send"
+          :disabled="!writable"
+          @click="operation = { kind: 'publish', app: detail.app }"
+          >{{ t('miniApps.publishUpdate') }}</MarButton
+        >
+        <template v-if="detail.app.canManage">
           <MarButton
-            v-if="detail.app.canManage && detail.app.draft.widget"
-            icon="play"
-            @click="preview(detail.app, 'widget')"
-            >{{ t('miniApps.previewWidget') }}</MarButton
-          >
-          <MarButton
-            v-if="canShare(detail.app)"
-            icon="share"
-            :disabled="!writable"
-            @click="sharing = detail.app"
-            >{{ t('miniApps.share') }}</MarButton
-          >
-          <MarButton
-            v-if="detail.app.published && canPublish(detail.app)"
+            v-if="detail.app.organizationId && detail.app.published && !canPublish(detail.app)"
             icon="send"
             :disabled="!writable"
             @click="operation = { kind: 'publish', app: detail.app }"
-            >{{ t('miniApps.publishUpdate') }}</MarButton
+            >{{ t('miniApps.adjustRange') }}</MarButton
           >
-          <template v-if="detail.app.canManage">
-            <MarButton
-              v-if="detail.app.organizationId && detail.app.published && !canPublish(detail.app)"
-              icon="send"
-              :disabled="!writable"
-              @click="operation = { kind: 'publish', app: detail.app }"
-              >{{ t('miniApps.adjustRange') }}</MarButton
-            >
-            <MarButton
-              v-if="detail.app.published && canPublish(detail.app)"
-              icon="settings"
-              @click="settings = { app: detail.app, draft: true }"
-              >{{ t('miniApps.draftSettings') }}</MarButton
-            >
-            <MarButton
-              v-if="detail.app.organizationId"
-              icon="settings"
-              @click="settings = { app: detail.app, draft: false, defaults: true }"
-              >{{ t('miniApps.defaults') }}</MarButton
-            >
-            <MarButton icon="download" @click="download(detail.app)">{{
-              t('miniApps.export')
-            }}</MarButton>
-            <MarButton
-              icon="upload"
-              :disabled="!writable"
-              @click="operation = { kind: 'update', app: detail.app }"
-              >{{ t('miniApps.update') }}</MarButton
-            >
-            <MarButton
-              v-if="managed.length && !detail.app.organizationId"
-              icon="copy"
-              :disabled="!writable"
-              @click="operation = { kind: 'copy', app: detail.app }"
-              >{{ t('miniApps.copyOrganization') }}</MarButton
-            >
-          </template>
           <MarButton
-            v-if="detail.app.canManage && detail.app.published && canPublish(detail.app)"
-            type="danger"
-            icon="undo"
-            :disabled="!writable"
-            @click="change(detail.app, 'discard')"
-            >{{ t('miniApps.discard') }}</MarButton
+            v-if="detail.app.published && canPublish(detail.app)"
+            icon="settings"
+            @click="settings = { app: detail.app, draft: true }"
+            >{{ t('miniApps.draftSettings') }}</MarButton
           >
-        </div>
+          <MarButton
+            v-if="detail.app.organizationId"
+            icon="settings"
+            @click="settings = { app: detail.app, draft: false, defaults: true }"
+            >{{ t('miniApps.defaults') }}</MarButton
+          >
+          <MarButton icon="download" @click="download(detail.app)">{{
+            t('miniApps.export')
+          }}</MarButton>
+          <MarButton
+            icon="upload"
+            :disabled="!writable"
+            @click="operation = { kind: 'update', app: detail.app }"
+            >{{ t('miniApps.update') }}</MarButton
+          >
+          <MarButton
+            v-if="managed.length && !detail.app.organizationId"
+            icon="copy"
+            :disabled="!writable"
+            @click="operation = { kind: 'copy', app: detail.app }"
+            >{{ t('miniApps.copyOrganization') }}</MarButton
+          >
+        </template>
+        <MarButton
+          v-if="detail.app.canManage && detail.app.published && canPublish(detail.app)"
+          type="danger"
+          icon="undo"
+          :disabled="!writable"
+          @click="change(detail.app, 'discard')"
+          >{{ t('miniApps.discard') }}</MarButton
+        >
         <MarButton @click="selectedId = undefined">{{ t('miniApps.close') }}</MarButton></template
       ></MarDialog
     >
@@ -516,16 +514,6 @@ function canPublish(app: MiniAppSummary) {
 .details {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.detail-actions {
-  display: flex;
-  flex-basis: 100%;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-}
-.detail-actions :deep(.mar-ui-button + .mar-ui-button) {
-  margin-inline-start: 0;
 }
 .name {
   --mar-ui-button-fg: var(--mar-ui-text-primary);
