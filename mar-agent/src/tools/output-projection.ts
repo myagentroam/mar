@@ -561,16 +561,28 @@ function isNonnegativeSafeInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
-/** Partial patch facts are allowlisted; arbitrary error details never become public event data. */
+/** Only the built-in patch parser may derive public facts from private details. */
 export function structuredToolFailureData(
   toolName: string,
   error: unknown
-): ApplyPatchPartialResult | undefined {
-  return toolName === 'apply_patch' &&
-    error instanceof AgentError &&
-    error.code === 'MAR_AGENT_PATCH_PARTIAL'
-    ? parseApplyPatchPartialResult(error.details)
-    : undefined;
+): ApplyPatchPartialResult | AgentError['publicToolData'] {
+  if (!(error instanceof AgentError)) return undefined;
+  if (toolName === 'apply_patch' && error.code === 'MAR_AGENT_PATCH_PARTIAL')
+    return parseApplyPatchPartialResult(error.details);
+  const data = error.publicToolData;
+  if (!isRecord(data)) return undefined;
+  const fields = Object.entries(data);
+  if (
+    !fields.every(
+      ([, value]) =>
+        value === null ||
+        typeof value === 'string' ||
+        typeof value === 'boolean' ||
+        Number.isFinite(value)
+    )
+  )
+    return undefined;
+  return publicExtensionToolEventData(Object.fromEntries(fields)) as AgentError['publicToolData'];
 }
 
 export function structuredToolArtifacts(

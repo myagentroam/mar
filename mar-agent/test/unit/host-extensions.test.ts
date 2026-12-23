@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { LocalAgentHost, type HostSkill } from '../../src/host.js';
-import { parseModelCatalog, type Agent } from '../../src/index.js';
+import { AgentError, parseModelCatalog, type Agent } from '../../src/index.js';
 import { createAgentWithAdapter as createMarAgent } from '../../src/sdk/agent.js';
 import { type ModelEvent } from '../../src/model/contracts.js';
 import { loadAgentInstructions, loadAgentSkill } from '../../src/runtime/context/instructions.js';
 import { directLocalProcessExecutor } from '../../src/host/local-process-executor.js';
 import { createSubagentExtension } from '../../extensions/subagent/src/index.js';
+import { structuredToolFailureData } from '../../src/tools/output-projection.js';
 import { waitForNewChild } from './support/subagent-wait.js';
 
 const roots: string[] = [];
@@ -488,28 +489,7 @@ it.each([
     );
     const seen: number[] = [];
     const imageTool = { ...tool, allowedCallers: ['direct', 'programmatic'] as const };
-    const model = parseModelCatalog({
-      version: 1,
-      models: [
-        {
-          id: 'test',
-          name: 'Test',
-          protocol: 'ANTHROPIC_MESSAGES',
-          baseUrl: 'https://example.test',
-          apiKey: 'unused',
-          modelId: 'test',
-          contextWindowTokens: 200_000,
-          maxOutputTokens: 4096,
-          inputCapabilities: ['TEXT', 'IMAGE'],
-          outputCapabilities: ['TEXT'],
-          reasoningEfforts: [],
-          useResourceUrl,
-          codeMode,
-          hostedWebSearch: false,
-          enabled: true
-        }
-      ]
-    }).models[0]!;
+    const model = extensionModel(codeMode, useResourceUrl);
     let round = 0;
     const host = new LocalAgentHost({
       homeDirectory: paths.home,
@@ -619,3 +599,109 @@ it.each([
     }
   }
 );
+
+function extensionModel(codeMode: boolean, useResourceUrl = false) {
+  return parseModelCatalog({
+    version: 1,
+    models: [
+      {
+        id: 'test',
+        name: 'Test',
+        protocol: 'ANTHROPIC_MESSAGES',
+        baseUrl: 'https://example.test',
+        apiKey: 'unused',
+        modelId: 'test',
+        contextWindowTokens: 200_000,
+        maxOutputTokens: 4096,
+        inputCapabilities: ['TEXT', 'IMAGE'],
+        outputCapabilities: ['TEXT'],
+        reasoningEfforts: [],
+        useResourceUrl,
+        codeMode,
+        hostedWebSearch: false,
+        enabled: true
+      }
+    ]
+  }).models[0]!;
+}
+
+it.each([false, true])(
+  'delivers only explicit public failure data to the caller (codeMode=%s)',
+  async (codeMode) => {
+    const { home, workspace } = await fixture();
+    const model = extensionModel(codeMode);
+    const data = { version: 7, predecessor: null };
+    const host = new LocalAgentHost({
+      homeDirectory: home,
+      workspace,
+      extensions: {
+        tools: [{ ...tool, allowedCallers: ['direct', 'programmatic'] }],
+        executeTool: async () => {
+          throw new AgentError('VERSION_CONFLICT', 'Read again.', {
+            details: { secret: 'internal-only' },
+            publicToolData: data
+          });
+        }
+      }
+    });
+    let output: string | undefined;
+    let round = 0;
+    const agent = await createMarAgent(
+      { mode: 'normal', host, models: [model] },
+      (configuration) => ({
+        configuration,
+        async *start(request): AsyncIterable<ModelEvent> {
+          if (round++ === 0) {
+            yield {
+              type: 'client_tool.call',
+              name: codeMode ? 'run_code' : tool.name,
+              callId: 'version',
+              arguments: codeMode
+                ? `try {await tools.host_action({})} catch(e){observe.text({error:e.code,data:e.data});observe.result(e)}`
+                : {}
+            };
+            yield { type: 'completed', reason: 'tool_use' };
+          } else {
+            output = request.messages.find(
+              (m) => m.role === 'tool' && m.callId === 'version'
+            )?.content;
+            yield { type: 'text.completed', itemId: 'done', text: 'Done' };
+            yield { type: 'completed', reason: 'completed' };
+          }
+        }
+      })
+    );
+    try {
+      const session = await agent.createSession({ workspace, title: 'Failure projection' });
+      const run = session.run({ prompt: 'Use the host action.' });
+      const events = [];
+      for await (const event of run) events.push(event);
+      expect(output).toBeDefined();
+      expect(output).not.toContain('internal-only');
+      const result = JSON.parse(output!);
+      const expected = { error: 'VERSION_CONFLICT', data };
+      if (codeMode) {
+        expect(JSON.parse(result.observations[0].value)).toEqual(expected);
+        expect(JSON.parse(result.observations[1].content)).toMatchObject(expected);
+      } else expect(result).toMatchObject(expected);
+      expect(
+        events.find((e) => e.type === 'tool.failed' && e.toolName === tool.name)
+      ).toMatchObject({ code: 'VERSION_CONFLICT', data });
+    } finally {
+      await agent.dispose();
+    }
+  }
+);
+
+it('bounds public failure fields like extension events and excludes non-scalar payloads', () => {
+  const project = (data: unknown) =>
+    structuredToolFailureData(
+      tool.name,
+      new AgentError('FAILED', 'Failed.', {
+        publicToolData: data as NonNullable<AgentError['publicToolData']>
+      })
+    );
+  expect(project({ tag: 'a'.repeat(8182) })).toEqual({ tag: 'a'.repeat(8182) });
+  for (const value of ['你'.repeat(3000), { private: true }, [1], Infinity, NaN, 1n])
+    expect(project({ tag: value })).toBeUndefined();
+});

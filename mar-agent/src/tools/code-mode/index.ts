@@ -72,7 +72,7 @@ Tool calls:
 - Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. run_command streams {channel, text} chunks during its initial wait. Chunks may split lines. Don't double-count final output. Breaking doesn't cancel the call.
 - Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,byteSize?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
 - A cell cannot finish successfully with unconsumed tool calls or pending operations.
-- Tool execution errors reject with code/message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
+- Tool execution errors reject with code/message and optional public data. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
 - Call a known tool by name without searching first. Use tools.tool_search when you need its schema.
 
 Built-in namespaces:
@@ -716,7 +716,8 @@ export class CodeModeTool {
               ok: false,
               error: {
                 code: diagnostic.code,
-                message: diagnostic.message
+                message: diagnostic.message,
+                ...(data === undefined ? {} : { data })
               }
             });
             return;

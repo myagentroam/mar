@@ -2,6 +2,8 @@ export class AgentError extends Error {
   readonly code: string;
   readonly publicMessage: string;
   readonly details: Readonly<Record<string, unknown>> | undefined;
+  /** Only explicit, caller-safe tool fields may enter model results and public events. */
+  readonly publicToolData?: Readonly<Record<string, string | number | boolean | null>>;
   readonly retryable: boolean;
 
   constructor(
@@ -9,6 +11,7 @@ export class AgentError extends Error {
     message: string,
     options: {
       details?: Readonly<Record<string, unknown>>;
+      publicToolData?: AgentError['publicToolData'];
       retryable?: boolean;
       cause?: unknown;
     } = {}
@@ -18,6 +21,7 @@ export class AgentError extends Error {
     this.code = code;
     this.publicMessage = message;
     this.details = options.details;
+    if (options.publicToolData) this.publicToolData = options.publicToolData;
     this.retryable = options.retryable ?? false;
   }
 }

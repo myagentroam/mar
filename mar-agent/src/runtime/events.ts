@@ -141,7 +141,10 @@ export type AgentEvent = AgentEventBase &
     | {
         type: 'tool.failed';
         resultExtensions?: readonly import('../tools/result-extension-contract.js').ToolResultExtension[];
-        data?: CodeCellEventData | import('../tools/contracts.js').ApplyPatchPartialResult;
+        data?:
+          | CodeCellEventData
+          | import('../tools/contracts.js').ApplyPatchPartialResult
+          | import('../error.js').AgentError['publicToolData'];
         toolName: string;
         callId: string;
         parentCallId?: string;

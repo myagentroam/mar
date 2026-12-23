@@ -67,7 +67,12 @@ if (isMainThread) {
       cell.pending.delete(frame.id);
       if (frame.ok) deferred.resolve(frame.output);
       else
-        deferred.reject(Object.assign(new Error(frame.error.message), { code: frame.error.code }));
+        deferred.reject(
+          Object.assign(new Error(frame.error.message), {
+            code: frame.error.code,
+            data: frame.error.data
+          })
+        );
     }
   });
 

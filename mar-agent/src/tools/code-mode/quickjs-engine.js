@@ -402,6 +402,14 @@ function createCell(quickjs, Scope, shared, retained = false) {
                     } finally {
                       code.dispose();
                     }
+                    if (error?.data !== undefined) {
+                      const data = parse(error.data);
+                      try {
+                        vm.setProp(handle, 'data', data);
+                      } finally {
+                        data.dispose();
+                      }
+                    }
                     remember(handle, operationId);
                     deferred.reject(handle);
                   } finally {
