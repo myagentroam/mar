@@ -470,7 +470,10 @@ export class ExecutionLoop<TScope = unknown> {
               (reason === 'MODEL_VISIBLE_PROGRESS_TIMEOUT' || reason === 'MODEL_TOOL_INPUT_STALL')
             ) {
               input.signal.throwIfAborted();
-              // Keep the retry in the replayable prefix without creating a public user turn.
+              // Replaying unchanged input can repeat the stall. Use a user-role cue to
+              // continue from completed work, not to retry the last tool. This is SDK
+              // context, not a new user turn. Persist it because dropping it on replay
+              // would change the prompt-cache prefix.
               const retry: ModelMessage = {
                 role: 'user',
                 contextKind: 'contextual',
