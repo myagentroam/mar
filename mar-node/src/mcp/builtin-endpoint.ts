@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { isPlainRecord } from '../util/records.js';
 import { BuiltinMcpDispatch } from './builtin-dispatch.js';
 import type { ResolvedMcpServer } from './model.js';
 import { NODE_MCP_VERSION } from './naming.js';
@@ -111,7 +112,11 @@ export class BuiltinMcpEndpoint<Claims extends object> {
 }
 
 export function mcpResult(value: unknown) {
-  return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] };
+  // MCP structuredContent is an object; text-only clients still receive the same JSON.
+  return {
+    content: [{ type: 'text' as const, text: JSON.stringify(value) }],
+    ...(isPlainRecord(value) ? { structuredContent: value } : {})
+  };
 }
 
 async function readRequestBody(req: IncomingMessage, res: ServerResponse): Promise<unknown> {

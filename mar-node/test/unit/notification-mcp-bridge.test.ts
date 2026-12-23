@@ -70,7 +70,10 @@ describe('notification MCP capability', () => {
         name: 'send_notification',
         arguments: { message: 'Done', label: 'urgent' }
       });
-      expect(accepted).toMatchObject({ content: [{ type: 'text', text: '{"submitted":true}' }] });
+      expect(accepted).toMatchObject({
+        content: [{ type: 'text', text: '{"submitted":true}' }],
+        structuredContent: { submitted: true }
+      });
       expect(channels).toHaveBeenLastCalledWith(
         expect.objectContaining({
           userId: 7,

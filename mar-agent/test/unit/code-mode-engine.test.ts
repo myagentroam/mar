@@ -1184,6 +1184,23 @@ describe('restricted Code Mode engine', () => {
     ).toEqual(['[[],true,true]']);
   });
 
+  it('distinguishes unsupported state values from circular references', async () => {
+    expect(
+      await execute(`
+        const cycle = {};
+        cycle.self = cycle;
+        for (const value of [undefined, { nested: Symbol() }, [1n], cycle]) {
+          try { state.x = value; } catch (error) { observe.text(error.message); }
+        }
+      `)
+    ).toEqual([
+      'State cannot store undefined.',
+      'State cannot store symbol.',
+      'State cannot store bigint.',
+      'State cannot store circular references.'
+    ]);
+  });
+
   it('shares 256 LRU slots across functions and data without evicting on type changes', async () => {
     const first = await executeFull(`
       for (let i=0; i<128; i++) {

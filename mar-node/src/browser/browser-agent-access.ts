@@ -32,7 +32,7 @@ export function browserTool(
   return async (action, signal) => {
     const result = await execute(action, signal);
     if (action.action === 'select' && !signal.aborted) present();
-    return { content: JSON.stringify(result) };
+    return { content: JSON.stringify(result), data: result };
   };
 }
 export type BrowserAgentExecution = {

@@ -66,5 +66,6 @@ export function readThoughtInput(input: unknown): { title: string; content: stri
 
 export async function executeThought(input: unknown) {
   readThoughtInput(input);
-  return { content: '{"status":"recorded"}' };
+  const data = { status: 'recorded' };
+  return { content: JSON.stringify(data), data };
 }

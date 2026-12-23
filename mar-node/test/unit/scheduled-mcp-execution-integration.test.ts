@@ -275,6 +275,7 @@ it.each(
       }
     });
     const host = new LocalAgentHost({ homeDirectory: home, workspace: home });
+    let latestInput = '';
     const requests: Array<{
       tools: Array<{ name: string; description: string }>;
       toolSetId?: string;
@@ -302,6 +303,7 @@ it.each(
         return realFetch(url, init);
       const round = requests.length;
       const body = JSON.parse(String(init?.body));
+      latestInput = JSON.stringify(body.input ?? body.messages);
       const liteTools = body.input?.find(
         (item: { type?: string }) => item.type === 'additional_tools'
       );
@@ -318,7 +320,12 @@ it.each(
       const programmatic = configuration.codeMode;
       const name = programmatic ? 'run_code' : action;
       const arguments_ = programmatic
-        ? { code: `observe.result(await tools.${action}(${JSON.stringify(toolInput)}));` }
+        ? {
+            code: `const result = await tools.${action}(${JSON.stringify(toolInput)});
+              observe.result(result);
+              state.receipt = result.data;
+              observe.text(${query ? "'listed:' + state.receipt.items.length" : "'created:' + state.receipt.taskId"});`
+          }
         : toolInput;
       let events: unknown[];
       if (configuration.protocol === 'ANTHROPIC_MESSAGES') {
@@ -456,6 +463,7 @@ it.each(
       expect((await sdkSession.run({ prompt: 'Read the scheduled task.' }).result()).status).toBe(
         'completed'
       );
+      if (configuration.codeMode) expect(latestInput).toContain('listed:0');
       const queued = coordinator.accept({
         runId: 'queued-input',
         sessionId: session.id,
@@ -493,10 +501,11 @@ it.each(
       });
       const taskId = task.id;
       expect(requests).toHaveLength(4);
+      if (configuration.codeMode) expect(latestInput).toContain(`created:${taskId}`);
       expect(requests[0]!.tools).toEqual(requests[2]!.tools);
-      expect(
-        (await pools[1]!.call('mcp__mar_automation__get_automation', { taskId })).content
-      ).toContain('Check the build');
+      const receipt = await pools[1]!.call('mcp__mar_automation__get_automation', { taskId });
+      expect(receipt.content).toContain('Check the build');
+      expect(receipt.data).toEqual(JSON.parse(receipt.content));
       for (const [index, objective] of ['Updated once', 'Updated twice'].entries()) {
         const result = await pools[1]!.call('mcp__mar_automation__update_automation', {
           taskId,

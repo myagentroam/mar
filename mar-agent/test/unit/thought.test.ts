@@ -21,7 +21,10 @@ describe('thought', () => {
     const title = '确认恢复策略';
     const content = '研'.repeat(10_922) + 'ok';
     expect(Buffer.byteLength(content)).toBe(32 * 1024);
-    expect(await executeThought({ title, content })).toEqual({ content: '{"status":"recorded"}' });
+    expect(await executeThought({ title, content })).toEqual({
+      content: '{"status":"recorded"}',
+      data: { status: 'recorded' }
+    });
     await expect(executeThought({ title, content: content + '!' })).rejects.toMatchObject({
       code: 'MAR_AGENT_TOOL_INPUT_INVALID'
     });

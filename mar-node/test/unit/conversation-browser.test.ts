@@ -153,8 +153,12 @@ it.runIf(
           payload: { workspaceId: conversationBrowserKey('one', 'template'), command }
         });
       const displayed = await request({ action: 'open', preserveLogin: true });
-      const describe = async () =>
-        JSON.parse(String((await browserUse!({ action: 'describe' }, lifetime.signal)).content));
+      const describe = async () => {
+        const result = await browserUse!({ action: 'describe' }, lifetime.signal);
+        const description = JSON.parse(result.content);
+        expect(result.data).toEqual(description);
+        return description;
+      };
       const resource = await describe();
       expect(displayed).toEqual({ browserId: resource.browserId });
       const workspaceDirectory = join(root, 'workspace');

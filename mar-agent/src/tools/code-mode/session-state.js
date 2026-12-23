@@ -102,8 +102,8 @@ export function createSessionState(initial, order, limits) {
       }
       if (v === null || typeof v === 'string' || typeof v === 'boolean' || typeof v === 'number')
         return v;
-      if (typeof v !== 'object' || seen.has(v))
-        invalid('State requires an acyclic tree of data and standalone functions.');
+      if (typeof v !== 'object') invalid('State cannot store ' + typeof v + '.');
+      if (seen.has(v)) invalid('State cannot store circular references.');
       seen.add(v);
       const array = Array.isArray(v);
       const copy = array ? [] : Object.create(null);
