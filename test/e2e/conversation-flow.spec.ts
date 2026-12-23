@@ -1,3 +1,4 @@
+import { verifyMiniAppChat, publishMiniAppFixture } from './support/mini-app-chat.js';
 import { build } from 'esbuild';
 import { speechFixture } from './support/speech-connector.js';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -1276,6 +1277,33 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       'cr-imagegen-imagegen'
     );
 
+    const appConversation = await createConversation(
+      admin,
+      nodeId,
+      templateId,
+      'hosted-mini-app-create'
+    );
+    await verifyMiniAppChat(admin, nodeId, appConversation.id);
+    const appResult = await waitForSnapshot(admin.context, nodeId, appConversation.id, (s) =>
+      s.turns.some((t) => t.status === 'SUCCEEDED')
+    );
+    const artifact = appResult.turns
+      .flatMap((turn) => turn.items)
+      .map((item) => record(record(item.payload)?.['toolPresentation']))
+      .find((record) => record?.['name'] === 'mini_app_artifact');
+    expect(artifact).toMatchObject({
+      kind: 'EXTENSION',
+      data: { name: 'Chat delivery', snapshotId: expect.any(String), appId: expect.any(String) }
+    });
+    expect(JSON.stringify(artifact)).not.toContain('index.html');
+    expect(
+      await writeJson(
+        admin,
+        'DELETE',
+        `/api/nodes/${nodeId}/conversations/${appConversation.id}`,
+        {}
+      )
+    ).toEqual({ deletedConversationId: appConversation.id });
     const chatScope = { nodeId, workspaceId: `@conversation:${memberUserId}` };
     const automation = {
       ...chatScope,
@@ -1305,6 +1333,9 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect((await admin.context.get(`/api/automations/${scheduled.id}?${query}`)).status()).toBe(
       404
     );
+    // No runtime or browser exists while the scheduled conversation writes.
+    const report = await publishMiniAppFixture(member);
+    fakeModel.briefing.appId = report.appId;
     // Advance the isolated cursor without waiting for a wall-clock minute; a draft wakes the real scheduler.
     await pool.execute('UPDATE workspace_automations SET next_run_at=? WHERE id=?', [
       Date.now(),
@@ -1339,6 +1370,24 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       .poll(async () => (await notices()).map((n) => n.kind), { timeout: 15000 })
       .toContain('approval');
     expect((await notices()).some((n) => n.kind === 'agent')).toBe(false);
+    expect(await readJson(member.context, report.app)).toMatchObject({
+      indicator: { text: '1', status: 'info' }
+    });
+    expect((await admin.context.get(report.app)).status()).toBe(404);
+    const reportRun = await writeJson<{ runtimeId: string; credential: string }>(
+      member,
+      'POST',
+      report.app + '/runtime',
+      {}
+    );
+    const reportData = await member.context.get(
+      '/api/experimental/app-runtime/' + reportRun.runtimeId + '/data?key=report%2Ftoday',
+      { headers: { 'x-mar-app-runtime': reportRun.credential } }
+    );
+    expect(await reportData.json()).toMatchObject({
+      exists: true,
+      value: { title: 'Daily report' }
+    });
     const pending = await readJson<ConversationSnapshot>(member.context, chatPath);
     const approval = pending.turns
       .flatMap((t) => t.items)

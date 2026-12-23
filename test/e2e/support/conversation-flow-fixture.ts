@@ -41,6 +41,7 @@ export async function startResponsesServer(
   workspace: string,
   tls?: { key: string; cert: string }
 ) {
+  const briefing: { appId?: string } = {};
   const sandboxHomeCallId = 'hosted-home-check-1';
   const outputWorkResumeCallId = 'hosted-output-work-resume-2';
   const generatedImageCopyCallId = 'hosted-generated-image-copy-1';
@@ -117,6 +118,50 @@ export async function startResponsesServer(
             `cp ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} /workspace/files/copied-previous.png && ` +
             `cmp ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} /workspace/files/copied-previous.png && ` +
             `printf 'HOSTED_GENERATED_IMAGE_COPY=ok\\n'`;
+      const delivery = /deliveryId:\\"([0-9a-f-]{36})/u.exec(serialized)?.[1];
+      const createApp =
+        delivery &&
+        serialized.includes('mini-app-callback-fixture') &&
+        !serialized.includes('mini-app-fixture-save') &&
+        serialized.includes('"name":"app"')
+          ? {
+              type: 'response.output_item.done',
+              item: {
+                id: 'function-' + requests.length,
+                type: 'function_call',
+                call_id: 'mini-app-fixture-save',
+                name: 'app',
+                arguments: JSON.stringify({
+                  action: 'save',
+                  files: [
+                    { path: 'index.html', content: '<main>Chat delivery</main>' },
+                    { path: 'app.json', content: JSON.stringify({ name: 'Chat delivery' }) }
+                  ]
+                })
+              }
+            }
+          : undefined;
+      const callback =
+        delivery &&
+        serialized.includes('mini-app-callback-fixture') &&
+        !serialized.includes('mini-app-fixture-result') &&
+        serialized.includes('"name":"app"')
+          ? {
+              type: 'response.output_item.done',
+              item: {
+                id: 'function-' + requests.length,
+                type: 'function_call',
+                call_id: 'mini-app-fixture-result',
+                name: 'app',
+                arguments: JSON.stringify({
+                  action: 'callback',
+                  deliveryId: delivery,
+                  status: 'success',
+                  data: { ok: true }
+                })
+              }
+            }
+          : undefined;
       const memoryTool = serialized.includes('"name":"submit_cues"')
         ? 'submit_cues'
         : serialized.includes('"name":"finish_profile"')
@@ -211,8 +256,35 @@ export async function startResponsesServer(
         toolList.includes('"name":"automation"') &&
         !serialized.includes('"call_id":"chat-schedule"') &&
         !serialized.includes('删除后保留轮');
+      const report =
+        notify && briefing.appId && toolList.includes('"name":"app"')
+          ? [
+              { key: 'report/today', value: { title: 'Daily report' } },
+              { key: '$indicator', value: { text: '1', status: 'info' } }
+            ].find(({ key }) => !serialized.includes('"call_id":"report-' + key + '"'))
+          : undefined;
+      const reportCall = report
+        ? {
+            type: 'response.output_item.done',
+            item: {
+              id: 'function-' + requests.length,
+              type: 'function_call',
+              call_id: 'report-' + report.key,
+              name: 'app',
+              arguments: JSON.stringify({
+                action: 'data.set',
+                appId: briefing.appId,
+                ifRevision: 0,
+                ...report
+              })
+            }
+          }
+        : undefined;
       const toolCall =
         memoryCall ??
+        createApp ??
+        callback ??
+        reportCall ??
         commandCall ??
         (notify || schedule
           ? {
@@ -320,7 +392,11 @@ export async function startResponsesServer(
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('FAKE_MODEL_UNAVAILABLE');
-  return { server, baseUrl: `${tls === undefined ? 'http' : 'https'}://127.0.0.1:${address.port}` };
+  return {
+    server,
+    briefing,
+    baseUrl: `${tls === undefined ? 'http' : 'https'}://127.0.0.1:${address.port}`
+  };
 }
 
 function shellQuote(value: string): string {

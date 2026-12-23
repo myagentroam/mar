@@ -6,6 +6,8 @@ export const integrationTestFiles = [
   'mar-agent-image-generation-flow.spec.ts',
   'mar-agent-tool-change-flow.spec.ts',
   'mar-agent-warm-recovery/mar-agent-warm-recovery.spec.ts',
+  'mini-app-commands.spec.ts',
+  'mini-app-organization.spec.ts',
   'model-settings-crud.spec.ts',
   'network-proxy-resources.spec.ts',
   'node-control.spec.ts',

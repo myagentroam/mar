@@ -1,0 +1,758 @@
+import { randomUUID } from 'node:crypto';
+import { test as base, expect } from '@playwright/test';
+import { playwrightAdminPassword } from '../support/initial-admin-password.js';
+import { zip } from '../../packages/server-core/test/support/connector-zip.js';
+
+// Scope account recovery to the fixture so even a failed journey releases the login.
+const test = base.extend<{
+  owner: { password: string; origin: string; headers: () => Promise<Record<string, string>> };
+}>({
+  owner: async ({ page, baseURL }, use) => {
+    const request = page.request;
+    const origin = new URL(baseURL!).origin;
+
+    const password = randomUUID() + 'aA1!';
+    const initial = playwrightAdminPassword();
+    const login = await request.post('/api/auth/login', {
+      data: { username: 'admin', password: initial }
+    });
+    expect(login.ok()).toBe(true);
+    const changed = await request.post('/api/auth/change-password', {
+      headers: { origin, 'x-csrf-token': (await login.json()).csrfToken },
+      data: { currentPassword: initial, password }
+    });
+    expect(changed.ok()).toBe(true);
+    async function headers() {
+      const csrf = await request.post('/api/auth/csrf', { headers: { origin } });
+      return { origin, 'x-csrf-token': (await csrf.json()).csrfToken };
+    }
+    try {
+      await use({ password, origin, headers });
+    } finally {
+      const restored = await request.post('/api/auth/change-password', {
+        headers: await headers(),
+        data: { currentPassword: password, password: initial }
+      });
+      expect(restored.ok()).toBe(true);
+    }
+  }
+});
+test('Mini App imports, pins a running snapshot, rejects stale edits and serves new openings from the current release', async ({
+  page,
+  browser,
+  baseURL,
+  owner
+}) => {
+  const request = page.request;
+  const { password, origin, headers } = owner;
+  const api = '/api/experimental/apps';
+  const auth = await headers();
+  const creationId = randomUUID();
+  const upload = (v: string) => ({
+    headers: { ...auth, 'content-type': 'application/zip' },
+    data: zip([
+      ['index.html', v],
+      [
+        'brand.svg',
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" fill="#cc3311"/></svg>'.replace(
+          '#cc3311',
+          v === 'next' ? '#114488' : '#cc3311'
+        )
+      ],
+      [
+        'app.json',
+        JSON.stringify({
+          name: v === 'next' ? 'Config 2' : 'Config',
+          icon: 'brand.svg',
+          settings: {
+            key: { type: 'secret', required: true },
+            flag: { type: 'boolean', default: true }
+          }
+        })
+      ],
+      ['version.json', JSON.stringify(v)]
+    ])
+  });
+  const url = api + '?creationId=' + creationId;
+  expect(
+    (
+      await request.post(url, {
+        ...upload('first'),
+        headers: { origin, 'content-type': 'application/zip' }
+      })
+    ).status()
+  ).toBe(403);
+  const saved = await request.post(url, upload('first'));
+  expect(saved.ok(), String(saved.status())).toBe(true);
+  const first = await saved.json();
+  expect(first.publishedSnapshotId).toBeNull();
+  expect(await (await request.post(url, upload('first'))).json()).toEqual(first);
+  expect((await request.post(url, upload('other'))).status()).toBe(409);
+  const app = api + '/' + first.appId;
+  const publish = (snapshotId: string, expectedPublishedSnapshotId: string | null) =>
+    request.post(app + '/publish', {
+      headers: auth,
+      data: { snapshotId, expectedPublishedSnapshotId }
+    });
+  const launch = () => request.post(app + '/runtime', { headers: auth, data: {} });
+  expect((await launch()).status()).toBe(409);
+  expect((await publish(first.draftSnapshotId, null)).ok()).toBe(true);
+  // Retry after a lost first publish response, still fenced by the draft ID.
+  expect((await publish(first.draftSnapshotId, null)).ok()).toBe(true);
+  const installPath = '/apps/' + first.appId + '/';
+  const signedOut = await browser.newPage({ baseURL: baseURL! });
+  try {
+    await signedOut.goto(installPath + '#/record/5');
+    await expect(signedOut).toHaveURL(
+      new RegExp('/console[?]miniApp=' + first.appId + '#/record/5$')
+    );
+    const loginPage = signedOut.url();
+    const authResult = await signedOut.request.post('/api/auth/login', {
+      data: { username: 'admin', password }
+    });
+    expect(authResult.ok()).toBe(true);
+    await signedOut.goto(loginPage);
+    await expect(signedOut.frameLocator('iframe').locator('body')).toHaveText('first', {
+      timeout: 15000
+    });
+    expect(
+      await signedOut
+        .frameLocator('iframe')
+        .locator('body')
+        .evaluate(() => location.hash)
+    ).toBe('#/record/5');
+  } finally {
+    await signedOut.close();
+  }
+  const manifest = await request.get(installPath + 'manifest.webmanifest');
+  const installed = await manifest.json();
+  expect(installed.icons[0].src).toContain(installPath + 'icons/192.png?v=');
+  const image = await request.get(installed.icons[0].src);
+  expect(image.headers()['content-type']).toBe('image/png');
+  expect((await image.body()).readUInt32BE(16)).toBe(192);
+  expect(installed).toMatchObject({
+    name: 'Config',
+    id: installPath,
+    start_url: installPath,
+    scope: installPath
+  });
+  const shell = await request.get(installPath.slice(0, -1));
+  expect(new URL(shell.url()).pathname).toBe(installPath);
+  const html = await shell.text();
+  expect(html).toContain('<title>Config</title>');
+  expect(html.match(/rel="manifest"/g)).toHaveLength(1);
+  expect(html).toContain('href="./manifest.webmanifest"');
+  const run = await (await launch()).json();
+  const resource = (entry: string) =>
+    request.get(new URL('version.json', new URL(entry, origin)).href);
+  expect(await (await resource(run.entry)).json()).toBe('first');
+  const preview = await request.post(app + '/preview', {
+    headers: auth,
+    data: { snapshotId: first.draftSnapshotId }
+  });
+  expect(preview.ok()).toBe(true);
+  const token = new URL((await preview.json()).url, origin).hash.slice('#preview='.length);
+  const redeem = () => request.post(app + '/runtime', { data: { token } });
+  const attempts = await Promise.all([redeem(), redeem()]);
+  expect(attempts.map((r) => r.status()).sort()).toEqual([200, 403]);
+  const trial = await attempts.find((r) => r.ok())!.json();
+  const data = (r: typeof run) => '/api/experimental/app-runtime/' + r.runtimeId + '/data';
+  const key = 'notes/%_x';
+  const item = (r: typeof run) => data(r) + '?key=' + encodeURIComponent(key);
+  const creds = (r: typeof run) => ({ 'x-mar-app-runtime': r.credential });
+  expect((await request.get(item(run), { headers: creds(trial) })).status()).toBe(403);
+  const get = async (r: typeof run) => (await request.get(item(r), { headers: creds(r) })).json();
+  const empty = await get(run);
+  expect(empty).toMatchObject({ exists: false, value: null });
+  const put = (r: typeof run, value: unknown, ifRevision: number) =>
+    request.put(item(r), { headers: creds(r), data: { value, ifRevision } });
+  const written = await put(trial, null, empty.revision);
+  expect(written.ok()).toBe(true);
+  const rev = (await written.json()).revision;
+  expect(await get(run)).toMatchObject({ exists: true, value: null, revision: rev });
+  const changes = await Promise.all([put(run, 'A', rev), put(trial, 'B', rev)]);
+  expect(changes.map((r) => r.status()).sort()).toEqual([200, 409]);
+  const latest = await get(run);
+  const list = await request.get(data(run) + '?prefix=notes%2F%25&includeValues=true', {
+    headers: creds(run)
+  });
+  expect((await list.json()).items).toEqual([
+    { key, value: latest.value, revision: latest.revision, updatedAt: latest.updatedAt }
+  ]);
+  const remove = () =>
+    request.delete(item(trial), { headers: creds(trial), data: { ifRevision: latest.revision } });
+  expect((await remove()).ok()).toBe(true);
+  const deleted = await get(run);
+  expect(deleted.exists).toBe(false);
+  expect(deleted.revision).toBeGreaterThan(rev);
+  expect((await put(run, 'late', rev)).status()).toBe(409);
+  const stream = page
+    .waitForEvent('websocket', (ws) => ws.url().includes('/app-runtime/'))
+    .then((ws) =>
+      ws.waitForEvent('framereceived', { timeout: 5000 }).then(
+        () => true,
+        () => false
+      )
+    );
+  await page.goto('/apps/' + first.appId + '/');
+  const frame = page.frameLocator('iframe');
+  await expect(frame.locator('body')).toHaveText('first');
+  expect(await stream).toBe(true);
+  const entryBody = frame.locator('body');
+  expect(
+    await entryBody.evaluate(async () => (window as any).mar.app.open({ path: '#/notes/123' }))
+  ).toEqual({ status: 'navigated' });
+  await expect.poll(() => entryBody.evaluate(() => location.hash)).toBe('#/notes/123');
+  expect(
+    await entryBody.evaluate(async () =>
+      (window as any).mar.app
+        .open({ path: 'https://example.invalid/' })
+        .catch((e: Error & { code: string }) => e.code)
+    )
+  ).toBe('INVALID_PATH');
+  await entryBody.evaluate(async () => {
+    const store = (window as any).mar.app.store;
+    await store.set(
+      '$indicator',
+      { text: '3' },
+      { ifRevision: (await store.get('$indicator')).revision }
+    );
+  });
+  expect((await (await request.get(app, { headers: auth })).json()).indicator).toMatchObject({
+    text: '3'
+  });
+  const appBody = frame.locator('body');
+  await appBody.evaluate(() => {
+    const { store } = (window as any).mar.app;
+    const stop = store.watch('notes/', (event: any) => {
+      document.body.dataset.event = event.type;
+      if (event.type === 'change') {
+        document.body.dataset.key = event.key;
+        stop();
+        stop();
+      }
+    });
+  });
+  await expect(appBody).toHaveAttribute('data-event', 'resync');
+  expect((await put(run, 'other window', deleted.revision)).ok()).toBe(true);
+  await expect(appBody).toHaveAttribute('data-key', key);
+  expect(await appBody.evaluate(() => (window as any).mar.app.context.get())).toMatchObject({
+    surface: 'standalone',
+    mode: 'published',
+    apiRevision: 1
+  });
+  await expect(appBody).toHaveAttribute('data-event', 'change');
+  const savedByScript = await frame.locator('body').evaluate(async () => {
+    const store = (window as any).mar.app.store;
+    const base = await store.get('example');
+    await store.set('example', { ok: true }, { ifRevision: base.revision });
+    return store.list('exam', { includeValues: true });
+  });
+  expect(savedByScript.items[0].value).toEqual({ ok: true });
+  Object.assign(auth, await headers());
+  const direct = await request.post(app + '/preview', {
+    headers: auth,
+    data: { snapshotId: first.draftSnapshotId }
+  });
+  expect(direct.ok(), String(direct.status())).toBe(true);
+  await page.goto((await direct.json()).url);
+  await expect(frame.locator('body')).toHaveText('first');
+  await expect(page).toHaveTitle('Config');
+  const previewIcon = page.locator('link[rel=icon]');
+  await expect(previewIcon).toHaveAttribute('href', /^data:image\/png;base64,/);
+  const firstIcon = await previewIcon.getAttribute('href');
+  await expect(page.locator('link[rel=manifest]')).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe('');
+  expect(
+    await frame.locator('body').evaluate(async () => (window as any).mar.app.store.get('example'))
+  ).toMatchObject({ exists: true, value: { ok: true } });
+  await page.reload();
+  await expect(frame.locator('body')).toHaveText('first');
+  Object.assign(auth, await headers());
+  const readSettings = async () => (await request.get(app + '/settings')).json();
+  const settings = await readSettings();
+  const patch = () =>
+    request.patch(app + '/settings', {
+      headers: auth,
+      data: {
+        snapshotId: settings.snapshotId,
+        revision: settings.revision,
+        changes: { flag: false, key: 'test-only-value' }
+      }
+    });
+  expect((await patch()).ok()).toBe(true);
+  expect((await patch()).status()).toBe(409);
+  expect(JSON.stringify(await readSettings())).not.toContain('test-only-value');
+  expect(
+    await frame.locator('body').evaluate(async () => (window as any).mar.app.config.get('flag'))
+  ).toBe(false);
+  expect(
+    await frame.locator('body').evaluate(async () => (window as any).mar.app.config.get('key'))
+  ).toBe('test-only-value');
+  const issue = async (snapshotId: string) =>
+    request.post(app + '/shares', { headers: auth, data: { snapshotId, days: 1 } });
+  expect((await issue(randomUUID())).status()).toBe(409);
+  const shared = await (await issue(first.draftSnapshotId)).json();
+  const another = await (await issue(first.draftSnapshotId)).json();
+  const guest = await browser.newPage({ baseURL: baseURL! });
+  try {
+    expect(
+      (await guest.request.post(app + '/runtime', { data: { shareId: shared.id } })).status()
+    ).toBe(403);
+    const path = installPath + 'shares/' + shared.id + '/';
+    await guest.goto(path);
+    await expect(guest.locator('iframe')).toHaveCount(0);
+    await expect(guest.locator('link[rel=manifest]')).toHaveCount(0);
+    const input = guest.locator('input[type=password]');
+    await input.fill(shared.password === '111111' ? '222222' : '111111');
+    await guest.locator('button[type=submit]').click();
+    await expect(guest.getByRole('alert')).toBeVisible();
+    await expect(guest.locator('link[rel=icon]')).toHaveAttribute('href', '/icons/mini-app-32.png');
+    await input.fill(shared.password);
+    await guest.locator('button[type=submit]').click();
+    const document = guest.frameLocator('iframe').locator('body');
+    await expect(document).toHaveText('first');
+    await expect(guest).toHaveTitle('Config');
+    await expect(guest.locator('link[rel=icon]')).toHaveAttribute('href', firstIcon!);
+    expect(new URL(guest.url()).pathname).toBe(path);
+    expect(new URL(guest.url()).search).toBe('');
+    expect(await document.evaluate(async () => (window as any).mar.app.config.get('flag'))).toBe(
+      false
+    );
+    expect((await guest.request.get(api)).status()).toBe(401);
+    expect((await request.delete(app + '/shares/' + shared.id, { headers: auth })).status()).toBe(
+      204
+    );
+    await expect(guest.getByRole('alert')).toBeVisible({ timeout: 6000 });
+    const use = (grant: typeof shared) =>
+      guest.request.post(app + '/runtime', {
+        data: { shareId: grant.id, password: grant.password }
+      });
+    expect((await use(shared)).status()).toBe(403);
+    expect((await use(another)).ok()).toBe(true);
+    expect(
+      await frame.locator('body').evaluate(async () => (window as any).mar.app.config.get('flag'))
+    ).toBe(false);
+  } finally {
+    await guest.close();
+  }
+  const ui = await request.post(api + '?creationId=' + randomUUID(), {
+    ...upload('ui'),
+    data: zip([
+      [
+        'index.html',
+        `<!doctype html><div id="template"><mar-button @click="number++">Click {{number}}</mar-button></div><div id="render"></div><script type="module">import {createApp,h,MarButton} from 'mar:ui';createApp({data:()=>({number:0})}).mount('#template');createApp({render:()=>h(MarButton,{onClick:async()=>{document.body.dataset.answer=String(await mar.app.ui.confirm({title:'Check',message:'Continue?',confirmText:'Proceed'}))}},()=> 'Open modal')}).mount('#render')</script>`
+      ],
+      ['app.json', '{"name":"Controls"}']
+    ])
+  });
+  const demo = await ui.json();
+  const ticket = await request.post(api + '/' + demo.appId + '/preview', {
+    headers: auth,
+    data: { snapshotId: demo.draftSnapshotId }
+  });
+  await page.goto((await ticket.json()).url);
+  await expect(page.locator('link[rel="manifest"]')).toHaveCount(0);
+  await frame.getByRole('button', { name: 'Click 0' }).click({ timeout: 15000 });
+  await expect(frame.getByRole('button', { name: 'Click 1' })).toBeVisible();
+  await frame.getByRole('button', { name: 'Open modal' }).click();
+  await expect(frame.getByRole('dialog')).toBeVisible();
+  expect(
+    await appBody.evaluate(async () =>
+      (window as any).mar.app.ui
+        .prompt({ title: 'Second' })
+        .catch((error: Error & { code: string }) => error.code)
+    )
+  ).toBe('UI_BUSY');
+  await frame.getByRole('button', { name: 'Proceed' }).click({ timeout: 5000 });
+  await expect(appBody).toHaveAttribute('data-answer', 'true');
+  const save = () =>
+    request.post(
+      app + '/snapshots?expectedDraftSnapshotId=' + first.draftSnapshotId,
+      upload('next')
+    );
+  const edits = await Promise.all([save(), save()]);
+  expect(edits.filter((r) => r.ok())).toHaveLength(1);
+  expect(edits.some((r) => r.status() === 409)).toBe(true);
+  const next = await edits.find((r) => r.ok())!.json();
+  const draftPreview = await request.post(app + '/preview', {
+    headers: auth,
+    data: { snapshotId: next.draftSnapshotId }
+  });
+  await page.goto((await draftPreview.json()).url);
+  await expect(page).toHaveTitle('Config 2');
+  await expect(page.locator('.preview-heading strong')).toHaveText('Config 2');
+  await expect(page.locator('.preview-heading img')).toBeVisible();
+  await expect(previewIcon).toHaveAttribute('href', /^data:image\/png;base64,/);
+  expect(await previewIcon.getAttribute('href')).not.toBe(firstIcon);
+  expect(await (await request.get(installPath + 'manifest.webmanifest')).json()).toEqual(installed);
+  expect((await publish(first.draftSnapshotId, first.draftSnapshotId)).status()).toBe(409);
+  expect((await publish(next.draftSnapshotId, first.draftSnapshotId)).ok()).toBe(true);
+  const updated = await (await request.get(installPath + 'manifest.webmanifest')).json();
+  expect(updated.name).toBe('Config 2');
+  expect(updated.icons[0].src).not.toBe(installed.icons[0].src);
+  const history = await request.post(app + '/preview', {
+    headers: auth,
+    data: { snapshotId: first.draftSnapshotId }
+  });
+  await page.goto((await history.json()).url);
+  await expect(page).toHaveTitle('Config');
+  await expect(previewIcon).toHaveAttribute('href', firstIcon!);
+  expect(await (await resource(run.entry)).json()).toBe('first');
+  expect(await (await resource((await (await launch()).json()).entry)).json()).toBe('next');
+  await page.goto(new URL('/console?view=management&management=mini-apps', owner.origin).href);
+  const manager = page.getByTestId('mini-app-management');
+  await expect(manager).toBeVisible({ timeout: 15000 });
+  await manager
+    .locator('article')
+    .filter({ hasText: 'Config' })
+    .getByRole('button', { name: '配置', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('已配置', { exact: true })).toBeVisible();
+  await expect(dialog.locator('input[type=password]')).toHaveValue('');
+  await dialog.getByRole('button', { name: '取消' }).click();
+  const controls = manager.locator('article').filter({ hasText: 'Controls' });
+  const chooser = page.waitForEvent('filechooser');
+  await controls.getByRole('button', { name: /更多操作/ }).click();
+  await page.getByRole('menuitem', { name: '更新 ZIP' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'separate.zip',
+    mimeType: 'application/zip',
+    buffer: zip([
+      ['index.html', 'Separate'],
+      ['app.json', JSON.stringify({ name: 'Separate draft' })]
+    ])
+  });
+  await expect(dialog.getByRole('link', { name: '下载 ZIP' })).toBeVisible();
+  await dialog.getByRole('button', { name: '另存为新应用' }).click();
+  await expect(manager.locator('article').filter({ hasText: 'Separate draft' })).toBeVisible();
+  await expect(controls).toBeVisible();
+  expect((await (await request.get(api + '/' + demo.appId)).json()).draftSnapshotId).toBe(
+    demo.draftSnapshotId
+  );
+  const importChooser = page.waitForEvent('filechooser');
+  await manager.getByRole('button', { name: '导入 ZIP', exact: true }).click();
+  await (
+    await importChooser
+  ).setFiles({
+    name: 'sample.zip',
+    mimeType: 'application/zip',
+    buffer: zip([
+      ['app.json', JSON.stringify({ name: 'Example', widget: { entry: 'index.html' } })],
+      ['index.html', 'Widget content']
+    ])
+  });
+  const row = manager.locator('article').filter({ hasText: 'Example' });
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: '发布', exact: true }).click();
+  const launcher = page
+    .locator('.activity-rail')
+    .getByRole('button', { name: '小程序', exact: true });
+  await expect(row.getByText('已发布', { exact: true })).toBeVisible();
+
+  await expect(manager.getByRole('button', { name: '固定', exact: true })).toHaveCount(0);
+  const railPins = page.locator('.activity-rail .mini-app-pin');
+  const grid = page.locator('.mini-app-launcher');
+  const tiles = grid.locator('.mini-app-tile');
+  const appMenu = async (name: string, action: string) => {
+    await grid.getByRole('button', { name: name + '的更多操作' }).click();
+    await page.getByRole('menuitem', { name: action, exact: true }).press('Enter');
+  };
+  await launcher.click();
+  await expect(grid.getByRole('link', { name: '管理' })).toHaveCount(0);
+  const search = grid.getByPlaceholder('搜索小程序');
+  await search.fill('Example');
+  await expect(tiles).toHaveCount(1);
+  await search.clear();
+  await appMenu('Example', '固定');
+  await expect(railPins).toHaveCount(1);
+  await appMenu('Config 2', '固定');
+  await expect(railPins).toHaveCount(2);
+  await expect(railPins.first()).toHaveAttribute('aria-label', /^Example/);
+  await appMenu('Config 2', '固定上移');
+  await expect(railPins.first()).toHaveAttribute('aria-label', /^Config 2/);
+  await expect(tiles.first()).toContainText('Config 2');
+
+  await tiles.first().locator('a').dragTo(tiles.nth(1).locator('a'));
+  await expect(railPins.first()).toHaveAttribute('aria-label', /^Example/);
+  await page.keyboard.press('Escape');
+  await railPins.first().dragTo(railPins.last());
+  await expect(railPins.first()).toHaveAttribute('aria-label', /^Config 2/);
+  await page.reload();
+  await expect(railPins.first()).toHaveAttribute('aria-label', /^Config 2/);
+  await launcher.click();
+  await appMenu('Config 2', '取消固定');
+  await expect(railPins).toHaveCount(1);
+  await appMenu('Example', '取消固定');
+  await expect(railPins).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await row.getByRole('button', { name: '分享', exact: true }).click();
+  const shareDialog = page.getByRole('dialog', { name: '分享' });
+  const toggle = shareDialog.getByRole('checkbox');
+  await expect(toggle).not.toBeChecked();
+  await shareDialog.getByText('公开分享（免密码）').click();
+  await expect(toggle).toBeChecked();
+  await expect(shareDialog.getByText(/任何拿到链接/)).toBeVisible();
+
+  await shareDialog.getByRole('button', { name: '创建链接' }).click();
+  const publicLink = shareDialog.getByRole('link');
+  await expect(publicLink).toBeVisible();
+  const href = (await publicLink.getAttribute('href'))!;
+  const visitor = await browser.newPage();
+  try {
+    await visitor.goto(href);
+    await expect(visitor.frameLocator('iframe').locator('body')).toHaveText('Widget content');
+    await expect(visitor.locator('input[type=password]')).toHaveCount(0);
+    await visitor
+      .frameLocator('iframe')
+      .locator('body')
+      .evaluate(async () => {
+        const { store } = (window as any).mar.app;
+        const current = await store.get('visitor/write');
+        await store.set('visitor/write', { shared: true }, { ifRevision: current.revision });
+      });
+    expect((await visitor.request.get(new URL(api, href).href)).status()).toBe(401);
+    await shareDialog.getByRole('button', { name: '撤销' }).click();
+    await expect(publicLink).toHaveCount(0);
+    await expect(visitor.getByRole('alert')).toBeVisible({ timeout: 6000 });
+    await visitor.reload();
+    await expect(visitor.getByRole('alert')).toBeVisible();
+  } finally {
+    await visitor.close();
+  }
+  await page.keyboard.press('Escape');
+  await expect(shareDialog).not.toBeVisible();
+  await launcher.click();
+  const actions = grid.getByRole('button', { name: 'Example的更多操作' });
+  await actions.click();
+  await expect(page.getByRole('menuitem', { name: '配置' })).toBeVisible();
+
+  await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(actions).toBeVisible();
+  await page.getByRole('link', { name: 'Example', exact: true }).click();
+  await expect(page.frameLocator('.mini-app-widget iframe').locator('body')).toHaveText(
+    'Widget content'
+  );
+  page.setDefaultTimeout(4500);
+  const widget = page.frameLocator('.mini-app-widget iframe').locator('body');
+  expect(
+    await widget.evaluate(async () => (window as any).mar.app.store.get('visitor/write'))
+  ).toMatchObject({ exists: true, value: { shared: true } });
+  await widget.evaluate(() => {
+    const ui = (window as any).mar.app.ui;
+    void (async () => {
+      const action = await ui.actionSheet({
+        title: 'Choose',
+        actions: [{ id: 'edit', label: 'Rename' }]
+      });
+      const text = await ui.prompt({
+        title: 'New title',
+        value: 'old',
+        confirmText: 'Save name'
+      });
+      const ok = await ui.confirm({
+        title: 'Continue',
+        message: 'Do you agree?',
+        cancelText: 'Decline'
+      });
+      document.body.dataset.feedback = JSON.stringify([action, text, ok]);
+    })().catch((error) => {
+      document.body.dataset.feedback = error.code;
+    });
+  });
+  await dialog.getByRole('button', { name: 'Rename' }).click({ timeout: 5000 });
+  await dialog.getByRole('textbox').fill('');
+  await dialog.getByRole('button', { name: 'Save name' }).click();
+  await dialog.getByRole('button', { name: 'Decline' }).click();
+  await expect(widget).toHaveAttribute('data-feedback', '["edit","",false]');
+  await page.locator('.mini-app-widget').getByRole('button', { name: '关闭' }).click();
+  await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
+  await launcher.click();
+  await page.getByRole('link', { name: 'Example', exact: true }).click();
+  await expect(widget).toHaveText('Widget content');
+  await widget.evaluate(() => {
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    void (window as any).mar.app.ui
+      .confirm({ title: 'Dismiss probe', message: 'Cancel me' })
+      .then((result: boolean) => (document.body.dataset.dismiss = String(result)));
+  });
+  await expect(dialog.getByText('Cancel me')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(widget).toHaveAttribute('data-dismiss', 'false');
+  await widget.locator('input').press('Escape');
+  await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
+  await expect(launcher).toBeFocused();
+  await row.getByRole('button', { name: /更多操作/ }).click();
+  await page.getByRole('menuitem', { name: '停用' }).click();
+  await expect(row.getByRole('button', { name: '启用' })).toBeVisible();
+  await launcher.click();
+  await expect(page.getByRole('link', { name: 'Example', exact: true })).toHaveCount(0);
+});
+
+test('Official Notes restores edits, persists widget size and syncs with a mobile tab', async ({
+  page,
+  owner
+}) => {
+  const notebook = process.env['MAR_TEST_MINI_APP_NOTEBOOK'];
+  test.skip(!notebook, 'Supply the official Notes ZIP with MAR_TEST_MINI_APP_NOTEBOOK');
+  await page.goto(new URL('/console?view=management&management=mini-apps', owner.origin).href);
+  const manager = page.getByTestId('mini-app-management');
+  const dialog = page.getByRole('dialog');
+  const launcher = page
+    .locator('.activity-rail')
+    .getByRole('button', { name: '小程序', exact: true });
+  await manager.locator('input[type=file]').setInputFiles(notebook!);
+  const notes = manager.locator('article').filter({ hasText: '便签 · Notes' });
+  await notes.getByRole('button', { name: '发布', exact: true }).click();
+  await expect(notes.getByText('已发布', { exact: true })).toBeVisible();
+  const openNotebook = async () => {
+    await launcher.click();
+    await page.getByRole('link', { name: '便签 · Notes', exact: true }).click();
+  };
+  await openNotebook();
+  const notebookFrame = page.frameLocator('.mini-app-widget iframe');
+  const body = notebookFrame.locator('#body');
+  await expect(body).toBeEditable();
+  const grip = page.locator('.mini-app-resize');
+  const width = async () =>
+    Math.round((await page.locator('.mini-app-widget').boundingBox())!.width);
+  const initialWidth = await width();
+  await grip.press('ArrowRight');
+  await expect.poll(width).toBe(initialWidth + 16);
+  await body.fill('saved across close');
+  await page.locator('.mini-app-widget').getByRole('button', { name: '关闭' }).click();
+  await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
+  await openNotebook();
+  await expect(body).toHaveValue('saved across close');
+  await expect(notebookFrame.locator('output')).toHaveText('已同步');
+
+  await expect(page.getByText('本次运行已结束，请从工作台重新打开。')).toHaveCount(0);
+  await expect(page.getByText(/未确认小窗/)).toHaveCount(0);
+  await notebookFrame.locator('#add').click();
+  await dialog.getByRole('textbox').fill('second');
+  await dialog.getByRole('button', { name: '确定', exact: true }).click();
+  await expect(notebookFrame.locator('#title')).toHaveText('second');
+  await body.fill('first draft');
+  await expect(notebookFrame.locator('output')).toHaveText('已同步');
+  await notebookFrame.locator('#rename').click();
+  await dialog.getByRole('textbox').fill('renamed');
+  await dialog.getByRole('button', { name: '确定', exact: true }).click();
+  await expect(notebookFrame.locator('#title')).toHaveText('renamed');
+  await notebookFrame.locator('#add').click();
+  await dialog.getByRole('textbox').fill('third');
+  await dialog.getByRole('button', { name: '确定', exact: true }).click();
+  await expect(notebookFrame.locator('#title')).toHaveText('third');
+  await notebookFrame.locator('#left').click();
+  await expect(notebookFrame.locator('nav button')).toHaveText(['速记', 'third', 'renamed']);
+  await notebookFrame.locator('nav button').last().click();
+  await expect(body).toHaveValue('first draft');
+  const phone = await page.context().newPage();
+  try {
+    await phone.setViewportSize({ width: 390, height: 844 });
+    await phone.goto((await page.locator('.mini-app-widget a').getAttribute('href'))!);
+    const mobile = phone.frameLocator('iframe');
+    await mobile.getByRole('button', { name: 'renamed' }).click();
+    await expect(mobile.locator('#body')).toHaveValue('first draft');
+    await mobile.locator('#rename').click();
+    const sheet = mobile.getByRole('dialog');
+    await sheet.getByRole('textbox').fill('cancelled by back');
+    await phone.evaluate(() => window.history.back());
+    await expect(sheet).not.toBeVisible();
+    await expect(mobile.locator('#title')).toHaveText('renamed');
+    await mobile.locator('#body').fill('from mobile');
+    await expect(body).toHaveValue('from mobile');
+  } finally {
+    await phone.close();
+  }
+  await notebookFrame.locator('#remove').click();
+  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  await expect(body).toHaveValue('saved across close');
+  await expect.poll(width).toBe(initialWidth + 16);
+});
+
+test('Only the first five pins appear on desktop; mobile reorders the full list without rail icons', async ({
+  page,
+  owner,
+  browserName
+}) => {
+  const api = '/api/experimental/apps';
+  const headers = await owner.headers();
+  const names = ['Calendar', 'Weather', 'Tasks', 'Reading', 'Music', 'Travel'];
+  const ids: string[] = [];
+  try {
+    for (const [pinOrder, name] of names.entries()) {
+      const saved = await page.request.post(api + '?creationId=' + randomUUID(), {
+        headers: { ...headers, 'content-type': 'application/zip' },
+        data: zip([
+          ['index.html', name],
+          ['app.json', JSON.stringify({ name })]
+        ])
+      });
+      expect(saved.ok()).toBe(true);
+      const { appId, draftSnapshotId } = await saved.json();
+      ids.push(appId);
+      expect(
+        (
+          await page.request.post(api + '/' + appId + '/publish', {
+            headers,
+            data: { snapshotId: draftSnapshotId, expectedPublishedSnapshotId: null }
+          })
+        ).ok()
+      ).toBe(true);
+      expect(
+        (
+          await page.request.patch(api + '/' + appId + '/preferences', {
+            headers,
+            data: { pinOrder }
+          })
+        ).ok()
+      ).toBe(true);
+    }
+    await page.goto(owner.origin + '/console');
+    const rail = page.locator('.activity-rail');
+    const pins = rail.locator('.mini-app-pin');
+    const trigger = rail.getByRole('button', { name: '小程序', exact: true });
+    await expect(pins).toHaveCount(5);
+    await expect(pins.last()).toHaveAccessibleName('Music');
+    expect((await pins.first().boundingBox())!.y).toBeGreaterThan((await trigger.boundingBox())!.y);
+    await trigger.click();
+    const grid = page.locator('.mini-app-grid');
+    const marked = grid.locator('.mini-app-tile:has(.pin-mark)');
+    await expect(marked.locator('small')).toHaveText(names);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(pins).toHaveCount(0);
+    await trigger.click();
+    await expect(marked.locator('small')).toHaveText(names);
+    const handle = marked.last().locator('.pin-mark');
+    const target = marked.first();
+    if (browserName === 'chromium') {
+      const client = await page.context().newCDPSession(page);
+      try {
+        const from = (await handle.boundingBox())!,
+          to = (await target.boundingBox())!;
+        const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
+        const end = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
+        await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+        await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] });
+        await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } finally {
+        await client.detach();
+      }
+    } else await marked.last().locator('a').dragTo(target.locator('a'));
+    await expect(marked.first()).toContainText('Travel');
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.reload();
+    await expect(pins).toHaveCount(5);
+    await expect(pins.first()).toHaveAccessibleName('Travel');
+    await expect(pins.last()).toHaveAccessibleName('Reading');
+  } finally {
+    for (const id of ids) await page.request.delete(api + '/' + id, { headers });
+  }
+});
