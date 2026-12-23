@@ -429,18 +429,30 @@ function selectAsideTool(tool: string) {
   browserActive.value = tool === 'node-browser';
   html.active.value = tool === 'html';
 }
-const narrowPreview = computed(
-  () =>
-    !props.mobileViewport && width.value === undefined && (browserOpen.value || !!html.target.value)
-);
-const filesVisible = computed(
-  () =>
-    props.active &&
-    (props.mobileViewport
-      ? mobileFilesOpen.value
-      : (width.value !== undefined || narrowPreview.value) &&
-        !collapsed.value.has(selectedConversationKey.value))
-);
+const narrowDesktop = computed(() => !props.mobileViewport && width.value === undefined);
+// An explicit overlay is temporary; it must not overwrite the tab's split-pane preference.
+const narrowFilesOpen = ref(false);
+const asideToggle = ref<HTMLButtonElement>();
+watch([selectedConversationKey, narrowDesktop, () => props.active], () => {
+  narrowFilesOpen.value = false;
+});
+const filesVisible = computed(() => {
+  if (!props.active) return false;
+  if (props.mobileViewport) return mobileFilesOpen.value;
+  if (narrowDesktop.value && narrowFilesOpen.value) return true;
+  if (collapsed.value.has(selectedConversationKey.value)) return false;
+  return !narrowDesktop.value || browserOpen.value || !!html.target.value;
+});
+function closeAsideSurface() {
+  if (props.mobileViewport) {
+    mobileFilesOpen.value = false;
+    return;
+  }
+  narrowFilesOpen.value = false;
+  closeBrowser();
+  closeHtmlPreview();
+  void nextTick(() => asideToggle.value?.focus({ preventScroll: true }));
+}
 const toggleLabel = computed(() =>
   translate(
     filesVisible.value
@@ -448,10 +460,18 @@ const toggleLabel = computed(() =>
       : 'generated.conversationHeader.openAside'
   )
 );
-function toggleFiles() {
+function asideElement() {
+  return document.getElementById('conversation-aside');
+}
+function toggleFiles(event: MouseEvent) {
   if (props.mobileViewport) {
     closeMobileHistory();
     mobileFilesOpen.value = !mobileFilesOpen.value;
+    return;
+  }
+  if (narrowDesktop.value) {
+    narrowFilesOpen.value = true;
+    if (event.detail === 0) void nextTick(() => asideElement()?.focus({ preventScroll: true }));
     return;
   }
   const key = selectedConversationKey.value;
@@ -1854,7 +1874,7 @@ watch(
 const mobileFocus = createMobileSurfaceFocusService({
   isOpen: () => props.mobileViewport && mobileFilesOpen.value,
   regions: () => [
-    document.getElementById('conversation-aside'),
+    asideElement(),
     document.querySelector<HTMLElement>('.workbench-brand'),
     document.querySelector<HTMLElement>('.activity-rail')
   ],
@@ -2536,7 +2556,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
     <main
       id="conversation-pane-conversation"
       class="conversation-main"
-      :inert="mobileViewport && (mobileHistoryOpen || mobileFilesOpen)"
+      :inert="mobileViewport ? mobileHistoryOpen || mobileFilesOpen : narrowDesktop && filesVisible"
     >
       <header class="conversation-header chat-main-title">
         <div class="conversation-header-title" role="heading" aria-level="2">
@@ -2576,7 +2596,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           </span>
         </div>
         <button
-          v-if="mobileViewport || width !== undefined"
+          ref="asideToggle"
           type="button"
           class="mar-icon-button mar-icon-action mar-icon-action--panel-toggle conversation-header-tool"
           :aria-label="toggleLabel"
@@ -2651,9 +2671,9 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       <WorkbenchAside
         v-if="filesVisible"
         id="conversation-aside"
-        :tabindex="mobileViewport ? -1 : undefined"
-        :mobile="mobileViewport || narrowPreview"
-        :class="{ 'narrow-preview': narrowPreview }"
+        :tabindex="mobileViewport || narrowDesktop ? -1 : undefined"
+        :mobile="mobileViewport || narrowDesktop"
+        :class="{ 'narrow-preview': narrowDesktop }"
         :state="{
           tools: browserTarget ? ['files', 'node-browser', 'html'] : ['files', 'html'],
           browserOpen,
@@ -2677,7 +2697,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :resize-label="translate('generated.workbenchAside.resize')"
         :close-surface-label="translate('workbench.closeWorkspaceTools')"
         :width="
-          mobileViewport || narrowPreview
+          mobileViewport || narrowDesktop
             ? available
             : (width ?? WORKBENCH_PANEL_LIMITS.compact.min)
         "
@@ -2690,9 +2710,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         "
         mode="compact"
         @resize="emit('resizeAside', $event)"
-        @close-surface="
-          narrowPreview ? (closeBrowser(), closeHtmlPreview()) : (mobileFilesOpen = false)
-        "
+        @close-surface="closeAsideSurface"
       >
         <template #label="{ tab }">
           <BrowserTabLabel
@@ -3252,6 +3270,12 @@ p.history-empty-text {
   height: 100%;
 }
 
+.conversation-main[inert] {
+  isolation: isolate;
+}
+.conversation-workspace :deep(.narrow-preview .workbench-aside-resize) {
+  display: none;
+}
 .conversation-workspace :deep(.narrow-preview) {
   position: absolute;
   inset: 0;

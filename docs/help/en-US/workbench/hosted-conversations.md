@@ -57,7 +57,7 @@ New tasks run without completion notifications by default. To get a notification
 
 When you select a chat, your browser tries to connect directly to the node. A link icon on the active tab means the connection is ready. Hover over it for connection details. You can upload, preview, or download files without waiting for the icon. If a direct connection is unavailable when a transfer starts, the server relays it. A transfer interrupted midway won’t automatically switch to the relay. If you’re unsure whether an upload finished, refresh **Related files** before retrying to avoid duplicates.
 
-Use the split-pane button beside the chat title to open **Related files**. On a narrow desktop, collapse the left sidebar or widen the window first. On mobile, tap the back arrow to return to messages.
+Use the split-pane button beside the chat title to open **Related files**. On a narrow desktop or phone, the panel covers the messages. Select the back arrow to return to the chat.
 
 **File changes** lists edits to your files, not internal working files or the chat’s preferences file. If a file is later deleted, you can still [review a saved diff](conversation.md#inspect-this-file-change) but can no longer open the source file.
 

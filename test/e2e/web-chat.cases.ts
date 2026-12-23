@@ -3601,6 +3601,53 @@ for (const mobile of [false, true])
     if (mobile) await toggle.click();
     const aside = page.locator('#conversation-aside');
     const browserMenu = aside.getByRole('button', { name: '添加辅助面标签页' });
+    if (!mobile) {
+      const chat = page.locator('.conversation-workspace');
+      const contentWidth = () => chat.evaluate((element) => element.clientWidth);
+      const viewport = page.viewportSize()!;
+      const chromeWidth = viewport.width - (await contentWidth());
+      const resizeChat = async (width: number) => {
+        await page.setViewportSize({ ...viewport, width: chromeWidth + width });
+        await expect.poll(contentWidth).toBe(width);
+      };
+      await resizeChat(635);
+      await expect(browserMenu).toBeVisible();
+      const back = aside.locator('.workbench-aside-back');
+      await expect(back).toHaveCount(0);
+      await resizeChat(634);
+      await expect(aside).toHaveCount(0);
+      await expect(toggle).toBeVisible();
+      await toggle.press('Enter');
+      await expect(aside).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(back).toBeFocused();
+      await expect(back).toBeInViewport();
+      await expect(aside).toHaveCSS('width', '634px');
+      await expect(aside.locator('.workbench-aside-resize')).toBeHidden();
+      await expect(page.locator('.conversation-main')).toHaveAttribute('inert', '');
+      await back.click();
+      await expect(aside).toHaveCount(0);
+      await expect(toggle).toBeFocused();
+      await toggle.click();
+      await browserMenu.click();
+      await page.getByRole('menuitem', { name: '浏览器', exact: true }).click();
+      await expect(aside.locator('.node-browser')).toBeVisible();
+      await back.click();
+      await expect(aside).toHaveCount(0);
+      await resizeChat(635);
+      await expect(browserMenu).toBeVisible();
+      await expect(back).toHaveCount(0);
+      // Opening the temporary overlay must not expand a previously collapsed split pane.
+      await toggle.click();
+      await expect(aside).toHaveCount(0);
+      await resizeChat(634);
+      await toggle.click();
+      await expect(back).toBeVisible();
+      await resizeChat(635);
+      await expect(aside).toHaveCount(0);
+      await toggle.click();
+      await page.setViewportSize(viewport);
+    }
     await browserMenu.click();
     const openBrowser = page.getByRole('menuitem', { name: '浏览器', exact: true });
     await expect(page.getByRole('menuitem')).toHaveText(['浏览器']);
