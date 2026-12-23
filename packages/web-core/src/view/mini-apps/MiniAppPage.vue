@@ -22,7 +22,6 @@ const emit = defineEmits<{
   dismiss: [];
   identity: [value: { name: string; icon: string | undefined }];
 }>();
-const heading = ref<{ name: string; icon: string | undefined }>();
 const installHelp = ref(false);
 let installEvent: (Event & { prompt: () => Promise<unknown> }) | undefined;
 function offer(event: Event) {
@@ -115,8 +114,7 @@ async function enter() {
     const name = active.manifest.name ?? active.manifest.shortName ?? title;
     if (props.embedded) emit('identity', { name, icon: active.icon });
     else {
-      document.title = name;
-      if (props.preview) heading.value = { name, icon: active.icon };
+      document.title = props.preview ? t('miniApps.previewTitle', { name }) : name;
       if (active.icon) {
         for (const link of document.querySelectorAll<HTMLLinkElement>(
           'link[rel="icon"], link[rel="apple-touch-icon"]'
@@ -162,11 +160,6 @@ onBeforeUnmount(() => {
       {{ t(preview || props.preview ? 'miniApps.expired' : 'miniApps.unavailable') }}
       <a href="/console">{{ t('miniApps.home') }}</a>
     </div>
-    <div v-else-if="preview" role="status" class="preview-heading">
-      <img v-if="heading?.icon" :src="heading.icon" width="24" height="24" alt="" />
-      <strong v-if="heading">{{ heading.name }}</strong>
-      <span>{{ t('miniApps.draft') }}</span>
-    </div>
     <details
       v-if="!loading && !failed && !preview && !props.preview && !props.shareId"
       class="install"
@@ -195,17 +188,6 @@ onBeforeUnmount(() => {
 .share-entry h1 {
   font-size: 1.25rem;
 }
-.preview-heading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-}
-.preview-heading img {
-  border-radius: 22%;
-}
 .install {
   padding: 4px 12px;
   color: var(--mar-text-secondary);
@@ -232,10 +214,9 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 .mini-app-document.widget {
-  flex: none;
+  flex: 0 1 auto;
   margin: auto;
   max-width: 100%;
-  max-height: calc(100dvh - 64px);
   overflow: hidden;
   border: 1px solid var(--mar-border-default);
   border-radius: var(--mar-radius-surface);

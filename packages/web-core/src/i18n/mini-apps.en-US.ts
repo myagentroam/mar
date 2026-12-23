@@ -135,7 +135,7 @@ export const miniAppsEnUS = {
   open: 'Open separately',
   none: 'No published apps enabled',
   title: 'Mini Apps',
-  draft: 'Draft',
+  previewTitle: '{name} · Preview',
   loading: 'Opening app…',
   unavailable: 'Unable to open this app. Check your access or open it again from the workbench.',
   handoffFailed: 'The last widget save was not confirmed. Reopen the app to check your edits.',

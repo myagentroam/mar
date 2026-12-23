@@ -286,7 +286,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   expect(direct.ok(), String(direct.status())).toBe(true);
   await page.goto((await direct.json()).url);
   await expect(frame.locator('body')).toHaveText('first');
-  await expect(page).toHaveTitle('Config');
+  await expect(page).toHaveTitle('Config · 预览');
   const previewIcon = page.locator('link[rel=icon]');
   await expect(previewIcon).toHaveAttribute('href', /^data:image\/png;base64,/);
   const firstIcon = await previewIcon.getAttribute('href');
@@ -297,6 +297,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   ).toMatchObject({ exists: true, value: { ok: true } });
   await page.reload();
   await expect(frame.locator('body')).toHaveText('first');
+  await expect(page).toHaveTitle('Config · 预览');
   Object.assign(auth, await headers());
   const readSettings = async () => (await request.get(app + '/settings')).json();
   const settings = await readSettings();
@@ -422,10 +423,13 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
     data: { snapshotId: next.draftSnapshotId }
   });
   await page.goto((await draftPreview.json()).url);
-  await expect(page).toHaveTitle('Config 2');
-  await expect(page.locator('.preview-heading strong')).toHaveText('Config 2');
-  await expect(page.locator('.preview-heading span')).toHaveText('草稿');
-  await expect(page.locator('.preview-heading img')).toBeVisible();
+  await expect(page).toHaveTitle('Config 2 · 预览');
+  await expect(page.getByRole('status')).toHaveCount(0);
+  expect(await page.locator('iframe').boundingBox()).toEqual({
+    x: 0,
+    y: 0,
+    ...page.viewportSize()
+  });
   await expect(previewIcon).toHaveAttribute('href', /^data:image\/png;base64,/);
   expect(await previewIcon.getAttribute('href')).not.toBe(firstIcon);
   expect(await (await request.get(installPath + 'manifest.webmanifest')).json()).toEqual(installed);
@@ -439,7 +443,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
     data: { snapshotId: first.draftSnapshotId }
   });
   await page.goto((await history.json()).url);
-  await expect(page).toHaveTitle('Config');
+  await expect(page).toHaveTitle('Config · 预览');
   await expect(previewIcon).toHaveAttribute('href', firstIcon!);
   expect(await (await resource(run.entry)).json()).toBe('first');
   expect(await (await resource((await (await launch()).json()).entry)).json()).toBe('next');
@@ -1029,12 +1033,13 @@ test('Chat preview navigates a fresh browser page directly for each surface with
 }) => {
   const root = '/api/experimental/apps';
   const headers = await owner.headers();
+  const widgetSize = { width: 480, height: 300 };
   const saved = await page.request.post(root + '?creationId=' + randomUUID(), {
     headers: { ...headers, 'content-type': 'application/zip' },
     data: zip([
       ['index.html', 'Standalone preview'],
       ['widget.html', 'Widget preview'],
-      ['app.json', JSON.stringify({ widget: { entry: 'widget.html' } })]
+      ['app.json', JSON.stringify({ widget: { entry: 'widget.html', ...widgetSize } })]
     ])
   });
   expect(saved.ok()).toBe(true);
@@ -1079,6 +1084,19 @@ test('Chat preview navigates a fresh browser page directly for each surface with
           mode: 'preview',
           surface
         });
+        if (surface === 'widget') {
+          const widget = temp.locator('.mini-app-document');
+          const box = (await widget.boundingBox())!;
+          const viewport = temp.viewportSize()!;
+          expect(box).toMatchObject(widgetSize);
+          expect(box.x * 2 + box.width).toBeCloseTo(viewport.width, 0);
+          expect(box.y * 2 + box.height).toBeCloseTo(viewport.height, 0);
+          const small = { width: 390, height: 240 };
+          await temp.setViewportSize(small);
+          expect(await widget.boundingBox()).toEqual({ x: 0, y: 0, ...small });
+          await temp.setViewportSize(viewport);
+          expect(await widget.boundingBox()).toEqual(box);
+        }
         expect(new URL(temp.url()).hash).toBe('');
       } finally {
         await temp.close();

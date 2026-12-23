@@ -127,7 +127,7 @@ export const miniAppsZhCN = {
   open: '独立打开',
   none: '没有已启用的发布版',
   title: '小程序',
-  draft: '草稿',
+  previewTitle: '{name} · 预览',
   loading: '正在打开小程序…',
   unavailable: '无法打开此小程序。请检查权限，或从工作台重新打开。',
   handoffFailed: '未确认小窗的最后一次保存，请重新打开核对。',
