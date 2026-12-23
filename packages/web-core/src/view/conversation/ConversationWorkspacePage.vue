@@ -416,13 +416,6 @@ function revealAside() {
     mobileFilesOpen.value = true;
   } else collapsed.value.delete(selectedConversationKey.value);
 }
-function openConversationBrowser() {
-  if (!browserTarget.value) return;
-  browserOpen.value = true;
-  browserActive.value = true;
-  html.active.value = false;
-  revealAside();
-}
 const html = useConversationHtmlPreview({
   conversation: () => props.workspace.snapshot.value?.conversation.id,
   selection: () => selectedConversationKey.value,
@@ -432,6 +425,7 @@ const html = useConversationHtmlPreview({
   }
 });
 function selectAsideTool(tool: string) {
+  if (tool === 'node-browser') browserOpen.value = true;
   browserActive.value = tool === 'node-browser';
   html.active.value = tool === 'html';
 }
@@ -2581,24 +2575,6 @@ const timeline = computed<WindowTimeline | undefined>(() => {
             }}</span>
           </span>
         </div>
-        <MarDropdown v-if="browserTarget && titleTarget" trigger="click" placement="bottom-end">
-          <button
-            type="button"
-            class="mar-icon-button mar-icon-action conversation-header-tool"
-            :aria-label="
-              translate('conversations.moreActions', { title: conversationTitle(titleTarget) })
-            "
-          >
-            <MarIcon name="more" />
-          </button>
-          <template #dropdown
-            ><MarDropdownMenu>
-              <MarDropdownItem icon="web" @click="openConversationBrowser">{{
-                translate('browser.title')
-              }}</MarDropdownItem>
-            </MarDropdownMenu></template
-          >
-        </MarDropdown>
         <button
           v-if="mobileViewport || width !== undefined"
           type="button"
@@ -2679,7 +2655,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :mobile="mobileViewport || narrowPreview"
         :class="{ 'narrow-preview': narrowPreview }"
         :state="{
-          tools: ['files', 'node-browser', 'html'],
+          tools: browserTarget ? ['files', 'node-browser', 'html'] : ['files', 'html'],
           browserOpen,
           htmlPath: html.target.value?.relativePath,
           sessions: [],

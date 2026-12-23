@@ -187,14 +187,14 @@ watch(
   { flush: 'post' }
 );
 
+function selectTool(id: AsideTool): void {
+  if (props.workspace) emit('selectTool', { ...props.workspace, id });
+  else emit('selectLocalTool', id);
+}
 function activate(id: string | number): void {
   const target = entries.value.find((entry) => entry.id === id)?.target;
-  if (!props.workspace) {
-    if (target?.kind === 'tool') emit('selectLocalTool', target.id);
-    return;
-  }
-  if (target?.kind === 'tool') emit('selectTool', { ...props.workspace, id: target.id });
-  else if (target?.kind === 'session')
+  if (target?.kind === 'tool') selectTool(target.id);
+  else if (target?.kind === 'session' && props.workspace)
     emit('selectSession', { ...props.workspace, sessionId: target.sessionId });
 }
 function close(id: string | number): void {
@@ -212,9 +212,8 @@ function close(id: string | number): void {
     emit('closeTerminal', props.workspace);
 }
 function addTool(command: DropdownCommand): void {
-  if (!props.workspace) return;
   const tool = optionalTools.value.find(({ id }) => id === command);
-  if (tool) emit('selectTool', { ...props.workspace, id: tool.id });
+  if (tool) selectTool(tool.id);
 }
 
 // Aside owns only local close intents; its domain owners
@@ -312,7 +311,7 @@ onBeforeUnmount(() => {
             ><i />
           </span>
         </template>
-        <template v-if="workspace && optionalTools.length && !inert" #action>
+        <template v-if="optionalTools.length && !inert" #action>
           <MarDropdown trigger="click" placement="bottom-end" @command="addTool">
             <button
               v-tooltip="t('browser.addAsideTab')"

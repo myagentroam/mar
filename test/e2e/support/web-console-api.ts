@@ -533,6 +533,10 @@ export async function mockConsoleApi(
       ? json(route, { items: [], nextCursor: null })
       : route.fallback()
   );
+  // Chat uses Relay unless a test supplies a direct transport generation.
+  await routing.route('**/api/nodes/*/conversations/*/direct-transport', (route) =>
+    json(route, {})
+  );
   await routing.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
     route.request().method() === 'GET'
       ? json(route, { items: [], nextCursor: null })
