@@ -5,7 +5,11 @@ import {
   selectReasoningPreview,
   type ReasoningPreview
 } from './conversation-reasoning.js';
-import { fileChangeDiffSchema, notificationInputSchema } from '@myagentroam/protocol';
+import {
+  type AgentOperationPresentation,
+  fileChangeDiffSchema,
+  notificationInputSchema
+} from '@myagentroam/protocol';
 import { conversationPayload } from './conversation-history.js';
 import { showsContextCompaction } from './conversation-compaction.js';
 import type { Approval, ConversationItem } from '../model/workbench.js';
@@ -378,6 +382,111 @@ export function aggregateConversationDisplayItems(
   return result.filter((entry): entry is ConversationDisplayItem => entry !== undefined);
 }
 
+function previewLine(text: string): string {
+  return text
+    .trim()
+    .split(/[\r\n]/u, 1)[0]!
+    .trimEnd();
+}
+
+function commandSummary(value: Record<string, unknown>, mode: 'group' | 'item'): string {
+  const presentation = conversationPayload(value.toolPresentation);
+  const execution =
+    presentation?.kind === 'EXECUTION' ? conversationPayload(presentation.execution) : undefined;
+  if (execution?.kind === 'CONTROL') {
+    if (execution.action === 'poll') {
+      const source = conversationPayload(execution.source);
+      const sourceText =
+        source?.kind === 'SHELL' || source?.kind === 'CODE'
+          ? rawTextField(source, 'text').trim()
+          : '';
+      const activity = stringField(value, 'waitActivity');
+      const target = activity || sourceText || rawTextField(execution, 'targetId').trim();
+      return translate('toolPresentation.executionWait', {
+        target: target ? `<${mode === 'group' ? previewLine(target) : target}>` : ''
+      }).trimEnd();
+    }
+    return stringField(execution, 'toolName');
+  }
+  return stringField(value, 'activity') || stringField(value, 'command');
+}
+
+export function conversationFileName(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+}
+
+export type ConversationPreviewGroup = Extract<
+  ConversationDisplayItem,
+  { type: 'command_group' | 'file_change_group' | 'tool_group' | 'read_group' | 'subagent_group' }
+>;
+
+/** Source order owns recency. Never substitute an older result or a message body for missing metadata. */
+export function conversationGroupPreview(
+  group: ConversationPreviewGroup,
+  processPreview?: string
+): string {
+  const item = group.items.at(-1);
+  if (!item) return '';
+  const { kind, payload, status } = item;
+  const value = conversationPayload(payload);
+  let text = '';
+  switch (group.type) {
+    case 'command_group':
+      text = value ? commandSummary(value, 'group') : '';
+      break;
+    case 'tool_group': {
+      const presentation = toolPresentation(payload);
+      text =
+        presentation?.kind === 'WEB_SEARCH'
+          ? (presentation.query ?? '')
+          : presentation?.kind === 'WEB_FETCH'
+            ? toolPresentationText(payload, status)
+            : value
+              ? rawTextField(value, 'toolName')
+              : '';
+      break;
+    }
+    case 'read_group':
+      text = conversationFileName(toolPresentationReadPaths(payload).at(-1) ?? '');
+      break;
+    case 'file_change_group': {
+      const change = Array.isArray(value?.changes)
+        ? conversationPayload(value.changes.at(-1))
+        : undefined;
+      if (change) text = conversationFileName(stringField(change, 'path'));
+      break;
+    }
+    case 'subagent_group': {
+      if (kind === 'user_message') {
+        const origin = composerMessagePresentation(payload).sessionOrigin;
+        text = origin?.name
+          ? translate('presentation.agentMessageReceivedFrom', { name: origin.name })
+          : translate('presentation.agentMessageReceived');
+        break;
+      }
+      const board = whiteboardOperation(value);
+      if (board) {
+        text = whiteboardOperationTitle(board);
+        break;
+      }
+      const operation = agentOperation(payload);
+      if (!operation) {
+        text = subagentOperationText(payload);
+        break;
+      }
+      text = [
+        translate(`presentation.agentOperation.${operation.action}`),
+        agentOperationContext(operation)
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      break;
+    }
+  }
+  const line = previewLine(text);
+  return line === processPreview?.trim() ? '' : line;
+}
+
 export function conversationToolEntries(items: readonly ConversationItem[]): readonly {
   readonly id: string;
   readonly item: ConversationItem;
@@ -582,10 +691,9 @@ export function conversationItemText(
     const toolName = stringField(value, 'toolName');
     const title = stringField(value, 'title');
     if (isSubagentToolCall(value)) {
-      const agent = agentOperation(value);
-      const context =
-        agent?.action === 'LIST' && agent.scope ? agent.scope : subagentTaskTitle(value);
-      return [subagentOperationShortText(value), context].filter(Boolean).join(' ');
+      return [subagentOperationShortText(value), subagentTaskTitle(value)]
+        .filter(Boolean)
+        .join(' ');
     }
     if (toolPresentation(payload)) return toolPresentationText(payload, status ?? 'COMPLETED');
     if (toolName.length > 0) return toolName;
@@ -593,28 +701,8 @@ export function conversationItemText(
     return stringField(value, 'namespace');
   }
   if (kind === 'command_execution') {
-    const presentation = conversationPayload(value.toolPresentation);
-    const execution =
-      presentation?.kind === 'EXECUTION' ? conversationPayload(presentation.execution) : undefined;
-    if (execution?.kind === 'CONTROL') {
-      if (execution.action === 'poll') {
-        const source = conversationPayload(execution.source);
-        const sourceText =
-          source?.kind === 'SHELL' || source?.kind === 'CODE'
-            ? rawTextField(source, 'text').trim()
-            : '';
-        const activity = stringField(value, 'waitActivity');
-        const target = activity || sourceText || rawTextField(execution, 'targetId').trim();
-        return translate('toolPresentation.executionWait', {
-          target: target ? `<${target}>` : ''
-        }).trimEnd();
-      }
-      return stringField(execution, 'toolName');
-    }
-    const activity = stringField(value, 'activity');
-    if (activity) return activity;
-    const command = stringField(value, 'command');
-    if (command.length > 0) return command;
+    const summary = commandSummary(value, 'item');
+    if (summary) return summary;
     return (readToolOutput(value)?.blocks.some((block) => block.text.length > 0) ?? false) ||
       stringField(value, 'outputPreview').length > 0 ||
       stringField(value, 'cwd').length > 0 ||
@@ -882,13 +970,22 @@ function subagentToolDetail(value: Record<string, unknown>): string {
     .join('\n');
 }
 
+function agentOperationContext(agent: AgentOperationPresentation): string {
+  // LIST targets are results, not the scope of the request.
+  if (agent.action === 'LIST') return agent.scope ?? '';
+  return (
+    agent.targets
+      .map((target) => target.title?.trim())
+      .filter(Boolean)
+      .join(', ') ||
+    agent.detail?.title ||
+    ''
+  );
+}
+
 function subagentTaskTitle(value: Record<string, unknown>): string {
   const agent = agentOperation(value);
-  if (agent)
-    return agent.targets
-      .map((target) => target.title?.trim() ?? '')
-      .filter(Boolean)
-      .join(', ');
+  if (agent) return agentOperationContext(agent);
   const toolName = rawTextField(value, 'toolName').trim();
   const title = rawTextField(value, 'title').trim();
   if (title.length > 0 && title.toLowerCase() !== toolName.toLowerCase()) return title;

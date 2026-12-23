@@ -326,6 +326,10 @@ for (const [width, theme] of [
         };
       });
     expect(toolSurface.background).not.toBe('rgba(0, 0, 0, 0)');
+    // The task list reserves a compact heading for its copy action.
+    const taskPadding = await page.evaluate(
+      () => `${parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.5}px`
+    );
     for (const owner of [tasks, files, plan, image, fallback]) {
       const surface = owner.locator('.conversation-content-detail');
       await expect(surface).toBeVisible();
@@ -343,7 +347,7 @@ for (const [width, theme] of [
             paddingLeft: style.paddingLeft
           };
         })
-      ).toEqual(toolSurface);
+      ).toEqual(owner === tasks ? { ...toolSurface, paddingTop: taskPadding } : toolSurface);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true

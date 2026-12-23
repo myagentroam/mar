@@ -77,6 +77,9 @@ import {
 import {
   type ConversationDisplayItem,
   conversationApproval,
+  conversationGroupPreview,
+  type ConversationPreviewGroup,
+  conversationFileName,
   conversationFileChangeEntries,
   conversationToolEntries,
   conversationReadFileCount,
@@ -567,8 +570,11 @@ function replyReveal(turn: ConversationTurn, item: ConversationItem) {
   };
 }
 
-function fileChangeName(path: string): string {
-  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+function groupPreview(block: ConversationProcessBlock, group: ConversationPreviewGroup) {
+  const key = group.type === 'file_change_group' ? group.id : `group:${group.id}`;
+  return groupedItemDisclosure[key]
+    ? ''
+    : conversationGroupPreview(group, visibleProcessPreview(block, synchronized.value));
 }
 
 function hasConversationDetail(item: ConversationItem): boolean {
@@ -947,6 +953,10 @@ function stepDuration(item: ConversationItem): string | undefined {
                 <MarIcon class="mar-disclosure-icon" name="chevron-right" />
                 <MarIcon name="agent-collaboration" class="conversation-record-icon" />
                 <strong>{{ translate('generated.conversationPresentation.subagent') }}</strong>
+                <span
+                  class="conversation-group-preview"
+                  v-text="groupPreview(block, displayItem)"
+                />
                 <span class="conversation-group-meta">{{
                   translate('presentation.agentCollaborationCount', {
                     count: displayItem.items.length
@@ -1042,6 +1052,10 @@ function stepDuration(item: ConversationItem): string | undefined {
                       : conversationItemLabel('tool_call')
                 }}</strong>
                 <span
+                  class="conversation-group-preview"
+                  v-text="groupPreview(block, displayItem)"
+                />
+                <span
                   v-if="
                     displayItem.type !== 'read_group' ||
                     conversationReadFileCount(displayItem.items)
@@ -1108,6 +1122,10 @@ function stepDuration(item: ConversationItem): string | undefined {
                 <MarIcon class="mar-disclosure-icon" name="chevron-right" />
                 <ConversationRecordIcon kind="command_execution" class="conversation-record-icon" />
                 <strong>{{ conversationItemLabel('command_execution') }}</strong>
+                <span
+                  class="conversation-group-preview"
+                  v-text="groupPreview(block, displayItem)"
+                />
                 <span class="conversation-group-meta">
                   <span>{{
                     translate('toolPresentation.calls', { count: displayItem.items.length })
@@ -1160,6 +1178,10 @@ function stepDuration(item: ConversationItem): string | undefined {
                 <MarIcon class="mar-disclosure-icon" name="chevron-right" />
                 <ConversationRecordIcon kind="file_change" class="conversation-record-icon" />
                 <strong>{{ conversationItemLabel('file_change') }}</strong>
+                <span
+                  class="conversation-group-preview"
+                  v-text="groupPreview(block, displayItem)"
+                />
                 <span class="conversation-group-meta"
                   >{{ conversationFileChangeEntries(displayItem.items).length }}
                   {{ translate('generated.conversationTimeline.files') }}</span
@@ -1218,10 +1240,10 @@ function stepDuration(item: ConversationItem): string | undefined {
                     >
                       <FileTypeIcon
                         class="conversation-file-change-icon"
-                        :name="fileChangeName(entry.path)"
+                        :name="conversationFileName(entry.path)"
                       />
                       <span class="conversation-file-change-name">{{
-                        fileChangeName(entry.path)
+                        conversationFileName(entry.path)
                       }}</span>
                       <span class="conversation-file-change-path">{{ entry.path }}</span>
                     </button>
@@ -2391,13 +2413,12 @@ function stepDuration(item: ConversationItem): string | undefined {
   white-space: nowrap;
 }
 
-.conversation-record-heading > .reasoning-subtitle {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.conversation-group-preview:empty {
+  display: none;
 }
 
+.conversation-record-heading > .reasoning-subtitle,
+.conversation-record-heading > .conversation-group-preview,
 .conversation-record-heading > .conversation-record-preview {
   min-width: 0;
   overflow: hidden;

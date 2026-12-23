@@ -360,6 +360,8 @@ export const conversationUiZhCN = {
     result: '结果',
     subagentTask: 'Agent',
     agentCollaborationCount: '{count} 条记录',
+    agentMessageReceived: '收到消息',
+    agentMessageReceivedFrom: '收到 {name} 的消息',
     agentCollaborationMessage: '消息',
     agentCollaborationSource: {
       parent: '父会话',

@@ -672,8 +672,8 @@ it.each([false, true])(
 it.each(['command_execution', 'tool_call'])(
   'does not mount closed %s group children as history grows',
   async (kind) => {
-    const items = Array.from({ length: 200 }, (_, index) =>
-      conversationItem(
+    const items = Array.from({ length: 200 }, (_, index) => ({
+      ...conversationItem(
         `lazy-${index}`,
         kind,
         kind === 'command_execution'
@@ -682,17 +682,21 @@ it.each(['command_execution', 'tool_call'])(
               toolName: 'read',
               toolPresentation: { kind: 'READ', paths: [`hidden-file-${index}.ts`] }
             }
-      )
-    );
+      ),
+      processGroup: { id: 'lazy', ...(index === 0 ? { isStart: true as const } : {}) }
+    }));
     const html = await render(ConversationTimeline, {
       ...timelineProps,
+      synchronized: true,
+      runs: [{ id: 'run-1', status: 'RUNNING' }],
       turns: [conversationTurn(items)]
     });
     expect(html).toContain('conversation-record-group');
     expect(html).not.toContain('conversation-command-detail');
     expect(html).not.toContain('conversation-tool-detail');
-    expect(html).not.toContain('hidden-command-');
-    expect(html).not.toContain('hidden-file-');
+    expect(html.match(/hidden-(?:command|file)-\d+(?:\.ts)?/gu)).toEqual([
+      kind === 'command_execution' ? 'hidden-command-199' : 'hidden-file-199.ts'
+    ]);
   }
 );
 

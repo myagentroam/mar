@@ -222,6 +222,9 @@ for (const [width, theme, locale] of [
     await process.locator('.process-heading').click();
     await process.locator('.conversation-file-change-details > summary').click();
     const agentGroup = process.locator('.subagent-group');
+    await expect(agentGroup.locator('.conversation-group-preview')).toHaveText(
+      locale === 'en-US' ? 'List · tree' : '查询列表 · tree'
+    );
     await agentGroup.locator('.conversation-record-group > summary').click();
     await agentGroup.locator('.conversation-tool-detail > summary').click();
     const tasks = process.locator('.task-list-items');
@@ -1149,6 +1152,77 @@ test('remeasures on resize and reveals a keyboard-focused link below the preview
   await expect(link).toBeFocused();
   await expect(link).toBeInViewport();
 });
+
+for (const [width, theme] of [
+  [1100, 'dark'],
+  [390, 'daylight']
+] as const) {
+  test(
+    'latest group previews follow appends and hide on expansion at ' + width + 'px',
+    async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto(
+        `${fixture.url}conversation-tool-detail.html?timeline&group-previews&locale=zh-CN&theme=${theme}`
+      );
+      const process = page.locator('[data-process-id="process"]');
+      await process.locator('.process-heading').click();
+      const search = process.locator('[data-tool-presentation="WEB_SEARCH"]');
+      const previews = process.locator('.conversation-group-preview');
+      await expect(search.locator('.conversation-group-preview')).toHaveText('HTML details');
+      await page.getByTestId('append-preview').click();
+      await expect(previews).toHaveText([
+        'conversation-presentation.ts',
+        'tool_search',
+        '等待 · Luna',
+        'ConversationTimeline.vue',
+        'site:developer.mozilla.org Map.groupBy JavaScript reference',
+        '读取 MDN 集合分组文档',
+        'Map.groupBy() - JavaScript | MDN'
+      ]);
+      await expect(process).not.toContainText('Hidden message');
+      await expect(search.locator('.conversation-group-meta')).toHaveText('2 次调用');
+      for (const preview of await previews.all()) {
+        const row = preview.locator('..');
+        await expect(preview).toBeVisible();
+        expect(
+          await row.evaluate(
+            (el) =>
+              el.scrollWidth <= el.clientWidth &&
+              el.querySelector('strong')!.scrollWidth <= el.querySelector('strong')!.clientWidth
+          )
+        ).toBe(true);
+      }
+      if (width === 390)
+        expect(
+          await search
+            .locator('.conversation-group-preview')
+            .evaluate((el) => el.scrollWidth > el.clientWidth)
+        ).toBe(true);
+      await page.mouse.move(0, 0);
+      await process.screenshot({
+        animations: 'disabled',
+        path: testInfo.outputPath('groups-' + width + '.png')
+      });
+      for (const group of [
+        search,
+        process.locator('.command-group > details'),
+        process.locator('[data-tool-presentation="WEB_FETCH"]')
+      ]) {
+        await group.locator('> summary').click();
+        await expect(group.locator('.conversation-group-preview')).toBeHidden();
+        await expect(group.locator('> details')).toHaveCount(2);
+      }
+      await page.mouse.move(0, 0);
+      await process.screenshot({
+        animations: 'disabled',
+        path: testInfo.outputPath('expanded-' + width + '.png')
+      });
+      await search.locator('> summary').click();
+      await expect(search.locator('.conversation-group-preview')).toBeVisible();
+    }
+  );
+}
 
 async function openWebCall(group: Locator) {
   await group.locator('> summary').click();

@@ -922,6 +922,47 @@ const compactTurns = computed<ConversationTurn[]>(() => {
       : [])
   ];
 });
+const groupPreviewProbe = new URL(location.href).searchParams.has('group-previews');
+const appended = ref(false);
+function previewSamples(): ConversationItem[] {
+  const samples: ConversationItem[] = [];
+  const add = (kind: string, payload: unknown) =>
+    samples.push({
+      id: 'preview-' + samples.length,
+      kind,
+      payload,
+      status: 'COMPLETED',
+      processGroup: { id: 'process' }
+    });
+  add('tool_call', { toolPresentation: { kind: 'WEB_SEARCH', query: 'HTML details' } });
+  add('tool_call', { toolPresentation: { kind: 'WEB_FETCH', title: 'The Details element' } });
+  add('tool_call', {
+    toolPresentation: { kind: 'READ', paths: ['src/util/conversation-presentation.ts'] }
+  });
+  add('tool_call', { toolName: 'tool_search' });
+  add('tool_call', {
+    agentOperation: {
+      action: 'WAIT',
+      targets: [{ agentId: 'child', title: 'Luna', message: 'Hidden message' }]
+    }
+  });
+  add('file_change', { changes: [{ path: 'src/ConversationTimeline.vue', change: 'MODIFIED' }] });
+  if (appended.value) {
+    add('tool_call', {
+      toolPresentation: {
+        kind: 'WEB_SEARCH',
+        query: 'site:developer.mozilla.org Map.groupBy JavaScript reference',
+        sourceCount: 10
+      }
+    });
+    add('command_execution', { activity: '读取 MDN 集合分组文档', command: 'node docs.js' });
+    add('tool_call', {
+      toolPresentation: { kind: 'WEB_FETCH', title: 'Map.groupBy() - JavaScript | MDN' }
+    });
+  }
+  return samples;
+}
+
 const regularTurns = computed<ConversationTurn[]>(() => [
   {
     id: 'turn',
@@ -936,6 +977,7 @@ const regularTurns = computed<ConversationTurn[]>(() => [
         payload: { text: 'Check the command output' }
       },
       { ...command.value, status: 'COMPLETED', processGroup: { id: 'process', isStart: true } },
+      ...(groupPreviewProbe ? previewSamples() : []),
       ...(new URL(location.href).searchParams.has('sent-notices')
         ? ['review_requested', 'urgent', undefined].map((label, index) => ({
             id: `notice-${index}`,
@@ -1201,6 +1243,9 @@ function finish() {
         Finish output
       </button>
     </template>
+    <button v-if="groupPreviewProbe" data-testid="append-preview" @click="appended = true">
+      Append calls
+    </button>
     <output data-testid="copied">{{ copied }}</output>
     <output v-if="fileCards || listLayout" data-testid="opened-file">{{ openedFile }}</output>
     <output v-if="fileCards" data-testid="opened-change">{{ openedChange }}</output>

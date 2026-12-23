@@ -1,6 +1,8 @@
+import { serializeComposerTag } from '@myagentroam/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   conversationDisplayItems,
+  conversationGroupPreview,
   conversationErrorCodeVisible,
   conversationErrorPresentation,
   conversationFileChangeEntries,
@@ -88,6 +90,110 @@ describe('Runner approval details', () => {
       inputSummary: JSON.stringify({ path: '/fixture/file' })
     });
     expect(permissionStopDetail(stop).text).toContain('/fixture/file');
+  });
+});
+
+describe('Collapsed timeline previews', () => {
+  const preview = (kind: string, payload: unknown, top?: string) => {
+    const records = [
+      item('first', kind, payload, 'COMPLETED', { id: 'p' }),
+      item('latest', kind, payload, 'IN_PROGRESS', { id: 'p' })
+    ];
+    const group = conversationDisplayItems(records)[0]!;
+    if (!('items' in group) || group.type === 'reasoning_group' || group.type === 'skill_group')
+      throw new Error('Expected a preview group');
+    return conversationGroupPreview(group, top);
+  };
+  it('uses only the last call, not a late completion or an older non-empty query', () => {
+    const search = (query: string, status: string) =>
+      item(
+        query,
+        'tool_call',
+        { toolPresentation: { kind: 'WEB_SEARCH', query, sourceCount: 12 } },
+        status,
+        { id: 'p' }
+      );
+    const group = conversationDisplayItems([
+      search('earlier', 'COMPLETED'),
+      search('new', 'FAILED')
+    ])[0]!;
+    if (group.type !== 'tool_group') throw new Error('Expected search');
+    expect(conversationGroupPreview(group)).toBe('new');
+    expect(
+      conversationGroupPreview({ ...group, items: [...group.items, search('', 'IN_PROGRESS')] })
+    ).toBe('');
+  });
+  it('keeps the active description out of the group and avoids raw output and full URLs', () => {
+    const command = { activity: 'Check layout', command: 'private command' };
+    expect(preview('command_execution', command, 'Check layout')).toBe('');
+    expect(preview('command_execution', command)).toBe('Check layout');
+    expect(preview('command_execution', { command: 'echo first\necho second' })).toBe('echo first');
+    expect(preview('tool_call', { toolName: 'inspect', outputSummary: 'private' })).toBe('inspect');
+    expect(
+      preview('tool_call', {
+        toolPresentation: { kind: 'WEB_FETCH', requestUrl: 'https://example.org/private?q=test' }
+      })
+    ).toBe('example.org');
+    expect(
+      preview('tool_call', {
+        toolPresentation: { kind: 'READ', paths: ['src/first.ts', 'C:\\src\\last.ts'] }
+      })
+    ).toBe('last.ts');
+    expect(preview('file_change', { changes: [{ path: 'src/a.ts' }, { path: 'lib/b.ts' }] })).toBe(
+      'b.ts'
+    );
+  });
+  it('keeps the wait wrapper intact when previewing a multiline execution source', () => {
+    const text = 'echo first\r\necho second';
+    const payload = {
+      toolPresentation: {
+        kind: 'EXECUTION',
+        execution: {
+          kind: 'CONTROL',
+          toolName: 'run_command_wait',
+          action: 'poll',
+          source: { kind: 'SHELL', text, truncated: false }
+        }
+      }
+    };
+    expect(preview('command_execution', payload)).toBe('wait <echo first>');
+    expect(conversationItemText('command_execution', payload)).toBe(`wait <${text}>`);
+  });
+  it('keeps list results out of both collaboration headings', () => {
+    localePreferenceService().setLocale('en-US');
+    const results = [{ agentId: 'child', title: 'Returned task' }];
+    for (const targets of [results, []]) {
+      const payload = { agentOperation: { action: 'LIST', scope: 'active', targets } };
+      expect(preview('tool_call', payload)).toBe('List · active');
+      expect(conversationItemText('tool_call', payload)).toBe('list active');
+    }
+    const legacy = { agentOperation: { action: 'LIST', targets: results } };
+    expect(preview('tool_call', legacy)).toBe('List');
+    expect(conversationItemText('tool_call', legacy)).toBe('list');
+  });
+  it('shows collaboration actions and public names without message bodies', () => {
+    localePreferenceService().setLocale('zh-CN');
+    expect(
+      preview('tool_call', {
+        agentOperation: {
+          action: 'WAIT',
+          targets: [
+            { agentId: '1', title: 'Luna', message: 'private' },
+            { agentId: '2', title: 'Terra' }
+          ]
+        }
+      })
+    ).toBe('等待 · Luna, Terra');
+    expect(
+      preview('user_message', {
+        text:
+          'private\n' +
+          serializeComposerTag('mar_session_origin', { sessionId: 'child', name: 'Luna' })
+      })
+    ).toBe('收到 Luna 的消息');
+    expect(
+      preview('tool_call', { whiteboardOperation: { action: 'update', boardAgentId: 'owner' } })
+    ).toBe('更新协作白板');
   });
 });
 
