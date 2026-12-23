@@ -37,6 +37,24 @@ export function createMiniAppRuntimeLeases(options: {
   // Sandboxed modules have no session cookie. A scoped, unguessable asset URL can
   // revalidate immutable bytes only while a matching widget is actually running.
   const assets = new Map<string, Set<MiniAppRuntimeLease>>();
+  // Opaque frames may never revalidate. Retain at most 8 MiB of immutable
+  // source bytes, never an injected document, credential or access decision.
+  const widgetFiles = new Map<string, Buffer>();
+  async function readWidget(target: MiniAppRuntimeTarget, path: string, key: string) {
+    const hit = widgetFiles.get(key);
+    if (hit) {
+      widgetFiles.delete(key);
+      widgetFiles.set(key, hit);
+      return hit;
+    }
+    const bytes = await options.read(target, path);
+    if (bytes && bytes.length <= 64 * 1024 && !widgetFiles.has(key)) {
+      if (widgetFiles.size >= 128) widgetFiles.delete(widgetFiles.keys().next().value!);
+      // A driver may return a slice of a much larger database packet.
+      widgetFiles.set(key, Buffer.from(bytes));
+    }
+    return bytes;
+  }
   const secret = randomBytes(32);
   function opaque(parts: unknown[]) {
     return createHmac('sha256', secret).update(JSON.stringify(parts)).digest('base64url');
@@ -143,12 +161,13 @@ export function createMiniAppRuntimeLeases(options: {
           return null;
         }
         if (!candidates.some(live)) return null;
-        const etag = '"' + opaque([id, path]) + '"';
+        const key = opaque([id, path]);
+        const etag = '"' + key + '"';
         // Only a previously issued tag proves this path exists in the immutable snapshot.
         // A wildcard still requires the file lookup so a missing file remains a 404.
         if (validator?.split(',').some((value) => value.trim().replace(/^W\//u, '') === etag))
           return { notModified: true as const, etag };
-        const bytes = await options.read(target, path);
+        const bytes = await readWidget(target, path, key);
         if (!candidates.some(live)) return null;
         if (!bytes) return undefined;
         if (validator?.trim() === '*') return { notModified: true as const, etag };
@@ -157,7 +176,9 @@ export function createMiniAppRuntimeLeases(options: {
       const run = byResource.get(group && lease ? lease : id);
       if (!run || (group ? run.assetId !== id : run.assetId !== undefined)) return null;
       if (!(await checked(run))) return null;
-      const bytes = await options.read(run.target, path);
+      const bytes = run.assetId
+        ? await readWidget(run.target, path, opaque([run.assetId, path]))
+        : await options.read(run.target, path);
       if (!live(run)) return null;
       if (!bytes) return undefined;
       const entry = path === run.target.entry;

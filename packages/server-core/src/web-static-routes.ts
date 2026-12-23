@@ -1,6 +1,8 @@
 import { createReadStream } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
 import { fileContentType, parseHttpByteRange } from './file-content-stream.js';
 import { sendError } from './http-errors.js';
@@ -39,9 +41,28 @@ async function distributionFile(root: string, path: string) {
   }
 }
 
+// Byte ranges address the original file. If identity is forbidden, ignore
+// Range and send a complete acceptable representation instead.
+function runtimeEncoding(header: string | undefined, range: boolean) {
+  if (!header) return 'identity';
+  const weights = new Map<string, number>();
+  for (const token of header.toLowerCase().split(',')) {
+    const match = /^(gzip|identity|\*)(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/u.exec(
+      token.trim()
+    );
+    if (match) weights.set(match[1]!, Number(match[2] ?? 1));
+  }
+  const wildcard = weights.get('*');
+  const gzipWeight = weights.get('gzip') ?? wildcard ?? 0;
+  const identity = weights.get('identity');
+  if ((identity ?? wildcard) === 0) return gzipWeight > 0 ? 'gzip' : null;
+  return !range && gzipWeight > 0 && gzipWeight >= (identity ?? 0) ? 'gzip' : 'identity';
+}
+
 // Nested route plugins share the HTTP server, not necessarily a Fastify instance.
 // Only the validated distribution can supply a version; Vite uses unversioned URLs.
 const buildQueries = new WeakMap<FastifyInstance['server'], string>();
+const compress = promisify(gzip);
 export function webBuildQuery(app: FastifyInstance) {
   return buildQueries.get(app.server) ?? '';
 }
@@ -49,6 +70,9 @@ export function webBuildQuery(app: FastifyInstance) {
 /** Serves only the immutable distribution, never Node or Server runtime directories. */
 export function registerWebStaticRoutes(app: FastifyInstance, directory: string): void {
   let root: string;
+  // Only the two public, build-versioned scripts are eligible. Never compress
+  // private application content together with a bridge identifier.
+  const compressedScripts = new Map<string, { etag: string; bytes: Promise<Buffer> }>();
   app.addHook('onReady', async () => {
     try {
       root = await realpath(directory);
@@ -120,6 +144,11 @@ export function registerWebStaticRoutes(app: FastifyInstance, directory: string)
       request.url === path + buildQuery;
     const immutable =
       versionedRuntime || (path.startsWith('/assets/') && /[-.][\w-]{8}\.[a-z0-9]+$/iu.test(path));
+    if (versionedRuntime) reply.header('vary', 'Accept-Encoding');
+    const encoding = versionedRuntime
+      ? runtimeEncoding(request.headers['accept-encoding'], request.headers.range !== undefined)
+      : 'identity';
+    if (!encoding) return reply.code(406).send();
     reply
       .header('cache-control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache')
       .header('etag', etag)
@@ -133,6 +162,20 @@ export function registerWebStaticRoutes(app: FastifyInstance, directory: string)
     )
       return reply.code(304).send();
 
+    if (encoding === 'gzip') {
+      let script = compressedScripts.get(path);
+      if (script?.etag !== etag) {
+        const bytes = readFile(file.path)
+          .then((data) => compress(data))
+          .catch((error) => {
+            if (compressedScripts.get(path)?.bytes === bytes) compressedScripts.delete(path);
+            throw error;
+          });
+        script = { etag, bytes };
+        compressedScripts.set(path, script);
+      }
+      return reply.header('content-encoding', 'gzip').send(await script.bytes);
+    }
     const validator = request.headers['if-range'];
     const range = parseHttpByteRange(
       validator === undefined || validator === lastModified ? request.headers.range : undefined,

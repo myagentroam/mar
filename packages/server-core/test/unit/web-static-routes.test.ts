@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { gunzipSync } from 'node:zlib';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -104,6 +105,58 @@ describe('Server Web distribution', () => {
     }
   });
 
+  it('negotiates compressed runtime scripts without changing ranges or unversioned files', async () => {
+    const { app } = await fixture();
+    for (const path of ['/mini-app-sdk.js', '/mini-app-ui.js']) {
+      const url = path + '?v=abcdef123456abcdef123456';
+      const plain = await app.inject(url);
+      const headers = { 'accept-encoding': 'gzip, deflate, br' };
+      const compressed = await app.inject({ url, headers });
+      expect(compressed.headers['content-encoding']).toBe('gzip');
+      expect(gunzipSync(compressed.rawPayload)).toEqual(plain.rawPayload);
+      expect(plain.headers.vary).toContain('Accept-Encoding');
+      expect(compressed.headers.vary).toContain('Accept-Encoding');
+      expect(
+        (
+          await app.inject({
+            url,
+            headers: { ...headers, 'if-none-match': compressed.headers.etag! }
+          })
+        ).statusCode
+      ).toBe(304);
+      expect(
+        (await app.inject({ url, headers: { 'accept-encoding': 'gzip;q=0, br' } })).headers[
+          'content-encoding'
+        ]
+      ).toBeUndefined();
+      expect(
+        (await app.inject({ url: path, headers })).headers['content-encoding']
+      ).toBeUndefined();
+      const range = await app.inject({ url, headers: { ...headers, range: 'bytes=0-2' } });
+      expect(range.statusCode).toBe(206);
+      expect(range.rawPayload).toEqual(plain.rawPayload.subarray(0, 3));
+    }
+  });
+  it('honors runtime script encoding weights and explicit exclusions', async () => {
+    const { app } = await fixture();
+    const url = '/mini-app-sdk.js?v=abcdef123456abcdef123456';
+    const get = (encodings: string) =>
+      app.inject({ url, headers: { 'accept-encoding': encodings } });
+    for (const value of ['GZip; q=1.0', 'gzip;q=0.7, identity;q=0', '*;q=0.5']) {
+      expect((await get(value)).headers['content-encoding']).toBe('gzip');
+    }
+    for (const value of ['identity, gzip;q=0.2', 'gzip;q=0, *;q=1', '']) {
+      expect((await get(value)).headers['content-encoding']).toBeUndefined();
+    }
+    expect((await get('gzip;q=0, identity;q=0')).statusCode).toBe(406);
+    expect((await get('*;q=0')).statusCode).toBe(406);
+    const full = await app.inject({
+      url,
+      headers: { range: 'bytes=0-2', 'accept-encoding': 'identity;q=0, gzip' }
+    });
+    expect(full.statusCode).toBe(200);
+    expect(gunzipSync(full.rawPayload)).toEqual((await get('identity')).rawPayload);
+  });
   it('rejects traversal, hidden files and symlink escapes rather than serving the app', async () => {
     const { app, root, directory } = await fixture();
     await writeFile(join(directory, 'secret'), 'private');

@@ -123,6 +123,94 @@ describe('Mini App resource leases', () => {
       await app.close();
     }
   });
+  test('reuses only snapshot bytes on unconditional widget reloads, never admission or bridge state', async () => {
+    let reads = 0,
+      checks = 0,
+      allowed = true;
+    const runs = createMiniAppRuntimeLeases({
+      now: () => 0,
+      authorize: async () => {
+        checks++;
+        return allowed;
+      },
+      read: async (t, path) => {
+        reads++;
+        return Buffer.from(t.snapshotId + ':' + path);
+      }
+    });
+    const app = Fastify();
+    registerMiniAppResourceRoutes(app, runs.resource);
+    try {
+      const first = runs.open(target, 'widget');
+      const base = '/api/experimental/app-resources/' + first.assetId + '/';
+      const entry = base + 'index.html?lease=';
+      expect((await app.inject(entry + first.resourceId)).body).toContain(first.bridgeId);
+      expect((await app.inject(base + 'lazy.js')).body).toBe('v1:lazy.js');
+      runs.close(first.runtimeId, first.credential);
+      expect((await app.inject(base + 'lazy.js')).statusCode).toBe(403);
+      const next = runs.open(target, 'widget');
+      expect((await app.inject(entry + first.resourceId)).statusCode).toBe(403);
+      const html = await app.inject(entry + next.resourceId);
+      expect(html.body).toContain(next.bridgeId);
+      expect(html.body).not.toContain(first.bridgeId);
+      expect(html.headers['cache-control']).toContain('no-store');
+      expect((await app.inject(base + 'lazy.js')).body).toBe('v1:lazy.js');
+      expect(checks).toBe(4);
+      expect(reads).toBe(2);
+      const other = runs.open({ ...target, sessionHash: 'other' }, 'widget');
+      await runs.resource(other.assetId!, 'lazy.js');
+      expect(reads).toBe(3);
+      allowed = false;
+      expect((await app.inject(base + 'lazy.js')).statusCode).toBe(403);
+      expect(reads).toBe(3);
+    } finally {
+      await app.close();
+    }
+  });
+  test('bounds the widget working set and skips missing and oversized files', async () => {
+    let reads = 0;
+    const runs = createMiniAppRuntimeLeases({
+      now: () => 0,
+      authorize: async () => true,
+      read: async (_, path) => {
+        reads++;
+        if (path === 'missing') return undefined;
+        return path === 'large' ? Buffer.alloc(65537) : Buffer.from(path);
+      }
+    });
+    const { assetId } = runs.open(target, 'widget');
+    const get = (path: string) => runs.resource(assetId!, path);
+    for (let i = 0; i < 128; i++) await get(String(i));
+    await get('0');
+    await get('128');
+    await get('0');
+    expect(reads).toBe(129);
+    await get('1');
+    expect(reads).toBe(130);
+    for (const path of ['missing', 'large']) {
+      await get(path);
+      await get(path);
+    }
+    expect(reads).toBe(134);
+  });
+  test('concurrent fills of one widget file evict only one older file', async () => {
+    let reads = 0;
+    const runs = createMiniAppRuntimeLeases({
+      now: () => 0,
+      authorize: async () => true,
+      read: async (_, path) => {
+        reads++;
+        return Buffer.from(path);
+      }
+    });
+    const { assetId } = runs.open(target, 'widget');
+    const get = (path: string) => runs.resource(assetId!, path);
+    for (let i = 0; i < 128; i++) await get(String(i));
+    await Promise.all([get('new'), get('new')]);
+    const filled = reads;
+    await get('1');
+    expect(reads).toBe(filled);
+  });
   test('a denied asset request cannot retry through another window or drop a closed run twice', async () => {
     const gate = Promise.withResolvers<boolean>();
     const dropped: string[] = [];
