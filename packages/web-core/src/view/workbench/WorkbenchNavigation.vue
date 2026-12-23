@@ -707,7 +707,7 @@ function runBlankMenuCommand(command: string): void {
   padding-bottom: 8px;
 }
 
-.activity-rail :deep(button.nav-menu-button) {
+.activity-rail :deep(.nav-menu-button) {
   box-sizing: border-box;
   display: grid;
   min-height: var(--mar-rail-item-height);
@@ -756,7 +756,7 @@ function runBlankMenuCommand(command: string): void {
   color: var(--mar-text-primary);
 }
 
-.activity-rail :deep(button.nav-menu-button:focus-visible) {
+.activity-rail :deep(.nav-menu-button:focus-visible) {
   outline-offset: -2px;
 }
 

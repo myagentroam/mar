@@ -44,11 +44,11 @@ img {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  border-radius: 22%;
+  border-radius: inherit;
 }
 b {
   position: absolute;
-  inset: -3px -5px auto auto;
+  inset: var(--indicator-inset, -3px -5px auto auto);
   max-width: 95%;
   overflow: hidden;
   text-overflow: ellipsis;

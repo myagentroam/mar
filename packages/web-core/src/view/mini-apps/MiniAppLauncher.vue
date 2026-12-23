@@ -3,7 +3,7 @@ import { createMobileLayerHistoryService } from '../../service/mobile-layer-hist
 import { useMiniAppWidgetSize } from '../../service/mini-apps/mini-app-widget-size.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { translate as t } from '../../service/locale-preference-service.js';
@@ -276,23 +276,33 @@ onBeforeUnmount(() => {
         ><button
           v-if="!props.mobile"
           type="button"
-          class="mini-app-resize"
+          class="mar-icon-action mini-app-resize"
+          :title="t('miniApps.resize')"
           :aria-label="t('miniApps.resize')"
           @pointerdown="resize.start"
           @pointermove="resize.move"
           @lostpointercapture="resize.finish"
           @keydown="resize.adjust"
         >
-          ↗</button
+          <MarIcon name="fit" aria-hidden="true" /></button
         ><a
+          class="mar-icon-action"
+          :title="t('miniApps.open')"
           :href="miniAppUrl(displayed)"
           target="_blank"
           rel="noopener"
           :aria-label="t('miniApps.open')"
-          ><MarIcon name="external-link" /></a
-        ><MarButton text :aria-label="t('miniApps.close')" @click="open = false"
-          ><MarIcon name="close"
-        /></MarButton>
+          ><MarIcon name="external-link" aria-hidden="true"
+        /></a>
+        <button
+          type="button"
+          class="mar-icon-action"
+          :title="t('miniApps.close')"
+          :aria-label="t('miniApps.close')"
+          @click="open = false"
+        >
+          <MarIcon name="close" aria-hidden="true" />
+        </button>
       </header>
       <div
         ref="target"
@@ -303,6 +313,8 @@ onBeforeUnmount(() => {
     <section v-else-if="open" class="mini-app-launcher" :aria-label="t('miniApps.title')">
       <header>
         <MarInput
+          class="mar-quick-filter"
+          :clear-icon="marIcon('clear-input')"
           prefix-icon="search"
           v-model="query"
           clearable
@@ -363,7 +375,7 @@ onBeforeUnmount(() => {
               type="button"
               :aria-label="t('miniApps.more', { name: label(app) })"
             >
-              <MarIcon name="more" />
+              <MarIcon name="more" aria-hidden="true" />
             </button>
             <template #dropdown
               ><MarDropdownMenu>
@@ -403,7 +415,7 @@ onBeforeUnmount(() => {
   <a
     v-for="app in props.mobile ? [] : pins.slice(0, 5)"
     :key="app.appId"
-    class="mini-app-pin"
+    class="nav-menu-button mar-icon-action mini-app-pin"
     draggable="true"
     @dragstart="dragging = app"
     :class="{ 'pin-target': dropTarget === app.appId }"
@@ -436,13 +448,13 @@ onBeforeUnmount(() => {
   padding: 14px;
 }
 header,
-.mini-app-grid a,
-.mini-app-pin {
+.mini-app-grid a {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .mini-app-widget .widget-icon {
+  border-radius: 5px;
   width: 24px;
   height: 24px;
   flex: none;
@@ -452,11 +464,19 @@ header > :first-child,
   flex: 1;
   min-width: 0;
 }
-header a {
-  white-space: nowrap;
+.mini-app-widget header .mar-icon-action {
+  display: grid;
+  place-items: center;
+  width: var(--mar-workbench-control-size);
+  height: var(--mar-workbench-control-size);
+  padding: 0;
+  flex: none;
+  font-size: 16px;
+  text-decoration: none;
 }
 .mini-app-widget header {
-  padding: 4px 10px;
+  padding: 4px 6px 4px 10px;
+  gap: 4px;
   border-bottom: 1px solid var(--mar-workbench-divider);
 }
 .mini-app-widget strong,
@@ -469,11 +489,6 @@ small {
 .mini-app-resize {
   touch-action: none;
   cursor: nesw-resize;
-  background: transparent;
-  color: inherit;
-  border: 0;
-  min-width: 28px;
-  min-height: 28px;
 }
 .mini-app-document {
   max-height: calc(100dvh - 120px);
@@ -493,14 +508,27 @@ small {
 .mini-app-tile {
   position: relative;
   min-width: 0;
+  --icon-size: 48px;
+  --corner-size: 24px;
+  --corner-offset: calc(50% - (var(--icon-size) + var(--corner-size)) / 2);
 }
+.pin-mark,
 .tile-actions {
   position: absolute;
   inset-block-start: 0;
+  width: var(--corner-size);
+  height: var(--corner-size);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
   z-index: 1;
-  inset-inline-end: 0;
-  width: 24px;
-  height: 24px;
+}
+.mini-app-tile .tile-actions {
+  inset-inline-end: var(--corner-offset);
+  background-color: var(--mar-bg-panel);
+}
+.mini-app-tile .tile-actions:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background-color: var(--mar-fill-selection);
 }
 .mini-app-grid a {
   min-width: 0;
@@ -509,26 +537,21 @@ small {
   text-decoration: none;
 }
 .pin-mark {
-  position: absolute;
-  inset: 0 auto auto 0;
+  inset-inline-start: var(--corner-offset);
   color: var(--mar-color-accent);
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
+  background: var(--mar-bg-panel);
   touch-action: none;
   cursor: grab;
   user-select: none;
 }
-.pin-mark :deep(svg) {
+.pin-mark :deep(svg),
+.tile-actions :deep(svg) {
   width: 14px;
   height: 14px;
 }
 @media (pointer: coarse) {
-  .pin-mark,
-  .tile-actions {
-    width: 30px;
-    height: 30px;
+  .mini-app-tile {
+    --corner-size: 32px;
   }
 }
 .pin-target {
@@ -539,7 +562,7 @@ small {
   cursor: grab;
 }
 .mini-app-tile > a {
-  padding: 10px 0 6px;
+  padding: calc(var(--corner-size) / 2) 0 6px;
   border-radius: var(--mar-radius-surface);
 }
 .mini-app-tile > a:hover,
@@ -553,21 +576,26 @@ small {
   overflow: hidden;
   white-space: nowrap;
 }
-.mini-app-grid a > span,
-.mini-app-pin {
+.mini-app-grid a > span {
   display: grid;
   place-items: center;
   border-radius: 12px;
   background: var(--mar-fill-muted);
-  width: 48px;
-  height: 48px;
+  width: var(--icon-size);
+  height: var(--icon-size);
   font-size: 20px;
 }
+.mini-app-grid :deep(.symbol) {
+  border-radius: inherit;
+  --indicator-inset: auto -5px -3px auto;
+}
 .mini-app-pin {
-  width: 32px;
-  height: 32px;
-  margin: auto;
   text-decoration: none;
-  color: inherit;
+}
+.mini-app-pin :deep(.symbol) {
+  border-radius: 5px;
+  width: 24px;
+  height: 24px;
+  font-size: var(--mar-font-size-navigation);
 }
 </style>
