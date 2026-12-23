@@ -1,0 +1,32 @@
+import { randomUUID } from 'node:crypto';
+import { it, expect } from 'vitest';
+import {
+  miniAppArtifactSchema,
+  miniAppCommandSchema,
+  miniAppManifestSchema
+} from '../../src/index.js';
+it('keeps authority and secrets out of a forwarded artifact', () => {
+  const ref = { appId: randomUUID(), snapshotId: randomUUID(), name: 'Report' };
+  expect(miniAppArtifactSchema.parse({ ...ref, token: 'private', userId: 1 })).toEqual(ref);
+  expect(
+    miniAppCommandSchema.safeParse({ action: 'read', appId: ref.appId, userId: 1 }).success
+  ).toBe(false);
+});
+it('requires an explicit write base and distinguishes null from a missing value', () => {
+  const set = { action: 'data.set', appId: randomUUID(), key: 'report' };
+  expect(miniAppCommandSchema.safeParse({ ...set, value: null }).success).toBe(false);
+  expect(miniAppCommandSchema.safeParse({ ...set, ifRevision: 0 }).success).toBe(false);
+  expect(miniAppCommandSchema.parse({ ...set, ifRevision: 0, value: null })).toMatchObject({
+    value: null
+  });
+});
+it('keeps explicit static pages independent of settings and defaults the entry', () => {
+  expect(miniAppManifestSchema.parse({ apiRevision: null })).toEqual({
+    apiRevision: null,
+    entry: 'index.html'
+  });
+  expect(
+    miniAppManifestSchema.safeParse({ apiRevision: null, settings: { key: { type: 'secret' } } })
+      .success
+  ).toBe(false);
+});

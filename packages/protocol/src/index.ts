@@ -55,7 +55,7 @@ export * from './marctl-execution-credential.js';
 export * from './notification-channels.js';
 export * from './web-push.js';
 export * from './workbench-notification.js';
-export * from './workbench-notes.js';
+export * from './mini-apps.js';
 export * from './session-group.js';
 import { QUICK_OPEN_SCORE } from './quick-open.js';
 export * from './quick-open.js';
@@ -479,6 +479,7 @@ export const nodeCapabilitiesSchema = z
     claudeCode: runnerAvailabilitySchema,
     openCode: runnerAvailabilitySchema.optional(),
     marAgent: runnerAvailabilitySchema.optional(),
+    miniAppAdmission: z.literal(1).optional(),
     conversationHosting: conversationHostingCapabilitySchema.optional(),
     computerUse: computerUseCapabilitySchema.optional(),
     marAgentRuntimeCredentials: marAgentRuntimeCredentialCapabilitySchema.optional(),
@@ -4954,6 +4955,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'conversation.runtime.unwatch',
   'conversation.runtime.message',
   'conversation.runtime.rollback',
+  'conversation.runtime.miniAppStatus',
   'conversation.runtime.queue',
   'conversation.runtime.interrupt',
   'conversation.runtime.approval',
@@ -5146,8 +5148,6 @@ const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'The existing Git process configuration is invalid or exceeds its supported size.',
   INTERNAL_ERROR: 'An internal error occurred.',
   UNAUTHENTICATED: 'Authentication is required.',
-  WORKBENCH_NOTES_INVALID: 'The notes have an invalid shape or exceed the allowed size.',
-  WORKBENCH_NOTES_CONFLICT: 'The notes changed on another device. Refresh and try again.',
   FORBIDDEN: 'Access is forbidden.',
   INVALID_CREDENTIALS: 'Credentials are invalid.',
   GIT_SUBMODULE_MAPPING_MISSING:
@@ -5393,3 +5393,4 @@ export function createEnvelope(
   };
 }
 export * from './system-status.js';
+export * from './mini-app-commands.js';

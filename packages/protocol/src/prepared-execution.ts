@@ -1,3 +1,4 @@
+import { miniAppDeliveryHintSchema } from './mini-app-commands.js';
 import {
   conversationWorkSourceSchema,
   delegatedWorkSchema,
@@ -39,6 +40,7 @@ export const preparedExecutionSchema = z.object({
       browserUseEnabled: z.boolean().optional(),
       delegatedWork: delegatedWorkSchema.optional(),
       workWake: workWakeSchema.optional(),
+      miniAppDelivery: miniAppDeliveryHintSchema.optional(),
       queueSource: conversationWorkSourceSchema.optional(),
       personalAgentRevision: z.number().int().positive().optional(),
       consumedMemoryVersion: z.number().int().nonnegative().optional(),
