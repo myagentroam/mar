@@ -1,0 +1,240 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { MarButton } from '@myagentroam/mar-ui/button';
+import { MarDialog } from '@myagentroam/mar-ui/dialog';
+import { MarInput } from '@myagentroam/mar-ui/input';
+import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
+import { MarSwitch } from '@myagentroam/mar-ui/switch';
+import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
+import {
+  mountMobileDialogReturn,
+  unmountMobileDialogReturn
+} from '../../service/mobile-dialog-return-service.js';
+import { translate as t } from '../../service/locale-preference-service.js';
+import { errorMessage } from '../../util/error-presentation.js';
+import {
+  useMiniAppCatalog,
+  type MiniAppSummary,
+  miniAppUrl
+} from '../../service/mini-apps/mini-app-catalog-service.js';
+import MiniAppIcon from './MiniAppIcon.vue';
+defineProps<{ compact: boolean; pending: ReadonlySet<string> }>();
+const emit = defineEmits<{
+  enable: [app: MiniAppSummary, enabled: boolean | null];
+  settings: [app: MiniAppSummary];
+  share: [app: MiniAppSummary];
+}>();
+const { apps, ownerLabel, refreshManagement: refresh, loading, error } = useMiniAppCatalog();
+const query = ref(''),
+  filter = ref(''),
+  choosing = ref(false);
+// Only published identities belong here, even for a manager editing a renamed draft.
+const available = computed(() =>
+  apps.value.flatMap((app) =>
+    app.published
+      ? [
+          {
+            app,
+            appId: app.appId,
+            name: app.published.name || app.published.shortName || app.appId,
+            owner: ownerLabel(app.organizationId)
+          }
+        ]
+      : []
+  )
+);
+function matching(text: string) {
+  const term = text.trim().toLowerCase();
+  return available.value.filter((row) =>
+    [row.name, row.owner, row.appId].some((value) => value.toLowerCase().includes(term))
+  );
+}
+const enabled = computed(() => matching(query.value).filter((row) => row.app.enabled));
+const choices = computed(() => matching(filter.value));
+</script>
+<template>
+  <div class="mar-management-list personal-list">
+    <div class="mar-resource-filters">
+      <label class="mar-filter-field"
+        ><span>{{ t('miniApps.title') }}</span
+        ><MarInput
+          v-model="query"
+          clearable
+          :placeholder="t('miniApps.search')"
+          :aria-label="t('miniApps.search')"
+      /></label>
+    </div>
+    <div class="mar-table-actions">
+      <MarButton icon="refresh" :disabled="loading" @click="refresh">{{
+        t('miniApps.refresh')
+      }}</MarButton
+      ><MarButton
+        icon="plus"
+        type="primary"
+        @click="
+          filter = '';
+          choosing = true;
+        "
+        >{{ t('miniApps.enableApps') }}</MarButton
+      >
+    </div>
+    <MarRegionStatus v-if="error" role="alert">{{ errorMessage(error) }}</MarRegionStatus>
+    <MarTable :data="enabled" row-key="appId" :aria-label="t('miniApps.mine')" :aria-busy="loading">
+      <template #empty
+        ><MarRegionStatus v-if="!error" role="status" class="mar-region-status--list">{{
+          t(
+            loading
+              ? 'miniApps.loading'
+              : query.trim()
+                ? 'miniApps.noResults'
+                : 'miniApps.noEnabled'
+          )
+        }}</MarRegionStatus></template
+      >
+      <MarTableColumn
+        prop="name"
+        sortable
+        :min-width="compact ? 130 : 220"
+        :label="t('miniApps.title')"
+        ><template #default="{ row }"
+          ><div class="identity">
+            <MiniAppIcon class="app-icon" :app="row.app" :label="row.name" />
+            <div class="summary">
+              <a :href="miniAppUrl(row.app)" target="_blank" rel="noopener">{{ row.name }}</a>
+              <div class="meta" v-if="compact || row.app.published.description">
+                {{ compact ? row.owner : row.app.published.description }}
+              </div>
+            </div>
+          </div></template
+        ></MarTableColumn
+      >
+      <MarTableColumn
+        v-if="!compact"
+        prop="owner"
+        sortable
+        min-width="140"
+        :label="t('miniApps.scope')"
+      />
+      <MarTableColumn :min-width="compact ? 155 : 220" :label="t('miniApps.actions')"
+        ><template #default="{ row: { app } }"
+          ><div class="mar-row-actions">
+            <MarButton link icon="settings" @click="emit('settings', app)">{{
+              t('miniApps.settings')
+            }}</MarButton
+            ><MarButton v-if="app.canShare" link icon="share" @click="emit('share', app)">{{
+              t('miniApps.share')
+            }}</MarButton
+            ><MarButton
+              link
+              :disabled="pending.has(app.appId)"
+              @click="emit('enable', app, false)"
+              >{{ t('miniApps.disable') }}</MarButton
+            >
+          </div></template
+        ></MarTableColumn
+      >
+    </MarTable>
+    <MarDialog
+      v-if="choosing"
+      v-model="choosing"
+      :width="560"
+      :title="t('miniApps.enableApps')"
+      @vue:mounted="mountMobileDialogReturn"
+      @vue:before-unmount="unmountMobileDialogReturn"
+    >
+      <MarInput
+        v-model="filter"
+        clearable
+        :placeholder="t('miniApps.search')"
+        :aria-label="t('miniApps.search')"
+      />
+      <MarRegionStatus v-if="error" role="alert"
+        >{{ errorMessage(error) }}
+        <MarButton link @click="refresh">{{ t('miniApps.refresh') }}</MarButton></MarRegionStatus
+      >
+      <div v-for="row in choices" :key="row.appId" class="identity choice">
+        <MiniAppIcon class="app-icon" :app="row.app" :label="row.name" />
+        <div class="summary">
+          {{ row.name }}
+          <div class="meta">{{ row.owner }}</div>
+        </div>
+        <MarButton
+          v-if="row.app.organizationId && row.app.personalEnabled !== null"
+          link
+          :disabled="pending.has(row.appId)"
+          @click="emit('enable', row.app, null)"
+          >{{ t('miniApps.restoreEnabled') }}</MarButton
+        >
+        <MarSwitch
+          :aria-label="t('miniApps.personalLabel', { name: row.name })"
+          :model-value="row.app.enabled"
+          :loading="pending.has(row.appId)"
+          @update:model-value="emit('enable', row.app, $event)"
+        />
+      </div>
+      <MarRegionStatus
+        v-if="!choices.length && !error"
+        role="status"
+        class="mar-region-status--list"
+        >{{
+          t(
+            loading
+              ? 'miniApps.loading'
+              : filter.trim()
+                ? 'miniApps.noResults'
+                : 'miniApps.noAvailable'
+          )
+        }}</MarRegionStatus
+      >
+      <div v-if="choices.length" class="meta hint">{{ t('miniApps.personalHint') }}</div>
+      <template #footer
+        ><MarButton @click="choosing = false">{{ t('miniApps.close') }}</MarButton></template
+      >
+    </MarDialog>
+  </div>
+</template>
+<style scoped>
+.personal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.app-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--mar-fill-muted);
+  flex: none;
+}
+.summary {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.summary a {
+  color: var(--mar-text-primary);
+  font-weight: 500;
+  text-decoration: none;
+}
+.summary a:hover {
+  text-decoration: underline;
+}
+.meta {
+  font-size: var(--mar-font-size-detail);
+  color: var(--mar-text-secondary);
+  margin-top: 3px;
+}
+.choice {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--mar-workbench-divider);
+}
+.hint {
+  margin-top: 12px;
+}
+</style>

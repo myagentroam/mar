@@ -49,7 +49,8 @@ export const miniAppCommandSchema = z.union([
     appId: id,
     snapshotId: id,
     expectedPublishedSnapshotId: id.nullable(),
-    audience: z.enum(['members', 'managers']).optional()
+    audience: z.enum(['members', 'managers']).optional(),
+    expectedAudience: z.enum(['members', 'managers']).optional()
   }),
   z.strictObject({
     action: z.literal('preview'),

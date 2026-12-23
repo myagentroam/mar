@@ -307,7 +307,8 @@ export function registerMiniAppRoutes(
             .strictObject({
               snapshotId: uuid,
               expectedPublishedSnapshotId: uuid.nullable(),
-              audience: z.enum(['members', 'managers']).optional()
+              audience: z.enum(['members', 'managers']).optional(),
+              expectedAudience: z.enum(['members', 'managers']).optional()
             })
             .parse(request.body);
           const result = await snapshots.changeRelease(
@@ -316,7 +317,8 @@ export function registerMiniAppRoutes(
             action,
             body.snapshotId,
             body.expectedPublishedSnapshotId,
-            body.audience
+            body.audience,
+            body.expectedAudience
           );
           if (action === 'unpublish') {
             const appId = id(request);

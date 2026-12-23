@@ -148,6 +148,32 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
       expectedPublishedSnapshotId: null,
       audience: 'members'
     });
+    await test.step('a stale update cannot reopen an audience narrowed by another manager', async () => {
+      const reviewed = { snapshotId, expectedPublishedSnapshotId: snapshotId };
+      await manager.call(app + '/publish', 'POST', {
+        ...reviewed,
+        expectedAudience: 'members',
+        audience: 'managers'
+      });
+      const update = await manager.call(
+        app + '/snapshots?expectedDraftSnapshotId=' + snapshotId,
+        'POST',
+        pack
+      );
+      const stale = { ...reviewed, snapshotId: update.draftSnapshotId, audience: 'members' };
+      await manager.call(app + '/publish', 'POST', { ...stale, expectedAudience: 'members' }, 409);
+      await manager.call(app + '/publish', 'POST', stale, 409);
+      await a.call(app, 'GET', undefined, 404);
+      await manager.call(app + '/discard-draft', 'POST', {
+        ...reviewed,
+        snapshotId: update.draftSnapshotId
+      });
+      await manager.call(app + '/publish', 'POST', {
+        ...reviewed,
+        expectedAudience: 'managers',
+        audience: 'members'
+      });
+    });
     expect(await a.call(app)).toMatchObject({ canManage: false, canShare: false });
     await a.call(app + '/snapshots/' + snapshotId + '/source', 'GET', undefined, 404);
     const defaults = {

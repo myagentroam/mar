@@ -159,7 +159,13 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
         body: JSON.stringify({
           snapshotId: app.draftSnapshotId,
           expectedPublishedSnapshotId: app.publishedSnapshotId,
-          audience
+          audience,
+          expectedAudience:
+            audience && app.organizationId && app.publishedSnapshotId
+              ? app.members
+                ? 'members'
+                : 'managers'
+              : undefined
         })
       });
     },

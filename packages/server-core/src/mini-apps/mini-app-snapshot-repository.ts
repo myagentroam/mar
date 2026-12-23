@@ -206,7 +206,8 @@ export class MiniAppSnapshotRepository {
     action: 'publish' | 'unpublish' | 'discard',
     draft: string,
     published: string | null,
-    audience?: 'members' | 'managers'
+    audience?: 'members' | 'managers',
+    expectedAudience?: 'members' | 'managers'
   ) {
     return withMysqlTransaction(this.pool, async (db) => {
       const row = await this.access.require(db, user, id, 'manage', true);
@@ -225,6 +226,11 @@ export class MiniAppSnapshotRepository {
         compatible(manifest);
         if (row.organization_id !== null) {
           if (!audience) throw Error('APP_REQUEST_INVALID');
+          // Snapshot pointers do not change on audience-only edits. Fence the reviewed
+          // audience under the same lock; older clients may only preserve the live scope.
+          const current = row.members ? 'members' : 'managers';
+          if (row.published_id && !repeated && (expectedAudience ?? audience) !== current)
+            throw new MiniAppSnapshotConflict(miniAppPointers(row));
           await db.execute('UPDATE mini_app_policies SET members=? WHERE app_id=?', [
             audience === 'members',
             id

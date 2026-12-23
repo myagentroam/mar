@@ -17,11 +17,31 @@ import {
   MINI_APP_CATALOG
 } from '../../src/service/mini-apps/mini-app-catalog-service.js';
 const artifactProbe = new URL(location.href).searchParams.has('mini-app-artifact');
-if (artifactProbe)
-  provide(
-    MINI_APP_CATALOG,
-    createMiniAppCatalogService({ request: async <T,>() => ({ items: [] }) as T })
-  );
+if (artifactProbe) {
+  const catalog = createMiniAppCatalogService({
+    request: async <T,>(path: string) =>
+      ({
+        items:
+          path === '/api/experimental/apps'
+            ? [
+                {
+                  appId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+                  publishedSnapshotId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+                  draftSnapshotId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+                  draft: { name: 'Delivery probe' },
+                  published: { name: 'Delivery probe' },
+                  organizationId: null,
+                  canShare: true,
+                  enabled: true,
+                  pinOrder: null
+                }
+              ]
+            : []
+      }) as T
+  });
+  provide(MINI_APP_CATALOG, catalog);
+  void catalog.refresh();
+}
 const integrated = new URL(location.href).searchParams.has('timeline');
 const compactProbe = new URL(location.href).searchParams.get('compact-probe');
 const compactInstalled = ref(compactProbe === 'history');

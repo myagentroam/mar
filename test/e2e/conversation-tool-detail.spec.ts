@@ -2293,4 +2293,13 @@ test('Mini App artifact opens only on demand and switches surface without changi
   await page.keyboard.press('Escape');
   await expect(modal).not.toBeVisible();
   await expect(card).toBeVisible();
+  const share = page.getByRole('button', { name: '分享', exact: true });
+  const dialog = page.getByRole('dialog', { name: '分享' });
+  for (const close of ['escape', 'button', 'escape']) {
+    await share.click();
+    await expect(dialog.getByText('暂无分享链接')).toBeVisible();
+    if (close === 'escape') await page.keyboard.press('Escape');
+    else await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+  }
 });

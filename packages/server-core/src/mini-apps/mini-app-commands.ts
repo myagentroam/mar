@@ -58,7 +58,8 @@ export function createMiniAppCommands(
             'publish',
             c.snapshotId,
             c.expectedPublishedSnapshotId,
-            c.audience
+            c.audience,
+            c.expectedAudience
           )),
           snapshotId: c.snapshotId
         };

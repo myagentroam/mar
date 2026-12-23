@@ -44,6 +44,20 @@ it('selects translated labels by field with an English fallback and no executabl
   ).toBe(false);
 });
 
+it('checks the audience reviewed for an organization release', () => {
+  const command = {
+    action: 'publish',
+    appId: randomUUID(),
+    snapshotId: randomUUID(),
+    expectedPublishedSnapshotId: randomUUID(),
+    audience: 'members',
+    expectedAudience: 'managers'
+  };
+  expect(miniAppCommandSchema.parse(command)).toEqual(command);
+  expect(miniAppCommandSchema.safeParse({ ...command, expectedAudience: 'everyone' }).success).toBe(
+    false
+  );
+});
 it('requires an explicit Chat declaration and rejects it for static pages', () => {
   expect(miniAppManifestSchema.parse({}).chat).toBeUndefined();
   expect(miniAppManifestSchema.parse({ chat: true }).chat).toBe(true);

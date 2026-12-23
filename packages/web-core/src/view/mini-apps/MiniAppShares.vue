@@ -107,6 +107,7 @@ onMounted(() => update());
     @vue:mounted="mountMobileDialogReturn"
     @vue:before-unmount="unmountMobileDialogReturn"
     v-model="open"
+    @closed="emit('close')"
     :title="t('miniApps.share')"
     :width="560"
     :close-locked="writing"

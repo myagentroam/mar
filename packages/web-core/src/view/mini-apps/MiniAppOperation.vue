@@ -81,7 +81,9 @@ async function submit(asNew = false) {
     emit('close');
   } catch (e) {
     const code = e instanceof ApiError ? e.code : '';
-    if (
+    if (props.kind === 'publish' && code === 'APP_CONFLICT') {
+      failure.value = t('miniApps.releaseConflict');
+    } else if (
       props.kind !== 'publish' &&
       ['APP_PACKAGE_INVALID', 'APP_PACKAGE_LIMIT', 'REQUEST_FAILED_413'].includes(code)
     ) {
