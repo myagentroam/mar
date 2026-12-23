@@ -17,6 +17,7 @@ export interface TestElement {
   parent: TestElement | null;
   children: TestElement[];
   clientWidth: number;
+  getBoundingClientRect(): { width: number };
   ownerDocument: { activeElement: null };
   querySelector(): null;
   querySelectorAll(): [];
@@ -35,6 +36,9 @@ function element(type: string, text = ''): TestElement {
     parent: null,
     children: [],
     clientWidth: 1280,
+    getBoundingClientRect() {
+      return { width: this.clientWidth };
+    },
     ownerDocument: { activeElement: null },
     querySelector: () => null,
     querySelectorAll: () => [],

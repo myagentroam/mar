@@ -302,11 +302,12 @@ watch(
     if (element == null) return;
     const sidebar = element.querySelector<HTMLElement>('.conversation-sidebar');
     const measure = () => {
-      if (!element.clientWidth) return;
+      const { width } = element.getBoundingClientRect();
+      if (!width) return;
       const listWidth = props.page.layout.mobileViewport
         ? 0
         : (sidebar?.getBoundingClientRect().width ?? 0);
-      asideAvailableWidth.value = Math.max(0, element.clientWidth - listWidth);
+      asideAvailableWidth.value = Math.max(0, width - listWidth);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -1765,7 +1766,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
 }
 
 .workspace-columns {
-  grid-template-columns: var(--mar-session-sidebar-width) minmax(0, 1fr) var(--aside-width, 0px);
+  /* Reserve Main even while the sidebar moves faster than the animated Aside track. */
+  grid-template-columns:
+    var(--session-track, var(--mar-session-sidebar-width))
+    minmax(var(--main-track-min, var(--main-min-width)), 1fr) var(--aside-width, 0px);
 }
 
 .workspace-aside.narrow-aside {
@@ -1837,10 +1841,11 @@ onBeforeUnmount(mobileToolsFocus.dispose);
   }
 
   .workspace-columns {
-    /* Budget from the grid before Aside is fitted, so opening it cannot resize the list. */
-    grid-template-columns:
-      min(var(--mar-session-sidebar-width), clamp(184px, 100% - var(--main-min-width), 242px))
-      minmax(0, 1fr) var(--aside-width, 0px);
+    --main-track-min: min(var(--main-min-width), 100% - 184px);
+    --session-track: min(
+      var(--mar-session-sidebar-width),
+      clamp(184px, 100% - var(--main-min-width), 242px)
+    );
   }
 }
 

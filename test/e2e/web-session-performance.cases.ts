@@ -1,3 +1,4 @@
+import { checkBrowserAsideBudget } from './support/browser-aside.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   emitMockSessionEvent,
@@ -281,6 +282,7 @@ test('Work presents a shared page only to the foreground session', async ({ page
   await present('session-1');
   await expect(aside.locator('.node-browser')).toBeVisible();
   await expect(aside).toHaveCSS('width', '640px');
+  await checkBrowserAsideBudget(page, aside, page.locator('.workspace-grid > .conversation-panel'));
   await page.setViewportSize({ width: 880, height: 900 });
   const back = aside.locator('.workbench-aside-back');
   await expect(back).toBeInViewport();

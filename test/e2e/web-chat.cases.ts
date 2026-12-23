@@ -1,3 +1,4 @@
+import { checkBrowserAsideBudget } from './support/browser-aside.js';
 import { previewFiles } from './support/conversation-preview.js';
 import { selectMobileMode } from './support/mobile-mode.js';
 import { NodeStreamMux } from '../../packages/protocol/src/node-stream-mux.js';
@@ -3611,6 +3612,7 @@ for (const mobile of [false, true])
     });
     await expect(aside.locator('.node-browser')).toBeVisible();
     if (!mobile) await expect(aside).toHaveCSS('width', '640px');
+    if (!mobile) await checkBrowserAsideBudget(page, aside, page.locator('.conversation-main'));
     await aside.getByRole('tab', { name: /文件/ }).click();
     await expect(aside.locator('.node-browser')).toHaveCount(0);
     await emitMockConversationEvent(page, {

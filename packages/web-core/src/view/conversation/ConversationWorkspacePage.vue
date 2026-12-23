@@ -508,7 +508,7 @@ function toggleFiles(event: MouseEvent) {
 watch(content, (el, _, cleanup) => {
   if (!el) return;
   const observer = new ResizeObserver(() => {
-    available.value = el.clientWidth;
+    available.value = el.getBoundingClientRect().width;
   });
   observer.observe(el);
   cleanup(() => observer.disconnect());
