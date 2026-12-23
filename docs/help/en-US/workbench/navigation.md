@@ -19,7 +19,7 @@ When you reopen the workbench in the same browser with the same account, it retu
 
 On mobile, tap the logo and choose **Automations** to enter **My automations**, then tap the button beside the title to open the category menu. Switching between Work, Chat, and Automations does not automatically open a drawer. Refreshing the Automations page returns to **My automations**. Selecting a session from **Sessions & notifications** switches to Work or Chat; a notification linked to a scheduled execution still opens that record. Browser Back first closes an open secondary menu without also leaving Automations. See [Automations](sessions.md#automations).
 
-Open **Sessions & notifications** at the top of the desktop activity rail or at the far right of the mobile top bar to see Recent Runs and Notifications. Its upper-right number counts unread notifications; its lower-right dot indicates a main Workspace session or a chat that is running or stopping. These indicators are independent, and there is no separate bell in the upper-right corner. When opened, the panel starts on Notifications if there are unread items, or Recent Runs otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to open it; click or tap again, repeat the shortcut, click outside, or press `Esc` to close. Hovering does not open or close it on desktop or mobile. See [Reading conversations](conversation.md) for colors, retention, and ordering.
+Open **Sessions & notifications** at the top of the desktop activity rail or just left of **Mini Apps** on the mobile top bar to see Recent Runs and Notifications. Its upper-right number counts unread notifications; its lower-right dot indicates a main Workspace session or a chat that is running or stopping. These indicators are independent, and there is no separate bell in the upper-right corner. When opened, the panel starts on Notifications if there are unread items, or Recent Runs otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to open it; click or tap again, repeat the shortcut, click outside, or press `Esc` to close. Hovering does not open or close it on desktop or mobile. See [Reading conversations](conversation.md) for colors, retention, and ordering.
 
 On desktop, select the info icon in the lower-left corner to view Web performance diagnostics for the current page. Click outside to close the panel; use its copy action to copy detailed diagnostics. On mobile, tap the MyAgentRoam logo in the upper-left corner to open the brand menu. Select **version vX.X.X** to reload the page, **Web performance** for diagnostics, or **Help** (when available) to open the docs in a new tab.
 
@@ -55,7 +55,7 @@ Settings contains Account Security, Appearance, Notification preferences, Quick 
 
 ## Mini Apps
 
-Open [Mini Apps](mini-apps.md) above **Admin** to launch a published app. Notes is optional. [Copy old notes before upgrading](mini-apps.md#notes).
+Open [Mini Apps](mini-apps.md) below **Automation** in the desktop activity rail to launch a published app. Notes is optional. [Copy old notes before upgrading](mini-apps.md#notes).
 
 ## Themes
 

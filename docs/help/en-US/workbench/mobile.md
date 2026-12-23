@@ -7,13 +7,13 @@ lastUpdated: 2026-12-23
 
 Tap the logo and choose **Work**, **Automations**, **Admin**, or **Settings**. In **Work**, tap **Expand sidebar** on the left of the tab bar or next to the Work heading. Choose **Workspace** or **Chat** above the search field. Switching directories keeps the current tab open. Select an item to close the drawer and open it. Other pages use the same button for their category menu.
 
-The logo menu is on the left of the top bar. On the right, **Mini Apps** sits just before **Sessions & notifications**. In a chat, tap the split-pane icon on the right of the title to open **Related files**. Tap the back arrow to return to the chat.
+The logo menu is on the left of the top bar. On the right, **Mini Apps** sits just after **Sessions & notifications**. In a chat, tap the split-pane icon on the right of the title to open **Related files**. Tap the back arrow to return to the chat.
 
 In a work conversation, the title is on the left. The menu (which opens the session list), current session search, collaboration network, and auxiliary workspace icons appear in that order on the right when available. Tap the split-pane icon on the far right to reopen the auxiliary workspace at its last active tab. Choose Files, Search, Git, or Terminal there.
 
 **Sessions & notifications** opens one custom panel with separate **Recent Runs** and **Notifications** tabs; there is no separate bell. Its upper-right number counts unread notifications, and its lower-right dot indicates a main Workspace session or a chat that is running or stopping. See [Reading conversations](conversation.md) for status colors. Each opening starts on Notifications when unread notifications exist, or Recent Runs otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to toggle it; click outside or press Escape to close. Hovering does not open or close it.
 
-Tap [Mini Apps](mini-apps.md) to open an app. For Notes, wait for sync before changing devices.
+Tap [Mini Apps](mini-apps.md) to open an app. Pinned apps appear first in the list, not in the top bar. Drag a pin to reorder them. For Notes, wait for sync before changing devices.
 
 Other top-bar menus, such as Work, Admin, and Settings, have no additional X close button; use the scrim, Escape, or the active top-bar entry to dismiss them. Browser Back, including the browser's edge-swipe back gesture, closes the menu before leaving the current work surface. Switching menu entries replaces the current panel rather than stacking panels; switching to Work or Chat closes existing menus. **Mark all as read** remains available when there are unread notifications. Opening the list alone does not mark all notifications read. Brief previews of new notifications do not automatically open the full panel or mark notifications read.
 

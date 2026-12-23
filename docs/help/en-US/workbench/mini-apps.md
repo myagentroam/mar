@@ -5,7 +5,7 @@ lastUpdated: 2026-12-23
 
 # Mini Apps
 
-Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Use the menu beside its icon to pin it, open it independently, or edit settings. Apps with a widget open in the workbench. Use the arrow beside the title to open the full app. Pin frequent apps under **Admin → Mini Apps**. Drag a pinned icon in the activity rail or choose **Move pin up** or **Move pin down** in Admin. Unpinning an app does not disable it. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
+Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Use the menu beside its icon to pin it, open it independently, or edit settings. Apps with a widget open in the workbench. Use the arrow beside the title to open the full app. Pinned apps appear first. The desktop rail shows only the first five pins. The mobile top bar shows none. Drag a pin in the launcher or an app icon in the desktop rail to reorder them, or choose **Move pin up** or **Move pin down** from the app’s menu. Unpinning an app does not disable it. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
 
 ## Create and update an app
 
@@ -17,7 +17,7 @@ Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a publ
 
 If you have unpublished changes, download the draft first or choose **Save as new app** to keep it. To hand a personal app over to an organization, check the code for sensitive content, select **Copy to organization**, and choose the organization. Only the current draft code is copied. Configure and publish the new app separately. It does not inherit your data, shares, or linked chat.
 
-To update an existing app, use **Update ZIP** on that app instead of importing a new one. Download any draft changes you need first: the update replaces the entire draft. After publishing, new visits and existing share links open the new release. If versions conflict, refresh and review the latest changes before trying again. Disabling an app suspends access without erasing data. Deleting it removes its data for all affected users, including every member of an organization app.
+To update an existing app, select **Update ZIP** from that app’s menu instead of importing a new one. Download any draft changes you need first: the update replaces the entire draft. After publishing, new visits and existing share links open the new release. If versions conflict, refresh and review the latest changes before trying again. Disabling an app suspends access without erasing data. Deleting it removes its data for all affected users, including every member of an organization app.
 
 For code examples, see [Develop a Mini App](mini-app-development.md).
 
