@@ -65,6 +65,8 @@ const page = await store.list('reports/', { limit: 20, includeValues: true });
 
 ## 参数和对话 {#chat}
 
+需要向对话发送请求或读取回执时，在 `app.json` 顶层声明 `"chat": true`，再到「配置」中关联对话。已有应用也需要补充声明并重新发布。省略该字段或设为 `false` 时不能使用对话。纯静态页面（`"apiRevision": null`）不能启用此功能。
+
 用 `await mar.app.config.get('region')` 读取参数。密钥字段声明为 `type: 'secret'`，不要把实值放进源码、ZIP、网址或日志。分享访客可读取应用能读取的密钥。调用对话可能产生费用或触发外部操作，应在用户明确操作后发送。
 
 用 `crypto.randomUUID()` 生成唯一的 `requestId`，结果确认前保留该标识。先用 `mar.app.agent.subscribe(receive)` 订阅，再调用 `mar.app.agent.send({requestId, text, callback:true})`，按标识匹配回执。接纳不等于完成。重连、收到 `resync` 或响应丢失时，用 `mar.app.agent.get(requestId)` 补查。暂时查不到记录或查询中断时，SDK 会短暂重试。仍不确定时保留原 ID，稍后再查，不要为取回回执重复执行。任务结束或关闭页面时取消订阅。

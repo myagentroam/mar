@@ -65,6 +65,8 @@ Continue with `cursor: page.nextCursor` and the same options until the cursor is
 
 ## Settings and chat {#chat}
 
+To send requests to a chat or read receipts, add `"chat": true` at the top level of `app.json` and link a chat in **Settings**. This also applies to existing apps: update and publish a new version before using chat. Omitting the field or setting it to `false` disables chat access. Static pages (`"apiRevision": null`) cannot enable it.
+
 Read `await mar.app.config.get('region')`. Declare secret fields with `type: 'secret'` but never include their values in code, the ZIP, URLs, or logs. Share recipients can read any key the app can read. Chat requests may cost money or trigger external actions. Require a deliberate user action before sending.
 
 Create a unique `requestId` with `crypto.randomUUID()` and keep it until the outcome is known. Subscribe with `mar.app.agent.subscribe(receive)` before calling `mar.app.agent.send({requestId, text, callback:true})`. Match receipts by ID. Acceptance is not completion. Call `mar.app.agent.get(requestId)` after reconnecting, on `resync`, or if a response is lost. The SDK briefly retries missing receipts and interrupted reads. If still uncertain, keep the same ID and query again later. Do not resend the task to recover a receipt. Stop listening when the task finishes or the page closes.
