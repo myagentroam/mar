@@ -115,7 +115,6 @@
           ...(task.method === 'agent.get'
             ? {
                 permanent: [
-                  'APP_REQUEST_NOT_FOUND',
                   'APP_RECEIPT_EXPIRED',
                   'ACCEPTANCE_REJECTED',
                   'ACCEPTANCE_UNRECOVERABLE',
@@ -146,7 +145,23 @@
           return () => receipts.delete(receive);
         },
         send: (input) => call('agent.send', '', input),
-        get: (id) => call('agent.get', id)
+        async get(id) {
+          // Only retry reads. A missing row can race initial registration.
+          for (const delay of [200, 600]) {
+            try {
+              return await call('agent.get', id);
+            } catch (error) {
+              if (
+                !['APP_REQUEST_NOT_FOUND', 'REQUEST_FAILED', 'NETWORK_UNAVAILABLE'].includes(
+                  error.code
+                )
+              )
+                throw error;
+              await new Promise((resolve) => setTimeout(resolve, delay));
+            }
+          }
+          return call('agent.get', id);
+        }
       },
       open: (options) => call('open', '', options),
       context: { get: () => call('context.get') },

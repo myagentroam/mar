@@ -278,3 +278,31 @@ test('Mini App installation identity and launch isolation', async ({ browser, br
     await server.close();
   }
 });
+
+test('receipt reads retry only transient uncertainty and keep the original ID usable', async ({
+  page
+}) => {
+  const fixture = await startMiniAppFixture();
+  try {
+    await page.goto(fixture.url);
+    await page.getByRole('button', { name: 'Open' }).click();
+    const input = page.frameLocator('iframe').getByRole('textbox');
+    await expect(input).toBeEnabled();
+    const get = (id: string) =>
+      input.evaluate(async (_, key) => {
+        try {
+          return await (window as any).mar.app.agent.get(key);
+        } catch (e: any) {
+          return { code: e.code, permanent: e.permanent };
+        }
+      }, id);
+    for (const id of ['race', 'lost']) expect(await get(id)).toEqual({ requestId: id, count: 2 });
+    expect(await get('late')).toEqual({ code: 'APP_REQUEST_NOT_FOUND', permanent: false });
+    await expect(page.locator('body')).toHaveAttribute('data-queries', '3');
+    expect(await get('late')).toEqual({ requestId: 'late', count: 4 });
+    expect(await get('expired')).toEqual({ code: 'APP_RECEIPT_EXPIRED', permanent: true });
+    await expect(page.locator('body')).toHaveAttribute('data-queries', '1');
+  } finally {
+    await fixture.close();
+  }
+});
