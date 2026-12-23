@@ -2966,6 +2966,42 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(html).not.toContain('reasoning-progress');
   });
 
+  it.each([
+    ['  Read files  ', false],
+    ['Read  files', true],
+    ['Read files again', true],
+    [null, true]
+  ] as const)(
+    'compares the reasoning subtitle with visible activity %s',
+    async (activity, visible) => {
+      const processGroup = { id: 'activity' };
+      const items = [
+        {
+          ...conversationItem('thought', 'reasoning', {
+            activityMode: true,
+            sections: [{ text: 'Read files' }]
+          }),
+          processGroup: { ...processGroup, isStart: true as const }
+        },
+        {
+          ...conversationItem('command', 'command_execution', { activity, command: 'Read files' }),
+          processGroup
+        }
+      ];
+      const html = await render(ConversationTimeline, {
+        ...timelineProps,
+        synchronized: true,
+        runs: [{ id: 'run-1', status: 'RUNNING' }],
+        turns: [conversationTurn(items, { status: 'RUNNING' })]
+      });
+      expect(html.includes('class="process-summary"')).toBe(activity !== null);
+      expect(html.includes('reasoning-subtitle')).toBe(visible);
+      expect(/class="conversation-group-preview"[^>]*>Read files</u.test(html)).toBe(
+        activity === null
+      );
+    }
+  );
+
   it.each(['summary', 'visible_thinking', 'unspecified'])(
     'shows %s previews above only the active process and retains its reasoning row',
     async (representation) => {

@@ -1861,7 +1861,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
   });
 }
 
-test('Live Code Mode shows action text independently of folded reasoning and clears it on completion', async ({
+test('Live Code Mode shows action text and suppresses only matching group previews', async ({
   page
 }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
@@ -1945,6 +1945,22 @@ test('Live Code Mode shows action text independently of folded reasoning and cle
       },
       segments: (snapshot(event).conversation as { segments: unknown[] }).segments
     });
+  const reasoningHeading = process.locator('.reasoning-group > details > summary');
+  const initialHeight = await reasoningHeading.evaluate(
+    (element) => element.getBoundingClientRect().height
+  );
+  const checkPreviews = async (activity: string | null) => {
+    if (activity) await expect(line).toHaveText(activity);
+    else await expect(line).toHaveCount(0);
+    if (activity === 'Read files') await expect(row).toHaveCount(0);
+    else await expect(row).toHaveText('Read files');
+    await expect(process.locator('.command-group .conversation-group-preview')).toHaveText(
+      activity ? '' : 'observe.text(42)'
+    );
+    expect(
+      await reasoningHeading.evaluate((element) => element.getBoundingClientRect().height)
+    ).toBe(initialHeight);
+  };
   const steps = ['Read files', 'Check <b>files</b>', null, 'Run tests', 'Check results'];
   for (const [index, activity] of steps.entries()) {
     const call = {
@@ -1954,9 +1970,7 @@ test('Live Code Mode shows action text independently of folded reasoning and cle
       sequence: 2 + index * 2
     };
     await update({ ...call, type: 'tool.started', input: { activity, code: 'observe.text(42)' } });
-    if (activity) await expect(line).toHaveText(activity);
-    else await expect(line).toHaveCount(0);
-    await expect(row).toHaveText('Read files');
+    await checkPreviews(activity);
     await update({
       ...call,
       sequence: call.sequence + 1,
@@ -1964,9 +1978,7 @@ test('Live Code Mode shows action text independently of folded reasoning and cle
       summary: 'done',
       truncated: false
     });
-    if (activity) await expect(line).toHaveText(activity);
-    else await expect(line).toHaveCount(0);
-    await expect(row).toHaveText('Read files');
+    await checkPreviews(activity);
   }
   const waiter = { ...base, toolName: 'run_code_wait', callId: 'wait-first', sequence: 12 };
   await update({ ...waiter, type: 'tool.started', input: { cellId: 'c_first' } });

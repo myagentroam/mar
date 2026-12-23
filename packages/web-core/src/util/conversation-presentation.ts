@@ -417,7 +417,15 @@ export function conversationFileName(path: string): string {
 
 export type ConversationPreviewGroup = Extract<
   ConversationDisplayItem,
-  { type: 'command_group' | 'file_change_group' | 'tool_group' | 'read_group' | 'subagent_group' }
+  {
+    type:
+      | 'reasoning_group'
+      | 'command_group'
+      | 'file_change_group'
+      | 'tool_group'
+      | 'read_group'
+      | 'subagent_group';
+  }
 >;
 
 /** Source order owns recency. Never substitute an older result or a message body for missing metadata. */
@@ -431,6 +439,9 @@ export function conversationGroupPreview(
   const value = conversationPayload(payload);
   let text = '';
   switch (group.type) {
+    case 'reasoning_group':
+      text = group.preview?.text ?? '';
+      break;
     case 'command_group':
       text = value ? commandSummary(value, 'group') : '';
       break;

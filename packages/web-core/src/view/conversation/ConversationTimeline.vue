@@ -571,8 +571,11 @@ function replyReveal(turn: ConversationTurn, item: ConversationItem) {
 }
 
 function groupPreview(block: ConversationProcessBlock, group: ConversationPreviewGroup) {
-  const key = group.type === 'file_change_group' ? group.id : `group:${group.id}`;
-  return groupedItemDisclosure[key]
+  const expanded =
+    group.type === 'reasoning_group'
+      ? reasoningDisclosure[group.id]
+      : groupedItemDisclosure[group.type === 'file_change_group' ? group.id : `group:${group.id}`];
+  return expanded
     ? ''
     : conversationGroupPreview(group, visibleProcessPreview(block, synchronized.value));
 }
@@ -871,12 +874,7 @@ function stepDuration(item: ConversationItem): string | undefined {
                 <ConversationRecordIcon kind="reasoning" class="conversation-record-icon" />
                 <strong>{{ conversationItemLabel('reasoning') }}</strong>
                 <span
-                  v-if="
-                    !reasoningDisclosure[displayItem.id] &&
-                    displayItem.preview &&
-                    (block.activity !== undefined ||
-                      displayItem.preview.text !== visibleProcessPreview(block, synchronized))
-                  "
+                  v-if="displayItem.preview && groupPreview(block, displayItem)"
                   class="reasoning-subtitle"
                   >{{ displayItem.preview.text }}</span
                 >
