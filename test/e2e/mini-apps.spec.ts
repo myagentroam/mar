@@ -1022,11 +1022,12 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   try {
     await phone.setViewportSize({ width: 390, height: 844 });
     const releaseSdk = Promise.withResolvers<void>();
-    await phone.route('**/mini-app-sdk.js', async (route) => {
+    const sdkScript = (url: URL) => url.pathname === '/mini-app-sdk.js';
+    await phone.route(sdkScript, async (route) => {
       await releaseSdk.promise;
       await route.continue();
     });
-    const waiting = phone.waitForRequest('**/mini-app-sdk.js');
+    const waiting = phone.waitForRequest((req) => sdkScript(new URL(req.url())));
     try {
       await phone.goto((await page.locator('.mini-app-widget a').getAttribute('href'))!, {
         waitUntil: 'domcontentloaded'

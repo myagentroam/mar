@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { fileContentType, parseHttpByteRange } from './file-content-stream.js';
@@ -39,18 +39,25 @@ async function distributionFile(root: string, path: string) {
   }
 }
 
+// Nested route plugins share the HTTP server, not necessarily a Fastify instance.
+// Only the validated distribution can supply a version; Vite uses unversioned URLs.
+const buildQueries = new WeakMap<FastifyInstance['server'], string>();
+export function webBuildQuery(app: FastifyInstance) {
+  return buildQueries.get(app.server) ?? '';
+}
+
 /** Serves only the immutable distribution, never Node or Server runtime directories. */
 export function registerWebStaticRoutes(app: FastifyInstance, directory: string): void {
   let root: string;
   app.addHook('onReady', async () => {
     try {
       root = await realpath(directory);
-      for (const path of [
-        'index.html',
-        'web-version.json',
-        'manifest.webmanifest',
-        'service-worker.js'
-      ])
+      const manifest = await distributionFile(root, 'web-version.json');
+      if (!manifest) throw new Error();
+      const { hash } = JSON.parse(await readFile(manifest.path, 'utf8'));
+      if (typeof hash === 'string' && /^[a-f0-9]{24}$/u.test(hash))
+        buildQueries.set(app.server, '?v=' + hash);
+      for (const path of ['index.html', 'manifest.webmanifest', 'service-worker.js'])
         if ((await distributionFile(root, path)) === undefined) throw new Error();
       if (!(await stat(resolve(root, 'docs'))).isDirectory()) throw new Error();
     } catch {
@@ -106,7 +113,13 @@ export function registerWebStaticRoutes(app: FastifyInstance, directory: string)
     if (path === '/mini-app-ui.js') reply.header('access-control-allow-origin', '*');
     const etag = `W/"${file.metadata.size.toString(16)}-${Math.trunc(file.metadata.mtimeMs).toString(16)}"`;
     const lastModified = file.metadata.mtime.toUTCString();
-    const immutable = path.startsWith('/assets/') && /[-.][\w-]{8}\.[a-z0-9]+$/iu.test(path);
+    const buildQuery = webBuildQuery(app);
+    const versionedRuntime =
+      buildQuery !== '' &&
+      (path === '/mini-app-sdk.js' || path === '/mini-app-ui.js') &&
+      request.url === path + buildQuery;
+    const immutable =
+      versionedRuntime || (path.startsWith('/assets/') && /[-.][\w-]{8}\.[a-z0-9]+$/iu.test(path));
     reply
       .header('cache-control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache')
       .header('etag', etag)

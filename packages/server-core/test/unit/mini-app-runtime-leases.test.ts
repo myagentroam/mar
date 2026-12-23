@@ -1,3 +1,5 @@
+import Fastify from 'fastify';
+import { registerMiniAppResourceRoutes } from '../../src/mini-apps/mini-app-resource-routes.js';
 import { describe, expect, test } from 'vitest';
 import { createMiniAppRuntimeLeases } from '../../src/mini-apps/mini-app-runtime-leases.js';
 const target = {
@@ -35,14 +37,139 @@ describe('Mini App resource leases', () => {
     expect(await runs.resource(run.runtimeId, target.entry)).toBeNull();
     expect(await runs.renew(run.resourceId, run.credential)).toBeNull();
     expect(await runs.renew(run.runtimeId, run.resourceId)).toBeNull();
-    expect((await runs.resource(run.resourceId, target.entry))?.bridgeId).toBe(run.bridgeId);
-    expect((await runs.resource(run.resourceId, 'lazy.js'))?.bridgeId).toBeUndefined();
+    expect(await runs.resource(run.resourceId, target.entry)).toMatchObject({
+      entry: true,
+      bridgeId: run.bridgeId
+    });
+    const lazy = await runs.resource(run.resourceId, 'lazy.js');
+    expect(lazy).toMatchObject({ entry: false });
+    expect(lazy).not.toHaveProperty('bridgeId');
     time(490000);
     expect(await runs.renew(run.runtimeId, run.credential)).toBe(1090000);
     time(600000);
-    expect((await runs.resource(run.resourceId, 'lazy.js'))?.bytes.toString()).toBe('v1:lazy.js');
+    expect(await runs.resource(run.resourceId, 'lazy.js')).toMatchObject({
+      bytes: Buffer.from('v1:lazy.js')
+    });
     expect(await runs.resource(next.resourceId, 'lazy.js')).toBeNull();
     expect(await runs.renew(next.runtimeId, next.credential)).toBeNull();
+  });
+  test('revalidates widget assets only under a live admission for this session and snapshot', async () => {
+    const { runs, deny, time } = fixture();
+    const app = Fastify();
+    registerMiniAppResourceRoutes(app, runs.resource);
+    const open = () => runs.open(target, 'widget');
+    try {
+      const first = open();
+      expect(first.assetId).toBeTruthy();
+      const base = '/api/experimental/app-resources/' + first.assetId + '/';
+      const entry = base + 'index.html?lease=' + first.resourceId;
+      const html = await app.inject(entry);
+      expect(html.body).toContain(first.bridgeId);
+      expect(html.headers['cache-control']).toContain('no-store');
+      const url = base + 'lazy.js';
+      const asset = await app.inject(url);
+      expect(asset.body).toBe('v1:lazy.js');
+      expect(asset.headers['cache-control']).toContain('private, no-cache');
+      const revalidate = () =>
+        app.inject({ url, headers: { 'if-none-match': asset.headers.etag! } });
+      runs.close(first.runtimeId, first.credential);
+      expect((await revalidate()).statusCode).toBe(403);
+      const next = open();
+      expect(next.assetId).toBe(first.assetId);
+      expect((await app.inject(entry)).statusCode).toBe(403);
+      expect((await app.inject(base + 'index.html')).statusCode).toBe(403);
+      expect((await revalidate()).statusCode).toBe(304);
+      for (const validator of [`W/${asset.headers.etag}`, `"stale", ${asset.headers.etag}`, '*']) {
+        const hit = await app.inject({ url, headers: { 'if-none-match': validator } });
+        expect(hit.statusCode).toBe(304);
+        expect(hit.body).toBe('');
+      }
+      expect((await app.inject(url + '?lease=custom')).body).toBe('v1:lazy.js');
+      expect((await app.inject(base + 'index.html?lease=' + next.resourceId)).body).toContain(
+        next.bridgeId
+      );
+      expect(
+        (await app.inject('/api/experimental/app-resources/' + next.resourceId + '/index.html'))
+          .statusCode
+      ).toBe(403);
+      expect(
+        (
+          await app.inject({
+            url: base + 'other.js',
+            headers: { 'if-none-match': asset.headers.etag! }
+          })
+        ).statusCode
+      ).toBe(200);
+      time(300000);
+      const other = open();
+      time(600001);
+      expect((await revalidate()).statusCode).toBe(304);
+      runs.close(other.runtimeId, other.credential);
+      expect((await revalidate()).statusCode).toBe(403);
+      for (const change of [
+        { sessionHash: 'other' },
+        { userId: 2 },
+        { appId: 'other' },
+        { snapshotId: 'v2' },
+        { entry: 'other.html' }
+      ])
+        expect(runs.open({ ...target, ...change }, 'widget').assetId).not.toBe(first.assetId);
+      expect(runs.open({ ...target, source: 'preview' }, 'widget').assetId).toBeUndefined();
+      expect(runs.open(target, 'standalone').assetId).toBeUndefined();
+      open();
+      deny();
+      expect((await revalidate()).statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+  test('a denied asset request cannot retry through another window or drop a closed run twice', async () => {
+    const gate = Promise.withResolvers<boolean>();
+    const dropped: string[] = [];
+    let checks = 0;
+    const runs = createMiniAppRuntimeLeases({
+      now: () => 0,
+      authorize: async () => (++checks === 1 ? gate.promise : true),
+      onDrop: (id) => dropped.push(id),
+      read: async () => Buffer.from('module')
+    });
+    const first = runs.open(target, 'widget');
+    const second = runs.open(target, 'widget');
+    const pending = runs.resource(first.assetId!, 'lazy.js');
+    runs.close(first.runtimeId, first.credential);
+    const fresh = runs.open(target, 'widget');
+    gate.resolve(false);
+    expect(await pending).toBeNull();
+    expect(checks).toBe(1);
+    expect(dropped).toEqual([first.runtimeId, second.runtimeId]);
+    expect(await runs.resolve(second.runtimeId, second.credential)).toBeNull();
+    expect(await runs.resolve(fresh.runtimeId, fresh.credential)).toEqual(target);
+  });
+  test('shares one read across surviving siblings and checks wildcard existence', async () => {
+    let reads = 0;
+    const started = Promise.withResolvers<void>();
+    const done = Promise.withResolvers<void>();
+    const runs = createMiniAppRuntimeLeases({
+      now: () => 0,
+      authorize: async () => true,
+      read: async (_, path) => {
+        reads++;
+        started.resolve();
+        await done.promise;
+        return path === 'lazy.js' ? Buffer.from('module') : undefined;
+      }
+    });
+    const first = runs.open(target, 'widget');
+    const second = runs.open(target, 'widget');
+    const pending = runs.resource(first.assetId!, 'lazy.js');
+    await started.promise;
+    runs.close(first.runtimeId, first.credential);
+    done.resolve();
+    expect(await pending).toMatchObject({ bytes: Buffer.from('module') });
+    expect(reads).toBe(1);
+    expect(await runs.resource(second.assetId!, 'missing.js', undefined, '*')).toBeUndefined();
+    runs.close(second.runtimeId, second.credential);
+    expect(await runs.resource(second.assetId!, 'lazy.js', undefined, '*')).toBeNull();
   });
   test('invalidates a revoked run even after authorization is restored', async () => {
     const { runs, deny } = fixture();

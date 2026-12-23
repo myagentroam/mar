@@ -560,17 +560,24 @@ export function registerMiniAppRoutes(
           if ('token' in body && (tickets.get(body.token)?.expiresAt ?? 0) <= now())
             throw Error('APP_PREVIEW_INVALID');
           const file = entry(m, mode);
-          const run = runs.open({
-            ...source,
-            appId,
-            userId,
-            snapshotId: snapshot,
-            entry: file,
-            chat: m.chat === true
-          });
+          const run = runs.open(
+            {
+              ...source,
+              appId,
+              userId,
+              snapshotId: snapshot,
+              entry: file,
+              chat: m.chat === true
+            },
+            mode
+          );
+          const { assetId, ...admitted } = run;
+          const path = file.split('/').map(encodeURIComponent).join('/');
           return {
-            ...run,
-            entry: `/api/experimental/app-resources/${run.resourceId}/${file.split('/').map(encodeURIComponent).join('/')}`,
+            ...admitted,
+            entry:
+              `/api/experimental/app-resources/${assetId ?? run.resourceId}/${path}` +
+              (assetId ? `?lease=${run.resourceId}` : ''),
             appId,
             userId: String(userId),
             manifest: m,

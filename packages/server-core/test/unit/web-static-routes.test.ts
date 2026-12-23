@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { registerMiniAppResourceRoutes } from '../../src/mini-apps/mini-app-resource-routes.js';
 import { registerWebStaticRoutes } from '../../src/web-static-routes.js';
 
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -18,7 +19,9 @@ async function fixture() {
   await mkdir(join(root, 'docs/en-US/getting-started'), { recursive: true });
   const files = {
     'index.html': '<html>console</html>',
-    'web-version.json': '{"version":"0.10.1"}',
+    'web-version.json': '{"version":"0.10.1","hash":"abcdef123456abcdef123456"}',
+    'mini-app-sdk.js': 'const sdk = 1;',
+    'mini-app-ui.js': 'export const ui = 1;',
     'manifest.webmanifest': '{"start_url":"/console"}',
     'service-worker.js': 'self.addEventListener("install",()=>{});',
     'assets/app-abcdef12.mjs': 'export const message = "hello";',
@@ -29,6 +32,13 @@ async function fixture() {
   cleanups.push(() => app.close());
   app.get('/api/test', () => ({ ok: true }));
   app.get('/health', () => ({ status: 'ok' }));
+  app.register(async (routes) => {
+    registerMiniAppResourceRoutes(routes, async () => ({
+      entry: true,
+      bytes: Buffer.from('Hello'),
+      bridgeId: 'example'
+    }));
+  });
   registerWebStaticRoutes(app, root);
   return { app, root, directory };
 }
@@ -78,6 +88,20 @@ describe('Server Web distribution', () => {
       headers: { 'if-none-match': asset.headers.etag! }
     });
     expect(cached.statusCode).toBe(304);
+  });
+
+  it('caches only the current build of public Mini App scripts without revalidation', async () => {
+    const { app } = await fixture();
+    const entry = await app.inject('/api/experimental/app-resources/example/index.html');
+    expect(entry.headers['cache-control']).toContain('no-store');
+    for (const path of ['/mini-app-sdk.js', '/mini-app-ui.js']) {
+      expect(entry.body).toContain(path + '?v=abcdef123456abcdef123456');
+      expect(
+        (await app.inject(path + '?v=abcdef123456abcdef123456')).headers['cache-control']
+      ).toContain('immutable');
+      for (const suffix of ['', '?v=old'])
+        expect((await app.inject(path + suffix)).headers['cache-control']).toBe('no-cache');
+    }
   });
 
   it('rejects traversal, hidden files and symlink escapes rather than serving the app', async () => {

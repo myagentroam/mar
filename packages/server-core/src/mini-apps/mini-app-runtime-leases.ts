@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 
 /** MiniAppAdmission selects these immutable facts. Neither a renewal nor a resource
  * request may switch snapshots, accounts or the original source of authority. */
@@ -14,6 +14,7 @@ export type MiniAppRuntimeTarget = {
   | { readonly source: 'share'; readonly shareId: string; readonly shareExpiresAt: number }
 );
 interface MiniAppRuntimeLease {
+  readonly assetId: string | undefined;
   readonly runtimeId: string;
   readonly resourceId: string;
   readonly credential: string;
@@ -33,13 +34,25 @@ export function createMiniAppRuntimeLeases(options: {
 }) {
   const byRuntime = new Map<string, MiniAppRuntimeLease>(),
     byResource = new Map<string, MiniAppRuntimeLease>();
+  // Sandboxed modules have no session cookie. A scoped, unguessable asset URL can
+  // revalidate immutable bytes only while a matching widget is actually running.
+  const assets = new Map<string, Set<MiniAppRuntimeLease>>();
+  const secret = randomBytes(32);
+  function opaque(parts: unknown[]) {
+    return createHmac('sha256', secret).update(JSON.stringify(parts)).digest('base64url');
+  }
   function expiry(target: MiniAppRuntimeTarget) {
     const end = options.now() + 600000;
     return target.source === 'share' ? Math.min(end, target.shareExpiresAt) : end;
   }
   function drop(run: MiniAppRuntimeLease) {
-    byRuntime.delete(run.runtimeId);
+    if (!byRuntime.delete(run.runtimeId)) return;
     byResource.delete(run.resourceId);
+    if (run.assetId) {
+      const active = assets.get(run.assetId);
+      active?.delete(run);
+      if (!active?.size) assets.delete(run.assetId);
+    }
     options.onDrop?.(run.runtimeId);
   }
   function live(run: MiniAppRuntimeLease) {
@@ -51,11 +64,16 @@ export function createMiniAppRuntimeLeases(options: {
   function sweep() {
     for (const run of byRuntime.values()) live(run);
   }
-  function open(target: MiniAppRuntimeTarget) {
+  function open(target: MiniAppRuntimeTarget, surface?: 'widget' | 'standalone') {
     sweep();
     const expiresAt = expiry(target);
     if (expiresAt <= options.now()) throw Error('APP_RUNTIME_EXPIRED');
+    const assetId =
+      surface === 'widget' && target.source === 'published'
+        ? opaque([target.sessionHash, target.userId, target.appId, target.snapshotId, target.entry])
+        : undefined;
     const run = {
+      assetId,
       runtimeId: token(),
       resourceId: token(),
       credential: token(),
@@ -63,10 +81,15 @@ export function createMiniAppRuntimeLeases(options: {
       target,
       expiresAt
     };
+    if (assetId) {
+      const active = assets.get(assetId) ?? new Set<MiniAppRuntimeLease>();
+      active.add(run);
+      assets.set(assetId, active);
+    }
     byRuntime.set(run.runtimeId, run);
     byResource.set(run.resourceId, run);
     const { runtimeId, resourceId, credential, bridgeId } = run;
-    return { runtimeId, resourceId, credential, bridgeId, expiresAt };
+    return { runtimeId, resourceId, credential, bridgeId, expiresAt, assetId };
   }
   async function checked(run?: MiniAppRuntimeLease) {
     if (!run || !live(run)) return null;
@@ -107,9 +130,33 @@ export function createMiniAppRuntimeLeases(options: {
       run.expiresAt = expiry(run.target);
       return run.expiresAt;
     },
-    async resource(id: string, path: string) {
-      const run = await checked(byResource.get(id));
-      if (!run) return null;
+    async resource(id: string, path: string, lease?: string, validator?: string) {
+      const group = assets.get(id);
+      if (group && group.values().next().value?.target.entry !== path) {
+        // Every member has the same principal and immutable snapshot. Authorize once;
+        // a later admission must neither revive this request nor inherit its denial.
+        const candidates = [...group].filter(live);
+        const target = candidates[0]?.target;
+        if (!target) return null;
+        if (!(await options.authorize(target))) {
+          for (const candidate of candidates) drop(candidate);
+          return null;
+        }
+        if (!candidates.some(live)) return null;
+        const etag = '"' + opaque([id, path]) + '"';
+        // Only a previously issued tag proves this path exists in the immutable snapshot.
+        // A wildcard still requires the file lookup so a missing file remains a 404.
+        if (validator?.split(',').some((value) => value.trim().replace(/^W\//u, '') === etag))
+          return { notModified: true as const, etag };
+        const bytes = await options.read(target, path);
+        if (!candidates.some(live)) return null;
+        if (!bytes) return undefined;
+        if (validator?.trim() === '*') return { notModified: true as const, etag };
+        return { bytes, entry: false, etag };
+      }
+      const run = byResource.get(group && lease ? lease : id);
+      if (!run || (group ? run.assetId !== id : run.assetId !== undefined)) return null;
+      if (!(await checked(run))) return null;
       const bytes = await options.read(run.target, path);
       if (!live(run)) return null;
       if (!bytes) return undefined;
