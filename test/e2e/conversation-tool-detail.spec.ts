@@ -2260,7 +2260,7 @@ test('Mini App artifact opens only on demand and switches surface without changi
         credential: 'fixture',
         bridgeId: 'fixture',
         snapshotId,
-        manifest: { name: 'Delivery probe', apiRevision: null },
+        manifest: { name: 'Delivery probe', apiRevision: 1 },
         icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
         surface,
         mode: 'preview',
@@ -2269,8 +2269,19 @@ test('Mini App artifact opens only on demand and switches surface without changi
       }
     });
   });
+  await page.route('**/mini-app-sdk.js', (route) =>
+    route.fulfill({
+      path: 'mar-web-console/public/mini-app-sdk.js',
+      contentType: 'text/javascript'
+    })
+  );
   await page.route('**/fixture/*', (route) =>
-    route.fulfill({ contentType: 'text/html', body: new URL(route.request().url()).pathname })
+    route.fulfill({
+      contentType: 'text/html',
+      body:
+        '<script src="/mini-app-sdk.js" data-bridge="fixture"></script>' +
+        new URL(route.request().url()).pathname
+    })
   );
   await page.goto(
     `${fixture.url}conversation-tool-detail.html?timeline&mini-app-artifact&locale=zh-CN&theme=dark`
@@ -2315,10 +2326,18 @@ test('Mini App artifact opens only on demand and switches surface without changi
   expect(refs).toEqual([]);
   await card.click();
   const modal = page.getByRole('dialog', { name: 'Delivery probe' });
-  await expect(modal.frameLocator('iframe').locator('body')).toHaveText('/fixture/standalone');
+  const preview = modal.frameLocator('iframe');
+  async function checkSurface(surface: string) {
+    await expect(preview.locator('body')).toHaveText('/fixture/' + surface);
+    await expect(preview.locator('html')).toHaveAttribute('data-theme', 'dark');
+    expect(
+      await preview.locator('body').evaluate(() => (window as any).mar.app.context.get())
+    ).toMatchObject({ surface, apiRevision: 1 });
+  }
+  await checkSurface('standalone');
   await expect(modal.locator('header img')).toBeVisible();
   await modal.locator('.actions button').first().click();
-  await expect(modal.frameLocator('iframe').locator('body')).toHaveText('/fixture/widget');
+  await checkSurface('widget');
   await expect(modal.locator('iframe')).toHaveCount(1);
   expect(refs).toEqual([
     { snapshotId, surface: 'standalone' },

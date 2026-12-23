@@ -60,7 +60,7 @@ export function createMiniAppEventHub(push: (user: number, event: object) => voi
               return;
             }
             const target = await runs.resolve(runtimeId, data.toString());
-            if (!target || !target.sdk) {
+            if (!target) {
               socket.close(4003);
               return;
             }

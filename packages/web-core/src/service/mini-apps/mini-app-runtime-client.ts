@@ -205,8 +205,7 @@ export async function openMiniAppRuntime(
     },
     local,
     onFailure: options.onFailure,
-    remote,
-    staticOnly: run.manifest.apiRevision === null
+    remote
   });
   if (standalone)
     window.addEventListener(
@@ -216,14 +215,11 @@ export async function openMiniAppRuntime(
       },
       { signal: lifetime.signal }
     );
-  const unsubscribe =
-    run.manifest.apiRevision === null
-      ? undefined
-      : options.live
-        ? options.live.subscribe(run.appId, (event) => {
-            if (event.type !== 'receipt' || run.manifest.chat) frame.notify(event);
-          })
-        : connectStandaloneMiniAppEvents(base + '/live', run.credential, frame.notify, expire);
+  const unsubscribe = options.live
+    ? options.live.subscribe(run.appId, (event) => {
+        if (event.type !== 'receipt' || run.manifest.chat) frame.notify(event);
+      })
+    : connectStandaloneMiniAppEvents(base + '/live', run.credential, frame.notify, expire);
   function schedule(delay: number) {
     clearTimeout(timer);
     timer = window.setTimeout(renew, Math.max(0, delay));
@@ -253,7 +249,7 @@ export async function openMiniAppRuntime(
   function dispose() {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
-    unsubscribe?.();
+    unsubscribe();
     clearTimeout(timer);
     container.querySelector('a[data-mini-app-target]')?.remove();
     frame.revoke();

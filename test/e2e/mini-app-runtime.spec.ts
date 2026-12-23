@@ -161,20 +161,14 @@ test('Mini App installation identity and launch isolation', async ({ browser, br
                 credential: 'test-only',
                 bridgeId: 'test',
                 snapshotId,
-                manifest: { name: server.releases.get(id)!.name, apiRevision: null },
+                manifest: { name: server.releases.get(id)!.name, apiRevision: 1 },
                 surface: 'standalone',
                 mode: 'published',
-                entry: '/fixture/' + id + '/' + (id === a ? version : 1),
+                entry: `/api/experimental/app-resources/${id}/${id === a ? version : 1}.html`,
                 expiresAt: Date.now() + 600000
               }
             });
           });
-          await context.route('**/fixture/**', (route) =>
-            route.fulfill({
-              contentType: 'text/html',
-              body: new URL(route.request().url()).pathname
-            })
-          );
           const page = await context.newPage();
           await page.goto('/console', { waitUntil: 'domcontentloaded' });
           const manifest = async () => {
@@ -200,6 +194,10 @@ test('Mini App installation identity and launch isolation', async ({ browser, br
             await expect(page.locator('iframe')).toHaveAttribute('src', /#\/detail$/);
             await expect(page.frameLocator('iframe').locator('body')).toHaveText(
               '/fixture/' + id + '/' + revision
+            );
+            await expect(page.frameLocator('iframe').locator('html')).toHaveAttribute(
+              'data-theme',
+              /^(light|dark)$/
             );
             const m = await manifest();
             expect(m).toMatchObject({

@@ -34,7 +34,7 @@ function display(manifest: MiniAppManifest) {
   return { name: manifest.name, description: manifest.description, widget: !!manifest.widget };
 }
 function needsAdaptation(m: MiniAppManifest) {
-  return m.apiRevision !== null && m.apiRevision !== miniAppApiRevision;
+  return m.apiRevision !== miniAppApiRevision;
 }
 function compatible(m: MiniAppManifest) {
   if (needsAdaptation(m)) throw Error('ADAPTATION_REQUIRED');

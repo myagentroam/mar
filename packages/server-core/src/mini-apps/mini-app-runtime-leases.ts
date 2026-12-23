@@ -7,7 +7,6 @@ export type MiniAppRuntimeTarget = {
   readonly userId: number;
   readonly snapshotId: string;
   readonly entry: string;
-  readonly sdk: boolean;
   readonly chat: boolean;
 } & (
   | { readonly source: 'published'; readonly sessionHash: string }
@@ -115,7 +114,7 @@ export function createMiniAppRuntimeLeases(options: {
       if (!live(run)) return null;
       if (!bytes) return undefined;
       const entry = path === run.target.entry;
-      return { bytes, entry, ...(entry && run.target.sdk ? { bridgeId: run.bridgeId } : {}) };
+      return { bytes, entry, ...(entry ? { bridgeId: run.bridgeId } : {}) };
     }
   };
 }

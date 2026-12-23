@@ -2,8 +2,7 @@ import { crc32, deflateRawSync } from 'node:zlib';
 import {
   miniAppLimits as limits,
   miniAppApiRevision,
-  miniAppManifestSchema,
-  type MiniAppManifest
+  miniAppManifestSchema
 } from '@myagentroam/protocol';
 import { readZipFiles } from '../zip-files.js';
 
@@ -16,7 +15,7 @@ function limit(): never {
 /** ZIP is the only input, regardless of the caller. Normalize once before storage. */
 export function prepareMiniAppPackage(
   input: Buffer,
-  baseRevision: number | null = miniAppApiRevision,
+  baseRevision?: number,
   adaptToCurrent = false
 ) {
   try {
@@ -34,23 +33,22 @@ export function prepareMiniAppPackage(
     if (!source || typeof source !== 'object' || Array.isArray(source)) invalid();
     const manifest = miniAppManifestSchema.parse({
       apiRevision: baseRevision,
-      ...source,
-      ...(adaptToCurrent ? { apiRevision: miniAppApiRevision } : {})
-    }) as MiniAppManifest;
+      ...source
+    });
+    if (adaptToCurrent) manifest.apiRevision = miniAppApiRevision;
     for (const path of [manifest.entry, manifest.widget?.entry])
       if (path !== undefined && (!/\.html?$/iu.test(path) || !files.has(path))) invalid();
-    if (manifest.apiRevision !== null)
-      for (const path of new Set([manifest.entry, manifest.widget?.entry])) {
-        if (!path) continue;
-        const html = files.get(path)!.toString('utf8');
-        for (const match of html.matchAll(
-          /<script\b[^>]*\btype\s*=\s*(?:["']importmap["']|importmap)[^>]*>([\s\S]*?)<\/script\s*>/giu
-        )) {
-          const map = JSON.parse(match[1]!);
-          for (const imports of [map.imports, ...Object.values(map.scopes ?? {})])
-            if (imports && Object.hasOwn(imports, 'mar:ui')) invalid();
-        }
+    for (const path of new Set([manifest.entry, manifest.widget?.entry])) {
+      if (!path) continue;
+      const html = files.get(path)!.toString('utf8');
+      for (const match of html.matchAll(
+        /<script\b[^>]*\btype\s*=\s*(?:["']importmap["']|importmap)[^>]*>([\s\S]*?)<\/script\s*>/giu
+      )) {
+        const map = JSON.parse(match[1]!);
+        for (const imports of [map.imports, ...Object.values(map.scopes ?? {})])
+          if (imports && Object.hasOwn(imports, 'mar:ui')) invalid();
       }
+    }
     for (const path of [manifest.icon, manifest.maskableIcon])
       if (path !== undefined && (!/\.(svg|png)$/iu.test(path) || !files.has(path))) invalid();
     const normalized = Buffer.from(JSON.stringify(manifest));
@@ -62,7 +60,7 @@ export function prepareMiniAppPackage(
       files,
       manifest,
       size,
-      needsAdaptation: manifest.apiRevision !== null && manifest.apiRevision !== miniAppApiRevision
+      needsAdaptation: manifest.apiRevision !== miniAppApiRevision
     };
   } catch (error) {
     if (error instanceof Error && ['ZIP_LIMIT', 'APP_PACKAGE_LIMIT'].includes(error.message))

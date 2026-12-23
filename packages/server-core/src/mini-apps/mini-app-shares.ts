@@ -48,8 +48,7 @@ export class MiniAppShares {
       if (row.enabled === 0) throw Error('APP_DISABLED');
       if (row.published_id !== expected) throw new MiniAppSnapshotConflict(miniAppPointers(row));
       const { apiRevision } = await readMiniAppManifest(db, app, expected);
-      if (apiRevision !== null && apiRevision !== miniAppApiRevision)
-        throw Error('ADAPTATION_REQUIRED');
+      if (apiRevision !== miniAppApiRevision) throw Error('ADAPTATION_REQUIRED');
       const id = randomUUID(),
         password = publicAccess ? null : String(randomInt(1000000)).padStart(6, '0'),
         expiresAt = this.now() + days * 86400000;

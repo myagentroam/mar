@@ -11,6 +11,8 @@ lastUpdated: 2026-12-23
 
 把 `index.html` 放在 ZIP 根目录，使用相对路径，无需构建或下载外部 SDK。页面在隔离环境中运行，不要依赖账号 Cookie、上层页面 DOM 或浏览器原生存储。只[导入和预览](mini-apps.md)可信代码，预览能改动真实数据并调用关联对话。
 
+平台会为每个入口页面注入 `mar.app`。纯 HTML 页面可以不调用 SDK，也不必使用 Vue 或 MAR UI。`app.json` 无需填写 `apiRevision`：新应用由平台记录当前 API 修订号，编辑时沿用原修订号。如果旧包里有 `"apiRevision": null`，请先删除该字段再导入。
+
 在入口旁放置 `app.json` 声明名称、参数和可选小窗。把引用的文件一起打包，`icon` 可指向 SVG 或 PNG。建议使用直角正方形原图，不要预先裁圆角。工作台会按展示位置应用圆角。两种形态共用页面时，把小窗入口设为 `index.html`，读取 `(await mar.app.context.get()).surface` 区分 `widget` 和 `standalone`。
 
 双语应用把英文 `name`、`shortName` 和 `description` 写在顶层，在 `locales` 中填写翻译。工作台按当前语言显示，缺少的字段逐项回退到 `en-US`，再使用顶层值。
@@ -19,7 +21,6 @@ lastUpdated: 2026-12-23
 {
   "name": "Brief",
   "locales": { "zh-CN": { "name": "简报" } },
-  "apiRevision": 1,
   "widget": { "entry": "index.html", "width": 464, "height": 320 },
   "settings": { "region": { "type": "string", "default": "North" } }
 }
@@ -46,7 +47,7 @@ const page = await store.list('reports/', { limit: 20, includeValues: true });
 
 ## 配置与调用 Agent {#chat}
 
-需要向对话发送请求或读取回执时，在 `app.json` 顶层声明 `"chat": true`，再到「配置」中关联对话。已有应用也需要补充声明并重新发布。省略该字段或设为 `false` 时不能使用对话。纯静态页面（`"apiRevision": null`）不能启用此功能。
+需要向对话发送请求或读取回执时，在 `app.json` 顶层声明 `"chat": true`，再到「配置」中关联对话。已有应用也需要补充声明并重新发布。省略该字段或设为 `false` 时不能使用对话。
 
 用 `await mar.app.config.get('region')` 读取参数。密钥字段声明为 `type: 'secret'`，不要把实值放进源码、ZIP、网址或日志。分享访客可读取应用能读取的密钥。调用对话可能产生费用或触发外部操作，应在用户明确操作后发送。
 

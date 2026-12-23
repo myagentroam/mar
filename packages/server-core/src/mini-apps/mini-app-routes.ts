@@ -566,7 +566,6 @@ export function registerMiniAppRoutes(
             userId,
             snapshotId: snapshot,
             entry: file,
-            sdk: m.apiRevision !== null,
             chat: m.chat === true
           });
           return {
@@ -598,7 +597,7 @@ export function registerMiniAppRoutes(
         runtimeId,
         String(request.headers['x-mar-app-runtime'] ?? '')
       );
-      if (!target || !target.sdk) throw Error('APP_RUNTIME_EXPIRED');
+      if (!target) throw Error('APP_RUNTIME_EXPIRED');
       return target;
     }
     async function chatOperation(request: FastifyRequest) {

@@ -22,15 +22,10 @@ it('requires an explicit write base and distinguishes null from a missing value'
     value: null
   });
 });
-it('keeps explicit static pages independent of settings and defaults the entry', () => {
-  expect(miniAppManifestSchema.parse({ apiRevision: null })).toEqual({
-    apiRevision: null,
-    entry: 'index.html'
-  });
-  expect(
-    miniAppManifestSchema.safeParse({ apiRevision: null, settings: { key: { type: 'secret' } } })
-      .success
-  ).toBe(false);
+it('defaults the entry and API revision and rejects invalid revisions', () => {
+  expect(miniAppManifestSchema.parse({})).toEqual({ apiRevision: 1, entry: 'index.html' });
+  for (const apiRevision of [null, 0, -1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1])
+    expect(miniAppManifestSchema.safeParse({ apiRevision }).success).toBe(false);
 });
 
 it('selects translated labels by field with an English fallback and no executable overrides', () => {

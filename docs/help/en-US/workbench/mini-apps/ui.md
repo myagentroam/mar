@@ -470,7 +470,7 @@ When you ask the Agent to build an app in a workbench chat, it can use the color
 
 ### What the workbench supplies
 
-No Vue import is needed on SDK-enabled pages. The workbench sends resolved values. The SDK sets these properties, `data-theme` and `color-scheme` on the app’s `html` element before dispatching `mar:themechange` on `window`. Supply your own styles in static mode (`apiRevision: null`).
+Every entry page receives theme values automatically, even without Vue. The workbench sends resolved values. The SDK sets these properties, `data-theme` and `color-scheme` on the app’s `html` element before dispatching `mar:themechange` on `window`.
 
 | Property               | Use                                             |
 | ---------------------- | ----------------------------------------------- |

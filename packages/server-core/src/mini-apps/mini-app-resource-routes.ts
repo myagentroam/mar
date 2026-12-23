@@ -31,13 +31,12 @@ export function registerMiniAppResourceRoutes(
       const mime = resourceContentType(path);
       reply.header('access-control-allow-origin', '*').type(mime);
       if (!mime.startsWith('text/html') || !resource.entry) return reply.send(resource.bytes);
-      if (resource.bridgeId && !/^[a-zA-Z0-9_-]+$/.test(resource.bridgeId))
+      if (!resource.bridgeId || !/^[a-zA-Z0-9_-]+$/.test(resource.bridgeId))
         return reply.code(403).send();
       reply.header(
         'content-security-policy',
         "sandbox allow-scripts; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: http: blob: data:"
       );
-      if (!resource.bridgeId) return reply.send(resource.bytes);
       const html = resource.bytes.toString('utf8');
       const start = /^\s*<!doctype\s+html\s*>/i.exec(html)?.[0].length ?? 0;
       const boot = `<script type="importmap">{"imports":{"mar:ui":"/mini-app-ui.js"}}</script><script src="/mini-app-sdk.js" data-bridge="${resource.bridgeId}"></script>`;

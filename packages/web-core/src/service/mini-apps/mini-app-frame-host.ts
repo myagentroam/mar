@@ -5,10 +5,9 @@ interface MiniAppFrameOptions {
   onReady?: (() => void) | undefined;
   remote?: (method: string, key: string, value: Record<string, unknown>) => Promise<unknown>;
   dismiss?: (() => void) | undefined;
-  staticOnly?: boolean;
   feedback?: (kind: string, value: unknown, signal: AbortSignal) => Promise<unknown>;
   open?: (value: unknown) => { status: string };
-  context?: { surface: string; mode: string; apiRevision: number | null };
+  context?: { surface: string; mode: string; apiRevision: number };
   entry: string;
   bridgeId: string;
   title: string;
@@ -28,26 +27,24 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   let revealTimer: ReturnType<typeof setTimeout> | undefined;
   // A theme acknowledgement can arrive before the entry module has even loaded.
   let loaded = false;
-  let themed = !!options.staticOnly;
+  let themed = false;
   function reveal() {
     if (lifetime.signal.aborted || frame.style.visibility !== 'hidden') return;
     clearTimeout(revealTimer);
     frame.style.removeProperty('visibility');
     options.onReady?.();
   }
-  if (!options.staticOnly || options.onReady) {
-    frame.style.visibility = 'hidden';
-    frame.addEventListener(
-      'load',
-      () => {
-        loaded = true;
-        if (themed) reveal();
-        // Older SDKs may never acknowledge appearance.
-        else if (frame.style.visibility === 'hidden') revealTimer = setTimeout(reveal, 1000);
-      },
-      { once: true, signal: lifetime.signal }
-    );
-  }
+  frame.style.visibility = 'hidden';
+  frame.addEventListener(
+    'load',
+    () => {
+      loaded = true;
+      if (themed) reveal();
+      // Older SDKs may never acknowledge appearance.
+      else if (frame.style.visibility === 'hidden') revealTimer = setTimeout(reveal, 1000);
+    },
+    { once: true, signal: lifetime.signal }
+  );
   let port: MessagePort | undefined,
     closed = false,
     closing = false,
@@ -209,10 +206,7 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
         if (leaveMounted) frame.inert = true;
         else frame.hidden = true;
         // An unopened widget has no interactive editor or connected SDK to flush.
-        if (
-          options.staticOnly ||
-          (options.onReady && !port && frame.style.visibility === 'hidden')
-        ) {
+        if (options.onReady && !port && frame.style.visibility === 'hidden') {
           dispose();
           return finished.promise;
         }

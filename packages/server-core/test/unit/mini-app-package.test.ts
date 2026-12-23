@@ -38,13 +38,14 @@ describe('Mini App website package', () => {
     expect(prepareMiniAppPackage(exportMiniAppPackage(app))).toEqual(app);
     expect(app.manifest.widget?.entry).toBe('widget.html');
   });
-  test('keeps unsupported revisions readable, preserves no-SDK and requires explicit adaptation', () => {
-    expect(from({ apiRevision: null }).manifest.apiRevision).toBeNull();
+  test('records the revision, rejects null and requires explicit adaptation', () => {
+    expect(() => from({ apiRevision: null })).toThrow('APP_PACKAGE_INVALID');
     expect(from({ apiRevision: 2 }).needsAdaptation).toBe(true);
     const legacy = zip([entry, ['app.json', JSON.stringify({ apiRevision: 2 })]]);
     expect(prepareMiniAppPackage(legacy, 2, true).manifest.apiRevision).toBe(1);
     expect(prepareMiniAppPackage(zip([entry]), 2).needsAdaptation).toBe(true);
-    expect(prepareMiniAppPackage(zip([entry]), null).manifest.apiRevision).toBeNull();
+    const invalid = zip([entry, ['app.json', JSON.stringify({ apiRevision: null })]]);
+    expect(() => prepareMiniAppPackage(invalid, 2, true)).toThrow('APP_PACKAGE_INVALID');
   });
   test('rejects metadata that could impersonate a binding, expose a secret or target a missing entry', () => {
     for (const schema of [

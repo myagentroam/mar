@@ -5,7 +5,6 @@ const target = {
   appId: 'app',
   snapshotId: 'v1',
   entry: 'index.html',
-  sdk: true,
   chat: false,
   source: 'published',
   sessionHash: 'user-session'

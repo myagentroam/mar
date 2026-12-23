@@ -128,7 +128,7 @@ const displayFields = {
 };
 export const miniAppManifestSchema = z
   .strictObject({
-    apiRevision: z.number().int().positive().safe().nullable().optional(),
+    apiRevision: z.number().int().positive().safe().default(miniAppApiRevision),
     ...displayFields,
     locales: z
       .strictObject({
@@ -153,10 +153,7 @@ export const miniAppManifestSchema = z
   })
   .superRefine((value, ctx) => {
     const settings = Object.values(value.settings ?? {});
-    if (
-      settings.length > 128 ||
-      (value.apiRevision === null && (value.chat || settings.length > 0))
-    )
+    if (settings.length > 128)
       ctx.addIssue({ code: 'custom', message: 'Invalid Mini App settings' });
     for (const item of settings)
       if (
@@ -166,9 +163,7 @@ export const miniAppManifestSchema = z
       )
         ctx.addIssue({ code: 'custom', message: 'Invalid Mini App selection' });
   });
-export type MiniAppManifest = z.infer<typeof miniAppManifestSchema> & {
-  apiRevision: number | null;
-};
+export type MiniAppManifest = z.infer<typeof miniAppManifestSchema>;
 
 // Only presentation fields vary. Routes, permissions and settings always use the original manifest.
 export function localizedMiniApp<T extends Pick<MiniAppManifest, 'locales'>>(

@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { registerWebStaticRoutes } from '../../../packages/server-core/src/web-static-routes.js';
+import { registerMiniAppResourceRoutes } from '../../../packages/server-core/src/mini-apps/mini-app-resource-routes.js';
 import { registerMiniAppInstallation } from '../../../packages/server-core/src/mini-apps/mini-app-installation.js';
 /** Serve the built Console through production routing. Only account state and
  * current release selection are simulated for the browser-device matrix. */
@@ -27,6 +28,14 @@ export async function startMiniAppInstallation() {
     },
     resolve('mar-web-console/dist')
   );
+  registerMiniAppResourceRoutes(server, async (id, path) => {
+    if (!releases.has(id) || !/^\d+\.html$/u.test(path)) return undefined;
+    return {
+      entry: true,
+      bridgeId: 'test',
+      bytes: Buffer.from(`/fixture/${id}/${path.slice(0, -5)}`)
+    };
+  });
   registerWebStaticRoutes(server, resolve('mar-web-console/dist'));
   const origin = await server.listen({ host: '127.0.0.1', port: 0 });
   return { origin, releases, close: () => server.close() };

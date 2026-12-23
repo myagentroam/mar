@@ -470,7 +470,7 @@ HTML 模板使用短横线命名并写出结束标签，如 `MarInputNumber` 写
 
 ### 工作台提供哪些值
 
-启用 SDK 的页面无需导入 Vue。工作台将解析后的值发给应用，SDK 在应用的 `html` 元素写入以下变量、`data-theme` 和 `color-scheme`，然后在 `window` 触发 `mar:themechange`。纯静态模式（`apiRevision: null`）请自行提供配色。
+所有入口页面都会自动收到主题值，无需导入 Vue。工作台将解析后的值发给应用，SDK 在应用的 `html` 元素写入以下变量、`data-theme` 和 `color-scheme`，然后在 `window` 触发 `mar:themechange`。
 
 | 变量                   | 用途                                 |
 | ---------------------- | ------------------------------------ |

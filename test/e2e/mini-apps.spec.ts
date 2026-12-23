@@ -598,6 +598,13 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   // Reopening during outside dismissal must admit a fresh, visible document.
   const running = page.frameLocator('.mini-app-widget iframe').locator('body');
   await expect(running).toBeVisible();
+  // The uploaded entry contains only text. It receives the same SDK and theme as scripted apps.
+  await expect(running).toHaveText('Widget content');
+  expect(await running.evaluate(() => (window as any).mar.app.context.get())).toMatchObject({
+    surface: 'widget',
+    apiRevision: 1
+  });
+  await expect(running.locator('..')).toHaveAttribute('data-theme', /^(light|dark)$/);
   await running.evaluate((el) => el.append(' unsaved UI'));
   await railPins.last().evaluate((pin) => {
     document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));

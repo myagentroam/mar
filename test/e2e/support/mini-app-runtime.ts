@@ -40,7 +40,6 @@ export async function startMiniAppFixture({ image = false } = {}) {
     appId: 'app',
     userId: 1,
     snapshotId: 'v1',
-    sdk: true,
     chat: false,
     entry: 'index.html',
     source: 'published',

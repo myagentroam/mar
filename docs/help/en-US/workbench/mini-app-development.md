@@ -11,6 +11,8 @@ For editor completion, download `/mini-app-sdk.d.ts` from this site and include 
 
 Put `index.html` at the ZIP root and use relative paths. No build or external SDK is required. The page runs in an isolated frame. Do not rely on account cookies, the parent DOM, or direct browser storage. [Import and preview](mini-apps.md) only trusted code: previews can modify real records and call the linked chat.
 
+The platform injects `mar.app` into every entry page. Plain HTML works without calling the SDK or using Vue or MAR UI. You can omit `apiRevision` from `app.json`: the platform records the current API revision for new apps and preserves it on edits. Remove any `"apiRevision": null` before importing a ZIP.
+
 Add `app.json` beside the entry file to declare metadata, settings, and an optional widget. Include every referenced file. Use an SVG or PNG for the optional `icon`. Use a square image with sharp corners for best results. The workbench rounds the corners to fit each placement. To share a single entry, set the widget entry to `index.html` and check `(await mar.app.context.get()).surface` for `widget` or `standalone`.
 
 For bilingual apps, put the English `name`, `shortName`, and `description` at the top level and translations in `locales`. The workbench uses its current language. Each missing field falls back to `en-US`, then the top-level value.
@@ -19,7 +21,6 @@ For bilingual apps, put the English `name`, `shortName`, and `description` at th
 {
   "name": "Brief",
   "locales": { "zh-CN": { "name": "简报" } },
-  "apiRevision": 1,
   "widget": { "entry": "index.html", "width": 464, "height": 320 },
   "settings": { "region": { "type": "string", "default": "North" } }
 }
@@ -46,7 +47,7 @@ Continue with `cursor: page.nextCursor` and the same options until the cursor is
 
 ## Settings and Agent requests {#chat}
 
-To send requests to a chat or read receipts, add `"chat": true` at the top level of `app.json` and link a chat in **Settings**. This also applies to existing apps: update and publish a new version before using chat. Omitting the field or setting it to `false` disables chat access. Static pages (`"apiRevision": null`) cannot enable it.
+To send requests to a chat or read receipts, add `"chat": true` at the top level of `app.json` and link a chat in **Settings**. This also applies to existing apps: update and publish a new version before using chat. Omitting the field or setting it to `false` disables chat access.
 
 Read `await mar.app.config.get('region')`. Declare secret fields with `type: 'secret'` but never include their values in code, the ZIP, URLs, or logs. Share recipients can read any key the app can read. Chat requests may cost money or trigger external actions. Require a deliberate user action before sending.
 
