@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, provide } from 'vue';
 import type { ConversationItem, ConversationTurn } from '../../src/model/workbench.js';
 import ConversationToolDetail from '../../src/view/conversation/tool-detail/ConversationToolDetail.vue';
 import ConversationDetailPreview from '../../src/view/conversation/ConversationDetailPreview.vue';
@@ -12,6 +12,16 @@ type ToolDetailFixtureItem = Omit<ConversationItem, 'payload'> & {
   payload: Record<string, unknown>;
 };
 
+import {
+  createMiniAppCatalogService,
+  MINI_APP_CATALOG
+} from '../../src/service/mini-apps/mini-app-catalog-service.js';
+const artifactProbe = new URL(location.href).searchParams.has('mini-app-artifact');
+if (artifactProbe)
+  provide(
+    MINI_APP_CATALOG,
+    createMiniAppCatalogService({ request: async <T,>() => ({ items: [] }) as T })
+  );
 const integrated = new URL(location.href).searchParams.has('timeline');
 const compactProbe = new URL(location.href).searchParams.get('compact-probe');
 const compactInstalled = ref(compactProbe === 'history');
@@ -995,6 +1005,28 @@ const regularTurns = computed<ConversationTurn[]>(() => [
               }
             }
           }))
+        : []),
+      ...(artifactProbe
+        ? [
+            {
+              id: 'app-card',
+              kind: 'tool_call' as const,
+              status: 'COMPLETED' as const,
+              payload: {
+                toolName: 'app',
+                toolPresentation: {
+                  kind: 'EXTENSION',
+                  name: 'mini_app_artifact',
+                  data: {
+                    appId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+                    snapshotId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+                    widget: true,
+                    name: 'Delivery probe'
+                  }
+                }
+              }
+            }
+          ]
         : []),
       ...(listLayout ? listSamples : []),
       ...(taskSnapshotProbe ? [...taskSnapshots.value, otherProcessTasks] : []),

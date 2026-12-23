@@ -6,7 +6,7 @@ import AuthenticationUnavailable from '../../view/AuthenticationUnavailable.vue'
 import logoIcon from '../../assets/logo-icon.png';
 import QuickOpenDialog from '../../view/workspace/QuickOpenDialog.vue';
 import WorkbenchNavigation from '../../view/workbench/WorkbenchNavigation.vue';
-import WorkbenchNotes from './notes/WorkbenchNotes.vue';
+import MiniAppLauncher from '../mini-apps/MiniAppLauncher.vue';
 import PasswordGate from '../../view/PasswordGate.vue';
 import ImagePreviewDialogs from '../../view/conversation/ImagePreviewDialogs.vue';
 import type { WorkbenchShellView, WorkbenchSurfaceView } from '../workbench-contract.js';
@@ -240,14 +240,10 @@ function closeStandaloneFileWindow(): void {
         @cancel-upload="page.uploads.cancelWorkspaceUpload"
         @remove-upload="page.uploads.deleteWorkspaceUpload"
       >
-        <template #notes>
-          <WorkbenchNotes
-            v-if="page.identity.admin.userId !== undefined"
-            :disabled="page.files.standaloneFileMode"
-            :account-id="page.identity.admin.userId"
+        <template #mini-apps>
+          <MiniAppLauncher
+            v-if="page.identity.admin.userId !== undefined && !page.files.standaloneFileMode"
             :mobile="page.layout.mobileViewport"
-            :live-connected="page.application.liveConnected"
-            :request="page.notesRequest"
           />
         </template>
       </WorkbenchNavigation>

@@ -1,3 +1,5 @@
+import { miniAppShellPlugin } from '@myagentroam/web-core/build/mini-app-shell';
+import { miniAppUiBundlePlugin } from '@myagentroam/web-core/build/mini-app-ui';
 import { thirdPartyNoticesPlugin } from '@myagentroam/web-core/build/third-party-notices';
 import { markdownPreviewRuntimePlugin } from '@myagentroam/web-core/build/preview-runtime';
 import { directDownloadServiceWorkerPlugin } from '@myagentroam/web-core/build/direct-download-service-worker';
@@ -98,6 +100,11 @@ const proxy = (target: string, allowedOrigin: string): Record<string, string | P
     proxyServer.on('proxyReqWs', (request) => request.setHeader('origin', allowedOrigin));
   };
   return {
+    '^/apps/[a-f0-9-]{36}/(?:manifest[.]webmanifest|icons/)': {
+      target,
+      changeOrigin: false,
+      configure
+    },
     '/api/node/connect': { target, changeOrigin: false, ws: true, headers: { origin }, configure },
     '/api': { target, changeOrigin: false, ws: true, headers: { origin }, configure }
   };
@@ -112,6 +119,8 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     vue(),
     markdownPreviewRuntimePlugin(),
+    miniAppUiBundlePlugin(),
+    miniAppShellPlugin(serverTarget),
     directDownloadServiceWorkerPlugin(),
     docsRootRedirectPlugin(),
     webVersionManifestPlugin(),

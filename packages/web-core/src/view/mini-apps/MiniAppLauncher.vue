@@ -1,0 +1,573 @@
+<script setup lang="ts">
+import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
+import { useMiniAppWidgetSize } from '../../service/mini-apps/mini-app-widget-size.js';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { MarButton } from '@myagentroam/mar-ui/button';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { MarPopover } from '@myagentroam/mar-ui/popover';
+import { MarInput } from '@myagentroam/mar-ui/input';
+import { translate as t } from '../../service/locale-preference-service.js';
+import { showMessage } from '../../service/message-feedback-service.js';
+import { errorMessage } from '../../util/error-presentation.js';
+import {
+  useMiniAppCatalog,
+  miniAppUrl,
+  type MiniAppSummary
+} from '../../service/mini-apps/mini-app-catalog-service.js';
+import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
+import MiniAppSettings from './MiniAppSettings.vue';
+import MiniAppIcon from './MiniAppIcon.vue';
+import { openMiniAppRuntime } from '../../service/mini-apps/mini-app-runtime-client.js';
+// Own the visible surface and frame handoff. The catalog owns preferences;
+// only the runtime client may admit or release a running instance.
+const resize = useMiniAppWidgetSize();
+const { size } = resize;
+const trigger = ref<HTMLButtonElement>();
+const props = defineProps<{ mobile: boolean }>();
+const catalog = useMiniAppCatalog();
+const { launchable, pins, loading, error } = catalog;
+const open = ref(false),
+  query = ref(''),
+  active = shallowRef<MiniAppSummary>(),
+  target = ref<HTMLElement>();
+const matches = computed(() =>
+  [...pins.value, ...launchable.value.filter((a) => a.pinOrder === null)].filter((a) =>
+    [a.published?.name, a.published?.shortName, a.appId].some((s) =>
+      s?.toLowerCase().includes(query.value.trim().toLowerCase())
+    )
+  )
+);
+const label = (a: MiniAppSummary) => {
+  const name = a.published?.name ?? a.published?.shortName ?? a.appId;
+  const same = launchable.value.filter(
+    (b) => (b.published?.name ?? b.published?.shortName ?? b.appId) === name
+  );
+  if (same.length < 2) return name;
+  const owner = a.organizationId
+    ? t('miniApps.organization') + ' #' + a.organizationId
+    : t('miniApps.personal');
+  return (
+    name +
+    ' · ' +
+    owner +
+    (same.filter((b) => a.organizationId === b.organizationId).length > 1
+      ? ' · ' + a.appId.slice(0, 6)
+      : '')
+  );
+};
+let instance: Awaited<ReturnType<typeof openMiniAppRuntime>> | undefined;
+// Keep the hidden frame mounted until its SDK acknowledges the last local edit.
+// The next surface may be requested meanwhile but cannot replace the old frame.
+const retiring = shallowRef<MiniAppSummary>();
+const closing = computed(() => !!retiring.value);
+const displayed = computed(() => retiring.value ?? active.value);
+let generation = 0;
+async function release() {
+  generation++;
+  const old = instance;
+  instance = undefined;
+  if (!old) return;
+  retiring.value = active.value;
+
+  await old.close();
+  retiring.value = undefined;
+}
+const settings = shallowRef<MiniAppSummary>();
+function menu(app: MiniAppSummary, action: unknown) {
+  if (action === 'settings') {
+    open.value = false;
+    settings.value = app;
+  } else if (action === 'open') window.open(miniAppUrl(app), '_blank', 'noopener,noreferrer');
+  else if (action === 'pin')
+    void catalog.togglePin(app).catch((e) => showMessage(errorMessage(e), 'error', e));
+}
+function adjacent(app: MiniAppSummary, step: number) {
+  return pins.value[pins.value.findIndex((pin) => pin.appId === app.appId) + step];
+}
+function movePin(source: MiniAppSummary | undefined, target: MiniAppSummary | undefined) {
+  if (
+    !source ||
+    !target ||
+    target.pinOrder === null ||
+    source.appId === target.appId ||
+    catalog.busy.value
+  )
+    return;
+  void catalog
+    .prefer(source, { pinOrder: target.pinOrder })
+    .catch((e) => showMessage(errorMessage(e), 'error', e));
+}
+let dragging: MiniAppSummary | undefined;
+const dropTarget = ref<string>();
+function dragOver(event: DragEvent, app: MiniAppSummary) {
+  if (!dragging || app.pinOrder === null || app.appId === dragging.appId) return;
+  event.preventDefault();
+  dropTarget.value = app.appId;
+}
+function endDrag() {
+  dragging = undefined;
+  dropTarget.value = undefined;
+}
+function drop(app: MiniAppSummary) {
+  movePin(dragging, app);
+  endDrag();
+}
+// Only the pin handle captures touch: the rest of the grid stays scrollable.
+function startPin(event: PointerEvent, app: MiniAppSummary) {
+  if (!event.isPrimary || event.button !== 0) return;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  dragging = app;
+}
+function trackPin(event: PointerEvent) {
+  if (!(event.currentTarget as HTMLElement).hasPointerCapture(event.pointerId)) return;
+  const id = document
+    .elementFromPoint(event.clientX, event.clientY)
+    ?.closest<HTMLElement>('[data-pin-id]')?.dataset.pinId;
+  dropTarget.value = id !== dragging?.appId ? id : undefined;
+}
+function finishPin(event: PointerEvent) {
+  if (!(event.currentTarget as HTMLElement).hasPointerCapture(event.pointerId)) return;
+  trackPin(event);
+  movePin(
+    dragging,
+    pins.value.find((pin) => pin.appId === dropTarget.value)
+  );
+  endDrag();
+}
+function toggle() {
+  open.value = !open.value;
+}
+function select(event: MouseEvent, a: MiniAppSummary) {
+  if (
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.button !== 0 ||
+    !a.published?.widget
+  )
+    return;
+  event.preventDefault();
+  if (closing.value) return;
+  if (active.value?.appId === a.appId) {
+    open.value = false;
+    return;
+  }
+  if (active.value) void release();
+  resize.reset(a.published.widget);
+  active.value = a;
+  open.value = true;
+}
+watch(
+  open,
+  (value) => {
+    if (!value) {
+      void release();
+      active.value = undefined;
+      query.value = '';
+    } else if (!active.value) void catalog.refresh();
+  },
+  { flush: 'sync' }
+);
+watch(target, async (element) => {
+  const app = active.value;
+  if (!element || !app) return;
+  const current = generation;
+  await nextTick();
+  if (current !== generation) return;
+  try {
+    const next = await openMiniAppRuntime(catalog.http, element, {
+      appId: app.appId,
+      surface: 'widget',
+      live: catalog.live,
+      dismiss() {
+        if (current !== generation) return;
+        open.value = false;
+        trigger.value?.focus({ preventScroll: true });
+      },
+      title: label(app),
+      onFailure(code) {
+        showMessage(
+          t(
+            code === 'LOCAL_WRITE_FAILED'
+              ? 'miniApps.draftFailed'
+              : code === 'HANDOFF_UNCONFIRMED'
+                ? 'miniApps.handoffFailed'
+                : 'miniApps.expired'
+          ),
+          'error'
+        );
+      }
+    });
+    if (current !== generation) next.revoke();
+    else {
+      instance = next;
+      resize.reset(next.manifest.widget, next.userId, app.appId);
+    }
+  } catch (e) {
+    if (current === generation) {
+      open.value = false;
+      showMessage(errorMessage(e), 'error', e);
+    }
+  }
+});
+watch(launchable, (items) => {
+  if (active.value && !items.some((a) => a.appId === active.value?.appId)) {
+    instance?.revoke();
+    open.value = false;
+  }
+});
+watch(catalog.previewGeneration, () => {
+  open.value = false;
+});
+const mobileReturn = createMobileLayerHistoryService({
+  isOpen: () => open.value,
+  close: () => {
+    open.value = false;
+  }
+});
+onMounted(mobileReturn.start);
+onBeforeUnmount(mobileReturn.dispose);
+onMounted(catalog.refresh);
+onBeforeUnmount(() => {
+  generation++;
+  instance?.revoke();
+});
+</script>
+<template>
+  <MarPopover
+    :visible="open || closing"
+    @update:visible="open = $event"
+    trigger="click"
+    :hide-after="0"
+    :show-arrow="false"
+    :placement="props.mobile ? 'bottom-end' : 'right-end'"
+    width="max-content"
+    :popper-style="{ '--mar-ui-popup-padding': '0', visibility: closing ? 'hidden' : undefined }"
+    popper-class="mar-content-popover"
+  >
+    <template #reference
+      ><button
+        ref="trigger"
+        v-tooltip="{ content: t('miniApps.title'), placement: 'right', disabled: open }"
+        class="nav-menu-button mar-icon-action"
+        type="button"
+        :aria-expanded="open"
+        :aria-label="t('miniApps.title')"
+        @click="toggle"
+      >
+        <MarIcon name="mini-apps" aria-hidden="true" /></button
+    ></template>
+    <section
+      v-if="displayed"
+      :key="displayed.appId"
+      class="mini-app-widget"
+      :style="{ width: props.mobile ? '100vw' : size.width + 'px' }"
+      :aria-label="label(displayed)"
+    >
+      <header>
+        <MiniAppIcon
+          v-if="displayed.published?.icon"
+          class="widget-icon"
+          :app="displayed"
+          :snapshot="displayed.publishedSnapshotId!"
+          :label="label(displayed)"
+        />
+        <strong>{{ label(displayed) }}</strong
+        ><button
+          v-if="!props.mobile"
+          type="button"
+          class="mini-app-resize"
+          :aria-label="t('miniApps.resize')"
+          @pointerdown="resize.start"
+          @pointermove="resize.move"
+          @lostpointercapture="resize.finish"
+          @keydown="resize.adjust"
+        >
+          ↗</button
+        ><a
+          :href="miniAppUrl(displayed)"
+          target="_blank"
+          rel="noopener"
+          :aria-label="t('miniApps.open')"
+          ><MarIcon name="external-link" /></a
+        ><MarButton text :aria-label="t('miniApps.close')" @click="open = false"
+          ><MarIcon name="close"
+        /></MarButton>
+      </header>
+      <div
+        ref="target"
+        class="mini-app-document"
+        :style="{ height: props.mobile ? '100dvh' : size.height + 'px' }"
+      />
+    </section>
+    <section v-else-if="open" class="mini-app-launcher" :aria-label="t('miniApps.title')">
+      <header>
+        <MarInput
+          prefix-icon="search"
+          v-model="query"
+          clearable
+          :placeholder="t('miniApps.search')"
+          :aria-label="t('miniApps.search')"
+        />
+      </header>
+      <p v-if="error" role="alert">
+        {{ errorMessage(error) }}
+        <MarButton text @click="catalog.refresh">{{ t('miniApps.refresh') }}</MarButton>
+      </p>
+      <p v-else-if="!matches.length" role="status">
+        {{ t(loading ? 'miniApps.loading' : query ? 'miniApps.noResults' : 'miniApps.none') }}
+      </p>
+      <div class="mini-app-grid">
+        <div
+          class="mini-app-tile"
+          :data-pin-id="app.pinOrder !== null ? app.appId : undefined"
+          v-for="app in matches"
+          :key="app.appId"
+          :class="{ 'pin-target': dropTarget === app.appId }"
+          @dragover="dragOver($event, app)"
+          @dragleave="dropTarget = undefined"
+          @drop.prevent="drop(app)"
+        >
+          <a
+            :draggable="app.pinOrder !== null"
+            @dragstart="dragging = app"
+            @dragend="endDrag"
+            :href="miniAppUrl(app)"
+            :aria-label="
+              [label(app), app.indicator?.text, app.indicator?.title].filter(Boolean).join(' · ')
+            "
+            :title="app.indicator?.title ?? label(app)"
+            target="_blank"
+            rel="noopener"
+            @click="select($event, app)"
+            ><span><MiniAppIcon :app="app" :label="label(app)" /></span
+            ><small>{{
+              label(app) === app.published?.name
+                ? (app.published?.shortName ?? label(app))
+                : label(app)
+            }}</small></a
+          >
+          <span
+            v-if="app.pinOrder !== null"
+            class="pin-mark"
+            aria-hidden="true"
+            @pointerdown.prevent="startPin($event, app)"
+            @pointermove="trackPin"
+            @pointerup="finishPin"
+            @lostpointercapture="endDrag"
+            ><MarIcon name="pin"
+          /></span>
+          <MarDropdown trigger="click" @command="menu(app, $event)">
+            <button
+              class="mar-icon-action tile-actions"
+              type="button"
+              :aria-label="t('miniApps.more', { name: label(app) })"
+            >
+              <MarIcon name="more" />
+            </button>
+            <template #dropdown
+              ><MarDropdownMenu>
+                <MarDropdownItem icon="external-link" command="open">{{
+                  t('miniApps.open')
+                }}</MarDropdownItem>
+                <MarDropdownItem
+                  command="pin"
+                  :icon="app.pinOrder === null ? 'pin' : 'pin-off'"
+                  :disabled="catalog.busy.value"
+                  >{{
+                    t(app.pinOrder === null ? 'miniApps.pin' : 'miniApps.unpin')
+                  }}</MarDropdownItem
+                >
+                <template v-if="app.pinOrder !== null && pins.length > 1">
+                  <MarDropdownItem
+                    v-for="step in [-1, 1]"
+                    :key="step"
+                    :icon="step < 0 ? 'arrow-up' : 'arrow-down'"
+                    :disabled="catalog.busy.value || !adjacent(app, step)"
+                    @click="movePin(app, adjacent(app, step))"
+                    >{{
+                      t(step < 0 ? 'miniApps.pinEarlier' : 'miniApps.pinLater')
+                    }}</MarDropdownItem
+                  >
+                </template>
+                <MarDropdownItem icon="settings" command="settings">{{
+                  t('miniApps.settings')
+                }}</MarDropdownItem>
+              </MarDropdownMenu></template
+            >
+          </MarDropdown>
+        </div>
+      </div>
+    </section>
+  </MarPopover>
+  <a
+    v-for="app in props.mobile ? [] : pins.slice(0, 5)"
+    :key="app.appId"
+    class="mini-app-pin"
+    draggable="true"
+    @dragstart="dragging = app"
+    :class="{ 'pin-target': dropTarget === app.appId }"
+    @dragover="dragOver($event, app)"
+    @dragleave="dropTarget = undefined"
+    @drop.prevent="drop(app)"
+    @dragend="endDrag"
+    :aria-label="
+      [label(app), app.indicator?.text, app.indicator?.title].filter(Boolean).join(' · ')
+    "
+    :title="app.indicator?.title ?? label(app)"
+    :href="miniAppUrl(app)"
+    target="_blank"
+    rel="noopener"
+    @click="select($event, app)"
+    ><MiniAppIcon :app="app" :label="label(app)"
+  /></a>
+  <MiniAppSettings v-if="settings" :app="settings" :draft="false" @close="settings = undefined" />
+</template>
+<style scoped>
+.mini-app-launcher,
+.mini-app-widget {
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  overflow: auto;
+  max-height: calc(100dvh - 64px);
+}
+.mini-app-launcher {
+  width: 424px;
+  padding: 14px;
+}
+header,
+.mini-app-grid a,
+.mini-app-pin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mini-app-widget .widget-icon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+header > :first-child,
+.mini-app-widget strong {
+  flex: 1;
+  min-width: 0;
+}
+header a {
+  white-space: nowrap;
+}
+.mini-app-widget header {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--mar-workbench-divider);
+}
+.mini-app-widget strong,
+small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.mini-app-resize {
+  touch-action: none;
+  cursor: nesw-resize;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  min-width: 28px;
+  min-height: 28px;
+}
+.mini-app-document {
+  max-height: calc(100dvh - 120px);
+}
+.mini-app-document :deep(iframe) {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+.mini-app-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 12px 6px;
+  margin-top: 16px;
+}
+.mini-app-tile {
+  position: relative;
+  min-width: 0;
+}
+.tile-actions {
+  position: absolute;
+  inset-block-start: 0;
+  z-index: 1;
+  inset-inline-end: 0;
+  width: 24px;
+  height: 24px;
+}
+.mini-app-grid a {
+  min-width: 0;
+  flex-direction: column;
+  color: inherit;
+  text-decoration: none;
+}
+.pin-mark {
+  position: absolute;
+  inset: 0 auto auto 0;
+  color: var(--mar-color-accent);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+.pin-mark :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
+@media (pointer: coarse) {
+  .pin-mark,
+  .tile-actions {
+    width: 30px;
+    height: 30px;
+  }
+}
+.pin-target {
+  outline: 2px solid var(--mar-control-focus);
+  border-radius: var(--mar-radius-surface);
+}
+.mini-app-tile > a[draggable='true'] {
+  cursor: grab;
+}
+.mini-app-tile > a {
+  padding: 10px 0 6px;
+  border-radius: var(--mar-radius-surface);
+}
+.mini-app-tile > a:hover,
+.mini-app-tile > a:focus-visible {
+  background: var(--mar-fill-row-hover);
+}
+.mini-app-grid small {
+  font-size: var(--mar-font-size-detail);
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.mini-app-grid a > span,
+.mini-app-pin {
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--mar-fill-muted);
+  width: 48px;
+  height: 48px;
+  font-size: 20px;
+}
+.mini-app-pin {
+  width: 32px;
+  height: 32px;
+  margin: auto;
+  text-decoration: none;
+  color: inherit;
+}
+</style>

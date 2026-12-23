@@ -245,7 +245,7 @@ const menuFocus = createMobileSurfaceFocusService({
   close: () => emit('closeMobileSidebar')
 });
 onBeforeUnmount(menuFocus.dispose);
-const desktopNotesId = useId();
+const desktopAppsId = useId();
 
 const forwardOpenWorkspace = (nodeId: string, workspaceId: string) =>
   emit('openWorkspace', nodeId, workspaceId);
@@ -341,12 +341,6 @@ function runBlankMenuCommand(command: string): void {
       </a>
     </header>
     <aside class="activity-rail" :aria-label="$t('navigation.main')">
-      <div v-if="$slots.notes" v-show="mobileViewport" class="activity-rail-notes">
-        <!-- Keep one Notes instance across the breakpoint so moving the entry cannot discard drafts. -->
-        <Teleport defer :to="`#${desktopNotesId}`" :disabled="mobileViewport"
-          ><slot name="notes"
-        /></Teleport>
-      </div>
       <nav :aria-label="$t('navigation.main')">
         <WorkbenchActivityCenter
           :service="notificationService"
@@ -366,12 +360,17 @@ function runBlankMenuCommand(command: string): void {
         />
         <span v-if="!mobileViewport" class="activity-rail-divider" aria-hidden="true" />
         <template v-for="item in navigationItems" :key="item.id">
+          <span
+            v-if="!mobileViewport && $slots['mini-apps'] && item.id === 'management'"
+            class="activity-rail-divider"
+            aria-hidden="true"
+          />
           <!-- Teleport retains its target while disabled, including on a mobile-first mount. -->
           <div
-            v-if="$slots.notes && item.id === 'management'"
+            v-if="$slots['mini-apps'] && item.id === 'management'"
             v-show="!mobileViewport"
-            :id="desktopNotesId"
-            class="utility"
+            :id="desktopAppsId"
+            class="desktop-apps"
           />
           <button
             v-if="!mobileViewport"
@@ -408,6 +407,11 @@ function runBlankMenuCommand(command: string): void {
           </span>
         </MarLink>
       </nav>
+      <div v-if="$slots['mini-apps']" v-show="mobileViewport" class="activity-rail-mini-apps">
+        <Teleport defer :to="`#${desktopAppsId}`" :disabled="mobileViewport"
+          ><slot name="mini-apps"
+        /></Teleport>
+      </div>
       <div v-show="!mobileViewport" class="activity-rail-footer">
         <WebPerformanceIndicator
           v-model:mobile-open="mobilePerformanceOpen"
@@ -692,7 +696,7 @@ function runBlankMenuCommand(command: string): void {
   pointer-events: none;
 }
 
-.activity-rail-notes,
+.activity-rail-mini-apps,
 .activity-rail-footer {
   display: grid;
   flex: none;
@@ -815,6 +819,11 @@ function runBlankMenuCommand(command: string): void {
     font-size: 16px;
   }
 
+  .desktop-apps {
+    display: grid;
+    gap: var(--mar-activity-rail-gap);
+    flex: none;
+  }
   .activity-rail nav > .utility {
     margin-top: auto;
   }
@@ -983,11 +992,11 @@ function runBlankMenuCommand(command: string): void {
     padding: 0;
     overflow: visible;
   }
-  .activity-rail-notes {
+  .activity-rail-mini-apps {
     width: var(--mobile-nav-button-size);
   }
 
-  .activity-rail-notes :deep(button.nav-menu-button) {
+  .activity-rail-mini-apps :deep(button.nav-menu-button) {
     width: var(--mobile-nav-button-size);
     height: var(--mobile-nav-button-size);
     min-height: 0;

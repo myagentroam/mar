@@ -122,7 +122,7 @@ test('Skill settings show the available internal catalog and remove Skill Center
   const navigationItems = primaryNavigation
     .getByRole('button')
     .or(primaryNavigation.getByRole('link'));
-  const names = ['会话与通知', '工作', '自动化', '便签', '管理', '设置', '帮助'];
+  const names = ['会话与通知', '工作', '自动化', '小程序', '管理', '设置', '帮助'];
   await expect(page.getByRole('radio', { name: '对话', exact: true })).toBeVisible();
   await expect(navigationItems).toHaveCount(names.length);
   for (const [index, name] of names.entries()) {

@@ -8,7 +8,9 @@ import {
 import {
   type AgentOperationPresentation,
   fileChangeDiffSchema,
-  notificationInputSchema
+  notificationInputSchema,
+  miniAppArtifactSchema,
+  type MiniAppArtifactReference
 } from '@myagentroam/protocol';
 import { conversationPayload } from './conversation-history.js';
 import { showsContextCompaction } from './conversation-compaction.js';
@@ -38,6 +40,7 @@ export type ConversationDisplayItem =
       readonly type: 'item';
       readonly id: string;
       readonly item: ConversationItem;
+      readonly miniApp?: MiniAppArtifactReference;
       readonly notification?: ReturnType<typeof notificationInputSchema.parse>;
     }
   | {
@@ -283,6 +286,10 @@ export function conversationDisplayItems(
       return [];
     if (item.kind === 'tool_call' && item.status === 'COMPLETED' && !item.permissionStop) {
       const presentation = conversationPayload(conversationPayload(item.payload)?.toolPresentation);
+      if (presentation?.kind === 'EXTENSION' && presentation.name === 'mini_app_artifact') {
+        const ref = miniAppArtifactSchema.safeParse(presentation.data);
+        if (ref.success) return [{ type: 'item', id: item.id, item, miniApp: ref.data }];
+      }
       if (presentation?.kind === 'EXTENSION' && presentation.name === 'sent_notification') {
         const notice = notificationInputSchema.safeParse(presentation.data);
         if (notice.success) return [{ type: 'item', id: item.id, item, notification: notice.data }];

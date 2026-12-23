@@ -54,3 +54,5 @@ export const vMarLoading: Directive<HTMLElement, boolean> = {
     update(target, binding.value, binding.arg, !Object.hasOwn(vnode.props ?? {}, 'aria-busy')),
   beforeUnmount: release
 };
+
+export { default as MarBusyIndicator } from './MarBusyIndicator.vue';

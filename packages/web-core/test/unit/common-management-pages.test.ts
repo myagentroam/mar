@@ -32,6 +32,7 @@ describe('Common management catalog', () => {
       'network-proxies',
       'mar-agent-models',
       'conversation-templates',
+      'mini-apps',
       'configuration',
       'system'
     ]);

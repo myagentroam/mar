@@ -36,6 +36,10 @@ interface WorkbenchLiveConnectionOptions {
   readonly endpoint?: () => string;
   readonly canConnect: () => boolean;
   readonly onEvent: (event: WorkbenchLiveEvent) => void;
+  readonly onMiniAppChanged?: (
+    id: string,
+    change: import('./mini-apps/mini-app-live-client.js').MiniAppStoreChange
+  ) => void;
   readonly onAutomationChanged?: (message: AutomationChangedMessage) => void;
   readonly onNotificationMessage?: (message: unknown) => boolean;
   readonly onResyncRequired: (nodeId: string) => void;
@@ -224,6 +228,21 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
       const parsed = remoteDesktopRelayServerMessageSchema.safeParse(message);
       if (!parsed.success) options.onInvalidMessage();
       else options.onDesktopRelayMessage?.(parsed.data);
+      return;
+    }
+    if (message.type === 'miniApp.changed' && typeof message.appId === 'string') {
+      const change =
+        message.change as import('./mini-apps/mini-app-live-client.js').MiniAppStoreChange;
+      if (
+        change?.type === 'resync' ||
+        (change?.type === 'receipt' && typeof change.receipt?.requestId === 'string') ||
+        (change?.type === 'change' &&
+          typeof change.key === 'string' &&
+          Number.isSafeInteger(change.revision) &&
+          (change.operation === 'set' || change.operation === 'delete'))
+      )
+        options.onMiniAppChanged?.(message.appId, change);
+      else options.onInvalidMessage();
       return;
     }
     if (message.type === 'automation.changed') {

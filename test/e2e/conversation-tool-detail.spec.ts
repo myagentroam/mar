@@ -2235,3 +2235,61 @@ for (const width of [1280, 390]) {
     });
   }
 }
+
+test('Mini App artifact opens only on demand and switches surface without changing snapshot', async ({
+  page
+}) => {
+  const appId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    snapshotId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const refs: unknown[] = [];
+  await page.route('**/api/experimental/apps/*/preview', (route) => {
+    const data = route.request().postDataJSON();
+    refs.push(data);
+    return route.fulfill({
+      json: { url: `/apps/${appId}/snapshots/${snapshotId}/#preview=${data.surface}` }
+    });
+  });
+  await page.route('**/api/experimental/apps/*/runtime', (route) => {
+    const surface = route.request().postDataJSON().token;
+    return route.fulfill({
+      json: {
+        appId,
+        userId: '1',
+        runtimeId: surface,
+        credential: 'fixture',
+        bridgeId: 'fixture',
+        snapshotId,
+        manifest: { name: 'Delivery probe', apiRevision: null },
+        icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        surface,
+        mode: 'preview',
+        entry: '/fixture/' + surface,
+        expiresAt: Date.now() + 600000
+      }
+    });
+  });
+  await page.route('**/fixture/*', (route) =>
+    route.fulfill({ contentType: 'text/html', body: new URL(route.request().url()).pathname })
+  );
+  await page.goto(
+    `${fixture.url}conversation-tool-detail.html?timeline&mini-app-artifact&locale=zh-CN&theme=dark`
+  );
+  const card = page.getByRole('link', { name: /Delivery probe/ });
+  await expect(card).toBeVisible();
+  await expect(card).toHaveAttribute('href', `/apps/${appId}/snapshots/${snapshotId}/`);
+  expect(refs).toEqual([]);
+  await card.click();
+  const modal = page.getByRole('dialog', { name: 'Delivery probe' });
+  await expect(modal.frameLocator('iframe').locator('body')).toHaveText('/fixture/standalone');
+  await expect(modal.locator('header img')).toBeVisible();
+  await modal.locator('.actions button').first().click();
+  await expect(modal.frameLocator('iframe').locator('body')).toHaveText('/fixture/widget');
+  await expect(modal.locator('iframe')).toHaveCount(1);
+  expect(refs).toEqual([
+    { snapshotId, surface: 'standalone' },
+    { snapshotId, surface: 'widget' }
+  ]);
+  await page.keyboard.press('Escape');
+  await expect(modal).not.toBeVisible();
+  await expect(card).toBeVisible();
+});

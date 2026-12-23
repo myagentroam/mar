@@ -23,6 +23,7 @@ export type CommonManagementSection =
   | 'network-proxies'
   | 'mar-agent-models'
   | 'conversation-templates'
+  | 'mini-apps'
   | 'configuration'
   | 'system';
 export function createCommonManagementPages(): readonly ManagementPageDefinition<CommonManagementSection>[] {
@@ -162,6 +163,19 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
         nodes,
         writable: admin.managementWritable === true
       })
+    },
+    {
+      id: 'mini-apps',
+      order: 115,
+      labelKey: 'miniApps.title',
+      icon: 'mini-apps',
+      component: defineAsyncComponent({
+        loader: () => import('../view/mini-apps/MiniAppManagement.vue'),
+        loadingComponent,
+        delay: 0
+      }),
+      visible: () => true,
+      props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
     },
     {
       id: 'configuration',

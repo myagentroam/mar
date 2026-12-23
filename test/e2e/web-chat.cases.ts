@@ -1141,7 +1141,7 @@ test('Conversation cards share visual hierarchy across themes and viewport sizes
   );
   await selectMobileMode(page, 'Automations');
   await expect(page.locator('.brand-menu-trigger')).toHaveText('Automations');
-  await expect(page.locator('.activity-rail-notes button')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.activity-rail-mini-apps button')).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.conversation-mobile-files-button')).toHaveCount(0);
   await page.screenshot({
     path: testInfo.outputPath('narrow-automation.png'),

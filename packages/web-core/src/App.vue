@@ -18,6 +18,10 @@ import { localePreferenceService } from './service/locale-preference-service.js'
 import { connectConsoleFocusIndication } from './service/console-focus-indication.js';
 import { consoleKeyboardShortcutService } from './service/console-keyboard-shortcut-service.js';
 import SharedTooltipHost from './view/overlays/SharedTooltipHost.vue';
+const MiniAppPage = defineAsyncComponent(() => import('./view/mini-apps/MiniAppPage.vue'));
+const miniApp = /^[/]apps[/]([a-f0-9-]{36})(?:[/](snapshots|shares)[/]([a-f0-9-]{36}))?[/]?$/u.exec(
+  location.pathname
+);
 const SessionSharePage = defineAsyncComponent(
   () => import('./view/conversation/SessionSharePage.vue')
 );
@@ -71,7 +75,7 @@ onMounted(() => {
       `/console${location.search}${location.hash}`
     );
   // Context menus belong to the local work surface, never the application shell.
-  if (!standaloneDesktop && !standaloneFencePreview)
+  if (!miniApp && !standaloneDesktop && !standaloneFencePreview)
     document.addEventListener('keydown', consoleKeyboardShortcutService.handle, { capture: true });
 });
 onBeforeUnmount(() => {
@@ -85,7 +89,14 @@ onBeforeUnmount(() => {
 <template>
   <SharedTooltipHost />
   <Suspense @resolve="revealApplication">
-    <SessionSharePage v-if="shareId" :share-id="shareId" />
+    <MiniAppPage
+      v-if="miniApp"
+      :app-id="miniApp[1]!"
+      :preview="miniApp[2] === 'snapshots'"
+      :snapshot-id="miniApp[2] === 'snapshots' ? miniApp[3] : undefined"
+      :share-id="miniApp[2] === 'shares' ? miniApp[3] : undefined"
+    />
+    <SessionSharePage v-else-if="shareId" :share-id="shareId" />
     <RemoteDesktopPage v-else-if="standaloneDesktop" :node-id="remoteDesktopNode!" />
     <StandaloneFencePreviewPage v-else-if="standaloneFencePreview" />
     <component :is="filePreview" v-else-if="standaloneFilePreview" />

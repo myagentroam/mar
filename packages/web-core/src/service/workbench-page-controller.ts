@@ -1,3 +1,4 @@
+import { authenticatedMiniAppTarget } from './mini-apps/mini-app-navigation.js';
 /**
  * Workbench application composition root.
  * Creates domain owners, connects narrow cross-domain ports, and wires the page lifecycle.
@@ -10,6 +11,10 @@
  * ordinary page disposal stays with each domain and preserves allowed refresh recovery.
  * Views consume explicit view contracts, not this factory's inferred return type.
  */
+import {
+  MINI_APP_CATALOG,
+  createMiniAppCatalogService
+} from './mini-apps/mini-app-catalog-service.js';
 import type { QuickOpenCandidate } from './quick-open-service.js';
 import { chatTab } from './workbench-tab-collection.js';
 import { dismissMarDialogs, getMarDialogLayer } from '@myagentroam/mar-ui/dialog';
@@ -265,6 +270,8 @@ export function createWorkbenchPageController<
 
   const workbenchHttpService = baseState.http;
   provide(WORKBENCH_HTTP_KEY, workbenchHttpService);
+  const miniApps = createMiniAppCatalogService(workbenchHttpService);
+  provide(MINI_APP_CATALOG, miniApps);
 
   const { request, renewCsrfToken } = workbenchHttpService;
   const workspaceToolsHttp = workbenchHttpService;
@@ -434,6 +441,7 @@ export function createWorkbenchPageController<
   const workbenchLiveConnection = createWorkbenchLiveService({
     diagnostics: webPerformanceDiagnostics,
     canConnect: () => admin.value.authenticated && !admin.value.mustChangePassword,
+    onMiniAppChanged: miniApps.live.changed,
     onAutomationChanged: ({ nodeId, workspaceId }) => {
       scheduleInvalidation.value = { nodeId, workspaceId };
     },
@@ -481,6 +489,7 @@ export function createWorkbenchPageController<
       asidePaneController.restoreVisibleWatch();
     },
     onConnectionRestored: () => {
+      miniApps.live.resync();
       // A browser can miss both terminal events and a Node replacement while offline.
       conversationWorkspace.clearActivity();
       if (view.value !== 'conversations') {
@@ -1543,6 +1552,11 @@ export function createWorkbenchPageController<
   }
 
   async function handleAuthenticated(): Promise<void> {
+    const target = authenticatedMiniAppTarget(new URL(location.href));
+    if (target) {
+      location.replace(target);
+      return;
+    }
     const generation = ++authenticationRestoreGeneration;
     startWebVersionUpdateCheck();
     void refreshServerCapabilities();
@@ -1620,6 +1634,14 @@ export function createWorkbenchPageController<
     if (storageUserId === userId) return;
     const local = createAccountStorage(localStorage, userId);
     const session = createAccountStorage(sessionStorage, userId);
+    // Remove only retired Notes state for the authenticated account.
+    try {
+      local.removeItem('mar.workbench.notes.size.v1');
+      localStorage.removeItem('mar.workbench.notes.selection.' + userId);
+      sessionStorage.removeItem('mar.workbench.notes.drafts.v1.' + userId);
+    } catch {
+      /* Browser storage can be disabled. */
+    }
     storageUserId = userId;
     accountStorage.value = local;
     composerSendHistory.bindStorage(local);
@@ -2817,7 +2839,6 @@ export function createWorkbenchPageController<
       workspaceRegistrationReady,
       closeWorkspaceRegistration
     }),
-    notesRequest: request,
     settings: proxyRefs({
       quickPrompts: quickPromptTargets.prompts,
       quickPromptsLoading: quickPromptTargets.loading,

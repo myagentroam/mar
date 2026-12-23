@@ -1,0 +1,69 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import type { MiniAppSummary } from '../../service/mini-apps/mini-app-catalog-service.js';
+import { miniAppsRoot } from '../../service/mini-apps/mini-app-runtime-client.js';
+const props = defineProps<{ app: MiniAppSummary; label: string; snapshot?: string }>();
+const failed = ref<string>();
+const source = computed(() => {
+  const id = props.snapshot ?? props.app.publishedSnapshotId;
+  if (
+    !id ||
+    (id === props.app.publishedSnapshotId && !props.app.published?.icon) ||
+    (id === props.app.draftSnapshotId && !props.app.draft?.icon)
+  )
+    return;
+  return miniAppsRoot + '/' + props.app.appId + '/icon?v=' + id;
+});
+</script>
+<template>
+  <span class="symbol" aria-hidden="true">
+    <img
+      v-if="source && source !== failed"
+      :key="source"
+      :src="source"
+      draggable="false"
+      alt=""
+      @error="failed = source"
+    />
+    <template v-else>{{ Array.from(label)[0] }}</template>
+    <b v-if="!snapshot && app.indicator" :data-status="app.indicator.status">{{
+      app.indicator.text
+    }}</b>
+  </span>
+</template>
+<style scoped>
+.symbol {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 22%;
+}
+b {
+  position: absolute;
+  inset: -3px -5px auto auto;
+  max-width: 95%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 16px;
+  min-height: 9px;
+  min-width: 9px;
+  border-radius: 10px;
+  padding-inline: 3px;
+  background: var(--mar-color-accent);
+  color: var(--mar-bg-panel);
+}
+b[data-status='danger'],
+b[data-status='error'] {
+  background: var(--mar-color-danger-text);
+}
+</style>

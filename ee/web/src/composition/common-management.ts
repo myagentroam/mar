@@ -20,9 +20,11 @@ const loadingComponent = {
 export function createCommonManagementPages(
   systemInformationExtension?: Component
 ): readonly ManagementPageDefinition[] {
-  const extensions: Record<
-    CommonManagementSection,
-    Pick<ManagementPageDefinition, 'component' | 'visible' | 'props'>
+  const extensions: Partial<
+    Record<
+      CommonManagementSection,
+      Pick<ManagementPageDefinition, 'component' | 'visible' | 'props'>
+    >
   > = {
     'conversation-templates': {
       component: defineAsyncComponent({

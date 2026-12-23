@@ -545,6 +545,8 @@ export async function mockConsoleApi(
   await routing.route('**/api/auth/preferences/intelligent-ui', (route) =>
     route.request().method() === 'GET' ? json(route, { enabled: true }) : route.fallback()
   );
+  // Mock accounts have no Server session. Keep the launcher catalog in the same fixture.
+  await routing.route('**/api/experimental/apps', (route) => json(route, { items: [] }));
   await routing.route(/\/api\/notifications(?:\/.*)?$/, (route) =>
     json(route, route.request().method() === 'GET' ? { notifications: [] } : {})
   );

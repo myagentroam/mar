@@ -128,6 +128,8 @@
     "./markdown-preview-preference": "./src/service/markdown-preview-preference-service.ts",
     "./file-preview": "./src/util/file-preview.ts",
     "./markdown-preview": "./src/util/markdown-preview.ts",
+    "./build/mini-app-shell": "./scripts/mini-app-shell.ts",
+    "./build/mini-app-ui": "./scripts/mini-app-ui-bundle.ts",
     "./build/preview-runtime": "./scripts/preview-runtime.ts",
     "./mobile-preview-pinch-zoom": "./src/util/mobile-preview-pinch-zoom.ts",
     "./file-preview-messages": "./src/i18n/file-preview.ts",

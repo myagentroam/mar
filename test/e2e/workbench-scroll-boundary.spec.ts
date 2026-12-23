@@ -13,7 +13,7 @@ import { json, mockConsoleApi } from './support/web-console-api.js';
 // @test-covers packages/web-core/src/styles.css
 // @test-covers packages/web-core/src/service/workbench-tabs.ts
 // @test-covers packages/web-core/src/view/LoginPage.vue
-// @test-covers packages/web-core/src/view/workbench/notes/WorkbenchNotes.vue
+// @test-covers packages/web-core/src/view/mini-apps/MiniAppLauncher.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchPage.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchSurface.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchSidebarPanel.vue
@@ -94,12 +94,12 @@ for (const { width, theme } of [
     if (mobile) {
       await expect(dividers).toHaveCount(0);
       await expect(navigation.getByRole('button')).toHaveCount(1);
-      const notes = rail.getByRole('button', { name: '便签', exact: true });
-      await expect(notes).toBeInViewport({ ratio: 1 });
-      const notesBox = (await notes.boundingBox())!;
-      expect(notesBox.x).toBeGreaterThan(workBox.x + workBox.width);
-      expect(inboxBox.x).toBeGreaterThan(notesBox.x + notesBox.width);
-      expect(inboxBox.x - notesBox.x - notesBox.width).toBeLessThanOrEqual(10);
+      const appsEntry = rail.getByRole('button', { name: '小程序', exact: true });
+      await expect(appsEntry).toBeInViewport({ ratio: 1 });
+      const appsBox = (await appsEntry.boundingBox())!;
+      expect(inboxBox.x).toBeGreaterThan(workBox.x + workBox.width);
+      expect(appsBox.x).toBeGreaterThan(inboxBox.x + inboxBox.width);
+      expect(appsBox.x - inboxBox.x - inboxBox.width).toBeLessThanOrEqual(10);
       await page.screenshot({
         path: testInfo.outputPath('idle-' + theme + '.png'),
         animations: 'disabled',
@@ -131,8 +131,16 @@ for (const { width, theme } of [
       expect(Math.abs(inboxBox.y - workBox.y)).toBeLessThanOrEqual(1);
     } else {
       const automationBox = (await automation.boundingBox())!;
-      await expect(dividers).toHaveCount(1);
-      const line = (await dividers.boundingBox())!;
+      await expect(dividers).toHaveCount(2);
+      const line = (await dividers.first().boundingBox())!;
+      const second = (await dividers.last().boundingBox())!;
+      expect(second.width).toBe(line.width);
+      expect(second.height).toBe(1);
+      expect(second.y).toBeGreaterThan(automationBox.y + automationBox.height);
+      const apps = (await navigation
+        .getByRole('button', { name: '小程序', exact: true })
+        .boundingBox())!;
+      expect(apps.y - second.y).toBeCloseTo(workBox.y - line.y, 0);
       await expect(conversations).toHaveCount(0);
       expect(workBox.y).toBeLessThan(automationBox.y);
       expect(line.height).toBe(1);
@@ -551,7 +559,7 @@ test('Workbench mobile navigation reaches Settings without horizontal scrolling'
   const work = page.getByTestId('workbench-brand').getByRole('button');
   await expect(work).toHaveText('工作');
   await expect(inbox).toBeInViewport({ ratio: 1 });
-  await expect(page.locator('.activity-rail-notes button')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.activity-rail-mini-apps button')).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(280);
   await work.click();
   const settings = page.getByRole('menuitemradio', { name: '设置' });
@@ -882,69 +890,6 @@ test('login prefers autofill over stale input and clears only the password on fa
   expect(body.username).toBe('admin');
   expect(body.password === ' updated ').toBe(true);
   await expect(username).toBeHidden();
-});
-
-test('Desktop Notes resize across the rounded corner and its adjoining borders', async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await mockConsoleApi(page, 'MANAGED', [], []);
-  await page.route('**/api/auth/me', (route) =>
-    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
-  );
-  await page.route('**/api/workbench/notes', (route) =>
-    json(route, { revision: 1, scratchpad: '', notes: [] })
-  );
-  await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
-  await page.goto(`${fixture.url}new-session-group.html`);
-  await page.getByRole('button', { name: 'Notes', exact: true }).click();
-  const panel = page.getByRole('region', { name: 'Notes', exact: true });
-  const grip = panel.getByRole('button', { name: /Resize notes/ });
-  await grip.hover();
-  const bounds = async () => (await panel.boundingBox())!;
-  async function drag(right: number, top: number, dx: number, dy: number) {
-    const box = await bounds();
-    const x = box.x + box.width - right;
-    const y = box.y + top;
-    await page.mouse.move(x, y);
-    expect(await grip.evaluate((el) => el.matches(':hover'))).toBe(true);
-    await page.mouse.down();
-    await page.mouse.move(x + dx, y + dy, { steps: 4 });
-    await page.mouse.up();
-  }
-  const initial = await bounds();
-  // Stay inside the viewport and wait for the popover to re-anchor after each resize.
-  await drag(10, 10, 600, -450);
-  await expect(panel).toHaveCSS('width', '960px');
-  await expect(panel).toHaveCSS('height', '720px');
-  await expect
-    .poll(async () => (await bounds()).y)
-    .toBeCloseTo(initial.y + initial.height - 720, 0);
-  for (const [right, top] of [
-    [1, 1],
-    [12, -2],
-    [-2, 12]
-  ] as const) {
-    const box = await bounds();
-    await drag(right, top, -40, 30);
-    await expect.poll(async () => (await bounds()).width).toBe(box.width - 40);
-    await expect.poll(async () => (await bounds()).y).toBeCloseTo(box.y + 30, 0);
-    const resized = await bounds();
-    expect(resized.x).toBe(box.x);
-    await expect(panel).toHaveCSS('height', Math.round(box.height - 30) + 'px');
-  }
-  await panel.getByRole('tab', { name: 'Scratchpad' }).click();
-  await panel.getByRole('textbox').click();
-  await expect(panel.getByRole('textbox')).toBeFocused();
-  const final = await bounds();
-  await page.mouse.click(final.x + final.width + 10, final.y + 5);
-  await expect(panel).toBeHidden();
-  await page.getByRole('button', { name: 'Notes', exact: true }).click();
-  await expect.poll(bounds).toEqual(final);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Notes', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Notes' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Resize notes/ })).toHaveCount(0);
 });
 
 test('Desktop login keeps both ends of the form reachable in a short window', async ({ page }) => {

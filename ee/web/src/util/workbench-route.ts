@@ -18,6 +18,7 @@ const MANAGEMENT_SECTIONS: readonly ManagementSection[] = [
   'network-proxies',
   'mar-agent-models',
   'conversation-templates',
+  'mini-apps',
   'audit',
   'configuration',
   'system'

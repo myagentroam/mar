@@ -1305,11 +1305,11 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   ).toBeLessThan(3);
   expect(mobileGoalLayout.kindFontSize).toBe(mobileGoalLayout.objectiveFontSize);
   expect(mobileGoalLayout.itemHeight).toBeLessThanOrEqual(32);
-  const notesEntry = page.getByRole('button', { name: '便签', exact: true });
-  await expect(notesEntry).toBeVisible();
+  const appsEntry = page.getByRole('button', { name: '小程序', exact: true });
+  await expect(appsEntry).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(
-    page.locator('.activity-rail nav').getByRole('button', { name: '便签' })
+    page.locator('.activity-rail nav').getByRole('button', { name: '小程序' })
   ).toBeVisible();
   await expectQueueBottomAligned();
   const desktopQueueLayout = await pendingWork.locator('.queue-item').evaluate((item) => {
@@ -1354,7 +1354,7 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   expect(desktopGoalLayout.itemHeight).toBeLessThanOrEqual(32);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(
-    page.locator('.activity-rail-notes').getByRole('button', { name: '便签' })
+    page.locator('.activity-rail-mini-apps').getByRole('button', { name: '小程序' })
   ).toBeVisible();
   const goalCard = pendingWork.locator('.goal-card');
   await goalCard.getByRole('button', { name: '编辑', exact: true }).click();
@@ -1596,26 +1596,26 @@ for (const labels of [
       await expect(notification).toHaveCSS('height', '36px');
       await expect(notification.locator('svg.mar-icon')).toHaveCSS('width', '22px');
       await expect(notification.locator('svg.mar-icon')).toHaveCSS('height', '22px');
-      const [workBounds, notificationBounds, notesBounds] = await Promise.all([
+      const [workBounds, notificationBounds, appsBounds] = await Promise.all([
         work.boundingBox(),
         notification.boundingBox(),
-        page.locator('.activity-rail-notes button').boundingBox()
+        page.locator('.activity-rail-mini-apps button').boundingBox()
       ]);
-      if (!workBounds || !notificationBounds || !notesBounds)
+      if (!workBounds || !notificationBounds || !appsBounds)
         throw new Error('Missing mobile navigation action');
       expect(notificationBounds.y).toBe(workBounds.y);
       expect(notificationBounds.height).toBe(workBounds.height);
       expect(workBounds.x).toBe(8);
-      expect(notificationBounds.x + notificationBounds.width).toBe(width - 8);
-      expect(notificationBounds.x - (notesBounds.x + notesBounds.width)).toBe(4);
-      expect(notesBounds.x).toBeGreaterThan(workBounds.x + workBounds.width);
+      expect(appsBounds.x + appsBounds.width).toBe(width - 8);
+      expect(appsBounds.x - (notificationBounds.x + notificationBounds.width)).toBe(4);
+      expect(notificationBounds.x).toBeGreaterThan(workBounds.x + workBounds.width);
       const idleNavigation = page.locator('button.nav-menu-button:not(.active)').first();
       await page.mouse.move(0, 100);
       await expect(notification).toHaveCSS(
         'color',
         await idleNavigation.evaluate((element) => getComputedStyle(element).color)
       );
-      // Notes uses the icon-action overlay, not the navigation row hover fill.
+      // Mini Apps uses the icon-action overlay, not the navigation row hover fill.
       const hoverStyle = await notification.evaluate((element) => {
         const probe = document.createElement('span');
         probe.style.cssText =
@@ -1638,12 +1638,12 @@ for (const labels of [
       await page.mouse.move(0, 100);
       await work.focus();
       await page.keyboard.press('Tab');
-      await expect(page.locator('.activity-rail-notes button')).toBeFocused();
-      await page.keyboard.press('Tab');
       await expect(notification).toBeFocused();
       await expect(notification).toHaveCSS('outline-style', 'solid');
       await expect(notification).toHaveCSS('outline-width', '2px');
       await expect(notification).toHaveCSS('outline-offset', '-2px');
+      await page.keyboard.press('Tab');
+      await expect(page.locator('.activity-rail-mini-apps button')).toBeFocused();
       await notification.click();
       await expect(notification).toHaveAttribute('aria-expanded', 'true');
       await page.mouse.move(0, 100);

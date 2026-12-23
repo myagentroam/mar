@@ -1213,7 +1213,7 @@ for (const mobile of [false, true]) {
       await expect(
         page.locator(
           mobile
-            ? '.activity-rail-notes [data-mar-icon="sticky-note"]'
+            ? '.activity-rail-mini-apps [data-mar-icon="mini-apps"]'
             : '.nav-menu-button [data-mar-icon="workspace"]'
         )
       ).toHaveCSS('width', mobile ? '20px' : '22px');
@@ -1304,21 +1304,21 @@ for (const width of [390, 1280]) {
         '1.55'
       );
       if (width === 390) await page.keyboard.press('Escape');
-      const notes = rail.getByRole('button', { name: 'Notes', exact: true });
+      const appsEntry = rail.getByRole('button', { name: 'Mini Apps', exact: true });
       const diagnostics = rail.getByRole('button', { name: 'Web performance diagnostics' });
       const help = rail.getByRole('link', { name: 'Help', exact: true });
-      const noteIcon = notes.locator('[data-mar-icon="sticky-note"]');
-      await expect(noteIcon).toBeVisible();
+      const appsIcon = appsEntry.locator('[data-mar-icon="mini-apps"]');
+      await expect(appsIcon).toBeVisible();
       if (width === 390) {
         // Compare the drawn outlines, not the differently sized SVG canvases.
         const outlineHeight = (svg: SVGSVGElement) =>
           (svg.getBBox().height + parseFloat(getComputedStyle(svg).strokeWidth)) *
           svg.getScreenCTM()!.d;
-        const noteHeight = await noteIcon.evaluate(outlineHeight);
+        const appsHeight = await appsIcon.evaluate(outlineHeight);
         const inboxHeight = await rail
           .locator('[data-mar-icon="activity-inbox"]')
           .evaluate(outlineHeight);
-        expect(Math.abs(noteHeight - inboxHeight)).toBeLessThan(1);
+        expect(Math.abs(appsHeight - inboxHeight)).toBeLessThan(1);
         await expect(diagnostics).toHaveCount(0);
         await expect(help).toHaveCount(0);
       } else {
@@ -1346,7 +1346,7 @@ for (const width of [390, 1280]) {
         }))
       );
       for (const { name, width: iconWidth, strokes: parts } of strokes) {
-        if (name !== 'sticky-note' && name !== 'info') expect(iconWidth, name ?? '').toBe(22);
+        if (name !== 'mini-apps' && name !== 'info') expect(iconWidth, name ?? '').toBe(22);
         else expect(iconWidth, name ?? '').toBeGreaterThan(0);
         expect(parts.length, name ?? '').toBeGreaterThan(0);
         if (name === 'automation') expect(parts).toHaveLength(2);

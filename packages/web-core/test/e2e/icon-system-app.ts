@@ -24,7 +24,11 @@ import { createConversationScrollService } from '../../src/service/conversation-
 import ConversationWorkProcess from '../../src/view/conversation/ConversationWorkProcess.vue';
 import QuickOpenDialog from '../../src/view/workspace/QuickOpenDialog.vue';
 import WorkbenchNavigation from '../../src/view/workbench/WorkbenchNavigation.vue';
-import WorkbenchNotes from '../../src/view/workbench/notes/WorkbenchNotes.vue';
+import MiniAppLauncher from '../../src/view/mini-apps/MiniAppLauncher.vue';
+import {
+  MINI_APP_CATALOG,
+  createMiniAppCatalogService
+} from '../../src/service/mini-apps/mini-app-catalog-service.js';
 import { consoleKeyboardShortcutService } from '../../src/service/console-keyboard-shortcut-service.js';
 import ComposerToolbar from '../../src/view/composer/ComposerToolbar.vue';
 import ComposerAttachments from '../../src/view/composer/ComposerAttachments.vue';
@@ -575,15 +579,7 @@ const app = createApp({
             },
             fullNavigation
               ? {
-                  notes: () =>
-                    h(WorkbenchNotes, {
-                      accountId: 1,
-                      mobile,
-                      liveConnected: false,
-                      request: async () => {
-                        throw new Error('Notes must not fetch until opened');
-                      }
-                    })
+                  'mini-apps': () => h(MiniAppLauncher, { mobile })
                 }
               : undefined
           ),
@@ -927,4 +923,8 @@ const app = createApp({
       ]);
   }
 });
+app.provide(
+  MINI_APP_CATALOG,
+  createMiniAppCatalogService({ request: async <T>() => ({ items: [] }) as T })
+);
 app.use(i18n).mount('#app');

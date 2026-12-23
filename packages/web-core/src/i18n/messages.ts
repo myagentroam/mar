@@ -1,3 +1,5 @@
+import { miniAppsZhCN } from './mini-apps.zh-CN.js';
+import { miniAppsEnUS } from './mini-apps.en-US.js';
 import { networkProxyManagementEnUS } from './network-proxy-management.en-US.js';
 import { networkProxyManagementZhCN } from './network-proxy-management.zh-CN.js';
 import { sessionShareEnUS } from './session-share.en-US.js';
@@ -14,8 +16,6 @@ import { environmentSecretsEnUS, environmentSecretsZhCN } from './environment-se
 import { skillConfigurationEnUS, skillConfigurationZhCN } from './skill-configuration.js';
 import { workbenchPageEnUS, workbenchPageZhCN } from './workbench-page.js';
 import { workbenchShellEnUS, workbenchShellZhCN } from './workbench-shell.js';
-import { workbenchNotesEnUS } from './workbench-notes.en-US.js';
-import { workbenchNotesZhCN } from './workbench-notes.zh-CN.js';
 import { workbenchCompositionEnUS, workbenchCompositionZhCN } from './workbench-composition.js';
 import { notificationsEnUS, notificationsZhCN } from './notifications.js';
 import { personalSettingsEnUS, personalSettingsZhCN } from './personal-settings.js';
@@ -41,7 +41,7 @@ import { remoteDesktopZhCN } from './remote-desktop.zh-CN.js';
 
 export const commonMessages = {
   'en-US': {
-    notes: workbenchNotesEnUS,
+    miniApps: miniAppsEnUS,
     remoteDesktop: remoteDesktopEnUS,
     browser: browserEnUS,
     sessionGroups: workspaceEnUS.sessionGroups,
@@ -178,7 +178,7 @@ export const commonMessages = {
     }
   },
   'zh-CN': {
-    notes: workbenchNotesZhCN,
+    miniApps: miniAppsZhCN,
     remoteDesktop: remoteDesktopZhCN,
     browser: browserZhCN,
     sessionGroups: workspaceZhCN.sessionGroups,

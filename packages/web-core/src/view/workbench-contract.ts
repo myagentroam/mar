@@ -35,7 +35,6 @@ export interface WorkbenchShellView<ManagementSection extends string, Registrati
   readonly interactions: WorkbenchInteractionsView;
   readonly layout: WorkbenchLayoutView;
   readonly notifications: WorkbenchNotificationsView;
-  readonly notesRequest: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly registration: WorkbenchRegistrationView<RegistrationContext>;
   readonly resources: WorkbenchResourcesView;
   readonly selection: WorkbenchSelectionView;

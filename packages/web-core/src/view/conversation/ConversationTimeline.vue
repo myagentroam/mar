@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MiniAppArtifact from '../mini-apps/MiniAppArtifact.vue';
 import '@myagentroam/mar-ui/disclosure.css';
 import { MarCheckbox, MarCheckboxGroup } from '@myagentroam/mar-ui/checkbox';
 import { MarRadio, MarRadioGroup } from '@myagentroam/mar-ui/radio';
@@ -1281,6 +1282,10 @@ function stepDuration(item: ConversationItem): string | undefined {
               <strong>{{ conversationItemLabel('file_change') }}</strong>
             </div>
           </template>
+          <MiniAppArtifact
+            v-else-if="displayItem.type === 'item' && displayItem.miniApp"
+            :artifact="displayItem.miniApp"
+          />
           <div
             v-else-if="displayItem.type === 'item' && displayItem.notification"
             class="sent-notification"

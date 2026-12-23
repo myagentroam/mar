@@ -1,0 +1,181 @@
+import { miniAppTheme } from './mini-app-theme.js';
+import { ApiError } from '../../util/api-error.js';
+import type { createMiniAppLocalStorage } from './mini-app-local-storage.js';
+interface MiniAppFrameOptions {
+  remote?: (method: string, key: string, value: Record<string, unknown>) => Promise<unknown>;
+  dismiss?: (() => void) | undefined;
+  staticOnly?: boolean;
+  feedback?: (kind: string, value: unknown, signal: AbortSignal) => Promise<unknown>;
+  open?: (value: unknown) => { status: string };
+  context?: { surface: string; mode: string; apiRevision: number | null };
+  entry: string;
+  bridgeId: string;
+  title: string;
+  local: ReturnType<ReturnType<typeof createMiniAppLocalStorage>['open']>;
+  onFailure: (code: string) => void;
+}
+
+/** Owns one admitted document and the sole port it may use. Close drains the
+ * ordered port; revocation instead invalidates the handle synchronously. */
+export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameOptions) {
+  const lifetime = new AbortController();
+  const frame = document.createElement('iframe');
+  frame.sandbox.add('allow-scripts');
+  frame.referrerPolicy = 'no-referrer';
+  frame.title = options.title;
+  let port: MessagePort | undefined,
+    closed = false,
+    closing = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const finished = Promise.withResolvers<void>();
+  const observer = new MutationObserver(() =>
+    port?.postMessage({ type: 'appearance', ...miniAppTheme() })
+  );
+  function dispose() {
+    observer.disconnect();
+    if (closed) return;
+    closed = true;
+    lifetime.abort();
+    clearTimeout(timer);
+    window.removeEventListener('message', connect);
+    port?.close();
+    options.local.close();
+    frame.remove();
+    finished.resolve();
+  }
+  function connect(event: MessageEvent) {
+    if (
+      event.source !== frame.contentWindow ||
+      event.origin !== 'null' ||
+      event.data?.type !== 'mini-app-ready' ||
+      event.data.bridgeId !== options.bridgeId ||
+      event.ports.length !== 1
+    )
+      return;
+    window.removeEventListener('message', connect);
+    port = event.ports[0]!;
+    port.postMessage({ type: 'appearance', ...miniAppTheme() });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'style', 'data-theme', 'lang', 'data-custom-theme']
+    });
+    port.onmessage = ({ data }) => {
+      if (closed || !data) return;
+      if (closing && data.type === 'closed') {
+        dispose();
+        return;
+      }
+      if (data.type === 'dismiss') {
+        if (!closing && document.activeElement === frame) options.dismiss?.();
+        return;
+      }
+      const { id, method, key, value } = data;
+      if (!Number.isSafeInteger(id)) return;
+      try {
+        if (!closing && method === 'open' && options.open) {
+          port?.postMessage({ id, result: options.open(value) });
+          return;
+        }
+        if (
+          !closing &&
+          method === 'ui' &&
+          options.context?.surface === 'widget' &&
+          options.feedback
+        ) {
+          void options.feedback(key, value, lifetime.signal).then(
+            (result) => port?.postMessage({ id, result }),
+            (error) =>
+              port?.postMessage({
+                id,
+                code: ['UI_BUSY', 'UI_INVALID_OPTIONS'].includes(error.message)
+                  ? error.message
+                  : 'UI_UNAVAILABLE'
+              })
+          );
+          return;
+        }
+        if (
+          !closing &&
+          options.remote &&
+          typeof method === 'string' &&
+          (method.startsWith('store.') ||
+            method === 'agent.send' ||
+            method === 'agent.get' ||
+            method === 'config.get')
+        ) {
+          void options.remote(method, key, value).then(
+            (result) => {
+              if (!closed) port?.postMessage({ id, result });
+            },
+            (error) => {
+              if (!closed)
+                port?.postMessage(
+                  error instanceof ApiError
+                    ? {
+                        id,
+                        code: error.code,
+                        message: error.message,
+                        parameters: error.parameters,
+                        requestId: error.requestId
+                      }
+                    : { id, code: 'REQUEST_FAILED' }
+                );
+            }
+          );
+          return;
+        }
+        let result: unknown;
+        switch (method) {
+          case 'context.get': {
+            const { theme, locale } = miniAppTheme();
+            result = { ...options.context, theme, locale };
+            break;
+          }
+          case 'local.get':
+            result = options.local.get(key);
+            break;
+          case 'local.set':
+            options.local.set(key, value);
+            break;
+          case 'local.delete':
+            options.local.delete(key);
+            break;
+          default:
+            throw Error('UNSUPPORTED_OPERATION');
+        }
+        port?.postMessage({ id, result });
+      } catch (error) {
+        const code = error instanceof Error ? error.message : 'LOCAL_WRITE_FAILED';
+        port?.postMessage({ id, code });
+        if (code === 'LOCAL_WRITE_FAILED') options.onFailure(code);
+      }
+    };
+    if (closing) port.postMessage({ type: 'close' });
+  }
+  window.addEventListener('message', connect);
+  frame.src = options.entry;
+  container.append(frame);
+  return {
+    revoke: dispose,
+    navigate(path: string) {
+      if (!closed && !closing) port?.postMessage({ type: 'navigate', path });
+    },
+    notify(event: unknown) {
+      if (!closed && !closing) port?.postMessage({ type: 'store', event });
+    },
+    close() {
+      if (options.staticOnly) dispose();
+      if (!closed && !closing) {
+        closing = true;
+        lifetime.abort();
+        frame.hidden = true;
+        port?.postMessage({ type: 'close' });
+        timer = setTimeout(() => {
+          dispose();
+          options.onFailure('HANDOFF_UNCONFIRMED');
+        }, 2000);
+      }
+      return finished.promise;
+    }
+  };
+}
