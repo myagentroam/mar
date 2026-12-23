@@ -18,6 +18,7 @@ import {
 } from '../../src/service/mini-apps/mini-app-catalog-service.js';
 const artifactProbe = new URL(location.href).searchParams.has('mini-app-artifact');
 if (artifactProbe) {
+  const draftOnly = new URL(location.href).searchParams.get('mini-app-artifact') === 'draft';
   const catalog = createMiniAppCatalogService({
     request: async <T,>(path: string) =>
       ({
@@ -26,10 +27,11 @@ if (artifactProbe) {
             ? [
                 {
                   appId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-                  publishedSnapshotId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+                  publishedSnapshotId: draftOnly ? null : 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
                   draftSnapshotId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
                   draft: { name: 'Delivery probe' },
-                  published: { name: 'Delivery probe' },
+                  published: draftOnly ? null : { name: 'Delivery probe' },
+                  canManage: draftOnly,
                   organizationId: null,
                   canShare: true,
                   enabled: true,

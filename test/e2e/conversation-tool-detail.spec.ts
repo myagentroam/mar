@@ -2237,6 +2237,57 @@ for (const width of [1280, 390]) {
   }
 }
 
+test('Mini App artifact uses theme links and matching preview and publish controls', async ({
+  page
+}) => {
+  for (const theme of ['daylight', 'dark']) {
+    await page.goto(
+      `${fixture.url}conversation-tool-detail.html?timeline&mini-app-artifact=draft&locale=zh-CN&theme=${theme}`
+    );
+    const card = page.locator('.artifact');
+    const title = card.getByRole('link', { name: /Delivery probe/ });
+    const preview = card.getByRole('link', { name: '独立预览' });
+    const publish = card.getByRole('button', { name: '发布', exact: true });
+    await expect(publish).toBeVisible();
+    await title.hover();
+    const linkHover = await title.evaluate((el) =>
+      getComputedStyle(el).getPropertyValue('--mar-link-hover').trim()
+    );
+    await expect
+      .poll(() =>
+        title
+          .locator('strong')
+          .evaluate((el) => getComputedStyle(el).color)
+          .then(resolvedColorToHex)
+      )
+      .toBe(linkHover);
+    await expect(preview).toHaveAttribute('href', (await title.getAttribute('href'))!);
+    await expect(preview).toHaveAttribute('target', '_blank');
+    await page.mouse.move(1, 1);
+    await title.focus();
+    for (const action of [preview, publish]) {
+      await expect(action).toHaveClass(/mar-ui-button--inline/);
+      await expect(action.locator('.mar-ui-button__icon:first-child svg')).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expect(action).toBeFocused();
+      await expect(action).not.toHaveCSS('outline-style', 'none');
+    }
+    await title.focus();
+    for (const action of [preview, publish]) {
+      const idle = await action.evaluate((el) => getComputedStyle(el).color);
+      await action.hover();
+      await expect(action).not.toHaveCSS('color', idle);
+      await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await page.mouse.down();
+      await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await page.mouse.move(1, 1);
+      await page.mouse.up();
+      await expect(action).toHaveCSS('color', idle);
+    }
+    expect((await preview.boundingBox())!.height).toBe((await publish.boundingBox())!.height);
+  }
+});
+
 test('Mini App artifact opens only on demand and switches surface without changing snapshot', async ({
   page
 }) => {
@@ -2316,8 +2367,11 @@ test('Mini App artifact opens only on demand and switches surface without changi
   await expect(tile).toHaveCSS('background-color', 'rgb(40, 52, 80)');
   await panel.evaluate((el) => el.style.removeProperty('--mar-conversation-process'));
   const actions = page.locator('.delivery-actions');
-  await expect(actions.locator('a > svg:first-child')).toHaveCount(1);
+  await expect(
+    actions.getByRole('link', { name: '独立预览' }).locator('.mar-ui-button__icon:first-child svg')
+  ).toHaveCount(1);
   await expect(actions.getByRole('button', { name: /固定/u })).toHaveCount(0);
+  await expect(actions.getByRole('button', { name: '发布', exact: true })).toHaveCount(0);
   await expect(actions.getByRole('button', { name: '分享' }).locator('svg')).toBeVisible();
   const reply = page.getByText('The command finished.', { exact: true });
   await expect(reply).toBeVisible();

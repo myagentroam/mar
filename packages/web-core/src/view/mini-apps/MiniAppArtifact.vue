@@ -91,27 +91,30 @@ async function publish() {
       </span>
     </a>
     <div class="delivery-actions">
-      <a :href="href" target="_blank" rel="noopener"
-        ><MarIcon name="external-link" />{{ t('miniApps.independent') }}</a
-      >
+      <MarButton tag="a" link icon="external-link" :href="href" target="_blank" rel="noopener">{{
+        t('miniApps.independent')
+      }}</MarButton>
       <template v-if="current && catalog">
         <MarButton
           v-if="draft && !published && current.canManage && !current.organizationId"
-          text
+          link
           :disabled="catalog.busy.value"
           icon="upload"
           @click="publish"
           >{{ t('miniApps.publish') }}</MarButton
         >
-        <MarButton v-if="published && current.canShare" icon="share" text @click="sharing = true">{{
+        <MarButton v-if="published && current.canShare" icon="share" link @click="sharing = true">{{
           t('miniApps.share')
         }}</MarButton>
-        <a
+        <MarButton
           v-if="current.published && !published"
+          tag="a"
+          link
+          icon="external-link"
           :href="miniAppUrl(current)"
           target="_blank"
           rel="noopener"
-          ><MarIcon name="external-link" />{{ t('miniApps.currentRelease') }}</a
+          >{{ t('miniApps.currentRelease') }}</MarButton
         >
         <MiniAppShares v-if="sharing && published" :app="current" @close="sharing = false" />
       </template>
@@ -148,9 +151,9 @@ async function publish() {
         ><MarButton :icon="full ? 'restore' : 'fullscreen'" text @click="full = !full">{{
           t('miniApps.fullscreen')
         }}</MarButton
-        ><a :href="href" target="_blank" rel="noopener"
-          ><MarIcon name="external-link" />{{ t('miniApps.independent') }}</a
-        >
+        ><MarButton tag="a" text icon="external-link" :href="href" target="_blank" rel="noopener">{{
+          t('miniApps.independent')
+        }}</MarButton>
       </div>
       <div class="preview" :class="{ full }">
         <MiniAppPage
@@ -226,22 +229,15 @@ async function publish() {
 .delivery-actions {
   margin-inline-start: auto;
   justify-content: flex-end;
-  font-size: var(--mar-font-size-body);
 }
-.delivery-actions a,
-.actions a {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-block-size: 32px;
-  text-decoration: none;
-  color: var(--mar-text-secondary);
+.delivery-actions :deep(.mar-ui-button + .mar-ui-button),
+.actions :deep(.mar-ui-button + .mar-ui-button) {
+  margin-inline-start: 0;
 }
-.identity:hover strong,
-.delivery-actions a:hover,
-.actions a:hover {
-  color: var(--mar-color-accent);
+.identity:is(:hover, :focus-visible) strong {
+  color: var(--mar-link-hover);
   text-decoration: underline;
+  text-underline-offset: 0.125em;
 }
 .preview {
   height: 65dvh;
