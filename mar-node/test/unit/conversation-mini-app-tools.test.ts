@@ -94,3 +94,42 @@ it('loads only the requested versioned Help chapter alongside Chat guidance', as
     expect(text).toContain(example);
   }
 });
+
+it('keeps only typed conflict details and the correlated request ID', async () => {
+  const sent: NodeEnvelope[] = [];
+  const relay = new RunAuthorizationControl((e) => {
+    sent.push(e);
+    return true;
+  });
+  relay.connected();
+  relay.setFeatures({ miniApps: { apiVersion: 1 } });
+  for (const [code, parameters, expected] of [
+    ['REVISION_CONFLICT', { currentRevision: '7' }, { currentRevision: 7 }],
+    [
+      'APP_CONFLICT',
+      { draftSnapshotId: snapshotId, publishedSnapshotId: '' },
+      { draftSnapshotId: snapshotId, publishedSnapshotId: null }
+    ],
+    [
+      'APP_CONFLICT',
+      { draftSnapshotId: snapshotId, publishedSnapshotId: appId },
+      { draftSnapshotId: snapshotId, publishedSnapshotId: appId }
+    ]
+  ] as const) {
+    const pending = relay.invokeMiniAppTool(
+      { conversationId: 'chat', userId: 1, templateId: 'template', command: { action: 'list' } },
+      ctx.signal
+    );
+    const requestId = sent.at(-1)!.id;
+    relay.handle(
+      createEnvelope(
+        'miniApp.tool.call.response',
+        { error: { code, message: 'Conflict', parameters: { ...parameters, private: 'hidden' } } },
+        { replyTo: requestId }
+      )
+    );
+    const failure = await pending.catch((e) => e);
+    expect(failure.code).toBe(code);
+    expect(failure.details).toEqual({ ...expected, requestId });
+  }
+});

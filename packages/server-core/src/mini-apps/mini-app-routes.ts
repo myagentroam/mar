@@ -30,6 +30,25 @@ import {
 } from './mini-app-runtime-leases.js';
 import { registerMiniAppResourceRoutes } from './mini-app-resource-routes.js';
 
+/** Both transports expose only the identifiers needed to re-read a conflicting write. */
+export function miniAppConflict(
+  error: unknown
+): { code: string; parameters: Record<string, string> } | undefined {
+  if (error instanceof MiniAppRevisionConflict)
+    return {
+      code: 'REVISION_CONFLICT',
+      parameters: { currentRevision: String(error.currentRevision) }
+    };
+  if (error instanceof MiniAppSnapshotConflict)
+    return {
+      code: 'APP_CONFLICT',
+      parameters: {
+        draftSnapshotId: error.current.draftSnapshotId,
+        publishedSnapshotId: error.current.publishedSnapshotId ?? ''
+      }
+    };
+}
+
 const root = '/api/experimental/apps',
   item = root + '/:appId',
   runtime = '/api/experimental/app-runtime/:runtimeId';
@@ -192,17 +211,9 @@ export function registerMiniAppRoutes(
     });
     app.setErrorHandler((error, request, reply) => {
       if (error instanceof z.ZodError) return sendError(reply, 400, 'APP_REQUEST_INVALID');
-      if (error instanceof MiniAppRevisionConflict)
-        return sendError(reply, 409, 'REVISION_CONFLICT', {
-          parameters: { currentRevision: String(error.currentRevision) }
-        });
-      if (error instanceof MiniAppSnapshotConflict)
-        return sendError(reply, 409, 'APP_CONFLICT', {
-          parameters: {
-            draftSnapshotId: error.current.draftSnapshotId,
-            publishedSnapshotId: error.current.publishedSnapshotId ?? ''
-          }
-        });
+      const conflict = miniAppConflict(error);
+      if (conflict)
+        return sendError(reply, 409, conflict.code, { parameters: conflict.parameters });
       if (error instanceof Error && Object.hasOwn(errors, error.message))
         return sendError(reply, errors[error.message]!, error.message);
       throw error;

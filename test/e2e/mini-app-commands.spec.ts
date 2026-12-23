@@ -1,3 +1,4 @@
+import { miniAppConflict } from '../../packages/server-core/src/mini-apps/mini-app-routes.js';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
@@ -90,6 +91,16 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
     await expect(
       call({ action: 'save', appId, files, expectedDraftSnapshotId: snapshotId })
     ).rejects.toThrow('APP_CONFLICT');
+    const stale = await call({
+      action: 'save',
+      appId,
+      files,
+      expectedDraftSnapshotId: snapshotId
+    }).catch(miniAppConflict);
+    expect(stale).toEqual({
+      code: 'APP_CONFLICT',
+      parameters: { draftSnapshotId: edited.snapshotId, publishedSnapshotId: '' }
+    });
     const key = randomBytes(32);
     const settings = new MiniAppSettingsRepository(pool, key, personalAccess);
     const secret = randomUUID();
@@ -109,6 +120,10 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
     const put = { action: 'data.set' as const, appId, key: 'keep', ifRevision: 0, value: null };
     const writes = await Promise.allSettled([call(put), call(put, 1, 'b')]);
     expect(writes.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(miniAppConflict(writes.find((r) => r.status === 'rejected')!.reason)).toEqual({
+      code: 'REVISION_CONFLICT',
+      parameters: { currentRevision: '1' }
+    });
     expect(changes).toEqual(['keep']);
     await expect(call(put, 2)).rejects.toThrow('APP_NOT_FOUND');
     await call({ ...put, key: 'remove' });

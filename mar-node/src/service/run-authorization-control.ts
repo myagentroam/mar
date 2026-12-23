@@ -268,7 +268,7 @@ export class RunAuthorizationControl {
     );
   }
 
-  invokeMiniAppTool(input: MiniAppToolRequest, signal: AbortSignal) {
+  invokeMiniAppTool(input: MiniAppToolRequest, signal: AbortSignal, origin?: string) {
     if (!this.supportsMiniApps()) throw Error('APP_SERVER_UNAVAILABLE');
     return this.exchange(
       'miniApp.tool.call',
@@ -278,11 +278,35 @@ export class RunAuthorizationControl {
         const reply = z
           .union([
             z.object({ result: z.record(z.string(), z.unknown()) }),
-            z.object({ error: z.object({ code: z.string(), message: z.string() }) })
+            z.object({
+              error: z.object({
+                code: z.string(),
+                message: z.string(),
+                parameters: z
+                  .object({
+                    currentRevision: z.coerce.number().int().safe().nonnegative().optional(),
+                    draftSnapshotId: z.string().uuid().optional(),
+                    publishedSnapshotId: z
+                      .union([z.string().uuid(), z.literal('').transform(() => null)])
+                      .optional()
+                  })
+                  .optional()
+              })
+            })
           ])
           .parse(payload);
         if ('error' in reply)
-          throw new AgentError(reply.error.code, reply.error.message, { details: { requestId } });
+          throw new AgentError(reply.error.code, reply.error.message, {
+            details: { ...reply.error.parameters, requestId }
+          });
+        if (input.command.action === 'preview') {
+          const path = reply.result['url'];
+          // Only the connected Node knows which origin its own browser can reach.
+          const prefix = `/apps/${input.command.appId}/snapshots/${input.command.snapshotId}/#preview=`;
+          if (!origin || typeof path !== 'string' || !path.startsWith(prefix))
+            throw new AgentError('NODE_RESPONSE_INVALID', 'Invalid Mini App preview address.');
+          return { ...reply.result, url: origin + path };
+        }
         return reply.result;
       },
       signal,

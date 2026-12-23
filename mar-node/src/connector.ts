@@ -609,6 +609,14 @@ export class NodeConnector {
   private readonly sessionWatchSlots = new SessionWatchSlotCoordinator();
   private readonly nativeSessionWatchService: NativeSessionWatchService;
 
+  private serverHttpOrigin() {
+    if (!this.config) return undefined;
+    const url = new URL(this.config.serverUrl);
+    if (url.protocol === 'ws:') url.protocol = 'http:';
+    if (url.protocol === 'wss:') url.protocol = 'https:';
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : undefined;
+  }
+
   constructor(options: NodeConnectorOptions = {}) {
     this.automationSessionRemovals = new AutomationSessionRemovals(
       () => (this.controlChannel.connected() ? this.database?.raw : undefined),
@@ -691,7 +699,11 @@ export class NodeConnector {
           changed: () => this.scheduledRunAuthorization.miniAppChanged(),
           available: () => this.scheduledRunAuthorization.supportsMiniApps(),
           invoke: (request, signal) =>
-            this.scheduledRunAuthorization.invokeMiniAppTool(request, signal)
+            this.scheduledRunAuthorization.invokeMiniAppTool(
+              request,
+              signal,
+              this.serverHttpOrigin()
+            )
         },
         automationTool: (request, signal) =>
           this.scheduledRunAuthorization.invokeAutomationTool(request, signal),
@@ -827,13 +839,7 @@ export class NodeConnector {
     this.modelResourcePublicationService = new ModelResourcePublicationService({
       directory: () => resolve(nodeDataDirectory(this.config!, this.configPath), 'model-resources'),
       nodeId: () => this.config?.nodeId,
-      origin: () => {
-        if (!this.config) return undefined;
-        const url = new URL(this.config.serverUrl);
-        if (url.protocol === 'ws:') url.protocol = 'http:';
-        if (url.protocol === 'wss:') url.protocol = 'https:';
-        return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : undefined;
-      }
+      origin: () => this.serverHttpOrigin()
     });
     this.codexClient = composedRunners.codex;
     this.codexRunController = new CodexManagedRunController(this.codexClient, {

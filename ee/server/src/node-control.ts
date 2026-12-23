@@ -1,3 +1,4 @@
+import { miniAppConflict } from '@myagentroam/server-core/mini-apps';
 import { miniAppToolRequestSchema, type MiniAppToolRequest } from '@myagentroam/protocol';
 import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import { randomUUID } from 'node:crypto';
@@ -1416,8 +1417,11 @@ export class NodeControl extends NodeIdentityControl {
       try {
         respond({ result: await this.consumers.miniAppTool(nodeId, parsed.data) });
       } catch (error) {
-        const code = safeErrorCode(error, 'APP_COMMAND_FAILED');
-        respond({ error: { code, message: publicErrorMessage(code) } });
+        const conflict = miniAppConflict(error);
+        const code = conflict?.code ?? safeErrorCode(error, 'APP_COMMAND_FAILED');
+        respond({
+          error: { code, message: publicErrorMessage(code), parameters: conflict?.parameters }
+        });
       }
       return true;
     }
