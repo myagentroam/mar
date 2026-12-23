@@ -301,13 +301,25 @@ describe('Web Conversation Workspace Service', () => {
     } as never);
 
     vi.spyOn(workspace.watchReady, 'value', 'get').mockReturnValue(true);
-    await workspace.sendMessage({
-      prompt: 'Replace the active Run.',
-      attachmentIds: [],
-      clientMessageId: 'replacement-message-1',
-      deliveryIntent: 'REPLACE_CURRENT'
-    });
-
+    vi.stubGlobal('document', { documentElement: { lang: 'en', dataset: { theme: 'dark' } } });
+    vi.stubGlobal('getComputedStyle', () => ({
+      getPropertyValue: (key: string) =>
+        key === '--mar-color-accent'
+          ? ' #123abc '
+          : key === '--mar-ui-primary-button-bg'
+            ? '#184272'
+            : 'not a color'
+    }));
+    try {
+      await workspace.sendMessage({
+        prompt: 'Replace the active Run.',
+        attachmentIds: [],
+        clientMessageId: 'replacement-message-1',
+        deliveryIntent: 'REPLACE_CURRENT'
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
     expect(requests).toEqual([
       {
         path: '/api/nodes/node-1/conversations/conversation-1/messages',
@@ -316,6 +328,11 @@ describe('Web Conversation Workspace Service', () => {
           body: JSON.stringify({
             clientMessageId: 'replacement-message-1',
             prompt: 'Replace the active Run.',
+            miniAppPalette: {
+              accent: '#123abc',
+              focus: '#123abc',
+              'ui-primary-button-bg': '#184272'
+            },
             attachmentIds: [],
             deliveryIntent: 'REPLACE_CURRENT'
           })

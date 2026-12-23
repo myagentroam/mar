@@ -1,3 +1,4 @@
+import { miniAppPaletteSchema } from './mini-apps.js';
 import { miniAppsApiVersion } from './mini-app-commands.js';
 import { conversationWorkSourceSchema } from './personal-agent.js';
 export * from './personal-agent.js';
@@ -3852,6 +3853,7 @@ export type ConversationDeleteResult = z.infer<typeof conversationDeleteResultSc
 
 export const conversationMessageInputSchema = z
   .object({
+    miniAppPalette: miniAppPaletteSchema.optional(),
     conversationId: protocolIdSchema,
     clientMessageId: protocolIdSchema,
     prompt: z.string().max(100_000),

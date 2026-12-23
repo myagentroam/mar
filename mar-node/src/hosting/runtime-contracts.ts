@@ -4,6 +4,7 @@ import type {
   PreparedConnector,
   MarappRequest,
   MiniAppArtifactReference,
+  MiniAppPalette,
   ConversationToolRequest,
   ConversationNotificationRequest,
   NotificationChannelsResult
@@ -144,7 +145,10 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
       ) => Promise<NotificationChannelsResult>)
     | undefined;
   readonly marpa?: boolean;
-  readonly marapp?: { bind(publish: (artifact: MiniAppArtifactReference) => Promise<void>): void };
+  readonly marapp?: {
+    palette?: MiniAppPalette;
+    bind(publish: (artifact: MiniAppArtifactReference) => Promise<void>): void;
+  };
   readonly automationTool?:
     | ((command: ConversationToolRequest['command'], signal: AbortSignal) => Promise<unknown>)
     | undefined;

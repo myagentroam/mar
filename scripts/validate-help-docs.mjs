@@ -1,3 +1,4 @@
+import { checkMiniAppDocs } from './mini-app-help.mjs';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { inspectHelpMarkdown, missingHelpTargets } from './help-anchors.mjs';
@@ -62,6 +63,15 @@ for (const file of documents) {
 }
 
 errors.push(...anchorErrors);
+const registry = readFileSync(
+  resolve(root, 'packages/web-core/src/mini-apps/mini-app-ui.ts'),
+  'utf8'
+);
+for (const folder of [helpRoot, englishRoot]) {
+  const dir = resolve(folder, 'workbench/mini-apps');
+  for (const issue of checkMiniAppDocs(registry, sources.get(resolve(dir, 'ui.md')) ?? ''))
+    errors.push(`${dir}: ${issue}`);
+}
 
 if (existsSync(resolve(helpRoot, 'index.md')))
   errors.push('index.md: /docs/ must open the first help document, not a separate home page');

@@ -1,4 +1,4 @@
-import { miniAppSkill, miniAppReferences } from './mini-app-skill.js';
+import { miniAppSkill } from './mini-app-skill.js';
 import {
   advancesVisibleResponse,
   performanceRequest,
@@ -785,7 +785,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
               )
             ]
           : []),
-        ...(runInput?.marapp ? [{ skills: [miniAppSkill, ...miniAppReferences] }] : []),
+        ...(runInput?.marapp ? [{ skills: [miniAppSkill(runInput.marapp.palette)] }] : []),
         ...('memory' in input && input.memory && input.memoryRecall
           ? [memoryTools(input.sessionId, input.memory.recallId, input.memoryRecall)]
           : []),

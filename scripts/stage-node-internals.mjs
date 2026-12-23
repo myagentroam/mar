@@ -36,23 +36,10 @@ await cp(resolve(root, 'packages/marctl/src'), resolve(cli, 'src'), {
 });
 await cp(resolve(root, 'packages/marctl/bin'), resolve(cli, 'bin'), { recursive: true });
 const nodePackage = JSON.parse(await readFile(resolve(root, 'mar-node/package.json'), 'utf8'));
-// Ship only official Mini App chapters. Resolve anchors with the Help renderer.
-const { inspectHelpMarkdown } = await import('./help-anchors.mjs');
-const helpRoot = resolve(root, 'docs/help');
-for (const language of ['en-US', 'zh-CN']) {
-  const page = resolve(
-    helpRoot,
-    language === 'en-US' ? 'en-US' : '',
-    'workbench/mini-app-development.md'
-  );
-  const source = await readFile(page, 'utf8');
-  const { pages } = await inspectHelpMarkdown(helpRoot, new Map([[page, source]]));
-  for (const id of ['start', 'ui', 'store', 'chat'])
-    if (!pages.get(page)?.ids.has(id)) throw Error('Missing Mini App reference: ' + id);
-  const dir = resolve(dist, 'mini-app-help', language);
-  await mkdir(dir, { recursive: true });
-  await writeFile(resolve(dir, 'mini-app-development.md'), source);
-}
+// Only English product references are shipped to the model.
+const helpRoot = resolve(root, 'docs/help/en-US/workbench');
+for (const entry of ['mini-app-development.md', 'mini-apps/ui.md'])
+  await cp(resolve(helpRoot, entry), resolve(dist, 'mini-app-help', entry));
 await writeFile(
   resolve(cli, 'package.json'),
   `${JSON.stringify({ type: 'module', version: nodePackage.version })}\n`

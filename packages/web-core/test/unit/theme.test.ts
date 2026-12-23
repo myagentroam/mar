@@ -1,3 +1,5 @@
+import { miniAppUiColorNames } from '@myagentroam/protocol';
+import { miniAppTheme, miniAppPalette } from '../../src/service/mini-apps/mini-app-theme.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -260,4 +262,51 @@ describe('Web theme preference', () => {
     expect(storage.get(THEME_STORAGE_KEY)).toBe('dark');
     expect(storage.has(THEME_BOOTSTRAP_STORAGE_KEY)).toBe(false);
   });
+});
+
+it('keeps public control colors aligned with the stylesheet and both Mini App surfaces', () => {
+  const styles = sharedStyles();
+  const values = new Map(miniAppUiColorNames.map((name) => ['--mar-' + name, '#345678']));
+  for (const name of values.keys()) expect(styles).toContain(name + ':');
+  vi.stubGlobal('document', { documentElement: { lang: 'en', dataset: { theme: 'dark' } } });
+  vi.stubGlobal('getComputedStyle', () => ({
+    getPropertyValue: (key: string) => values.get(key) ?? ''
+  }));
+  try {
+    const properties = miniAppTheme().properties;
+    const snapshot = miniAppPalette();
+    expect(Object.keys(snapshot ?? {})).toEqual([...miniAppUiColorNames]);
+    for (const name of miniAppUiColorNames)
+      expect(Reflect.get(properties, '--mar-' + name)).toBe(snapshot?.[name]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('omits an unconvertible control color without blocking other message colors', () => {
+  const probe = { style: {}, remove: vi.fn() };
+  vi.stubGlobal('document', {
+    documentElement: {},
+    createElement: () => probe,
+    body: { append: vi.fn() }
+  });
+  vi.stubGlobal('CSS', { supports: () => true });
+  vi.stubGlobal('getComputedStyle', (el: unknown) =>
+    el === probe
+      ? { color: 'color(srgb 0.1 none 0.5)' }
+      : {
+          getPropertyValue: (key: string) =>
+            key === '--mar-color-accent'
+              ? '#123456'
+              : key === '--mar-ui-form-border'
+                ? 'color(srgb 0.1 none 0.5)'
+                : ''
+        }
+  );
+  try {
+    expect(miniAppPalette()).toEqual({ accent: '#123456', focus: '#123456' });
+    expect(probe.remove).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

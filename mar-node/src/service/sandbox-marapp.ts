@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { copyFile } from 'node:fs/promises';
+import { copyFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { miniAppHelp } from './mini-app-help.js';
 import { createServer } from 'node:http';
 import { AgentError } from '@myagentroam/agent';
 import {
@@ -102,6 +103,9 @@ export async function acquireSandboxMarapp(
     '/mar-app',
     server,
     async (directory, source) => {
+      const references = join(directory, 'references');
+      await mkdir(references);
+      await copyFile(new URL('mini-apps/ui.md', miniAppHelp), join(references, 'ui.md'));
       await copyFile(new URL('../../marapp/marapp', import.meta.url), source);
       await copyFile(
         new URL('../../marapp/preview.cjs', import.meta.url),

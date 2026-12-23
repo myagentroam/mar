@@ -25,30 +25,11 @@ For bilingual apps, put the English `name`, `shortName`, and `description` at th
 }
 ```
 
-## UI and theme {#ui}
+## Interface and colors {#ui}
 
-A plain HTML page can use `mar.app` directly. For Vue, import from `mar:ui` in a module script. Its `createApp` registers the controls. Treat external text as values, never as template source.
+Use built-in Vue and [MAR UI](mini-apps/ui.md) for standard interfaces without installing packages. Follow the workbench theme or [choose your own colors](mini-apps/ui.md#theme).
 
-```html
-<div id="app">
-  <mar-input v-model="title"></mar-input>
-  <mar-button @click="show">Show</mar-button>
-</div>
-<script type="module">
-  import { createApp, ref } from 'mar:ui';
-  createApp({
-    setup() {
-      const title = ref('Brief');
-      const show = () => mar.app.ui.toast({ message: title.value || 'Brief' });
-      return { title, show };
-    }
-  }).mount('#app');
-</script>
-```
-
-Use `--mar-bg`, `--mar-text`, and `--mar-accent`. Redraw charts on `mar:themechange`. Read `theme`, `locale`, and `mode` with `mar.app.context.get()`. Use `mar.app.open({path:'#/reports/1'})` to locate a record in this app; do not include credentials or commands. Read `location.hash` at startup and on `hashchange`. Navigation does not confirm a save.
-
-## Records and drafts {#store}
+## Records and local drafts {#store}
 
 Keep each independently edited record under its own key. Read before writing, including when the key is absent. Use the revision from that read. On conflict, read again and reconcile; do not blindly replace someone else’s changes. After a lost response, check the saved value before retrying.
 
@@ -63,10 +44,27 @@ const page = await store.list('reports/', { limit: 20, includeValues: true });
 
 Continue with `cursor: page.nextCursor` and the same options until the cursor is null. `store.watch('reports/', refresh)` returns an unsubscribe function. Reread on `resync`. Keep edits in `local.set('draft/editor', value)` on each input. Restore with `local.get` in the same tab. Delete only the draft matching a confirmed save. Device storage is not synchronization. If storage fails, keep the page open and copy unsaved text.
 
-## Settings and chat {#chat}
+## Settings and Agent requests {#chat}
 
 To send requests to a chat or read receipts, add `"chat": true` at the top level of `app.json` and link a chat in **Settings**. This also applies to existing apps: update and publish a new version before using chat. Omitting the field or setting it to `false` disables chat access. Static pages (`"apiRevision": null`) cannot enable it.
 
 Read `await mar.app.config.get('region')`. Declare secret fields with `type: 'secret'` but never include their values in code, the ZIP, URLs, or logs. Share recipients can read any key the app can read. Chat requests may cost money or trigger external actions. Require a deliberate user action before sending.
 
 Create a unique `requestId` with `crypto.randomUUID()` and keep it until the outcome is known. Subscribe with `mar.app.agent.subscribe(receive)` before calling `mar.app.agent.send({requestId, text, callback:true})`. Match receipts by ID. Acceptance is not completion. Call `mar.app.agent.get(requestId)` after reconnecting, on `resync`, or if a response is lost. The SDK briefly retries missing receipts and interrupted reads. If still uncertain, keep the same ID and query again later. Do not resend the task to recover a receipt. Stop listening when the task finishes or the page closes.
+
+## Build a widget {#widget}
+
+Add `widget` to `app.json`. Width and height are preferred pixels, not a guaranteed viewport. Include a separate `widget.html` or reuse the main entry:
+
+```json
+{ "widget": { "entry": "index.html", "width": 464, "height": 320 } }
+```
+
+In a module script, use the actual surface, not screen width, to choose content.
+
+```js
+const { surface } = await mar.app.context.get();
+document.body.classList.toggle('compact', surface === 'widget');
+```
+
+Start with a summary and one primary action. Wrap text, scroll long lists within the content area and keep focus and input on resize. Share [record keys and revisions](#store) across surfaces; do not rely on page memory surviving a switch. Preview both surfaces and check narrow widths, keyboard access, empty states and [colors](mini-apps/ui.md#theme).

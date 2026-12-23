@@ -32,6 +32,7 @@ export const zhSidebar = [
       { text: '工作模式、节点与工作区', link: '/workbench/navigation' },
       { text: '小程序', link: '/workbench/mini-apps' },
       { text: '开发小程序', link: '/workbench/mini-app-development' },
+      { text: 'MAR UI 控件目录', link: '/workbench/mini-apps/ui' },
       { text: '查找与配置技能和 MCP', link: '/workbench/skills' },
       { text: '创建、查找与管理会话', link: '/workbench/sessions' },
       { text: '发送消息与管理队列', link: '/workbench/composer' },

@@ -9,22 +9,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireSandboxMarapp } from '../../src/service/sandbox-marapp.js';
 import { invokeMarapp } from '../../src/service/marapp-relay.js';
-import { miniAppSkill, miniAppReferences } from '../../src/runner/mar-agent/mini-app-skill.js';
+import { miniAppSkill } from '../../src/runner/mar-agent/mini-app-skill.js';
 import { RunAuthorizationControl } from '../../src/service/run-authorization-control.js';
 
-it('loads only the requested versioned Help chapter alongside Chat guidance', async () => {
-  const guidance = await miniAppSkill.load();
-  expect(guidance).toContain('mini-app-development.md#start');
-  expect(guidance).not.toContain('v-model');
-  for (const [id, example] of [
-    ['ui', 'v-model'],
-    ['store', 'ifRevision'],
-    ['chat', 'agent.subscribe']
-  ] as const) {
-    expect(await miniAppReferences.find((s) => s.name === 'mini-app-' + id)!.load()).toContain(
-      example
-    );
-  }
+it('loads one discovery guide without inlining the component catalog', async () => {
+  const guidance = await miniAppSkill({
+    accent: '#aaccff',
+    'ui-primary-button-bg': '#286731'
+  }).load();
+  expect(guidance).toContain('at send time: --mar-accent: #aaccff');
+  expect(guidance).toContain('--mar-ui-primary-button-bg: #286731');
+  expect(await miniAppSkill().load()).not.toContain('#aaccff');
+  expect(guidance).toContain('mar:ui');
+  expect(guidance).toContain('/mar-app/references/ui.md');
+  expect(guidance).toContain('index.html');
+  expect(guidance).not.toContain('MarCascader');
+  expect(guidance).toContain('ifRevision');
+  expect(guidance).toContain('agent.subscribe');
+  expect(guidance).toContain('## Build a widget');
+  expect(guidance).not.toContain('ui-forms.md');
+  expect(guidance).not.toContain('](mini-apps');
+  expect(guidance).toContain('# Develop a Mini App');
 });
 it('negotiates the hosted CLI only on the active connection', () => {
   const relay = new RunAuthorizationControl(() => true);
@@ -81,6 +86,23 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
         })
       });
       const shell = (session = await executor.openSession(workspaceDirectory));
+      const check = await shell.spawn({
+        cwd: workspaceDirectory,
+        command: '/bin/bash',
+        args: [
+          '-ec',
+          `cd /mar-app/references
+        test "$(ls -A)" = ui.md
+        grep -q '^# MAR UI catalog' ui.md
+        grep -q '^## Theme and custom colors' ui.md
+        grep -q 'MarInputNumber' ui.md && grep -q 'MarTableColumn' ui.md || exit 1
+        test -r ui.md && test ! -w ui.md`
+        ],
+        environment: {},
+        detached: false
+      });
+      check.stdin.end();
+      expect((await once(check, 'close'))[0]).toBe(0);
       const invoke = async (stdin: string | Buffer, ...args: string[]) => {
         const child = await shell.spawn({
           cwd: workspaceDirectory,

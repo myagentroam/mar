@@ -552,7 +552,14 @@ export class ConversationRuns {
                 })
             }
           : {}),
-        ...(marapp ? { marapp } : {}),
+        ...(marapp
+          ? {
+              marapp: {
+                bind: marapp.bind,
+                ...(input.miniAppPalette ? { palette: input.miniAppPalette } : {})
+              }
+            }
+          : {}),
         ...(!payload.automation && scheduling?.supportsAutomation() && automationTool
           ? {
               automationTool: async (command, signal) => {

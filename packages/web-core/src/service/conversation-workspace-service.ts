@@ -1,3 +1,4 @@
+import { miniAppPalette } from './mini-apps/mini-app-theme.js';
 import { createHtmlSiteOpener } from './html-preview-site.js';
 import { receiveRunPerformance } from './workbench-performance-service.js';
 import { composerSecretClient, type SecretTarget } from './composer-secret-service.js';
@@ -773,6 +774,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         body: JSON.stringify({
           clientMessageId: input.clientMessageId,
           prompt: input.prompt,
+          miniAppPalette: miniAppPalette(),
           attachmentIds: [...input.attachmentIds],
           ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           reasoningEffort: input.reasoningEffort,

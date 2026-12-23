@@ -44,6 +44,7 @@ export const enSidebar = [
       { text: 'Work Mode, Nodes, and Workspaces', link: '/en-US/workbench/navigation' },
       { text: 'Mini Apps', link: '/en-US/workbench/mini-apps' },
       { text: 'Develop a Mini App', link: '/en-US/workbench/mini-app-development' },
+      { text: 'MAR UI catalog', link: '/en-US/workbench/mini-apps/ui' },
       { text: 'Find and Configure Skills and MCP', link: '/en-US/workbench/skills' },
       { text: 'Create and Manage Sessions', link: '/en-US/workbench/sessions' },
       { text: 'Sending and Queuing Messages', link: '/en-US/workbench/composer' },

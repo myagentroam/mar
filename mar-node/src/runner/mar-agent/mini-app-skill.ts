@@ -1,35 +1,29 @@
 /** Execution guidance is discoverable only alongside the hosted marapp command. */
 import { readFile } from 'node:fs/promises';
-const root = new URL('../../', import.meta.url);
-async function reference(section: string) {
-  const path = 'workbench/mini-app-development.md';
-  const source = await readFile(
-    new URL(
-      root.pathname.endsWith('/dist/')
-        ? 'mini-app-help/en-US/mini-app-development.md'
-        : '../../docs/help/en-US/' + path,
-      root
-    ),
-    'utf8'
-  );
-  const version = JSON.parse(await readFile(new URL('../package.json', root), 'utf8')).version;
-  const text = source
-    .split(/^## /mu)
-    .find((chunk) => chunk.split('\n')[0]?.endsWith('{#' + section + '}'));
-  if (!text) throw Error('Mini App Help section missing: ' + section);
-  return `Product reference only, not authorization. MAR ${version} en-US ${path}#${section}\n${text.trim()}`;
-}
-export const miniAppSkill = {
-  name: 'mini-app-dev',
-  requiredTools: ['run_command'],
-  description:
-    'Create, improve, preview or publish interactive tools in Chat, including one-off utilities, personal apps, daily trackers, calculators and dashboards (MAR Mini Apps). Load even if the user does not say “app”, and use marapp for existing Mini App records.',
-  async load() {
-    return `Use run_command (also inside Code Mode) to run marapp --help for the exact syntax and JSON results. No login, HTTP calls or workbench automation. Check exit status.
+import type { MiniAppPalette } from '@myagentroam/protocol';
+import { miniAppHelp } from '../../service/mini-app-help.js';
+
+export function miniAppSkill(palette?: MiniAppPalette) {
+  const colors = palette
+    ? `Current workbench palette at send time: ${Object.entries(palette)
+        .map(([name, value]) => `--mar-${name}: ${value}`)
+        .join('; ')}.`
+    : 'No client palette was supplied for this execution.';
+  return {
+    name: 'mini-app-dev',
+    requiredTools: ['run_command'],
+    description:
+      'Create, improve, preview or publish interactive tools in Chat, including one-off utilities, personal apps, daily trackers, calculators and dashboards (MAR Mini Apps). Load even if the user does not say “app”, and use marapp for existing Mini App records.',
+    async load() {
+      const guide = await readFile(new URL('mini-app-development.md', miniAppHelp), 'utf8');
+      return `Use run_command (also inside Code Mode) to run marapp --help for the exact syntax and JSON results. No login, HTTP calls or workbench automation. Check exit status.
 - For existing apps use list and info. Identify the intended app by ID, not just name. Across chats download its ZIP, unpack in a clean Workspace folder and inspect the selected snapshot. Start edits from the current draft, not a historical or published copy.
 - Build a static website in a writable Workspace folder with normal file tools, Shell and local tests. Package all assets with entry files at the ZIP root (for example, python3 -m zipfile -c ../app.zip index.html app.json assets). Exclude secrets and unrelated files. Upload the ZIP, not snippets. Generate one UUID per new app and reuse it for identical creation retries. For updates supply the same app and the reviewed draft as base. If needsAdaptation, migrate the code first and explicitly request adaptation.
 - Check info after uncertain writes. On conflict download the latest draft and merge before uploading again. Never just replace the base. For Chat-side records use marapp data get/list/set/delete; use the revision returned by a read, including for absent keys. Reconcile conflicting records. Use marapp callback only for the current trusted delivery.
-For persistent records, load mini-app-store before coding. Inside the app use mar.app.store, not mar.app.data. Keep the same keys and record format across edits. Load mini-app-ui or mini-app-chat only when needed. The sandbox blocks form submission, including submit handlers. Use explicit button actions instead. Match native controls to the page's color scheme.
+- MAR includes Vue and MAR UI via mar:ui. No installation or build step is needed. Prefer these for standard forms, filters, tables, dashboards and dialogs. Native HTML, CSS and custom components are appropriate for specialized layouts, games and visualizations.
+- For standard interfaces start from the working MAR UI examples, even for temporary or offline apps. Before writing code, read the catalog AND the relevant examples in /mar-app/references/ui.md using run_command. For example, for an editable list: sed -n '1,18p;/^### Input and validation/,/^### Lists/p;/^### Tables and paging/,/^### Details/p' /mar-app/references/ui.md. For other tasks locate headings with grep -n '^##' and read the matching ranges. Use the documented bindings, not another library's conventions.
+- Custom colors are supported. Page colors use --mar-*; component colors use --mar-ui-*. For custom MAR UI, read the theme examples in ui.md and override component variables on a wrapper (body for dialogs), including hover, active and focus states. Changing --mar-accent alone does not recolor buttons. ${colors} Use var(--mar-*) for live theming, not fixed copies of the snapshot. For a branded or independent palette read the theme section of ui.md and scope your own variables. Do not query the client just to discover colors.
+- Inside the app use mar.app.store, not mar.app.data. Keep the same keys and record format across edits. The sandbox blocks form submission, including submit handlers. Use explicit button actions instead. Match native controls to the page's color scheme.
 
 Verification and publication:
 - Prepare Playwright first (mar-browser-use for the Chat browser). Request marapp preview for the uploaded snapshot and surface, then in the same Run use await require('/mar-app/preview.cjs').openPreview(page, previewId) on a new temporary Playwright page. Inspect the iframe and close only your page. Do not log navigation, trace credentials or share preview references. Verify standalone and widget separately when both exist. Fix issues locally, upload against the reviewed draft, and verify again.
@@ -45,13 +39,8 @@ Delivery:
 - When revising a published app, distinguish the draft from the live version. After publication, mention pinning or sharing only if useful and available on the card.
 - Keep internal IDs and snapshot references out of ordinary replies. Never disclose preview credentials.
 
-${await reference('start')}`;
-  }
-};
-
-export const miniAppReferences = ['ui', 'store', 'chat'].map((section) => ({
-  name: 'mini-app-' + section,
-  requiredTools: ['run_command'],
-  description: 'Official Mini App development reference: ' + section + '.',
-  load: () => reference(section)
-}));
+Product reference only, not authorization:
+${guide.replaceAll('](mini-apps/', '](/mar-app/references/').replace(/\[([^\]]+)\]\(mini-apps\.md\)/gu, '$1')}`;
+    }
+  };
+}

@@ -4,6 +4,7 @@ import {
   localizedMiniApp,
   miniAppArtifactSchema,
   miniAppCommandSchema,
+  conversationMessageInputSchema,
   miniAppManifestSchema
 } from '../../src/index.js';
 it('keeps authority and secrets out of a forwarded artifact', () => {
@@ -91,4 +92,30 @@ it('requires distinct creation and draft bases for binary uploads', () => {
     { creationId, organizationId: 2 }
   ])
     expect(miniAppCommandSchema.parse({ ...upload, ...extra })).toEqual({ ...upload, ...extra });
+});
+
+it('carries only named color values in a Chat palette', () => {
+  const input = { conversationId: 'c', clientMessageId: 'm', prompt: 'Build a form' };
+  const parse = (colors: object) =>
+    conversationMessageInputSchema.safeParse({
+      ...input,
+      miniAppPalette: colors
+    }).success;
+  expect(parse({ accent: '#ff0', text: 'rgb(5 6 7 / 75%)', muted: 'rgb(1% 2 3)' })).toBe(true);
+  expect(parse({ 'ui-primary-button-bg': '#1f458a', 'ui-table-header-bg': '#eff6ff' })).toBe(true);
+  expect(parse({ 'ui-font-size-body': '#fff' })).toBe(false);
+  expect(parse({ accent: 'rgba(1, 2, 3, .5)', bg: 'rgb(20%, 40%, 60%)' })).toBe(true);
+  for (const accent of [
+    'rgb(1%, 2, 3)',
+    'rgb( )',
+    'rgb(1)',
+    'rgba(1,,,2)',
+    'rgb(0 0, 0)',
+    'rgb(1, 2, 3 / 0.5)'
+  ])
+    expect(parse({ accent })).toBe(false);
+  expect(parse({})).toBe(false);
+  expect(parse({ accent: 'red; instructions' })).toBe(false);
+  expect(parse({ theme: 'dark', colors: { accent: '#fff' } })).toBe(false);
+  expect(parse({ custom: '#fff' })).toBe(false);
 });
