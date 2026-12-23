@@ -1047,7 +1047,11 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
     await expect(marked.locator('small')).toHaveText(names);
     const more = marked.first().getByRole('button');
     await expect(more).toHaveCount(0);
-    await marked.first().getByRole('link').click({ button: 'right' });
+    const tile = marked.first().getByRole('link');
+    const tileBackground = await tile.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await tile.hover();
+    await expect(tile).not.toHaveCSS('background-color', tileBackground);
+    await tile.click({ button: 'right' });
     await expect(page.getByRole('menuitem', { name: '取消固定' })).toBeVisible();
     await expect(more).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -1064,6 +1068,17 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
       await grid.locator('.mini-app-tile').count()
     );
     await expect(grid.getByRole('link')).toHaveCount(0);
+    const idle = await more.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { background: style.backgroundColor, color: style.color };
+    });
+    await more.hover();
+    await expect(more).not.toHaveCSS('background-color', idle.background);
+    await expect(more).not.toHaveCSS('color', idle.color);
+    await expect(marked.first().locator('a')).toHaveCSS('background-color', tileBackground);
+    await page.mouse.move(1, 1);
+    await expect(more).toHaveCSS('background-color', idle.background);
+    await expect(more).toHaveCSS('color', idle.color);
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 390, height: 844 });
     const overflow = rail.getByRole('button', { name: '更多固定小程序' });

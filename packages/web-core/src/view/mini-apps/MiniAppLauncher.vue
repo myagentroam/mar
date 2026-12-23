@@ -717,7 +717,6 @@ small {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--mar-text-secondary);
   padding: 0;
 }
 .mini-app-grid a {
@@ -759,12 +758,12 @@ small {
   width: 12px;
   height: 12px;
 }
-.mini-app-tile .tile-actions {
+.tile-actions {
+  --mar-action-hover-bg: color-mix(in srgb, var(--mar-fill-selection), var(--mar-text-primary) 22%);
   position: relative;
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  color: var(--mar-text-secondary);
   background-color: var(--mar-fill-selection);
   box-shadow: 0 1px 3px var(--mar-shadow-medium);
 }
@@ -779,7 +778,7 @@ small {
   height: 12px;
 }
 @media (pointer: coarse) {
-  .mini-app-tile .tile-actions {
+  .tile-actions {
     width: 24px;
     height: 24px;
   }
@@ -792,12 +791,17 @@ small {
   cursor: grab;
 }
 .mini-app-tile > a {
+  --tile-highlight: color-mix(in srgb, var(--mar-fill-selection), var(--mar-text-primary) 6%);
   padding: var(--tile-inset) 0 0;
   border-radius: var(--mar-radius-surface);
 }
-.mini-app-grid:not(.editing) .mini-app-tile > a:hover,
 .mini-app-tile > a:focus-visible {
-  background: var(--mar-fill-row-hover);
+  background: var(--tile-highlight);
+}
+@media (hover: hover) {
+  .mini-app-grid:not(.editing) .mini-app-tile > a:hover {
+    background: var(--tile-highlight);
+  }
 }
 .mini-app-grid small {
   font-size: var(--mar-font-size-detail);
