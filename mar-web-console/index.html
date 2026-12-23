@@ -6,6 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
+    <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#1a1a1a" />
     <script>
       {
@@ -48,6 +49,18 @@
     <link rel="apple-touch-icon" href="/icons/app-icon-192.png?v=logo-20261222" />
     <title>MyAgentRoam - v%MAR_WEB_VERSION%</title>
     <style>
+      html:not(.console-ui) {
+        color-scheme: light;
+        background: var(--mar-bootstrap-bg, #f8fbff);
+      }
+
+      html:not(.console-ui)[data-theme='dark'] {
+        /* The external palette defaults to light until the console mounts. */
+        --mar-bg-page: #1a1a1a;
+        color-scheme: dark;
+        background: var(--mar-bootstrap-bg, var(--mar-bg-page));
+      }
+
       .mar-bootstrap {
         position: fixed;
         inset: 0;

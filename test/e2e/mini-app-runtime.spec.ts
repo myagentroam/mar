@@ -327,3 +327,30 @@ test('An SDK without the appearance acknowledgement does not leave a loaded fram
     await fixture.close();
   }
 });
+
+test('Mini App initial canvas follows the stored theme before external assets load', async ({
+  page
+}) => {
+  const server = await startMiniAppInstallation();
+  try {
+    const id = randomUUID();
+    server.releases.set(id, { name: 'Calendar', color: '#224466' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route('**/assets/**', (route) => route.abort());
+    await page.goto(server.origin + '/apps/' + id + '/');
+    const root = page.locator('html');
+    await expect(root).toHaveAttribute('data-theme', 'dark');
+    await expect(root).toHaveCSS('color-scheme', 'dark');
+    await expect(root).toHaveCSS('background-color', 'rgb(26, 26, 26)');
+    await page.unroute('**/assets/**');
+    await page.route('**/assets/*.js', (route) => route.abort());
+    await page.reload();
+    await expect(page.locator('#mar-bootstrap')).toHaveCSS('background-color', 'rgb(26, 26, 26)');
+    await page.evaluate(() => localStorage.setItem('mar.theme', 'daylight'));
+    await page.reload();
+    await expect(root).toHaveCSS('color-scheme', 'light');
+    await expect(root).toHaveCSS('background-color', 'rgb(248, 251, 255)');
+  } finally {
+    await server.close();
+  }
+});
