@@ -40,6 +40,28 @@ const test = base.extend<{
     }
   }
 });
+test('Launcher distinguishes an empty catalog from an unmatched search', async ({
+  page,
+  owner
+}) => {
+  await page.route('**/api/experimental/apps', (route) => route.fulfill({ json: { items: [] } }));
+  await page.goto(owner.origin + '/console');
+  const emptyLauncher = page.locator('.mini-app-launcher');
+  await page.locator('.activity-rail').getByRole('button', { name: '小程序', exact: true }).click();
+  const emptySearch = emptyLauncher.getByPlaceholder('搜索小程序');
+  const status = emptyLauncher.getByRole('status');
+  await expect(status).toHaveText('没有已启用的发布版');
+  await expect(status).toHaveCSS('text-align', 'center');
+  await emptySearch.fill('   ');
+  await expect(status).toHaveText('没有已启用的发布版');
+  await emptySearch.fill('Example');
+  await expect(status).toHaveText('没有匹配的小程序');
+  await emptySearch.clear();
+  await expect(status).toHaveText('没有已启用的发布版');
+  await page.keyboard.press('Escape');
+  await expect(emptyLauncher).toBeHidden();
+});
+
 test('Mini App imports, pins a running snapshot, rejects stale edits and serves new openings from the current release', async ({
   page,
   browser,
@@ -784,6 +806,14 @@ test('Only the first five pins appear on desktop; mobile reorders the full list 
     const trigger = rail.getByRole('button', { name: '小程序', exact: true });
     await expect(pins).toHaveCount(5);
     await expect(pins.last()).toHaveAccessibleName('Music');
+    const pin = pins.first();
+    expect(await pin.getAttribute('title')).toBeNull();
+    await pin.hover();
+    const tip = page.getByRole('tooltip').filter({ hasText: names[0]! });
+    await expect(tip).toBeVisible();
+    expect((await tip.boundingBox())!.x).toBeGreaterThan((await pin.boundingBox())!.x);
+    await page.mouse.move(1, 1);
+    await expect(tip).toBeHidden();
     const bounds = await trigger.boundingBox();
     expect(await pins.first().boundingBox()).toMatchObject({
       width: bounds!.width,

@@ -5,6 +5,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
+import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { translate as t } from '../../service/locale-preference-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
@@ -30,13 +31,7 @@ const open = ref(false),
   query = ref(''),
   active = shallowRef<MiniAppSummary>(),
   target = ref<HTMLElement>();
-const matches = computed(() =>
-  [...pins.value, ...launchable.value.filter((a) => a.pinOrder === null)].filter((a) =>
-    [a.published?.name, a.published?.shortName, a.appId].some((s) =>
-      s?.toLowerCase().includes(query.value.trim().toLowerCase())
-    )
-  )
-);
+const searchTerm = computed(() => query.value.trim().toLowerCase());
 const label = (a: MiniAppSummary) => {
   const name = a.published?.name ?? a.published?.shortName ?? a.appId;
   const same = launchable.value.filter(
@@ -55,6 +50,21 @@ const label = (a: MiniAppSummary) => {
       : '')
   );
 };
+const matches = computed(() =>
+  [...pins.value, ...launchable.value.filter((a) => a.pinOrder === null)]
+    .filter((a) =>
+      [a.published?.name, a.published?.shortName, a.appId].some((s) =>
+        s?.toLowerCase().includes(searchTerm.value)
+      )
+    )
+    .map((app) => {
+      const name = label(app);
+      const caption = name === app.published?.name ? (app.published.shortName ?? name) : name;
+      const hint = app.indicator?.title || (caption !== name ? name : null);
+      return { app, name, caption, hint };
+    })
+);
+
 let instance: Awaited<ReturnType<typeof openMiniAppRuntime>> | undefined;
 // Keep the hidden frame mounted until its SDK acknowledges the last local edit.
 // The next surface may be requested meanwhile but cannot replace the old frame.
@@ -277,7 +287,7 @@ onBeforeUnmount(() => {
           v-if="!props.mobile"
           type="button"
           class="mar-icon-action mini-app-resize"
-          :title="t('miniApps.resize')"
+          v-tooltip="t('miniApps.resize')"
           :aria-label="t('miniApps.resize')"
           @pointerdown="resize.start"
           @pointermove="resize.move"
@@ -287,7 +297,7 @@ onBeforeUnmount(() => {
           <MarIcon name="fit" aria-hidden="true" /></button
         ><a
           class="mar-icon-action"
-          :title="t('miniApps.open')"
+          v-tooltip="t('miniApps.open')"
           :href="miniAppUrl(displayed)"
           target="_blank"
           rel="noopener"
@@ -297,7 +307,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="mar-icon-action"
-          :title="t('miniApps.close')"
+          v-tooltip="t('miniApps.close')"
           :aria-label="t('miniApps.close')"
           @click="open = false"
         >
@@ -326,14 +336,14 @@ onBeforeUnmount(() => {
         {{ errorMessage(error) }}
         <MarButton text @click="catalog.refresh">{{ t('miniApps.refresh') }}</MarButton>
       </p>
-      <p v-else-if="!matches.length" role="status">
-        {{ t(loading ? 'miniApps.loading' : query ? 'miniApps.noResults' : 'miniApps.none') }}
-      </p>
-      <div class="mini-app-grid">
+      <MarRegionStatus v-else-if="!matches.length" class="mar-region-status--list" role="status">
+        {{ t(loading ? 'miniApps.loading' : searchTerm ? 'miniApps.noResults' : 'miniApps.none') }}
+      </MarRegionStatus>
+      <div v-if="matches.length" class="mini-app-grid">
         <div
           class="mini-app-tile"
           :data-pin-id="app.pinOrder !== null ? app.appId : undefined"
-          v-for="app in matches"
+          v-for="{ app, name, caption, hint } in matches"
           :key="app.appId"
           :class="{ 'pin-target': dropTarget === app.appId }"
           @dragover="dragOver($event, app)"
@@ -346,18 +356,21 @@ onBeforeUnmount(() => {
             @dragend="endDrag"
             :href="miniAppUrl(app)"
             :aria-label="
-              [label(app), app.indicator?.text, app.indicator?.title].filter(Boolean).join(' · ')
+              [name, app.indicator?.text, app.indicator?.title].filter(Boolean).join(' · ')
             "
-            :title="app.indicator?.title ?? label(app)"
+            v-tooltip="hint"
             target="_blank"
             rel="noopener"
             @click="select($event, app)"
-            ><span><MiniAppIcon :app="app" :label="label(app)" /></span
-            ><small>{{
-              label(app) === app.published?.name
-                ? (app.published?.shortName ?? label(app))
-                : label(app)
-            }}</small></a
+            ><span><MiniAppIcon :app="app" :label="name" /></span
+            ><small
+              v-tooltip="{
+                content: name,
+                overflowOnly: true,
+                disabled: !!hint
+              }"
+              >{{ caption }}</small
+            ></a
           >
           <span
             v-if="app.pinOrder !== null"
@@ -371,9 +384,10 @@ onBeforeUnmount(() => {
           /></span>
           <MarDropdown trigger="click" @command="menu(app, $event)">
             <button
+              v-tooltip="t('miniApps.more', { name })"
               class="mar-icon-action tile-actions"
               type="button"
-              :aria-label="t('miniApps.more', { name: label(app) })"
+              :aria-label="t('miniApps.more', { name })"
             >
               <MarIcon name="more" aria-hidden="true" />
             </button>
@@ -426,7 +440,7 @@ onBeforeUnmount(() => {
     :aria-label="
       [label(app), app.indicator?.text, app.indicator?.title].filter(Boolean).join(' · ')
     "
-    :title="app.indicator?.title ?? label(app)"
+    v-tooltip="{ content: app.indicator?.title ?? label(app), placement: 'right' }"
     :href="miniAppUrl(app)"
     target="_blank"
     rel="noopener"
@@ -446,6 +460,14 @@ onBeforeUnmount(() => {
 .mini-app-launcher {
   width: 424px;
   padding: 14px;
+}
+.mini-app-launcher .mar-quick-filter {
+  --mar-ui-bg-panel: var(--mar-bg-page);
+  --mar-ui-input-border: var(--mar-input-border);
+  --mar-ui-input-border-hover: var(--mar-input-border-hover);
+}
+.mini-app-launcher .mar-region-status {
+  margin-block-start: 12px;
 }
 header,
 .mini-app-grid a {
