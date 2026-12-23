@@ -57,6 +57,7 @@ export const miniAppsEnUS = {
   enter: 'Open app',
   accessDenied:
     'Check the passcode and link. After repeated failures wait 10 minutes before retrying.',
+  noSettings: 'No setup needed for this app',
   settings: 'Settings',
   draftSettings: 'Draft settings',
   configured: 'Configured',

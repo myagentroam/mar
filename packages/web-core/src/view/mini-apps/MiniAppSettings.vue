@@ -3,12 +3,13 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
-import { onMounted, ref, shallowRef, reactive } from 'vue';
+import { computed, onMounted, ref, shallowRef, reactive } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarInputNumber } from '@myagentroam/mar-ui/input-number';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
+import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { translate as t } from '../../service/locale-preference-service.js';
@@ -53,7 +54,7 @@ function link(value: unknown) {
 interface Form {
   defaultEnabled: boolean;
   externalSharing: boolean;
-  chat: Binding | null;
+  chat?: Binding | null;
   revision: number;
   snapshotId: string;
   items: {
@@ -75,6 +76,14 @@ const data = shallowRef<Form>(),
   changes = reactive<Record<string, unknown>>({}),
   loading = ref(false),
   failure = shallowRef<unknown>();
+const empty = computed(
+  () =>
+    !props.defaults &&
+    data.value &&
+    data.value.chat === undefined &&
+    !data.value.items.length &&
+    !data.value.retained.length
+);
 async function load() {
   loading.value = true;
   try {
@@ -83,7 +92,7 @@ async function load() {
     if (props.defaults) {
       defaultEnabled.value = data.value.defaultEnabled;
       externalSharing.value = data.value.externalSharing;
-    } else void findChats();
+    } else if (data.value.chat !== undefined) void findChats();
   } catch (error) {
     failure.value = error;
   } finally {
@@ -132,7 +141,10 @@ async function save() {
       {{ errorMessage(failure) }}
       <MarButton text @click="load">{{ t('miniApps.refresh') }}</MarButton>
     </p>
-    <MarForm v-if="data" label-position="top" @submit.prevent="save">
+    <MarRegionStatus v-if="empty" role="status" class="mar-region-status--list">{{
+      t('miniApps.noSettings')
+    }}</MarRegionStatus>
+    <MarForm v-else-if="data" label-position="top" @submit.prevent="save">
       <template v-if="defaults">
         <MarFormItem :label="t('miniApps.defaultEnabled')"
           ><MarSwitch v-model="defaultEnabled"
@@ -143,7 +155,7 @@ async function save() {
           }}</small></MarFormItem
         >
       </template>
-      <MarFormItem v-else :label="t('miniApps.chat')">
+      <MarFormItem v-else-if="data.chat !== undefined" :label="t('miniApps.chat')">
         <MarInput
           v-model="search"
           :placeholder="t('miniApps.findChat')"
@@ -218,8 +230,11 @@ async function save() {
       </div>
     </MarForm>
     <template #footer
-      ><MarButton @click="emit('close')">{{ t('miniApps.cancel') }}</MarButton
+      ><MarButton @click="emit('close')">{{
+        t(empty ? 'miniApps.close' : 'miniApps.cancel')
+      }}</MarButton
       ><MarButton
+        v-if="!empty"
         type="primary"
         :loading="loading"
         :disabled="!data || (!defaults && !Object.keys(changes).length && binding === undefined)"

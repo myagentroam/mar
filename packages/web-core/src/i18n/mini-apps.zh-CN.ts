@@ -53,6 +53,7 @@ export const miniAppsZhCN = {
   shared: '分享的小程序',
   enter: '打开小程序',
   accessDenied: '请检查密码和链接是否有效。若多次失败，请等待 10 分钟后重试。',
+  noSettings: '此小程序无需配置',
   settings: '配置',
   draftSettings: '草稿配置',
   configured: '已配置',
