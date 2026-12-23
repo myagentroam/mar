@@ -2,6 +2,7 @@ import { serializeComposerTag } from '@myagentroam/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   conversationDisplayItems,
+  conversationCommandSummary,
   conversationGroupPreview,
   conversationErrorCodeVisible,
   conversationErrorPresentation,
@@ -158,6 +159,14 @@ describe('Collapsed timeline previews', () => {
     };
     expect(preview('command_execution', payload)).toBe('wait <echo first>');
     expect(conversationItemText('command_execution', payload)).toBe(`wait <${text}>`);
+    expect(conversationCommandSummary(payload)).toEqual({
+      text: `wait <${text}>`,
+      monospace: true
+    });
+    expect(conversationCommandSummary({ ...payload, waitActivity: 'Check layout' })).toEqual({
+      text: 'wait <Check layout>',
+      monospace: false
+    });
   });
   it('keeps list results out of both collaboration headings', () => {
     localePreferenceService().setLocale('en-US');
@@ -400,6 +409,10 @@ describe('Conversation Show Aggregation', () => {
     expect(conversationItemText('command_execution', { outputPreview: 'done' })).toBe(
       'Command execution'
     );
+    expect(conversationCommandSummary({ outputPreview: 'done' })).toEqual({
+      text: 'Command execution',
+      monospace: false
+    });
   });
 
   it('Display the complete non-image attachment prompt returned by Node in a user message', () => {

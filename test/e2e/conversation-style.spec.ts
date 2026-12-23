@@ -3174,7 +3174,17 @@ for (const theme of ['daylight', 'dark']) {
         await heading.click();
         await expect(detail).toHaveCount(0);
         const withoutOutput = group.locator(':scope > details').nth(1);
+        const activity = withoutOutput.locator('.conversation-command-preview');
+        await expect(activity).toHaveText('核对 Web 文案');
+        await expect(activity).toHaveCSS(
+          'font-family',
+          await groupHeading.evaluate((el) => getComputedStyle(el).fontFamily)
+        );
         await withoutOutput.locator(':scope > summary').click();
+        await expect(withoutOutput.locator('pre').first()).toHaveCSS(
+          'font-family',
+          await preview.evaluate((el) => getComputedStyle(el).fontFamily)
+        );
         await expect(withoutOutput.getByRole('region', { name: 'Output' })).toContainText(
           'echo review-1'
         );

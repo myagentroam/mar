@@ -87,6 +87,7 @@ import {
   conversationItemDetail,
   conversationItemLabel,
   conversationItemText,
+  conversationCommandSummary,
   conversationItemCopyText,
   conversationErrorCodeVisible,
   conversationErrorPresentation,
@@ -441,6 +442,13 @@ const latestPlanItemId = computed(
       .filter((item) => item.kind === 'plan')
       .at(-1)?.id
 );
+
+function commandRows(items: readonly ConversationItem[]) {
+  return items.map((commandItem) => ({
+    commandItem,
+    preview: conversationCommandSummary(commandItem.payload)
+  }));
+}
 
 function updateReasoningDisclosure(id: string, event: Event): void {
   reasoningDisclosure[id] = (event.currentTarget as HTMLDetailsElement).open;
@@ -1132,8 +1140,8 @@ function stepDuration(item: ConversationItem): string | undefined {
                 </span>
               </summary>
               <details
-                v-for="commandItem in groupedItemDisclosure[`group:${displayItem.id}`]
-                  ? displayItem.items
+                v-for="{ commandItem, preview } in groupedItemDisclosure[`group:${displayItem.id}`]
+                  ? commandRows(displayItem.items)
                   : []"
                 :key="commandItem.id"
                 class="conversation-command-detail"
@@ -1142,10 +1150,11 @@ function stepDuration(item: ConversationItem): string | undefined {
               >
                 <summary class="mar-disclosure-summary">
                   <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-                  <span class="conversation-command-preview">{{
-                    conversationItemText(commandItem.kind, commandItem.payload) ||
-                    conversationItemLabel(commandItem.kind)
-                  }}</span>
+                  <span
+                    class="conversation-command-preview"
+                    :class="{ 'is-monospace': preview.monospace }"
+                    v-text="preview.text || conversationItemLabel(commandItem.kind)"
+                  />
                   <span
                     v-if="toolPresentationStatus(commandItem.status) || stepDuration(commandItem)"
                     class="conversation-command-meta conversation-record-meta"
@@ -2504,7 +2513,7 @@ details.conversation-record-group[open] > details:last-child {
   margin-inline: 0;
 }
 
-.conversation-command-preview {
+.conversation-command-preview.is-monospace {
   font-family: var(--mar-font-mono);
 }
 

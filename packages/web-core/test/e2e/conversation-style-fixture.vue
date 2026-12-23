@@ -250,7 +250,9 @@ const turns = ref<ConversationTurn[]>([
                           ? `const command = "${'long-command-with-original-content-'.repeat(10)}";\nobserve.result(await tools.run_command({ command }));\n// Full command tail`
                           : `echo review-${index}`,
                       ...(index === 0 ? { durationMs: 3_000 } : {}),
-                      ...(index === 1 ? {} : { outputPreview: 'Review output' })
+                      ...(index === 1
+                        ? { activity: '核对 Web 文案' }
+                        : { outputPreview: 'Review output' })
                     }
                   : {
                       toolName: kind === 'read' ? 'read' : 'review',

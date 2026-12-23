@@ -1114,6 +1114,14 @@ test('Terminal preserves the prompt cursor across workspace and chat switches', 
       return cursor && screen ? Math.round((cursor.x - screen.x) / cursor.width) : undefined;
     });
   await expect.poll(column).toBe('ready$ '.length);
+  output('中文');
+  await expect.poll(column).toBe('ready$ '.length + 4);
+  const terminalFont = await body
+    .locator('.xterm-rows')
+    .evaluate((el) => getComputedStyle(el).fontFamily);
+  const bodyFont = await page.locator('body').evaluate((el) => getComputedStyle(el).fontFamily);
+  expect(terminalFont).not.toBe(bodyFont);
+  expect(terminalFont.endsWith(bodyFont)).toBe(true);
   const input = body.locator('.xterm-helper-textarea');
   await expect(input).toBeFocused();
   await page.getByRole('radio', { name: '对话', exact: true }).check();

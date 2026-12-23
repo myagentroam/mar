@@ -221,7 +221,9 @@ onMounted(() => {
     allowProposedApi: true,
     cursorBlink: true,
     macOptionClickForcesSelection: true,
-    fontFamily: 'SFMono-Regular, Consolas, monospace',
+    fontFamily: getComputedStyle(document.documentElement)
+      .getPropertyValue('--mar-font-mono')
+      .trim(),
     fontSize: terminalFontSize(),
     lineHeight: 1.15,
     cols: 100,

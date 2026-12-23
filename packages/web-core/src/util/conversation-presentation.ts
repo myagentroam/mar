@@ -396,7 +396,12 @@ function previewLine(text: string): string {
     .trimEnd();
 }
 
-function commandSummary(value: Record<string, unknown>, mode: 'group' | 'item'): string {
+export function conversationCommandSummary(
+  payload: unknown,
+  mode: 'group' | 'item' = 'item'
+): { text: string; monospace: boolean } {
+  const value = conversationPayload(payload);
+  if (!value) return { text: '', monospace: false };
   const presentation = conversationPayload(value.toolPresentation);
   const execution =
     presentation?.kind === 'EXECUTION' ? conversationPayload(presentation.execution) : undefined;
@@ -409,13 +414,29 @@ function commandSummary(value: Record<string, unknown>, mode: 'group' | 'item'):
           : '';
       const activity = stringField(value, 'waitActivity');
       const target = activity || sourceText || rawTextField(execution, 'targetId').trim();
-      return translate('toolPresentation.executionWait', {
+      const text = translate('toolPresentation.executionWait', {
         target: target ? `<${mode === 'group' ? previewLine(target) : target}>` : ''
       }).trimEnd();
+      return { text, monospace: !activity && !!target };
     }
-    return stringField(execution, 'toolName');
+    const toolName = stringField(execution, 'toolName');
+    if (toolName) return { text: toolName, monospace: true };
+  } else {
+    const activity = stringField(value, 'activity');
+    if (activity) return { text: activity, monospace: false };
+    const command = stringField(value, 'command');
+    if (command) return { text: command, monospace: true };
   }
-  return stringField(value, 'activity') || stringField(value, 'command');
+  const hasDetail =
+    mode === 'item' &&
+    ((readToolOutput(value)?.blocks.some((block) => block.text.length > 0) ?? false) ||
+      stringField(value, 'outputPreview').length > 0 ||
+      stringField(value, 'cwd').length > 0 ||
+      typeof value.exitCode === 'number');
+  return {
+    text: hasDetail ? translate('generated.conversationPresentation.commandExecution') : '',
+    monospace: false
+  };
 }
 
 export function conversationFileName(path: string): string {
@@ -450,7 +471,7 @@ export function conversationGroupPreview(
       text = group.preview?.text ?? '';
       break;
     case 'command_group':
-      text = value ? commandSummary(value, 'group') : '';
+      text = conversationCommandSummary(value, 'group').text;
       break;
     case 'tool_group': {
       const presentation = toolPresentation(payload);
@@ -701,16 +722,7 @@ export function conversationItemText(
     if (title.length > 0) return title;
     return stringField(value, 'namespace');
   }
-  if (kind === 'command_execution') {
-    const summary = commandSummary(value, 'item');
-    if (summary) return summary;
-    return (readToolOutput(value)?.blocks.some((block) => block.text.length > 0) ?? false) ||
-      stringField(value, 'outputPreview').length > 0 ||
-      stringField(value, 'cwd').length > 0 ||
-      typeof value.exitCode === 'number'
-      ? translate('generated.conversationPresentation.commandExecution')
-      : '';
-  }
+  if (kind === 'command_execution') return conversationCommandSummary(value).text;
   if (kind === 'user_input_request') {
     const questions = Array.isArray(value.questions) ? value.questions : [];
     return questions.length === 0

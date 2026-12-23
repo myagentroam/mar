@@ -143,7 +143,9 @@ html.console-ui,
   --mar-font-size-input: var(--mar-font-size-body);
   --mar-font-size-page-title: 1.35rem;
   --mar-font-size-display: 1.5rem;
-  --mar-font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --mar-font-mono:
+    'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', 'Droid Sans Mono',
+    'Noto Sans Mono', 'Courier New', var(--mar-font-sans);
   --mar-compact-control-size: 26px;
   --mar-utility-control-size: 28px;
   --mar-compact-row-size: 24px;
