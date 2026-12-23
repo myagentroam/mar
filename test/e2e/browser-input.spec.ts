@@ -568,6 +568,33 @@ test('Browser address fields only navigate to web addresses', async ({ page }) =
   }
 });
 
+test('Ended browser aligns recovery actions and waits for explicit tab restoration', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+    protocolSource: true
+  });
+  try {
+    await page.goto(`${fixture.url}browser-input.html?ended&locale=zh-CN`);
+    await expect(page.getByRole('alert')).toContainText('原浏览器会话已结束');
+    const open = page.getByRole('button', { name: '打开新浏览器', exact: true });
+    const restore = page.getByRole('button', { name: '重新打开最近的标签页', exact: true });
+    for (const width of [800, 360]) {
+      await page.setViewportSize({ width, height: 600 });
+      await expect(restore).toBeInViewport();
+      expect((await restore.boundingBox())!.x).toBeCloseTo((await open.boundingBox())!.x, 0);
+    }
+    await expect(page.locator('body')).not.toHaveAttribute('data-restored-addresses');
+    await restore.click();
+    await expect(page.locator('body')).toHaveAttribute(
+      'data-restored-addresses',
+      /example\.test\/previous/
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('One Reconnect click opens a usable browser when the last attachment is stale', async ({
   page
 }) => {
@@ -576,6 +603,7 @@ test('One Reconnect click opens a usable browser when the last attachment is sta
   });
   try {
     await page.goto(`${fixture.url}browser-input.html?expired-reconnect`);
+    await expect(page.getByRole('button', { name: 'Reopen recent tabs' })).toHaveCount(0);
     const reconnect = page.getByRole('button', { name: 'Reconnect', exact: true });
     await reconnect.click();
     await expect(reconnect).toHaveCount(0);

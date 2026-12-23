@@ -103,7 +103,9 @@ document.addEventListener('fixture-raster-change', () => {
   if (frame) browser.frame.value = { ...frame, raster: { width: 640, height: 480 } };
 });
 browser.path.value = 'relay';
-const reconnect = fixtureOptions.has('expired-reconnect') || fixtureOptions.has('live-reconnect');
+const ended = fixtureOptions.has('ended');
+const reconnect =
+  ended || fixtureOptions.has('expired-reconnect') || fixtureOptions.has('live-reconnect');
 const previousReconnectTab = {
   id: 'previous-tab',
   title: 'Previous page',
@@ -128,12 +130,15 @@ browser.show = async (_scope, _capability, _canvas, action) => {
   if (action.action === 'resume') {
     if (attemptedResume) browser.error.value = 'BROWSER_SESSION_ENDED';
     else {
+      browser.status.value = 'ready';
       browser.snapshot.value = {
         activeId: previousReconnectTab.id,
         tabs: previousReconnectTabs,
         viewVersion: 1
       };
       browser.snapshot.value = undefined;
+      browser.status.value = 'failed';
+      browser.error.value = ended ? 'BROWSER_SESSION_ENDED' : 'BROWSER_DISCONNECTED';
     }
     attemptedResume = true;
     return;
@@ -166,8 +171,7 @@ browser.show = async (_scope, _capability, _canvas, action) => {
   }
 };
 if (reconnect) {
-  browser.status.value = 'failed';
-  browser.error.value = 'BROWSER_DISCONNECTED';
+  browser.status.value = 'connecting';
   browser.browserId = () => 'old-browser';
 }
 const requested = ref<{ url: string }>();

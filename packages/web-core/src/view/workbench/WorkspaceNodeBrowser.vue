@@ -2004,6 +2004,9 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   gap: 0.75rem;
   max-inline-size: 26rem;
 }
+.node-browser-placeholder > .mar-ui-button + .mar-ui-button {
+  margin-inline-start: 0;
+}
 .node-browser-error {
   display: grid;
   gap: 0.5rem;
