@@ -33,7 +33,7 @@ export const hostingManagementZhCN = {
     hostingUnavailable:
       '当前 Node 的对话承载能力不可用；请先处理 Node 上报的能力问题，再执行维护。',
     hostingUnavailableDetail: 'Node 能力原因：{code}',
-    loadFailed: '无法加载对话存储状态。',
+    loadFailed: '无法加载对话存储状态',
     capacityAvailable: '容量充足',
     capacityHigh: '存储使用率偏高',
     capacityFull: '已暂停新建对话',

@@ -161,7 +161,7 @@ test('immutable tool changes show colored statistics, isolated tabs and retry wi
   const added = page.getByRole('dialog', { name: 'added.txt 本次修改' });
   await expect(added).toBeVisible();
   const readError = added.locator('.file-preview-state');
-  await expect(readError.getByRole('status')).toHaveText('无法读取此文件，请重试。');
+  await expect(readError.getByRole('status')).toHaveText('无法读取此文件，请重试');
   await expect(readError).not.toContainText('TOOL_RESOURCE_UNAVAILABLE');
   expect(resourceReads).toBe(1);
   failRead = false;

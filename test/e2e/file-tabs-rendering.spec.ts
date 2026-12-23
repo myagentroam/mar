@@ -2132,7 +2132,7 @@ test('code navigation refreshes available candidates silently and confirms an em
     await expect(
       frame.getByText('The navigation result limit was reached.', { exact: false })
     ).toHaveCount(0);
-    const empty = frame.getByText('No matching symbols found.', { exact: true });
+    const empty = frame.getByText('No matching symbols found', { exact: true });
     const searching = frame.getByText('Searching for navigation targets…', { exact: true });
     await expect(empty).toHaveCount(0);
     staleEmpty.resolve();
@@ -2142,7 +2142,7 @@ test('code navigation refreshes available candidates silently and confirms an em
     await expect(empty).toHaveCount(0);
     refresh.resolve();
     await expect(empty).toBeVisible();
-    await expect(status).toHaveText('No matching symbols found.');
+    await expect(status).toHaveText('No matching symbols found');
     await expect(searching).toHaveCount(0);
     expect(requests).toBe(3);
   } finally {

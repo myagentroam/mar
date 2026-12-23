@@ -25,7 +25,7 @@ export const workspaceInspectorZhCN = {
       fileOperation: '文件操作',
       movingFile: '移动文件',
       fileDownload: '文件下载',
-      gitDiffHasNoDownloadableTextContent: 'Git Diff 没有可下载的文本内容。',
+      gitDiffHasNoDownloadableTextContent: 'Git Diff 没有可下载的文本内容',
       commitFiles: '提交文件',
       historicalFileDiff: '历史文件 Diff',
       fileDiff: '文件 Diff',

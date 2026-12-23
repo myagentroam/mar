@@ -1282,7 +1282,7 @@ for (const [notice, message, width] of [
     'The symbol index has reached its size limit. Navigation results may be incomplete.',
     1280
   ],
-  ['UNAVAILABLE', 'Symbol indexing is unavailable on this Node.', 390]
+  ['UNAVAILABLE', 'Symbol indexing is unavailable on this Node', 390]
 ] as const) {
   test(`Code navigation ${notice} notices are local and dismissible`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -1294,7 +1294,7 @@ for (const [notice, message, width] of [
     await expect(editor).toHaveAttribute('contenteditable', 'false');
     const dropdown = page.locator('.file-navigation-dropdown');
     await expect(dropdown.getByRole('status')).toHaveText(message);
-    await expect(page.getByText('No matching symbols found.', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('No matching symbols found', { exact: true })).toHaveCount(0);
     await expect(page.locator('.mar-message--error')).toHaveCount(0);
     const bounds = (await dropdown.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(0);

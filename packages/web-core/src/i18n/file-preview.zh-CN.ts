@@ -2,7 +2,7 @@ import { codeEditorSearchLabels } from '@myagentroam/code-editor/search-labels';
 import { imagePreviewLabels } from '@myagentroam/file-preview/image-labels';
 
 export const filePreviewZhCN = {
-  filePreview: { loadFailed: '无法读取此文件，请重试。' },
+  filePreview: { loadFailed: '无法读取此文件，请重试' },
   imageViewport: imagePreviewLabels['zh-CN'],
   common: {
     retry: '重试',
@@ -12,14 +12,14 @@ export const filePreviewZhCN = {
   },
   generated: {
     imagePreview: {
-      loadFailed: '图片加载失败。',
+      loadFailed: '图片加载失败',
       viewOriginal: '查看原图',
       retry: '重试'
     },
     gitDiffViewer: {
       stagedOutsideDiff: '工作区文件与 HEAD 一致，但暂存区仍有改动。',
-      gitDiffHasNoDisplayableTextContent: 'Git Diff 没有可显示的文本内容。',
-      gitDiffLoadFailed: 'Git Diff 加载失败。',
+      gitDiffHasNoDisplayableTextContent: 'Git Diff 没有可显示的文本内容',
+      gitDiffLoadFailed: 'Git Diff 加载失败',
       retry: '重试',
       diffToolbar: 'Diff 工具栏',
       previousFile: '上一个文件',
@@ -36,19 +36,19 @@ export const filePreviewZhCN = {
       diffPreviewActions: 'Diff 预览操作',
       downloadDiff: '下载 Diff',
       closeDiffPreview2: '关闭 Diff 预览',
-      binaryFilesDoNotSupportDiff: '非文本文件不支持代码比较。',
+      binaryFilesDoNotSupportDiff: '非文本文件不支持代码比较',
       openFilePreview: '打开文件预览',
-      filePreviewRequiresNewerNode: '请先升级节点后再预览此文件。',
+      filePreviewRequiresNewerNode: '请先升级节点后再预览此文件',
       before: '修改前',
       after: '修改后',
       before2: '修改前',
       after2: '修改后',
       before3: '修改前',
       after3: '修改后',
-      theFileExceeds4MiBAndWas: '文件超过 4 MiB，未加载预览。',
-      thisVersionDoesNotExist: '该版本不存在。',
-      thisBinaryFileTypeCannotBePreviewed: '此二进制文件类型暂不支持浏览器预览。',
-      theCurrentNodeVersionDoesNotSupport: '当前节点版本不支持二进制 Diff 预览。',
+      theFileExceeds4MiBAndWas: '文件超过 4 MiB，未加载预览',
+      thisVersionDoesNotExist: '该版本不存在',
+      thisBinaryFileTypeCannotBePreviewed: '此二进制文件类型暂不支持浏览器预览',
+      theCurrentNodeVersionDoesNotSupport: '当前节点版本不支持二进制 Diff 预览',
       theCurrentNodeDidNotReturnThe: '当前节点未返回新文件全文；以下仅显示受限统一 Diff。',
       workingTree: '工作树',
       showingTheFirst512KiB: '仅显示前 512 KiB',
@@ -57,7 +57,7 @@ export const filePreviewZhCN = {
       diffCodeMinimap: 'Diff 代码缩略图'
     },
     standaloneFilePreviewPage: {
-      theFilePreviewURLIsInvalid: '文件预览地址无效。',
+      theFilePreviewURLIsInvalid: '文件预览地址无效',
       unableToReadTheFileCheckYour: '无法读取文件，请确认登录状态、节点连接和文件权限。'
     },
     filePreviewDialog: {
@@ -72,8 +72,8 @@ export const filePreviewZhCN = {
       onlyTheFirst512KiBIsShown:
         '当前仅显示文件的前 512 KiB；下载会读取节点允许范围内的完整文本文件。',
       filePreview2: '{value0} 文件预览',
-      thisFileTypeCannotBePreviewedIn: '此文件类型不支持预览。',
-      previewFailedDownloadInstead: '无法预览此文件。',
+      thisFileTypeCannotBePreviewedIn: '此文件类型不支持预览',
+      previewFailedDownloadInstead: '无法预览此文件',
       loadingPreview: '正在加载中…',
       filePreviewTabs: '文件预览标签'
     }
@@ -85,8 +85,8 @@ export const filePreviewZhCN = {
     editing: '正在编辑',
     readOnly: '只读文件',
     encodingFallback: '{encoding} 回退解码，文字可能不准确',
-    saved: '文件已保存。',
-    saveFailed: '文件保存失败。',
+    saved: '文件已保存',
+    saveFailed: '文件保存失败',
     conflict: '文件已被其他操作修改，请重新加载后再编辑。',
     unsavedTitle: '存在未保存的修改',
     discardChanges: '放弃修改',
@@ -101,16 +101,16 @@ export const filePreviewZhCN = {
     searchingNavigation: '正在查找跳转位置…',
     navigationLimited: '符号索引已达到容量上限，导航结果可能不完整。',
     navigationIncomplete: '已达到导航结果上限，可能遗漏部分匹配项。',
-    navigationUnavailable: '当前 Node 的符号索引暂不可用。',
-    noSymbolMatch: '未找到匹配的符号。',
-    noFileTarget: '未找到匹配的文件。'
+    navigationUnavailable: '当前 Node 的符号索引暂不可用',
+    noSymbolMatch: '未找到匹配的符号',
+    noFileTarget: '未找到匹配的文件'
   },
   filePreviewContext: {
     actions: '文件操作',
     copy: '复制',
     paste: '粘贴',
     reload: '重新加载',
-    clipboardFailed: '无法访问剪贴板。',
+    clipboardFailed: '无法访问剪贴板',
     discardAndReload: '放弃修改并重新加载',
     reloadUnsaved: '重新加载将丢失尚未保存的修改。'
   },

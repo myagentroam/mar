@@ -1117,11 +1117,12 @@ test('Unknown-extension binaries use bounded detection and offer download withou
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   await page.getByRole('treeitem', { name: 'archive.zip', exact: true }).click();
 
   const preview = page.getByRole('dialog', { name: 'archive.zip 文件预览' });
   await expect(preview).toBeVisible();
-  await expect(preview.getByText('此文件类型不支持预览。')).toBeVisible();
+  await expect(preview.getByText('此文件类型不支持预览', { exact: true })).toBeVisible();
   await expect(preview.locator('.file-toolbar-control[aria-label="下载文件"]')).toBeVisible();
   await expect(preview.getByRole('button').filter({ hasText: '下载文件' })).toBeVisible();
   await page.waitForTimeout(200);
@@ -1152,7 +1153,7 @@ test('Unknown-extension binaries use bounded detection and offer download withou
   );
   const standalonePreview = popup.getByRole('region', { name: 'archive.zip 文件预览' });
   await expect(standalonePreview).toBeVisible();
-  await expect(standalonePreview.getByText('此文件类型不支持预览。')).toBeVisible();
+  await expect(standalonePreview.getByText('此文件类型不支持预览', { exact: true })).toBeVisible();
   await popup.waitForTimeout(200);
   expect(bodyRequests).toEqual([]);
   expect(previewRelay().descriptors.map(({ range }) => range)).toEqual([

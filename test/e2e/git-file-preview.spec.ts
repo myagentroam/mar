@@ -739,7 +739,9 @@ for (const width of [1280, 390]) {
       const failure = page
         .getByRole('dialog', { name: 'deleted.svg file preview', exact: true })
         .getByRole('alert');
-      await expect(failure).toContainText('The image could not be loaded.');
+      await expect(
+        failure.getByText('The image could not be loaded', { exact: true })
+      ).toBeVisible();
       await expect(failure.getByRole('button', { name: 'Retry' })).toBeVisible();
       await expect(
         failure.getByRole('button', { name: 'Download file', exact: true })

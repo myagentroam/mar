@@ -55,7 +55,7 @@ export const browserZhCN = {
   useActive: 'Agent 正在使用此浏览器',
   useHelp:
     '允许 MAR Agent 使用隔离浏览器；任务需要时，也可使用 Playwright 操作当前工作区或对话的共享浏览器，并使用你已有的网站登录状态。你可以随时关闭 Agent 访问。',
-  useLoadFailed: '无法加载 Browser Use 设置。',
+  useLoadFailed: '无法加载 Browser Use 设置',
   useSaveFailed: '无法保存账号的 Browser Use 设置。',
   useRetry: '重试',
   cache: '清理浏览器缓存',
@@ -64,7 +64,7 @@ export const browserZhCN = {
   cacheCycleHelp: '可设为 {min}–{max} 天，下次打开工作区浏览器时自动生效。',
   cacheCycleInvalid: '请输入 {min}–{max} 之间的整数。',
   cacheCycleSaved: '已保存到账号。',
-  cacheCycleLoadFailed: '无法加载账号的浏览器设置。',
+  cacheCycleLoadFailed: '无法加载账号的浏览器设置',
   cacheCycleSaveFailed: '无法保存缓存清理周期。',
   tab: '新建标签页',
   addAsideTab: '添加辅助面标签页',

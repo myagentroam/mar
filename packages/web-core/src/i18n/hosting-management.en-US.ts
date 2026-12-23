@@ -40,7 +40,7 @@ export const hostingManagementEnUS = {
     hostingUnavailable:
       'Conversation hosting are not available on this Node. Resolve the reported Node capability issue before running maintenance.',
     hostingUnavailableDetail: 'Node capability reason: {code}',
-    loadFailed: 'Unable to load conversation storage status.',
+    loadFailed: 'Unable to load conversation storage status',
     capacityAvailable: 'Capacity available',
     capacityHigh: 'Storage usage is high',
     capacityFull: 'New conversations paused',

@@ -367,7 +367,7 @@ test('key issuance survives Escape and failed refresh does not leave stale key a
     route.fulfill({ status: 403, json: { error: { message: 'Forbidden' } } })
   );
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect(page.getByText('Unable to load API keys.')).toBeVisible();
+  await expect(page.getByText('Unable to load API keys', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Rotate' })).toHaveCount(0);
 });
 

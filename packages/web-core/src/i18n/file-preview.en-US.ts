@@ -2,7 +2,7 @@ import { codeEditorSearchLabels } from '@myagentroam/code-editor/search-labels';
 import { imagePreviewLabels } from '@myagentroam/file-preview/image-labels';
 
 export const filePreviewEnUS = {
-  filePreview: { loadFailed: 'Unable to load the file.' },
+  filePreview: { loadFailed: 'Unable to load the file' },
   imageViewport: imagePreviewLabels['en-US'],
   common: {
     retry: 'Retry',
@@ -12,15 +12,15 @@ export const filePreviewEnUS = {
   },
   generated: {
     imagePreview: {
-      loadFailed: 'The image could not be loaded.',
+      loadFailed: 'The image could not be loaded',
       viewOriginal: 'View original',
       retry: 'Retry'
     },
     gitDiffViewer: {
       stagedOutsideDiff:
         'The working file matches HEAD, but the index still contains staged changes.',
-      gitDiffHasNoDisplayableTextContent: 'Git Diff has no displayable text content.',
-      gitDiffLoadFailed: 'Git Diff failed to load.',
+      gitDiffHasNoDisplayableTextContent: 'Git Diff has no displayable text content',
+      gitDiffLoadFailed: 'Git Diff failed to load',
       retry: 'Retry',
       diffToolbar: 'Diff toolbar',
       previousFile: 'Previous file',
@@ -37,21 +37,21 @@ export const filePreviewEnUS = {
       diffPreviewActions: 'Diff preview actions',
       downloadDiff: 'Download diff',
       closeDiffPreview2: 'Close diff preview',
-      binaryFilesDoNotSupportDiff: 'Non-text files do not support code comparison.',
+      binaryFilesDoNotSupportDiff: 'Non-text files do not support code comparison',
       openFilePreview: 'Open file preview',
-      filePreviewRequiresNewerNode: 'Upgrade the Node before previewing this file.',
+      filePreviewRequiresNewerNode: 'Upgrade the Node before previewing this file',
       before: 'Before',
       after: 'After',
       before2: 'before',
       after2: 'after',
       before3: 'before',
       after3: 'after',
-      theFileExceeds4MiBAndWas: 'The file exceeds 4 MiB and was not loaded for preview.',
-      thisVersionDoesNotExist: 'This version does not exist.',
+      theFileExceeds4MiBAndWas: 'The file exceeds 4 MiB and was not loaded for preview',
+      thisVersionDoesNotExist: 'This version does not exist',
       thisBinaryFileTypeCannotBePreviewed:
-        'This binary file type cannot be previewed in the browser.',
+        'This binary file type cannot be previewed in the browser',
       theCurrentNodeVersionDoesNotSupport:
-        'The current node version does not support binary Diff previews.',
+        'The current node version does not support binary Diff previews',
       theCurrentNodeDidNotReturnThe:
         'The current node did not return the full new file. A limited unified Diff is shown below.',
       workingTree: 'Working Tree',
@@ -61,7 +61,7 @@ export const filePreviewEnUS = {
       diffCodeMinimap: 'Diff code minimap'
     },
     standaloneFilePreviewPage: {
-      theFilePreviewURLIsInvalid: 'The file preview URL is invalid.',
+      theFilePreviewURLIsInvalid: 'The file preview URL is invalid',
       unableToReadTheFileCheckYour:
         'Unable to read the file. Check your sign-in state, node connection, and file permissions.'
     },
@@ -77,8 +77,8 @@ export const filePreviewEnUS = {
       onlyTheFirst512KiBIsShown:
         'Only the first 512 KiB is shown. Download reads the complete text file within Node limits.',
       filePreview2: '{value0} file preview',
-      thisFileTypeCannotBePreviewedIn: 'This file type cannot be previewed.',
-      previewFailedDownloadInstead: 'Unable to preview this file.',
+      thisFileTypeCannotBePreviewedIn: 'This file type cannot be previewed',
+      previewFailedDownloadInstead: 'Unable to preview this file',
       loadingPreview: 'Loading…',
       filePreviewTabs: 'File preview tabs'
     }
@@ -90,8 +90,8 @@ export const filePreviewEnUS = {
     editing: 'Editing',
     readOnly: 'Read-only file',
     encodingFallback: '{encoding} fallback; text may be inaccurate',
-    saved: 'File saved.',
-    saveFailed: 'Unable to save the file.',
+    saved: 'File saved',
+    saveFailed: 'Unable to save the file',
     conflict: 'The file changed elsewhere. Reload it before editing again.',
     unsavedTitle: 'Unsaved changes',
     discardChanges: 'Discard changes',
@@ -106,17 +106,17 @@ export const filePreviewEnUS = {
     searchingNavigation: 'Searching for navigation targets…',
     navigationLimited:
       'The symbol index has reached its size limit. Navigation results may be incomplete.',
-    navigationUnavailable: 'Symbol indexing is unavailable on this Node.',
+    navigationUnavailable: 'Symbol indexing is unavailable on this Node',
     navigationIncomplete: 'The navigation result limit was reached. Matches may have been omitted.',
-    noSymbolMatch: 'No matching symbols found.',
-    noFileTarget: 'No matching file found.'
+    noSymbolMatch: 'No matching symbols found',
+    noFileTarget: 'No matching file found'
   },
   filePreviewContext: {
     actions: 'File actions',
     copy: 'Copy',
     paste: 'Paste',
     reload: 'Reload',
-    clipboardFailed: 'Unable to access the clipboard.',
+    clipboardFailed: 'Unable to access the clipboard',
     discardAndReload: 'Discard changes and reload',
     reloadUnsaved: 'Reloading will discard your unsaved changes.'
   },

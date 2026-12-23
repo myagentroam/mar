@@ -58,7 +58,7 @@ export const browserEnUS = {
   useActive: 'Agent is using this browser',
   useHelp:
     'Allow MAR Agent to use an isolated browser and, when a task needs it, use Playwright in the shared browser for this Workspace or chat with your existing sign-ins. You can turn off Agent access at any time.',
-  useLoadFailed: 'Could not load the Browser Use setting.',
+  useLoadFailed: 'Could not load the Browser Use setting',
   useSaveFailed: 'Could not save the Browser Use setting for your account.',
   useRetry: 'Try again',
   cache: 'Clear browser cache',
@@ -67,7 +67,7 @@ export const browserEnUS = {
   cacheCycleHelp: 'Choose {min}–{max} days. Applies the next time you open the Workspace browser.',
   cacheCycleInvalid: 'Enter a whole number from {min} to {max}.',
   cacheCycleSaved: 'Saved to your account.',
-  cacheCycleLoadFailed: 'Could not load browser settings for your account.',
+  cacheCycleLoadFailed: 'Could not load browser settings for your account',
   cacheCycleSaveFailed: 'Could not save the cache cleanup interval.',
   tab: 'New tab',
   addAsideTab: 'Add Aside tab',

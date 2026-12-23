@@ -141,7 +141,7 @@ test('Personal Git settings persist commit identity in the unified Server, redac
     { times: 1 }
   );
   await settings.getByRole('button', { name: '刷新', exact: true }).click();
-  const failedRead = settings.getByText('无法读取 Git 配置。', { exact: true });
+  const failedRead = settings.getByText('无法读取 Git 配置', { exact: true });
   await expect(failedRead).toBeVisible();
   await credentialRow.getByRole('button', { name: '编辑', exact: true }).click();
   await expect(editDialog).toBeVisible();

@@ -28,7 +28,7 @@ export const systemInformationZhCN = {
     refresh: '刷新',
     retry: '重试',
     loading: '正在读取状态…',
-    loadFailed: '无法读取运行状态。',
+    loadFailed: '无法读取运行状态',
     detailFailed: '无法读取此项详情。',
     dailyHistory: '每日历史（{days} 天 · {timeZone}）· 今天为部分时段',
     days: '{days} 天',

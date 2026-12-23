@@ -807,7 +807,7 @@ test('Git History filters all or selected branches, expands commit files, and op
   await page.getByRole('button', { name: /deeper\.ts/ }).click({ modifiers: ['Control'] });
   const errorPopup = await errorPopupPromise;
   const failure = errorPopup.locator('.file-preview-state');
-  await expect(failure.getByRole('status')).toHaveText('无法读取此文件，请重试。');
+  await expect(failure.getByRole('status')).toHaveText('无法读取此文件，请重试');
   await expect(failure).not.toContainText('GIT_DIFF_UNAVAILABLE');
   await expect(failure).not.toContainText('request-popup-1');
   await failure.getByRole('button', { name: '重试' }).click();
@@ -1226,6 +1226,7 @@ test('Supported binary files render in bounded preview windows and unknown types
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   await page.getByRole('treeitem', { name: 'archive.bin' }).click();
   const archivePreview = page.getByRole('dialog', { name: 'archive.bin 文件预览' });
   await expect(archivePreview).toBeVisible();
@@ -1248,7 +1249,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.keyboard.press('Escape');
   await expect(photoPreview).toBeHidden();
   await page.getByRole('treeitem', { name: 'archive.bin' }).click();
-  await expect(archivePreview.getByRole('status')).toHaveText('此文件类型不支持预览。');
+  await expect(archivePreview.getByRole('status')).toHaveText('此文件类型不支持预览');
   await expect(archivePreview.getByRole('button', { name: '下载文件' }).first()).toBeVisible();
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await page.getByRole('treeitem', { name: 'manual.pdf' }).click();
@@ -1259,7 +1260,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.setViewportSize({ width: 980, height: 720 });
   const pdfCanvas = pdfPreview.locator('canvas.pdf-file-preview-page');
   await expect(pdfCanvas).toBeVisible();
-  await expect(pdfPreview.getByText('无法预览此文件。')).toHaveCount(0);
+  await expect(pdfPreview.getByText('无法预览此文件')).toHaveCount(0);
   await expect(pdfPreview.getByText('正在加载中…')).toHaveCount(0);
   await expect
     .poll(() =>
@@ -1274,7 +1275,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.setViewportSize(originalViewport);
   await page.getByRole('treeitem', { name: 'broken.pdf' }).click();
   const brokenPreview = page.getByRole('dialog', { name: 'broken.pdf 文件预览' });
-  await expect(brokenPreview.getByText('无法预览此文件。')).toBeVisible();
+  await expect(brokenPreview.getByText('无法预览此文件', { exact: true })).toBeVisible();
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await page.getByRole('treeitem', { name: 'letter.docx' }).click();
   const word = page.frameLocator('.file-document-renderer');
@@ -1290,7 +1291,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   for (const filename of ['broken.xlsx', 'truncated.xlsx']) {
     await page.getByRole('treeitem', { name: filename }).click();
     const badWorkbook = page.getByRole('dialog', { name: `${filename} 文件预览` });
-    await expect(badWorkbook.getByText('无法预览此文件。')).toBeVisible();
+    await expect(badWorkbook.getByText('无法预览此文件', { exact: true })).toBeVisible();
     await expect(badWorkbook.getByRole('button', { name: '下载文件' }).first()).toBeVisible();
     await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   }
@@ -1406,7 +1407,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await page.getByRole('treeitem', { name: 'legacy.ppt' }).click();
   const legacyPreview = page.getByRole('dialog', { name: 'legacy.ppt 文件预览' });
-  await expect(legacyPreview.getByRole('status')).toHaveText('此文件类型不支持预览。');
+  await expect(legacyPreview.getByRole('status')).toHaveText('此文件类型不支持预览');
   await expect(legacyPreview.getByRole('button', { name: '下载文件' }).first()).toBeVisible();
   for (const path of ['letter.docx', 'sheet.xlsx', 'image.xlsx', 'deck.pptx', 'chart.pptx']) {
     expect(relay().descriptors.some(({ resource }) => resource.path === path)).toBe(true);

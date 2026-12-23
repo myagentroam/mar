@@ -57,7 +57,7 @@ export const conversationsEnUS = {
     start: 'Start chat',
     created: 'Conversation created.',
     createFailed: 'Unable to create the conversation.',
-    loadFailed: 'Unable to load the environment catalog.',
+    loadFailed: 'Unable to load the environment catalog',
     createdTitle: 'Created “{title}”',
     createdHint:
       'The target Node created the conversation. Full history, realtime interaction, and related files will appear in the conversation workspace.',
@@ -224,7 +224,7 @@ export const conversationsEnUS = {
     responseInvalid: 'The Node returned invalid conversation data.',
     filePreview: 'File preview',
     previewTruncated: 'The preview shows only the first 512 KiB. Download the complete file.',
-    previewUnavailable: 'This file type cannot be previewed in the browser.',
+    previewUnavailable: 'This file type cannot be previewed in the browser',
     download: 'Download file',
     mobilePanels: 'Conversation page panels',
     mobileHistory: 'History',

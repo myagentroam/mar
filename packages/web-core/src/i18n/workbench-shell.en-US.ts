@@ -164,7 +164,7 @@ export const workbenchShellEnUS = {
       history: 'Execution records',
       save: 'Save',
       remove: 'Delete task',
-      loadFailed: 'Unable to load the automation.',
+      loadFailed: 'Unable to load the automation',
       saveFailed: 'Unable to save the automation.',
       removeFailed: 'Unable to delete the automation.',
       proposals: 'Pending changes',

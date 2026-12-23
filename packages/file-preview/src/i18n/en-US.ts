@@ -1,8 +1,8 @@
 export const enUS = {
   status: {
     loading: 'Loading preview',
-    error: 'This file could not be previewed.',
-    unsupported: 'This file type cannot be previewed.'
+    error: 'This file could not be previewed',
+    unsupported: 'This file type cannot be previewed'
   },
   image: {
     actions: 'Image controls',

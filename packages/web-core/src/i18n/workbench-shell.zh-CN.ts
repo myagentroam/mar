@@ -158,7 +158,7 @@ export const workbenchShellZhCN = {
       history: '执行记录',
       save: '保存',
       remove: '删除任务',
-      loadFailed: '无法加载自动化。',
+      loadFailed: '无法加载自动化',
       saveFailed: '无法保存自动化。',
       removeFailed: '无法删除自动化。',
       proposals: '待确认修改',

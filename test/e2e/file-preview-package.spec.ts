@@ -87,7 +87,10 @@ test('File image waits for decode and clears loading on success or failure', asy
     await expect(status).toHaveText(success ? 'ready' : 'error');
     await expect(progress).toHaveCount(0);
     if (success) await expect(image).toBeVisible();
-    else await expect(surface.getByText('This file could not be previewed.')).toBeVisible();
+    else
+      await expect(
+        surface.getByText('This file could not be previewed', { exact: true })
+      ).toBeVisible();
   }
 });
 
@@ -125,7 +128,9 @@ test('Local files preview without a MAR app, authentication or download handler'
     mimeType: 'application/pdf',
     buffer: Buffer.from('not a PDF')
   });
-  await expect(content.getByText('This file could not be previewed.')).toBeVisible();
+  await expect(
+    content.getByText('This file could not be previewed', { exact: true })
+  ).toBeVisible();
   await expect(status).toHaveText('error');
   await expect(content.locator('canvas')).toHaveCount(0);
   await input.setInputFiles({
@@ -140,7 +145,9 @@ test('Local files preview without a MAR app, authentication or download handler'
     mimeType: 'text/html',
     buffer: Buffer.from('<h1>Do not render</h1>')
   });
-  await expect(content.getByText('This file type cannot be previewed.')).toBeVisible();
+  await expect(
+    content.getByText('This file type cannot be previewed', { exact: true })
+  ).toBeVisible();
   await expect(content.getByRole('heading')).toHaveCount(0);
   await expect(content.getByRole('button', { name: /download/i })).toHaveCount(0);
   await input.setInputFiles(localImage);

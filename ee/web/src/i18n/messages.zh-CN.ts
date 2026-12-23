@@ -628,7 +628,7 @@ export const zhCN = {
     revokeTitle: '撤销模板授权',
     revokeConfirmation:
       '撤销“{target}”对“{resource}”的授权？失去权限后无法新建或访问该模板的对话，运行中的任务不受影响。',
-    grantsLoadFailed: '无法加载模板授权。',
+    grantsLoadFailed: '无法加载模板授权',
     grantCreated: '模板授权已添加。',
     grantCreateFailed: '无法添加模板授权。',
     grantRemoved: '模板授权已撤销。',
@@ -786,7 +786,7 @@ export const zhCN = {
     grantCreated: '模型授权已添加。',
     grantRemoved: '模型授权已撤销。',
     grantResultForModel: '“{name}”：{message}',
-    grantsLoadFailed: '无法加载模型授权。',
+    grantsLoadFailed: '无法加载模型授权',
     grantCreateFailed: '无法添加模型授权。',
     grantRemoveFailed: '无法撤销模型授权。',
     keyHint: modelManagementZhCN.marAgentModels.keyHint,

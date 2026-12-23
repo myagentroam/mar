@@ -44,7 +44,7 @@ it.each(['en-US', 'zh-CN'] as const)(
       expect(errorMessage(error)).toContain(code);
     }
     expect(filePreviewErrorSummary(new Error('INTERNAL_FAILURE'), 'src/unknown.ts')).toBe(
-      locale === 'zh-CN' ? '无法读取此文件，请重试。' : 'Unable to load the file.'
+      locale === 'zh-CN' ? '无法读取此文件，请重试' : 'Unable to load the file'
     );
     expect(
       filePreviewErrorSummary(new ApiError('FILE_NOT_FOUND', 'raw'), '.mar/temp-files/image.png')

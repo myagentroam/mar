@@ -1,8 +1,8 @@
 export const zhCN = {
   status: {
     loading: '正在加载预览',
-    error: '无法预览此文件。',
-    unsupported: '不支持预览此文件类型。'
+    error: '无法预览此文件',
+    unsupported: '不支持预览此文件类型'
   },
   image: {
     actions: '图片操作',

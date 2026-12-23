@@ -28,7 +28,7 @@ export const systemInformationEnUS = {
     refresh: 'Refresh',
     retry: 'Retry',
     loading: 'Loading status…',
-    loadFailed: 'Unable to load runtime status.',
+    loadFailed: 'Unable to load runtime status',
     detailFailed: 'Unable to load this detail.',
     dailyHistory: 'Daily history ({days} days · {timeZone}) · Today is partial',
     days: '{days} days',

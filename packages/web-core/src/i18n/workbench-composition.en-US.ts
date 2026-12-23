@@ -40,7 +40,7 @@ export const workbenchCompositionEnUS = {
       stopping: 'Stopping · {value0}'
     },
     workbenchPageInteractionService: {
-      filePreviewIsCurrentlyUnavailable: 'File preview is currently unavailable.'
+      filePreviewIsCurrentlyUnavailable: 'File preview is currently unavailable'
     },
     workbenchNewSessionController: {
       foldersCannotBeAttachedCompressTheFolder:
