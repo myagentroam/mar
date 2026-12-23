@@ -1,7 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { browserAttachmentMessageSchema, browserPageInputSchema } from '../../src/index.js';
+import {
+  browserAttachmentEventSchema,
+  browserAttachmentMessageSchema,
+  browserPageInputSchema
+} from '../../src/index.js';
 
 describe('Browser page input wire format', () => {
+  it('limits audio to one fixed-size PCM block from one tab', () => {
+    expect(browserAttachmentMessageSchema.parse({ type: 'audio.observe' })).toEqual({
+      type: 'audio.observe'
+    });
+    const block = {
+      type: 'tab.audio',
+      tabId: '64d4d952-12f2-4ce4-887f-e887cb9c7da5',
+      pcm: Buffer.alloc(2048).toString('base64')
+    };
+    expect(browserAttachmentEventSchema.parse(block)).toEqual(block);
+    for (const pcm of ['!', block.pcm + '=', block.pcm.slice(4)])
+      expect(browserAttachmentEventSchema.safeParse({ ...block, pcm }).success).toBe(false);
+  });
   it('keeps page modes opt-in and bound to the displayed version', () => {
     for (const request of [
       { type: 'tab.controls.observe' },

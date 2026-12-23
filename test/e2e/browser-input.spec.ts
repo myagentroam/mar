@@ -28,6 +28,93 @@ function pickerResponse(operation: BrowserPickOperation): BrowserPickResult {
   return { status: 'preview', candidateId: pickerCandidate, rect: pickRect };
 }
 
+test('Browser tab audio plays, mutes and resumes without activating the sounding tab', async ({
+  page
+}, testInfo) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+    protocolSource: true
+  });
+  const root = await mkdtemp(join(tmpdir(), 'mar-tab-audio-'));
+  try {
+    await page.addInitScript(() => {
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        if (
+          this.buffer?.sampleRate === 24000 &&
+          this.buffer.getChannelData(0).some((sample) => Math.abs(sample) > 0.1)
+        )
+          document.body.dataset.played = 'true';
+        start.apply(this, args);
+      };
+    });
+    await page.goto(`${fixture.url}browser-input.html?blank-tab&audio`);
+    await page.getByRole('tab', { name: 'Example page' }).click();
+    const instance = await createBrowserLauncher(root, join(root, 'profiles'), () => {}).launch();
+    try {
+      const remote = instance.context.pages()[0]!;
+      const unsubscribe = instance.data.audio.subscribe((_, pcm) => {
+        void page
+          .evaluate((pcm) => {
+            document.dispatchEvent(
+              new CustomEvent('fixture-audio', { detail: { id: 'blank', pcm } })
+            );
+          }, pcm)
+          .catch(() => {});
+      });
+      try {
+        await remote.mouse.click(5, 5);
+        await remote.evaluate(() => {
+          const context = new AudioContext();
+          const tone = context.createOscillator();
+          tone.connect(context.destination);
+          tone.start();
+        });
+        const mute = page.getByRole('button', { name: /^Mute / });
+        await expect(mute).toBeVisible();
+        await expect(page.locator('body')).toHaveAttribute('data-played', 'true');
+        await page
+          .locator('.node-browser-tabs')
+          .screenshot({ path: testInfo.outputPath('playing.png') });
+        await mute.click();
+        const unmute = page.getByRole('button', { name: /^Unmute / });
+        await expect(unmute).toBeVisible();
+        await page.setViewportSize({ width: 360, height: 640 });
+        await page
+          .locator('.node-browser-tabs')
+          .screenshot({ path: testInfo.outputPath('muted.png') });
+        await expect(page.getByRole('tab', { name: 'Example page' })).toHaveAttribute(
+          'aria-selected',
+          'true'
+        );
+        // Wait for real incoming blocks rather than inferring silence from the icon.
+        await page.evaluate(() => {
+          delete document.body.dataset.played;
+          let remaining = 3;
+          const count = () => {
+            if (--remaining) return;
+            document.removeEventListener('fixture-audio', count);
+            document.body.dataset.receivedWhileMuted = 'true';
+          };
+          document.addEventListener('fixture-audio', count);
+        });
+        await expect(page.locator('body')).toHaveAttribute('data-received-while-muted', 'true');
+        await expect(page.locator('body')).not.toHaveAttribute('data-played', 'true');
+        await unmute.press('Enter');
+        await expect(mute).toBeVisible();
+        await expect(page.locator('body')).toHaveAttribute('data-played', 'true');
+      } finally {
+        unsubscribe();
+      }
+      await expect(page.getByRole('button', { name: /^Mute / })).toHaveCount(0);
+    } finally {
+      await instance.close();
+    }
+  } finally {
+    await fixture.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('Forced colors distinguish active browser modes without pointer or focus', async ({
   page
 }) => {

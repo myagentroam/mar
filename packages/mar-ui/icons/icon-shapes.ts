@@ -90,6 +90,8 @@ export const iconShapes = {
     '<path d="M8.4 3.65V5m7.2-1.35v4.1m-3.7 0h5.65v3.65c0 .56-.08 1.1-.24 1.61M6.45 10.5v.9a5.55 5.55 0 0 0 7.9 5.02M12 16.95v3.4M3.75 3.75l16.5 16.5"/>',
   search: '<circle cx="10.45" cy="10.45" r="6.45"/><path d="m15.05 15.05 5 5"/>',
   plus: '<path d="M12 4.25v15.5m-7.75-7.75h15.5"/>',
+  speaker: '<path d="M3 9h4l5-4v14l-5-4H3zM15.5 8.5a5 5 0 0 1 0 7M18 5.5a9 9 0 0 1 0 13"/>',
+  speakerMuted: '<path d="M3 9h4l5-4v14l-5-4H3zM16 9.5l5 5m0-5-5 5"/>',
   close: '<path d="m6.3 6.3 11.4 11.4m0-11.4L6.3 17.7"/>',
   check: '<path d="m3.9 12 5.5 5.5 10.8-11.1"/>',
   more: '<circle cx="5" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="2" fill="currentColor" stroke="none"/>',

@@ -44,6 +44,7 @@ export class BrowserAttachmentClient {
       viewportElement?: HTMLElement;
       downloadManagement?: boolean;
       agentActivity?: boolean;
+      audio?: (tabId: string, pcm: string) => void;
       tabIcon?: (event: Extract<BrowserAttachmentEvent, { type: 'tab.icon' }>) => void;
       frame(frame: BrowserDrawnView): void;
       sample(value: BrowserStreamSample): void;
@@ -110,6 +111,7 @@ export class BrowserAttachmentClient {
           if (!this.sendSize()) return;
           this.observeSize(element);
         }
+        if (this.options.audio) this.sendText({ type: 'audio.observe' });
         if (this.options.tabIcon) this.sendText({ type: 'tab.icons' });
         if (this.options.tabControls)
           this.sendText({
@@ -147,6 +149,8 @@ export class BrowserAttachmentClient {
         this.options.pick?.(event);
       } else if (event.type === 'context.result') {
         this.options.contextMenu?.(event);
+      } else if (event.type === 'tab.audio') {
+        this.options.audio?.(event.tabId, event.pcm);
       } else if (event.type === 'tab.icon') {
         this.options.tabIcon?.(event);
       } else {

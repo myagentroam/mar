@@ -3,6 +3,7 @@ import type {
   BrowserHistoryQuery,
   BrowserHistoryResult
 } from '@myagentroam/protocol';
+import { BrowserAudio, audioWorker, writeAudioDocuments } from './browser-audio.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserContext, Worker } from 'playwright';
@@ -23,24 +24,21 @@ const WORKER = 'mar-profile-data.js';
 export async function writeBrowserDataExtension(directory: string): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await Promise.all([
+    writeAudioDocuments(directory),
     writeFile(
       join(directory, 'manifest.json'),
       JSON.stringify({
         manifest_version: 3,
         name: 'MAR Profile Data',
         version: '1.0',
-        permissions: ['browsingData', 'history', 'favicon'],
+        permissions: ['browsingData', 'history', 'favicon', 'tabCapture', 'offscreen', 'debugger'],
         background: { service_worker: WORKER }
       }),
       { mode: 0o600 }
     ),
-    writeFile(
-      join(directory, WORKER),
-      'chrome.runtime.onInstalled.addListener(() => {});\nchrome.runtime.onStartup.addListener(() => {});\n',
-      {
-        mode: 0o600
-      }
-    )
+    writeFile(join(directory, WORKER), audioWorker, {
+      mode: 0o600
+    })
   ]);
 }
 
@@ -89,10 +87,13 @@ type ExtensionApis = {
 export class BrowserProfileData {
   private tail = Promise.resolve();
 
+  readonly audio: BrowserAudio;
   constructor(
     private readonly worker: Worker,
     private readonly now = Date.now
-  ) {}
+  ) {
+    this.audio = new BrowserAudio(worker);
+  }
 
   async favicon(url: string): Promise<string | undefined> {
     if (!/^https?:\/\//iu.test(url)) return;

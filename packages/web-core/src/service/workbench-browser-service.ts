@@ -20,6 +20,7 @@ import {
   type BrowserTabSnapshot
 } from '@myagentroam/protocol';
 import { browserStreamGrant } from '@myagentroam/protocol/browser-stream';
+import { createBrowserTabAudio } from './browser-tab-audio.js';
 import { BrowserRecordLink } from './browser-record-link.js';
 import { createUuid } from '../util/uuid.js';
 import { BrowserAttachmentClient, type BrowserStreamSample } from './browser-attachment-client.js';
@@ -108,6 +109,7 @@ export function createWorkbenchBrowserService(options: {
   }
   const snapshot = shallowRef<BrowserTabSnapshot>();
   const frame = shallowRef<BrowserDrawnView>();
+  const audio = createBrowserTabAudio();
   const tabIcons = shallowRef(new Map<string, { url: string; png: string }>());
   const path = shallowRef<Path>();
   const pictureMode = shallowRef<BrowserPictureMode>('auto');
@@ -184,6 +186,7 @@ export function createWorkbenchBrowserService(options: {
     connection.presence?.abort();
     delete connection.presence;
     connection.data?.close();
+    audio.close();
     tabIcons.value = new Map();
     streamSample.value = undefined;
     connection.opening?.abort();
@@ -360,6 +363,13 @@ export function createWorkbenchBrowserService(options: {
       pageMode: capability.pageMode === true,
       tabControls: capability.tabControls === true,
       agentActivity: capability.agentActivity === true,
+      ...(capability.audio &&
+        typeof AudioContext !== 'undefined' && {
+          audio(tabId: string, pcm: string) {
+            if (attachedHere() && snapshot.value?.tabs.some((tab) => tab.id === tabId))
+              audio.receive(tabId, pcm);
+          }
+        }),
       ...(capability.tabIcons && {
         tabIcon({ tabId, url, png }) {
           if (
@@ -394,6 +404,7 @@ export function createWorkbenchBrowserService(options: {
           connection.pick?.finish();
           connection.contextMenu?.finish();
         }
+        audio.retain(value.tabs);
         const currentIcons = tabIcons.value;
         const retained = [...currentIcons].filter(([id, { url }]) =>
           value.tabs.some((tab) => tab.id === id && tab.url === url && !tab.loading)
@@ -752,6 +763,7 @@ export function createWorkbenchBrowserService(options: {
     snapshot,
     frame,
     tabIcons,
+    audio,
     path,
     streamSample,
     pictureMode,

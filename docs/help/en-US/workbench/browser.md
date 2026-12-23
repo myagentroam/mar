@@ -1,6 +1,6 @@
 ---
 title: Use the Workspace Browser
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 ---
 
 # Use the Workspace Browser
@@ -24,6 +24,12 @@ To avoid duplicate submissions, the browser won’t automatically reload a page 
 Desktop is the default. Switching affects all sites and tabs in this browser, including new tabs opened by an Agent. Only the current page may reload automatically. Each browser profile remembers its own choice. Temporary browsers forget it when closed.
 
 You can also switch on a blank tab or an error page such as “Too many redirects.” After switching, reopen the original address in the address bar. If the option is missing, wait for navigation to finish and check that the Node supports browser mode switching.
+
+## Listen to or mute a tab
+
+On supported Nodes, the browser in **Work** and **Chat** shows a speaker on each tab playing sound, including background tabs. Select the speaker to mute that tab without switching to it. Select it again to unmute. If your device browser blocks autoplay, select the crossed-out speaker to start listening.
+
+Muting only affects this workbench window. It doesn't pause the page or mute other connected windows. Playback stops when you disconnect and resumes at the current position when you reconnect. Only webpage audio is streamed. Your microphone isn't used.
 
 ## Browse pages
 

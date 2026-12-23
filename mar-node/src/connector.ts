@@ -2854,6 +2854,7 @@ export class NodeConnector {
       ? {
           browserSettings: true,
           browser: {
+            audio: true,
             pageMode: true,
             apiVersion: 1,
             nodeGeneration: this.nodeGeneration,

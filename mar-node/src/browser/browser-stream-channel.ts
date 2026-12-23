@@ -14,8 +14,22 @@ export async function serveBrowserStream(
   stream: NodeStream
 ): Promise<void> {
   const write = browserRecordWriter(stream);
+  const sendingAudio = new Set<string>();
   const channel: BrowserAttachmentChannel = {
     sendControl(event) {
+      // Do not build up an audio backlog behind a congested picture stream.
+      if (event.type === 'tab.audio') {
+        if (sendingAudio.has(event.tabId)) return;
+        sendingAudio.add(event.tabId);
+        try {
+          void write(JSON.stringify(event))
+            .catch(() => stream.reset('BROWSER_LINK_UNAVAILABLE'))
+            .finally(() => sendingAudio.delete(event.tabId));
+        } catch {
+          sendingAudio.delete(event.tabId);
+        }
+        return;
+      }
       void write(JSON.stringify(event)).catch(() => stream.reset('BROWSER_LINK_UNAVAILABLE'));
     },
     sendFrame: write,

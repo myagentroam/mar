@@ -95,7 +95,9 @@ it('shares a live page and applies the saved browser mode to user and Agent navi
     expect(tabs.tabControls(true).pageMode).toBe('desktop');
     await tabs.setPageMode(tabs.snapshot().viewVersion, 'mobile');
     await page.waitForLoadState();
-    expect(await page.locator('p').textContent()).toContain('Mobile');
+    const mobileToken = `Chrome/${context.browser()!.version().split('.')[0]}.0.0.0 Mobile Safari/537.36`;
+    expect(await page.locator('p').textContent()).toContain(mobileToken);
+    expect(await page.evaluate(() => navigator.userAgent)).toContain(mobileToken);
     expect(
       await page.evaluate(() => [
         innerWidth,

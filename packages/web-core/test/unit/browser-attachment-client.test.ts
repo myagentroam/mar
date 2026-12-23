@@ -29,6 +29,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each([true, false])('subscribes to audio only when supported: %s', (enabled) => {
+  const link = testLink();
+  const audio = vi.fn();
+  const client = new BrowserAttachmentClient(link, {} as HTMLCanvasElement, {
+    ...(enabled && { audio }),
+    failed: vi.fn(),
+    snapshot: vi.fn(),
+    frame: vi.fn(),
+    sample: vi.fn(),
+    ended: vi.fn()
+  });
+  const dispatch = (data: object) =>
+    link.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) }));
+  dispatch({ type: 'ATTACHED', rfb: true });
+  expect(
+    link.send.mock.calls.some(([text]) => text === JSON.stringify({ type: 'audio.observe' }))
+  ).toBe(enabled);
+  const tabId = '64d4d952-12f2-4ce4-887f-e887cb9c7da5';
+  const pcm = Buffer.alloc(2048).toString('base64');
+  dispatch({ type: 'tab.audio', tabId, pcm });
+  client.close();
+  dispatch({ type: 'tab.audio', tabId, pcm });
+  expect(audio).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  if (enabled) expect(audio).toHaveBeenCalledWith(tabId, pcm);
+});
+
 it.each([{ rfb: true }, {}, { rfb: true, hd: true }])(
   'requires an RFB attachment: %o',
   async (fields) => {

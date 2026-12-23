@@ -23,6 +23,7 @@ type Command = Exclude<
       | 'rfb'
       | 'quality'
       | 'ack'
+      | 'audio.observe'
       | 'presence'
       | 'dialog.respond'
       | 'agent.activity.observe'
@@ -69,6 +70,7 @@ export class BrowserAttachment {
   private answering: Promise<void> | undefined;
   private uploading: Promise<void> | undefined;
   private closing: Promise<void> | undefined;
+  private stopAudio: (() => void) | undefined;
   private closed = false;
   private icons: Map<string, { url: string }> | undefined;
   private shown: number | undefined;
@@ -148,6 +150,12 @@ export class BrowserAttachment {
       this.downloadsSubscribed = true;
       this.downloadProgressSubscribed = message.progress === true;
       this.refresh();
+      return;
+    }
+    if (message.type === 'audio.observe') {
+      this.stopAudio ??= this.borrow.resource.observeAudio((tabId, pcm) =>
+        this.options.sendControl({ type: 'tab.audio', tabId, pcm })
+      );
       return;
     }
     if (message.type === 'tab.icons') {
@@ -258,6 +266,7 @@ export class BrowserAttachment {
   close(): Promise<void> {
     if (this.closing) return this.closing;
     this.closed = true;
+    this.stopAudio?.();
     this.unobserve();
     this.stream.close();
     this.queue.length = 0;

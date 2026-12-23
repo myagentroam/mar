@@ -1,4 +1,5 @@
 import { conversationBrowserKey } from '@myagentroam/protocol';
+import { BrowserTabs } from '../../src/browser/browser-tabs.js';
 import { BrowserNodeService } from '../../src/browser/browser-node-service.js';
 import { prepareConversationBrowser } from '../../src/hosting/conversation-browser-access.js';
 import { conversationSandboxProfile } from '../../src/hosting/conversation-sandbox-profile.js';
@@ -10,6 +11,100 @@ import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { launchConversationBrowser } from '../../src/browser/conversation-browser.js';
+
+it.runIf(
+  process.platform === 'linux' &&
+    existsSync('/usr/bin/bwrap') &&
+    existsSync(chromium.executablePath())
+)(
+  'streams only the sounding Chat tab and stops on unsubscribe',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-chat-audio-'));
+    try {
+      const instance = await launchConversationBrowser(
+        {
+          dataDirectory: join(root, 'data'),
+          temporaryRootDirectory: root,
+          maxMemoryBytes: 1073741824
+        },
+        vi.fn()
+      );
+      try {
+        const page = instance.context.pages()[0]!;
+        let ua = '';
+        await page.route('https://example.test/', (route) => {
+          ua = route.request().headers()['user-agent']!;
+          return route.fulfill({ contentType: 'text/html', body: '<title>Audio</title>' });
+        });
+        await page.goto('https://example.test/');
+        expect(ua).toContain(
+          ' Chrome/' + instance.context.browser()!.version().split('.')[0] + '.0.0.0 Safari/537.36'
+        );
+        expect(await page.evaluate(() => [navigator.userAgent, navigator.webdriver])).toEqual([
+          ua,
+          false
+        ]);
+        const tabs = new BrowserTabs(instance.context, {
+          limit: 4,
+          failed: vi.fn(),
+          audio: instance.data.audio
+        });
+        const tabId = tabs.snapshot().activeId;
+        expect(tabId).toBeDefined();
+        const other = await instance.context.newPage();
+
+        const received = vi.fn();
+        const unsubscribe = tabs.observeAudio(received)!;
+        await page.bringToFront();
+        await page.mouse.click(10, 10);
+        await page.evaluate(() => {
+          const context = new AudioContext();
+          const tone = context.createOscillator();
+          tone.connect(context.destination);
+          tone.start();
+        });
+        await expect.poll(() => received.mock.calls.length, { timeout: 6000 }).toBeGreaterThan(1);
+        for (const [target, pcm] of received.mock.calls) {
+          expect(target).toBe(tabId);
+          expect(Buffer.from(pcm, 'base64').some((x) => x !== 0)).toBe(true);
+        }
+        const second = vi.fn();
+        const leave = tabs.observeAudio(second)!;
+        await other.bringToFront();
+        unsubscribe();
+        await expect.poll(() => second.mock.calls.length, { timeout: 3000 }).toBeGreaterThan(8);
+        expect(second.mock.calls.every(([target]) => target === tabId)).toBe(true);
+        leave();
+        const resumed = vi.fn();
+        const finish = tabs.observeAudio(resumed)!;
+        try {
+          await expect.poll(() => resumed.mock.calls.length, { timeout: 3000 }).toBeGreaterThan(1);
+        } finally {
+          finish();
+        }
+        const count = received.mock.calls.length;
+        await other.close();
+        await expect
+          .poll(() =>
+            instance.context.serviceWorkers()[0]!.evaluate(() =>
+              (
+                globalThis as unknown as {
+                  chrome: { offscreen: { hasDocument: () => Promise<boolean> } };
+                }
+              ).chrome.offscreen.hasDocument()
+            )
+          )
+          .toBe(false);
+        expect(received).toHaveBeenCalledTimes(count);
+      } finally {
+        await instance.close();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  20000
+);
 
 it.runIf(
   process.platform === 'linux' &&

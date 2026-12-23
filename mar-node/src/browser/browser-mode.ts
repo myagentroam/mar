@@ -5,8 +5,16 @@ import type { BrowserPageMode } from '@myagentroam/protocol';
 import type { BrowserContext, CDPSession, Page } from 'playwright';
 import { BROWSER_DEVICE_SCALE_FACTOR, type BrowserSize } from './browser-capture-config.js';
 
-function mobileUA(version: string) {
-  return `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Mobile Safari/537.36`;
+// Chrome's reduced UA exposes the major version only, including on Android.
+export function browserUserAgent(version: string, mobile: boolean) {
+  const platform = mobile
+    ? 'Linux; Android 10; K'
+    : process.platform === 'win32'
+      ? 'Windows NT 10.0; Win64; x64'
+      : process.platform === 'darwin'
+        ? 'Macintosh; Intel Mac OS X 10_15_7'
+        : 'X11; Linux x86_64';
+  return `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version.split('.')[0]}.0.0.0${mobile ? ' Mobile' : ''} Safari/537.36`;
 }
 export const mobileViewport = { width: 390, height: 844 } as const;
 
@@ -53,7 +61,7 @@ export class BrowserProfileMode {
     const browser = context.browser()!;
     const session = await browser.newBrowserCDPSession();
     try {
-      const mobile = mobileUA(browser.version());
+      const mobile = browserUserAgent(browser.version(), true);
       session.on('Fetch.requestPaused', async ({ requestId, request }) => {
         // Use one device identity for the entire browser. Re-evaluating hostnames
         // between redirects can bounce forever between mobile and desktop sites.
@@ -191,7 +199,7 @@ export class BrowserDevice {
     });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: mobile });
     await cdp.send('Emulation.setUserAgentOverride', {
-      userAgent: mobile ? mobileUA(this.page.context().browser()!.version()) : '',
+      userAgent: mobile ? browserUserAgent(this.page.context().browser()!.version(), true) : '',
       ...(mobile && {
         platform: 'Linux armv8l',
         userAgentMetadata: {

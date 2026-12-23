@@ -1,6 +1,9 @@
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { browserUserAgent } from './browser-mode.js';
+import { audioExtensionId } from './browser-audio.js';
 import { chromium } from 'playwright';
 import { mkdir, mkdtemp } from 'node:fs/promises';
-import { join } from 'node:path';
 import { installBrowserContextMenu } from './browser-context-menu.js';
 import { installBrowserTouchSelection } from './browser-touch-selection.js';
 import { attachBrowserProfileData, writeBrowserDataExtension } from './browser-profile-data.js';
@@ -10,6 +13,14 @@ import { recordBrowserRun, retireBrowserRun, sweepBrowserRuns } from './browser-
 const HTTP_CACHE_BYTES = 128 * 1024 * 1024;
 
 export function browserLaunchOptions(extension: string, downloadsPath: string) {
+  // Use the same pinned Chromium revision on the host and in the Chat sandbox.
+  const requireCore = createRequire(
+    createRequire(import.meta.url).resolve('playwright/package.json')
+  );
+  const { browsers } = requireCore(
+    join(dirname(requireCore.resolve('playwright-core/package.json')), 'browsers.json')
+  ) as { browsers: { name: string; browserVersion: string }[] };
+  const version = browsers.find((browser) => browser.name === 'chromium')!.browserVersion;
   return {
     channel: 'chromium',
     headless: true,
@@ -19,8 +30,13 @@ export function browserLaunchOptions(extension: string, downloadsPath: string) {
     acceptDownloads: true,
     downloadsPath,
     // Keep native scrollbars in the interactive screencast.
-    ignoreDefaultArgs: ['--disable-extensions', '--hide-scrollbars'],
+    ignoreDefaultArgs: ['--disable-extensions', '--hide-scrollbars', '--mute-audio'],
     args: [
+      `--user-agent=${browserUserAgent(version, false)}`,
+      '--disable-blink-features=AutomationControlled',
+      // Silence only the physical device, not the tab's capture graph.
+      '--disable-audio-output',
+      `--allowlisted-extension-id=${audioExtensionId(extension)}`,
       // Screencast uses the native scale; deviceScaleFactor alone only changes emulation.
       `--force-device-scale-factor=${BROWSER_DEVICE_SCALE_FACTOR}`,
       `--disk-cache-size=${HTTP_CACHE_BYTES}`,

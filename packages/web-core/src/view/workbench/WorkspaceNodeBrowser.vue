@@ -366,6 +366,10 @@ const external = computed(() => {
   const url = active.value?.url;
   return url?.match(/^https?:\/\//iu) && !isBrowserWorkspacePreview(url) ? url : undefined;
 });
+function audioLabel(id: string, label: string) {
+  const action = props.browser.audio.action(id);
+  return action ? t(`browser.${action}`, { tab: label }) : '';
+}
 const tabs = computed(
   () =>
     snapshot.value?.tabs.map((tab) => {
@@ -1236,6 +1240,22 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
             :loading="snapshot.tabs.find(({ id }) => id === tab.name)?.loading ?? false"
             :icon="browser.tabIcons.value.get(String(tab.name))?.png"
           />
+        </template>
+        <template #tab-action="{ tab }">
+          <button
+            v-if="browser.audio.action(String(tab.name))"
+            type="button"
+            class="mar-tab-action mar-icon-action mar-icon-action--inline"
+            :aria-label="audioLabel(String(tab.name), tab.label)"
+            v-tooltip="audioLabel(String(tab.name), tab.label)"
+            @click.stop="browser.audio.toggle(String(tab.name))"
+          >
+            <MarIcon
+              :name="
+                browser.audio.action(String(tab.name)) === 'muteTab' ? 'speaker' : 'speakerMuted'
+              "
+            />
+          </button>
         </template>
         <template #action>
           <button

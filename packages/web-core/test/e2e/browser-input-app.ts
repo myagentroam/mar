@@ -37,6 +37,12 @@ const browser = createWorkbenchBrowserService({
   connectionId: () => undefined
 });
 browser.snapshot.value = { tabs: [], viewVersion: 1 };
+if (fixtureOptions.has('audio')) {
+  document.addEventListener('fixture-audio', (event) => {
+    const { id, pcm } = (event as CustomEvent<{ id: string; pcm: string }>).detail;
+    browser.audio.receive(id, pcm);
+  });
+}
 const picker = fixtureOptions.has('pick');
 const blankTab = fixtureOptions.has('blank-tab');
 const modeTest = fixtureOptions.has('mode');

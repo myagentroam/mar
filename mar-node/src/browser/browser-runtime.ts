@@ -113,6 +113,7 @@ export class BrowserRuntime {
           remoteDownloads: browser.endpoint ? browser.directory : undefined,
           downloads: browser.downloads,
           onDownloadBytesReceived: () => this.sessions.touch(scope, id),
+          audio: browser.data?.audio,
           favicon: browser.data?.favicon.bind(browser.data),
           workspacePath: () => options.workspacePath?.(scope.workspaceId),
           workspaceFilesChanged: () => options.workspaceFilesChanged?.(scope.workspaceId)

@@ -17,7 +17,10 @@ afterEach(() => vi.useRealTimers());
 
 async function fixture(idleMs?: number) {
   const dismiss = vi.fn(async (_present: boolean) => {});
+  const unsubscribe = vi.fn();
+  const observeAudio = vi.fn((_receive: (id: string, pcm: string) => void) => unsubscribe);
   const tabs = {
+    observeAudio,
     snapshot: () => ({ activeId: undefined, viewVersion: 1, tabs: [] }),
     viewport: { width: 960, height: 600 },
     observe: () => () => {},
@@ -56,6 +59,8 @@ async function fixture(idleMs?: number) {
     browserId,
     grant,
     dismiss,
+    observeAudio,
+    unsubscribe,
     close: async () => {
       await service.shutdown();
       await sessions.shutdown();
@@ -77,6 +82,26 @@ function open(grant: BrowserAttachmentPrepare) {
 }
 
 describe('Node Browser attachment admission', () => {
+  it.each([ice, relay])('shares one audio subscription per admitted channel: %o', async (route) => {
+    const f = await fixture();
+    try {
+      const grant = f.grant(route);
+      const link = channel();
+      await f.service.open(open(grant), route, link);
+      expect(f.observeAudio).not.toHaveBeenCalled();
+      for (let i = 0; i < 2; i++)
+        f.service.receive(grant.attachmentId, link, { type: 'audio.observe' });
+      expect(f.observeAudio).toHaveBeenCalledOnce();
+      const tabId = randomUUID();
+      const pcm = Buffer.alloc(2048).toString('base64');
+      f.observeAudio.mock.calls[0]![0](tabId, pcm);
+      expect(link.sendControl).toHaveBeenCalledWith({ type: 'tab.audio', tabId, pcm });
+      await f.service.disconnected(grant.attachmentId, link);
+      expect(f.unsubscribe).toHaveBeenCalledOnce();
+    } finally {
+      await f.close();
+    }
+  });
   it.each([ice, relay])('requires an RFB client on either route: %o', async (route) => {
     const f = await fixture();
     try {

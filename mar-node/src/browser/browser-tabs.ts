@@ -10,6 +10,7 @@ import {
 } from '@myagentroam/protocol';
 import type { NodeStream } from '@myagentroam/protocol/node-stream';
 import type { BrowserContext, CDPSession, Frame, Page, Request } from 'playwright';
+import type { BrowserAudio } from './browser-audio.js';
 import { BrowserDownloads } from './browser-downloads.js';
 import { BrowserDialogs } from './browser-dialogs.js';
 import { BrowserFileChooser } from './browser-file-chooser.js';
@@ -20,6 +21,7 @@ import { BROWSER_VIEWPORT, type BrowserSize } from './browser-capture-config.js'
 type Tab = {
   id: string;
   page: Page;
+  targetId?: string;
   view: BrowserPageView;
   title: string;
   canGoBack: boolean;
@@ -122,6 +124,7 @@ export class BrowserTabs {
       onDownloadBytesReceived?: () => void;
       workspacePath?: () => string | undefined;
       workspaceFilesChanged?: () => void;
+      audio?: BrowserAudio | undefined;
       favicon?: ((url: string) => Promise<string | undefined>) | undefined;
     }
   ) {
@@ -245,6 +248,16 @@ export class BrowserTabs {
   observe(changed: () => void): () => void {
     this.events.on('changed', changed);
     return () => this.events.off('changed', changed);
+  }
+
+  observeAudio(receive: (tabId: string, pcm: string) => void) {
+    return this.options.audio?.subscribe((target, pcm) => {
+      for (const tab of this.tabs.values())
+        if (tab.targetId === target) {
+          receive(tab.id, pcm);
+          return;
+        }
+    });
   }
 
   favicon(url: string): Promise<string | undefined> | undefined {
@@ -543,7 +556,10 @@ export class BrowserTabs {
     this.tabs.set(id, tab);
     void tab.view
       .targetId()
-      .then((targetId) => this.modes.registerDocument(page, targetId, () => tab.view.viewportReady))
+      .then((targetId) => {
+        tab.targetId = targetId;
+        this.modes.registerDocument(page, targetId, () => tab.view.viewportReady);
+      })
       .catch((error) => {
         if (!page.isClosed()) this.options.failed(error);
       });
