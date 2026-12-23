@@ -1,0 +1,40 @@
+---
+title: Mini Apps
+lastUpdated: 2026-12-23
+---
+
+# Mini Apps
+
+Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Use the menu beside its icon to pin it, open it independently, or edit settings. Apps with a widget open in the workbench. Use the arrow beside the title to open the full app. Pin frequent apps under **Admin → Mini Apps**. Drag a pinned icon in the activity rail or choose **Move pin up** or **Move pin down** in Admin. Unpinning an app does not disable it. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
+
+## Create and update an app
+
+**Preview only code you trust.** Previews use your real data, configured keys, and linked chat. Discarding a draft does not undo writes or requests.
+
+1. In a supported chat, ask the Agent to create an app. Open the delivery card to preview that snapshot. The preview shows its own name and icon without changing the installed app. Alternatively, select **Import ZIP** under **Admin → Mini Apps**. Put the entry file at the archive root, not inside another folder.
+2. Enter required values in **Settings**. Linking a chat lets the app send requests with that chat’s existing permissions without asking each time. Keep API keys out of source files and messages.
+3. Anyone with the standalone address can see the published name and icon. Keep sensitive information out of both. Preview the app, then select **Publish**. Organization managers choose managers only or organization members. Each member has separate data. Personal settings override organization defaults. Leaving the organization clears shares, chat links, and personal keys. Rejoin the same organization and regain access within 30 days to recover retained data.
+
+If you have unpublished changes, download the draft first or choose **Save as new app** to keep it. To hand a personal app over to an organization, check the code for sensitive content, select **Copy to organization**, and choose the organization. Only the current draft code is copied. Configure and publish the new app separately. It does not inherit your data, shares, or linked chat.
+
+To update an existing app, use **Update ZIP** on that app instead of importing a new one. Download any draft changes you need first: the update replaces the entire draft. After publishing, new visits and existing share links open the new release. If versions conflict, refresh and review the latest changes before trying again. Disabling an app suspends access without erasing data. Deleting it removes its data for all affected users, including every member of an organization app.
+
+For code examples, see [Develop a Mini App](mini-app-development.md).
+
+## Install on a device
+
+Open the published app in its own tab and choose **App options → Install on device**. If no install prompt appears, follow the instructions for your browser menu. You can also use the app without installing it. The shortcut uses the published name and icon, with defaults for a missing name or unusable icon. Updates do not require reinstallation. Your browser determines when the icon refreshes. Uninstalling does not delete app data.
+
+## Share a link
+
+**Visitors use your permissions through this app.** They can read and change your app data, retrieve API keys available to the app, invoke the linked chat, and view receipts. External actions and charges depend on the permissions of those keys and that chat. Visitors cannot manage your account. Share only with people you trust.
+
+Under **Share**, set the validity period, create a link, and copy it. Send the six-digit passcode separately. If you choose **Public link (no passcode)**, anyone who receives the link can open it, even if someone forwarded it. Both modes grant the same app permissions. Organization managers must allow external sharing first.
+
+Revoke individual links to end access. This cannot retrieve information already read or cancel accepted tasks. If a link fails, check the passcode, expiration, revocation, and whether the app is enabled. After repeated failures, wait 10 minutes before trying again.
+
+## Notes
+
+**Upgrading permanently deletes the old built-in notes. They are not migrated.** Copy anything you need before upgrading. Notes is now an optional Mini App. Import and publish the Notes ZIP or use your organization’s release.
+
+Type in the quick note or select `+` to create a note. Rename, reorder, or delete regular notes. Wait for sync before switching devices. Keep the original tab open if changes are pending and retry after reconnecting. If edits conflict, compare the remote version and save a copy to keep both. Discarding local edits loses unsynced changes.

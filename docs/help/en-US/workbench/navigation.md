@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-23
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -53,13 +53,9 @@ On mobile, select **Work** again from the logo menu to open the drawer. Choose *
 
 Settings contains Account Security, Appearance, Notification preferences, Quick Prompts, Personal Instructions, Keyboard Shortcuts, and About. In **Settings → Personal Instructions**, Work combines **Common** with the selected Agent's instructions. **Chat** is independent: [set preferences for all your conversations](hosted-conversations.md#automatically-maintain-conversation-requirements) without changing any Workspace files. Appearance defaults to the dark color theme. Under **Settings → Appearance → Icon theme**, MAR File Icons is the only option. File icons are independent of interface colors, and appearance preferences stay in the current browser. About shows the current Web version, links to the documentation center, and groups major open-source components across Web, Server, Node/MAR Agent, bundled tools, icons, and the optional Computer Use Runtime. This is a selection, not a complete dependency inventory. "View Web third-party notices" covers Web only; consult the corresponding Server, Node, and optional runtime distributions for their license and notice files. The `@myagentroam/binaries` package used by Node contains tool materials under `vendor/ripgrep/` and `vendor/ctags/`. External Agents, SDKs, and separately installed tools remain subject to their own terms. Runtime status and License management remain under Admin > System Information.
 
-## Personal notes
+## Mini Apps
 
-Click **Notes** directly above **Admin** in the desktop activity rail. Click the icon again, click outside, or press `Esc` to close it. Drag the upper-right corner of the panel to resize it. Drag up and to the right to make it larger. This browser remembers the panel size for your account across all notes. The size does not sync to other devices. On [mobile](mobile.md), tap the same icon at the top right to open the dialog.
-
-The first tab, **Scratchpad**, is always available: you can edit or clear it, but cannot rename, move, or delete it. Use `+` in the tab bar to add a note and start typing. If you switch notes, resume editing, or move focus while it is being created, the new note is added without changing your selection or focus. Editing the note text does not change its title. If you leave the title blank or clear it, the tab shows **Untitled**. To rename, delete, or move a note you added, select its tab and open `⋯`, or right-click the tab on desktop. **Move left** and **Move right** move the tab one place. On desktop you can also drag tabs directly; on mobile, swipe to browse them.
-
-Editing is available after the initial load. Reopen Notes on the same page and keep typing while it checks for updates in the background. Text saves automatically. Notes and their order sync across devices signed in to the same account on the same server. Notes are not sent to the Agent. Reloading the current browser tab restores its unsynced draft. If **Not synced** appears below the editor, select **Retry** or copy your draft before closing the tab. Separate edits merge automatically when safe. If a change cannot be merged, you can review and use the other version or save your draft as a new note.
+Open [Mini Apps](mini-apps.md) above **Admin** to launch a published app. Notes is optional. [Copy old notes before upgrading](mini-apps.md#notes).
 
 ## Themes
 

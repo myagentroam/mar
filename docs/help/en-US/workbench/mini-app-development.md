@@ -1,0 +1,67 @@
+---
+title: Develop a Mini App
+lastUpdated: 2026-12-23
+---
+
+# Develop a Mini App
+
+## Start with HTML {#start}
+
+For editor completion, download `/mini-app-sdk.d.ts` from this site and include it in your project. Do not load the declaration file as a script.
+
+Put `index.html` at the ZIP root and use relative paths. No build or external SDK is required. The page runs in an isolated frame. Do not rely on account cookies, the parent DOM, or direct browser storage. [Import and preview](mini-apps.md) only trusted code: previews can modify real records and call the linked chat.
+
+Add `app.json` beside the entry file to declare metadata, settings, and an optional widget. Include every referenced file. Use an SVG or PNG for the optional `icon`. To share a single entry, set the widget entry to `index.html` and check `(await mar.app.context.get()).surface` for `widget` or `standalone`.
+
+```json
+{
+  "name": "Brief",
+  "apiRevision": 1,
+  "widget": { "entry": "index.html", "width": 464, "height": 320 },
+  "settings": { "region": { "type": "string", "default": "North" } }
+}
+```
+
+## UI and theme {#ui}
+
+A plain HTML page can use `mar.app` directly. For Vue, import from `mar:ui` in a module script. Its `createApp` registers the controls. Treat external text as values, never as template source.
+
+```html
+<div id="app">
+  <mar-input v-model="title"></mar-input>
+  <mar-button @click="show">Show</mar-button>
+</div>
+<script type="module">
+  import { createApp, ref } from 'mar:ui';
+  createApp({
+    setup() {
+      const title = ref('Brief');
+      const show = () => mar.app.ui.toast({ message: title.value || 'Brief' });
+      return { title, show };
+    }
+  }).mount('#app');
+</script>
+```
+
+Use `--mar-bg`, `--mar-text`, and `--mar-accent`. Redraw charts on `mar:themechange`. Read `theme`, `locale`, and `mode` with `mar.app.context.get()`. Use `mar.app.open({path:'#/reports/1'})` to locate a record in this app; do not include credentials or commands. Read `location.hash` at startup and on `hashchange`. Navigation does not confirm a save.
+
+## Records and drafts {#store}
+
+Keep each independently edited record under its own key. Read before writing, including when the key is absent. Use the revision from that read. On conflict, read again and reconcile; do not blindly replace someone else’s changes. After a lost response, check the saved value before retrying.
+
+```js
+const { store, local } = mar.app;
+const current = await store.get('reports/1');
+if (!current.exists) {
+  await store.set('reports/1', { title: 'Brief' }, { ifRevision: current.revision });
+}
+const page = await store.list('reports/', { limit: 20, includeValues: true });
+```
+
+Continue with `cursor: page.nextCursor` and the same options until the cursor is null. `store.watch('reports/', refresh)` returns an unsubscribe function. Reread on `resync`. Keep edits in `local.set('draft/editor', value)` on each input. Restore with `local.get` in the same tab. Delete only the draft matching a confirmed save. Device storage is not synchronization. If storage fails, keep the page open and copy unsaved text.
+
+## Settings and chat {#chat}
+
+Read `await mar.app.config.get('region')`. Declare secret fields with `type: 'secret'` but never include their values in code, the ZIP, URLs, or logs. Share recipients can read any key the app can read. Chat requests may cost money or trigger external actions. Require a deliberate user action before sending.
+
+Create a unique `requestId` with `crypto.randomUUID()` and keep it until the outcome is known. Subscribe with `mar.app.agent.subscribe(receive)` before calling `mar.app.agent.send({requestId, text, callback:true})`. Match receipts by ID. Acceptance is not completion. Call `mar.app.agent.get(requestId)` after reconnecting, on `resync`, or if a response is lost. Do not resend the task to recover a receipt. Stop listening when the task finishes or the page closes.
