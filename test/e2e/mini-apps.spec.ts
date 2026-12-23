@@ -1,3 +1,6 @@
+import { conversationMiniAppTools } from '../../mar-node/src/runner/mar-agent/conversation-mini-app-tools.js';
+import { RunAuthorizationControl } from '../../mar-node/src/service/run-authorization-control.js';
+import { createEnvelope, type NodeEnvelope } from '../../packages/protocol/src/index.js';
 import { randomUUID } from 'node:crypto';
 import { test as base, expect } from '@playwright/test';
 import { playwrightAdminPassword } from '../support/initial-admin-password.js';
@@ -608,17 +611,49 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     .locator('.activity-rail')
     .getByRole('button', { name: '小程序', exact: true });
   await manager.locator('input[type=file]').setInputFiles(notebook!);
-  const notes = manager.locator('article').filter({ hasText: '便签 · Notes' });
+  const notes = manager.locator('article').filter({ hasText: '便签' });
   await notes.getByRole('button', { name: '发布', exact: true }).click();
   await expect(notes.getByText('已发布', { exact: true })).toBeVisible();
+  const appId = (await (await page.request.get('/api/experimental/apps')).json()).items.find(
+    (item: { published?: { name: string } }) => item.published?.name === 'Notes'
+  ).appId;
+  for (const [language, expected] of [
+    ['zh-CN', '便签'],
+    ['zh,en;q=0.9', '便签'],
+    ['zh;q=0,en-US', 'Notes'],
+    ['en;q=0.2,zh-CN;q=1', '便签'],
+    ['fr,zh;q=0.8,en;q=0.5', '便签'],
+    ['en-US', 'Notes'],
+    ['fr-FR', 'Notes']
+  ] as const) {
+    const manifest = await page.request.get(`/apps/${appId}/manifest.webmanifest`, {
+      headers: { 'accept-language': language }
+    });
+    expect(await manifest.json()).toMatchObject({ name: expected, short_name: expected });
+  }
+  await page.evaluate(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+  await page.reload();
+  await expect(manager.getByText('Notes', { exact: true })).toBeVisible();
+  await page.evaluate(() => localStorage.setItem('mar.locale.v2', 'zh-CN'));
+  await page.reload();
+  await expect(notes).toBeVisible();
   const openNotebook = async () => {
     await launcher.click();
-    await page.getByRole('link', { name: '便签 · Notes', exact: true }).click();
+    await page.getByRole('link', { name: '便签', exact: true }).click();
   };
   await openNotebook();
   const notebookFrame = page.frameLocator('.mini-app-widget iframe');
   const body = notebookFrame.locator('#body');
   await expect(body).toBeEditable();
+  await expect(notebookFrame.getByText('速记', { exact: true })).toHaveCount(1);
+  await expect(body).toHaveAccessibleName('速记');
+  await expect(notebookFrame.locator('#tools')).toBeHidden();
+  const toolbar = page.locator('.mini-app-widget header');
+  const colors = await toolbar
+    .locator('button,a')
+    .evaluateAll((items) => items.map((item) => getComputedStyle(item).color));
+  expect(colors).toHaveLength(3);
+  expect(new Set(colors).size).toBe(1);
   const grip = page.locator('.mini-app-resize');
   const width = async () =>
     Math.round((await page.locator('.mini-app-widget').boundingBox())!.width);
@@ -637,17 +672,17 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await notebookFrame.locator('#add').click();
   await dialog.getByRole('textbox').fill('second');
   await dialog.getByRole('button', { name: '确定', exact: true }).click();
-  await expect(notebookFrame.locator('#title')).toHaveText('second');
+  await expect(notebookFrame.locator('nav button[aria-pressed=true]')).toHaveText('second');
   await body.fill('first draft');
   await expect(notebookFrame.locator('output')).toHaveText('已同步');
   await notebookFrame.locator('#rename').click();
   await dialog.getByRole('textbox').fill('renamed');
   await dialog.getByRole('button', { name: '确定', exact: true }).click();
-  await expect(notebookFrame.locator('#title')).toHaveText('renamed');
+  await expect(notebookFrame.locator('nav button[aria-pressed=true]')).toHaveText('renamed');
   await notebookFrame.locator('#add').click();
   await dialog.getByRole('textbox').fill('third');
   await dialog.getByRole('button', { name: '确定', exact: true }).click();
-  await expect(notebookFrame.locator('#title')).toHaveText('third');
+  await expect(notebookFrame.locator('nav button[aria-pressed=true]')).toHaveText('third');
   await notebookFrame.locator('#left').click();
   await expect(notebookFrame.locator('nav button')).toHaveText(['速记', 'third', 'renamed']);
   await notebookFrame.locator('nav button').last().click();
@@ -664,7 +699,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await sheet.getByRole('textbox').fill('cancelled by back');
     await phone.evaluate(() => window.history.back());
     await expect(sheet).not.toBeVisible();
-    await expect(mobile.locator('#title')).toHaveText('renamed');
+    await expect(mobile.locator('nav button[aria-pressed=true]')).toHaveText('renamed');
     await mobile.locator('#body').fill('from mobile');
     await expect(body).toHaveValue('from mobile');
   } finally {
@@ -720,6 +755,12 @@ test('Only the first five pins appear on desktop; mobile reorders the full list 
     const trigger = rail.getByRole('button', { name: '小程序', exact: true });
     await expect(pins).toHaveCount(5);
     await expect(pins.last()).toHaveAccessibleName('Music');
+    const bounds = await trigger.boundingBox();
+    expect(await pins.first().boundingBox()).toMatchObject({
+      width: bounds!.width,
+      height: bounds!.height,
+      x: bounds!.x
+    });
     expect((await pins.first().boundingBox())!.y).toBeGreaterThan((await trigger.boundingBox())!.y);
     await trigger.click();
     const grid = page.locator('.mini-app-grid');
@@ -754,5 +795,83 @@ test('Only the first five pins appear on desktop; mobile reorders the full list 
     await expect(pins.last()).toHaveAccessibleName('Reading');
   } finally {
     for (const id of ids) await page.request.delete(api + '/' + id, { headers });
+  }
+});
+
+test('Chat preview navigates a fresh browser page directly for each surface without exposing ticket data', async ({
+  owner,
+  page,
+  browser
+}) => {
+  const root = '/api/experimental/apps';
+  const headers = await owner.headers();
+  const saved = await page.request.post(root + '?creationId=' + randomUUID(), {
+    headers: { ...headers, 'content-type': 'application/zip' },
+    data: zip([
+      ['index.html', 'Standalone preview'],
+      ['widget.html', 'Widget preview'],
+      ['app.json', JSON.stringify({ widget: { entry: 'widget.html' } })]
+    ])
+  });
+  expect(saved.ok()).toBe(true);
+  const { appId, draftSnapshotId: snapshotId } = await saved.json();
+  const sent: NodeEnvelope[] = [];
+  const relay = new RunAuthorizationControl((envelope) => {
+    sent.push(envelope);
+    return true;
+  });
+  relay.connected();
+  relay.setFeatures({ miniApps: { apiVersion: 1 } });
+  // Substitute only the control socket: the same admission operation issues each fresh ticket.
+  const tools = conversationMiniAppTools('chat', async (command, _, signal) => {
+    if (command.action !== 'preview') throw Error('Unexpected command');
+    const pending = relay.invokeMiniAppTool(
+      { command, userId: 1, conversationId: 'chat', templateId: 'template' },
+      signal,
+      owner.origin
+    );
+    const ticket = await page.request.post(root + '/' + command.appId + '/preview', {
+      headers,
+      data: { snapshotId: command.snapshotId, surface: command.surface }
+    });
+    relay.handle(
+      createEnvelope(
+        'miniApp.tool.call.response',
+        { result: await ticket.json() },
+        { replyTo: sent.at(-1)!.id }
+      )
+    );
+    return pending;
+  });
+  try {
+    for (const surface of ['standalone', 'widget'] as const) {
+      const result = await tools.executeTool!(
+        { name: 'app', arguments: { action: 'preview', appId, snapshotId, surface } },
+        { sessionId: 'chat', executionId: 'run', mode: 'run', signal: new AbortController().signal }
+      );
+      expect(JSON.stringify([result.content, result.eventData]).includes('#preview=')).toBe(false);
+      const url = String((result.data as { url: string }).url);
+      expect(url.startsWith(owner.origin + '/apps/')).toBe(true);
+      const temp = await browser.newPage();
+      try {
+        await temp.goto(url).catch(() => {
+          throw Error('Could not open temporary preview');
+        });
+        const body = temp.frameLocator('iframe').locator('body');
+        await expect(body).toHaveText(
+          surface === 'widget' ? 'Widget preview' : 'Standalone preview'
+        );
+        expect(await body.evaluate(() => (window as any).mar.app.context.get())).toMatchObject({
+          mode: 'preview',
+          surface
+        });
+        expect(new URL(temp.url()).hash).toBe('');
+      } finally {
+        await temp.close();
+      }
+    }
+  } finally {
+    relay.disconnected();
+    await page.request.delete(root + '/' + appId, { headers });
   }
 });
