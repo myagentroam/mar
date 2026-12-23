@@ -24,7 +24,11 @@ export function createMiniAppEventHub(push: (user: number, event: object) => voi
   function changed(scope: Pick<MiniAppRuntimeTarget, 'appId' | 'userId'>, change: Change) {
     push(scope.userId, { type: 'miniApp.changed', appId: scope.appId, change });
     for (const listener of listeners.values())
-      if (listener.target.appId === scope.appId && listener.target.userId === scope.userId)
+      if (
+        listener.target.appId === scope.appId &&
+        listener.target.userId === scope.userId &&
+        (change.type !== 'receipt' || listener.target.chat)
+      )
         listener.send(change);
   }
   function register(

@@ -55,11 +55,15 @@ export const miniAppManifestSchema = z
         height: z.number().int().positive().optional()
       })
       .optional(),
+    chat: z.boolean().optional(),
     settings: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u), setting).optional()
   })
   .superRefine((value, ctx) => {
     const settings = Object.values(value.settings ?? {});
-    if (settings.length > 128 || (value.apiRevision === null && settings.length > 0))
+    if (
+      settings.length > 128 ||
+      (value.apiRevision === null && (value.chat || settings.length > 0))
+    )
       ctx.addIssue({ code: 'custom', message: 'Invalid Mini App settings' });
     for (const item of settings)
       if (

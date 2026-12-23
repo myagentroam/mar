@@ -60,7 +60,10 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       invoke({ userId, conversationId, templateId: 't', command, creationId });
     const files = [
       { path: 'index.html', content: 'one' },
-      { path: 'app.json', content: JSON.stringify({ settings: { token: { type: 'secret' } } }) },
+      {
+        path: 'app.json',
+        content: JSON.stringify({ chat: true, settings: { token: { type: 'secret' } } })
+      },
       { path: 'binary.dat', content: '/w==', encoding: 'base64' as const }
     ];
     const create = { action: 'save' as const, files };
@@ -151,6 +154,19 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       snapshotId: edited.snapshotId,
       chat
     });
+    const plain = await snapshots.create(1, randomUUID(), [
+      { path: 'index.html', bytes: Buffer.from('plain') }
+    ]);
+    await expect(
+      settings.settings(1, plain.appId, true, {
+        revision: 0,
+        changes: {},
+        snapshotId: plain.draftSnapshotId,
+        chat
+      })
+    ).rejects.toThrow('CONFIG_UNDECLARED');
+    expect(await settings.settings(1, plain.appId, true)).not.toHaveProperty('chat');
+    expect(await settings.settings(1, appId, true)).toMatchObject({ chat });
     const sent: MiniAppDispatch[] = [];
     const notices: unknown[] = [];
     let now = Date.now();

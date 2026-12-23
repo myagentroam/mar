@@ -218,7 +218,9 @@ export async function openMiniAppRuntime(
     run.manifest.apiRevision === null
       ? undefined
       : options.live
-        ? options.live.subscribe(run.appId, frame.notify)
+        ? options.live.subscribe(run.appId, (event) => {
+            if (event.type !== 'receipt' || run.manifest.chat) frame.notify(event);
+          })
         : connectStandaloneMiniAppEvents(base + '/live', run.credential, frame.notify, expire);
   function schedule(delay: number) {
     clearTimeout(timer);

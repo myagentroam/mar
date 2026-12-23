@@ -489,7 +489,8 @@ export function registerMiniAppRoutes(
             userId,
             snapshotId: snapshot,
             entry: file,
-            sdk: m.apiRevision !== null
+            sdk: m.apiRevision !== null,
+            chat: m.chat === true
           });
           return {
             ...run,
@@ -523,12 +524,17 @@ export function registerMiniAppRoutes(
       if (!target || !target.sdk) throw Error('APP_RUNTIME_EXPIRED');
       return target;
     }
+    async function chatOperation(request: FastifyRequest) {
+      const target = await operation(request);
+      if (!target.chat) throw Error('CONFIG_UNDECLARED');
+      return target;
+    }
     app.post(runtime + '/agent', async (request) =>
-      chat.ledger.send(await operation(request), miniAppSendSchema.parse(request.body))
+      chat.ledger.send(await chatOperation(request), miniAppSendSchema.parse(request.body))
     );
     app.get(runtime + '/agent', async (request) =>
       chat.ledger.get(
-        await operation(request),
+        await chatOperation(request),
         z.strictObject({ requestId: miniAppRequestId }).parse(request.query).requestId
       )
     );

@@ -42,6 +42,7 @@ export async function startMiniAppFixture() {
     userId: 1,
     snapshotId: 'v1',
     sdk: true,
+    chat: false,
     entry: 'index.html',
     source: 'published',
     sessionHash: 'fixture'

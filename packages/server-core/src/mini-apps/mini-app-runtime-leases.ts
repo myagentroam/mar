@@ -8,6 +8,7 @@ export type MiniAppRuntimeTarget = {
   readonly snapshotId: string;
   readonly entry: string;
   readonly sdk: boolean;
+  readonly chat: boolean;
 } & (
   | { readonly source: 'published'; readonly sessionHash: string }
   | { readonly source: 'preview'; readonly sessionHash?: string | undefined }

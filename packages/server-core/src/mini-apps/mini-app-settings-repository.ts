@@ -72,17 +72,25 @@ export class MiniAppSettingsRepository {
       );
       let personal = this.decode(user, id, records[0]?.settings),
         revision = Number(records[0]?.settings_revision ?? 0);
-      const [links] = await db.execute<RowDataPacket[]>(
-        'SELECT node_id,conversation_id FROM mini_app_bindings WHERE user_id=? AND app_id=?',
-        [user, id]
-      );
+      const links = m.chat
+        ? (
+            await db.execute<RowDataPacket[]>(
+              'SELECT node_id,conversation_id FROM mini_app_bindings WHERE user_id=? AND app_id=?',
+              [user, id]
+            )
+          )[0]
+        : [];
       let chat = links[0]
         ? { nodeId: links[0].node_id, conversationId: links[0].conversation_id }
         : null;
       if (patch) {
         if (patch.revision !== revision) throw new MiniAppRevisionConflict(revision);
-        if (selected !== patch.snapshotId && Object.values(patch.changes).some((v) => v !== null))
+        if (
+          selected !== patch.snapshotId &&
+          (patch.chat !== undefined || Object.values(patch.changes).some((v) => v !== null))
+        )
           throw new MiniAppSnapshotConflict(miniAppPointers(row));
+        if (patch.chat !== undefined && !m.chat) throw Error('CONFIG_UNDECLARED');
         const published =
           row.published_id && row.published_id !== selected
             ? (await readMiniAppManifest(db, id, row.published_id)).settings
@@ -108,7 +116,7 @@ export class MiniAppSettingsRepository {
         revision++;
       }
       return {
-        chat,
+        ...(m.chat ? { chat } : {}),
         snapshotId: selected,
         revision,
         ...describeMiniAppSettings(m.settings ?? {}, personal, row.defaults_json ?? {})

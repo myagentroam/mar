@@ -43,3 +43,10 @@ it('selects translated labels by field with an English fallback and no executabl
     miniAppManifestSchema.safeParse({ locales: { 'zh-CN': { entry: 'other.html' } } }).success
   ).toBe(false);
 });
+
+it('requires an explicit Chat declaration and rejects it for static pages', () => {
+  expect(miniAppManifestSchema.parse({}).chat).toBeUndefined();
+  expect(miniAppManifestSchema.parse({ chat: true }).chat).toBe(true);
+  expect(miniAppManifestSchema.safeParse({ chat: 'true' }).success).toBe(false);
+  expect(miniAppManifestSchema.safeParse({ chat: true, apiRevision: null }).success).toBe(false);
+});
