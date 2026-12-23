@@ -7,6 +7,8 @@ lastUpdated: 2026-12-23
 
 Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Apps with a widget open in the workbench. Use the arrow beside the title to open the full app. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
 
+On desktop, drag the top-right or bottom-right corner to resize a widget. You can also press Tab to focus **Resize widget** in the title bar, then use the arrow keys. Your browser remembers the size for that app.
+
 Select **Edit** next to the search field. Use **…** at the top right of the icon to pin or unpin the app, open it separately, or change its settings. Drag the pin at the top left to reorder apps, or choose **Move pin up** or **Move pin down** from the menu. Select **Done** to open apps normally again. If your browser supports context menus, you can also right-click an app in the launcher without entering edit mode.
 
 Pinned apps appear first. The desktop rail shows only the first five pins and supports drag and drop. On mobile, pinned apps appear after **Mini Apps** in the top bar. If they don’t all fit, tap **…** at the end to see the full list. Unpinning an app does not disable it.
@@ -39,7 +41,7 @@ For code examples, see [Develop a Mini App](mini-app-development.md).
 
 ## Install on a device
 
-Open the published app in its own tab and choose **App options → Install on device**. If no install prompt appears, follow the instructions for your browser menu. You can also use the app without installing it. The shortcut uses the published name and icon, with defaults for a missing name or unusable icon. Updates do not require reinstallation. Your browser determines when the icon refreshes. Uninstalling does not delete app data.
+Open the published app in its own tab and choose **Install** or **Add to Home Screen** from the browser menu. If neither option is available, you can still use the app in your browser. The shortcut uses the published name and icon, with defaults for a missing name or unusable icon. Updates do not require reinstallation. Your browser determines when the icon refreshes. Uninstalling does not delete app data.
 
 ## Share a link
 
@@ -55,4 +57,4 @@ Under **Existing links**, select **Revoke** and confirm to end access. Turning o
 
 **Upgrading permanently deletes the old built-in notes. They are not migrated.** Copy anything you need before upgrading. Notes is now an optional Mini App. Import and publish the Notes ZIP or use your organization’s release.
 
-Type in the quick note or select `+` to create a note. Rename, reorder, or delete regular notes. Wait for sync before switching devices. Keep the original tab open if changes are pending and retry after reconnecting. If edits conflict, compare the remote version and save a copy to keep both. Discarding local edits loses unsynced changes.
+Type in the quick note or select `+` to create a note. Select a regular note and open **…** next to **New note** to rename or delete it. If you have multiple regular notes, you can also move the selected note left or right. Wait for sync before switching devices. Keep the original tab open if changes are pending and retry after reconnecting. If edits conflict, compare the remote version and save a copy to keep both. Discarding local edits loses unsynced changes.

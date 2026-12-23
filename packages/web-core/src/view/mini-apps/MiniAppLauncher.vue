@@ -2,6 +2,7 @@
 import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
 import { useMiniAppWidgetSize } from '../../service/mini-apps/mini-app-widget-size.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
@@ -28,11 +29,12 @@ import { openMiniAppRuntime } from '../../service/mini-apps/mini-app-runtime-cli
 // Own the visible surface and frame handoff. The catalog owns preferences;
 // only the runtime client may admit or release a running instance.
 const resize = useMiniAppWidgetSize();
-const { size } = resize;
+const { size, position } = resize;
 const trigger = ref<HTMLButtonElement>();
 const overflowTrigger = ref<HTMLButtonElement>();
 const fromOverflow = ref(false);
-const props = defineProps<{ mobile: boolean; pinSlots: number }>();
+const pinTrigger = shallowRef<HTMLElement>();
+const props = defineProps<{ mobile: boolean; pinSlots: number; userId: string }>();
 const catalog = useMiniAppCatalog();
 const { launchable, pins, loading, error } = catalog;
 const pinOverflow = computed(
@@ -84,6 +86,21 @@ let instance: Awaited<ReturnType<typeof openMiniAppRuntime>> | undefined;
 // The next surface may be requested meanwhile but cannot replace the old frame.
 const retiring = shallowRef<MiniAppSummary>();
 const closing = computed(() => !!retiring.value);
+const pending = ref(false);
+const showLoading = ref(false);
+let deferPopup = false;
+watch(
+  pending,
+  (busy, _, onCleanup) => {
+    showLoading.value = false;
+    if (!busy) return;
+    const timer = window.setTimeout(() => {
+      showLoading.value = true;
+    }, 180);
+    onCleanup(() => clearTimeout(timer));
+  },
+  { flush: 'sync' }
+);
 const displayed = computed(() => retiring.value ?? active.value);
 let generation = 0;
 async function release() {
@@ -179,7 +196,7 @@ function toggle(event: MouseEvent) {
   fromOverflow.value = event.currentTarget === overflowTrigger.value;
   open.value = !open.value;
 }
-function select(event: MouseEvent, a: MiniAppSummary) {
+function select(event: MouseEvent, a: MiniAppSummary, pinned = false) {
   if (
     event.ctrlKey ||
     event.metaKey ||
@@ -195,7 +212,11 @@ function select(event: MouseEvent, a: MiniAppSummary) {
     return;
   }
   if (active.value) void release();
-  resize.reset(a.published.widget);
+  // Use only the signed-in account's geometry, never a previous document or admission.
+  resize.reset(a.published.widget, props.userId, a.appId);
+  pinTrigger.value = pinned ? (event.currentTarget as HTMLElement) : undefined;
+  deferPopup = !open.value;
+  pending.value = true;
   active.value = a;
   open.value = true;
 }
@@ -203,9 +224,11 @@ watch(
   open,
   (value) => {
     if (!value) {
+      pending.value = false;
       endDrag();
       editing.value = false;
       fromOverflow.value = false;
+      pinTrigger.value = undefined;
       void release();
       active.value = undefined;
       query.value = '';
@@ -224,10 +247,15 @@ watch(target, async (element) => {
       appId: app.appId,
       surface: 'widget',
       live: catalog.live,
+      onReady() {
+        if (current === generation) pending.value = false;
+      },
       dismiss() {
         if (current !== generation) return;
+        const opener =
+          pinTrigger.value ?? (fromOverflow.value ? overflowTrigger.value : trigger.value);
         open.value = false;
-        trigger.value?.focus({ preventScroll: true });
+        (opener?.isConnected ? opener : trigger.value)?.focus({ preventScroll: true });
       },
       title: label(app),
       onFailure(code) {
@@ -246,7 +274,13 @@ watch(target, async (element) => {
     if (current !== generation) next.revoke();
     else {
       instance = next;
-      resize.reset(next.manifest.widget, next.userId, app.appId);
+      const initial = app.published?.widget;
+      if (
+        next.userId !== props.userId ||
+        initial?.width !== next.manifest.widget?.width ||
+        initial?.height !== next.manifest.widget?.height
+      )
+        resize.reset(next.manifest.widget, next.userId, app.appId);
     }
   } catch (e) {
     if (current === generation) {
@@ -254,6 +288,12 @@ watch(target, async (element) => {
       showMessage(errorMessage(e), 'error', e);
     }
   }
+});
+// A narrower rail can remove the opener without ending the running widget.
+// Fall back to the launcher before the popover measures a detached anchor.
+watch(visiblePins, (items) => {
+  if (pinTrigger.value && !items.some((app) => app.appId === active.value?.appId))
+    pinTrigger.value = undefined;
 });
 watch(launchable, (items) => {
   if (active.value && !items.some((a) => a.appId === active.value?.appId)) {
@@ -281,14 +321,18 @@ onBeforeUnmount(() => {
 <template>
   <MarPopover
     :visible="open || closing"
-    :virtual-ref="fromOverflow ? overflowTrigger : undefined"
+    :virtual-ref="fromOverflow ? overflowTrigger : pinTrigger"
     @update:visible="open = $event"
     trigger="click"
     :hide-after="0"
     :show-arrow="false"
     :placement="props.mobile ? 'bottom-end' : 'right-end'"
     width="max-content"
-    :popper-style="{ '--mar-ui-popup-padding': '0', visibility: closing ? 'hidden' : undefined }"
+    :popper-style="{
+      ...(displayed && !props.mobile ? position : {}),
+      '--mar-ui-popup-padding': '0',
+      visibility: closing || (deferPopup && pending && !showLoading) ? 'hidden' : undefined
+    }"
     popper-class="mar-content-popover"
   >
     <template #reference
@@ -297,7 +341,7 @@ onBeforeUnmount(() => {
         v-tooltip="{ content: t('miniApps.title'), placement: 'right', disabled: open }"
         class="nav-menu-button mar-icon-action"
         type="button"
-        :aria-expanded="open"
+        :aria-expanded="open && !displayed"
         :aria-label="t('miniApps.title')"
         @click="toggle"
       >
@@ -325,7 +369,7 @@ onBeforeUnmount(() => {
           class="mar-icon-action mini-app-resize"
           v-tooltip="t('miniApps.resize')"
           :aria-label="t('miniApps.resize')"
-          @pointerdown="resize.start"
+          @pointerdown="resize.start($event, true)"
           @pointermove="resize.move"
           @lostpointercapture="resize.finish"
           @keydown="resize.adjust"
@@ -350,11 +394,28 @@ onBeforeUnmount(() => {
           <MarIcon name="close" aria-hidden="true" />
         </button>
       </header>
-      <div
-        ref="target"
-        class="mini-app-document"
-        :style="{ height: props.mobile ? '100dvh' : size.height + 'px' }"
-      />
+      <div class="widget-body" :aria-busy="pending">
+        <span v-if="pending && showLoading" role="progressbar" :aria-label="t('miniApps.loading')">
+          <MarBusyIndicator class="mar-read-loading-indicator" />
+        </span>
+        <div
+          ref="target"
+          class="mini-app-document"
+          :style="{ height: props.mobile ? '100dvh' : size.height + 'px' }"
+        />
+      </div>
+      <template v-if="!props.mobile">
+        <span
+          v-for="corner in ['top', 'bottom']"
+          :key="corner"
+          class="resize-corner"
+          :class="'resize-' + corner"
+          aria-hidden="true"
+          @pointerdown.prevent="resize.start($event, corner === 'top')"
+          @pointermove="resize.move"
+          @lostpointercapture="resize.finish"
+        />
+      </template>
     </section>
     <section v-else-if="open" class="mini-app-launcher" :aria-label="t('miniApps.title')">
       <header>
@@ -369,6 +430,7 @@ onBeforeUnmount(() => {
         />
         <MarButton
           v-if="editing || launchable.length"
+          class="mar-workbench-control"
           :icon="editing ? 'check' : 'edit'"
           :type="editing ? 'primary' : 'default'"
           @click="toggleEditing"
@@ -482,6 +544,7 @@ onBeforeUnmount(() => {
     v-for="app in visiblePins"
     :key="app.appId"
     class="nav-menu-button mar-icon-action mini-app-pin"
+    :aria-expanded="app.published?.widget ? open && active?.appId === app.appId : undefined"
     :draggable="!props.mobile"
     @dragstart="dragging = app"
     :class="{ 'pin-target': dropTarget === app.appId }"
@@ -499,7 +562,8 @@ onBeforeUnmount(() => {
     :href="miniAppUrl(app)"
     target="_blank"
     rel="noopener"
-    @click="select($event, app)"
+    @keydown.esc="open = false"
+    @click="select($event, app, true)"
     ><MiniAppIcon :app="app" :label="label(app)"
   /></a>
   <button
@@ -509,7 +573,7 @@ onBeforeUnmount(() => {
     class="nav-menu-button mar-icon-action mini-app-overflow"
     type="button"
     :aria-label="t('miniApps.morePins')"
-    :aria-expanded="open"
+    :aria-expanded="open && !displayed"
     @click="toggle"
   >
     <MarIcon name="more" aria-hidden="true" />
@@ -568,6 +632,9 @@ header > :first-child,
   gap: 4px;
   border-bottom: 1px solid var(--mar-workbench-divider);
 }
+.mini-app-widget:has(.resize-top) header {
+  padding-right: 14px;
+}
 .mini-app-widget strong,
 small {
   overflow: hidden;
@@ -575,9 +642,52 @@ small {
   white-space: nowrap;
   max-width: 100%;
 }
+.mini-app-widget {
+  position: relative;
+}
+.resize-corner {
+  position: absolute;
+  right: 0;
+  width: 14px;
+  height: 14px;
+  touch-action: none;
+  user-select: none;
+}
+.resize-corner::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-right: 2px solid var(--mar-border-medium);
+  border-bottom: 2px solid var(--mar-border-medium);
+  border-bottom-right-radius: 6px;
+}
+.resize-corner:hover::after,
+.resize-corner:active::after {
+  border-color: var(--mar-text-secondary);
+}
+.resize-bottom {
+  bottom: 0;
+  cursor: nwse-resize;
+}
+.resize-top {
+  top: 0;
+  transform: scaleY(-1);
+  cursor: nesw-resize;
+}
 .mini-app-resize {
   touch-action: none;
   cursor: nesw-resize;
+}
+.widget-body {
+  position: relative;
+  background: var(--mar-bg-page);
+}
+.widget-body > [role='progressbar'] {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
 }
 .mini-app-document {
   max-height: calc(100dvh - 120px);

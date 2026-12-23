@@ -2,6 +2,7 @@ import { miniAppTheme } from './mini-app-theme.js';
 import { ApiError } from '../../util/api-error.js';
 import type { createMiniAppLocalStorage } from './mini-app-local-storage.js';
 interface MiniAppFrameOptions {
+  onReady?: (() => void) | undefined;
   remote?: (method: string, key: string, value: Record<string, unknown>) => Promise<unknown>;
   dismiss?: (() => void) | undefined;
   staticOnly?: boolean;
@@ -25,17 +26,24 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   frame.title = options.title;
   // Keep the host surface visible until the sandbox has applied its initial palette.
   let revealTimer: ReturnType<typeof setTimeout> | undefined;
+  // A theme acknowledgement can arrive before the entry module has even loaded.
+  let loaded = false;
+  let themed = !!options.staticOnly;
   function reveal() {
+    if (lifetime.signal.aborted || frame.style.visibility !== 'hidden') return;
     clearTimeout(revealTimer);
     frame.style.removeProperty('visibility');
+    options.onReady?.();
   }
-  if (!options.staticOnly) {
+  if (!options.staticOnly || options.onReady) {
     frame.style.visibility = 'hidden';
-    // A cached SDK may not acknowledge appearance. Never leave a loaded page invisible.
     frame.addEventListener(
       'load',
       () => {
-        if (frame.style.visibility === 'hidden') revealTimer = setTimeout(reveal, 1000);
+        loaded = true;
+        if (themed) reveal();
+        // Older SDKs may never acknowledge appearance.
+        else if (frame.style.visibility === 'hidden') revealTimer = setTimeout(reveal, 1000);
       },
       { once: true, signal: lifetime.signal }
     );
@@ -80,7 +88,8 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
     port.onmessage = ({ data }) => {
       if (closed || !data) return;
       if (data.type === 'appearance-applied') {
-        reveal();
+        themed = true;
+        if (loaded || !options.onReady) reveal();
         return;
       }
       if (closing && data.type === 'closed') {

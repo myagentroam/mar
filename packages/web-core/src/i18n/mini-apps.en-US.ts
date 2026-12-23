@@ -63,10 +63,6 @@ export const miniAppsEnUS = {
   saveAsNew: 'Save as new app',
   replacePrompt:
     'Unpublished changes will be overwritten. Download the draft first or save as a new app.',
-  install: 'App options',
-  installDevice: 'Install on device',
-  installHelp:
-    'Use Install or Add to Home Screen in the browser menu. If neither is available, keep using this page.',
   chat: 'Linked Chat',
   findChat: 'Search chats',
   boundChat: 'Currently linked chat',

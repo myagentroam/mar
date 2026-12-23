@@ -229,9 +229,20 @@ test('Mini App installation identity and launch isolation', async ({ browser, br
               const bytes = await (await context.request.get(icon.src)).body();
               expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([size, size]);
             }
-            await page.locator('details.install summary').click();
-            await page.locator('details.install button').click();
-            await expect(page.locator('details.install p')).toBeVisible();
+            await expect(page.locator('.mini-app-page details')).toHaveCount(0);
+            expect(
+              await page.evaluate(() =>
+                window.dispatchEvent(new Event('beforeinstallprompt', { cancelable: true }))
+              )
+            ).toBe(true);
+            await expect
+              .poll(() =>
+                page.locator('iframe').evaluate((frame) => {
+                  const { top, left, width, height } = frame.getBoundingClientRect();
+                  return top === 0 && left === 0 && width === innerWidth && height === innerHeight;
+                })
+              )
+              .toBe(true);
             return m;
           }
           const first = await check(a, 1),

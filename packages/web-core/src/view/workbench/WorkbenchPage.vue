@@ -242,6 +242,7 @@ function closeStandaloneFileWindow(): void {
       >
         <template #mini-apps="{ pinSlots }">
           <MiniAppLauncher
+            :user-id="String(page.identity.admin.userId)"
             :pin-slots="pinSlots"
             v-if="page.identity.admin.userId !== undefined && !page.files.standaloneFileMode"
             :mobile="page.layout.mobileViewport"

@@ -22,26 +22,6 @@ const emit = defineEmits<{
   dismiss: [];
   identity: [value: { name: string; icon: string | undefined }];
 }>();
-const installHelp = ref(false);
-let installEvent: (Event & { prompt: () => Promise<unknown> }) | undefined;
-function offer(event: Event) {
-  event.preventDefault();
-  installEvent = event as typeof installEvent;
-}
-async function install() {
-  const event = installEvent;
-  installEvent = undefined;
-  if (!event) {
-    installHelp.value = true;
-    return;
-  }
-  try {
-    await event.prompt();
-  } catch {
-    installHelp.value = true;
-  }
-}
-if (!props.preview && !props.shareId) window.addEventListener('beforeinstallprompt', offer);
 let preview = props.preview && !props.embedded ? consumeMiniAppPreviewToken() : undefined;
 const publicLink = !!props.shareId && new URLSearchParams(location.search).get('public') === '1';
 const password = ref(''),
@@ -132,7 +112,6 @@ async function enter() {
 }
 onBeforeUnmount(() => {
   disposed = true;
-  window.removeEventListener('beforeinstallprompt', offer);
   if (active) void active.close();
   http.invalidateAuthentication();
 });
@@ -160,14 +139,6 @@ onBeforeUnmount(() => {
       {{ t(preview || props.preview ? 'miniApps.expired' : 'miniApps.unavailable') }}
       <a href="/console">{{ t('miniApps.home') }}</a>
     </div>
-    <details
-      v-if="!loading && !failed && !preview && !props.preview && !props.shareId"
-      class="install"
-    >
-      <summary>{{ t('miniApps.install') }}</summary>
-      <button type="button" @click="install">{{ t('miniApps.installDevice') }}</button>
-      <p v-if="installHelp">{{ t('miniApps.installHelp') }}</p>
-    </details>
     <div v-if="warning" role="alert">{{ t('miniApps.draftFailed') }}</div>
     <div
       v-show="!failed && !locked"
@@ -187,14 +158,6 @@ onBeforeUnmount(() => {
 }
 .share-entry h1 {
   font-size: 1.25rem;
-}
-.install {
-  padding: 4px 12px;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-sm);
-}
-.install summary {
-  cursor: pointer;
 }
 .mini-app-page {
   display: flex;

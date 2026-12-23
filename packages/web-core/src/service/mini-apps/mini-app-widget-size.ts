@@ -1,5 +1,5 @@
 import type { MiniAppManifest } from '@myagentroam/protocol';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 type Size = { width: number; height: number };
 const clamp = (width: number, height: number) => ({
   width: Math.round(Math.max(320, Math.min(width, 960))),
@@ -9,9 +9,22 @@ const clamp = (width: number, height: number) => ({
 export function useMiniAppWidgetSize() {
   const size = ref<Size>(clamp(464, 320));
   let key = '';
-  let drag: { id: number; x: number; y: number; base: Size } | undefined;
+  // The launcher's right-end placement normally follows the rail. During a resize
+  // pin the opposite edge instead; keep the resulting position only until close.
+  const top = ref<number>();
+  const position = computed(() =>
+    top.value === undefined
+      ? {}
+      : {
+          top: top.value + 'px',
+          transform: 'translateY(min(0px, calc(100dvh - 8px - ' + top.value + 'px - 100%)))'
+        }
+  );
+  let drag:
+    { id: number; x: number; y: number; base: Size; upper: boolean; bounds: DOMRect } | undefined;
   function reset(widget: MiniAppManifest['widget'], userId?: string, appId?: string) {
     drag = undefined;
+    top.value = undefined;
     key = userId && appId ? 'mar.mini-app.size:' + userId + ':' + appId : '';
     size.value = clamp(widget?.width ?? 464, widget?.height ?? 320);
     if (key)
@@ -31,17 +44,29 @@ export function useMiniAppWidgetSize() {
         /* The current window remains resizable. */
       }
   }
-  function start(e: PointerEvent) {
-    if (e.button !== 0 || !e.isPrimary) return;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, base: size.value };
+  function start(e: PointerEvent, upper: boolean) {
+    if (drag || e.button !== 0 || !e.isPrimary) return;
+    const handle = e.currentTarget as HTMLElement;
+    const popup = handle.closest('[popover]');
+    const frame = popup?.querySelector('.mini-app-document');
+    if (!popup || !frame) return;
+    handle.setPointerCapture(e.pointerId);
+    const bounds = popup.getBoundingClientRect();
+    const { width, height } = frame.getBoundingClientRect();
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, base: { width, height }, upper, bounds };
   }
   function move(e: PointerEvent) {
-    if (drag?.id === e.pointerId)
-      size.value = clamp(
-        drag.base.width + e.clientX - drag.x,
-        drag.base.height + drag.y - e.clientY
-      );
+    if (drag?.id !== e.pointerId) return;
+    const { base, upper, bounds, x, y } = drag;
+    const room = upper ? bounds.top : window.innerHeight - bounds.bottom;
+    const dy = Math.min(
+      (e.clientY - y) * (upper ? -1 : 1),
+      room - 8,
+      window.innerHeight - 120 - base.height
+    );
+    const dx = Math.min(e.clientX - x, window.innerWidth - bounds.right - 8);
+    size.value = clamp(base.width + dx, base.height + dy);
+    top.value = Math.max(8, bounds.top + (upper ? base.height - size.value.height : 0));
   }
   function finish(e: PointerEvent) {
     if (drag?.id === e.pointerId) {
@@ -57,5 +82,5 @@ export function useMiniAppWidgetSize() {
     size.value = clamp(size.value.width + dx * 16, size.value.height + dy * 16);
     save();
   }
-  return { size, reset, start, move, finish, adjust };
+  return { size, position, reset, start, move, finish, adjust };
 }

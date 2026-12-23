@@ -63,6 +63,7 @@ export async function openMiniAppRuntime(
     hash?: string;
     embedded?: boolean;
     dismiss?: () => void;
+    onReady?: () => void;
     live?: ReturnType<typeof createMiniAppLiveClient>;
     onFailure: (code: string) => void;
   }
@@ -140,6 +141,7 @@ export async function openMiniAppRuntime(
   const standalone = !options.embedded && run.surface === 'standalone';
   const frame = mountMiniAppFrame(container, {
     dismiss: options.dismiss,
+    onReady: options.onReady,
     feedback: async (kind, value, signal) => {
       const { presentMiniAppFeedback } = await import('../../mini-apps/mini-app-feedback.js');
       return presentMiniAppFeedback(

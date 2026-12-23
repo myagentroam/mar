@@ -568,6 +568,22 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await page.reload();
   await manager.getByRole('tab', { name: '管理', exact: true }).click();
   await expect(railPins.first()).toHaveAttribute('aria-label', /^Config 2/);
+  await railPins.last().click();
+  await expect(page.frameLocator('.mini-app-widget iframe').locator('body')).toHaveText(
+    'Widget content'
+  );
+  await expect(launcher).toHaveAttribute('aria-expanded', 'false');
+  await expect(railPins.last()).toHaveAttribute('aria-expanded', 'true');
+  await railPins.last().click();
+  await expect(railPins.last()).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
+  await railPins.last().press('Enter');
+  await page.locator('.mini-app-resize').press('Escape');
+  await expect(railPins.last()).toBeFocused();
+  await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
+  await railPins.last().click();
+  await page.locator('.mini-app-widget').getByRole('button', { name: '关闭' }).click();
+  await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
   await launcher.click();
   await appMenu('Config 2', '取消固定');
   await expect(railPins).toHaveCount(1);
@@ -778,9 +794,11 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(body).toBeEditable();
   await expect(notebookFrame.getByText('速记', { exact: true })).toHaveCount(1);
   await expect(body).toHaveAccessibleName('速记');
+  await expect(launcher).toHaveAttribute('aria-expanded', 'false');
+  await expect(notebookFrame.locator('#more')).toBeHidden();
   await expect(notebookFrame.locator('footer span')).toHaveText('0/4000');
-  await expect(notebookFrame.locator('#tools')).toBeHidden();
-  const selected = notebookFrame.locator('nav button[aria-pressed=true]');
+  await expect(notebookFrame.getByRole('menu')).toBeHidden();
+  const selected = notebookFrame.getByRole('tab', { selected: true });
   const selectionColor = await page.evaluate(() => {
     const sample = document.createElement('span');
     sample.style.backgroundColor = 'var(--mar-fill-selection)';
@@ -789,7 +807,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     sample.remove();
     return color;
   });
-  await expect(selected).toHaveCSS('background-color', selectionColor);
+  await expect(selected.locator('..')).toHaveCSS('background-color', selectionColor);
   const toolbar = page.locator('.mini-app-widget header');
   const colors = await toolbar
     .locator('button,a')
@@ -802,11 +820,53 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   const initialWidth = await width();
   await grip.press('ArrowRight');
   await expect.poll(width).toBe(initialWidth + 16);
+  const widget = page.locator('.mini-app-widget');
+  const closeBox = (await widget.getByRole('button', { name: '关闭' }).boundingBox())!;
+  expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(
+    (await widget.locator('.resize-top').boundingBox())!.x
+  );
+  for (const [corner, dy] of [
+    ['bottom', 36],
+    ['top', 24]
+  ] as const) {
+    const before = (await widget.boundingBox())!;
+    const handle = (await widget.locator('.resize-' + corner).boundingBox())!;
+    const x = handle.x + handle.width / 2,
+      y = handle.y + handle.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 20, y + dy, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(width).toBe(before.width + 20);
+    await expect
+      .poll(async () => Math.round((await widget.boundingBox())!.height - before.height))
+      .toBe(corner === 'top' ? -dy : dy);
+    await expect
+      .poll(async () => Math.round((await widget.boundingBox())!.y - before.y))
+      .toBe(corner === 'top' ? dy : 0);
+  }
   await body.fill('saved across close');
   await page.locator('.mini-app-widget').getByRole('button', { name: '关闭' }).click();
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
-  await openNotebook();
+  const gate = Promise.withResolvers<void>();
+  await page.route(
+    '**/api/experimental/apps/*/runtime',
+    async (route) => {
+      await gate.promise;
+      await route.continue();
+    },
+    { times: 1 }
+  );
+  try {
+    await openNotebook();
+    await expect(widget.getByRole('progressbar')).toBeVisible();
+    expect(await width()).toBe(initialWidth + 56);
+  } finally {
+    gate.resolve();
+  }
+  await expect.poll(width).toBe(initialWidth + 56);
   await expect(body).toHaveValue('saved across close');
+  await expect(widget.getByRole('progressbar')).toHaveCount(0);
   await expect(notebookFrame.locator('footer span')).toHaveText('18/4000');
   await expect(notebookFrame.locator('output')).toHaveText('已同步');
 
@@ -815,20 +875,43 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await notebookFrame.locator('#add').click();
   await dialog.getByRole('textbox').fill('second');
   await dialog.getByRole('button', { name: '确定', exact: true }).click();
-  await expect(notebookFrame.locator('nav button[aria-pressed=true]')).toHaveText('second');
+  await expect(notebookFrame.getByRole('tab', { selected: true })).toHaveText('second');
   await body.fill('first draft');
   await expect(notebookFrame.locator('output')).toHaveText('已同步');
+  const more = notebookFrame.getByRole('button', { name: '更多操作' });
+  const refresh = notebookFrame.locator('#refresh');
+  await expect(refresh).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await refresh.hover();
+  await expect(refresh).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const tabBox = (await selected.boundingBox())!;
+  let previousRight: number | undefined;
+  for (const control of [more, notebookFrame.locator('#add'), refresh]) {
+    const box = (await control.boundingBox())!;
+    expect(box.width).toBe(box.height);
+    expect(box.width).toBeGreaterThanOrEqual(24);
+    expect(box.y + box.height / 2).toBeCloseTo(tabBox.y + tabBox.height / 2, 0);
+    expect(tabBox.y + tabBox.height - box.y - box.height).toBeGreaterThanOrEqual(4);
+    if (previousRight !== undefined) expect(box.x - previousRight).toBeCloseTo(4, 0);
+    previousRight = box.x + box.width;
+  }
+  await more.press('ArrowDown');
+  await expect(notebookFrame.locator('#rename')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await expect(notebookFrame.getByRole('menu')).toBeHidden();
+  await more.click();
   await notebookFrame.locator('#rename').click();
   await dialog.getByRole('textbox').fill('renamed');
   await dialog.getByRole('button', { name: '确定', exact: true }).click();
-  await expect(notebookFrame.locator('nav button[aria-pressed=true]')).toHaveText('renamed');
+  await expect(notebookFrame.getByRole('tab', { selected: true })).toHaveText('renamed');
   await notebookFrame.locator('#add').click();
   await dialog.getByRole('textbox').fill('third');
   await dialog.getByRole('button', { name: '确定', exact: true }).click();
-  await expect(notebookFrame.locator('nav button[aria-pressed=true]')).toHaveText('third');
+  await expect(notebookFrame.getByRole('tab', { selected: true })).toHaveText('third');
+  await more.click();
   await notebookFrame.locator('#left').click();
-  await expect(notebookFrame.locator('nav button')).toHaveText(['速记', 'third', 'renamed']);
-  await notebookFrame.locator('nav button').last().click();
+  await expect(notebookFrame.getByRole('tab')).toHaveText(['速记', 'third', 'renamed']);
+  await notebookFrame.getByRole('tab').last().click();
   await expect(body).toHaveValue('first draft');
   const phone = await page.context().newPage();
   try {
@@ -851,24 +934,28 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     }
     await expect(phone.locator('iframe')).toBeVisible();
     const mobile = phone.frameLocator('iframe');
-    await mobile.getByRole('button', { name: 'renamed' }).click();
+    await mobile.getByRole('tab', { name: 'renamed' }).click();
+    await expect(phone.locator('.mini-app-page iframe')).toHaveCSS('height', '844px');
+    await expect(phone.locator('.mini-app-page iframe')).toHaveCSS('width', '390px');
     await expect(mobile.locator('#body')).toHaveValue('first draft');
+    await mobile.locator('#more').click();
     await mobile.locator('#rename').click();
     const sheet = mobile.getByRole('dialog');
     await sheet.getByRole('textbox').fill('cancelled by back');
     await phone.evaluate(() => window.history.back());
     await expect(sheet).not.toBeVisible();
-    await expect(mobile.locator('nav button[aria-pressed=true]')).toHaveText('renamed');
+    await expect(mobile.getByRole('tab', { selected: true })).toHaveText('renamed');
     await mobile.locator('#body').fill('from mobile');
     await expect(body).toHaveValue('from mobile');
   } finally {
     await phone.close();
   }
+  await more.click();
   await notebookFrame.locator('#remove').click();
   await dialog.getByRole('button', { name: '删除', exact: true }).click();
   await expect(body).toHaveValue('saved across close');
   await expect(notebookFrame.locator('footer span')).toHaveText('18/4000');
-  await expect.poll(width).toBe(initialWidth + 16);
+  await expect.poll(width).toBe(initialWidth + 56);
   // The scratchpad and one ordinary note remain. Fill the other slots via the public SDK.
   await body.evaluate(async () => {
     const store = (window as any).mar.app.store;
@@ -881,7 +968,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
       );
     }
   });
-  await expect(notebookFrame.locator('nav button')).toHaveCount(25);
+  await expect(notebookFrame.getByRole('tab')).toHaveCount(25);
   await notebookFrame.locator('#add').click();
   await expect(dialog.getByText('便签已满，请先释放空间。')).toBeVisible();
   await expect(dialog.getByRole('textbox')).toHaveCount(0);
@@ -902,7 +989,7 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
         headers: { ...headers, 'content-type': 'application/zip' },
         data: zip([
           ['index.html', name],
-          ['app.json', JSON.stringify({ name })]
+          ['app.json', JSON.stringify({ name, widget: { entry: 'index.html' } })]
         ])
       });
       expect(saved.ok()).toBe(true);
@@ -958,7 +1045,12 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
     await page.keyboard.press('Escape');
     await expect(marked.first().getByRole('link')).toBeVisible();
     const edit = page.locator('.mini-app-launcher').getByRole('button', { name: '编辑' });
+    const filter = page.locator('.mini-app-launcher .mar-quick-filter');
+    const height = (await filter.boundingBox())!.height;
+    expect((await edit.boundingBox())!.height).toBe(height);
     await edit.press('Enter');
+    const done = page.locator('.mini-app-launcher').getByRole('button', { name: '完成' });
+    expect((await done.boundingBox())!.height).toBe(height);
     await expect(marked.getByRole('button')).toHaveCount(names.length);
     await expect(grid.getByRole('button')).toHaveCount(
       await grid.locator('.mini-app-tile').count()
@@ -976,9 +1068,18 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
     await page.setViewportSize({ width: 640, height: 390 });
     await expect(pins).toHaveCount(names.length);
     await expect(overflow).toHaveCount(0);
+    await pins.last().click();
+    const content = page.frameLocator('.mini-app-widget iframe').locator('body');
+    await expect(content).toHaveText('Travel');
+    await content.evaluate((body) => body.append(' draft'));
     await page.setViewportSize({ width: 320, height: 640 });
     await expect(overflow).toBeInViewport({ ratio: 1 });
     expect(await pins.count()).toBeLessThan(count);
+    await expect(content).toBeVisible();
+    await expect(content).toHaveText('Travel draft');
+    await page.locator('.mini-app-widget').getByRole('button', { name: '关闭' }).press('Escape');
+    await expect(trigger).toBeFocused();
+    await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(pins).toHaveCount(count);
     await overflow.click();
