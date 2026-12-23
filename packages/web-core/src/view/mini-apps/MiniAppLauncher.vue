@@ -82,13 +82,13 @@ const matches = computed(() =>
 );
 
 let instance: Awaited<ReturnType<typeof openMiniAppRuntime>> | undefined;
-// Keep the hidden frame mounted until its SDK acknowledges the last local edit.
+// Keep the inert frame mounted until its SDK acknowledges the last local edit.
 // The next surface may be requested meanwhile but cannot replace the old frame.
-const retiring = shallowRef<MiniAppSummary>();
+const retiring = shallowRef<{ app: MiniAppSummary; handoff: Promise<void> | undefined }>();
 const closing = computed(() => !!retiring.value);
 const pending = ref(false);
 const showLoading = ref(false);
-let deferPopup = false;
+const deferPopup = ref(false);
 watch(
   pending,
   (busy, _, onCleanup) => {
@@ -101,16 +101,24 @@ watch(
   },
   { flush: 'sync' }
 );
-const displayed = computed(() => retiring.value ?? active.value);
+const deferred = computed(
+  () => !closing.value && deferPopup.value && pending.value && !showLoading.value
+);
+const displayed = computed(() => retiring.value?.app ?? active.value);
 let generation = 0;
-async function release() {
+let mountId = 0;
+function release() {
   generation++;
-  const old = instance;
+  if (!target.value || !active.value || closing.value) return;
+  // Stop new SDK actions immediately, even if the browser pauses the fade.
+  retiring.value = { app: active.value, handoff: instance?.close({ retainForExit: true }) };
+}
+async function finishRelease() {
+  if (!retiring.value) return;
+  // A new document needs both the old frame's exit and its last local write.
+  await retiring.value.handoff;
   instance = undefined;
-  if (!old) return;
-  retiring.value = active.value;
-
-  await old.close();
+  mountId++;
   retiring.value = undefined;
 }
 const settings = shallowRef<MiniAppSummary>();
@@ -206,17 +214,13 @@ function select(event: MouseEvent, a: MiniAppSummary, pinned = false) {
   )
     return;
   event.preventDefault();
-  if (closing.value) return;
   if (active.value?.appId === a.appId) {
     open.value = false;
     return;
   }
-  if (active.value) void release();
-  // Use only the signed-in account's geometry, never a previous document or admission.
-  resize.reset(a.published.widget, props.userId, a.appId);
+  if (active.value) release();
   pinTrigger.value = pinned ? (event.currentTarget as HTMLElement) : undefined;
-  deferPopup = !open.value;
-  pending.value = true;
+  deferPopup.value = !open.value;
   active.value = a;
   open.value = true;
 }
@@ -224,15 +228,26 @@ watch(
   open,
   (value) => {
     if (!value) {
-      pending.value = false;
       endDrag();
-      editing.value = false;
+      release();
       fromOverflow.value = false;
       pinTrigger.value = undefined;
-      void release();
       active.value = undefined;
+    } else if (!active.value) {
+      // Preserve the filtered grid throughout its fade, reset even on a quick reopen.
+      editing.value = false;
       query.value = '';
-    } else if (!active.value) void catalog.refresh();
+      void catalog.refresh();
+    }
+  },
+  { flush: 'sync' }
+);
+// A queued pin must not resize the exiting document or start its loading indicator early.
+watch(
+  () => (closing.value ? undefined : active.value),
+  (app) => {
+    pending.value = !!app;
+    if (app) resize.reset(app.published?.widget, props.userId, app.appId);
   },
   { flush: 'sync' }
 );
@@ -320,7 +335,9 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <MarPopover
-    :visible="open || closing"
+    :visible="open && !closing"
+    :keep-mounted="closing"
+    @after-leave="finishRelease"
     :virtual-ref="fromOverflow ? overflowTrigger : pinTrigger"
     @update:visible="open = $event"
     trigger="click"
@@ -331,9 +348,10 @@ onBeforeUnmount(() => {
     :popper-style="{
       ...(displayed && !props.mobile ? position : {}),
       '--mar-ui-popup-padding': '0',
-      visibility: closing || (deferPopup && pending && !showLoading) ? 'hidden' : undefined
+      visibility: deferred ? 'hidden' : undefined,
+      opacity: deferred ? 0 : undefined
     }"
-    popper-class="mar-content-popover"
+    popper-class="mar-content-popover mar-ui-popup--animated-exit"
   >
     <template #reference
       ><button
@@ -349,8 +367,9 @@ onBeforeUnmount(() => {
     ></template>
     <section
       v-if="displayed"
-      :key="displayed.appId"
+      :key="`${displayed.appId}:${mountId}`"
       class="mini-app-widget"
+      :class="{ 'from-list': !deferPopup }"
       :style="{ width: props.mobile ? '100vw' : size.width + 'px' }"
       :aria-label="label(displayed)"
     >
@@ -363,18 +382,14 @@ onBeforeUnmount(() => {
           :label="label(displayed)"
         />
         <strong>{{ label(displayed) }}</strong
-        ><button
+        ><span
           v-if="!props.mobile"
-          type="button"
-          class="mar-icon-action mini-app-resize"
-          v-tooltip="t('miniApps.resize')"
+          class="mini-app-resize"
+          tabindex="0"
+          role="group"
           :aria-label="t('miniApps.resize')"
-          @pointerdown="resize.start($event, true)"
-          @pointermove="resize.move"
-          @lostpointercapture="resize.finish"
           @keydown="resize.adjust"
-        >
-          <MarIcon name="fit" aria-hidden="true" /></button
+          >{{ t('miniApps.resize') }}</span
         ><a
           class="mar-icon-action"
           v-tooltip="t('miniApps.open')"
@@ -417,7 +432,7 @@ onBeforeUnmount(() => {
         />
       </template>
     </section>
-    <section v-else-if="open" class="mini-app-launcher" :aria-label="t('miniApps.title')">
+    <section v-else class="mini-app-launcher" :aria-label="t('miniApps.title')">
       <header>
         <MarInput
           class="mar-quick-filter"
@@ -653,30 +668,31 @@ small {
   touch-action: none;
   user-select: none;
 }
-.resize-corner::after {
-  content: '';
-  position: absolute;
-  inset: 3px;
-  border-right: 2px solid var(--mar-border-medium);
-  border-bottom: 2px solid var(--mar-border-medium);
-  border-bottom-right-radius: 6px;
-}
-.resize-corner:hover::after,
-.resize-corner:active::after {
-  border-color: var(--mar-text-secondary);
-}
 .resize-bottom {
   bottom: 0;
   cursor: nwse-resize;
 }
 .resize-top {
   top: 0;
-  transform: scaleY(-1);
   cursor: nesw-resize;
 }
-.mini-app-resize {
-  touch-action: none;
-  cursor: nesw-resize;
+/* Only keyboard navigation needs a labelled resize target. */
+.mini-app-resize:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Selecting a tile replaces content inside an already open popover. */
+  .mini-app-widget.from-list {
+    transition: opacity 130ms ease-out;
+  }
+  @starting-style {
+    .mini-app-widget.from-list {
+      opacity: 0;
+    }
+  }
 }
 .widget-body {
   position: relative;

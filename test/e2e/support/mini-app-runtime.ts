@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { registerMiniAppResourceRoutes } from '../../../packages/server-core/src/mini-apps/mini-app-resource-routes.js';
 
 /** Only admission and snapshot storage are fixtures. Serve real HTTP response headers and SDK. */
-export async function startMiniAppFixture() {
+export async function startMiniAppFixture({ image = false } = {}) {
   const requireServer = createRequire(resolve('packages/server-core/package.json'));
   const app = requireServer('fastify')();
   const [bundle, sdk] = await Promise.all([
@@ -20,8 +20,7 @@ export async function startMiniAppFixture() {
   ]);
   const files = new Map(
     Object.entries({
-      'index.html':
-        '<!doctype html><html><body><textarea disabled></textarea><script type="module" src="./js/start.js"></script></body></html>',
+      'index.html': `<!doctype html><html><body><textarea disabled></textarea><script type="module" src="./js/start.js"></script>${image ? '<img src="slow.png">' : ''}</body></html>`,
       'js/start.js': `import {key} from './key.js';const input=document.querySelector('textarea');const data=await fetch('./data.json').then(r=>r.json());input.value=(await mar.app.local.get(key))?.value??data.initial;input.oninput=()=>mar.app.local.set(key,input.value).catch(error=>input.dataset.failure=error.code);input.disabled=false;`,
       'js/key.js': `export const key='draft/notes'`,
       'data.json': '{"initial":"empty"}',

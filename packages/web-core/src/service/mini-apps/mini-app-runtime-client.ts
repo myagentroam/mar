@@ -274,8 +274,8 @@ export async function openMiniAppRuntime(
     manifest: run.manifest,
     icon: run.icon,
     revoke: dispose,
-    async close() {
-      await frame.close();
+    async close(options?: { retainForExit?: boolean }) {
+      await frame.close(options);
       dispose();
     }
   };

@@ -15,6 +15,12 @@ open!.onclick = () => {
     entry: document.querySelector('main')!.dataset.entry!,
     bridgeId: document.querySelector('main')!.dataset.bridge!,
     title: 'Test',
+    onReady:
+      location.search === '?widget'
+        ? () => {
+            document.body.dataset.ready = 'true';
+          }
+        : undefined,
     remote: async (method, id) => {
       if (method !== 'agent.get') throw Error('Unexpected write');
       const count = (queries.get(id) ?? 0) + 1;

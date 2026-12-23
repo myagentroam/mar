@@ -50,7 +50,8 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   }
   let port: MessagePort | undefined,
     closed = false,
-    closing = false;
+    closing = false,
+    leaveMounted = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const finished = Promise.withResolvers<void>();
   const observer = new MutationObserver(() =>
@@ -66,7 +67,8 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
     window.removeEventListener('message', connect);
     port?.close();
     options.local.close();
-    frame.remove();
+    // A fading widget owns removal of its inert DOM, never the lifetime of its port.
+    if (!leaveMounted) frame.remove();
     finished.resolve();
   }
   function connect(event: MessageEvent) {
@@ -88,8 +90,11 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
     port.onmessage = ({ data }) => {
       if (closed || !data) return;
       if (data.type === 'appearance-applied') {
+        if (themed || closing) return;
         themed = true;
         if (loaded || !options.onReady) reveal();
+        // Prefer load for entry modules, but a pending image must not block a themed widget.
+        else revealTimer = setTimeout(reveal, 1000);
         return;
       }
       if (closing && data.type === 'closed') {
@@ -187,20 +192,32 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   frame.src = options.entry;
   container.append(frame);
   return {
-    revoke: dispose,
+    revoke() {
+      leaveMounted = false;
+      dispose();
+    },
     navigate(path: string) {
       if (!closed && !closing) port?.postMessage({ type: 'navigate', path });
     },
     notify(event: unknown) {
       if (!closed && !closing) port?.postMessage({ type: 'store', event });
     },
-    close() {
-      if (options.staticOnly) dispose();
+    close({ retainForExit = false } = {}) {
       if (!closed && !closing) {
         closing = true;
+        leaveMounted = retainForExit;
+        if (leaveMounted) frame.inert = true;
+        else frame.hidden = true;
+        // An unopened widget has no interactive editor or connected SDK to flush.
+        if (
+          options.staticOnly ||
+          (options.onReady && !port && frame.style.visibility === 'hidden')
+        ) {
+          dispose();
+          return finished.promise;
+        }
         lifetime.abort();
         clearTimeout(revealTimer);
-        frame.hidden = true;
         port?.postMessage({ type: 'close' });
         timer = setTimeout(() => {
           dispose();

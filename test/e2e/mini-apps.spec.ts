@@ -49,6 +49,16 @@ test('Launcher distinguishes an empty catalog from an unmatched search', async (
 }) => {
   await page.route('**/api/experimental/apps', (route) => route.fulfill({ json: { items: [] } }));
   await page.goto(owner.origin + '/console');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    document.addEventListener('transitionrun', (event) => {
+      if (event.propertyName !== 'opacity' || !(event.target instanceof HTMLElement)) return;
+      if (!event.target.matches('[popover]:has(.mini-app-launcher)')) return;
+      document.body.dataset.launcherMotion = event.target.inert ? 'exit' : 'enter';
+      if (event.target.inert)
+        document.body.dataset.exitFilter = event.target.querySelector('input')?.value;
+    });
+  });
   const emptyLauncher = page.locator('.mini-app-launcher');
   await page.locator('.activity-rail').getByRole('button', { name: '小程序', exact: true }).click();
   const emptySearch = emptyLauncher.getByPlaceholder('搜索小程序');
@@ -59,10 +69,21 @@ test('Launcher distinguishes an empty catalog from an unmatched search', async (
   await expect(status).toHaveText('没有已启用的发布版');
   await emptySearch.fill('Example');
   await expect(status).toHaveText('没有匹配的小程序');
+  await expect(page.locator('body')).toHaveAttribute('data-launcher-motion', 'enter');
   await emptySearch.clear();
   await expect(status).toHaveText('没有已启用的发布版');
+  await emptySearch.fill('Example');
   await page.keyboard.press('Escape');
   await expect(emptyLauncher).toBeHidden();
+  await expect(page.locator('body')).toHaveAttribute('data-exit-filter', 'Example');
+  await expect(page.locator('body')).toHaveAttribute('data-launcher-motion', 'exit');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('.activity-rail').getByRole('button', { name: '小程序', exact: true }).click();
+  await expect(emptyLauncher).toBeVisible();
+  await expect(emptySearch).toHaveValue('');
+  expect(
+    await emptyLauncher.evaluate((el) => el.closest('[popover]')!.getAnimations().length)
+  ).toBe(0);
 });
 
 test('Mini App imports, pins a running snapshot, rejects stale edits and serves new openings from the current release', async ({
@@ -574,6 +595,16 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   );
   await expect(launcher).toHaveAttribute('aria-expanded', 'false');
   await expect(railPins.last()).toHaveAttribute('aria-expanded', 'true');
+  // Reopening during outside dismissal must admit a fresh, visible document.
+  const running = page.frameLocator('.mini-app-widget iframe').locator('body');
+  await expect(running).toBeVisible();
+  await running.evaluate((el) => el.append(' unsaved UI'));
+  await railPins.last().evaluate((pin) => {
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    (pin as HTMLElement).click();
+  });
+  await expect(running).toHaveText('Widget content');
+  await expect(running).toBeVisible();
   await railPins.last().click();
   await expect(railPins.last()).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
@@ -788,10 +819,22 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await launcher.click();
     await page.locator('.mini-app-grid').getByRole('link', { name: '便签', exact: true }).click();
   };
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    document.addEventListener('transitionrun', (event) => {
+      if (event.propertyName !== 'opacity' || !(event.target instanceof HTMLElement)) return;
+      if (event.target.matches('.mini-app-widget')) document.body.dataset.widgetMotion = 'enter';
+      if (
+        event.target.matches('[popover][inert]:has(.mini-app-widget iframe[inert]:not([hidden]))')
+      )
+        document.body.dataset.widgetMotion = 'exit';
+    });
+  });
   await openNotebook();
   const notebookFrame = page.frameLocator('.mini-app-widget iframe');
   const body = notebookFrame.locator('#body');
   await expect(body).toBeEditable();
+  await expect(page.locator('body')).toHaveAttribute('data-widget-motion', 'enter');
   await expect(notebookFrame.getByText('速记', { exact: true })).toHaveCount(1);
   await expect(body).toHaveAccessibleName('速记');
   await expect(launcher).toHaveAttribute('aria-expanded', 'false');
@@ -823,9 +866,9 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   const colors = await toolbar
     .locator('button,a')
     .evaluateAll((items) => items.map((item) => getComputedStyle(item).color));
-  expect(colors).toHaveLength(3);
+  expect(colors).toHaveLength(2);
   expect(new Set(colors).size).toBe(1);
-  const grip = page.locator('.mini-app-resize');
+  const grip = toolbar.getByRole('group', { name: '调整小窗大小' });
   const width = async () =>
     Math.round((await page.locator('.mini-app-widget').boundingBox())!.width);
   const initialWidth = await width();
@@ -841,7 +884,10 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     ['top', 24]
   ] as const) {
     const before = (await widget.boundingBox())!;
-    const handle = (await widget.locator('.resize-' + corner).boundingBox())!;
+    const zone = widget.locator('.resize-' + corner);
+    await expect(zone).toHaveCSS('cursor', corner === 'top' ? 'nesw-resize' : 'nwse-resize');
+    expect(await zone.evaluate((el) => getComputedStyle(el, '::after').content)).toBe('none');
+    const handle = (await zone.boundingBox())!;
     const x = handle.x + handle.width / 2,
       y = handle.y + handle.height / 2;
     await page.mouse.move(x, y);
@@ -859,6 +905,25 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await body.fill('saved across close');
   await page.locator('.mini-app-widget').getByRole('button', { name: '关闭' }).click();
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
+  await expect(page.locator('body')).toHaveAttribute('data-widget-motion', 'exit');
+  const cancelled = Promise.withResolvers<void>();
+  await page.route(
+    '**/api/experimental/apps/*/runtime',
+    async (route) => {
+      await cancelled.promise;
+      await route.abort();
+    },
+    { times: 1 }
+  );
+  try {
+    await openNotebook();
+    await expect(widget.getByRole('progressbar')).toBeVisible();
+    await widget.getByRole('button', { name: '关闭' }).click();
+    await expect(page.locator('.mini-app-launcher')).toHaveCount(0);
+    await expect(widget).toHaveCount(0);
+  } finally {
+    cancelled.resolve();
+  }
   const gate = Promise.withResolvers<void>();
   await page.route(
     '**/api/experimental/apps/*/runtime',
@@ -871,6 +936,15 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   try {
     await openNotebook();
     await expect(widget.getByRole('progressbar')).toBeVisible();
+    const ring = widget.getByRole('progressbar').locator('.mar-busy-indicator');
+    await expect(ring).toBeVisible();
+    expect(
+      await ring.evaluate((el) =>
+        el
+          .getAnimations()
+          .some((a) => a.playState === 'running' && a.effect?.getTiming().iterations === Infinity)
+      )
+    ).toBe(true);
     expect(await width()).toBe(initialWidth + 56);
   } finally {
     gate.resolve();
@@ -998,14 +1072,14 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(dialog.getByRole('textbox')).toHaveCount(0);
 });
 
-test('Only the first five pins appear on desktop; mobile fits pins and reorders the full list', async ({
-  page,
-  owner,
-  browserName
-}) => {
+async function withPinnedWidgets(
+  page: import('@playwright/test').Page,
+  owner: { origin: string; headers: () => Promise<Record<string, string>> },
+  names: string[],
+  run: () => Promise<void>
+) {
   const api = '/api/experimental/apps';
   const headers = await owner.headers();
-  const names = ['Calendar', 'Weather', 'Tasks', 'Reading', 'Music', 'Travel'];
   const ids: string[] = [];
   try {
     for (const [pinOrder, name] of names.entries()) {
@@ -1037,6 +1111,62 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
       ).toBe(true);
     }
     await page.goto(owner.origin + '/console');
+    await run();
+  } finally {
+    // Loading the console refreshes the session's CSRF token.
+    const cleanupHeaders = await owner.headers();
+    for (const id of ids) {
+      const response = await page.request.delete(api + '/' + id, { headers: cleanupHeaders });
+      expect(response.status()).toBe(204);
+    }
+  }
+}
+
+test('Switching pinned widgets preserves the exiting size and mounts a fresh document', async ({
+  page,
+  owner
+}) => {
+  await withPinnedWidgets(page, owner, ['Calendar', 'Weather'], async () => {
+    const pins = page.locator('.activity-rail .mini-app-pin');
+    await expect(pins).toHaveCount(2);
+    const pin = pins.first();
+    await pin.click();
+    const desktopWidget = page.locator('.mini-app-widget');
+    const desktopBody = page.frameLocator('.mini-app-widget iframe').locator('body');
+    await expect(desktopBody).toHaveText('Calendar');
+    await expect(desktopBody).toBeVisible();
+    const originalWidth = (await desktopWidget.boundingBox())!.width;
+    await desktopWidget.getByRole('group', { name: '调整小窗大小' }).press('ArrowRight');
+    await expect(desktopWidget).toHaveCSS('width', `${originalWidth + 16}px`);
+    const exitWidth = await pins.nth(1).evaluate(async (next) => {
+      const old = document.querySelector('.mini-app-widget')!;
+      await Promise.allSettled(
+        old
+          .closest('[popover]')!
+          .getAnimations()
+          .map((a) => a.finished)
+      );
+      next.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      (next as HTMLElement).click();
+      await Promise.resolve();
+      return old.getBoundingClientRect().width;
+    });
+    expect(exitWidth).toBe(originalWidth + 16);
+    await expect(desktopWidget.locator('strong')).toHaveText('Weather');
+    await expect(desktopBody).toHaveText('Weather');
+    await expect(desktopWidget).toHaveCSS('width', `${originalWidth}px`);
+    await desktopWidget.getByRole('button', { name: '关闭' }).click();
+    await expect(desktopWidget).toHaveCount(0);
+  });
+});
+
+test('Only the first five pins appear on desktop; mobile fits pins and reorders the full list', async ({
+  page,
+  owner,
+  browserName
+}) => {
+  const names = ['Calendar', 'Weather', 'Tasks', 'Reading', 'Music', 'Travel'];
+  await withPinnedWidgets(page, owner, names, async () => {
     const rail = page.locator('.activity-rail');
     const pins = rail.locator('.mini-app-pin');
     const trigger = rail.getByRole('button', { name: '小程序', exact: true });
@@ -1161,9 +1291,7 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
     await expect(pins).toHaveCount(5);
     await expect(pins.first()).toHaveAccessibleName('Travel');
     await expect(pins.last()).toHaveAccessibleName('Reading');
-  } finally {
-    for (const id of ids) await page.request.delete(api + '/' + id, { headers });
-  }
+  });
 });
 
 test('Chat preview navigates a fresh browser page directly for each surface without exposing ticket data', async ({

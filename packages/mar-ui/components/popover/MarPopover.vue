@@ -17,6 +17,8 @@ const props = withDefaults(
   defineProps<{
     visible?: boolean | undefined;
     disabled?: boolean;
+    /** Keep inert content mounted for asynchronous cleanup after leave. */
+    keepMounted?: boolean;
     virtualRef?: PopupAnchor | undefined;
     trigger?: 'click' | ('hover' | 'focus')[];
     placement?: PopupPlacement | undefined;
@@ -185,7 +187,7 @@ defineExpose({ hide });
     <slot name="reference" />
   </span>
   <div
-    v-if="displayed || retained"
+    v-if="displayed || retained || keepMounted"
     ref="surface"
     :inert="!displayed"
     :data-closing="!displayed || undefined"
@@ -226,7 +228,8 @@ defineExpose({ hide });
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .mar-ui-popover[data-closing] {
+  /* Opt-in animated surfaces already transition opacity on outside and controlled close. */
+  .mar-ui-popover[data-closing]:not(.mar-ui-popup--animated-exit) {
     animation: mar-popover-out var(--mar-ui-popover-leave-duration, 130ms) ease-in both;
   }
   @keyframes mar-popover-out {

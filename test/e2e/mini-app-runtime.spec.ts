@@ -318,6 +318,50 @@ test('receipt reads retry only transient uncertainty and keep the original ID us
   }
 });
 
+test('Closing a widget before SDK connection does not report a lost draft', async ({ page }) => {
+  const fixture = await startMiniAppFixture();
+  const sdk = Promise.withResolvers<void>();
+  try {
+    await page.route('**/mini-app-sdk.js', async (route) => {
+      await sdk.promise;
+      await route.abort();
+    });
+    await page.goto(fixture.url + '?widget');
+    const requested = page.waitForRequest('**/mini-app-sdk.js');
+    await page.getByRole('button', { name: 'Open' }).click();
+    await requested;
+    await page.getByRole('button', { name: 'Close' }).click();
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(await page.locator('body').getAttribute('data-error')).toBeNull();
+  } finally {
+    sdk.resolve();
+    await fixture.close();
+  }
+});
+
+test('A themed widget accepts edits while an image still blocks load', async ({ page }) => {
+  const fixture = await startMiniAppFixture({ image: true });
+  const image = Promise.withResolvers<void>();
+  try {
+    await page.route('**/slow.png', async (route) => {
+      await image.promise;
+      await route.abort();
+    });
+    await page.goto(fixture.url + '?widget');
+    const requested = page.waitForRequest('**/slow.png');
+    await page.getByRole('button', { name: 'Open' }).click();
+    await requested;
+    const frame = page.frameLocator('iframe');
+    await expect(frame.locator('textarea')).toBeEnabled();
+    await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
+    await frame.getByRole('textbox').fill('editing');
+    expect(await frame.locator('html').evaluate(() => document.readyState)).toBe('interactive');
+  } finally {
+    image.resolve();
+    await fixture.close();
+  }
+});
+
 test('An SDK without the appearance acknowledgement does not leave a loaded frame hidden', async ({
   page
 }) => {
